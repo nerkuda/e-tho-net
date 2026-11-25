@@ -1,0 +1,427 @@
+/**
+ * Реестр действий — единая модель клавиатурных команд клиента (ТП «Реестр
+ * действий и исполнитель», ADR `be74c7f2`, задача b5f5cee9, версия 0.17.1).
+ *
+ * **Зачем модуль отдельный.** Метаданные команд нужны сразу трём потребителям —
+ * диспетчеру (`lib/keymap.ts`), редактору сочетаний и палитре команд, — а по
+ * ADR `b420b08c` диспетчер о содержимом команд не знает. Поэтому данные о
+ * командах вынесены в этот модуль, а диспетчер остаётся единственным
+ * исполнителем и единственной точкой перехвата.
+ *
+ * **Что здесь есть.** Запись действия {@link ActionDef} и функции регистрации
+ * ({@link defineAction}, {@link defineActions}) и чтения ({@link getAction},
+ * {@link allActions}, {@link actionsForScope}), расчёт занятости сочетаний в
+ * пределах области ({@link chordConflicts}) и доступность действия по
+ * состоянию ({@link isActionAvailable}).
+ *
+ * **Чего здесь нет и быть не может.**
+ * - Пользовательских сочетаний: реестр хранит только умолчания и метаданные
+ *   (требование b8253771). Значения приходят от слоя настроек и живут в
+ *   диспетчере (`setKeymapOverrides`), ключ переопределения = `ActionDef.id`
+ *   (требование 6b5ba293). Импортов слоя настроек, `localStorage`, БД и store
+ *   в модуле нет и не должно появиться.
+ * - Готовых пользовательских строк: `titleKey` и `scopeTitleKey` — ключи
+ *   локализации (требования 9fbc6041, 238aa693), наличие ключей во всех
+ *   локалях проверяет сторож `guard-keymap-registry.test.ts` (задача 1a12f11f),
+ *   словари наполняет задача eb15ec4d. Литеральное название в записи —
+ *   ошибка модели, поэтому значения с пробелами отвергаются при регистрации.
+ * - Исполнения команд: `enabled` — предикат доступности ПО СОСТОЯНИЮ, без
+ *   аргумента-события (требование c066e494); диспетчер проверяет его перед
+ *   `run`, палитра — при отрисовке строки.
+ *
+ * **Модель записи.** `id` — стабильная строка вида `comment.save`: он же id
+ * команды диспетчера и ключ пользовательского переопределения. `scope` —
+ * {@link GLOBAL_ACTION_SCOPE} либо идентификатор контекста диспетчера
+ * (`defineKeyContext`): занятость считается внутри области, совпадение
+ * сочетаний разных областей — затенение, а не конфликт (требование fcdb8447).
+ * `class` (`navigation` | `text`) есть только у глобальных действий: класс
+ * проверяет диспетчер, а не обработчик. `defaultChords` — канонические строки
+ * в порядке показа; у действия их может быть несколько, пользовательское
+ * переопределение задаёт одно сочетание и вытесняет все умолчания
+ * (требование 64b86346). `gesture` помечает модификатор-онли/keyup-жесты: они
+ * назначаемыми не являются и в занятости не участвуют (требования 9564a82a,
+ * fcdb8447). `event`/`phase` — тип события и фаза перехвата для расширенного
+ * диспетчера (задача acb882ac).
+ *
+ * Канонизация сочетаний не дублируется: используется {@link normalizeChord} и
+ * {@link chordCandidates} диспетчера — одна семантика на весь клиент.
+ */
+
+import { KEY_MODIFIERS } from './keymap-chords.js';
+import { chordCandidates, normalizeChord } from './keymap.js';
+
+/* ------------------------------------------------------------------ *
+ * Модель записи.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Идентификатор глобальной области. Совпадает с базовым контекстом диспетчера
+ * (`GLOBAL_CONTEXT_ID` из `lib/keymap.ts`); совпадение проверяется тестом.
+ */
+export const GLOBAL_ACTION_SCOPE = 'global';
+
+/**
+ * Область действия: {@link GLOBAL_ACTION_SCOPE} либо идентификатор контекста
+ * диспетчера (`defineKeyContext`). Своих реестров областей модуль не заводит —
+ * источник контекстов один, `lib/keymap.ts`.
+ */
+export type ActionScope = string;
+
+/** Класс глобального действия: навигационное или текстовое (требование 4cf6e0b3). */
+export type ActionClass = 'navigation' | 'text';
+
+/** Тип события клавиатуры, на который реагирует действие. */
+export type ActionEventType = 'keydown' | 'keyup';
+
+/** Фаза перехвата события: ранняя (`capture`) или обычная (`bubble`). */
+export type ActionPhase = 'capture' | 'bubble';
+
+/** Описание действия при регистрации; необязательные поля заполняются умолчаниями. */
+export interface ActionDef {
+  /**
+   * Стабильный идентификатор: он же id команды диспетчера и ключ
+   * пользовательского переопределения (требование 6b5ba293). Переименование
+   * без миграции ключей запрещено.
+   */
+  readonly id: string;
+  /** Ключ названия действия в словарях локалей (требование 9fbc6041). */
+  readonly titleKey: string;
+  /** Ключ названия контекста действия в словарях локалей (требование 238aa693). */
+  readonly scopeTitleKey: string;
+  /** {@link GLOBAL_ACTION_SCOPE} либо идентификатор контекста диспетчера. */
+  readonly scope: ActionScope;
+  /** Класс глобального действия; у локального класса нет. */
+  readonly class?: ActionClass;
+  /**
+   * Сочетания по умолчанию в каноническом виде, в порядке показа. Непустой
+   * набор: «действия без клавиш» в 0.17.1 не существует (требование 9564a82a).
+   */
+  readonly defaultChords: readonly string[];
+  /**
+   * Признак жеста (нажатие одной модификаторной клавиши, keyup-пара): такое
+   * действие не назначается и в занятости не участвует (требование fcdb8447).
+   */
+  readonly gesture?: boolean;
+  /** Тип события, по умолчанию `keydown`. */
+  readonly event?: ActionEventType;
+  /** Фаза перехвата, по умолчанию `bubble`. */
+  readonly phase?: ActionPhase;
+  /**
+   * Доступность по состоянию, без аргумента-события (требование c066e494).
+   * `undefined` — действие доступно всегда.
+   */
+  readonly enabled?: () => boolean;
+}
+
+/** Зарегистрированное действие: необязательные поля заполнены умолчаниями. */
+export interface RegisteredAction extends ActionDef {
+  readonly class?: ActionClass;
+  readonly defaultChords: readonly string[];
+  readonly gesture: boolean;
+  readonly event: ActionEventType;
+  readonly phase: ActionPhase;
+}
+
+/** Конфликт занятости: одно сочетание у нескольких действий одной области. */
+export interface ChordConflict {
+  /** Каноническое сочетание, из-за которого возник конфликт. */
+  readonly chord: string;
+  /** Идентификаторы конфликтующих действий в порядке регистрации. */
+  readonly actions: readonly string[];
+}
+
+/* ------------------------------------------------------------------ *
+ * Проверка и нормализация записи.
+ * ------------------------------------------------------------------ */
+
+/** Идентификатор действия: пространство имён и имя через точку (`comment.save`). */
+const ACTION_ID_PATTERN = /^[a-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
+
+/** Техническая ошибка модели записи: битая регистрация — ошибка программиста. */
+function invalid(id: string, reason: string): Error {
+  return new Error(`Реестр действий: действие "${id}" — ${reason}`); // i18n: technical — ошибка модели записи, не пользовательская строка
+}
+
+/**
+ * Ключ локализации: ASCII-ключ вида `comment.cmd.bold`. Литеральное название
+ * (в том числе русское без пробелов) ключом не является — брак модели.
+ */
+const I18N_KEY_PATTERN = /^[a-z][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+$/;
+
+/** Проверяет, что поле записи — ключ локализации, а не литеральная строка. */
+function checkKey(id: string, field: string, value: unknown): string {
+  if (typeof value !== 'string' || !I18N_KEY_PATTERN.test(value)) {
+    throw invalid(id, `поле ${field} обязано быть ключом локализации вида "область.ключ"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  return value;
+}
+
+/**
+ * Канонический вид жестового сочетания: набор модификаторов в каноническом
+ * порядке (`Ctrl`, `Ctrl+Shift`). `null` — не жестовая запись.
+ */
+function canonicalGestureChord(chord: string): string | null {
+  const tokens = chord.split('+').map((token) => token.trim());
+  if (tokens.length === 0 || tokens.some((token) => token === '')) return null;
+  const mods = new Set(tokens);
+  if (mods.size !== tokens.length) return null;
+  for (const token of mods) {
+    if (!(KEY_MODIFIERS as readonly string[]).includes(token)) return null;
+  }
+  return KEY_MODIFIERS.filter((modifier) => mods.has(modifier)).join('+');
+}
+
+/** Проверяет и нормализует набор умолчаний действия. */
+function resolveChords(id: string, gesture: boolean, chords: unknown): readonly string[] {
+  if (!Array.isArray(chords) || chords.length === 0) {
+    throw invalid(id, 'defaultChords обязаны быть непустым набором сочетаний'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  for (const chord of chords as readonly unknown[]) {
+    if (typeof chord !== 'string') throw invalid(id, 'сочетание обязано быть строкой'); // i18n: technical — ошибка модели записи, не пользовательская строка
+    if (gesture) {
+      const canonical = canonicalGestureChord(chord);
+      if (canonical === null) {
+        throw invalid(id, `жестовое сочетание "${chord}" обязано состоять из модификаторов`); // i18n: technical — ошибка модели записи, не пользовательская строка
+      }
+      if (canonical !== chord) {
+        throw invalid(id, `жестовое сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+      }
+      seen.add(chord);
+      resolved.push(chord);
+      continue;
+    }
+    const canonical = normalizeChord(chord);
+    if (canonical === null) {
+      // Модификатор-онли сочетание без признака жеста — это жестовая привязка
+      // без флага (требование 9564a82a): регистрировать её как обычную нельзя.
+      throw invalid(
+        id,
+        `сочетание "${chord}" не разбирается: нет клавиши (жест требует признака gesture)`, // i18n: technical — ошибка модели записи
+      );
+    }
+    if (canonical !== chord) {
+      throw invalid(id, `сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+    }
+    const candidates = chordCandidates(canonical);
+    if (candidates.some((candidate) => seen.has(candidate))) {
+      throw invalid(id, `сочетание "${chord}" повторяется в наборе умолчаний`); // i18n: technical — ошибка модели записи, не пользовательская строка
+    }
+    for (const candidate of candidates) seen.add(candidate);
+    resolved.push(canonical);
+  }
+  return Object.freeze(resolved);
+}
+
+/** Строит зарегистрированную запись из описания, отвергая нарушения модели. */
+function resolveAction(def: ActionDef): RegisteredAction {
+  if (typeof def !== 'object' || def === null) {
+    throw new Error('Реестр действий: описание действия обязано быть объектом'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  const id = def.id;
+  if (typeof id !== 'string' || !ACTION_ID_PATTERN.test(id)) {
+    throw invalid(String(id), 'id обязан иметь вид "пространство.имя"'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  const titleKey = checkKey(id, 'titleKey', def.titleKey);
+  const scopeTitleKey = checkKey(id, 'scopeTitleKey', def.scopeTitleKey);
+
+  const scope = def.scope;
+  if (typeof scope !== 'string' || scope === '' || /\s/.test(scope)) {
+    throw invalid(id, 'scope обязан быть идентификатором области без пробелов'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  const isGlobal = scope === GLOBAL_ACTION_SCOPE;
+  const actionClass = def.class;
+  if (actionClass !== undefined && actionClass !== 'navigation' && actionClass !== 'text') {
+    throw invalid(id, `неизвестный класс действия "${String(actionClass)}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  if (isGlobal && actionClass === undefined) {
+    throw invalid(id, 'глобальное действие обязано иметь класс navigation или text'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  if (!isGlobal && actionClass !== undefined) {
+    throw invalid(id, 'класс задаётся только у глобального действия'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+
+  const gesture = def.gesture === true;
+  const defaultChords = resolveChords(id, gesture, def.defaultChords);
+
+  const event = def.event ?? 'keydown';
+  if (event !== 'keydown' && event !== 'keyup') {
+    throw invalid(id, `неизвестный тип события "${String(event)}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  const phase = def.phase ?? 'bubble';
+  if (phase !== 'capture' && phase !== 'bubble') {
+    throw invalid(id, `неизвестная фаза перехвата "${String(phase)}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  if (def.enabled !== undefined && typeof def.enabled !== 'function') {
+    throw invalid(id, 'enabled обязан быть функцией без аргументов'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+
+  return Object.freeze({
+    id,
+    titleKey,
+    scopeTitleKey,
+    scope,
+    ...(actionClass === undefined ? {} : { class: actionClass }),
+    defaultChords,
+    gesture,
+    event,
+    phase,
+    ...(def.enabled === undefined ? {} : { enabled: def.enabled }),
+  });
+}
+
+/** Совпадают ли описания действий по всем полям модели. */
+function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
+  return (
+    left.id === right.id &&
+    left.titleKey === right.titleKey &&
+    left.scopeTitleKey === right.scopeTitleKey &&
+    left.scope === right.scope &&
+    left.class === right.class &&
+    left.gesture === right.gesture &&
+    left.event === right.event &&
+    left.phase === right.phase &&
+    left.enabled === right.enabled &&
+    left.defaultChords.length === right.defaultChords.length &&
+    left.defaultChords.every((chord, index) => chord === right.defaultChords[index])
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Реестр.
+ * ------------------------------------------------------------------ */
+
+/** Зарегистрированные действия в порядке регистрации. */
+const registry = new Map<string, RegisteredAction>();
+
+/**
+ * Регистрирует действие. Идемпотентна: повторная регистрация ТОЙ ЖЕ записи —
+ * no-op, запись с тем же id, но другими данными — падение (дубль id).
+ * Возвращает зарегистрированную (нормализованную) запись.
+ */
+export function defineAction(def: ActionDef): RegisteredAction {
+  const resolved = resolveAction(def);
+  const existing = registry.get(resolved.id);
+  if (existing !== undefined) {
+    if (sameAction(existing, resolved)) return existing;
+    throw new Error(
+      `Реестр действий: действие "${resolved.id}" уже зарегистрировано с другими данными`, // i18n: technical — ошибка модели записи, не пользовательская строка
+    );
+  }
+  registry.set(resolved.id, resolved);
+  return resolved;
+}
+
+/** Регистрирует набор действий по порядку; падает на первом нарушении модели. */
+export function defineActions(defs: readonly ActionDef[]): void {
+  for (const def of defs) defineAction(def);
+}
+
+/** Запись действия по id; `undefined` — действие не зарегистрировано. */
+export function getAction(id: string): RegisteredAction | undefined {
+  return registry.get(id);
+}
+
+/** Все зарегистрированные действия в порядке регистрации. */
+export function allActions(): readonly RegisteredAction[] {
+  return [...registry.values()];
+}
+
+/** Действия одной области в порядке регистрации. */
+export function actionsForScope(scope: ActionScope): readonly RegisteredAction[] {
+  const scoped: RegisteredAction[] = [];
+  for (const action of registry.values()) {
+    if (action.scope === scope) scoped.push(action);
+  }
+  return scoped;
+}
+
+/**
+ * Конфликты занятости в пределах области (требование fcdb8447): одно сочетание
+ * у двух действий ОДНОЙ области — конфликт; совпадение сочетаний в разных
+ * областях конфликтом не является (это затенение, его считает диспетчер).
+ * Жестовые действия и модификатор-онли сочетания в занятости не участвуют.
+ *
+ * Сочетания сравниваются по эквивалентным формам ({@link chordCandidates}):
+ * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие.
+ */
+export function chordConflicts(scope: ActionScope): readonly ChordConflict[] {
+  const scoped = actionsForScope(scope).filter((action) => !action.gesture);
+  if (scoped.length < 2) return [];
+
+  // Объединение действий, у которых совпала хотя бы одна эквивалентная форма.
+  const parents = new Map<string, string>();
+  const find = (id: string): string => {
+    let root = id;
+    for (
+      let next = parents.get(root);
+      next !== undefined && next !== root;
+      next = parents.get(root)
+    ) {
+      root = next;
+    }
+    return root;
+  };
+  const union = (left: string, right: string): void => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot !== rightRoot) parents.set(rightRoot, leftRoot);
+  };
+  for (const action of scoped) parents.set(action.id, action.id);
+
+  const owners = new Map<string, string>();
+  /** Сочетание, из-за которого группа действий попала в один конфликт. */
+  const conflictChords = new Map<string, string>();
+  for (const action of scoped) {
+    for (const chord of action.defaultChords) {
+      for (const candidate of chordCandidates(chord)) {
+        const owner = owners.get(candidate);
+        if (owner === undefined) {
+          owners.set(candidate, action.id);
+          continue;
+        }
+        if (owner === action.id) continue;
+        union(owner, action.id);
+        const root = find(action.id);
+        if (!conflictChords.has(root)) conflictChords.set(root, chord);
+      }
+    }
+  }
+
+  const groups = new Map<string, string[]>();
+  for (const action of scoped) {
+    const root = find(action.id);
+    const group = groups.get(root);
+    if (group === undefined) groups.set(root, [action.id]);
+    else group.push(action.id);
+  }
+
+  const conflicts: ChordConflict[] = [];
+  for (const [root, group] of groups.entries()) {
+    const chord = conflictChords.get(find(root));
+    if (group.length < 2 || chord === undefined) continue;
+    conflicts.push(Object.freeze({ chord, actions: Object.freeze([...group]) }));
+  }
+  return Object.freeze(conflicts);
+}
+
+/**
+ * Доступность действия по состоянию (требование c066e494): `enabled` без
+ * аргумента-события; нет предиката — действие доступно. Принимает запись или
+ * id. Для незарегистрированного id ограничений нет (`true`): в переходный
+ * период сторож f806ea75 часть команд ещё живёт вне реестра, и диспетчер не
+ * должен их терять.
+ */
+export function isActionAvailable(action: ActionDef | string): boolean {
+  const resolved = typeof action === 'string' ? registry.get(action) : action;
+  if (resolved === undefined) return true;
+  return resolved.enabled === undefined || resolved.enabled() !== false;
+}
+
+/** Тестовый слой: сброс реестра между проверками. */
+export const actionRegistryInternals = {
+  reset(): void {
+    registry.clear();
+  },
+};
