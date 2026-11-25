@@ -1,11 +1,10 @@
-
 /**
  * Общеклиентский диспетчер контекстов сочетаний клавиш (ADR
  * «Диспетчер контекстов сочетаний клавиш — общеклиентский библиотечный модуль
- * lib/keymap.ts», `b420b08c`; задача e7bf87e3, ТП1 «Команды редактирования
- * комментария»).
+ * lib/keymap.ts», `b420b08c`; задачи e7bf87e3 и 968b24e4, ТП1 «Команды
+ * редактирования комментария», ТП «Реестр действий и исполнитель»).
  *
- * Модуль владеет пятью вещами:
+ * Модуль владеет семью вещами:
  *  1. **Реестр контекстов и привязок** «команда — сочетание — контекст»
  *     ({@link defineKeyContext}). Диспетчер не знает о содержимом команд — он
  *     лишь исполняет зарегистрированные обработчики.
@@ -26,12 +25,43 @@
  *  5. **Единственную точку перехвата `keydown`** ({@link installKeymap}).
  *     Локальный перехват и сравнение сочетаний в экранах и модулях в обход
  *     диспетчера запрещены (ADR `b420b08c`).
+ *  6. **Привязки действий реестра** ({@link binding}): сочетание берётся из
+ *     `defaultChords` действия, контекст объявляет только обработчик и условия
+ *     события (требование f806ea75). Правила модальности
+ *     ({@link setGlobalBlockPredicate}), классов `navigation`/`text` и
+ *     доступности (`enabled`) проверяет диспетчер, а не обработчики
+ *     (требования 4cf6e0b3, c00c0439, c066e494).
+ *  7. **Программный запуск действия** ({@link runAction}) и **запрос затенения**
+ *     ({@link shadowing}) — для палитры команд и редактора сочетаний
+ *     (требования 552da9eb).
+ *
+ * Модуль не хранит пользовательские сочетания (уровень настроек, ADR 3a829d25)
+ * и не содержит второго механизма контекстов/приоритетов (ADR b420b08c).
+ * Синтаксис сочетаний (канонизация, эквивалентные формы, разбор события)
+ * вынесен в листовой `lib/keymap-chords.ts` и реэкспортируется отсюда: его
+ * импортирует и реестр действий, иначе «диспетчер ↔ реестр» образовал бы цикл.
  *
  * Сопоставление сочетаний независимо от раскладки: помимо `event.key`
  * учитывается `event.code` (`Ctrl+Shift+8` на любой раскладке совпадает с
  * `Digit8`, `Ctrl+C` — с `KeyC`; ср. ошибка 98302e81). Это требование аудита
  * `2ec4058b`.
  */
+
+/* Канонизация сочетаний и разбор события живут в листовом
+ * `lib/keymap-chords.ts` (задача 968b24e4): их импортирует и реестр действий,
+ * иначе «диспетчер ↔ реестр» дал бы цикл модулей. Публичный API диспетчера
+ * прежний — имена реэкспортируются отсюда. */
+import { getAction, isActionAvailable } from './action-registry.js';
+import { chordCandidates, chordInternals, eventChordCandidates } from './keymap-chords.js';
+import { t } from './i18n.js';
+import { notice } from './notice.js';
+
+export {
+  chordCandidates,
+  chordFromEvent,
+  eventChordCandidates,
+  normalizeChord,
+} from './keymap-chords.js';
 
 /** Обработчик команды. `false` — команда отказалась обработать событие,
  *  поиск продолжается по нижележащим контекстам; любое другое значение —
@@ -41,14 +71,40 @@ export type KeyCommandHandler = (event: KeyboardEvent) => boolean | void;
 
 /** Привязка «команда — сочетание — контекст». */
 export interface KeyBindingDef {
-  /** Непрозрачный идентификатор команды, напр. `comment.bold`. */
-  command: string;
-  /** Сочетание по умолчанию, напр. `Ctrl+Shift+8`. */
-  chord: string;
+  /**
+   * Идентификатор команды; у привязки из реестра действий ({@link binding}) —
+   * `ActionDef.id` (требование 6b5ba293).
+   */
+  readonly command: string;
+  /**
+   * Литеральное сочетание переходного периода, напр. `Ctrl+Shift+8`. У привязки
+   * из реестра отсутствует: сочетания берутся из `defaultChords` действия.
+   */
+  readonly chord?: string;
+  /** Сочетания берутся из реестра действий по `command` (фабрика {@link binding}). */
+  readonly registry?: true;
   /** Обработчик команды. */
-  run: KeyCommandHandler;
+  readonly run: KeyCommandHandler;
   /** Дополнительное условие применимости; `false` — привязка пропускается. */
-  when?: (event: KeyboardEvent) => boolean;
+  readonly when?: (event: KeyboardEvent) => boolean;
+}
+
+/**
+ * Привязка действия реестра: сочетания берутся из записи действия
+ * (`defaultChords`), команда = id действия (требования f806ea75, 6b5ba293).
+ * Контекст объявляет действие, обработчик и условия СОБЫТИЯ, но не сочетание;
+ * пользовательское переопределение (ровно одно) вытесняет все умолчания
+ * действия (требование 64b86346). Незарегистрированное действие просто не
+ * срабатывает — это переходный период до перевода команд в реестр.
+ */
+export function binding(
+  actionId: string,
+  run: KeyCommandHandler,
+  when?: (event: KeyboardEvent) => boolean,
+): KeyBindingDef {
+  return when === undefined
+    ? { command: actionId, registry: true, run }
+    : { command: actionId, registry: true, run, when };
 }
 
 /** Объявление контекста сочетаний. */
@@ -104,194 +160,6 @@ export const COMMENT_KEYMAP_DEFAULTS: Readonly<Record<string, string>> = Object.
 });
 
 /* ------------------------------------------------------------------ *
- * Нормализация сочетаний.
- * ------------------------------------------------------------------ */
-
-const MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift', 'Meta'] as const;
-
-const MODIFIER_ALIASES: Readonly<Record<string, string>> = {
-  ctrl: 'Ctrl',
-  control: 'Ctrl',
-  cmd: 'Meta',
-  command: 'Meta',
-  meta: 'Meta',
-  win: 'Meta',
-  super: 'Meta',
-  alt: 'Alt',
-  option: 'Alt',
-  shift: 'Shift',
-};
-
-const KEY_ALIASES: Readonly<Record<string, string>> = {
-  ' ': 'Space',
-  space: 'Space',
-  spacebar: 'Space',
-  up: 'ArrowUp',
-  down: 'ArrowDown',
-  left: 'ArrowLeft',
-  right: 'ArrowRight',
-  esc: 'Escape',
-  del: 'Delete',
-  return: 'Enter',
-};
-
-/** Канонизирует имя модификатора; неизвестное — как есть. */
-function canonModifier(token: string): string {
-  return MODIFIER_ALIASES[token.toLowerCase()] ?? token;
-}
-
-/** Канонизирует имя клавиши (регистр буквы, псевдонимы). */
-function canonKey(token: string): string {
-  if (token.length === 1) return token.toUpperCase();
-  return KEY_ALIASES[token.toLowerCase()] ?? token;
-}
-
-interface ParsedChord {
-  mods: Set<string>;
-  key: string;
-}
-
-/** Разбирает строку сочетания в модификаторы и клавишу. */
-function parseChord(chord: string): ParsedChord {
-  const parts = chord.split('+');
-  let key = parts.pop() ?? '';
-  // Клавиша «+» даёт пустой последний токен (`Ctrl++`) — восстанавливаем её.
-  if (key === '' && parts.length > 0) key = '+';
-  const mods = new Set<string>();
-  for (const part of parts) {
-    const trimmed = part.trim();
-    if (trimmed !== '') mods.add(canonModifier(trimmed));
-  }
-  if (key === '') key = '';
-  else key = canonKey(key);
-  return { mods, key };
-}
-
-/** Канонический префикс модификаторов в фиксированном порядке. */
-function modifierPrefix(mods: Set<string>): string {
-  return MODIFIER_ORDER.filter((m) => mods.has(m)).join('+');
-}
-
-/** Склеивает префикс и клавишу в каноническую строку. */
-function composeChord(mods: Set<string>, key: string): string {
-  const prefix = modifierPrefix(mods);
-  return prefix === '' ? key : `${prefix}+${key}`;
-}
-
-/**
- * Эквивалентные токены клавиши: буква — `C` и `KeyC`, цифра — `8` и
- * `Digit8`, символы — их `code`-имя. Нужно для независимости от раскладки.
- */
-function keyVariants(key: string): string[] {
-  if (key === '') return [];
-  const variants = new Set<string>([key]);
-  if (/^[A-Z]$/.test(key)) variants.add(`Key${key}`);
-  if (/^[0-9]$/.test(key)) variants.add(`Digit${key}`);
-  if (key === '=') variants.add('Equal');
-  if (key === '-') variants.add('Minus');
-  if (key === '+') variants.add('Equal');
-  return [...variants];
-}
-
-/** Все канонические формы сочетания (с учётом вариантов клавиши). */
-export function chordCandidates(chord: string): string[] {
-  const { mods, key } = parseChord(chord);
-  if (key === '') return [];
-  return keyVariants(key).map((variant) => composeChord(mods, variant));
-}
-
-/**
- * Приводит строку сочетания к канонической форме (`ctrl+b` → `Ctrl+B`,
- * `alt+up` → `Alt+ArrowUp`). `null` — клавиши нет (одни модификаторы/пустая
- * строка). Обратная к {@link chordFromEvent}: чем нормализует пользовательский
- * ввод, тем же видом оперирует диалог настройки сочетаний.
- */
-export function normalizeChord(chord: string): string | null {
-  const { mods, key } = parseChord(chord);
-  if (key === '' || MODIFIER_ORDER.includes(key as (typeof MODIFIER_ORDER)[number])) return null;
-  return composeChord(mods, key);
-}
-
-/**
- * Каноническое сочетание из события клавиатуры (для перехвата в диалоге
- * настройки). `null` — событие модификатора (Ctrl/Shift/Alt/Meta) либо клавиши
- * без имени: такое сочетание неполно и захвату не подлежит.
- *
- * Клавиша берётся прежде всего по `event.code` (физическая клавиша): сочетание
- * настраивается независимо от раскладки — на русской раскладке `Ctrl+B` даёт
- * `event.key === 'и'`, но `event.code === 'KeyB'`, и в настройку попадает `Ctrl+B`
- * (то же основание, что у {@link dispatchKeyEvent}, ср. ошибка 98302e81).
- */
-export function chordFromEvent(event: KeyboardEvent): string | null {
-  const mods = new Set<string>();
-  if (event.ctrlKey) mods.add('Ctrl');
-  if (event.altKey) mods.add('Alt');
-  if (event.shiftKey) mods.add('Shift');
-  if (event.metaKey) mods.add('Meta');
-
-  const key = keyNameFromEvent(event);
-  if (key === null) return null;
-  return composeChord(mods, key);
-}
-
-/** Каноническое имя клавиши события; `null` — модификатор или неопознанная клавиша. */
-function keyNameFromEvent(event: KeyboardEvent): string | null {
-  const code = event.code ?? '';
-  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-  if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
-  if (code === 'NumpadAdd') return 'Add';
-  if (code === 'NumpadSubtract') return 'Subtract';
-  if (code === 'NumpadMultiply') return 'Multiply';
-  if (code === 'NumpadDivide') return 'Divide';
-  if (code === 'Space') return 'Space';
-  if (/^(?:F[0-9]{1,2}|Arrow(?:Up|Down|Left|Right)|Tab|Enter|Escape|Backspace|Delete|Insert|Home|End|PageUp|PageDown)$/.test(code)) {
-    return code;
-  }
-
-  const key = event.key;
-  if (key === undefined || key === '' || MODIFIER_KEYS.has(key)) return null;
-  if (key === ' ') return 'Space';
-  return canonKey(key);
-}
-
-/** Токены клавиши из `event.code` (физическая клавиша). */
-function codeVariants(code: string): string[] {
-  if (code === '') return [];
-  if (/^Key[A-Z]$/.test(code)) return [code, code.slice(3)];
-  if (/^Digit[0-9]$/.test(code)) return [code, code.slice(5)];
-  if (/^Numpad[0-9]$/.test(code)) return [code, code.slice(6)];
-  if (code === 'NumpadAdd') return [code, 'Add'];
-  if (code === 'NumpadSubtract') return [code, 'Subtract'];
-  if (code === 'NumpadMultiply') return [code, 'Multiply'];
-  if (code === 'NumpadDivide') return [code, 'Divide'];
-  if (code === 'Equal') return [code, '='];
-  if (code === 'Minus') return [code, '-'];
-  if (code === 'Space') return [code, 'Space'];
-  return [code];
-}
-
-const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
-
-/** Все канонические формы, которые может дать событие клавиатуры. */
-export function eventChordCandidates(event: KeyboardEvent): string[] {
-  const mods = new Set<string>();
-  if (event.ctrlKey) mods.add('Ctrl');
-  if (event.altKey) mods.add('Alt');
-  if (event.shiftKey) mods.add('Shift');
-  if (event.metaKey) mods.add('Meta');
-
-  const keys = new Set<string>();
-  if (event.key !== undefined && !MODIFIER_KEYS.has(event.key)) {
-    for (const token of keyVariants(canonKey(event.key))) keys.add(token);
-  }
-  if (event.code !== undefined && event.code !== '') {
-    for (const token of codeVariants(event.code)) keys.add(token);
-  }
-  return [...keys].map((key) => composeChord(mods, key));
-}
-
-/* ------------------------------------------------------------------ *
  * Состояние диспетчера.
  * ------------------------------------------------------------------ */
 
@@ -303,6 +171,8 @@ interface StackEntry {
 const contexts = new Map<string, KeyContextDef>();
 const stack: StackEntry[] = [];
 let overrides: KeymapOverrides = {};
+/** Предикат блокировки глобальной области (модальный диалог) — ставит `app.ts`. */
+let globalBlockPredicate: (() => boolean) | null = null;
 
 /* ------------------------------------------------------------------ *
  * Реестр всплывающих слоёв, которым принадлежит `Escape`.
@@ -479,25 +349,70 @@ export function getKeymapOverrides(): KeymapOverrides {
   return { ...overrides };
 }
 
-/** Эффективное сочетание команды: пользовательское либо по умолчанию. */
-export function effectiveChord(command: string): string | null {
-  if (Object.prototype.hasOwnProperty.call(overrides, command)) {
-    return overrides[command] ?? null;
-  }
-  for (const context of contexts.values()) {
-    for (const binding of context.bindings) {
-      if (binding.command === command) return binding.chord;
-    }
-  }
-  return null;
+/**
+ * Ставит предикат блокировки глобальной области (требование 4cf6e0b3): пока он
+ * возвращает `true` (в приложении — открыт модальный диалог), глобальный
+ * контекст не исполняется ЦЕЛИКОМ, локальные контексты работают. Новое
+ * глобальное действие наследует правило автоматически. Предикат передаёт
+ * `app.ts` (`hasOpenDialog`); `null` — блокировки нет.
+ */
+export function setGlobalBlockPredicate(predicate: (() => boolean) | null): void {
+  globalBlockPredicate = predicate;
 }
 
-/** Эффективное сочетание конкретной привязки. */
-function bindingChord(binding: KeyBindingDef): string | null {
-  if (Object.prototype.hasOwnProperty.call(overrides, binding.command)) {
-    return overrides[binding.command] ?? null;
+/**
+ * Эффективные сочетания команды: пользовательское переопределение либо
+ * умолчания действия реестра (`defaultChords`), иначе — литеральное сочетание
+ * привязки переходного периода. Пустой набор — команда без сочетаний.
+ */
+export function effectiveChords(command: string): readonly string[] {
+  const override = overrideChord(command);
+  if (override !== undefined) return override === null ? [] : [override];
+  const action = getAction(command);
+  if (action !== undefined) return [...action.defaultChords];
+  for (const context of contexts.values()) {
+    for (const binding of context.bindings) {
+      if (binding.command === command && binding.chord !== undefined) return [binding.chord];
+    }
   }
-  return binding.chord;
+  return [];
+}
+
+/**
+ * Эффективное сочетание команды (первое из набора) — для показа в интерфейсе.
+ * У действия с несколькими умолчаниями полный набор отдаёт
+ * {@link effectiveChords}. `null` — сочетаний нет либо они сняты.
+ */
+export function effectiveChord(command: string): string | null {
+  return effectiveChords(command)[0] ?? null;
+}
+
+/** Пользовательское переопределение команды; `undefined` — не задано. */
+function overrideChord(command: string): string | null | undefined {
+  if (!Object.prototype.hasOwnProperty.call(overrides, command)) return undefined;
+  return overrides[command] ?? null;
+}
+
+/**
+ * Эффективные сочетания конкретной привязки. У привязки из реестра —
+ * умолчания действия, вытесняемые ОДНИМ переопределением (требование
+ * 64b86346); у литеральной привязки переходного периода — её сочетание.
+ */
+function bindingChords(binding: KeyBindingDef): readonly string[] {
+  const override = overrideChord(binding.command);
+  if (override !== undefined) return override === null ? [] : [override];
+  if (binding.registry === true) {
+    const action = getAction(binding.command);
+    return action === undefined ? [] : [...action.defaultChords];
+  }
+  return binding.chord === undefined ? [] : [binding.chord];
+}
+
+/** Пересекаются ли сочетания привязки с нажатием (по эквивалентным формам). */
+function bindingMatches(binding: KeyBindingDef, candidates: ReadonlySet<string>): boolean {
+  return bindingChords(binding).some((chord) =>
+    chordCandidates(chord).some((candidate) => candidates.has(candidate)),
+  );
 }
 
 /** Контексты в порядке приоритета: вершина стека → дно → глобальный. */
@@ -515,9 +430,39 @@ function resolutionOrder(): KeyContextDef[] {
 }
 
 /**
+ * Причина пропуска привязки: `none` — можно исполнять; `modal` — глобальная
+ * область закрыта модальным диалогом; `unavailable` — действие недоступно по
+ * состоянию (`enabled`); `textInField` — действие класса `text` при фокусе в
+ * поле ввода уступает нативному поведению (требование c00c0439).
+ */
+type BindingBlock = 'none' | 'modal' | 'unavailable' | 'textInField';
+
+/** Окружение проверки: контекст привязки, модальность, редактируемая цель. */
+interface BlockContext {
+  readonly isGlobal: boolean;
+  readonly modalBlocked: boolean;
+  readonly editable: boolean;
+}
+
+/** Проверки диспетчера перед исполнением привязки: модальность, `enabled`, класс. */
+function bindingBlock(binding: KeyBindingDef, context: BlockContext): BindingBlock {
+  if (context.isGlobal && context.modalBlocked) return 'modal';
+  if (binding.registry !== true) return 'none';
+  const action = getAction(binding.command);
+  if (action === undefined) return 'none';
+  if (!isActionAvailable(action)) return 'unavailable';
+  if (context.isGlobal && context.editable && action.class === 'text') return 'textInField';
+  return 'none';
+}
+
+/**
  * Разрешает событие клавиатуры по стеку контекстов. Возвращает `true`, если
  * команда обработана (тогда диспетчер зовёт `preventDefault`). Чистая функция
  * без DOM — тестовый слой для {@link installKeymap}.
+ *
+ * Правила уровня диспетчера (не обработчиков): под открытым модальным диалогом
+ * глобальная область пропускается целиком; глобальное действие класса `text`
+ * уступает полю ввода; недоступное по состоянию действие не исполняется.
  */
 export function dispatchKeyEvent(event: KeyboardEvent): boolean {
   // `Escape` принадлежит верхнему всплывающему слою (меню, поповер, выпадашка,
@@ -526,12 +471,19 @@ export function dispatchKeyEvent(event: KeyboardEvent): boolean {
   if (event.key === 'Escape' && !event.repeat && resolveEscapeOverlay(event)) return true;
   const candidates = new Set(eventChordCandidates(event));
   if (candidates.size === 0) return false;
+  const editable = isEditableTarget(event.target);
+  const modalBlocked = globalBlockPredicate !== null && globalBlockPredicate();
   for (const context of resolutionOrder()) {
+    if (context.id === GLOBAL_CONTEXT_ID && modalBlocked) continue;
+    const block: BlockContext = {
+      isGlobal: context.id === GLOBAL_CONTEXT_ID,
+      modalBlocked,
+      editable,
+    };
     for (const binding of context.bindings) {
-      const chord = bindingChord(binding);
-      if (chord === null) continue;
-      if (!chordCandidates(chord).some((candidate) => candidates.has(candidate))) continue;
+      if (!bindingMatches(binding, candidates)) continue;
       if (binding.when !== undefined && !binding.when(event)) continue;
+      if (bindingBlock(binding, block) !== 'none') continue;
       const handled = binding.run(event);
       if (handled === false) continue;
       event.preventDefault();
@@ -539,6 +491,136 @@ export function dispatchKeyEvent(event: KeyboardEvent): boolean {
     }
   }
   return false;
+}
+
+/** Привязка действия и её контекст в текущем стеке (по приоритету контекстов). */
+function findBinding(actionId: string): { binding: KeyBindingDef; contextId: string } | undefined {
+  for (const context of resolutionOrder()) {
+    for (const binding of context.bindings) {
+      if (binding.command === actionId) return { binding, contextId: context.id };
+    }
+  }
+  return undefined;
+}
+
+/** Активный элемент документа; `null` — вне браузерного окружения. */
+function activeElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  return document.activeElement;
+}
+
+/** Минимальное событие программного вызова: всё, что читают обработчики действий. */
+interface SyntheticActionEvent {
+  type: 'keydown';
+  key: string;
+  code: string;
+  target: Element | null;
+  repeat: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  defaultPrevented: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+/**
+ * Синтетическое событие программного вызова: нажатия нет, но есть цель
+ * (`document.activeElement`) и безопасный `preventDefault`. Так обработчик
+ * действия пишется один — и для клавиатуры, и для палитры команд.
+ */
+function syntheticActionEvent(): KeyboardEvent {
+  const event: SyntheticActionEvent = {
+    type: 'keydown',
+    key: '',
+    code: '',
+    target: activeElement(),
+    repeat: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    defaultPrevented: false,
+    preventDefault(): void {
+      event.defaultPrevented = true;
+    },
+    stopPropagation(): void {
+      // Событию нечего всплывать: оно не проходит через DOM.
+    },
+  };
+  return event as unknown as KeyboardEvent;
+}
+
+/**
+ * Программное исполнение действия реестра по id — тем же путём, что и с
+ * клавиатуры: проверяются доступность по состоянию (требование c066e494),
+ * предикат модальности (4cf6e0b3) и класс `text` (c00c0439; цель проверки —
+ * `document.activeElement`), затем исполняется привязка действия из текущего
+ * стека контекстов. Условия СОБЫТИЯ (`when` привязки) к программному вызову не
+ * применяются: события, о котором они говорят, нет.
+ *
+ * `false` — действие не исполнено: неизвестный id, недоступно по состоянию,
+ * закрыто модальностью, привязки нет в текущем стеке контекстов либо действие
+ * класса `text` вызвано при фокусе в поле ввода (тогда дополнительно сообщение
+ * в строку статуса — программный вызов не «тихий», решение проработки).
+ *
+ * Порядок «закрыть диалог → исполнить» соблюдает вызывающий: палитра команд
+ * закрывается (снимает модальность и восстанавливает стек контекстов) ДО
+ * вызова `runAction` (элемент 659a4261, критерий К7).
+ */
+export function runAction(actionId: string): boolean {
+  const action = getAction(actionId);
+  if (action === undefined) return false;
+  if (!isActionAvailable(action)) return false;
+  const editable = isEditableTarget(activeElement());
+  if (action.scope === GLOBAL_CONTEXT_ID) {
+    if (globalBlockPredicate !== null && globalBlockPredicate()) return false;
+    if (action.class === 'text' && editable) {
+      notice(t('keymap.actionUnavailableInField'), 'info');
+      return false;
+    }
+  }
+  const found = findBinding(actionId);
+  if (found === undefined) return false;
+  const block: BlockContext = {
+    isGlobal: found.contextId === GLOBAL_CONTEXT_ID,
+    modalBlocked: globalBlockPredicate !== null && globalBlockPredicate(),
+    editable,
+  };
+  if (bindingBlock(found.binding, block) !== 'none') return false;
+  const handled = found.binding.run(syntheticActionEvent());
+  return handled !== false;
+}
+
+/** Кто перекрывает действие в текущем стеке контекстов (требование 552da9eb). */
+export interface KeyShadowing {
+  /** Контекст, перекрывающий действие: его приоритет выше. */
+  readonly byContextId: string;
+  /** Действие (id команды), перекрывающее данное. */
+  readonly byActionId: string;
+}
+
+/**
+ * Затенение действия: локальное действие перекрывает глобальное, а не теряется
+ * молча (требование 552da9eb). Идём по стеку контекстов от вершины: первая
+ * привязка с пересекающимся сочетанием, встреченная ДО привязки самого
+ * действия, и есть перекрывающая. `null` — действие выше всех (или сочетаний у
+ * него нет, или оно не объявлено в текущем стеке).
+ */
+export function shadowing(actionId: string): KeyShadowing | null {
+  const own = effectiveChords(actionId);
+  if (own.length === 0) return null;
+  const wanted = new Set(own.flatMap((chord) => chordCandidates(chord)));
+  for (const context of resolutionOrder()) {
+    for (const binding of context.bindings) {
+      if (binding.command === actionId) return null;
+      const chords = bindingChords(binding);
+      if (!chords.some((chord) => chordCandidates(chord).some((c) => wanted.has(c)))) continue;
+      return { byContextId: context.id, byActionId: binding.command };
+    }
+  }
+  return null;
 }
 
 /**
@@ -578,10 +660,11 @@ export const keymapInternals = {
     stack.length = 0;
     overlays.length = 0;
     overrides = {};
+    globalBlockPredicate = null;
   },
   /** Разбор сочетания — для проверок нормализации. */
-  parseChord,
-  codeVariants,
+  parseChord: chordInternals.parseChord,
+  codeVariants: chordInternals.codeVariants,
   /** Идентификаторы объявленных контекстов — для проверок утечки объявлений. */
   contextIds(): string[] {
     return [...contexts.keys()];

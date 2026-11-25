@@ -51,6 +51,10 @@ export const en = {
   /** Запись изменений и закрытие редактора (кнопка подтверждения «грязного» закрытия). */
   'actions.save': 'Save',
 
+  // -- Keyboard dispatcher (task 968b24e4) -------------------------------
+  /** Programmatic run of a `text`-class action while focus is in an input: the action is not executed. */
+  'keymap.actionUnavailableInField': 'The action is unavailable in a text field.',
+
   // -- Подтверждение закрытия редактора с изменениями (требование b58f6aad) -
   /** Заголовок подтверждения при закрытии редактора с несохранёнными изменениями. */
   'dialog.unsaved.title': 'Unsaved changes',

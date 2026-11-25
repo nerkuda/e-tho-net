@@ -37,6 +37,8 @@ export const zh = {
   'actions.restore': '从回收站恢复',
   'actions.select': '选择',
   'actions.save': '保存',
+  // 键盘调度器（任务 968b24e4）：焦点在输入框时以编程方式运行「文本」类操作。
+  'keymap.actionUnavailableInField': '该操作在输入框中不可用。',
   'dialog.unsaved.title': '未保存的更改',
   'dialog.unsaved.message': '数据已更改。是否保存更改？',
   'dialog.unsaved.save': '保存',

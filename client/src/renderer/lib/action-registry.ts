@@ -57,8 +57,7 @@
  *   случайно изменить данные реестра.
  */
 
-import { KEY_MODIFIERS } from './keymap-chords.js';
-import { chordCandidates, normalizeChord } from './keymap.js';
+import { KEY_MODIFIERS, chordCandidates, normalizeChord } from './keymap-chords.js';
 
 /* ------------------------------------------------------------------ *
  * Модель записи.
