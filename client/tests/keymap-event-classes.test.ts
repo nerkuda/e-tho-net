@@ -320,6 +320,42 @@ describe('lib/keymap: модификатор-онли жест', () => {
     assert.deepEqual(calls, []);
   });
 
+  it('отпускание Ctrl при зажатом Shift остаётся жестом Ctrl', () => {
+    const calls: string[] = [];
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [
+        counted({ command: 'zoom.show', chord: 'Ctrl', gesture: true }, calls),
+        counted({ command: 'zoom.hide', chord: 'Ctrl', gesture: true, event: 'keyup' }, calls),
+      ],
+    });
+    assert.equal(
+      dispatchKeyEvent(
+        keyEvent({
+          key: 'Control',
+          code: 'ControlLeft',
+          ctrlKey: true,
+          shiftKey: true,
+        }) as unknown as KeyboardEvent,
+      ),
+      true,
+      'Ctrl при зажатом Shift показывает лупу',
+    );
+    assert.equal(
+      dispatchKeyEvent(
+        keyEvent({
+          type: 'keyup',
+          key: 'Control',
+          code: 'ControlLeft',
+          shiftKey: true,
+        }) as unknown as KeyboardEvent,
+      ),
+      true,
+      'отпускание Ctrl при зажатом Shift скрывает лупу',
+    );
+    assert.deepEqual(calls, ['zoom.show', 'zoom.hide']);
+  });
+
   it('модификатор-онли сочетание не назначается пользователем', () => {
     assert.equal(normalizeChord('Ctrl'), null, 'ввод «Ctrl» не даёт сочетания');
     assert.equal(

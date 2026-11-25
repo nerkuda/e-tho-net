@@ -415,6 +415,12 @@ describe('Escape: верхний слой над диалогом (ошибка 
   });
 
   it('поле выпало из DOM с открытым списком: Escape закрывает список и не достаётся диалогу', async () => {
+    // Диалог открыт первым; список подсказок — поверх него (штатный порядок
+    // слоёв: LIFO реестра, ADR b420b08c). Раньше сценарий опирался на порядок
+    // регистрации оконных capture-слушателей; после перевода механик на
+    // диспетчер (задача 103d39f5) приоритет задаёт стек контекстов/слоёв.
+    openEditor(true);
+    assert.equal(backdrops().length, 1, 'диалог открыт');
     const host = div('form-stack');
     const input = (globalThis as any).document.createElement('input') as ShimElement;
     input.value = '';
@@ -435,10 +441,6 @@ describe('Escape: верхний слой над диалогом (ошибка 
         bodyEl().children.some((child) => child.classList.contains('type-combo-list')),
         'выпадашка открыта',
       );
-
-      // Диалог регистрируется ПОЗЖЕ списка — его слой выше в реестре.
-      openEditor(true);
-      assert.equal(backdrops().length, 1, 'диалог открыт');
 
       // Поле выпало из документа (перерисовка/отключение панели), список остался.
       host.replaceChildren();

@@ -22,7 +22,8 @@
 
 import { div, el, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
-import { pushKeyOverlay } from './keymap.js';
+import { binding, defineKeyContext, pushKeyContext, pushKeyOverlay } from './keymap.js';
+import { registerMenuActions } from './action-registry.js';
 import { nextNavIndex, resolveNavAction } from './ui/nav-core.js';
 
 /** A menu entry: leaf with `onClick` or a parent with `submenu`.
@@ -147,6 +148,8 @@ export function menuSubmenu(
 
 let roots: HTMLElement[] = [];
 let dismissers: Array<() => void> = [];
+/** Счётчик контекстов диспетчера: у каждого открытия меню свой id. */
+let menuContextSeq = 0;
 /** Владелец открытого меню (`MenuOptions.owner`); `null` — меню без владельца. */
 let currentOwner: string | null = null;
 
@@ -375,31 +378,39 @@ export function showMenuAt(
   // `Escape` принадлежит ему. Приоритет решает диспетчер (`lib/keymap.ts`,
   // ошибка 9ff6b606): `handleEscape` ответит `false`, если над меню открыт
   // поповер/другая панель, — тогда меню нажатие не трогает и не глушит.
-  // Capture-фаза нужна, чтобы опередить редактор под меню (CM6 гасит `Escape`
-  // раньше bubble-диспетчера).
+  // Привязки контекста объявлены в фазе `capture` (записи реестра
+  // `menu.close`/`menu.navigate`): иначе редактор CM6 под меню погасил бы
+  // `Escape`, а стрелки двигали бы список/холст под меню одновременно.
   const escapeOverlay = pushKeyOverlay({ id: 'menu', onEscape: () => closeMenu() });
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && !event.repeat) {
-      if (!escapeOverlay.handleEscape(event)) return;
-      event.stopImmediatePropagation();
-      return;
-    }
-    if (keyboard === null) return;
-    // Клавиатура списка выбора — в ЭТОМ ЖЕ слушателе (новый слушатель краснит
-    // сторож `guard-keymap-single-point`); ↑/↓/Enter гасятся, иначе они
-    // одновременно двигали бы список результатов/холст под меню.
-    const action = resolveNavAction(event.key);
-    const handled =
-      action === 'up' || action === 'down'
-        ? keyboard.move(action)
-        : action === 'activate'
-          ? keyboard.activate()
-          : false;
-    if (!handled) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
-  window.addEventListener('keydown', onKey, true);
+  registerMenuActions();
+  const contextId = `menu-${(menuContextSeq += 1)}`;
+  defineKeyContext({
+    id: contextId,
+    bindings: [
+      binding('menu.close', (event) => {
+        if (event.repeat) return false;
+        if (!escapeOverlay.handleEscape(event)) return false;
+        event.stopImmediatePropagation();
+        return true;
+      }),
+      binding('menu.navigate', (event) => {
+        if (keyboard === null) return false;
+        // Клавиатура списка выбора гасится до слушателей под меню: ↑/↓/Enter
+        // иначе одновременно двигали бы список результатов/холст под меню.
+        const action = resolveNavAction(event.key);
+        const handled =
+          action === 'up' || action === 'down'
+            ? keyboard.move(action)
+            : action === 'activate'
+              ? keyboard.activate()
+              : false;
+        if (!handled) return false;
+        event.stopImmediatePropagation();
+        return true;
+      }),
+    ],
+  });
+  const releaseKeys = pushKeyContext(contextId);
   window.addEventListener('mousedown', onDown, true);
   // Клик по строке списка начинается с `pointerdown`; фасад перетаскивания
   // гасит его (`preventDefault`), и совместимый `mousedown` Chromium уже не
@@ -408,7 +419,7 @@ export function showMenuAt(
   window.addEventListener('resize', onResize);
   dismissers.push(() => {
     escapeOverlay.release();
-    window.removeEventListener('keydown', onKey, true);
+    releaseKeys();
     window.removeEventListener('mousedown', onDown, true);
     window.removeEventListener('pointerdown', onDown as EventListener, true);
     window.removeEventListener('resize', onResize);

@@ -46,6 +46,7 @@ function functionBody(source: string, header: string): string {
 }
 
 const WS = read('screens/publications/workspace.ts');
+const REGISTRY = read('lib/action-registry.ts');
 const PUBL = read('screens/publications/publications.ts');
 const CARD = read('editor/publication-card.ts');
 const EDITOR = read('editor/editor.ts');
@@ -127,17 +128,25 @@ describe('5de0332d п.4: заголовки документа выровнен�
 
 describe('5de0332d п.5: Ctrl+Shift+↑/↓ сдвигает блок документа', () => {
   it('есть модификаторный хоткей и он вызывает moveBlock', () => {
-    const body = functionBody(WS, 'const onDocKeydown');
-    assert.ok(body.includes('ev.ctrlKey') && body.includes('ev.shiftKey'), 'только Ctrl+Shift');
-    assert.ok(body.includes("'ArrowUp'") && body.includes("'ArrowDown'"), 'стрелки вверх/вниз');
+    const body = functionBody(WS, 'const onMoveBlock');
+    assert.ok(
+      body.includes('ArrowUp') && body.includes('ArrowDown'),
+      'стрелки вверх/вниз (сочетание — в записи реестра действий)',
+    );
     assert.ok(body.includes('moveBlock('), 'сдвиг общим механизмом');
   });
 
-  it('слушатель в фазе перехвата — не уступает навигации списка', () => {
+  it('привязка в фазе перехвата — не уступает навигации списка', () => {
     assert.match(
       WS,
-      /docHost\.addEventListener\('keydown', onDocKeydown, \{ capture: true \}\)/,
-      'capture-фаза перехватывает стрелки до nav-core',
+      /binding\('publicationDocument\.moveBlockUp'/,
+      'сдвиг объявлен привязкой реестра, а не своим слушателем',
+    );
+    const registry = functionBody(REGISTRY, 'export const PUBLICATION_DOCUMENT_ACTION_DEFS');
+    assert.match(
+      registry,
+      /defaultChords: Object\.freeze\(\['Ctrl\+Shift\+ArrowUp'\]\)[\s\S]*?phase: 'capture'/,
+      'Ctrl+Shift+↑ в фазе capture перехватывает стрелки до nav-core',
     );
   });
 });

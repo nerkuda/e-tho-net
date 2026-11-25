@@ -637,6 +637,245 @@ export function registerFieldActions(): void {
   defineActions(FIELD_ACTION_DEFS);
 }
 
+/* ------------------------------------------------------------------ *
+ * Записи механизмов, переведённых на диспетчер (задача 103d39f5).
+ *
+ * До перевода capture-`Escape` слоёв, шорткаты каркаса диалога, клавиатура
+ * меню/выпадашки, жесты лупы и предпросмотра, клавиши документа публикации
+ * жили локальными `keydown`/`keyup`-слушателями — категория `mechanism`
+ * белого списка сторожа `guard-keymap-single-point`. Теперь сочетания и
+ * модификатор-онли жесты объявлены здесь (требование f806ea75), а контексты
+ * диспетчера ссылаются на записи через `keymap.binding`. `phase`/`event`/
+ * `gesture` — часть модели записи (требования e965c36e, 79c56a46).
+ *
+ * Области (`scope`) соответствуют контекстам диспетчера: 'dialog', 'menu',
+ * 'suggest', 'image-zoom', 'hover-preview', 'publication-document'. Жестам
+ * (`gesture: true`) назначаемое сочетание не нужно: их `chord` — канонический
+ * набор модификаторов (`Ctrl`), а `event: 'keyup'` описывает парное отпускание.
+ * ------------------------------------------------------------------ */
+
+/** Область клавиатуры каркаса модального диалога. */
+export const DIALOG_ACTION_SCOPE = 'dialog';
+
+/** Область клавиатуры общего меню (включая профиль `keyboard`). */
+export const MENU_ACTION_SCOPE = 'menu';
+
+/** Область клавиатуры выпадашки подсказок. */
+export const SUGGEST_ACTION_SCOPE = 'suggest';
+
+/** Область жестов лупы Ctrl+hover. */
+export const IMAGE_ZOOM_ACTION_SCOPE = 'image-zoom';
+
+/** Область жестов Ctrl+hover-предпросмотра. */
+export const HOVER_PREVIEW_ACTION_SCOPE = 'hover-preview';
+
+/** Область клавиатуры документа публикации. */
+export const PUBLICATION_DOCUMENT_ACTION_SCOPE = 'publication-document';
+
+/** Записи клавиатуры каркаса диалога. */
+export const DIALOG_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'dialog.close',
+    titleKey: 'action.dialog.close',
+    scopeTitleKey: 'action.scope.dialog',
+    scope: DIALOG_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+    // Capture: каркас обязан обогнать keymap редактора/поля под диалогом, как
+    // прежний capture-слушатель `window`; приоритет слоя решает handleEscape.
+    phase: 'capture',
+  }),
+  Object.freeze({
+    id: 'dialog.confirm',
+    titleKey: 'action.dialog.confirm',
+    scopeTitleKey: 'action.scope.dialog',
+    scope: DIALOG_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Enter', 'Meta+Enter']),
+  }),
+  Object.freeze({
+    id: 'dialog.apply',
+    titleKey: 'action.dialog.apply',
+    scopeTitleKey: 'action.scope.dialog',
+    scope: DIALOG_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Shift+Enter']),
+  }),
+  Object.freeze({
+    id: 'dialog.applyAndFocus',
+    titleKey: 'action.dialog.applyAndFocus',
+    scopeTitleKey: 'action.scope.dialog',
+    scope: DIALOG_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Shift+Enter', 'Shift+Meta+Enter']),
+  }),
+  Object.freeze({
+    id: 'dialog.cycleFocus',
+    titleKey: 'action.dialog.cycleFocus',
+    scopeTitleKey: 'action.scope.dialog',
+    scope: DIALOG_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Tab', 'Shift+Tab']),
+  }),
+  Object.freeze({
+    id: 'dialog.moveFocus',
+    titleKey: 'action.dialog.moveFocus',
+    scopeTitleKey: 'action.scope.dialog',
+    scope: DIALOG_ACTION_SCOPE,
+    defaultChords: Object.freeze(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']),
+  }),
+]);
+
+/** Записи клавиатуры меню. */
+export const MENU_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'menu.close',
+    titleKey: 'action.menu.close',
+    scopeTitleKey: 'action.scope.menu',
+    scope: MENU_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+    phase: 'capture',
+  }),
+  Object.freeze({
+    id: 'menu.navigate',
+    titleKey: 'action.menu.navigate',
+    scopeTitleKey: 'action.scope.menu',
+    scope: MENU_ACTION_SCOPE,
+    // ↑/↓/Enter гасятся до слушателей под меню (прежний capture-слушатель).
+    defaultChords: Object.freeze(['ArrowUp', 'ArrowDown', 'Enter']),
+    phase: 'capture',
+  }),
+]);
+
+/** Записи клавиатуры выпадашки подсказок. */
+export const SUGGEST_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'suggest.close',
+    titleKey: 'action.suggest.close',
+    scopeTitleKey: 'action.scope.suggest',
+    scope: SUGGEST_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+    phase: 'capture',
+  }),
+]);
+
+/** Записи жестов лупы (Ctrl-нажатие показывает, отпускание скрывает). */
+export const IMAGE_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'imageZoom.show',
+    titleKey: 'action.imageZoom.show',
+    scopeTitleKey: 'action.scope.imageZoom',
+    scope: IMAGE_ZOOM_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl']),
+    gesture: true,
+  }),
+  Object.freeze({
+    id: 'imageZoom.hide',
+    titleKey: 'action.imageZoom.hide',
+    scopeTitleKey: 'action.scope.imageZoom',
+    scope: IMAGE_ZOOM_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl']),
+    gesture: true,
+    event: 'keyup',
+  }),
+  Object.freeze({
+    id: 'imageZoom.close',
+    titleKey: 'action.imageZoom.close',
+    scopeTitleKey: 'action.scope.imageZoom',
+    scope: IMAGE_ZOOM_ACTION_SCOPE,
+    // Capture: отмена ещё не показанной лупы и закрытие показанной не должны
+    // теряться, когда keymap редактора под курсором гасит Escape (ошибка
+    // 9ff6b606). Чьё нажатие — решает слой реестра через `handleEscape`.
+    defaultChords: Object.freeze(['Escape']),
+    phase: 'capture',
+  }),
+]);
+
+/** Записи жестов Ctrl+hover-предпросмотра и отмены отложенного открытия. */
+export const HOVER_PREVIEW_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'hoverPreview.show',
+    titleKey: 'action.hoverPreview.show',
+    scopeTitleKey: 'action.scope.hoverPreview',
+    scope: HOVER_PREVIEW_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl']),
+    gesture: true,
+  }),
+  Object.freeze({
+    id: 'hoverPreview.hide',
+    titleKey: 'action.hoverPreview.hide',
+    scopeTitleKey: 'action.scope.hoverPreview',
+    scope: HOVER_PREVIEW_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl']),
+    gesture: true,
+    event: 'keyup',
+  }),
+  Object.freeze({
+    id: 'hoverPreview.cancel',
+    titleKey: 'action.hoverPreview.cancel',
+    scopeTitleKey: 'action.scope.hoverPreview',
+    scope: HOVER_PREVIEW_ACTION_SCOPE,
+    // Capture: отмена отложенного открытия не должна теряться, даже если
+    // редактор поля погасил Escape (прежний document-слушатель его видел).
+    defaultChords: Object.freeze(['Escape']),
+    phase: 'capture',
+  }),
+]);
+
+/** Записи клавиатуры документа публикации. */
+export const PUBLICATION_DOCUMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'publicationDocument.moveBlockUp',
+    titleKey: 'action.publicationDocument.moveUp',
+    scopeTitleKey: 'action.scope.publicationDocument',
+    scope: PUBLICATION_DOCUMENT_ACTION_SCOPE,
+    // Capture: обгоняет навигацию списка документа (прежний capture-слушатель
+    // на docHost), которая трактует стрелки независимо от модификаторов.
+    defaultChords: Object.freeze(['Ctrl+Shift+ArrowUp']),
+    phase: 'capture',
+  }),
+  Object.freeze({
+    id: 'publicationDocument.moveBlockDown',
+    titleKey: 'action.publicationDocument.moveDown',
+    scopeTitleKey: 'action.scope.publicationDocument',
+    scope: PUBLICATION_DOCUMENT_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Shift+ArrowDown']),
+    phase: 'capture',
+  }),
+  Object.freeze({
+    id: 'publicationDocument.back',
+    titleKey: 'action.publicationDocument.back',
+    scopeTitleKey: 'action.scope.publicationDocument',
+    scope: PUBLICATION_DOCUMENT_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Backspace']),
+  }),
+]);
+
+/** Регистрирует записи клавиатуры каркаса диалога (идемпотентно). */
+export function registerDialogActions(): void {
+  defineActions(DIALOG_ACTION_DEFS);
+}
+
+/** Регистрирует записи клавиатуры меню (идемпотентно). */
+export function registerMenuActions(): void {
+  defineActions(MENU_ACTION_DEFS);
+}
+
+/** Регистрирует записи клавиатуры выпадашки подсказок (идемпотентно). */
+export function registerSuggestActions(): void {
+  defineActions(SUGGEST_ACTION_DEFS);
+}
+
+/** Регистрирует записи жестов лупы (идемпотентно). */
+export function registerImageZoomActions(): void {
+  defineActions(IMAGE_ZOOM_ACTION_DEFS);
+}
+
+/** Регистрирует записи жестов предпросмотра (идемпотентно). */
+export function registerHoverPreviewActions(): void {
+  defineActions(HOVER_PREVIEW_ACTION_DEFS);
+}
+
+/** Регистрирует записи клавиатуры документа публикации (идемпотентно). */
+export function registerPublicationDocumentActions(): void {
+  defineActions(PUBLICATION_DOCUMENT_ACTION_DEFS);
+}
+
 /** Тестовый слой: сброс реестра между проверками. */
 export const actionRegistryInternals = {
   reset(): void {

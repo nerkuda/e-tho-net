@@ -17,7 +17,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { keymapInternals } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 const windowListeners: Array<{ type: string; listener: (event: any) => void }> = [];
 
@@ -69,9 +71,14 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const { div } = await import('../src/renderer/lib/dom.js');
 const { uiTabs } = await import('../src/renderer/lib/ui/tabs.js');
 
-/** Число `keydown`-слушателей окна — каркас вешает/снимает их на каждый диалог. */
+/** Число `keydown`-слушателей окна — страж утечки: каркас их больше не держит. */
 function keydownListenerCount(): number {
   return windowListeners.filter((l) => l.type === 'keydown').length;
+}
+
+/** Объявленные контексты клавиатуры каркаса диалога (задача 103d39f5). */
+function dialogContextCount(): number {
+  return keymapInternals.contextIds().filter((id) => id.startsWith('dialog-')).length;
 }
 
 function body(): ShimElement {
@@ -106,9 +113,7 @@ function pressKey(key: string, overrides: KeyOverrides = {}): void {
       event.defaultPrevented = true;
     },
   };
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }
 
 interface Editor {
@@ -172,38 +177,40 @@ describe('прямая очистка при закрытии диалога (0c
   it('Esc резолвит промис promptDialog и снимает слушатели', async () => {
     installShim();
     drainDialogs();
-    const baseline = keydownListenerCount();
+    const baseline = dialogContextCount();
+    const baselineKeydowns = keydownListenerCount();
     const promise = promptDialog('Имя', 'Подпись');
     assert.equal(backdrops().length, 1, 'диалог открыт');
-    assert.ok(keydownListenerCount() > baseline, 'каркас повесил слушатели');
+    assert.ok(dialogContextCount() > baseline, 'каркас объявил контекст клавиатуры и поднял его');
 
     pressKey('Escape');
     await assert.doesNotReject(promise);
     assert.equal(await promise, null, 'Esc — отмена, промис резолвится null');
     assert.equal(backdrops().length, 0, 'подложка убрана из DOM');
-    assert.equal(keydownListenerCount(), baseline, 'слушатели сняты (не через DOM-событие)');
+    assert.equal(dialogContextCount(), baseline, 'контекст снят (не через DOM-событие)');
+    assert.equal(keydownListenerCount(), baselineKeydowns, 'оконных слушателей не прибавилось');
   });
 
-  it('× резолвит промис confirmDialog и снимает слушатели', async () => {
+  it('× резолвит промис confirmDialog и снимает контекст', async () => {
     installShim();
     drainDialogs();
-    const baseline = keydownListenerCount();
+    const baseline = dialogContextCount();
     const promise = confirmDialog('Подтверждение', 'Точно?');
     clickClose(topDialog());
     assert.equal(await promise, false, '× — отказ, промис резолвится false');
     assert.equal(backdrops().length, 0, 'подложка убрана из DOM');
-    assert.equal(keydownListenerCount(), baseline, 'слушатели сняты');
+    assert.equal(dialogContextCount(), baseline, 'контекст снят');
   });
 
-  it('closeDialog тоже гонит очистку: onClose зовётся один раз, слушатели сняты', async () => {
+  it('closeDialog тоже гонит очистку: onClose зовётся один раз, контекст снят', async () => {
     installShim();
     drainDialogs();
-    const baseline = keydownListenerCount();
+    const baseline = dialogContextCount();
     const promise = confirmDialog('Подтверждение', 'Точно?');
     closeDialog();
     assert.equal(await promise, false, 'closeDialog завершает диалог как отказ');
     assert.equal(backdrops().length, 0);
-    assert.equal(keydownListenerCount(), baseline, 'слушатели сняты');
+    assert.equal(dialogContextCount(), baseline, 'контекст снят');
   });
 
   it('фокус возвращается в поле редактора после «Отменить закрытие» (живой сценарий)', () => {

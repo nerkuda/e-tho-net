@@ -5,18 +5,20 @@
  * Профиль обслуживает список выбора привязки дневниковой записи: контейнер —
  * ARIA `listbox`, строки — `option` с `aria-selected`, ↑/↓ двигают подсвеченный
  * пункт с ПРОПУСКОМ недоступных, Enter выбирает его, Esc закрывает меню. Клавиши
- * гасятся в существующем capture-слушателе `showMenuAt`: иначе стрелки
+ * гасятся в контексте меню общего диспетчера (`lib/keymap.ts`, записи реестра
+ * `menu.close`/`menu.navigate` в фазе `capture`, задача 103d39f5): иначе стрелки
  * одновременно двигали бы список результатов/холст под меню.
  *
  * Зачем поведенческий тест (замечание приёмки 1): до него профиль проверялся
  * только GUI-сценарием стенда — потеря ↓/Enter оставалась незамеченной в
  * обычном прогоне. Здесь меню строится на общем DOM-шиме, а клавиши приходят
- * тем же путём, что из окна (capture-слушатель `window`).
+ * тем же путём, что из окна (capture/bubble-фазы диспетчера).
  */
 
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import { dispatchKeyEvent, keymapInternals } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -55,23 +57,30 @@ function installShim(): void {
   };
 }
 
-/** Клавиатурное событие окна и счётчики гашения. */
-function keydown(key: string): { prevented: number; stopped: number } {
-  const calls = { prevented: 0, stopped: 0 };
+/** Клавиатурное событие через диспетчер: сначала capture, затем bubble. */
+function keydown(key: string): { prevented: number; handled: boolean } {
+  const calls = { prevented: 0 };
   const event = {
     type: 'keydown',
     key,
+    code: key,
     target: body,
     repeat: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    defaultPrevented: false,
     preventDefault: (): void => {
       calls.prevented += 1;
+      (event as { defaultPrevented: boolean }).defaultPrevented = true;
     },
-    stopImmediatePropagation: (): void => {
-      calls.stopped += 1;
-    },
+    stopImmediatePropagation: (): void => undefined,
   };
-  for (const listener of [...(windowListeners.get('keydown') ?? [])]) listener(event);
-  return calls;
+  const handled =
+    dispatchKeyEvent(event as unknown as KeyboardEvent, 'capture') ||
+    dispatchKeyEvent(event as unknown as KeyboardEvent, 'bubble');
+  return { prevented: calls.prevented, handled };
 }
 
 /** Строки-пункты открытого меню (прямые дети корня). */
@@ -86,6 +95,7 @@ function selected(root: ShimElement): boolean[] {
 
 beforeEach(async () => {
   installShim();
+  keymapInternals.reset();
   menu = await import('../src/renderer/lib/menu.js');
   menu.closeMenu();
 });
@@ -129,7 +139,7 @@ describe('меню: клавиатурный профиль списка выб�
     const down = keydown('ArrowDown');
     assert.deepEqual(selected(root), [false, false, true], '↓ через недоступный — к третьему');
     assert.equal(down.prevented, 1, '↓ погашена: не двигает список под меню');
-    assert.equal(down.stopped, 1, '↓ не доходит до слоёв ниже меню');
+    assert.equal(down.handled, true, '↓ обработана контекстом меню, а не слоями ниже');
 
     keydown('ArrowUp');
     assert.deepEqual(selected(root), [true, false, false], '↑ возвращает на первый доступный');
@@ -168,7 +178,7 @@ describe('меню: клавиатурный профиль списка выб�
     assert.deepEqual(chosen, ['второй'], 'Enter выполняет команду подсвеченного пункта');
     assert.equal(menu.isMenuOpen(), false, 'выбор закрывает меню');
     assert.equal(enter.prevented, 1, 'Enter погашен — не активирует строку под меню');
-    assert.equal(enter.stopped, 1, 'Enter не доходит до слоёв ниже меню');
+    assert.equal(enter.handled, true, 'Enter обработан контекстом меню');
     assert.equal(rows(root).length, 2, 'строки меню не пересобирались');
   });
 
@@ -196,7 +206,7 @@ describe('меню: клавиатурный профиль списка выб�
 
     const down = keydown('ArrowDown');
     assert.equal(down.prevented, 0, 'стрелка остаётся слоям ниже меню');
-    assert.equal(down.stopped, 0, 'событие не гасится');
+    assert.equal(down.handled, false, 'событие не гасится');
   });
 
   it('недоступный пункт нельзя выбрать Enter-ом', () => {

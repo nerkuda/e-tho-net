@@ -91,6 +91,56 @@ export const en = {
   /** Action name "cancel the task row edit" (Esc). */
   'action.taskRow.cancel': 'Cancel task row edit',
 
+  // -- Action registry: dispatcher-backed mechanics (task 103d39f5) -------
+  /** "Dialog" action scope name (modal dialog frame keyboard). */
+  'action.scope.dialog': 'Dialog',
+  /** "Menu" action scope name (shared menu keyboard). */
+  'action.scope.menu': 'Menu',
+  /** "Dropdown suggestions" action scope name. */
+  'action.scope.suggest': 'Dropdown suggestions',
+  /** "Magnifier" action scope name (Ctrl+hover image zoom). */
+  'action.scope.imageZoom': 'Magnifier',
+  /** "Preview" action scope name (Ctrl+hover content preview). */
+  'action.scope.hoverPreview': 'Preview',
+  /** "Publication document" action scope name. */
+  'action.scope.publicationDocument': 'Publication document',
+  /** Action name "close the dialog" (Esc). */
+  'action.dialog.close': 'Close dialog',
+  /** Action name "confirm the dialog" (Ctrl+Enter). */
+  'action.dialog.confirm': 'Confirm',
+  /** Action name "apply without closing" (Shift+Enter). */
+  'action.dialog.apply': 'Apply without closing',
+  /** Action name "apply and move on" (Ctrl+Shift+Enter). */
+  'action.dialog.applyAndFocus': 'Apply and move on',
+  /** Action name "cycle dialog elements" (Tab/Shift+Tab). */
+  'action.dialog.cycleFocus': 'Cycle dialog elements',
+  /** Action name "move between dialog buttons" (arrow keys). */
+  'action.dialog.moveFocus': 'Move between dialog buttons',
+  /** Action name "close the menu" (Esc). */
+  'action.menu.close': 'Close menu',
+  /** Action name "navigate the menu" (↑/↓/Enter). */
+  'action.menu.navigate': 'Navigate the menu',
+  /** Action name "close the suggestions" (Esc). */
+  'action.suggest.close': 'Close suggestions',
+  /** Gesture name "show the magnifier" (Ctrl press). */
+  'action.imageZoom.show': 'Show magnifier',
+  /** Gesture name "hide the magnifier" (Ctrl release). */
+  'action.imageZoom.hide': 'Hide magnifier',
+  /** Action name "close/cancel the magnifier" (Esc). */
+  'action.imageZoom.close': 'Close magnifier',
+  /** Gesture name "show the preview" (Ctrl press). */
+  'action.hoverPreview.show': 'Show preview',
+  /** Gesture name "hide the preview" (Ctrl release). */
+  'action.hoverPreview.hide': 'Hide preview',
+  /** Gesture name "cancel the pending preview" (Esc). */
+  'action.hoverPreview.cancel': 'Cancel preview',
+  /** Action name "move the block up" (Ctrl+Shift+↑). */
+  'action.publicationDocument.moveUp': 'Move block up',
+  /** Action name "move the block down" (Ctrl+Shift+↓). */
+  'action.publicationDocument.moveDown': 'Move block down',
+  /** Action name "go back to the publication list" (Ctrl+Backspace). */
+  'action.publicationDocument.back': 'Back to publications',
+
   // -- Подтверждение закрытия редактора с изменениями (требование b58f6aad) -
   /** Заголовок подтверждения при закрытии редактора с несохранёнными изменениями. */
   'dialog.unsaved.title': 'Unsaved changes',

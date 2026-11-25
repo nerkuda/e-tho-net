@@ -38,6 +38,7 @@ import {
   resolveLegacyWikiCandidates,
 } from '../src/renderer/editor/wiki-link-resolver.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -215,16 +216,20 @@ describe('ветка «создать»: просмотр не отказыва�
       );
 
       // Отказ (Esc) завершает поток без создания — и без залипшего промиса.
-      for (const { type, listener } of [...windowListeners]) {
-        if (type === 'keydown') {
-          listener({
-            key: 'Escape',
-            preventDefault: () => undefined,
-            stopPropagation: () => undefined,
-            stopImmediatePropagation: () => undefined,
-          });
-        }
-      }
+      // Нажатие идёт тем же путём, что из окна: через диспетчер (задача 103d39f5).
+      pressThroughDispatcher({
+        type: 'keydown',
+        key: 'Escape',
+        code: 'Escape',
+        repeat: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        metaKey: false,
+        preventDefault: () => undefined,
+        stopPropagation: () => undefined,
+        stopImmediatePropagation: () => undefined,
+      });
       await flow;
       assert.equal(created, false);
     } finally {

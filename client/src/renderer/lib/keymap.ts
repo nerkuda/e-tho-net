@@ -534,6 +534,26 @@ function modifierOnlyChord(event: KeyboardEvent): string | null {
 }
 
 /**
+ * Совпадает ли gesture-привязка с модификатор-онли событием (требование
+ * 79c56a46). Жест из ОДНОГО модификатора сверяется с нажатой/отпущенной
+ * клавишей, а не с полным набором удержанных: отпускание `Ctrl` при зажатом
+ * `Shift` остаётся жестом `Ctrl` (хвост приёмки acb882ac — задача 103d39f5).
+ * Жест из нескольких модификаторов требует точного набора.
+ */
+function gestureBindingMatches(
+  binding: KeyBindingDef,
+  event: KeyboardEvent,
+  gestureChord: string | null,
+): boolean {
+  if (gestureChord === null || event.repeat || !bindingGesture(binding)) return false;
+  const trigger = MODIFIER_BY_KEY[event.key];
+  return bindingChords(binding).some((chord) => {
+    if (chord === gestureChord) return true;
+    return trigger !== undefined && !chord.includes('+') && chord === trigger;
+  });
+}
+
+/**
  * Разрешает событие клавиатуры по стеку контекстов. Возвращает `true`, если
  * команда обработана (тогда диспетчер зовёт `preventDefault`). Чистая функция
  * без DOM — тестовый слой для {@link installKeymap}.
@@ -581,17 +601,15 @@ export function dispatchKeyEvent(event: KeyboardEvent, phase: KeyPhase = 'bubble
     for (const binding of context.bindings) {
       if (bindingEvent(binding) !== eventType) continue;
       if (bindingPhase(binding) !== phase) continue;
-      const gestureMatch =
-        gestureChord !== null &&
-        !event.repeat &&
-        bindingGesture(binding) &&
-        bindingChords(binding).includes(gestureChord);
+      const gestureMatch = gestureBindingMatches(binding, event, gestureChord);
       if (!gestureMatch && !bindingMatches(binding, candidates)) continue;
       if (binding.when !== undefined && !binding.when(event)) continue;
       if (bindingBlock(binding, block) !== 'none') continue;
       const handled = binding.run(event);
       if (handled === false) continue;
-      event.preventDefault();
+      // Обработчик мог погасить событие сам (например, слой Escape через
+      // `handleEscape`) — повторный вызов `preventDefault` не нужен.
+      if (!event.defaultPrevented) event.preventDefault();
       return true;
     }
   }
@@ -716,10 +734,19 @@ export interface KeyShadowing {
 export function shadowing(actionId: string): KeyShadowing | null {
   const own = effectiveChords(actionId);
   if (own.length === 0) return null;
+  const ownBinding = findBinding(actionId)?.binding;
+  if (ownBinding === undefined) return null;
+  // Жест не назначается и в занятости не участвует (требование fcdb8447).
+  if (bindingGesture(ownBinding)) return null;
+  const ownEvent = bindingEvent(ownBinding);
+  const ownPhase = bindingPhase(ownBinding);
   const wanted = new Set(own.flatMap((chord) => chordCandidates(chord)));
   for (const context of resolutionOrder()) {
     for (const binding of context.bindings) {
       if (binding.command === actionId) return null;
+      // Привязки разных фаз/типов события не конкурируют за одно нажатие
+      // (задача acb882ac): затенение считается только внутри фазы и типа.
+      if (bindingEvent(binding) !== ownEvent || bindingPhase(binding) !== ownPhase) continue;
       const chords = bindingChords(binding);
       if (!chords.some((chord) => chordCandidates(chord).some((c) => wanted.has(c)))) continue;
       return { byContextId: context.id, byActionId: binding.command };

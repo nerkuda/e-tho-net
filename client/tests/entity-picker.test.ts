@@ -42,6 +42,7 @@ import {
 import { store } from '../src/renderer/state.js';
 import { dispatchKeyEvent } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -278,9 +279,7 @@ function installShim(): { body: ShimElement; pressEscape: () => void } {
         event.defaultPrevented = true;
       },
     };
-    for (const { type, listener } of [...windowListeners]) {
-      if (type === 'keydown') listener(event);
-    }
+    pressThroughDispatcher(event);
   };
   return { body, pressEscape };
 }

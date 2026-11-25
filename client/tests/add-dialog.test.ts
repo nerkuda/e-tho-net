@@ -27,6 +27,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,9 +75,7 @@ const windowListeners: Array<{ type: string; listener: (event: any) => void }> =
 /** Нажатие Esc — реальный путь каркаса: его `keydown`-слушатель закрывает диалог. */
 function pressEscape(): void {
   const event = key('Escape');
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }
 
 /** Нажатие через диспетчер контекстов: фокус кладёт контекст элемента на стек. */

@@ -16,13 +16,15 @@
  *
  * Категории инвентаря:
  *  - `boundary`   — вне границ задачи fd3d84f4 (каталог `editor/**`).
- *  - `mechanism`  — механизм диспетчера (заморожен) физически не выражает
- *                   событие: capture-фаза (порядок обгона `defaultPrevented`),
- *                   событие без не-модификаторной клавиши (`Ctrl`-press),
- *                   `keyup`, element-scoped `stopPropagation`.
  *  - `element`    — клавиатурный контракт WAI-ARIA самого виджета: событие
  *                   принадлежит его фокусируемому элементу и обрабатывается на
  *                   нём (кандидат на миграцию в волнах fd3d84f4).
+ *
+ * Прежняя категория `mechanism` («диспетчер физически не выражает событие»)
+ * упразднена задачей 103d39f5: capture-фаза, `keyup` и модификатор-онли жесты
+ * выражены моделью привязки (`phase`, `event`, `gesture`), а локальные
+ * слушатели механик переведены в контексты диспетчера. Новый `mechanism`-случай
+ * — повод расширять модель диспетчера, а не белый список.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -83,57 +85,21 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     reason: 'Capture-перехват нажатия для записи сочетания — задача исключает editor/**.',
   },
 
-  // --- mechanism: механизм диспетчера не выражает событие -------------------
+  // --- element: клавиатурный контракт самого виджета ------------------------
   {
     file: 'lib/dialog.ts',
-    count: 7,
-    category: 'mechanism',
-    reason:
-      'Каркас модального диалога: capture-Escape стопки (уступает верхнему слою через реестр `lib/keymap.ts`), Ctrl+Enter/Shift+Enter/Ctrl+Shift+Enter, focus-trap Tab, стрелки по кнопкам. Порядок задаёт capture-фаза и обгон через defaultPrevented; диспетчер — один bubble-слушатель на window и не выражает capture/стопку.',
-  },
-  {
-    file: 'lib/menu.ts',
     count: 1,
-    category: 'mechanism',
+    category: 'element',
     reason:
-      'Capture-Escape меню: должен опередить редактор под меню (CM6 гасит Escape раньше bubble-диспетчера). Чьё это нажатие, решает реестр слоёв диспетчера — `handleEscape` (ошибка 9ff6b606).',
+      'Enter в поле ввода каркаса диалога (промпт): событие принадлежит фокусируемому элементу и обрабатывается на нём; шорткаты каркаса (Escape, Ctrl+Enter, Shift+Enter, Ctrl+Shift+Enter, Tab, стрелки) переведены в контекст диспетчера (задача 103d39f5).',
   },
   {
     file: 'lib/suggest-dropdown.ts',
-    count: 3,
-    category: 'mechanism',
-    reason:
-      'Capture-Escape выпадашки (оконный слушатель; должен опередить редактор поля) плюс element-scoped обработчики поля ввода (↑/↓, Enter, Tab, ←/→). Приоритет Escape решает реестр слоёв диспетчера — `handleEscape`.',
-  },
-  {
-    file: 'screens/publications/workspace.ts',
-    count: 2,
-    category: 'mechanism',
-    reason: 'Capture-слушатель на docHost документа публикации плюс document-слушатель.',
-  },
-  {
-    file: 'lib/hover-preview.ts',
     count: 1,
-    category: 'mechanism',
+    category: 'element',
     reason:
-      'Глобальный жест предпросмотра: `Escape`/нажатие `Ctrl` БЕЗ не-модификаторной клавиши (у диспетчера такое событие не даёт ни одного сочетания) плюс парный `keyup`.',
+      'Клавиатура поля ввода выпадашки (↑/↓, Enter, Tab/Shift+Tab, ←/→) — событие принадлежит фокусируемому полю; оконный capture-Escape переведён в контекст диспетчера (задача 103d39f5).',
   },
-  {
-    file: 'lib/image-zoom.ts',
-    count: 1,
-    category: 'mechanism',
-    reason:
-      'Глобальный жест лупы: `Escape` показанной лупы (через `handleEscape` реестра слоёв диспетчера — приоритет верхнего слоя) и нажатие `Ctrl` БЕЗ не-модификаторной клавиши (у диспетчера такое событие не даёт ни одного сочетания) + парный `keyup`.',
-  },
-  {
-    file: 'lib/month-calendar.ts',
-    count: 1,
-    category: 'mechanism',
-    reason:
-      'Capture-Escape поля года (`window`, capture-фаза): должен обогнать capture-Escape каркаса диалога, зарегистрированный позже, и погасить нажатие до него. Диспетчер — один bubble-слушатель на window и capture-порядок не выражает. Поле года (Enter/Escape) переведено на диспетчер (волна 2).',
-  },
-
-  // --- element: клавиатурный контракт самого виджета ------------------------
   {
     file: 'lib/filter-tree.ts',
     count: 1,
@@ -314,6 +280,7 @@ const ESCAPE_OVERLAY_MODULES: readonly string[] = [
   'lib/ui/popover.ts',
   'lib/suggest-dropdown.ts',
   'lib/image-zoom.ts',
+  'lib/month-calendar.ts',
   'editor/comment-search.ts',
   'editor/markdown-field.ts',
 ];

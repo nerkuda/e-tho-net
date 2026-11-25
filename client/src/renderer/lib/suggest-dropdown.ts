@@ -28,9 +28,10 @@
  * `lib/keymap.ts`; ADR `b420b08c`). `Escape` разрешается диспетчером: верхний
  * слой (список, меню, поповер) получает нажатие первым, каркас диалога под ним
  * уступает — поэтому одного Esc достаточно, чтобы закрыть только список
- * (ошибка 9ff6b606). Дополнительно выпадашка ставит оконный capture-слушатель
- * `keydown`: он опережает редактор CM6 под списком, но чьё это нажатие, решает
- * слой через `handleEscape` — не-верхний слой нажатие не трогает и не глушит.
+ * (ошибка 9ff6b606). Esc описан привязкой `suggest.close` контекста диспетчера
+ * в фазе `capture` (запись реестра, задача 103d39f5): она опережает keymap CM6
+ * под списком, но чьё это нажатие, решает слой через `handleEscape` —
+ * не-верхний слой нажатие не трогает и не глушит.
  *
  * Модуль не подключает себя к полям — подключение делает веха 4 (задача
  * 77e7cafd). Потолок истории «10 значений» — дело источника
@@ -50,7 +51,15 @@
 import type { LinkStyle } from '@etn/shared';
 
 import { div, el, positionBodyDropdown, span } from './dom.js';
-import { pushKeyOverlay, type KeyOverlayHandle } from './keymap.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  undefineKeyContext,
+  type KeyOverlayHandle,
+} from './keymap.js';
+import { registerSuggestActions } from './action-registry.js';
 import { choiceControl } from './ui/choice-row.js';
 import { svgIcon, type IconName } from './ui/icon.js';
 import { buildLinkEndIcon, type LinkEndIconSpec } from './property-list.js';
@@ -257,6 +266,9 @@ function navIndex(cursor: number | null, count: number, delta: 1 | -1): number |
 /** Порог близости к нижней границе списка, px: ближе — догружаем порцию. */
 const SUGGEST_SCROLL_THRESHOLD_PX = 48;
 
+/** Счётчик контекстов диспетчера: у каждой открытой выпадашки свой id. */
+let suggestContextSeq = 0;
+
 /** Опции сборки одной строки списка (см. {@link buildSuggestRow}). */
 export interface SuggestRowOptions {
   /**
@@ -415,6 +427,9 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
    * (`handleEscape`).
    */
   let escapeOverlay: KeyOverlayHandle | null = null;
+  /** Снятие контекста клавиатуры выпадашки (задача 103d39f5). */
+  let releaseSuggestKeys: (() => void) | null = null;
+  let suggestContextId: string | null = null;
   /** Строки в порядке отображения (заголовки групп не считаются). */
   let rows: HTMLElement[] = [];
   /** Вариант каждой строки — параллельно {@link rows}. */
@@ -483,6 +498,12 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     }
     escapeOverlay?.release();
     escapeOverlay = null;
+    releaseSuggestKeys?.();
+    releaseSuggestKeys = null;
+    if (suggestContextId !== null) {
+      undefineKeyContext(suggestContextId);
+      suggestContextId = null;
+    }
     rows = [];
     rowEntries = [];
     cursor = null;
@@ -624,6 +645,27 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
           return true;
         },
       });
+      if (releaseSuggestKeys === null) {
+        // Контекст живёт вместе с открытым списком: Escape закрывает его через
+        // слой реестра (приоритет LIFO), capture-фаза обгоняет keymap CM6 под
+        // выпадашкой — прежний `window`-слушатель переведён в диспетчер
+        // (задача 103d39f5).
+        registerSuggestActions();
+        const contextId = `suggest-${(suggestContextSeq += 1)}`;
+        suggestContextId = contextId;
+        defineKeyContext({
+          id: contextId,
+          bindings: [
+            binding('suggest.close', (event) => {
+              if (event.repeat) return false;
+              if (escapeOverlay?.handleEscape(event) !== true) return false;
+              event.stopImmediatePropagation();
+              return true;
+            }),
+          ],
+        });
+        releaseSuggestKeys = pushKeyContext(contextId);
+      }
     } else {
       box.scrollTop = prevScroll;
     }
@@ -698,13 +740,11 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     if (windowWired) return;
     windowWired = true;
     window.addEventListener('mousedown', onWinDown, true);
-    window.addEventListener('keydown', onWinKey, true);
   };
   const unwireWindow = (): void => {
     if (!windowWired) return;
     windowWired = false;
     window.removeEventListener('mousedown', onWinDown, true);
-    window.removeEventListener('keydown', onWinKey, true);
   };
 
   /** Клик мимо (вне поля и списка) закрывает список. */
@@ -722,37 +762,6 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     if (event.target === input) return;
     if (event.target !== null && list.contains(event.target as Node)) return;
     close();
-  };
-
-  /**
-   * Esc: пока список открыт и выше него нет другого слоя, нажатие принадлежит
-   * списку. Приоритет решает диспетчер: `escapeOverlay.handleEscape` вернёт
-   * `false`, если над списком открыт поповер/меню, — тогда нажатие не глушится.
-   * Capture-фаза нужна, чтобы опередить редактор CM6 под выпадашкой.
-   */
-  const onWinKey = (event: KeyboardEvent): void => {
-    if (!input.isConnected) {
-      // Поле выпало из DOM при открытом списке (перерисованный редактор,
-      // закрытый диалог, отключённая панель кэшированной вкладки): мёртвый
-      // список закрываем и `Escape` поглощаем сами. Иначе то же нажатие
-      // обработает диалог, зарегистрированный позже, — двойное действие
-      // (ошибка 9ff6b606). `handleEscape` делает это, когда выпадашка ещё
-      // верхний слой; если над ней уже диалог, снимаем мёртвый слой и гасим
-      // событие явно. Открытого списка нет (`escapeOverlay === null`) — нажатие
-      // не наше: не поглощаем, оно достанется диалогу или меню.
-      if (event.key === 'Escape' && !event.repeat && escapeOverlay !== null) {
-        if (escapeOverlay.handleEscape(event) !== true) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }
-      }
-      unwireWindow();
-      close();
-      return;
-    }
-    if (event.key !== 'Escape' || event.repeat) return;
-    if (escapeOverlay === null || !escapeOverlay.handleEscape(event)) return;
-    event.stopImmediatePropagation();
   };
 
   const onFocus = (): void => {
@@ -864,7 +873,6 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
   input.addEventListener('keydown', onKey);
   input.addEventListener('blur', onBlur);
   window.addEventListener('mousedown', onWinDown, true);
-  window.addEventListener('keydown', onWinKey, true);
 
   const dispose = (): void => {
     close();

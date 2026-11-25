@@ -26,6 +26,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import { dispatchKeyEvent, keymapInternals, pushKeyOverlay } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
 
 /** Слушатели окна, навешенные компонентом на время drag. */
@@ -223,27 +224,49 @@ describe('календарь месяца: номера недель и drag-в�
     assert.deepEqual(calls.days, [], 'click после отмены день не выбирает');
   });
 
-  it('Esc отменяет drag и гасит событие', async () => {
+  it('Esc отменяет drag и не закрывает диалог под календарём', async () => {
+    keymapInternals.reset();
     const { root, calls } = await mountCalendar();
     const start = dayButton(root, '2026-11-10');
     const end = dayButton(root, '2026-11-12');
+    // Диалог, открытый ДО календаря: его слой в реестре ниже, и Esc обязан
+    // достаться календарю (приёмка №6, п.5). Прежний capture-слушатель
+    // `window` опережал диалог порядком регистрации; теперь — реестром слоёв.
+    let dialogClosed = false;
+    const dialogOverlay = pushKeyOverlay({
+      id: 'dialog',
+      onEscape: () => {
+        dialogClosed = true;
+        return true;
+      },
+    });
     start.emit('mousedown', { button: 0 });
     end.emit('mousemove', {});
     let prevented = false;
-    let stopped = false;
-    fireWindow('keydown', {
+    const event = {
+      type: 'keydown',
       key: 'Escape',
-      preventDefault: () => {
+      code: 'Escape',
+      target: end,
+      repeat: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      defaultPrevented: false,
+      preventDefault: (): void => {
         prevented = true;
       },
-      stopImmediatePropagation: () => {
-        stopped = true;
-      },
-    });
+      stopImmediatePropagation: (): void => undefined,
+    };
+    const handled = dispatchKeyEvent(event as unknown as KeyboardEvent, 'bubble');
+    dialogOverlay.release();
+    assert.equal(handled, true, 'Esc обработан слоем календаря');
     assert.equal(prevented, true, 'Esc не должен закрывать диалог вместе с отменой');
-    assert.equal(stopped, true);
+    assert.equal(dialogClosed, false, 'диалог под календарём остался открыт');
     assert.deepEqual(calls.ranges, []);
     assert.equal(windowListeners.get('mouseup')?.length ?? 0, 0, 'слушатели окна сняты');
+    assert.deepEqual(keymapInternals.overlayIds(), [], 'слой календаря снят с реестра');
     end.emit('click', { detail: 1 });
     assert.deepEqual(calls.days, [], 'click после Esc день не выбирает');
   });

@@ -330,6 +330,29 @@ describe('затенение действий', () => {
     assert.equal(shadowing('app.find'), null, 'после снятия контекста затенения нет');
   });
 
+  it('привязки разных фаз и типов события не затеняют друг друга', () => {
+    // Задача 103d39f5: capture-Escape диалога и bubble-Escape поля не
+    // конкурируют за одно нажатие — это разные фазы, а не затенение.
+    defineAction(actionDef({ id: 'app.close', defaultChords: ['Escape'], phase: 'capture' }));
+    defineAction(
+      actionDef({
+        id: 'comment.cancel',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Escape'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.close', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.cancel', runSpy().run)],
+    });
+    pushKeyContext('comment-field');
+
+    assert.equal(shadowing('app.close'), null, 'bubble-привязка поля не перекрывает capture');
+    assert.equal(shadowing('comment.cancel'), null, 'capture-привязка не перекрывает bubble');
+  });
+
   it('действие без сочетаний не имеет затенения', () => {
     defineAction(actionDef({ id: 'app.silent', defaultChords: ['Ctrl+S'] }));
     defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.silent', runSpy().run)] });

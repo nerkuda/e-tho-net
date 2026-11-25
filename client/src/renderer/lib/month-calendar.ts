@@ -53,7 +53,12 @@
 import { div, el, span } from './dom.js';
 import { CALENDAR_MARKER_ORDER, type CalendarMarkerKind } from '@etn/shared';
 import { buildMonthWeeks, firstOfMonth, todayLocal, type CalendarWeek } from './dates.js';
-import { defineKeyContext, pushKeyContext } from './keymap.js';
+import {
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  type KeyOverlayHandle,
+} from './keymap.js';
 import { modifierChordVariants } from './keymap-chords.js';
 import { uiButton } from './ui/button.js';
 import { fieldInput } from './ui/field.js';
@@ -517,6 +522,34 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     monthPopover?.close();
   }
 
+  /**
+   * Слой `Escape` календаря (задача 103d39f5). Пока открыто поле года или идёт
+   * перетаскивание диапазона, `Escape` принадлежит календарю, а не диалогу под
+   * ним: слой регистрируется в общем реестре диспетчера и как открытый позже
+   * оказывается верхним — каркас диалога уступает нажатие ему (ошибка
+   * 9ff6b606). Прежний capture-слушатель `window` опережал диалог порядком
+   * регистрации; теперь приоритет задаёт реестр.
+   */
+  let escapeOverlay: KeyOverlayHandle | null = null;
+  const holdEscapeLayer = (): void => {
+    escapeOverlay ??= pushKeyOverlay({
+      id: 'month-calendar',
+      onEscape: () => {
+        if (yearEditing) {
+          cancelYear();
+          return true;
+        }
+        if (!dragging) return false;
+        finishDrag(null);
+        return true;
+      },
+    });
+  };
+  const releaseEscapeLayer = (): void => {
+    escapeOverlay?.release();
+    escapeOverlay = null;
+  };
+
   /** Открыть поле ввода года вместо кнопки (на том же месте). */
   function openYearInput(): void {
     yearEditing = true;
@@ -525,6 +558,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     yearBtn.style.display = 'none';
     yearInput.focus();
     yearInput.select();
+    holdEscapeLayer();
   }
 
   /** Применить введённый год. */
@@ -545,6 +579,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     yearEditing = false;
     yearInput.style.display = 'none';
     yearBtn.style.display = '';
+    if (!dragging) releaseEscapeLayer();
     notifyMonth();
     render();
   }
@@ -553,14 +588,15 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     yearEditing = false;
     yearInput.style.display = 'none';
     yearBtn.style.display = '';
+    if (!dragging) releaseEscapeLayer();
   }
 
   yearInput.addEventListener('change', commitYear);
   yearInput.addEventListener('blur', commitYear);
   // Клавиатура поля года — через общеклиентский диспетчер (ADR b420b08c,
-  // задача fd3d84f4). Escape гасит регистрируемый ниже capture-слушатель `window`
-  // раньше диспетчера (он должен обогнать capture-Escape каркаса диалога), так
-  // что Escape-ветка здесь — страховка для календаря вне диалога.
+  // задача fd3d84f4). Escape, как правило, разрешается слоем календаря в
+  // реестре диспетчера (он выше любого слоя, открытого раньше), а ветка ниже
+  // остаётся страховкой: поле года живёт и вне модального диалога.
   const yearContextId = `month-calendar-year-${(yearInputContextSeq += 1)}`;
   const handleYearKey = (event: KeyboardEvent): boolean => {
     if (event.key === 'Enter') {
@@ -598,30 +634,12 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
   yearInput.addEventListener('focusin', onYearFocusIn as EventListener);
   yearInput.addEventListener('focusout', onYearFocusOut as EventListener);
 
-  // Esc в поле года должен отменить правку года, а НЕ закрыть модальный диалог
-  // (`showDialog` слушает Escape на `window` в capture-фазе). Capture-слушатель
-  // регистрируется при сборке календаря — то есть раньше, чем диалог повесит
-  // свой, — и при открытом поле года гасит нажатие до диалога (приёмка №6, п.5).
-  // Тот же слушатель отменяет активное перетаскивание диапазона (задача
-  // 3054fe86): второго локального перехвата клавиш не заводим (сторож
-  // `guard-keymap-single-point`), а Escape обязан не закрывать диалог.
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key !== 'Escape') return;
-      if (yearEditing) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        cancelYear();
-        return;
-      }
-      if (!dragging) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      finishDrag(null);
-    },
-    true,
-  );
+  // Esc в поле года отменяет правку года, а НЕ закрывает модальный диалог
+  // (`showDialog` слушает Escape в capture-фазе). Пока открыто поле года или
+  // идёт drag, календарь держит слой в общем реестре диспетчера
+  // (`pushKeyOverlay`, задача 103d39f5): открытый позже диалог уступает ему
+  // нажатие — приёмка №6, п.5; отмена drag — задача 3054fe86. Своего
+  // перехвата клавиш календарь не держит (сторож `guard-keymap-single-point`).
 
   function inPeriod(day: string): boolean {
     if (from !== '' && day < from) return false;
@@ -727,6 +745,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
       from = day;
       to = day;
       bindWindowDrag();
+      holdEscapeLayer();
       paintSelection();
     });
     button.addEventListener('mousemove', () => {
@@ -747,6 +766,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     dragging = false;
     unbindWindowDrag?.();
     unbindWindowDrag = null;
+    if (!yearEditing) releaseEscapeLayer();
     const start = dragStart;
     dragStart = '';
     if (endDay === null) {

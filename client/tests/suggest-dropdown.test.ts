@@ -30,6 +30,7 @@ import {
   type SuggestSource,
 } from '../src/renderer/lib/suggest-dropdown.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -192,11 +193,16 @@ async function openBy(fn: () => void): Promise<void> {
   await flush();
 }
 
-/** Esc по окну: capture-слушатель слоя спрашивает диспетчер о приоритете. */
-function pressEsc(w: { win: ShimWindow }): any {
+/** Esc через общий диспетчер: capture-привязка списка спрашивает реестр слоёв о приоритете. */
+function pressEsc(_w: { win: ShimWindow }): any {
   const evt = key('Escape');
-  w.win.dispatchCapture('keydown', evt);
+  pressThroughDispatcher(evt);
   return evt;
+}
+
+/** Контексты клавиатуры выпадашки, объявленные и поднятые сейчас. */
+function suggestContextCount(): number {
+  return keymap.keymapInternals.contextIds().filter((id) => id.startsWith('suggest-')).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +307,7 @@ describe('suggest-dropdown: история последних значений (
 
     // Зажатый Esc не должен закрыть список и тут же диалог: автоповтор не раздаётся.
     const repeat = key('Escape', { repeat: true });
-    w.win.dispatchCapture('keydown', repeat);
+    pressThroughDispatcher(repeat);
     assert.equal(repeat.defaultPrevented, false);
     assert.equal(keymap.keymapInternals.overlayIds().length, 0);
   });
@@ -681,20 +687,25 @@ describe('suggest-dropdown: общие контракты', () => {
     const w = wire(historySuggestSource({ load: () => [{ value: 'a', label: 'А' }] }));
     await openBy(() => w.input.emit('focus'));
     assert.equal(rowLabels(w.body).length, 1);
-    assert.equal(w.win.captureCount('keydown'), 1, 'capture-Escape слоя поставлен');
+    assert.equal(
+      keymap.keymapInternals.overlayIds().filter((id) => id === 'suggest').length,
+      1,
+      'слой Escape списка поставлен',
+    );
+    assert.equal(suggestContextCount(), 1, 'контекст клавиатуры списка поднят');
     assert.equal(w.win.captureCount('mousedown'), 1);
 
     w.handle.dispose();
     assert.equal(openList(w.body), undefined, 'список закрыт');
-    assert.equal(w.win.captureCount('keydown'), 0, 'capture-слушатель снят');
-    assert.equal(w.win.captureCount('mousedown'), 0, 'capture-слушатель снят');
+    assert.equal(suggestContextCount(), 0, 'контекст клавиатуры снят');
+    assert.equal(w.win.captureCount('mousedown'), 0, 'capture-слушатель клика снят');
     assert.deepEqual(keymap.keymapInternals.overlayIds(), [], 'слой Escape снят');
 
     await openBy(() => w.input.emit('focus'));
     assert.equal(openList(w.body), undefined, 'после dispose выпадашка молчит');
   });
 
-  it('поле выпало из документа — оконные слушатели снимаются сами', async () => {
+  it('поле выпало из документа — слои и слушатели снимаются сами', async () => {
     const w = wire(historySuggestSource({ load: () => [{ value: 'a', label: 'А' }] }));
     await openBy(() => w.input.emit('focus'));
     assert.equal(w.win.captureCount('mousedown'), 1);
@@ -702,7 +713,8 @@ describe('suggest-dropdown: общие контракты', () => {
     w.input.isConnected = false;
     w.win.dispatchCapture('mousedown', mousedown(new ShimElement('div')));
     assert.equal(w.win.captureCount('mousedown'), 0, 'mousedown-слушатель снят');
-    assert.equal(w.win.captureCount('keydown'), 0, 'keydown-слушатель снят');
+    assert.equal(suggestContextCount(), 0, 'контекст клавиатуры снят');
+    assert.deepEqual(keymap.keymapInternals.overlayIds(), [], 'слой Escape снят');
   });
 });
 

@@ -88,7 +88,7 @@
     { "name": "escape-second", "key": "Escape" },
     {
       "name": "confirmation-open",
-      "waitFor": "document.querySelectorAll('.dialog-box').length === 2 && document.body.textContent.includes('Данные изменены. Сохранить изменения?')"
+      "waitFor": "document.querySelectorAll('.dialog-box').length === 2 && document.querySelectorAll('.dialog-backdrop').length === 2"
     }
   ]
 }
