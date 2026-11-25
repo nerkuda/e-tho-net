@@ -28,6 +28,7 @@ import {
   keymap,
   tooltips,
   type DecorationSet,
+  type KeyBinding,
 } from '@codemirror/view';
 
 import { findMatches } from './text-search.js';
@@ -406,6 +407,61 @@ function scrollCaretIntoView(
 export const mdEditorInternals = { scrollCaretIntoView };
 
 /**
+ * Жесты выхода из правки: `Escape` — отмена, `Ctrl/Cmd+Enter` — сохранение.
+ *
+ * Поле комментария передаёт предикаты действующих сочетаний из реестра действий
+ * (задача 631bf35d): тогда жест следует реестру, переопределение, принятое во
+ * время правки, сразу доходит до поля, а прежнее сочетание перестаёт
+ * срабатывать. Предикаты независимы: передан только один — второй жест остаётся
+ * прежней статической привязкой (API не теряет жест молча). Вложенные редакторы
+ * блоков предикатов не передают — у них обе статические привязки, их порядок
+ * задаёт blockEditorHost.
+ */
+export function mdEditorGestureKeymap(cb: MdEditorCallbacks): Extension {
+  const bindings: KeyBinding[] = [];
+  // Без предиката отмены — прежний статический `Escape`; автодополнение
+  // закрывается первым (проверка `completionStatus` до вызова поля).
+  if (cb.isCancelChord === undefined) {
+    bindings.push({
+      key: 'Escape',
+      run: (v) => {
+        if (completionStatus(v.state) === 'active') return false;
+        cb.onEscape?.();
+        return true;
+      },
+    });
+  }
+  // Без предиката сохранения — прежний статический `Mod-Enter`.
+  if (cb.isCommitChord === undefined) {
+    bindings.push({
+      key: 'Mod-Enter',
+      run: () => {
+        cb.onCommit?.();
+        return true;
+      },
+    });
+  }
+  // Есть хотя бы один предикат — жест разбирается на каждом нажатии (`any`).
+  if (cb.isCancelChord !== undefined || cb.isCommitChord !== undefined) {
+    bindings.push({
+      any: (v, event) => {
+        if (cb.isCommitChord?.(event) === true) {
+          cb.onCommit?.();
+          return true;
+        }
+        if (cb.isCancelChord?.(event) === true) {
+          if (completionStatus(v.state) === 'active') return false;
+          cb.onEscape?.();
+          return true;
+        }
+        return false;
+      },
+    });
+  }
+  return keymap.of(bindings);
+}
+
+/**
  * Стек расширений markdown-редактора: язык с wiki-ссылками и трансклюзиями,
  * автокомплит (мысли и разделы источников), live preview, свёрнутость разделов,
  * клавиатурные контексты поля (`lib/keymap` через `wikiLinkLegacyActions`),
@@ -431,51 +487,9 @@ export function mdEditorExtensions(
     // Контекст владельца строк для тихой подсказки задачи (ошибка f720cfff):
     // фасет несёт само поле, live preview читает его при сборке декораций.
     taskHintContext.of(cb.taskHintContext ?? DEFAULT_TASK_HINT_CONTEXT),
-    // Esc cancels the edit (unless the autocomplete dropdown is open —
-    // then the completion keymap closes it first). Ctrl/Cmd+Enter
-    // commits and returns to the view (M10).
-    //
-    // Поле комментария передаёт предикаты сочетаний из реестра действий
-    // (задача 631bf35d): переопределение, принятое во время правки, сразу
-    // меняет жест, а прежнее сочетание перестаёт срабатывать. Вложенные
-    // редакторы блоков предикатов не передают — остаются прежние статические
-    // привязки (`Escape`, `Mod-Enter`): их порядок задаёт blockEditorHost.
-    keymap.of(
-      cb.isCancelChord === undefined && cb.isCommitChord === undefined
-        ? [
-            {
-              key: 'Escape',
-              run: (v) => {
-                if (completionStatus(v.state) === 'active') return false;
-                cb.onEscape?.();
-                return true;
-              },
-            },
-            {
-              key: 'Mod-Enter',
-              run: () => {
-                cb.onCommit?.();
-                return true;
-              },
-            },
-          ]
-        : [
-            {
-              any: (v, event) => {
-                if (cb.isCommitChord?.(event) === true) {
-                  cb.onCommit?.();
-                  return true;
-                }
-                if (cb.isCancelChord?.(event) === true) {
-                  if (completionStatus(v.state) === 'active') return false;
-                  cb.onEscape?.();
-                  return true;
-                }
-                return false;
-              },
-            },
-          ],
-    ),
+    // Esc/Ctrl+Enter — жесты выхода из правки: статические привязки либо
+    // предикаты сочетаний из реестра действий (mdEditorGestureKeymap).
+    mdEditorGestureKeymap(cb),
     keymap.of([indentWithTab]),
     history(),
     drawSelection(),

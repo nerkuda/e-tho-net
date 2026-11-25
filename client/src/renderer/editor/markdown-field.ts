@@ -1808,10 +1808,17 @@ export function createMarkdownField(opts: {
     area.classList.remove('hidden');
     editing = true;
     // `Escape` принадлежит правке: верхний слой реестра диспетчера отменяет её
-    // (то же, что делает CM6, когда фокус доходит до поля).
+    // (то же, что делает CM6, когда фокус доходит до поля). Слой уважает
+    // реестр действий: отменяет только ДЕЙСТВУЮЩЕЕ сочетание `comment.cancel`,
+    // иначе переопределение (например, `Ctrl+Alt+Escape`) не вытесняло бы
+    // умолчание — слой разбирается раньше контекстов (задача 631bf35d, круг 1).
     editEscapeOverlay ??= pushKeyOverlay({
       id: 'markdown-edit',
-      onEscape: () => finishEdit(true),
+      onEscape: (event) => {
+        if (!commentEventMatches('comment.cancel', event)) return false;
+        finishEdit(true);
+        return true;
+      },
     });
     root.classList.add('md-field--editing');
     modeActions.setEditing(true);
