@@ -124,6 +124,12 @@ function shimDom(): void {
     attachments: { list: async () => [] },
     links: { listByThought: async () => null },
     types: { listTypeProperties: async () => [] },
+    // Зум откладывает сохранение в L4 ui_state — заглушка, чтобы таймер
+    // диспетчера не падал уже после теста.
+    ui: {
+      getState: async () => null,
+      setState: async () => undefined,
+    },
   };
   Object.defineProperty(globalThis, 'navigator', {
     value: { clipboard: { readText: async () => '' } },
@@ -160,6 +166,7 @@ async function installApp() {
     appInternals,
     store,
     dispatch: keymap.dispatchKeyEvent,
+    runAction: keymap.runAction,
     keymap,
     registry,
     hasOpenDialog,
@@ -333,5 +340,65 @@ describe('глобальные действия из реестра молчат
       setCursor(null);
       store.update({ selection: [], focus: null } as any);
     }
+  });
+});
+
+describe('условия состояния — в enabled записей, а не в when/обработчике (требование c066e494)', () => {
+  beforeEach(async () => {
+    shimDom();
+    await installApp();
+  });
+
+  it('runAction вне карты отказывает зуму и копированию — палитра видит недоступность', async () => {
+    const { store, runAction, registry } = await installApp();
+    store.update({ ...liveMapState('cursor-1'), activeView: 'chronicle' } as any);
+    assert.equal(runAction('canvas.zoomIn'), false, 'зум на Дневнике не исполняется');
+    assert.equal(store.state.canvasZoom, 1, 'масштаб не изменился');
+    assert.equal(runAction('app.copyThought'), false, 'копирование на Дневнике недоступно');
+    assert.equal(runAction('app.pasteThought'), false, 'вставка на Дневнике недоступна');
+    assert.equal(runAction('app.focusMapSearch'), false, 'поиск карты вне карты недоступен');
+    assert.equal(
+      registry.isActionAvailable('canvas.zoomIn'),
+      false,
+      'палитра видит действие недоступным',
+    );
+    assert.equal(registry.isActionAvailable('app.copyThought'), false);
+  });
+
+  it('панель выбора сети и заглушка «нет доступа» закрывают зум, на карте — исполняют', async () => {
+    const { store, runAction } = await installApp();
+    store.update({ ...liveMapState('cursor-1'), pickerOpen: true } as any);
+    assert.equal(runAction('canvas.zoomIn'), false, 'панель выбора сети накрывает холст');
+    assert.equal(store.state.canvasZoom, 1);
+
+    store.update({
+      ...liveMapState('cursor-1'),
+      activeTabId: 't1',
+      inaccessibleTabIds: new Set(['t1']),
+    } as any);
+    assert.equal(runAction('canvas.zoomIn'), false, 'заглушка «Нет доступа» накрывает холст');
+
+    store.update(liveMapState('cursor-1') as any);
+    assert.equal(runAction('canvas.zoomIn'), true, 'на видимой карте зум исполняется');
+    assert.ok(store.state.canvasZoom > 1, `масштаб вырос: ${store.state.canvasZoom}`);
+  });
+
+  it('клавиатура сохраняет прежние отказы: зум вне карты и поиск в Структурах', async () => {
+    const { store, dispatch } = await installApp();
+    const zoomIn = { key: '=', code: 'Equal', ctrlKey: true } as const;
+    const structures = { ...liveMapState('cursor-1'), activeView: 'structures' } as Record<
+      string,
+      unknown
+    >;
+    store.update(structures as any);
+    assert.equal(dispatch(keyEvent(zoomIn)), false, 'зум в Структурах молчит');
+    assert.equal(dispatch(keyEvent(MAP_SEARCH)), false, 'Ctrl+Shift+F в Структурах молчит');
+    // Ctrl+C в Структурах поддерживается (supportsThoughtCopy).
+    assert.equal(dispatch(keyEvent(COPY)), true, 'Ctrl+C в Структурах работает');
+
+    // Дневник: копирование мысли не поддерживается — нативное поведение.
+    store.update({ ...liveMapState('cursor-1'), activeView: 'chronicle' } as any);
+    assert.equal(dispatch(keyEvent(COPY)), false, 'Ctrl+C на Дневнике не перехвачен');
+    assert.equal(dispatch(keyEvent(PASTE)), false, 'Ctrl+V на Дневнике не перехвачен');
   });
 });
