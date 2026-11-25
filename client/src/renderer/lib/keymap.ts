@@ -22,9 +22,10 @@
  *  4. **Разрешение пользовательских переопределений сочетаний**
  *     ({@link setKeymapOverrides}): значения приходят от слоя настроек, сам
  *     модуль их не хранит.
- *  5. **Единственную точку перехвата `keydown`** ({@link installKeymap}).
- *     Локальный перехват и сравнение сочетаний в экранах и модулях в обход
- *     диспетчера запрещены (ADR `b420b08c`).
+ *  5. **Единственную точку перехвата клавиатуры** ({@link installKeymap}):
+ *     по слушателю на пару «тип события (`keydown`/`keyup`) × фаза
+ *     (`capture`/`bubble`)». Локальный перехват и сравнение сочетаний в экранах
+ *     и модулях в обход диспетчера запрещены (ADR `b420b08c`).
  *  6. **Привязки действий реестра** ({@link binding}): сочетание берётся из
  *     `defaultChords` действия, контекст объявляет только обработчик и условия
  *     события (требование f806ea75). Правила модальности
@@ -52,7 +53,12 @@
  * иначе «диспетчер ↔ реестр» дал бы цикл модулей. Публичный API диспетчера
  * прежний — имена реэкспортируются отсюда. */
 import { COMMENT_ACTION_DEFS, getAction, isActionAvailable } from './action-registry.js';
-import { chordCandidates, chordInternals, eventChordCandidates } from './keymap-chords.js';
+import {
+  KEY_MODIFIERS,
+  chordCandidates,
+  chordInternals,
+  eventChordCandidates,
+} from './keymap-chords.js';
 import { t } from './i18n.js';
 import { notice } from './notice.js';
 
@@ -66,6 +72,12 @@ export {
 /** Обработчик команды. `false` — команда отказалась обработать событие,
  *  поиск продолжается по нижележащим контекстам; любое другое значение —
  *  событие обработано (диспетчер зовёт `preventDefault`). */
+
+/** Тип события клавиатуры, на котором исполняется привязка. */
+export type KeyEventType = 'keydown' | 'keyup';
+
+/** Фаза перехвата события: ранняя (до слушателей элементов) или обычная. */
+export type KeyPhase = 'capture' | 'bubble';
 
 export type KeyCommandHandler = (event: KeyboardEvent) => boolean | void;
 
@@ -87,15 +99,35 @@ export interface KeyBindingDef {
   readonly run: KeyCommandHandler;
   /** Дополнительное условие применимости; `false` — привязка пропускается. */
   readonly when?: (event: KeyboardEvent) => boolean;
+  /**
+   * Признак жеста: нажатие одной модификаторной клавиши (`chord: 'Ctrl'`) или
+   * парное `keyup`-событие. Жест не назначается пользователем и в занятости не
+   * участвует (требования 9564a82a, 79c56a46). У привязки из реестра берётся из
+   * записи действия.
+   */
+  readonly gesture?: boolean;
+  /**
+   * Тип события, по умолчанию `keydown`. У привязки из реестра читается из
+   * записи действия (задача acb882ac).
+   */
+  readonly event?: KeyEventType;
+  /**
+   * Фаза перехвата, по умолчанию `bubble`. `capture` обгоняет слушателей
+   * элементов (keymap CM6, каркас диалога). У привязки из реестра читается из
+   * записи действия.
+   */
+  readonly phase?: KeyPhase;
 }
 
 /**
  * Привязка действия реестра: сочетания берутся из записи действия
  * (`defaultChords`), команда = id действия (требования f806ea75, 6b5ba293).
  * Контекст объявляет действие, обработчик и условия СОБЫТИЯ, но не сочетание;
- * пользовательское переопределение (ровно одно) вытесняет все умолчания
- * действия (требование 64b86346). Незарегистрированное действие просто не
- * срабатывает — это переходный период до перевода команд в реестр.
+ * тип события и фаза перехвата тоже читаются из записи (`event`, `phase`,
+ * задача acb882ac) — привязка их не повторяет. Пользовательское
+ * переопределение (ровно одно) вытесняет все умолчания действия (требование
+ * 64b86346). Незарегистрированное действие просто не срабатывает — это
+ * переходный период до перевода команд в реестр.
  */
 export function binding(
   actionId: string,
@@ -389,6 +421,29 @@ function overrideChord(command: string): string | null | undefined {
 }
 
 /**
+ * Тип события привязки: у привязки реестра — поле записи действия, иначе
+ * `keydown` (задача acb882ac).
+ */
+function bindingEvent(binding: KeyBindingDef): KeyEventType {
+  if (binding.event !== undefined) return binding.event;
+  if (binding.registry === true) return getAction(binding.command)?.event ?? 'keydown';
+  return 'keydown';
+}
+
+/** Фаза перехвата привязки: у привязки реестра — поле записи действия. */
+function bindingPhase(binding: KeyBindingDef): KeyPhase {
+  if (binding.phase !== undefined) return binding.phase;
+  if (binding.registry === true) return getAction(binding.command)?.phase ?? 'bubble';
+  return 'bubble';
+}
+
+/** Признак жеста: у привязки реестра — поле записи действия. */
+function bindingGesture(binding: KeyBindingDef): boolean {
+  if (binding.gesture === true) return true;
+  return binding.registry === true && getAction(binding.command)?.gesture === true;
+}
+
+/**
  * Эффективные сочетания конкретной привязки. У привязки из реестра —
  * умолчания действия, вытесняемые ОДНИМ переопределением (требование
  * 64b86346); у литеральной привязки переходного периода — её сочетание.
@@ -450,27 +505,70 @@ function bindingBlock(binding: KeyBindingDef, context: BlockContext): BindingBlo
   return 'none';
 }
 
+/** Имя модификатора события для клавиши-модификатора. */
+const MODIFIER_BY_KEY: Readonly<Record<string, string>> = {
+  Control: 'Ctrl',
+  Shift: 'Shift',
+  Alt: 'Alt',
+  Meta: 'Meta',
+};
+
+/**
+ * Сочетание-жест «нажата одна модификаторная клавиша»: канонический набор
+ * удерживаемых модификаторов. `null` — событие не модификатор-онли (требование
+ * 79c56a46).
+ *
+ * На `keyup` собственный модификатор уже снят с флагов события, поэтому
+ * возвращаем его в набор: отпускание `Ctrl` описывается тем же жестом `Ctrl`,
+ * что и нажатие, — парный gesture-жест.
+ */
+function modifierOnlyChord(event: KeyboardEvent): string | null {
+  const self = MODIFIER_BY_KEY[event.key];
+  if (self === undefined) return null;
+  const mods = new Set<string>([self]);
+  if (event.ctrlKey) mods.add('Ctrl');
+  if (event.altKey) mods.add('Alt');
+  if (event.shiftKey) mods.add('Shift');
+  if (event.metaKey) mods.add('Meta');
+  return KEY_MODIFIERS.filter((modifier) => mods.has(modifier)).join('+');
+}
+
 /**
  * Разрешает событие клавиатуры по стеку контекстов. Возвращает `true`, если
  * команда обработана (тогда диспетчер зовёт `preventDefault`). Чистая функция
  * без DOM — тестовый слой для {@link installKeymap}.
  *
+ * `phase` — фаза, в которой пришло событие (задача acb882ac): `capture`
+ * исполняет только привязки фазы `capture`, `bubble` — только `bubble`.
+ * Программный вызов по умолчанию — `bubble`, как и раньше. Тип события берётся
+ * из `event.type`: `keyup`-привязка не исполняется на `keydown` и наоборот.
+ *
  * Правила уровня диспетчера (не обработчиков): под открытым модальным диалогом
  * глобальная область пропускается целиком; глобальное действие класса `text`
  * уступает полю ввода; недоступное по состоянию действие не исполняется.
  */
-export function dispatchKeyEvent(event: KeyboardEvent): boolean {
+export function dispatchKeyEvent(event: KeyboardEvent, phase: KeyPhase = 'bubble'): boolean {
   // Нажатие уже обработано вышестоящим слушателем (capture-перехват каркаса
   // диалога, keymap CodeMirror): диспетчер его не повторяет. `installKeymap`
   // проверяет это до вызова; сам диспетчер обязан соблюдать тот же контракт —
   // его зовут и напрямую (тестовый слой, программные проверки).
   if (event.defaultPrevented) return false;
+  const eventType: KeyEventType = event.type === 'keyup' ? 'keyup' : 'keydown';
   // `Escape` принадлежит верхнему всплывающему слою (меню, поповер, выпадашка,
   // лупа, панель поиска) — реестр слоёв решает приоритет ДО контекстов
-  // (ошибка 9ff6b606): иначе закрытие панели доставалось диалогу под ней.
-  if (event.key === 'Escape' && !event.repeat && resolveEscapeOverlay(event)) return true;
+  // (ошибка 9ff6b606). Слои закрываются нажатием: `keyup` их не трогает.
+  if (
+    phase === 'bubble' &&
+    eventType === 'keydown' &&
+    event.key === 'Escape' &&
+    !event.repeat &&
+    resolveEscapeOverlay(event)
+  ) {
+    return true;
+  }
   const candidates = new Set(eventChordCandidates(event));
-  if (candidates.size === 0) return false;
+  const gestureChord = modifierOnlyChord(event);
+  if (candidates.size === 0 && gestureChord === null) return false;
   const editable = isEditableTarget(event.target);
   const modalBlocked = globalBlockPredicate !== null && globalBlockPredicate();
   for (const context of resolutionOrder()) {
@@ -481,7 +579,14 @@ export function dispatchKeyEvent(event: KeyboardEvent): boolean {
       editable,
     };
     for (const binding of context.bindings) {
-      if (!bindingMatches(binding, candidates)) continue;
+      if (bindingEvent(binding) !== eventType) continue;
+      if (bindingPhase(binding) !== phase) continue;
+      const gestureMatch =
+        gestureChord !== null &&
+        !event.repeat &&
+        bindingGesture(binding) &&
+        bindingChords(binding).includes(gestureChord);
+      if (!gestureMatch && !bindingMatches(binding, candidates)) continue;
       if (binding.when !== undefined && !binding.when(event)) continue;
       if (bindingBlock(binding, block) !== 'none') continue;
       const handled = binding.run(event);
@@ -624,22 +729,40 @@ export function shadowing(actionId: string): KeyShadowing | null {
 }
 
 /**
- * Единственная точка перехвата `keydown` в клиенте. Ставит один слушатель на
- * `target` (по умолчанию `window`) и маршрутизирует события через
- * {@link dispatchKeyEvent}.
+ * Единственная точка перехвата клавиатуры в клиенте. Ставит на `target` (по
+ * умолчанию `window`) по ОДНОМУ слушателю на пару «тип события × фаза»
+ * (требование e965c36e, задача acb882ac): `keydown`/`keyup` × `capture`/`bubble`,
+ * и снимает их одной функцией. Слушатели сами маршрутизируют событие в
+ * {@link dispatchKeyEvent} со своей фазой — порядок внутри фазы решает стек
+ * контекстов, второй механизм приоритетов не вводится (ADR b420b08c).
  *
  * Событие, уже помеченное `defaultPrevented` вышестоящим слушателем (например,
- * capture-обработчиком каркаса диалога), диспетчер не трогает — так сохраняется
- * прежний порядок «съеденного» нажатия. Возвращает функцию снятия слушателя.
+ * capture-обработчиком каркаса диалога или keymap CodeMirror), диспетчер не
+ * трогает — так сохраняется прежний порядок «съеденного» нажатия. Возвращает
+ * функцию снятия всех слушателей.
  */
 export function installKeymap(target: EventTarget = window): () => void {
-  const listener = (event: Event): void => {
-    const keyEvent = event as KeyboardEvent;
-    if (keyEvent.defaultPrevented) return;
-    dispatchKeyEvent(keyEvent);
+  const listener =
+    (phase: KeyPhase) =>
+    (event: Event): void => {
+      const keyEvent = event as KeyboardEvent;
+      if (keyEvent.defaultPrevented) return;
+      dispatchKeyEvent(keyEvent, phase);
+    };
+  const onKeydownCapture = listener('capture');
+  const onKeydownBubble = listener('bubble');
+  const onKeyupCapture = listener('capture');
+  const onKeyupBubble = listener('bubble');
+  target.addEventListener('keydown', onKeydownCapture, true);
+  target.addEventListener('keydown', onKeydownBubble);
+  target.addEventListener('keyup', onKeyupCapture, true);
+  target.addEventListener('keyup', onKeyupBubble);
+  return () => {
+    target.removeEventListener('keydown', onKeydownCapture, true);
+    target.removeEventListener('keydown', onKeydownBubble);
+    target.removeEventListener('keyup', onKeyupCapture, true);
+    target.removeEventListener('keyup', onKeyupBubble);
   };
-  target.addEventListener('keydown', listener);
-  return () => target.removeEventListener('keydown', listener);
 }
 
 /** Целевой элемент — редактируемая поверхность (input, textarea, contenteditable, CM6). */

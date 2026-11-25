@@ -242,28 +242,51 @@ describe('lib/keymap: пользовательские переопределе�
 });
 
 describe('lib/keymap: единственная точка перехвата', () => {
-  it('installKeymap ставит один слушатель и снимает его', () => {
-    const listeners: Array<(event: unknown) => void> = [];
+  it('installKeymap ставит по слушателю на пару «тип × фаза» и снимает их', () => {
+    interface Installed {
+      type: string;
+      capture: boolean;
+      listener: (event: unknown) => void;
+    }
+    const isCapture = (options?: boolean | { capture?: boolean }): boolean =>
+      options === true || (typeof options === 'object' && options?.capture === true);
+    const listeners: Installed[] = [];
     const target = {
-      addEventListener: (type: string, listener: (event: unknown) => void): void => {
-        assert.equal(type, 'keydown');
-        listeners.push(listener);
+      addEventListener: (
+        type: string,
+        listener: (event: unknown) => void,
+        options?: boolean | { capture?: boolean },
+      ): void => {
+        listeners.push({ type, capture: isCapture(options), listener });
       },
-      removeEventListener: (_type: string, listener: (event: unknown) => void): void => {
-        const index = listeners.indexOf(listener);
+      removeEventListener: (
+        type: string,
+        listener: (event: unknown) => void,
+        options?: boolean | { capture?: boolean },
+      ): void => {
+        const capture = isCapture(options);
+        const index = listeners.findIndex(
+          (entry) =>
+            entry.type === type && entry.capture === capture && entry.listener === listener,
+        );
         if (index >= 0) listeners.splice(index, 1);
       },
     };
     registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
     const uninstall = installKeymap(target as unknown as EventTarget);
-    assert.equal(listeners.length, 1);
+    assert.deepEqual(
+      listeners.map((entry) => `${entry.type}:${entry.capture ? 'capture' : 'bubble'}`).sort(),
+      ['keydown:bubble', 'keydown:capture', 'keyup:bubble', 'keyup:capture'],
+      'по одному слушателю на каждую пару «тип события × фаза»',
+    );
 
+    const bubble = listeners.find((entry) => entry.type === 'keydown' && !entry.capture);
     const event = keyEvent({ key: 'b', ctrlKey: true });
-    listeners[0]?.(event);
-    assert.equal(event.defaultPrevented, true);
+    bubble?.listener(event);
+    assert.equal(event.defaultPrevented, true, 'bubble-слушатель исполняет bubble-привязку');
 
     uninstall();
-    assert.equal(listeners.length, 0);
+    assert.equal(listeners.length, 0, 'снятие возвращает все четыре слушателя');
   });
 
   it('уже preventDefault-нутое событие диспетчер не трогает', () => {
@@ -281,15 +304,23 @@ describe('lib/keymap: единственная точка перехвата', (
         },
       ],
     });
-    const listeners: Array<(event: unknown) => void> = [];
+    const listeners: Array<{ capture: boolean; listener: (event: unknown) => void }> = [];
     const target = {
-      addEventListener: (_type: string, listener: (event: unknown) => void): void => {
-        listeners.push(listener);
+      addEventListener: (
+        _type: string,
+        listener: (event: unknown) => void,
+        options?: boolean | { capture?: boolean },
+      ): void => {
+        listeners.push({
+          capture: options === true || (typeof options === 'object' && options?.capture === true),
+          listener,
+        });
       },
       removeEventListener: (): void => undefined,
     };
     installKeymap(target as unknown as EventTarget);
-    listeners[0]?.(keyEvent({ key: 'Escape', defaultPrevented: true }));
+    const bubble = listeners.find((entry) => !entry.capture);
+    bubble?.listener(keyEvent({ key: 'Escape', defaultPrevented: true }));
     assert.equal(handled, 0, 'съеденное capture-обработчиком нажатие не повторяется');
   });
 });

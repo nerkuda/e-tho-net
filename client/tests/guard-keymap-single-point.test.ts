@@ -54,7 +54,8 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     file: 'editor/value-editor.ts',
     count: 4,
     category: 'boundary',
-    reason: 'Поля-редакторы значений (CM6/keymap.of, чипы, облачка связей) — задача явно исключает editor/**.',
+    reason:
+      'Поля-редакторы значений (CM6/keymap.of, чипы, облачка связей) — задача явно исключает editor/**.',
   },
   {
     file: 'editor/mini-graph.ts',
@@ -146,6 +147,9 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
  *  `addEventListener?.('keydown'` (optional-chaining у `lib/ui/drag-list`). */
 const KEYDOWN_INSTALL_RE = /addEventListener\??\.?\(\s*['"]keydown['"]/g;
 
+/** Установка keyup-слушателя (`installKeymap`, пара «тип × фаза» — задача acb882ac). */
+const KEYUP_INSTALL_RE = /addEventListener\??\.?\(\s*['"]keyup['"]/g;
+
 /** Рекурсивно собирает `.ts`-файлы под каталогом (posix-пути от корня). */
 function collectTsFiles(dir: string, base = ''): string[] {
   const out: string[] = [];
@@ -163,17 +167,33 @@ function countKeydownListeners(source: string): number {
   return source.match(KEYDOWN_INSTALL_RE)?.length ?? 0;
 }
 
+/** Число установок keyup-слушателя в исходнике. */
+function countKeyupListeners(source: string): number {
+  return source.match(KEYUP_INSTALL_RE)?.length ?? 0;
+}
+
 const FILES = collectTsFiles(RENDERER_ROOT);
-const SOURCES = new Map(FILES.map((rel) => [rel, fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')]));
+const SOURCES = new Map(
+  FILES.map((rel) => [rel, fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')]),
+);
 
 describe('сторож: единственная точка перехвата keydown в клиенте', () => {
-  it('диспетчер владеет единственным слушателем keydown', () => {
+  it('диспетчер владеет по одному слушателю на пару «тип × фаза»', () => {
     const keymap = SOURCES.get(KEYMAP_REL);
     assert.ok(keymap !== undefined, `есть ${KEYMAP_REL}`);
+    // Расширенный диспетчер (задача acb882ac): capture-фаза и keyup не
+    // выражались одним bubble-слушателем. Счётчики проверяются по факту —
+    // ровно по слушателю на каждую пару, лишний слушатель в диспетчере так же
+    // краснит сторож, как и локальный перехват вне инвентаря.
     assert.equal(
       countKeydownListeners(keymap),
-      1,
-      'lib/keymap.ts — единственное место установки keydown-слушателя диспетчера',
+      2,
+      'lib/keymap.ts — keydown: один capture- и один bubble-слушатель диспетчера',
+    );
+    assert.equal(
+      countKeyupListeners(keymap),
+      2,
+      'lib/keymap.ts — keyup: один capture- и один bubble-слушатель диспетчера',
     );
     assert.ok(keymap.includes('installKeymap'), 'диспетчер выставляет installKeymap');
   });
