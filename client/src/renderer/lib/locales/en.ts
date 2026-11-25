@@ -68,6 +68,28 @@ export const en = {
   'action.canvas.zoomOut': 'Zoom out',
   /** Action name "reset the canvas zoom" (100 %). */
   'action.canvas.zoomReset': 'Reset zoom',
+  /** "Thought header" action scope name (thought title and synonyms fields). */
+  'action.scope.thoughtHeader': 'Thought header',
+  /** "Publication title" action scope name (publication card). */
+  'action.scope.publicationTitle': 'Publication title',
+  /** "Task row" action scope name (task row editing in text). */
+  'action.scope.taskRow': 'Task row',
+  /** Action name "save the thought title" (Ctrl+Enter). */
+  'action.thoughtTitle.save': 'Save title',
+  /** Action name "cancel the thought title edit" (Esc). */
+  'action.thoughtTitle.cancel': 'Cancel title edit',
+  /** Action name "save the thought synonyms" (Enter). */
+  'action.synonyms.save': 'Save synonyms',
+  /** Action name "cancel the thought synonyms edit" (Esc). */
+  'action.synonyms.cancel': 'Cancel synonyms edit',
+  /** Action name "save the publication title" (Ctrl+Enter). */
+  'action.publicationTitle.save': 'Save publication title',
+  /** Action name "cancel the publication title edit" (Esc). */
+  'action.publicationTitle.cancel': 'Cancel publication title edit',
+  /** Action name "save the task row" (Ctrl+Enter). */
+  'action.taskRow.save': 'Save task row',
+  /** Action name "cancel the task row edit" (Esc). */
+  'action.taskRow.cancel': 'Cancel task row edit',
 
   // -- Подтверждение закрытия редактора с изменениями (требование b58f6aad) -
   /** Заголовок подтверждения при закрытии редактора с несохранёнными изменениями. */

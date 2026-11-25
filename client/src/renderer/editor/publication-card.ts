@@ -82,6 +82,8 @@ import {
   isCurrentScreenPair,
 } from '../screens/tabs/tab-state.js';
 import { buildCover } from '../screens/publications/cover.js';
+import { bindFieldActionKeys } from './field-keys.js';
+import { PUBLICATION_TITLE_ACTION_SCOPE } from '../lib/action-registry.js';
 import {
   assemblyDateLabel,
   shelfSwapUpdates,
@@ -400,12 +402,38 @@ function buildCard(): HTMLElement {
     resizeTitle();
     queueSave({ title: titleArea.value });
   });
-  titleArea.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      titleArea.blur();
-    }
-  });
+  // Ctrl/Cmd+Enter — сохранить (отправить накопленные правки сразу), Esc —
+  // отменить правку заголовка. Жесты объявлены записями реестра
+  // `publication.title.save`/`publication.title.cancel`, контекст активен,
+  // пока поле в фокусе (задача cd8aac0d).
+  bindFieldActionKeys(PUBLICATION_TITLE_ACTION_SCOPE, titleArea, [
+    {
+      actionId: 'publication.title.save',
+      run: () => {
+        if (saveTimer !== null) {
+          window.clearTimeout(saveTimer);
+          saveTimer = null;
+        }
+        void flushSave();
+        titleArea.blur();
+        return true;
+      },
+    },
+    {
+      actionId: 'publication.title.cancel',
+      run: () => {
+        // Отмена: вернуть сохранённый заголовок и убрать его из очереди
+        // правок. Прочие поля карточки не трогаются.
+        titleArea.value = instance?.publication?.title ?? '';
+        resizeTitle();
+        const rest: PublicationUpdateInput = { ...pendingChanges };
+        delete rest.title;
+        pendingChanges = rest;
+        titleArea.blur();
+        return true;
+      },
+    },
+  ]);
 
   const settingsButton = iconButton({
     icon: svgIcon('settings', 14),

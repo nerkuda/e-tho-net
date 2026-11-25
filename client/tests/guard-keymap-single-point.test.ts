@@ -57,18 +57,6 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     reason: 'Поля-редакторы значений (CM6/keymap.of, чипы, облачка связей) — задача явно исключает editor/**.',
   },
   {
-    file: 'editor/editor.ts',
-    count: 2,
-    category: 'boundary',
-    reason: 'Заголовок и синонимы карточки мысли (CM6-расширения поля) — задача исключает editor/**.',
-  },
-  {
-    file: 'editor/publication-card.ts',
-    count: 1,
-    category: 'boundary',
-    reason: 'Заголовок карточки публикации — задача исключает editor/**.',
-  },
-  {
     file: 'editor/mini-graph.ts',
     count: 1,
     category: 'boundary',
@@ -92,13 +80,6 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     count: 1,
     category: 'boundary',
     reason: 'Capture-перехват нажатия для записи сочетания — задача исключает editor/**.',
-  },
-  {
-    file: 'editor/task-row-editor.ts',
-    count: 1,
-    category: 'boundary',
-    reason:
-      'Ctrl+Enter сохранения строки задачи перехватывается в capture-фазе на корне поля — жест обязан обогнать keymap CM6 (п.1 ТЗ 2026-11-18). Каталог editor/** вне границ fd3d84f4.',
   },
 
   // --- mechanism: механизм диспетчера не выражает событие -------------------
@@ -246,6 +227,30 @@ describe('сторож: единственная точка перехвата k
         `${site.file}: категория из набора`,
       );
     }
+  });
+
+  it('поля с действиями реестра не держат литеральных жестов (задача cd8aac0d)', () => {
+    // Заголовок/синонимы мысли, заголовок публикации и строка задачи переведены
+    // на записи реестра (`FIELD_ACTION_DEFS`): сочетание живёт в данных, поле
+    // только привязывает обработчик. Литеральная проверка `key` в этих файлах —
+    // возврат «невидимой» обработки мимо реестра.
+    const FIELD_GESTURE_MODULES: readonly string[] = [
+      'editor/editor.ts',
+      'editor/publication-card.ts',
+      'editor/task-row-editor.ts',
+    ];
+    const offenders: string[] = [];
+    for (const rel of FIELD_GESTURE_MODULES) {
+      const source = SOURCES.get(rel);
+      if (source === undefined) {
+        offenders.push(`${rel}: файла нет — обнови список полей с действиями`);
+        continue;
+      }
+      if (/\.key\s*===\s*['"](?:Enter|Escape)['"]/.test(source)) {
+        offenders.push(`${rel}: литеральный жест вместо записи реестра`);
+      }
+    }
+    assert.deepEqual(offenders, [], offenders.join('; '));
   });
 
   it('app.ts не заводит собственный слушатель keydown', () => {

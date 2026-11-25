@@ -38,11 +38,10 @@ import type { MessageKey } from '../lib/i18n.js';
 import { t } from '../lib/i18n.js';
 import {
   COMMENT_KEYMAP_DEFAULTS,
+  actionEventMatches,
   binding,
-  chordCandidates,
   defineKeyContext,
   effectiveChord,
-  eventChordCandidates,
   pushKeyContext,
   type KeyBindingDef,
 } from '../lib/keymap.js';
@@ -870,13 +869,11 @@ registerCommentActions();
  * Совпадает ли событие с действующим сочетанием команды (реестр + пользовательское
  * переопределение). Нужно CM6-жестам поля (`Esc`, `Ctrl+Enter`): их привязки в
  * keymap CodeMirror должны следовать реестру, иначе переопределение не доходило
- * бы до поля (сценарий 8c504e1c).
+ * бы до поля (сценарий 8c504e1c). Реализация общая с диспетчером —
+ * {@link actionEventMatches} (`lib/keymap.ts`).
  */
 export function commentEventMatches(command: string, event: KeyboardEvent): boolean {
-  const chord = effectiveChord(command);
-  if (chord === null) return false;
-  const pressed = new Set(eventChordCandidates(event));
-  return chordCandidates(chord).some((candidate) => pressed.has(candidate));
+  return actionEventMatches(command, event);
 }
 
 /**

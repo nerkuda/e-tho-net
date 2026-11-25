@@ -22,7 +22,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
-import { EditorView } from '@codemirror/view';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
 
 import type { TaskDTO } from '@etn/shared';
 
@@ -47,21 +47,33 @@ function typeIntoField(field: HTMLElement, text: string): void {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
 }
 
-/** Ctrl+Enter по корню поля: capture-перехват компоненты (п.1 ТЗ 2026-11-18). */
+/**
+ * Ctrl+Enter по ПОЛЮ: жест сохранения строки — запись реестра `task-row.save`,
+ * которую keymap CM6 разрешает по действующему сочетанию (задача cd8aac0d).
+ */
 function pressCommit(field: HTMLElement): { prevented: boolean; stopped: boolean } {
-  const state = { prevented: false, stopped: false };
-  (field as unknown as ShimElement).emit('keydown', {
-    key: 'Enter',
-    ctrlKey: true,
-    metaKey: false,
-    preventDefault: (): void => {
-      state.prevented = true;
-    },
-    stopPropagation: (): void => {
-      state.stopped = true;
-    },
-  });
-  return state;
+  const content = field.querySelector<HTMLElement>('.cm-content');
+  assert.ok(content, 'поле CM6 смонтировано');
+  const view = EditorView.findFromDOM(content);
+  assert.ok(view, 'вид CM6 найден по DOM');
+  const handled = runScopeHandlers(
+    view,
+    {
+      key: 'Enter',
+      keyCode: 13,
+      code: 'Enter',
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    } as unknown as KeyboardEvent,
+    'editor',
+  );
+  // CM6 гасит действие по умолчанию, когда обработчик вернул `true`, поэтому
+  // общий диспетчер клавиш нажатие уже не берёт.
+  return { prevented: handled, stopped: handled };
 }
 
 /** Минимальный `CustomEvent`: шим не несёт глобального конструктора. */

@@ -528,6 +528,106 @@ export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
   ),
 );
 
+/* ------------------------------------------------------------------ *
+ * Записи «невидимых» обработок полей (задача cd8aac0d, версия 0.17.1).
+ *
+ * До перевода эти жесты жили локальными keydown-слушателями прямо в полях:
+ * заголовок и синонимы мысли, заголовок публикации, сохранение строки задачи.
+ * Теперь умолчания — данные реестра, контексты полей объявляют привязки через
+ * `keymap.binding` (требование f806ea75), а CM6-поле строки задачи разбирает
+ * действующее сочетание предикатом (как поле комментария, задача 631bf35d).
+ *
+ * Сочетания — по факту прежних обработчиков: `Ctrl+Enter` (+ `Meta+Enter` для
+ * macOS, как принимал прежний `ctrlKey || metaKey`), `Enter` в синонимах,
+ * `Escape` — отмена правки. `task-row.save` сохраняет класс «обгоняет keymap
+ * CM6»: запись объявляет capture-фазу по требованию e965c36e (расширенный
+ * диспетчер — задача acb882ac), а в самом CM6-поле жест разрешается раскладкой
+ * `mdEditorGestureKeymap`, которая стоит выше штатных keymap CodeMirror и
+ * сверяет нажатие с этой записью.
+ * ------------------------------------------------------------------ */
+
+/** Контекст заголовка мысли (область действий `thought.title.*`). */
+export const THOUGHT_TITLE_ACTION_SCOPE = 'thought-title';
+
+/** Контекст поля синонимов мысли (область действий `synonyms.*`). */
+export const SYNONYMS_ACTION_SCOPE = 'synonyms';
+
+/** Контекст заголовка карточки публикации (область `publication.title.*`). */
+export const PUBLICATION_TITLE_ACTION_SCOPE = 'publication-title';
+
+/** Контекст правки строки задачи (область действий `task-row.*`). */
+export const TASK_ROW_ACTION_SCOPE = 'task-row';
+
+/** Записи реестра «невидимых» обработок полей: сохранение и отмена правки. */
+export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'thought.title.save',
+    titleKey: 'action.thoughtTitle.save',
+    scopeTitleKey: 'action.scope.thoughtHeader',
+    scope: THOUGHT_TITLE_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Enter', 'Meta+Enter']),
+  }),
+  Object.freeze({
+    id: 'thought.title.cancel',
+    titleKey: 'action.thoughtTitle.cancel',
+    scopeTitleKey: 'action.scope.thoughtHeader',
+    scope: THOUGHT_TITLE_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+  }),
+  Object.freeze({
+    id: 'synonyms.save',
+    titleKey: 'action.synonyms.save',
+    scopeTitleKey: 'action.scope.thoughtHeader',
+    scope: SYNONYMS_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Enter']),
+  }),
+  Object.freeze({
+    id: 'synonyms.cancel',
+    titleKey: 'action.synonyms.cancel',
+    scopeTitleKey: 'action.scope.thoughtHeader',
+    scope: SYNONYMS_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+  }),
+  Object.freeze({
+    id: 'publication.title.save',
+    titleKey: 'action.publicationTitle.save',
+    scopeTitleKey: 'action.scope.publicationTitle',
+    scope: PUBLICATION_TITLE_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Enter', 'Meta+Enter']),
+  }),
+  Object.freeze({
+    id: 'publication.title.cancel',
+    titleKey: 'action.publicationTitle.cancel',
+    scopeTitleKey: 'action.scope.publicationTitle',
+    scope: PUBLICATION_TITLE_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+  }),
+  Object.freeze({
+    id: 'task-row.save',
+    titleKey: 'action.taskRow.save',
+    scopeTitleKey: 'action.scope.taskRow',
+    scope: TASK_ROW_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Enter', 'Meta+Enter']),
+    // Жест обязан обгонять keymap CM6 (сценарий db410632, п.1 ТЗ 2026-11-18):
+    // фаза объявлена по требованию e965c36e; фактический обгон в CM6-поле —
+    // Prec.high-раскладка из этой записи (диспетчер capture-фазу получит
+    // задачей acb882ac).
+    phase: 'capture',
+  }),
+  Object.freeze({
+    id: 'task-row.cancel',
+    titleKey: 'action.taskRow.cancel',
+    scopeTitleKey: 'action.scope.taskRow',
+    scope: TASK_ROW_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+  }),
+]);
+
+/** Регистрирует записи «невидимых» обработок полей (идемпотентно). */
+export function registerFieldActions(): void {
+  defineActions(FIELD_ACTION_DEFS);
+}
+
 /** Тестовый слой: сброс реестра между проверками. */
 export const actionRegistryInternals = {
   reset(): void {

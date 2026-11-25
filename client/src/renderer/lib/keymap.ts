@@ -368,6 +368,20 @@ export function effectiveChord(command: string): string | null {
   return effectiveChords(command)[0] ?? null;
 }
 
+/**
+ * Совпадает ли событие с ДЕЙСТВУЮЩИМ сочетанием действия: пользовательское
+ * переопределение вытесняет умолчания реестра (требование 64b86346), поэтому
+ * предикат спрашивают на каждом нажатии. Нужен жестам, которые живут не в
+ * контексте диспетчера, а в keymap CodeMirror (CM6-поля): Esc/Ctrl+Enter поля
+ * комментария (задача 631bf35d) и строка задачи (задача cd8aac0d).
+ */
+export function actionEventMatches(actionId: string, event: KeyboardEvent): boolean {
+  const chords = effectiveChords(actionId);
+  if (chords.length === 0) return false;
+  const pressed = new Set(eventChordCandidates(event));
+  return chords.some((chord) => chordCandidates(chord).some((candidate) => pressed.has(candidate)));
+}
+
 /** Пользовательское переопределение команды; `undefined` — не задано. */
 function overrideChord(command: string): string | null | undefined {
   if (!Object.prototype.hasOwnProperty.call(overrides, command)) return undefined;

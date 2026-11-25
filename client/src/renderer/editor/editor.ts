@@ -145,6 +145,8 @@ import {
   type MdSourceSelection,
 } from './markdown-field.js';
 import { commentFocusStep } from './comment-focus.js';
+import { bindFieldActionKeys } from './field-keys.js';
+import { SYNONYMS_ACTION_SCOPE, THOUGHT_TITLE_ACTION_SCOPE } from '../lib/action-registry.js';
 import { showLinkStyleDialog, showThoughtStyleDialog } from './style-dialog.js';
 import { showThoughtTypeEditor } from '../screens/type-manager.js';
 import { openPropertyManagerEditor } from '../screens/property-manager.js';
@@ -2844,13 +2846,29 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
     );
   };
   titleArea.addEventListener('blur', commitTitle);
-  // Enter inserts a newline; Ctrl/Cmd+Enter commits.
-  titleArea.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      titleArea.blur();
-    }
-  });
+  // Ctrl/Cmd+Enter — сохранить (blur-коммит), Esc — отменить правку заголовка.
+  // Жест объявлен записью реестра (`thought.title.save`/`thought.title.cancel`),
+  // контекст активен, пока поле в фокусе (задача cd8aac0d).
+  bindFieldActionKeys(THOUGHT_TITLE_ACTION_SCOPE, titleArea, [
+    {
+      actionId: 'thought.title.save',
+      run: () => {
+        titleArea.blur();
+        return true;
+      },
+    },
+    {
+      actionId: 'thought.title.cancel',
+      run: () => {
+        // Отмена: вернуть сохранённый заголовок и выйти. Blur-коммит увидит
+        // равенство и не отправит PATCH (черновик поля снимается им же).
+        titleArea.value = thought.title;
+        resizeTitle();
+        titleArea.blur();
+        return true;
+      },
+    },
+  ]);
 
   const settingsBtn = iconButton({
     icon: svgIcon('settings', 14),
@@ -2877,12 +2895,26 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
     void saveThought({ synonyms });
   };
   synonymsInput.addEventListener('blur', commitSynonyms);
-  synonymsInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      synonymsInput.blur();
-    }
-  });
+  // Enter — сохранить синонимы (blur-коммит), Esc — отменить правку. Записи
+  // реестра `synonyms.save`/`synonyms.cancel`, контекст — на время фокуса.
+  bindFieldActionKeys(SYNONYMS_ACTION_SCOPE, synonymsInput, [
+    {
+      actionId: 'synonyms.save',
+      run: () => {
+        synonymsInput.blur();
+        return true;
+      },
+    },
+    {
+      actionId: 'synonyms.cancel',
+      run: () => {
+        // Отмена: вернуть сохранённый список; blur-коммит увидит равенство.
+        synonymsInput.value = thought.synonyms.join(', ');
+        synonymsInput.blur();
+        return true;
+      },
+    },
+  ]);
   box.append(synonymsInput);
 
   /**

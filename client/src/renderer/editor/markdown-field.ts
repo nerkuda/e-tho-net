@@ -52,7 +52,7 @@ import {
   MENU_SEPARATOR,
   type MenuItem,
 } from '../lib/menu.js';
-import { pushKeyOverlay, type KeyOverlayHandle } from '../lib/keymap.js';
+import { actionEventMatches, pushKeyOverlay, type KeyOverlayHandle } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { isInsidePopover, watchOutsideTap } from '../lib/ui/popover.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
@@ -60,7 +60,6 @@ import { bindWikiCreateContext } from '../lib/wiki-create-context.js';
 import {
   buildCommentMenuItems,
   buildCommentToolbar,
-  commentEventMatches,
   createCommentModeActions,
   enterCommentEdit,
   registerCommentActions,
@@ -843,6 +842,24 @@ export function createMarkdownField(opts: {
   sourceMapView?: boolean;
   minRows?: number;
   /**
+   * Жесты выхода из правки из реестра действий (задача cd8aac0d): id записей
+   * «сохранить»/«отменить» и обработчики. Нажатие сверяется с ДЕЙСТВУЮЩИМ
+   * сочетанием записи, поэтому пользовательское переопределение доходит до поля
+   * и во время правки, а прежнее сочетание перестаёт срабатывать. Не задано —
+   * статические `Escape`/`Mod-Enter` поля (прочие markdown-поля); поле
+   * комментария получает свои записи неявно (область `comment-field`).
+   */
+  exitGestures?: {
+    /** Запись реестра «сохранить правку» (`comment.save`, `task-row.save`). */
+    saveActionId: string;
+    /** Запись реестра «отменить правку» (`comment.cancel`, `task-row.cancel`). */
+    cancelActionId: string;
+    /** Сохранить правку (вместо выхода в просмотр по умолчанию). */
+    onSave: () => void;
+    /** Отменить правку; по умолчанию — `finishEdit(true)`. */
+    onCancel?: () => void;
+  };
+  /**
    * Узлы, удерживающие правку ГРУППЫ, а не только самого поля (ТП «Дневник без
    * псевдослота»): общий контроллер единой правки передаёт сюда карточку/
    * вкладку записи, чтобы переход фокуса между её заголовком и телом НЕ
@@ -868,12 +885,6 @@ export function createMarkdownField(opts: {
   if (opts.commentContext !== undefined) {
     registerCommentField(root, { getCommentId: opts.commentContext.getCommentId });
   }
-  // Жесты реестра действий (`Esc`/`Ctrl+Enter` с пользовательскими
-  // переопределениями) действуют ТОЛЬКО в поле комментария — это область
-  // `comment-field`. Прочие markdown-поля (публикации, строки задач) сохраняют
-  // статические жесты CM6: переопределение сочетания комментария их не меняет
-  // (задача 631bf35d, круг 2).
-  const usesCommentActionKeys = opts.commentContext !== undefined;
   const view = div('md-field-view comment-view');
   // Просмотр фокусируем по клику (но не добавляем в порядок табуляции): поле —
   // текущий элемент для сочетаний, поэтому Ctrl+F открывает поиск и в
@@ -1022,6 +1033,23 @@ export function createMarkdownField(opts: {
     commitOrRevert();
     editor?.blur();
   };
+
+  /**
+   * Жесты выхода из правки по реестру действий (задача cd8aac0d). Поле
+   * комментария получает записи области `comment-field` неявно (её контекст
+   * активен при правке), строка задачи передаёт записи области `task-row`
+   * опцией. Без опции и без контекста комментария — статические жесты CM6
+   * (прочие markdown-поля).
+   */
+  const exitGestures: NonNullable<typeof opts.exitGestures> | null =
+    opts.exitGestures ??
+    (opts.commentContext !== undefined
+      ? {
+          saveActionId: 'comment.save',
+          cancelActionId: 'comment.cancel',
+          onSave: () => finishEdit(false),
+        }
+      : null);
 
   /**
    * Хост команд поля (ТП1 «Команды редактирования комментария», задача
@@ -1576,21 +1604,26 @@ export function createMarkdownField(opts: {
       ...(opts.taskHintContext !== undefined ? { taskHintContext: opts.taskHintContext } : {}),
       onInput: (md) => opts.onInput?.(md),
       onEscape: () => {
-        finishEdit(true);
+        if (exitGestures?.onCancel === undefined) finishEdit(true);
+        else exitGestures.onCancel();
       },
       // Ctrl+Enter (M10): явный коммит — решение принимаем сами, а не по
-      // focusout (единое правило выхода).
+      // focusout (единое правило выхода). С записями реестра обработчик даёт
+      // владелец поля (строка задачи сохраняет себя сама).
       onCommit: () => {
-        finishEdit(false);
+        if (exitGestures === null) finishEdit(false);
+        else exitGestures.onSave();
       },
-      // Жесты CM6 следуют реестру действий ТОЛЬКО у поля комментария (область
-      // `comment-field`): переназначение `comment.cancel`/`comment.save` меняет
-      // привязку и во время правки (сценарий 8c504e1c). У прочих markdown-полей
-      // предикатов нет — прежние статические `Escape`/`Mod-Enter`.
-      ...(usesCommentActionKeys
+      // Жесты CM6 следуют реестру действий: переназначение записи отмены или
+      // сохранения меняет привязку и во время правки (сценарий 8c504e1c). У
+      // прочих markdown-полей предикатов нет — прежние статические
+      // `Escape`/`Mod-Enter`.
+      ...(exitGestures !== null
         ? {
-            isCancelChord: (event: KeyboardEvent) => commentEventMatches('comment.cancel', event),
-            isCommitChord: (event: KeyboardEvent) => commentEventMatches('comment.save', event),
+            isCancelChord: (event: KeyboardEvent) =>
+              actionEventMatches(exitGestures.cancelActionId, event),
+            isCommitChord: (event: KeyboardEvent) =>
+              actionEventMatches(exitGestures.saveActionId, event),
           }
         : {}),
       onBlur: (event) => {
@@ -1828,7 +1861,9 @@ export function createMarkdownField(opts: {
     editEscapeOverlay ??= pushKeyOverlay({
       id: 'markdown-edit',
       onEscape: (event) => {
-        if (usesCommentActionKeys && !commentEventMatches('comment.cancel', event)) return false;
+        if (exitGestures !== null && !actionEventMatches(exitGestures.cancelActionId, event)) {
+          return false;
+        }
         finishEdit(true);
         return true;
       },
