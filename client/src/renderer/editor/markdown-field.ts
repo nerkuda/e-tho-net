@@ -62,6 +62,7 @@ import {
   buildCommentToolbar,
   createCommentModeActions,
   enterCommentEdit,
+  pushCommentCommandHost,
   registerCommentActions,
   type CommentCommandHost,
 } from './comment-commands.js';
@@ -848,6 +849,12 @@ export function createMarkdownField(opts: {
    * и во время правки, а прежнее сочетание перестаёт срабатывать. Не задано —
    * статические `Escape`/`Mod-Enter` поля (прочие markdown-поля); поле
    * комментария получает свои записи неявно (область `comment-field`).
+   *
+   * Поле с этой опцией в область `comment-field` НЕ входит: жесты его выхода —
+   * переданные записи. Иначе умолчания `comment.save`/`comment.cancel` (их
+   * контекст лежит выше в стеке) перехватывали бы прежние `Ctrl+Enter`/`Esc`
+   * даже после переопределения записей поля (блокер приёмки cd8aac0d).
+   * Хост команд (тулбар, поиск, кнопки режима) остаётся активным.
    */
   exitGestures?: {
     /** Запись реестра «сохранить правку» (`comment.save`, `task-row.save`). */
@@ -1117,11 +1124,19 @@ export function createMarkdownField(opts: {
       }
       if (!editing || editor === null) return false;
       if (command === 'comment.cancel') {
-        finishEdit(true);
+        // Отмена — через собственный жест выхода поля, если он объявлен
+        // (`exitGestures.onCancel`): у поля комментария это тот же
+        // `finishEdit(true)`, у прочих полей — их отмена.
+        if (exitGestures?.onCancel === undefined) finishEdit(true);
+        else exitGestures.onCancel();
         return true;
       }
       if (command === 'comment.save') {
-        finishEdit(false);
+        // Сохранение — через собственный жест выхода поля: строка задачи пишет
+        // себя сама (`submit`); иначе «Сохранить» под полем закрывала бы правку
+        // БЕЗ записи (замечание приёмки cd8aac0d).
+        if (exitGestures === null) finishEdit(false);
+        else exitGestures.onSave();
         return true;
       }
       return false;
@@ -1144,7 +1159,19 @@ export function createMarkdownField(opts: {
    * панель поиска (требование d72ea6eb).
    */
   const activateFieldKeys = (): void => {
-    releaseCommentKeys ??= enterCommentEdit(commandHost);
+    if (releaseCommentKeys !== null) return;
+    // Поле с СОБСТВЕННЫМИ записями выхода (`exitGestures`, строка задачи) в
+    // область `comment-field` не входит: её умолчания `comment.save`/`comment.cancel`
+    // (Ctrl+Enter/Esc) стоят в стеке выше записей поля, и после переопределения
+    // `task-row.cancel` прежний Esc проваливался в `comment.cancel` — правка
+    // закрывалась вопреки настройке (блокер приёмки cd8aac0d, требование
+    // 64b86346). Жесты выхода такого поля идут через `exitGestures` (keymap CM6)
+    // и контекст самого поля. Хост команд остаётся активным: тулбар, поиск и
+    // кнопки режима по-прежнему адресуют это поле.
+    releaseCommentKeys =
+      opts.exitGestures !== undefined
+        ? pushCommentCommandHost(commandHost)
+        : enterCommentEdit(commandHost);
   };
   /** Снимает контекст сочетаний поля. */
   const deactivateFieldKeys = (): void => {
@@ -2060,6 +2087,10 @@ export function createMarkdownField(opts: {
     },
     dispose: () => {
       detachOutsidePointer();
+      // Поле снимают вместе с экраном/панелью — его контекст и хост команд не
+      // должны пережить поле (иначе следующий Esc/палитра адресовали бы
+      // уничтоженное поле).
+      deactivateFieldKeys();
       detachTaskCheckboxes?.();
       detachTaskCheckboxes = null;
       // Поле снимают вместе с экраном/диалогом — слой `Escape` правки не должен

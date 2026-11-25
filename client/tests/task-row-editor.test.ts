@@ -31,7 +31,7 @@ import {
   actionsForScope,
   getAction,
 } from '../src/renderer/lib/action-registry.js';
-import { runAction, setKeymapOverrides } from '../src/renderer/lib/keymap.js';
+import { dispatchKeyEvent, runAction, setKeymapOverrides } from '../src/renderer/lib/keymap.js';
 
 /** Дождаться промисов сохранения (микрозадачи + запись). */
 async function flush(): Promise<void> {
@@ -159,6 +159,38 @@ function press(
  */
 function pressCommit(root: HTMLElement, meta = false): boolean {
   return press(root, 'Enter', 13, meta ? { metaKey: true } : { ctrlKey: true });
+}
+
+/** Нажатие для ОБЩЕГО диспетчера сочетаний (оконный путь, не keymap CM6). */
+function keyEvent(init: {
+  key: string;
+  code: string;
+  keyCode?: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+}): KeyboardEvent {
+  const event = {
+    type: 'keydown',
+    key: init.key,
+    code: init.code,
+    keyCode: init.keyCode ?? 0,
+    ctrlKey: init.ctrlKey ?? false,
+    metaKey: init.metaKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    altKey: init.altKey ?? false,
+    repeat: false,
+    target: null,
+    defaultPrevented: false,
+    preventDefault(): void {
+      event.defaultPrevented = true;
+    },
+    stopPropagation(): void {
+      /* событие не путешествует по DOM в тесте */
+    },
+  };
+  return event as unknown as KeyboardEvent;
 }
 
 const { createTaskRowEditor } = await import('../src/renderer/editor/task-row-editor.js');
@@ -420,6 +452,70 @@ describe('жесты строки задачи — записи реестра �
       assert.equal(field.closed, 1, 'правка закрыта');
     } finally {
       setKeymapOverrides({});
+      field.dispose();
+    }
+  });
+
+  it('переопределение `task-row.cancel` вытесняет Esc и не уводит отмену в comment.cancel', () => {
+    // Блокер круга 1: поле правки — markdown-компонента, и область комментария
+    // (`comment.cancel` = Esc) стояла в стеке ВЫШЕ записей строки задачи.
+    // После переопределения `task-row.cancel` прежний Esc проваливался в
+    // `comment.cancel` и закрывал правку, обходя настройку (требование 64b86346).
+    const field = openField('- [ ] задача');
+    try {
+      setKeymapOverrides({ 'task-row.cancel': 'Ctrl+Alt+Escape' });
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27 })),
+        false,
+        'прежний Esc больше не принят нажатием',
+      );
+      assert.equal(field.closed, 0, 'правка осталась ОТКРЫТОЙ после старого Esc');
+      assert.equal(
+        dispatchKeyEvent(
+          keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27, ctrlKey: true, altKey: true }),
+        ),
+        true,
+        'новое сочетание разобрано диспетчером',
+      );
+      assert.equal(field.closed, 1, 'новое сочетание закрывает правку');
+      assert.deepEqual(field.saved, [], 'отмена ничего не записывает');
+    } finally {
+      setKeymapOverrides({});
+      field.dispose();
+    }
+  });
+
+  it('умолчание: Esc по-прежнему отменяет правку строки без записи', () => {
+    const field = openField('- [ ] задача');
+    try {
+      type(field.root, '- [ ] задача — не сохранять');
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27 })),
+        true,
+        'Esc разобран слоем правки',
+      );
+      assert.equal(field.closed, 1, 'правка закрыта');
+      assert.deepEqual(field.saved, [], 'отмена не пишет строку');
+    } finally {
+      field.dispose();
+    }
+  });
+
+  it('кнопка «Сохранить» под полем пишет строку, а не закрывает её молча', async () => {
+    // Второй эффект блокера: `runFieldCommand('comment.save')` (кнопка режима)
+    // обходил `exitGestures.onSave` и закрывал правку БЕЗ записи.
+    const field = openField('- [ ] задача');
+    try {
+      type(field.root, '- [ ] задача — из кнопки');
+      const actions = field.root.querySelector<HTMLElement>('.md-field-actions');
+      assert.ok(actions !== null, 'кнопки режима под полем есть');
+      const save = actions.querySelector<HTMLElement>('[data-action="save"]');
+      assert.ok(save !== null, 'кнопка «Сохранить» найдена');
+      save.click();
+      await flush();
+      assert.deepEqual(field.saved, ['- [ ] задача — из кнопки'], 'текст поля записан');
+      assert.equal(field.closed, 1, 'кнопка закрывает правку после записи');
+    } finally {
       field.dispose();
     }
   });

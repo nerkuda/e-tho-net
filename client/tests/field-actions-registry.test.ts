@@ -55,6 +55,7 @@ const { bindFieldActionKeys, holdFieldActionContext } =
   await import('../src/renderer/editor/field-keys.js');
 const { dispatchKeyEvent, keymapInternals, runAction, setKeymapOverrides } =
   await import('../src/renderer/lib/keymap.js');
+const { modifierChordVariants } = await import('../src/renderer/lib/keymap-chords.js');
 
 /** Нажатие клавиши для диспетчера: то, что читают сочетания и обработчики. */
 function keyEvent(init: {
@@ -111,7 +112,14 @@ describe('записи реестра «невидимых» обработок 
   it('умолчания повторяют прежние жесты полей, у строки задачи — capture-фаза', () => {
     assert.deepEqual(getAction('thought.title.save')?.defaultChords, ['Ctrl+Enter', 'Meta+Enter']);
     assert.deepEqual(getAction('thought.title.cancel')?.defaultChords, ['Escape']);
-    assert.deepEqual(getAction('synonyms.save')?.defaultChords, ['Enter']);
+    // Прежний обработчик сохранял по `event.key === 'Enter'` при ЛЮБЫХ
+    // модификаторах: умолчания — все модификатор-варианты (замечание приёмки).
+    assert.deepEqual(
+      getAction('synonyms.save')?.defaultChords,
+      modifierChordVariants('Enter'),
+      'Enter сохраняет с любым набором модификаторов, как раньше',
+    );
+    assert.equal(getAction('synonyms.save')?.defaultChords[0], 'Enter', 'показываемое — Enter');
     assert.deepEqual(getAction('synonyms.cancel')?.defaultChords, ['Escape']);
     assert.deepEqual(getAction('publication.title.save')?.defaultChords, [
       'Ctrl+Enter',
@@ -171,6 +179,43 @@ describe('контекст поля: активен только при фоку
         'после ухода фокуса жест молчит',
       );
     } finally {
+      release();
+    }
+  });
+
+  it('synonyms.save сохраняет Enter с любым набором модификаторов (прежнее поведение)', () => {
+    keymapInternals.reset();
+    const field = new ShimElement('input') as unknown as HTMLElement;
+    let saves = 0;
+    const release = bindFieldActionKeys(SYNONYMS_ACTION_SCOPE, field, [
+      {
+        actionId: 'synonyms.save',
+        run: () => {
+          saves += 1;
+          return true;
+        },
+      },
+    ]);
+    const presses = [
+      {},
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { shiftKey: true },
+      { ctrlKey: true, shiftKey: true },
+    ];
+    try {
+      (field as any).emit('focus');
+      for (const mods of presses) {
+        assert.equal(
+          dispatchKeyEvent(keyEvent({ key: 'Enter', code: 'Enter', keyCode: 13, ...mods })),
+          true,
+          'Enter с модификаторами ' + JSON.stringify(mods) + ' сохраняет синонимы',
+        );
+      }
+      assert.equal(saves, presses.length, 'сработали все модификатор-варианты');
+    } finally {
+      setKeymapOverrides({});
       release();
     }
   });

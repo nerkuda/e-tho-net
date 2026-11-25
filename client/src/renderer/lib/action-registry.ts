@@ -57,7 +57,12 @@
  *   случайно изменить данные реестра.
  */
 
-import { KEY_MODIFIERS, chordCandidates, normalizeChord } from './keymap-chords.js';
+import {
+  KEY_MODIFIERS,
+  chordCandidates,
+  modifierChordVariants,
+  normalizeChord,
+} from './keymap-chords.js';
 
 /* ------------------------------------------------------------------ *
  * Модель записи.
@@ -538,7 +543,9 @@ export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
  * действующее сочетание предикатом (как поле комментария, задача 631bf35d).
  *
  * Сочетания — по факту прежних обработчиков: `Ctrl+Enter` (+ `Meta+Enter` для
- * macOS, как принимал прежний `ctrlKey || metaKey`), `Enter` в синонимах,
+ * macOS, как принимал прежний `ctrlKey || metaKey`), `Enter` в синонимах с
+ * ЛЮБЫМИ модификаторами (прежний обработчик сверял только `event.key`, поэтому
+ * умолчания — `modifierChordVariants('Enter')`, прецедент `editor/chrono-tab.ts`),
  * `Escape` — отмена правки. `task-row.save` сохраняет класс «обгоняет keymap
  * CM6»: запись объявляет capture-фазу по требованию e965c36e (расширенный
  * диспетчер — задача acb882ac), а в самом CM6-поле жест разрешается раскладкой
@@ -579,7 +586,9 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.synonyms.save',
     scopeTitleKey: 'action.scope.thoughtHeader',
     scope: SYNONYMS_ACTION_SCOPE,
-    defaultChords: Object.freeze(['Enter']),
+    // Прежний жест ловил Enter с любыми модификаторами — умолчаниями идут все
+    // варианты; первым (показываемым) — само `Enter` (замечание приёмки cd8aac0d).
+    defaultChords: Object.freeze(modifierChordVariants('Enter')),
   }),
   Object.freeze({
     id: 'synonyms.cancel',
