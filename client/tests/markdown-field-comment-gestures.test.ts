@@ -11,7 +11,10 @@
  *     в фасете `keymap` ровно одна `any`-привязка, и переопределение
  *     `comment.save`/`comment.cancel` меняет жест у уже смонтированного
  *     редактора (сценарий 8c504e1c на уровне поля);
- *  3. `comment.save` переопределяется так же (регресс).
+ *  3. `comment.save` переопределяется так же (регресс);
+ *  4. прочие markdown-поля (без `commentContext`, напр. публикация или строка
+ *     задачи) вне области `comment-field`: `Esc`/`Ctrl+Enter` работают как
+ *     раньше, переопределения сочетаний комментария их не меняют.
  *
  * Прогон без живого окна: DOM-шим + реальные `createMarkdownField` и
  * CodeMirror 6.
@@ -159,9 +162,24 @@ const ESCAPE_CUSTOM = { ...ESCAPE, ctrlKey: true, altKey: true } as const;
 const COMMIT = { key: 'Enter', code: 'Enter', keyCode: 13, ctrlKey: true } as const;
 const COMMIT_CUSTOM = { ...COMMIT, altKey: true } as const;
 
-/** Поле в правке, прикреплённое к документу шима. */
-function mountedField(): HTMLElement {
-  const root = createMarkdownField({ md: 'текст', html: '<p>текст</p>' });
+/** Контекст комментария: им поле отличается от прочих markdown-полей. */
+const COMMENT_CONTEXT = {
+  ownerType: 'thought' as const,
+  ownerId: 'owner-1',
+  getCommentId: () => 'comment-1',
+};
+
+/**
+ * Поле в правке, прикреплённое к документу шима. По умолчанию — поле
+ * комментария (область действий `comment-field`); `comment: false` — прочее
+ * markdown-поле (публикация, строка задачи).
+ */
+function mountedField(options: { comment?: boolean } = {}): HTMLElement {
+  const root = createMarkdownField({
+    md: 'текст',
+    html: '<p>текст</p>',
+    ...(options.comment === false ? {} : { commentContext: COMMENT_CONTEXT }),
+  });
   (globalThis as any).document.body.append(root);
   return root;
 }
@@ -297,6 +315,47 @@ describe('dispatchKeyEvent: comment.save через диспетчер (регр
       assert.equal(isEditing(root), true, 'правка осталась открытой');
       assert.equal(dispatchKeyEvent(keyEvent(COMMIT_CUSTOM)), true, 'новое сочетание принято');
       assert.equal(isEditing(root), false, 'новое сочетание сохраняет');
+    } finally {
+      disposeMarkdownField(root);
+    }
+  });
+});
+
+describe('markdown-field: прочие markdown-поля вне области comment-field', () => {
+  it('Esc отменяет правку независимо от переопределения comment.cancel', () => {
+    const root = mountedField({ comment: false });
+    try {
+      enterEdit(root);
+      setKeymapOverrides({ 'comment.cancel': 'Ctrl+Alt+Escape' });
+      assert.equal(dispatchKeyEvent(keyEvent(ESCAPE)), true, 'Esc принят слоем поля');
+      assert.equal(
+        isEditing(root),
+        false,
+        'Esc отменяет как раньше — переопределение не действует',
+      );
+    } finally {
+      disposeMarkdownField(root);
+    }
+  });
+
+  it('CM6-жесты статические: предикатов нет, Ctrl+Enter сохраняет при переопределении', () => {
+    const root = mountedField({ comment: false });
+    try {
+      enterEdit(root);
+      const view = fieldView(root);
+      assert.equal(
+        keyBindings(view).filter((binding) => binding.any !== undefined).length,
+        0,
+        'предикаты реестра к некомментарийному полю не подключены',
+      );
+      assert.equal(
+        keyBindings(view).filter((binding) => binding.key === 'Mod-Enter').length > 0,
+        true,
+        'статический Mod-Enter на месте',
+      );
+      setKeymapOverrides({ 'comment.save': 'Ctrl+Alt+Enter' });
+      assert.equal(runScopeHandlers(view, keyEvent(COMMIT), 'editor'), true, 'Ctrl+Enter принят');
+      assert.equal(isEditing(root), false, 'правка сохранена как раньше');
     } finally {
       disposeMarkdownField(root);
     }

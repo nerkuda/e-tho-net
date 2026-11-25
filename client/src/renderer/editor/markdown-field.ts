@@ -868,6 +868,12 @@ export function createMarkdownField(opts: {
   if (opts.commentContext !== undefined) {
     registerCommentField(root, { getCommentId: opts.commentContext.getCommentId });
   }
+  // Жесты реестра действий (`Esc`/`Ctrl+Enter` с пользовательскими
+  // переопределениями) действуют ТОЛЬКО в поле комментария — это область
+  // `comment-field`. Прочие markdown-поля (публикации, строки задач) сохраняют
+  // статические жесты CM6: переопределение сочетания комментария их не меняет
+  // (задача 631bf35d, круг 2).
+  const usesCommentActionKeys = opts.commentContext !== undefined;
   const view = div('md-field-view comment-view');
   // Просмотр фокусируем по клику (но не добавляем в порядок табуляции): поле —
   // текущий элемент для сочетаний, поэтому Ctrl+F открывает поиск и в
@@ -1577,10 +1583,16 @@ export function createMarkdownField(opts: {
       onCommit: () => {
         finishEdit(false);
       },
-      // Жесты CM6 следуют реестру действий: переназначение `comment.cancel`/
-      // `comment.save` меняет привязку и во время правки (сценарий 8c504e1c).
-      isCancelChord: (event) => commentEventMatches('comment.cancel', event),
-      isCommitChord: (event) => commentEventMatches('comment.save', event),
+      // Жесты CM6 следуют реестру действий ТОЛЬКО у поля комментария (область
+      // `comment-field`): переназначение `comment.cancel`/`comment.save` меняет
+      // привязку и во время правки (сценарий 8c504e1c). У прочих markdown-полей
+      // предикатов нет — прежние статические `Escape`/`Mod-Enter`.
+      ...(usesCommentActionKeys
+        ? {
+            isCancelChord: (event: KeyboardEvent) => commentEventMatches('comment.cancel', event),
+            isCommitChord: (event: KeyboardEvent) => commentEventMatches('comment.save', event),
+          }
+        : {}),
       onBlur: (event) => {
         // Фокус ушёл на элемент самого поля (панель поиска и т.п.) или в группу
         // единой правки (заголовок записи) — правка остаётся открытой; коммит
@@ -1808,14 +1820,15 @@ export function createMarkdownField(opts: {
     area.classList.remove('hidden');
     editing = true;
     // `Escape` принадлежит правке: верхний слой реестра диспетчера отменяет её
-    // (то же, что делает CM6, когда фокус доходит до поля). Слой уважает
-    // реестр действий: отменяет только ДЕЙСТВУЮЩЕЕ сочетание `comment.cancel`,
-    // иначе переопределение (например, `Ctrl+Alt+Escape`) не вытесняло бы
-    // умолчание — слой разбирается раньше контекстов (задача 631bf35d, круг 1).
+    // (то же, что делает CM6, когда фокус доходит до поля). В поле комментария
+    // слой уважает реестр действий: отменяет только ДЕЙСТВУЮЩЕЕ сочетание
+    // `comment.cancel` (иначе переопределение не вытесняло бы умолчание — слой
+    // разбирается раньше контекстов). Прочие markdown-поля не входят в область
+    // `comment-field` — у них `Esc` отменяет как раньше (задача 631bf35d).
     editEscapeOverlay ??= pushKeyOverlay({
       id: 'markdown-edit',
       onEscape: (event) => {
-        if (!commentEventMatches('comment.cancel', event)) return false;
+        if (usesCommentActionKeys && !commentEventMatches('comment.cancel', event)) return false;
         finishEdit(true);
         return true;
       },
