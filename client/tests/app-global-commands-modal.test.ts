@@ -151,15 +151,15 @@ function shimDom(): void {
   });
 }
 
-/** Регистрирует глобальный контекст приложения (как `initKeyboard`) и отдаёт
- *  реальный диспетчер — команды проверяются через него, а не вызовом `run`. */
+/** Поднимает клавиатуру ПРОДАКШН-проводкой (`initKeyboard`, как `main.ts`):
+ *  записи реестра, предикат модальности и глобальный контекст. Собственная
+ *  регистрация здесь недопустима — иначе тест не доказывал бы правило
+ *  диспетчера «глобальные действия молчат под диалогом» (требование 4cf6e0b3). */
 async function installAppKeymap() {
-  const { keymapInternals, defineKeyContext, dispatchKeyEvent, GLOBAL_CONTEXT_ID } = await import(
-    '../src/renderer/lib/keymap.js'
-  );
+  const { keymapInternals, dispatchKeyEvent } = await import('../src/renderer/lib/keymap.js');
   keymapInternals.reset();
-  const { appInternals } = await import('../src/renderer/app.js');
-  defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: appInternals.globalKeyBindings() });
+  const { appInternals, initKeyboard } = await import('../src/renderer/app.js');
+  initKeyboard();
   const { store } = await import('../src/renderer/state.js');
   return { appInternals, store, dispatch: dispatchKeyEvent };
 }
@@ -193,9 +193,13 @@ async function openModalOnButton(): Promise<{ close: () => void; button: ShimEle
     title: 'Модальный диалог',
     body: modalBody as unknown as HTMLElement,
     buttons: [
-      { label: 'OK', primary: true, ref: (button) => {
-        okButton = button as unknown as ShimElement;
-      } },
+      {
+        label: 'OK',
+        primary: true,
+        ref: (button) => {
+          okButton = button as unknown as ShimElement;
+        },
+      },
       { label: 'Отмена' },
     ],
   });
@@ -270,7 +274,7 @@ describe('глобальные команды карты молчат под м�
     }
   });
 
-  it('фокус в текстовом поле: Ctrl+C/Ctrl+V/Ctrl+Shift+F остаются нативными и до, и под диалогом', async () => {
+  it('фокус в текстовом поле: Ctrl+C/V остаются нативными, Ctrl+Shift+F — навигация; под диалогом молчат все', async () => {
     const { store, dispatch } = await installAppKeymap();
     const { setCursor } = await import('../src/renderer/canvas/kbd-nav.js');
     store.update(liveMapState('cursor-1') as any);
@@ -278,16 +282,25 @@ describe('глобальные команды карты молчат под м�
     // Редактируемая поверхность: tagName обязан быть в верхнем регистре —
     // `isEditableTarget` сравнивает с 'INPUT'/'TEXTAREA' строго.
     const field = new ShimElement('INPUT') as unknown as EventTarget;
+    const textChords = [
+      ['Ctrl+C', COPY],
+      ['Ctrl+V', PASTE],
+    ] as const;
     try {
-      for (const [name, chord] of [
-        ['Ctrl+C', COPY],
-        ['Ctrl+V', PASTE],
-        ['Ctrl+Shift+F', MAP_SEARCH],
-      ] as const) {
+      // Класс `text` уступает полю: нативная копия/вставка (требование c00c0439).
+      for (const [name, chord] of textChords) {
         const event = keyEvent({ ...chord, target: field });
         assert.equal(dispatch(event), false, `${name} в поле не перехватывается (до диалога)`);
         assert.equal(event.defaultPrevented, false, `${name} в поле не подавляется (до диалога)`);
       }
+      // Класс `navigation`: поиск карты срабатывает и из поля (c00c0439).
+      assert.equal(
+        dispatch(keyEvent({ ...MAP_SEARCH, target: field })),
+        true,
+        'Ctrl+Shift+F из поля перехватывается (навигационное действие)',
+      );
+      assert.equal(searchInput?.focused, true, 'поиск карты получил фокус из поля');
+      searchInput!.focused = false;
 
       const { close } = await openModalOnButton();
       try {
@@ -298,22 +311,31 @@ describe('глобальные команды карты молчат под м�
         ] as const) {
           const event = keyEvent({ ...chord, target: field });
           assert.equal(dispatch(event), false, `${name} в поле не перехватывается (диалог открыт)`);
-          assert.equal(event.defaultPrevented, false, `${name} в поле не подавляется (диалог открыт)`);
+          assert.equal(
+            event.defaultPrevented,
+            false,
+            `${name} в поле не подавляется (диалог открыт)`,
+          );
         }
         assert.equal(searchInput?.focused, false, 'поиск карты под диалогом не получил фокус');
       } finally {
         close();
       }
 
-      for (const [name, chord] of [
-        ['Ctrl+C', COPY],
-        ['Ctrl+V', PASTE],
-        ['Ctrl+Shift+F', MAP_SEARCH],
-      ] as const) {
+      for (const [name, chord] of textChords) {
         const event = keyEvent({ ...chord, target: field });
         assert.equal(dispatch(event), false, `${name} в поле не перехватывается (после диалога)`);
-        assert.equal(event.defaultPrevented, false, `${name} в поле не подавляется (после диалога)`);
+        assert.equal(
+          event.defaultPrevented,
+          false,
+          `${name} в поле не подавляется (после диалога)`,
+        );
       }
+      assert.equal(
+        dispatch(keyEvent({ ...MAP_SEARCH, target: field })),
+        true,
+        'после диалога Ctrl+Shift+F из поля снова перехватывается',
+      );
     } finally {
       setCursor(null);
       store.update({ selection: [], focus: null } as any);

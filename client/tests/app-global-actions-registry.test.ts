@@ -1,0 +1,337 @@
+/**
+ * Глобальные команды `app.ts` живут в реестре действий (задача 95424d9c,
+ * ТП «Реестр действий и исполнитель» f2c5bc5f, версия 0.17.1).
+ *
+ * Контракт:
+ *  - шесть глобальных команд объявлены записями реестра: `scope: 'global'`,
+ *    класс `text` у копирования/вставки мысли и `navigation` у поиска карты и
+ *    масштаба; сочетания — прежние наборы, в привязках `globalKeyBindings()`
+ *    литеральных сочетаний больше нет (требования f806ea75, c00c0439);
+ *  - названия действий и контекста — i18n-ключи, существующие во всех трёх
+ *    локалях: палитра и редактор сочетаний находят команды по названию
+ *    (требования 9fbc6041, 238aa693);
+ *  - под модальным диалогом глобальные команды молчат БЕЗ собственной проверки
+ *    `hasOpenDialog` в обработчике — правило даёт диспетчер через
+ *    `setGlobalBlockPredicate(hasOpenDialog)` (требование 4cf6e0b3).
+ *
+ * Тест поднимает клавиатуру продакшн-проводкой `initKeyboard()` (как
+ * `main.ts`), поэтому обрыв проводки предиката или регистрации реестра краснит
+ * его, а не остаётся незамеченным.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+
+import { ShimElement } from './dom-shim.js';
+
+/** Строка поиска карты: `app.focusMapSearch` ставит фокус именно в неё. */
+let searchInput: ShimElement | null = null;
+
+/** Минимальное событие клавиатуры (форма — как в `keymap.test.ts`). */
+interface FakeKeyEvent {
+  key: string;
+  code: string;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  metaKey: boolean;
+  repeat: boolean;
+  defaultPrevented: boolean;
+  target: EventTarget | null;
+  preventDefault(): void;
+}
+
+function keyEvent(init: Partial<FakeKeyEvent>): KeyboardEvent {
+  const event: FakeKeyEvent = {
+    key: init.key ?? '',
+    code: init.code ?? '',
+    ctrlKey: init.ctrlKey ?? false,
+    altKey: init.altKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    metaKey: init.metaKey ?? false,
+    repeat: init.repeat ?? false,
+    defaultPrevented: init.defaultPrevented ?? false,
+    target: init.target ?? null,
+    preventDefault(): void {
+      event.defaultPrevented = true;
+    },
+  };
+  return event as unknown as KeyboardEvent;
+}
+
+/** Полная форма `Thought` — снимок буфера читает каждое поле. */
+function thought(id: string): any {
+  return {
+    id,
+    title: `Мысль ${id}`,
+    type_id: null,
+    icon: null,
+    icon_kind: 'emoji',
+    icon_attachment_id: null,
+    active: true,
+    is_protected: false,
+    is_root: false,
+    marked_for_deletion: false,
+    marked_for_deletion_at: null,
+    marked_for_deletion_by: null,
+    fg_color: null,
+    bg_color: null,
+    font_bold: null,
+    font_italic: null,
+    font_underline: null,
+    font_strike: null,
+    synonyms: [],
+    version: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+  };
+}
+
+/** Минимальные `document`/`window`/`navigator` шимы (до первого импорта). */
+function shimDom(): void {
+  (globalThis as any).HTMLElement = ShimElement;
+  searchInput = new ShimElement('INPUT', 'search-input');
+  (globalThis as any).document = {
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    body: new ShimElement('body'),
+    documentElement: { style: {} },
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => undefined,
+    querySelector: (selector: string) => (selector === '.search-input' ? searchInput : null),
+    activeElement: null,
+    getSelection: () => null,
+  };
+  const win = ((globalThis as any).window ?? ((globalThis as any).window = {})) as Record<
+    string,
+    unknown
+  >;
+  win.setTimeout = setTimeout;
+  win.clearTimeout = clearTimeout;
+  win.dispatchEvent = () => undefined;
+  win.addEventListener = () => undefined;
+  win.removeEventListener = () => undefined;
+  win.etn = {
+    thoughts: {
+      get: async (_networkId: string, id: string) => thought(id),
+      resolve: async (_networkId: string, ids: string[]) => ids.map((id) => thought(id)),
+    },
+    comments: { list: async () => [] },
+    properties: { get: async () => [] },
+    attachments: { list: async () => [] },
+    links: { listByThought: async () => null },
+    types: { listTypeProperties: async () => [] },
+  };
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { readText: async () => '' } },
+    configurable: true,
+    writable: true,
+  });
+}
+
+/** Базовое состояние: рабочий стол, карта, сеть и мысль под курсором. */
+function liveMapState(cursorId: string): Record<string, unknown> {
+  return {
+    screen: 'workspace',
+    activeView: 'map',
+    networkId: 'n1',
+    pickerOpen: false,
+    activeTabId: null,
+    inaccessibleTabIds: new Set<string>(),
+    selection: [],
+    focus: { focused: thought(cursorId) },
+  };
+}
+
+/** Продакшн-проводка клавиатуры + реальный диспетчер и реестр. */
+async function installApp() {
+  const keymap = await import('../src/renderer/lib/keymap.js');
+  const registry = await import('../src/renderer/lib/action-registry.js');
+  keymap.keymapInternals.reset();
+  registry.actionRegistryInternals.reset();
+  const { appInternals, initKeyboard } = await import('../src/renderer/app.js');
+  initKeyboard();
+  const { store } = await import('../src/renderer/state.js');
+  const { hasOpenDialog } = await import('../src/renderer/lib/dialog.js');
+  return {
+    appInternals,
+    store,
+    dispatch: keymap.dispatchKeyEvent,
+    keymap,
+    registry,
+    hasOpenDialog,
+  };
+}
+
+/** Открывает НАСТОЯЩИЙ модальный диалог на кнопке футера (фокус — не в поле). */
+async function openModalOnButton(): Promise<() => void> {
+  const { showDialog } = await import('../src/renderer/lib/dialog.js');
+  const body = new ShimElement('div', 'dialog-body');
+  let okButton: ShimElement | null = null;
+  const close = showDialog({
+    title: 'Модальный диалог',
+    body: body as unknown as HTMLElement,
+    buttons: [
+      {
+        label: 'OK',
+        primary: true,
+        ref: (button) => {
+          okButton = button as unknown as ShimElement;
+        },
+      },
+      { label: 'Отмена' },
+    ],
+  });
+  assert.ok(okButton !== null, 'диалог построил кнопку «OK»');
+  (okButton as any).focus();
+  (globalThis as any).document.activeElement = okButton;
+  return close;
+}
+
+/** Ctrl+C / Ctrl+V / Ctrl+Shift+F — глобальные команды карты. */
+const COPY = { key: 'c', code: 'KeyC', ctrlKey: true } as const;
+const PASTE = { key: 'v', code: 'KeyV', ctrlKey: true } as const;
+const MAP_SEARCH = { key: 'f', code: 'KeyF', ctrlKey: true, shiftKey: true } as const;
+
+/** Ожидаемые записи реестра: id, класс, сочетания (порядок — порядок показа). */
+const EXPECTED = [
+  { id: 'app.copyThought', actionClass: 'text', chords: ['Ctrl+C', 'Meta+C'] },
+  { id: 'app.pasteThought', actionClass: 'text', chords: ['Ctrl+V', 'Meta+V'] },
+  {
+    id: 'app.focusMapSearch',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
+  },
+  {
+    id: 'canvas.zoomIn',
+    actionClass: 'navigation',
+    chords: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'],
+  },
+  {
+    id: 'canvas.zoomOut',
+    actionClass: 'navigation',
+    chords: ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
+  },
+  { id: 'canvas.zoomReset', actionClass: 'navigation', chords: ['Ctrl+0', 'Meta+0'] },
+] as const;
+
+describe('глобальные команды app.ts — записи реестра действий', () => {
+  beforeEach(async () => {
+    shimDom();
+    await installApp();
+  });
+
+  it('шесть глобальных действий с классом и прежними наборами сочетаний', async () => {
+    const { registry } = await installApp();
+    const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
+    assert.deepEqual(
+      globals.map((action) => action.id).sort(),
+      EXPECTED.map((item) => item.id).sort(),
+      'в реестре ровно шесть глобальных действий',
+    );
+    for (const expected of EXPECTED) {
+      const action = registry.getAction(expected.id);
+      assert.ok(action !== undefined, `${expected.id} зарегистрировано`);
+      assert.equal(action?.scope, 'global', `${expected.id}: глобальная область`);
+      assert.equal(action?.class, expected.actionClass, `${expected.id}: класс`);
+      assert.deepEqual(action?.defaultChords, [...expected.chords], `${expected.id}: сочетания`);
+    }
+  });
+
+  it('в привязках нет литеральных сочетаний — только id действий реестра', async () => {
+    const { appInternals } = await installApp();
+    const bindings = appInternals.globalKeyBindings();
+    assert.equal(bindings.length, EXPECTED.length, 'по одной привязке на действие');
+    for (const binding of bindings) {
+      assert.equal(binding.registry, true, `${binding.command}: сочетания из реестра`);
+      assert.equal(binding.chord, undefined, `${binding.command}: литерального сочетания нет`);
+      assert.ok(
+        EXPECTED.some((item) => item.id === binding.command),
+        `${binding.command}: id из перечня глобальных действий`,
+      );
+    }
+  });
+
+  it('названия действий и контекста есть во всех трёх локалях (палитра находит по названию)', async () => {
+    const { registry } = await installApp();
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { ru } = await import('../src/renderer/lib/locales/ru.js');
+    const { en } = await import('../src/renderer/lib/locales/en.js');
+    const { zh } = await import('../src/renderer/lib/locales/zh.js');
+    for (const expected of EXPECTED) {
+      const action = registry.getAction(expected.id);
+      assert.ok(action !== undefined, `${expected.id} зарегистрировано`);
+      if (action === undefined) continue;
+      for (const locale of [ru, en, zh] as unknown as Array<Record<string, string>>) {
+        assert.ok(
+          (locale[action.titleKey] ?? '').trim() !== '',
+          `${expected.id}: ключ названия ${action.titleKey} есть в локали`,
+        );
+        assert.ok(
+          (locale[action.scopeTitleKey] ?? '').trim() !== '',
+          `${expected.id}: ключ контекста ${action.scopeTitleKey} есть в локали`,
+        );
+      }
+      const titleKey = action.titleKey as Parameters<typeof t>[0];
+      const scopeKey = action.scopeTitleKey as Parameters<typeof t>[0];
+      assert.ok(t(titleKey).trim() !== '', `${expected.id}: название локализуется`);
+      assert.ok(t(scopeKey).trim() !== '', `${expected.id}: контекст локализуется`);
+    }
+  });
+});
+
+describe('глобальные действия из реестра молчат под модальным диалогом (требование 4cf6e0b3)', () => {
+  beforeEach(async () => {
+    shimDom();
+    await installApp();
+  });
+
+  it('без собственной проверки: правило даёт только предикат диспетчера', async () => {
+    const { store, dispatch, keymap, hasOpenDialog } = await installApp();
+    const { setCursor } = await import('../src/renderer/canvas/kbd-nav.js');
+    store.update(liveMapState('cursor-1') as any);
+    setCursor('cursor-1');
+    const close = await openModalOnButton();
+    try {
+      // С предикатом (как в приложении) команды молчат.
+      assert.equal(dispatch(keyEvent(COPY)), false, 'Ctrl+C под диалогом не перехвачен');
+      assert.equal(dispatch(keyEvent(PASTE)), false, 'Ctrl+V под диалогом не перехвачен');
+      assert.equal(
+        dispatch(keyEvent(MAP_SEARCH)),
+        false,
+        'Ctrl+Shift+F под диалогом не перехвачен',
+      );
+      assert.equal(searchInput?.focused, false, 'поиск карты не получил фокус за подложкой');
+
+      // Без предиката тот же обработчик исполняется — значит собственной
+      // проверки `hasOpenDialog` в нём нет: модальность даёт диспетчер.
+      keymap.setGlobalBlockPredicate(null);
+      assert.equal(dispatch(keyEvent(COPY)), true, 'обработчик сам диалог не проверяет');
+      keymap.setGlobalBlockPredicate(hasOpenDialog);
+    } finally {
+      close();
+      setCursor(null);
+      store.update({ selection: [], focus: null } as any);
+    }
+  });
+
+  it('после закрытия диалога глобальные команды снова работают', async () => {
+    const { store, dispatch } = await installApp();
+    const { setCursor } = await import('../src/renderer/canvas/kbd-nav.js');
+    store.update(liveMapState('cursor-1') as any);
+    setCursor('cursor-1');
+    const close = await openModalOnButton();
+    close();
+    try {
+      assert.equal(dispatch(keyEvent(COPY)), true, 'Ctrl+C снова перехвачен');
+      assert.equal(dispatch(keyEvent(MAP_SEARCH)), true, 'Ctrl+Shift+F снова перехвачен');
+      assert.equal(searchInput?.focused, true, 'фокус снова в строке поиска карты');
+    } finally {
+      setCursor(null);
+      store.update({ selection: [], focus: null } as any);
+    }
+  });
+});

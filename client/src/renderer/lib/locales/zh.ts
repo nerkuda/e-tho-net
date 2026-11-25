@@ -39,6 +39,13 @@ export const zh = {
   'actions.save': '保存',
   // 键盘调度器（任务 968b24e4）：焦点在输入框时以编程方式运行「文本」类操作。
   'keymap.actionUnavailableInField': '该操作在输入框中不可用。',
+  // 操作注册表：全局命令（任务 95424d9c）。
+  'action.scope.global': '全局',
+  'action.app.pasteThought': '粘贴想法',
+  'action.app.focusMapSearch': '在地图中搜索',
+  'action.canvas.zoomIn': '放大',
+  'action.canvas.zoomOut': '缩小',
+  'action.canvas.zoomReset': '重置缩放',
   'dialog.unsaved.title': '未保存的更改',
   'dialog.unsaved.message': '数据已更改。是否保存更改？',
   'dialog.unsaved.save': '保存',

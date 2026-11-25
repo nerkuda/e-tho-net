@@ -55,6 +55,20 @@ export const en = {
   /** Programmatic run of a `text`-class action while focus is in an input: the action is not executed. */
   'keymap.actionUnavailableInField': 'The action is unavailable in a text field.',
 
+  // -- Action registry: global commands (task 95424d9c) ------------------
+  /** "Global" action scope name in the registry (shortcut editor, command palette). */
+  'action.scope.global': 'Global',
+  /** Action name "paste thought" (Ctrl+V on the map and in structures). */
+  'action.app.pasteThought': 'Paste thought',
+  /** Action name "search the map" (Ctrl+Shift+F). */
+  'action.app.focusMapSearch': 'Search the map',
+  /** Action name "zoom the canvas in". */
+  'action.canvas.zoomIn': 'Zoom in',
+  /** Action name "zoom the canvas out". */
+  'action.canvas.zoomOut': 'Zoom out',
+  /** Action name "reset the canvas zoom" (100 %). */
+  'action.canvas.zoomReset': 'Reset zoom',
+
   // -- Подтверждение закрытия редактора с изменениями (требование b58f6aad) -
   /** Заголовок подтверждения при закрытии редактора с несохранёнными изменениями. */
   'dialog.unsaved.title': 'Unsaved changes',

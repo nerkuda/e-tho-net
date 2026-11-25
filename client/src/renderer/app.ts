@@ -14,6 +14,7 @@
 import type { Thought } from '@etn/shared';
 
 import type { TabDto } from '../main/ipc/contract.js';
+import { GLOBAL_ACTION_SCOPE, defineActions, type ActionDef } from './lib/action-registry.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { errText, hasTextSelection } from './lib/dom.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
@@ -30,11 +31,11 @@ import {
 } from './lib/layer-resync.js';
 import {
   GLOBAL_CONTEXT_ID,
+  binding,
   defineKeyContext,
   installKeymap,
-  isEditableTarget,
+  setGlobalBlockPredicate,
   type KeyBindingDef,
-  type KeyCommandHandler,
 } from './lib/keymap.js';
 import { queryKeys } from './lib/live/query-keys.js';
 import {
@@ -1160,115 +1161,151 @@ export function initKeyboard(): void {
   // (bug 731a9d16). Thought copies never fire a native copy event, so they
   // keep the snapshot.
   void import('./canvas/clipboard.js').then((m) => m.initNativeCopyTracking());
+  registerGlobalActions();
+  // Модальность — правило диспетчера (требование 4cf6e0b3): пока открыт
+  // модальный диалог, глобальная область молчит целиком, и новой глобальной
+  // команде собственная проверка `hasOpenDialog` не нужна.
+  setGlobalBlockPredicate(hasOpenDialog);
   defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: globalKeyBindings() });
   installKeymap();
 }
 
-/** Привязки глобального контекста: команды уровня приложения. Порядок в
- *  массиве не важен — сочетания не пересекаются; проигравший по модификаторам
- *  вариант возвращает `false` и уступает нативной обработке. */
+/**
+ * Записи реестра для глобальных команд приложения (требования f806ea75,
+ * 9fbc6041, c00c0439): сочетания объявлены ОДИН раз здесь, контекст их не
+ * повторяет. Класс `text` — копирование/вставка мысли (в поле ввода уступают
+ * нативной операции), `navigation` — поиск карты и масштаб холста (работают и
+ * при фокусе в поле).
+ *
+ * `Ctrl++`/`Meta++` не дублируют `Ctrl+=`/`Meta+=`: это одно физическое
+ * нажатие (`Equal`), эквивалентные сочетания в наборе реестр отвергает.
+ * Настоящий `+` верхнего ряда приходит как `Ctrl+Shift+=`/`Meta+Shift+=`,
+ * numpad — `Add` (см. `chordCandidates`).
+ */
+const GLOBAL_ACTIONS: readonly ActionDef[] = [
+  {
+    id: 'app.copyThought',
+    titleKey: 'listActions.copy',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: ['Ctrl+C', 'Meta+C'],
+  },
+  {
+    id: 'app.pasteThought',
+    titleKey: 'action.app.pasteThought',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: ['Ctrl+V', 'Meta+V'],
+  },
+  {
+    id: 'app.focusMapSearch',
+    titleKey: 'action.app.focusMapSearch',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
+  },
+  {
+    id: 'canvas.zoomIn',
+    titleKey: 'action.canvas.zoomIn',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'],
+  },
+  {
+    id: 'canvas.zoomOut',
+    titleKey: 'action.canvas.zoomOut',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
+  },
+  {
+    id: 'canvas.zoomReset',
+    titleKey: 'action.canvas.zoomReset',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+0', 'Meta+0'],
+  },
+];
+
+/** Регистрирует глобальные действия в реестре (идемпотентно). */
+function registerGlobalActions(): void {
+  defineActions(GLOBAL_ACTIONS);
+}
+
+/** Привязки глобального контекста: команды уровня приложения. Сочетания берутся
+ *  из реестра (`binding`), поэтому один обработчик обслуживает все варианты
+ *  действия; проигравшее предметное условие возвращает `false` и уступает
+ *  нативной обработке. Правила модальности и классов (`text`/`navigation`)
+ *  проверяет диспетчер до вызова обработчика (требования 4cf6e0b3, c00c0439). */
 function globalKeyBindings(): KeyBindingDef[] {
-  const bindings: KeyBindingDef[] = [];
-  /** Регистрирует команду под несколькими сочетаниями (Ctrl и Meta-варианты). */
-  const bind = (
-    command: string,
-    chords: string[],
-    run: KeyCommandHandler,
-    when?: (event: KeyboardEvent) => boolean,
-  ): void => {
-    for (const chord of chords) {
-      bindings.push(when === undefined ? { command, chord, run } : { command, chord, run, when });
-    }
-  };
-
-  // Copy / paste of thoughts (workplan L26). Only fire when the focus is
-  // *not* inside an editable surface — there the native Ctrl+C/V must run
-  // (CM6 comment editor, add dialog input, …).
-  bind('app.copyThought', ['Ctrl+C', 'Meta+C'], (event) => {
-    if (isEditableTarget(event.target)) return false;
-    // Открытый модальный диалог приоритетнее команд карты (ошибка 82346a49):
-    // на кнопке диалога `isEditableTarget` уже не спасает, и Ctrl+C копировал
-    // мысль под подложкой. В полях диалога Ctrl+C по-прежнему остаётся
-    // нативным — проверка выше отдаёт событие раньше.
-    if (hasOpenDialog()) return false;
-    if (event.shiftKey || event.altKey) return false;
-    // A visible DOM text selection (e.g. inside the comment view mode,
-    // b6690109) outranks the thought copy: no preventDefault, the native copy
-    // puts the selected text on the system clipboard.
-    if (hasTextSelection(document.getSelection())) return false;
-    if (store.state.screen !== 'workspace' || store.state.networkId === null) return false;
-    // Экраны без мыслей (Дневник, События, Публикации) не перехватывают Ctrl+C:
-    // копирование мысли там не поддерживается — работает нативное копирование
-    // текста (ошибка 00275531).
-    if (!supportsThoughtCopy()) return false;
-    void globalCopy(currentThoughtCopyTarget());
-    return true;
-  });
-
-  bind('app.pasteThought', ['Ctrl+V', 'Meta+V'], (event) => {
-    if (isEditableTarget(event.target)) return false;
-    // Модальный диалог глушит команды карты (ошибка 82346a49); в полях
-    // диалога нативная вставка остаётся — её отдаёт проверка выше.
-    if (hasOpenDialog()) return false;
-    if (event.shiftKey || event.altKey) return false;
-    if (store.state.screen !== 'workspace' || store.state.networkId === null) return false;
-    if (!supportsThoughtCopy()) return false;
-    void globalPaste(currentThoughtPasteTarget());
-    return true;
-  });
-
-  // Глобальный поиск клиента перенесён на Ctrl+Shift+F (0.12.1, задача
-  // 045f98db, требование 778e13f4): Ctrl+F закреплён за поиском внутри
-  // текущего текстового поля (панель поиска комментария, ТП1).
-  bind('app.focusMapSearch', ['Ctrl+Shift+F', 'Meta+Shift+F'], (event) => {
-    // Ctrl+Shift+F focuses the canvas search row — hidden in the structures view
-    // (§15.1) and while a comment/field is being edited (native find should
-    // not be hijacked there), so the shortcut does nothing in those cases.
-    if (isEditableTarget(event.target)) return false;
-    // Под модальным диалогом поиск карты молчит (ошибка 82346a49): иначе фокус
-    // уходил в строку поиска за подложкой и ломал Tab-ловушку диалога.
-    if (hasOpenDialog()) return false;
-    if (store.state.screen === 'workspace' && store.state.activeView === 'map') {
+  return [
+    // Copy / paste of thoughts (workplan L26). В полях ввода и CM6 действует
+    // нативная операция — класс `text` отдаёт её диспетчер.
+    binding('app.copyThought', () => {
+      // A visible DOM text selection (e.g. inside the comment view mode,
+      // b6690109) outranks the thought copy: no preventDefault, the native copy
+      // puts the selected text on the system clipboard.
+      if (hasTextSelection(document.getSelection())) return false;
+      if (store.state.screen !== 'workspace' || store.state.networkId === null) return false;
+      // Экраны без мыслей (Дневник, События, Публикации) не перехватывают Ctrl+C:
+      // копирование мысли там не поддерживается — работает нативное копирование
+      // текста (ошибка 00275531).
+      if (!supportsThoughtCopy()) return false;
+      void globalCopy(currentThoughtCopyTarget());
+      return true;
+    }),
+    binding('app.pasteThought', () => {
+      if (store.state.screen !== 'workspace' || store.state.networkId === null) return false;
+      if (!supportsThoughtCopy()) return false;
+      void globalPaste(currentThoughtPasteTarget());
+      return true;
+    }),
+    // Глобальный поиск клиента перенесён на Ctrl+Shift+F (0.12.1, задача
+    // 045f98db, требование 778e13f4): Ctrl+F закреплён за поиском внутри
+    // текущего текстового поля (панель поиска комментария, ТП1). Строка поиска
+    // живёт только на «Карте» (§15.1); как навигационное действие сочетание
+    // работает и при фокусе в поле (требование c00c0439).
+    binding('app.focusMapSearch', () => {
+      if (store.state.screen !== 'workspace' || store.state.activeView !== 'map') return false;
       document.querySelector<HTMLInputElement>('.search-input')?.focus();
       return true;
-    }
-    return false;
-  });
-
-  // Canvas zoom (L9): '+'/'=' (both main-row layouts), numpad 'Add';
-  // '-'/'Subtract'; '0' resets. Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка
-  // 63967c21): вид «Карта» без перекрытий. Раскладка (позиция редактора,
-  // доли зон холста) холст не скрывает — скрывают его смена вида и
-  // непрозрачные панели поверх (см. `canvasVisible`).
-  bind(
-    'canvas.zoomIn',
-    ['Ctrl+=', 'Ctrl++', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Meta++', 'Meta+Add'],
-    () => {
-      applyCanvasZoom('in');
-      return true;
-    },
-    canvasVisible,
-  );
-  bind(
-    'canvas.zoomOut',
-    ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
-    () => {
-      applyCanvasZoom('out');
-      return true;
-    },
-    canvasVisible,
-  );
-  bind(
-    'canvas.zoomReset',
-    ['Ctrl+0', 'Meta+0'],
-    () => {
-      applyCanvasZoom('reset');
-      return true;
-    },
-    canvasVisible,
-  );
-
-  return bindings;
+    }),
+    // Canvas zoom (L9): '='/'+' (both main-row layouts), numpad 'Add';
+    // '-'/'Subtract'; '0' resets. Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка
+    // 63967c21): вид «Карта» без перекрытий. Раскладка (позиция редактора,
+    // доли зон холста) холст не скрывает — скрывают его смена вида и
+    // непрозрачные панели поверх (см. `canvasVisible`).
+    binding(
+      'canvas.zoomIn',
+      () => {
+        applyCanvasZoom('in');
+        return true;
+      },
+      canvasVisible,
+    ),
+    binding(
+      'canvas.zoomOut',
+      () => {
+        applyCanvasZoom('out');
+        return true;
+      },
+      canvasVisible,
+    ),
+    binding(
+      'canvas.zoomReset',
+      () => {
+        applyCanvasZoom('reset');
+        return true;
+      },
+      canvasVisible,
+    ),
+  ];
 }
 
 /** Виды, где вообще поддерживается копирование/вставка МЫСЛИ (ошибка
@@ -1409,6 +1446,7 @@ export const appInternals = {
   currentThoughtCopyTarget,
   canvasVisible,
   globalKeyBindings,
+  registerGlobalActions,
   /** Окно локального дебаунса `scheduleRefresh` (read-only для тестов). */
   refreshDebounceMs: REFRESH_DEBOUNCE_MS,
 };

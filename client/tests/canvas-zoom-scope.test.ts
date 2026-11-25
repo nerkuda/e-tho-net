@@ -99,15 +99,14 @@ const ZOOM_CHORDS: Array<{ name: string; event: KeyboardEvent }> = [
   { name: 'Ctrl+0', event: keyEvent({ key: '0', code: 'Digit0', ctrlKey: true }) },
 ];
 
-/** Регистрирует глобальный контекст приложения (как `initKeyboard`) и отдаёт
- *  реальный диспетчер — команды проверяются через него, а не вызовом `run`. */
+/** Поднимает клавиатуру ПРОДАКШН-проводкой (`initKeyboard`, как `main.ts`):
+ *  сочетания масштаба теперь берутся из реестра действий, поэтому собственная
+ *  регистрация контекста оставила бы привязки без сочетаний. */
 async function installAppKeymap() {
-  const { keymapInternals, defineKeyContext, dispatchKeyEvent, GLOBAL_CONTEXT_ID } = await import(
-    '../src/renderer/lib/keymap.js'
-  );
+  const { keymapInternals, dispatchKeyEvent } = await import('../src/renderer/lib/keymap.js');
   keymapInternals.reset();
-  const { appInternals } = await import('../src/renderer/app.js');
-  defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: appInternals.globalKeyBindings() });
+  const { appInternals, initKeyboard } = await import('../src/renderer/app.js');
+  initKeyboard();
   const { store } = await import('../src/renderer/state.js');
   return { appInternals, store, dispatch: dispatchKeyEvent };
 }
@@ -158,7 +157,11 @@ describe('масштаб холста срабатывает только при
     assert.equal(appInternals.canvasVisible(), false, 'панель выбора сети накрывает холст');
 
     store.update({ ...baseState(), activeTabId: 't1', inaccessibleTabIds: new Set(['t1']) } as any);
-    assert.equal(appInternals.canvasVisible(), false, 'заглушка «Нет доступа к сети» накрывает холст');
+    assert.equal(
+      appInternals.canvasVisible(),
+      false,
+      'заглушка «Нет доступа к сети» накрывает холст',
+    );
 
     store.update(baseState() as any);
     assert.equal(appInternals.canvasVisible(), true, 'карта без перекрытий: холст виден');
@@ -225,6 +228,9 @@ describe('масштаб холста срабатывает только при
       true,
       'после закрытия Ctrl+= снова перехватывается',
     );
-    assert.ok(store.state.canvasZoom > 1, `после закрытия масштаб растёт: ${store.state.canvasZoom}`);
+    assert.ok(
+      store.state.canvasZoom > 1,
+      `после закрытия масштаб растёт: ${store.state.canvasZoom}`,
+    );
   });
 });
