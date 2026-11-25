@@ -665,6 +665,8 @@ export const en = {
   'comment.hotkeys.saved': 'Shortcuts saved.',
   /** Заглушка отсутствующего сочетания. */
   'comment.hotkeys.none': 'Not assigned',
+  /** "Comment field" action scope name in the registry (palette, shortcut editor). */
+  'comment.scope.field': 'Comment field',
 
   // -- Сплиттер ------------------------------------------------------------
   /** Подсказка горизонтального разделителя, меняющего высоту области. */

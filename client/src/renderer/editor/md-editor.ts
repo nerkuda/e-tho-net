@@ -64,6 +64,15 @@ export interface MdEditorCallbacks {
   /** Ctrl/Cmd+Enter: commit the edit and return to the view. */
   onCommit?: () => void;
   /**
+   * Событие — действующее сочетание ОТМЕНЫ правки (реестр действий с учётом
+   * переопределения). Проверяется на каждом нажатии, поэтому переназначение,
+   * принятое во время правки, сразу доходит до поля (сценарий 8c504e1c). Не
+   * задан — прежняя статическая привязка `Escape` (вложенные редакторы блоков).
+   */
+  isCancelChord?(event: KeyboardEvent): boolean;
+  /** Событие — действующее сочетание СОХРАНЕНИЯ правки (реестр + переопределение). */
+  isCommitChord?(event: KeyboardEvent): boolean;
+  /**
    * Focus left the editor (commit point of the field). Получает событие
    * `focusout`, чтобы поле могло отличить уход фокуса наружу от перехода на
    * собственный элемент поля (панель поиска, тулбар) — см.
@@ -425,24 +434,49 @@ export function mdEditorExtensions(
     // Esc cancels the edit (unless the autocomplete dropdown is open —
     // then the completion keymap closes it first). Ctrl/Cmd+Enter
     // commits and returns to the view (M10).
-    keymap.of([
-      {
-        key: 'Escape',
-        run: (v) => {
-          if (completionStatus(v.state) === 'active') return false;
-          cb.onEscape?.();
-          return true;
-        },
-      },
-      {
-        key: 'Mod-Enter',
-        run: () => {
-          cb.onCommit?.();
-          return true;
-        },
-      },
-      indentWithTab,
-    ]),
+    //
+    // Поле комментария передаёт предикаты сочетаний из реестра действий
+    // (задача 631bf35d): переопределение, принятое во время правки, сразу
+    // меняет жест, а прежнее сочетание перестаёт срабатывать. Вложенные
+    // редакторы блоков предикатов не передают — остаются прежние статические
+    // привязки (`Escape`, `Mod-Enter`): их порядок задаёт blockEditorHost.
+    keymap.of(
+      cb.isCancelChord === undefined && cb.isCommitChord === undefined
+        ? [
+            {
+              key: 'Escape',
+              run: (v) => {
+                if (completionStatus(v.state) === 'active') return false;
+                cb.onEscape?.();
+                return true;
+              },
+            },
+            {
+              key: 'Mod-Enter',
+              run: () => {
+                cb.onCommit?.();
+                return true;
+              },
+            },
+          ]
+        : [
+            {
+              any: (v, event) => {
+                if (cb.isCommitChord?.(event) === true) {
+                  cb.onCommit?.();
+                  return true;
+                }
+                if (cb.isCancelChord?.(event) === true) {
+                  if (completionStatus(v.state) === 'active') return false;
+                  cb.onEscape?.();
+                  return true;
+                }
+                return false;
+              },
+            },
+          ],
+    ),
+    keymap.of([indentWithTab]),
     history(),
     drawSelection(),
     // Прокрутка каретки к видимой в контейнере панели, а не в самом поле

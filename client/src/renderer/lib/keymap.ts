@@ -51,7 +51,7 @@
  * `lib/keymap-chords.ts` (задача 968b24e4): их импортирует и реестр действий,
  * иначе «диспетчер ↔ реестр» дал бы цикл модулей. Публичный API диспетчера
  * прежний — имена реэкспортируются отсюда. */
-import { getAction, isActionAvailable } from './action-registry.js';
+import { COMMENT_ACTION_DEFS, getAction, isActionAvailable } from './action-registry.js';
 import { chordCandidates, chordInternals, eventChordCandidates } from './keymap-chords.js';
 import { t } from './i18n.js';
 import { notice } from './notice.js';
@@ -122,42 +122,23 @@ export type KeymapOverrides = Readonly<Record<string, string | null>>;
 export const GLOBAL_CONTEXT_ID = 'global';
 
 /* ------------------------------------------------------------------ *
- * Стандартные сочетания команд редактирования комментария (умолчания
- * из реестра аудита `2ec4058b`). Команды исполняет редактор поля — здесь
- * только таблица «команда — сочетание по умолчанию», единый источник
- * умолчаний для keymap поля, меню и диалога настройки сочетаний.
+ * Умолчания команд редактирования комментария — СОВМЕСТИМОСТЬ.
+ *
+ * Единственный источник умолчаний — записи реестра действий
+ * (`COMMENT_ACTION_DEFS`, задача 631bf35d): из них строятся привязки контекста
+ * `comment-field` и сочетания CM6-жестов поля. Эта карта лишь повторяет форму
+ * прежней таблицы для старого диалога настройки
+ * (`editor/comment-hotkeys-dialog.ts`, задача d534eb35): он читает её по ключу
+ * и перебирает `Object.keys`. Второго источника данных нет — карта выведена из
+ * реестра; вместе с диалогом её удалит задача de6044d4.
  * ------------------------------------------------------------------ */
 
-/** Команда → сочетание по умолчанию (реестр аудита `2ec4058b`). */
-export const COMMENT_KEYMAP_DEFAULTS: Readonly<Record<string, string>> = Object.freeze({
-  'comment.bold': 'Ctrl+B',
-  'comment.italic': 'Ctrl+I',
-  'comment.underline': 'Ctrl+U',
-  'comment.strike': 'Ctrl+S',
-  'comment.inlineCode': 'Ctrl+E',
-  'comment.highlight': 'Ctrl+Shift+H',
-  'comment.h1': 'Ctrl+Alt+1',
-  'comment.h2': 'Ctrl+Alt+2',
-  'comment.h3': 'Ctrl+Alt+3',
-  'comment.bulletList': 'Ctrl+Shift+8',
-  'comment.orderedList': 'Ctrl+Shift+7',
-  'comment.taskList': 'Ctrl+Shift+9',
-  'comment.blockquote': 'Ctrl+Shift+Q',
-  'comment.codeBlock': 'Ctrl+Shift+K',
-  'comment.moveLineUp': 'Alt+ArrowUp',
-  'comment.moveLineDown': 'Alt+ArrowDown',
-  // Сворачивание/разворачивание раздела под кареткой (задача 558cac34):
-  // команды идут через общий диспетчер контекста поля комментария.
-  'comment.fold': 'Ctrl+ArrowUp',
-  'comment.unfold': 'Ctrl+ArrowDown',
-  'comment.indentList': 'Tab',
-  'comment.outdentList': 'Shift+Tab',
-  'comment.find': 'Ctrl+F',
-  'comment.replace': 'Ctrl+H',
-  'comment.findNext': 'F3',
-  'comment.findPrevious': 'Shift+F3',
-  'comment.globalSearch': 'Ctrl+Shift+F',
-});
+/** Команда → умолчание (вид совместимости; источник — реестр действий). */
+export const COMMENT_KEYMAP_DEFAULTS: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(
+    COMMENT_ACTION_DEFS.map((action) => [action.id, action.defaultChords[0] ?? '']),
+  ),
+);
 
 /* ------------------------------------------------------------------ *
  * Состояние диспетчера.
@@ -465,6 +446,11 @@ function bindingBlock(binding: KeyBindingDef, context: BlockContext): BindingBlo
  * уступает полю ввода; недоступное по состоянию действие не исполняется.
  */
 export function dispatchKeyEvent(event: KeyboardEvent): boolean {
+  // Нажатие уже обработано вышестоящим слушателем (capture-перехват каркаса
+  // диалога, keymap CodeMirror): диспетчер его не повторяет. `installKeymap`
+  // проверяет это до вызова; сам диспетчер обязан соблюдать тот же контракт —
+  // его зовут и напрямую (тестовый слой, программные проверки).
+  if (event.defaultPrevented) return false;
   // `Escape` принадлежит верхнему всплывающему слою (меню, поповер, выпадашка,
   // лупа, панель поиска) — реестр слоёв решает приоритет ДО контекстов
   // (ошибка 9ff6b606): иначе закрытие панели доставалось диалогу под ней.
@@ -668,6 +654,10 @@ export const keymapInternals = {
   /** Идентификаторы объявленных контекстов — для проверок утечки объявлений. */
   contextIds(): string[] {
     return [...contexts.keys()];
+  },
+  /** Копия привязок объявленного контекста — для проверок «только из реестра». */
+  bindingsOf(contextId: string): KeyBindingDef[] {
+    return [...(contexts.get(contextId)?.bindings ?? [])];
   },
   /** Идентификаторы открытых слоёв — для проверок регистрации/снятия. */
   overlayIds(): string[] {

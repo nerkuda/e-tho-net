@@ -23,11 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import {
-  assertGuardClean,
-  collectViolations,
-  type GuardRule,
-} from './guard-helpers.js';
+import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -124,8 +120,10 @@ const ALT_ALLOW = new Set([
   'lib/ui/drag-tree.ts',
   // Дерево условий — перенос узлов деревом, не строк списка.
   'lib/filter-tree.ts',
-  // Перемещение строк комментария (Alt+↑/↓ в редакторе markdown).
-  'lib/keymap.ts',
+  // Перемещение строк комментария (Alt+↑/↓ в редакторе markdown): умолчание
+  // живёт ЗАПИСЬЮ реестра действий (`comment.moveLineUp/Down`), а не локальным
+  // Alt-обработчиком — источник переехал из `lib/keymap.ts` задачей 631bf35d.
+  'lib/action-registry.ts',
 ]);
 
 const RULES: GuardRule[] = [
@@ -178,9 +176,7 @@ describe('guard: единственный канал row-reorder (223f7d50)', ()
       steps.some((step) => {
         const key = step['key'];
         return (
-          typeof key === 'object' &&
-          key !== null &&
-          (key as { key?: string }).key === 'ArrowDown'
+          typeof key === 'object' && key !== null && (key as { key?: string }).key === 'ArrowDown'
         );
       }),
       'сценарий показывает клавиатурный сдвиг',

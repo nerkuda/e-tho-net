@@ -60,8 +60,10 @@ import { bindWikiCreateContext } from '../lib/wiki-create-context.js';
 import {
   buildCommentMenuItems,
   buildCommentToolbar,
+  commentEventMatches,
   createCommentModeActions,
   enterCommentEdit,
+  registerCommentActions,
   type CommentCommandHost,
 } from './comment-commands.js';
 import { commentFieldKeymapExtension } from './comment-format.js';
@@ -1560,6 +1562,9 @@ export function createMarkdownField(opts: {
     settleSourceDraftMirrors();
     const store = nestedStore;
     cancelled = false;
+    // Записи реестра команд комментария нужны до сборки расширений: сочетания
+    // CM6-жестов (`Esc`, `Ctrl+Enter`) берутся из реестра с переопределениями.
+    registerCommentActions();
     editor = createMdEditor(currentMd, {
       // Контекст владельца строк — тихая подсказка задачи (ошибка f720cfff).
       ...(opts.taskHintContext !== undefined ? { taskHintContext: opts.taskHintContext } : {}),
@@ -1572,6 +1577,10 @@ export function createMarkdownField(opts: {
       onCommit: () => {
         finishEdit(false);
       },
+      // Жесты CM6 следуют реестру действий: переназначение `comment.cancel`/
+      // `comment.save` меняет привязку и во время правки (сценарий 8c504e1c).
+      isCancelChord: (event) => commentEventMatches('comment.cancel', event),
+      isCommitChord: (event) => commentEventMatches('comment.save', event),
       onBlur: (event) => {
         // Фокус ушёл на элемент самого поля (панель поиска и т.п.) или в группу
         // единой правки (заголовок записи) — правка остаётся открытой; коммит

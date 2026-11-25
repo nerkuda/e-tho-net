@@ -17,23 +17,32 @@
  *     «как текст» — ТП2, «разделение» — ТП3. До их регистрации кнопка/пункт
  *     присутствует по макету, но нажатие — no-op (не ошибка).
  *  3. **Подключением к диспетчеру контекстов** `lib/keymap.ts` (ADR
- *     `b420b08c`): контекст `comment-field` со всеми умолчаниями
- *     `COMMENT_KEYMAP_DEFAULTS`. Контекст активен, только пока поле в правке и
- *     в фокусе, поэтому команды доступны лишь в режиме редактирования
- *     (требование `6f8575a5`) и только у текущего элемента.
+ *     `b420b08c`): контекст `comment-field` строится из записей реестра
+ *     действий (`COMMENT_ACTION_DEFS`, задача 631bf35d) через
+ *     `keymap.binding` — умолчаний в этом модуле нет. Контекст активен, только
+ *     пока поле в правке и в фокусе, поэтому команды доступны лишь в режиме
+ *     редактирования (требование `6f8575a5`) и только у текущего элемента.
  *
  * Значки — только через фасад `lib/ui/icon.ts` (требование `c5fedf98`), кнопки —
  * через словарь `lib/ui/button.ts`, пункты меню — через общий словарь
  * `lib/menu.ts` (требование `f9ad4f53`). Строки — из словаря `t()`.
  */
 
+import {
+  COMMENT_ACTION_DEFS,
+  COMMENT_ACTION_SCOPE,
+  defineActions,
+} from '../lib/action-registry.js';
 import { div } from '../lib/dom.js';
 import type { MessageKey } from '../lib/i18n.js';
 import { t } from '../lib/i18n.js';
 import {
   COMMENT_KEYMAP_DEFAULTS,
+  binding,
+  chordCandidates,
   defineKeyContext,
   effectiveChord,
+  eventChordCandidates,
   pushKeyContext,
   type KeyBindingDef,
 } from '../lib/keymap.js';
@@ -49,8 +58,8 @@ import { iconButton, setButtonActive, uiButton } from '../lib/ui/button.js';
 import { renderIcon, type IconName } from '../lib/ui/icon.js';
 import type { MdEditor, MdEditorSnapshot } from './md-editor.js';
 
-/** Идентификатор контекста сочетаний поля комментария. */
-export const COMMENT_KEY_CONTEXT_ID = 'comment-field';
+/** Идентификатор контекста сочетаний поля комментария (он же область реестра). */
+export const COMMENT_KEY_CONTEXT_ID = COMMENT_ACTION_SCOPE;
 
 /** Класс корня тулбара (вид — в `styles/editor.css`). */
 export const COMMENT_TOOLBAR_CLASS = 'md-field-toolbar';
@@ -293,9 +302,7 @@ export interface CommentLayoutSeparator {
 
 /** Узел раскладки тулбара/меню. */
 export type CommentLayoutNode =
-  | CommentLayoutCommand
-  | CommentLayoutSubmenu
-  | CommentLayoutSeparator;
+  CommentLayoutCommand | CommentLayoutSubmenu | CommentLayoutSeparator;
 
 /** Описания команд поля комментария (ключ — идентификатор команды). */
 export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Object.freeze({
@@ -386,7 +393,11 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
   },
   'comment.find': { id: 'comment.find', labelKey: 'comment.cmd.find', icon: 'search' },
   'comment.replace': { id: 'comment.replace', labelKey: 'comment.cmd.replace', icon: 'replace' },
-  'comment.findNext': { id: 'comment.findNext', labelKey: 'comment.cmd.findNext', icon: 'arrow-down' },
+  'comment.findNext': {
+    id: 'comment.findNext',
+    labelKey: 'comment.cmd.findNext',
+    icon: 'arrow-down',
+  },
   'comment.findPrevious': {
     id: 'comment.findPrevious',
     labelKey: 'comment.cmd.findPrevious',
@@ -841,18 +852,43 @@ export function createCommentModeActions(host: CommentCommandHost): CommentModeA
  * ------------------------------------------------------------------ */
 
 /**
- * Объявляет контекст `comment-field` со всеми умолчаниями команд комментария
- * (`COMMENT_KEYMAP_DEFAULTS`, реестр аудита `2ec4058b`). Идемпотентно.
+ * Регистрирует записи реестра команд поля комментария (идемпотентно). Вынесено
+ * отдельно: сочетания CM6-жестов поля берутся из реестра ещё до объявления
+ * контекста (редактор монтируется раньше, чем поле становится текущим
+ * элементом), поэтому записи должны существовать к моменту сборки расширений.
+ */
+export function registerCommentActions(): void {
+  defineActions(COMMENT_ACTION_DEFS);
+}
+
+// Реестр должен быть полон уже к первому открытию палитры/редактора сочетаний
+// (требование 9564a82a): регистрируем записи при загрузке модуля команд, не
+// дожидаясь входа в правку. Повторная регистрация идемпотентна.
+registerCommentActions();
+
+/**
+ * Совпадает ли событие с действующим сочетанием команды (реестр + пользовательское
+ * переопределение). Нужно CM6-жестам поля (`Esc`, `Ctrl+Enter`): их привязки в
+ * keymap CodeMirror должны следовать реестру, иначе переопределение не доходило
+ * бы до поля (сценарий 8c504e1c).
+ */
+export function commentEventMatches(command: string, event: KeyboardEvent): boolean {
+  const chord = effectiveChord(command);
+  if (chord === null) return false;
+  const pressed = new Set(eventChordCandidates(event));
+  return chordCandidates(chord).some((candidate) => pressed.has(candidate));
+}
+
+/**
+ * Объявляет контекст `comment-field` записями реестра (`COMMENT_ACTION_DEFS`,
+ * задача 631bf35d): контекст не повторяет умолчания, а ссылается на действия
+ * через {@link binding} (требование f806ea75). Идемпотентно.
  */
 export function defineCommentKeyContext(): void {
-  const bindings: KeyBindingDef[] = [];
-  for (const [command, chord] of Object.entries(COMMENT_KEYMAP_DEFAULTS)) {
-    bindings.push({
-      command,
-      chord,
-      run: () => runCommentCommand(command),
-    });
-  }
+  registerCommentActions();
+  const bindings: KeyBindingDef[] = COMMENT_ACTION_DEFS.map((action) =>
+    binding(action.id, () => runCommentCommand(action.id)),
+  );
   defineKeyContext({ id: COMMENT_KEY_CONTEXT_ID, bindings });
 }
 

@@ -456,6 +456,78 @@ export function isActionAvailable(action: ActionDef | string): boolean {
   return resolved.enabled === undefined || resolved.enabled() !== false;
 }
 
+/* ------------------------------------------------------------------ *
+ * Записи умолчаний команд поля комментария (задача 631bf35d, версия 0.17.1).
+ *
+ * До перевода умолчания жили таблицей `COMMENT_KEYMAP_DEFAULTS` в диспетчере;
+ * теперь единственный источник — эти записи реестра, а прежняя таблица
+ * выводится из них как совместимость со старым диалогом настройки
+ * (`lib/keymap.ts`, удаляется вместе с диалогом в задаче de6044d4).
+ *
+ * Сочетания — реестр аудита `2ec4058b` как есть (без новых дефолтов), плюс
+ * `comment.save`/`comment.cancel` из пакета конвенций `ad2229fd`
+ * (`Ctrl+Enter` — сохранить, `Esc` — отменить). `comment.edit` записи не имеет:
+ * у команды нет умолчания ни в прежней таблице, ни в пакете конвенций, а
+ * «действия без клавиш» в 0.17.1 не существует (требование 9564a82a) — запись
+ * появится задачей пакета дефолтов c2a0a7c4 вместе с её сочетанием.
+ * ------------------------------------------------------------------ */
+
+/** Идентификатор области (контекста диспетчера) команд поля комментария. */
+export const COMMENT_ACTION_SCOPE = 'comment-field';
+
+/** Название контекста поля комментария в словарях локалей (требование 238aa693). */
+export const COMMENT_SCOPE_TITLE_KEY = 'comment.scope.field';
+
+/**
+ * Записи реестра команд поля комментария: 25 команд прежней таблицы плюс
+ * `comment.save`/`comment.cancel`. Порядок — порядок прежней таблицы (его
+ * показывает старый диалог настройки), сохранение/отмена — в конце. Ключ
+ * названия каждой команды — существующий `comment.cmd.<имя>`.
+ */
+const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ['comment.bold', 'Ctrl+B'],
+  ['comment.italic', 'Ctrl+I'],
+  ['comment.underline', 'Ctrl+U'],
+  ['comment.strike', 'Ctrl+S'],
+  ['comment.inlineCode', 'Ctrl+E'],
+  ['comment.highlight', 'Ctrl+Shift+H'],
+  ['comment.h1', 'Ctrl+Alt+1'],
+  ['comment.h2', 'Ctrl+Alt+2'],
+  ['comment.h3', 'Ctrl+Alt+3'],
+  ['comment.bulletList', 'Ctrl+Shift+8'],
+  ['comment.orderedList', 'Ctrl+Shift+7'],
+  ['comment.taskList', 'Ctrl+Shift+9'],
+  ['comment.blockquote', 'Ctrl+Shift+Q'],
+  ['comment.codeBlock', 'Ctrl+Shift+K'],
+  ['comment.moveLineUp', 'Alt+ArrowUp'],
+  ['comment.moveLineDown', 'Alt+ArrowDown'],
+  ['comment.fold', 'Ctrl+ArrowUp'],
+  ['comment.unfold', 'Ctrl+ArrowDown'],
+  ['comment.indentList', 'Tab'],
+  ['comment.outdentList', 'Shift+Tab'],
+  ['comment.find', 'Ctrl+F'],
+  ['comment.replace', 'Ctrl+H'],
+  ['comment.findNext', 'F3'],
+  ['comment.findPrevious', 'Shift+F3'],
+  ['comment.globalSearch', 'Ctrl+Shift+F'],
+  // Пакет конвенций `ad2229fd`: Ctrl+Enter — сохранить, Esc — отменить.
+  ['comment.save', 'Ctrl+Enter'],
+  ['comment.cancel', 'Escape'],
+]);
+
+/** Записи реестра команд поля комментария (порядок — порядок показа). */
+export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
+  COMMENT_ACTION_CHORDS.map(([id, chord]) =>
+    Object.freeze({
+      id,
+      titleKey: `comment.cmd.${id.slice('comment.'.length)}`,
+      scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
+      scope: COMMENT_ACTION_SCOPE,
+      defaultChords: Object.freeze([chord]),
+    }),
+  ),
+);
+
 /** Тестовый слой: сброс реестра между проверками. */
 export const actionRegistryInternals = {
   reset(): void {

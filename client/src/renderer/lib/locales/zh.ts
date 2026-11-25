@@ -334,6 +334,8 @@ export const zh = {
   'comment.hotkeys.conflict': '快捷键 %1 已分配给命令「%2」。请选择其他组合。',
   'comment.hotkeys.saved': '快捷键已保存。',
   'comment.hotkeys.none': '未分配',
+  // 操作注册表中的「评论输入框」区域名称（命令面板、快捷键编辑器）。
+  'comment.scope.field': '评论输入框',
   'splitter.resizeHint': '拖动以更改高度',
   'splitter.resizeAriaVertical': '分隔条：用方向键或拖动更改高度，Enter — 应用，Esc — 取消',
   'splitter.resizeAriaHorizontal': '分隔条：用方向键或拖动更改宽度，Enter — 应用，Esc — 取消',

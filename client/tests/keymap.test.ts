@@ -16,6 +16,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import { COMMENT_ACTION_DEFS } from '../src/renderer/lib/action-registry.js';
 import {
   COMMENT_KEYMAP_DEFAULTS,
   GLOBAL_CONTEXT_ID,
@@ -116,7 +117,10 @@ describe('lib/keymap: стек контекстов', () => {
     const globalCalls = registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
     const fieldCalls = registerOne('comment-field', 'b', 'Ctrl+B');
 
-    assert.equal(dispatchKeyEvent(keyEvent({ key: 'b', ctrlKey: true }) as unknown as KeyboardEvent), true);
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'b', ctrlKey: true }) as unknown as KeyboardEvent),
+      true,
+    );
     assert.equal(globalCalls(), 1, 'сочетание без активного контекста идёт в глобальный');
     assert.equal(fieldCalls(), 0);
 
@@ -166,9 +170,7 @@ describe('lib/keymap: стек контекстов', () => {
     const globalCalls = registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
     defineKeyContext({
       id: 'field',
-      bindings: [
-        { command: 'decline', chord: 'Ctrl+B', run: () => false },
-      ],
+      bindings: [{ command: 'decline', chord: 'Ctrl+B', run: () => false }],
     });
     pushKeyContext('field');
     assert.equal(
@@ -268,7 +270,16 @@ describe('lib/keymap: единственная точка перехвата', (
     let handled = 0;
     defineKeyContext({
       id: GLOBAL_CONTEXT_ID,
-      bindings: [{ command: 'a', chord: 'Escape', run: () => { handled += 1; return true; } }],
+      bindings: [
+        {
+          command: 'a',
+          chord: 'Escape',
+          run: () => {
+            handled += 1;
+            return true;
+          },
+        },
+      ],
     });
     const listeners: Array<(event: unknown) => void> = [];
     const target = {
@@ -311,7 +322,19 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.findNext': 'F3',
       'comment.findPrevious': 'Shift+F3',
       'comment.globalSearch': 'Ctrl+Shift+F',
+      // Пакет конвенций ad2229fd (задача 631bf35d): раньше жили в keymap CM6.
+      'comment.save': 'Ctrl+Enter',
+      'comment.cancel': 'Escape',
     });
+  });
+
+  it('карта совместимости выведена из записей реестра, а не задана отдельно', () => {
+    assert.deepEqual(
+      COMMENT_KEYMAP_DEFAULTS,
+      Object.fromEntries(COMMENT_ACTION_DEFS.map((action) => [action.id, action.defaultChords[0]])),
+      'единственный источник умолчаний — COMMENT_ACTION_DEFS реестра',
+    );
+    assert.equal(COMMENT_ACTION_DEFS.length, 27, '25 команд таблицы + сохранение и отмена');
   });
 
   it('все умолчания разбираются в непустые сочетания', () => {
