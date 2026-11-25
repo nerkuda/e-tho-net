@@ -45,6 +45,16 @@
  *
  * Канонизация сочетаний не дублируется: используется {@link normalizeChord} и
  * {@link chordCandidates} диспетчера — одна семантика на весь клиент.
+ *
+ * **Контракт регистрации и чтения.**
+ * - Повторная регистрация той же записи — идемпотентна; `enabled` — исключение:
+ *   новый предикат заменяет прежний (последний выигрывает), сравнение по
+ *   ссылке не делается. Расхождение остальных полей с тем же `id` — падение.
+ * - {@link defineActions} атомарна: набор проверяется и регистрируется целиком,
+ *   падение возвращает реестр к состоянию до вызова (всё или ничего).
+ * - Выдачи {@link allActions}, {@link actionsForScope}, {@link chordConflicts},
+ *   как и сами записи, заморожены (`Object.freeze`): потребитель не может
+ *   случайно изменить данные реестра.
  */
 
 import { KEY_MODIFIERS } from './keymap-chords.js';
@@ -122,11 +132,19 @@ export interface RegisteredAction extends ActionDef {
   readonly phase: ActionPhase;
 }
 
-/** Конфликт занятости: одно сочетание у нескольких действий одной области. */
+/**
+ * Конфликт занятости: ОДНО сочетание у нескольких действий одной области
+ * (требование fcdb8447). Разные сочетания дают разные записи конфликтов, даже
+ * если действия связаны цепочкой (`a{Ctrl+B}`, `b{Ctrl+B, Ctrl+I}`,
+ * `c{Ctrl+I}` — это два конфликта, а не один).
+ */
 export interface ChordConflict {
-  /** Каноническое сочетание, из-за которого возник конфликт. */
+  /**
+   * Сочетание, по которому конфликтуют действия. При эквивалентных формах
+   * клавиши (`Ctrl+Shift+8` и `Ctrl+Shift+Digit8`) — алфавитно первая из них.
+   */
   readonly chord: string;
-  /** Идентификаторы конфликтующих действий в порядке регистрации. */
+  /** Идентификаторы конфликтующих действий, по алфавиту (порядок регистрации не влияет). */
   readonly actions: readonly string[];
 }
 
@@ -271,7 +289,11 @@ function resolveAction(def: ActionDef): RegisteredAction {
   });
 }
 
-/** Совпадают ли описания действий по всем полям модели. */
+/**
+ * Совпадают ли описания действий по всем полям модели, КРОМЕ предиката
+ * `enabled`: предикат — не «данные записи», а поведение; при повторной
+ * регистрации он обновляется (последний выигрывает), а не считается дублем.
+ */
 function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
   return (
     left.id === right.id &&
@@ -282,7 +304,6 @@ function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
     left.gesture === right.gesture &&
     left.event === right.event &&
     left.phase === right.phase &&
-    left.enabled === right.enabled &&
     left.defaultChords.length === right.defaultChords.length &&
     left.defaultChords.every((chord, index) => chord === right.defaultChords[index])
   );
@@ -296,26 +317,56 @@ function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
 const registry = new Map<string, RegisteredAction>();
 
 /**
- * Регистрирует действие. Идемпотентна: повторная регистрация ТОЙ ЖЕ записи —
- * no-op, запись с тем же id, но другими данными — падение (дубль id).
- * Возвращает зарегистрированную (нормализованную) запись.
+ * Кладёт нормализованную запись в реестр. Первая регистрация id — запись
+ * целиком; повторная — проверка совпадения данных и обновление `enabled`
+ * (последний предикат выигрывает); расхождение данных — падение.
  */
-export function defineAction(def: ActionDef): RegisteredAction {
-  const resolved = resolveAction(def);
+function registerResolved(resolved: RegisteredAction): RegisteredAction {
   const existing = registry.get(resolved.id);
-  if (existing !== undefined) {
-    if (sameAction(existing, resolved)) return existing;
+  if (existing === undefined) {
+    registry.set(resolved.id, resolved);
+    return resolved;
+  }
+  if (!sameAction(existing, resolved)) {
     throw new Error(
       `Реестр действий: действие "${resolved.id}" уже зарегистрировано с другими данными`, // i18n: technical — ошибка модели записи, не пользовательская строка
     );
   }
-  registry.set(resolved.id, resolved);
-  return resolved;
+  if (existing.enabled === resolved.enabled) return existing;
+  // `enabled` нового описания вытесняет прежний предикат (в т.ч. его отсутствие).
+  const { enabled: _previousEnabled, ...base } = existing;
+  const updated: RegisteredAction = Object.freeze(
+    resolved.enabled === undefined ? base : { ...base, enabled: resolved.enabled },
+  );
+  registry.set(resolved.id, updated);
+  return updated;
 }
 
-/** Регистрирует набор действий по порядку; падает на первом нарушении модели. */
+/**
+ * Регистрирует действие. Идемпотентна: повторная регистрация ТОЙ ЖЕ записи —
+ * no-op (кроме `enabled`: новый предикат заменяет прежний), запись с тем же
+ * id, но другими данными — падение (дубль id). Возвращает зарегистрированную
+ * (нормализованную) запись.
+ */
+export function defineAction(def: ActionDef): RegisteredAction {
+  return registerResolved(resolveAction(def));
+}
+
+/**
+ * Регистрирует набор действий АТОМАРНО: сначала проверяется и нормализуется
+ * весь набор, затем регистрируется; падение в любой точке возвращает реестр к
+ * состоянию до вызова — регистрируется всё или ничего.
+ */
 export function defineActions(defs: readonly ActionDef[]): void {
-  for (const def of defs) defineAction(def);
+  const resolved = defs.map((def) => resolveAction(def));
+  const snapshot = new Map(registry);
+  try {
+    for (const action of resolved) registerResolved(action);
+  } catch (error) {
+    registry.clear();
+    for (const [id, action] of snapshot) registry.set(id, action);
+    throw error;
+  }
 }
 
 /** Запись действия по id; `undefined` — действие не зарегистрировано. */
@@ -323,86 +374,73 @@ export function getAction(id: string): RegisteredAction | undefined {
   return registry.get(id);
 }
 
-/** Все зарегистрированные действия в порядке регистрации. */
+/** Все зарегистрированные действия в порядке регистрации (неизменяемый снимок). */
 export function allActions(): readonly RegisteredAction[] {
-  return [...registry.values()];
+  return Object.freeze([...registry.values()]);
 }
 
-/** Действия одной области в порядке регистрации. */
+/** Действия одной области в порядке регистрации (неизменяемый снимок). */
 export function actionsForScope(scope: ActionScope): readonly RegisteredAction[] {
   const scoped: RegisteredAction[] = [];
   for (const action of registry.values()) {
     if (action.scope === scope) scoped.push(action);
   }
-  return scoped;
+  return Object.freeze(scoped);
 }
 
 /**
- * Конфликты занятости в пределах области (требование fcdb8447): одно сочетание
- * у двух действий ОДНОЙ области — конфликт; совпадение сочетаний в разных
- * областях конфликтом не является (это затенение, его считает диспетчер).
- * Жестовые действия и модификатор-онли сочетания в занятости не участвуют.
+ * Конфликты занятости в пределах области (требование fcdb8447): конфликт —
+ * ОДНО сочетание у двух и более действий ОДНОЙ области, поэтому каждое
+ * сочетание даёт отдельную запись. Цепочка `a{Ctrl+B}`, `b{Ctrl+B, Ctrl+I}`,
+ * `c{Ctrl+I}` — два конфликта (`Ctrl+B`: a, b и `Ctrl+I`: b, c), а не один
+ * общий: у `c` сочетания `Ctrl+B` нет, и склеивать их нельзя.
+ *
+ * Совпадение сочетаний в РАЗНЫХ областях конфликтом не является — это
+ * затенение, его считает диспетчер. Жестовые действия и модификатор-онли
+ * сочетания в занятости не участвуют.
  *
  * Сочетания сравниваются по эквивалентным формам ({@link chordCandidates}):
- * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие.
+ * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие. Результат не
+ * зависит от порядка регистрации: записи отсортированы по сочетанию, действия
+ * в записи — по идентификатору.
  */
 export function chordConflicts(scope: ActionScope): readonly ChordConflict[] {
-  const scoped = actionsForScope(scope).filter((action) => !action.gesture);
-  if (scoped.length < 2) return [];
-
-  // Объединение действий, у которых совпала хотя бы одна эквивалентная форма.
-  const parents = new Map<string, string>();
-  const find = (id: string): string => {
-    let root = id;
-    for (
-      let next = parents.get(root);
-      next !== undefined && next !== root;
-      next = parents.get(root)
-    ) {
-      root = next;
-    }
-    return root;
-  };
-  const union = (left: string, right: string): void => {
-    const leftRoot = find(left);
-    const rightRoot = find(right);
-    if (leftRoot !== rightRoot) parents.set(rightRoot, leftRoot);
-  };
-  for (const action of scoped) parents.set(action.id, action.id);
-
-  const owners = new Map<string, string>();
-  /** Сочетание, из-за которого группа действий попала в один конфликт. */
-  const conflictChords = new Map<string, string>();
-  for (const action of scoped) {
-    for (const chord of action.defaultChords) {
-      for (const candidate of chordCandidates(chord)) {
-        const owner = owners.get(candidate);
-        if (owner === undefined) {
-          owners.set(candidate, action.id);
-          continue;
-        }
-        if (owner === action.id) continue;
-        union(owner, action.id);
-        const root = find(action.id);
-        if (!conflictChords.has(root)) conflictChords.set(root, chord);
-      }
-    }
+  interface ChordGroup {
+    chords: string[];
+    actions: Set<string>;
   }
-
-  const groups = new Map<string, string[]>();
-  for (const action of scoped) {
-    const root = find(action.id);
-    const group = groups.get(root);
-    if (group === undefined) groups.set(root, [action.id]);
-    else group.push(action.id);
+  const groups: ChordGroup[] = [];
+  for (const action of actionsForScope(scope)) {
+    if (action.gesture) continue;
+    for (const chord of action.defaultChords) {
+      const candidates = chordCandidates(chord);
+      if (candidates.length === 0) continue;
+      // Эквивалентные формы клавиши попадают в одну группу: `Ctrl+Shift+8` и
+      // `Ctrl+Shift+Digit8` — одно нажатие, а не два разных сочетания.
+      let group = groups.find((known) =>
+        known.chords.some((other) =>
+          chordCandidates(other).some((candidate) => candidates.includes(candidate)),
+        ),
+      );
+      if (group === undefined) {
+        group = { chords: [], actions: new Set<string>() };
+        groups.push(group);
+      }
+      if (!group.chords.includes(chord)) group.chords.push(chord);
+      group.actions.add(action.id);
+    }
   }
 
   const conflicts: ChordConflict[] = [];
-  for (const [root, group] of groups.entries()) {
-    const chord = conflictChords.get(find(root));
-    if (group.length < 2 || chord === undefined) continue;
-    conflicts.push(Object.freeze({ chord, actions: Object.freeze([...group]) }));
+  for (const group of groups) {
+    if (group.actions.size < 2) continue;
+    const chord = [...group.chords].sort()[0];
+    if (chord === undefined) continue;
+    conflicts.push(Object.freeze({ chord, actions: Object.freeze([...group.actions].sort()) }));
   }
+  conflicts.sort((left, right) =>
+    left.chord < right.chord ? -1 : left.chord > right.chord ? 1 : 0,
+  );
   return Object.freeze(conflicts);
 }
 

@@ -241,6 +241,60 @@ describe('регистрация', () => {
   it('глобальная область реестра — базовый контекст диспетчера', () => {
     assert.equal(GLOBAL_ACTION_SCOPE, GLOBAL_CONTEXT_ID);
   });
+
+  it('обновляет предикат enabled при повторной регистрации (последний выигрывает)', () => {
+    defineAction(localDef({ id: 'comment.bold', enabled: () => true }));
+    assert.equal(isActionAvailable('comment.bold'), true);
+    const updated = defineAction(localDef({ id: 'comment.bold', enabled: () => false }));
+    assert.equal(allActions().length, 1, 'дубля в реестре нет');
+    assert.equal(getAction('comment.bold'), updated);
+    assert.equal(isActionAvailable('comment.bold'), false, 'новый предикат вытеснил прежний');
+    // Повторная регистрация без предиката снимает ограничение.
+    defineAction(localDef({ id: 'comment.bold' }));
+    assert.equal(getAction('comment.bold')?.enabled, undefined);
+    assert.equal(isActionAvailable('comment.bold'), true);
+  });
+
+  it('батч атомарен: падение в середине не оставляет следов', () => {
+    defineAction(localDef({ id: 'comment.existing', defaultChords: ['Ctrl+E'] }));
+    assert.throws(
+      () =>
+        defineActions([
+          localDef({ id: 'comment.first', defaultChords: ['Ctrl+1'] }),
+          localDef({ id: 'comment.broken', defaultChords: ['ctrl+2'] }),
+          localDef({ id: 'comment.last', defaultChords: ['Ctrl+3'] }),
+        ]),
+      /не канонично/,
+    );
+    assert.deepEqual(
+      allActions().map((action) => action.id),
+      ['comment.existing'],
+      'реестр остался в состоянии до вызова',
+    );
+    assert.equal(getAction('comment.first'), undefined);
+    assert.equal(getAction('comment.last'), undefined);
+  });
+
+  it('батч атомарен и при дубле id внутри набора', () => {
+    assert.throws(
+      () =>
+        defineActions([
+          localDef({ id: 'comment.first', defaultChords: ['Ctrl+1'] }),
+          localDef({ id: 'comment.first', defaultChords: ['Ctrl+2'] }),
+        ]),
+      /уже зарегистрировано/,
+    );
+    assert.deepEqual(allActions(), []);
+  });
+
+  it('выдачи реестра заморожены', () => {
+    defineAction(localDef({ id: 'comment.bold' }));
+    defineAction(globalDef({ id: 'app.activate' }));
+    assert.ok(Object.isFrozen(allActions()), 'allActions — неизменяемый снимок');
+    assert.ok(Object.isFrozen(actionsForScope('comment-field')), 'actionsForScope заморожен');
+    assert.ok(Object.isFrozen(actionsForScope('unknown-scope')), 'пустая выдача заморожена');
+    assert.ok(Object.isFrozen(chordConflicts('comment-field')), 'chordConflicts заморожен');
+  });
 });
 
 describe('несколько умолчаний', () => {
@@ -296,7 +350,38 @@ describe('занятость сочетаний', () => {
     ]);
     const conflicts = chordConflicts('comment-field');
     assert.equal(conflicts.length, 1);
-    assert.deepEqual(conflicts[0]?.actions, ['comment.one', 'comment.two', 'comment.three']);
+    assert.deepEqual(conflicts[0]?.actions, ['comment.one', 'comment.three', 'comment.two']);
+  });
+
+  it('цепочку сочетаний не склеивает: каждое сочетание — своя запись конфликта', () => {
+    defineActions([
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+B', 'Ctrl+I'] }),
+      localDef({ id: 'comment.c', defaultChords: ['Ctrl+I'] }),
+    ]);
+    const conflicts = chordConflicts('comment-field');
+    assert.deepEqual(conflicts, [
+      { chord: 'Ctrl+B', actions: ['comment.a', 'comment.b'] },
+      { chord: 'Ctrl+I', actions: ['comment.b', 'comment.c'] },
+    ]);
+  });
+
+  it('результат конфликтов не зависит от порядка регистрации', () => {
+    const forward = [
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+B', 'Ctrl+I'] }),
+      localDef({ id: 'comment.c', defaultChords: ['Ctrl+I'] }),
+    ];
+    defineActions(forward);
+    const first = chordConflicts('comment-field');
+    actionRegistryInternals.reset();
+    defineActions([...forward].reverse());
+    const second = chordConflicts('comment-field');
+    assert.deepEqual(second, first);
+    assert.deepEqual(second, [
+      { chord: 'Ctrl+B', actions: ['comment.a', 'comment.b'] },
+      { chord: 'Ctrl+I', actions: ['comment.b', 'comment.c'] },
+    ]);
   });
 
   it('жесты в занятости не участвуют', () => {
