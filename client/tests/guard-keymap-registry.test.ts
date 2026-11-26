@@ -9,17 +9,22 @@
  * 1. **Записи всех групп регистрируются вместе** — набор `*_ACTION_DEFS`
  *    реестра и глобальные записи `app.ts` проходят модель без нарушений:
  *    сочетания канонические (`normalizeChord`), id в форме «пространство.имя»,
- *    класс — только у глобального действия, `defaultChords` не пуст.
+ *    класс — только у глобального действия, `defaultChords` не пуст. Объявления
+ *    групп и их регистрация ищутся по AST: закомментированный
+ *    `// defineActions(...)` регистрацией не считается.
  * 2. **id объявлен ровно в одной группе.** Повторная регистрация ТОЙ ЖЕ записи
  *    в реестре — законный no-op, поэтому копипаст записи в соседнюю группу
  *    моделью не ловится: он молча «переиспользует» id и размывает владельца.
  * 3. **Названия действий и контекстов есть во всех локалях** (`ru`, `en`,
  *    `zh`): `titleKey`/`scopeTitleKey` — ключи словаря, палитра и редактор
  *    сочетаний показывают команду по ним; ключа нет — команда безымянна.
- * 4. **Литеральное сочетание `chord:` — только в белом списке.** Пока модуль
- *    не переведён на записи реестра (волна fd3d84f4), он живёт в списке с
- *    фактическим числом литералов; список обязан СОКРАЩАТЬСЯ, а новый литерал в
- *    неперечисленном модуле — красный тест.
+ * 4. **Сочетание мимо реестра — только из белого списка.** Пока модуль не
+ *    переведён на записи реестра (волна fd3d84f4), он живёт в списке с
+ *    фактическим числом inline-литералов `chord: '<строка>'` и фактическими
+ *    порождениями вычисляемых сочетаний (`{ chord }` из генератора,
+ *    `chord: <не строка>`). Список обязан СОКРАЩАТЬСЯ, а новое сочетание в
+ *    неперечисленном модуле — красный тест: вычисляемое значение не выпадает из
+ *    периметра списка молча.
  *
  * Детекторы проверяются на синтетических данных (пробы ниже): сторож обязан
  * уметь краснеть, а не только быть зелёным на текущем коде.
@@ -60,11 +65,67 @@ const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
 const ACTION_REGISTRY_REL = 'lib/action-registry.ts';
 
-/** Объявления групп записей в модуле реестра: `export const X_ACTION_DEFS`. */
-function declaredActionGroups(source: string): string[] {
-  return [...source.matchAll(/export const ([A-Z][A-Z0-9_]*_ACTION_DEFS)\b/g)].map(
-    (match) => match[1]!,
-  );
+/** Имя набора записей реестра: `COMMENT_ACTION_DEFS` и подобные. */
+const ACTION_GROUP_NAME_RE = /^[A-Z][A-Z0-9_]*_ACTION_DEFS$/;
+
+/** Разбор исходника renderer: детекторы работают по дереву, а не по тексту. */
+function parseSource(source: string, fileName: string): ts.SourceFile {
+  return ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+}
+
+/**
+ * Объявления групп записей в модуле реестра: `export const X_ACTION_DEFS`.
+ * По AST: закомментированное объявление настоящим не считается (регулярка по
+ * сырому тексту видела и его, замечание верификации к сдаче 045d7795).
+ */
+function declaredActionGroups(source: string, fileName: string): string[] {
+  const sf = parseSource(source, fileName);
+  const names: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      ACTION_GROUP_NAME_RE.test(node.name.text)
+    ) {
+      const statement = node.parent.parent;
+      const exported =
+        ts.canHaveModifiers(statement) &&
+        (ts.getModifiers(statement) ?? []).some(
+          (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+        );
+      if (exported) names.push(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return names;
+}
+
+/**
+ * Группы, реально передаваемые в `defineActions(...)`: набор регистрируется
+ * продакшн-кодом (`register*Actions()` модуля реестра или место использования).
+ * По AST: закомментированный вызов регистрацией не считается — проба
+ * `// defineActions(COMMENT_ACTION_DEFS);` держала сторож зелёным (замечание
+ * верификации к сдаче 045d7795).
+ */
+function registeredActionGroups(source: string, fileName: string): string[] {
+  const sf = parseSource(source, fileName);
+  const names: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'defineActions'
+    ) {
+      const first = node.arguments[0];
+      if (first !== undefined && ts.isIdentifier(first) && ACTION_GROUP_NAME_RE.test(first.text)) {
+        names.push(first.text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return names;
 }
 
 /** Группы записей реестра: имя набора — для сообщений сторожа. */
@@ -110,171 +171,350 @@ function missingLocaleKeys(
   return problems;
 }
 
-/** Число литеральных `chord: '<строка>'` в исходнике (AST: комментарии не в счёт). */
-function countLiteralChords(source: string, fileName: string): number {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  let count = 0;
+/** Плоский текст выражения: пробельные различия в записях списка не важны. */
+function normalizedExpressionText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Генератор, размноживший сочетание: вызов, по результату которого идёт
+ * `map`/`flatMap` (образец — `modifierChordVariants('Enter').map((chord) => ...)`
+ * в поле года `lib/month-calendar.ts`). `null` — сочетание пришло не от
+ * узнаваемого генератора, и тогда в списке называется само выражение.
+ */
+function supplyingGenerator(prop: ts.ObjectLiteralElementLike, sf: ts.SourceFile): string | null {
+  let node: ts.Node | undefined = prop.parent;
+  for (; node !== undefined; node = node.parent) {
+    if (!ts.isCallExpression(node)) continue;
+    const callee = node.expression;
+    if (!ts.isPropertyAccessExpression(callee)) continue;
+    if (callee.name.text !== 'map' && callee.name.text !== 'flatMap') continue;
+    const generator = callee.expression;
+    if (ts.isCallExpression(generator)) return normalizedExpressionText(generator.getText(sf));
+  }
+  return null;
+}
+
+/**
+ * Чем порождено вычисляемое сочетание. `{ chord }` из генератора называется
+ * генератором: подмена генератора краснит сторож, даже если число сайтов не
+ * изменилось. Иначе называется само выражение (`PROBE_CHORD`) — правка списка
+ * тогда осознанная, а не «подкрути счётчик».
+ */
+function computedChordOrigin(prop: ts.ObjectLiteralElementLike, sf: ts.SourceFile): string {
+  if (ts.isShorthandPropertyAssignment(prop)) {
+    // `{ chord }`: значение — одноимённая переменная; её порождение и называем.
+    return supplyingGenerator(prop, sf) ?? prop.name.text;
+  }
+  if (!ts.isPropertyAssignment(prop)) return normalizedExpressionText(prop.getText(sf));
+  const value = prop.initializer;
+  if (ts.isIdentifier(value) && value.text === 'chord') {
+    return supplyingGenerator(prop, sf) ?? value.text;
+  }
+  return normalizedExpressionText(value.getText(sf));
+}
+
+/** Имя свойства объектного литерала (`chord`, `'chord'`, `chord,`); прочее — `null`. */
+function objectPropertyName(node: ts.ObjectLiteralElementLike): string | null {
+  if (ts.isShorthandPropertyAssignment(node)) return node.name.text;
+  if (!ts.isPropertyAssignment(node)) return null;
+  const name = node.name;
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+  return null;
+}
+
+/** Сочетания, объявленные привязками модуля. */
+interface ChordSites {
+  /** `chord: '<строка>'` — inline-литералы. */
+  literal: number;
+  /** Вычисляемые `chord` (`{ chord }`, `chord: <не строка>`) — по сайту на запись. */
+  computed: number;
+  /** Чем порождены вычисляемые сочетания — без повторов, по возрастанию. */
+  computedOrigins: string[];
+}
+
+/**
+ * Считает сочетания привязок (AST: комментарии не в счёт). Признак привязки —
+ * объектный литерал с полем `chord` и полем `command` (форма `KeyBindingDef`,
+ * `lib/keymap.ts`) либо со спредом: команда могла прийти из общей части.
+ * Объявления типов и объекты занятости области (`{ chord, actions }` фабрики
+ * `chordConflicts`) сочетаниями привязок не являются.
+ */
+function chordSites(source: string, fileName: string): ChordSites {
+  const sf = parseSource(source, fileName);
+  let literal = 0;
+  const origins: string[] = [];
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isPropertyAssignment(node) &&
-      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
-      node.name.text === 'chord' &&
-      ts.isStringLiteralLike(node.initializer)
-    ) {
-      count += 1;
+    if (ts.isObjectLiteralExpression(node)) {
+      const names = new Set(node.properties.map(objectPropertyName));
+      const bindingShape =
+        names.has('chord') &&
+        (names.has('command') || node.properties.some((prop) => ts.isSpreadAssignment(prop)));
+      if (bindingShape) {
+        for (const prop of node.properties) {
+          if (objectPropertyName(prop) !== 'chord') continue;
+          if (ts.isPropertyAssignment(prop) && ts.isStringLiteralLike(prop.initializer)) {
+            literal += 1;
+            continue;
+          }
+          origins.push(computedChordOrigin(prop, sf));
+        }
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return count;
-}
-
-/** Легаси-место литеральных сочетаний: файл (posix от `renderer/`), число, причина. */
-interface LiteralChordSite {
-  file: string;
-  count: number;
-  reason: string;
+  return { literal, computed: origins.length, computedOrigins: [...new Set(origins)].sort() };
 }
 
 /**
- * Белый список литеральных сочетаний переходного периода (требование f806ea75).
- * Каждая запись — модуль, ещё не переведённый на записи реестра: сочетание живёт
- * в контексте диспетчера литерально и не видно палитре/настройке. Число —
- * фактическое, поэтому новый литерал в уже перечисленном модуле тоже краснит
- * сторож. Запись убирается, когда литералов в файле не осталось.
+ * Место сочетаний переходного периода: файл (posix от `renderer/`), фактические
+ * числа, обоснования.
  */
-const LEGACY_LITERAL_CHORD_SITES: readonly LiteralChordSite[] = [
+interface LegacyChordSite {
+  file: string;
+  /** Число `chord: '<строка>'`. */
+  literal: number;
+  /** Число вычисляемых `chord`; 0 — вычисляемых в файле нет. */
+  computed: number;
+  /** Уникальные порождения вычисляемых `chord` (обязательны при `computed > 0`). */
+  computedOrigins: readonly string[];
+  /** Почему модуль ещё не на записях реестра. */
+  reason: string;
+  /** Почему вычисляемое сочетание здесь допустимо (`computed > 0`); иначе поля нет. */
+  computedReason?: string;
+}
+
+/**
+ * Белый список сочетаний мимо реестра переходного периода (требование f806ea75).
+ * Каждая запись — модуль, ещё не переведённый на записи реестра: сочетание живёт
+ * в контексте диспетчера мимо реестра и не видно палитре/настройке. Числа —
+ * фактические, поэтому новое сочетание в уже перечисленном модуле тоже краснит
+ * сторож, а вычисляемое значение без явной записи здесь не остаётся. Запись
+ * убирается, когда сочетаний в файле не осталось.
+ */
+const LEGACY_CHORD_SITES: readonly LegacyChordSite[] = [
   {
     file: 'canvas/add-dialog.ts',
-    count: 4,
+    literal: 4,
+    computed: 2,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason:
       'Диалог добавления на холсте: клавиатура поля и списка кандидатов — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter и его модификаторные варианты (modifierChordVariants) применяют выбранного кандидата — волна перевода fd3d84f4.',
   },
   {
     file: 'canvas/drag-cloud.ts',
-    count: 1,
+    literal: 1,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Escape перетаскивания облачка на холсте — волна перевода fd3d84f4.',
   },
   {
     file: 'canvas/kbd-nav.ts',
-    count: 13,
+    literal: 13,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Навигация по холсту (§15.1): жесты экрана ещё не оформлены записями реестра.',
+    computedReason:
+      'Enter с модификаторами открывает узел или ставит фокус курсора — волна перевода fd3d84f4.',
   },
   {
     file: 'editor/attachment-picker.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Escape списка вложений редактора — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами завершает переименование вложения — волна перевода fd3d84f4.',
   },
   {
     file: 'editor/attachments.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Escape панели вложений — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами завершает переименование вложения — волна перевода fd3d84f4.',
   },
   {
     file: 'editor/chrono-tab.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Escape строки хроники — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами завершает правку заголовка записи — волна перевода fd3d84f4.',
   },
   {
     file: 'editor/comment-search.ts',
-    count: 7,
+    literal: 7,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Панель поиска комментария: жесты Ctrl+F/Ctrl+H/F3 — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/entity-picker.ts',
-    count: 2,
+    literal: 2,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter', ['Ctrl', 'Alt', 'Meta'])"],
     reason: 'Shift+F10/ContextMenu на чипе выбора сущности — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с Ctrl/Alt/Meta подтверждает выбор сущности на чипе — волна перевода fd3d84f4.',
+  },
+  {
+    file: 'lib/filter-form.ts',
+    literal: 0,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
+    reason: 'Строка отбора: Enter с модификаторами подтверждает ввод — волна перевода fd3d84f4.',
+    computedReason: 'Enter с модификаторами подтверждает строку отбора — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/filter-tree.ts',
-    count: 4,
+    literal: 4,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Alt+стрелки списка редактора отбора — element-scoped контракт виджета.',
   },
   {
     file: 'lib/month-calendar.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Escape правки года календаря — волна перевода fd3d84f4.',
+    computedReason:
+      'Поле года применяло любой Enter независимо от модификаторов — привязка заведена на каждое подмножество; волна перевода fd3d84f4.',
   },
   {
     file: 'lib/record-search.ts',
-    count: 6,
+    literal: 6,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Поле живого поиска записи (стрелки/Ctrl+стрелки/Escape) — волна перевода fd3d84f4.',
+    computedReason: 'Enter с модификаторами выбирает найденную запись — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/drag-list.ts',
-    count: 3,
+    literal: 3,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Фасад списка с перетаскиванием: Alt+стрелки и Escape — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/drag-tree.ts',
-    count: 1,
+    literal: 1,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Escape перетаскивания дерева — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/list.ts',
-    count: 15,
+    literal: 15,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta'])"],
     reason: 'Фасад списка: навигация и действия строк — волна перевода fd3d84f4.',
+    computedReason: 'Enter с Ctrl/Shift/Meta активирует строку списка — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/search-nav.ts',
-    count: 5,
+    literal: 5,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Навигация по результатам живого поиска списка — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/splitter.ts',
-    count: 7,
+    literal: 7,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Фасад разделителя: стрелки/Home/End/Escape — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами завершает перетаскивание разделителя — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/table.ts',
-    count: 12,
+    literal: 12,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter', ['Shift', 'Alt'])"],
     reason: 'Фасад таблицы: клавиатурная навигация по ячейкам — волна перевода fd3d84f4.',
+    computedReason: 'Enter с Shift/Alt активирует ячейку таблицы — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/tabs.ts',
-    count: 4,
+    literal: 4,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Фасад вкладок: стрелки/Tab — волна перевода fd3d84f4.',
   },
   {
     file: 'lib/ui/tree.ts',
-    count: 11,
+    literal: 11,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Фасад дерева: раскрытие, стрелки, Home/End — волна перевода fd3d84f4.',
+    computedReason: 'Enter с модификаторами активирует узел дерева — волна перевода fd3d84f4.',
   },
   {
     file: 'screens/chronicle/filter-panel.ts',
-    count: 1,
+    literal: 1,
+    computed: 0,
+    computedOrigins: [],
     reason: 'Ctrl+Enter панели отбора Дневника — волна перевода fd3d84f4.',
   },
   {
     file: 'screens/chronicle/record-title.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Escape правки заголовка записи — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами завершает правку заголовка записи — волна перевода fd3d84f4.',
   },
   {
     file: 'screens/layers.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Space на строке сравнения слоёв — волна перевода fd3d84f4.',
+    computedReason: 'Enter с модификаторами открывает сравнение слоёв — волна перевода fd3d84f4.',
   },
   {
     file: 'screens/publications/publications.ts',
-    count: 1,
+    literal: 1,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Escape отмены переименования полки публикаций — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами завершает переименование полки — волна перевода fd3d84f4.',
   },
   {
     file: 'screens/structures/kbd-nav.ts',
-    count: 13,
+    literal: 13,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Навигация по дереву структур: жесты экрана ещё не оформлены записями реестра.',
+    computedReason:
+      'Enter с модификаторами открывает узел дерева структур — волна перевода fd3d84f4.',
   },
   {
     file: 'screens/thought-type/views-tab.ts',
-    count: 2,
+    literal: 2,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Стрелки списка представлений типа мысли — волна перевода fd3d84f4.',
+    computedReason:
+      'Enter с модификаторами применяет представление типа мысли — волна перевода fd3d84f4.',
   },
   {
     file: 'search/search.ts',
-    count: 8,
+    literal: 8,
+    computed: 1,
+    computedOrigins: ["modifierChordVariants('Enter')"],
     reason:
       'Строка глобального поиска: стрелки/Ctrl+стрелки/Escape/Shift+F10 — волна перевода fd3d84f4.',
+    computedReason: 'Enter с модификаторами открывает найденную мысль — волна перевода fd3d84f4.',
   },
 ];
 
@@ -313,17 +553,15 @@ describe('guard: записи реестра действий', () => {
     // набор она не видит. Сторож сверяет экспорты модуля реестра с вызовами
     // `defineActions(...)` во всём renderer (часть групп регистрируется на
     // месте использования), поэтому новая группа без регистрации краснит его.
+    // Оба набора читаются по AST: закомментированный вызов регистрацией не
+    // считается (замечание верификации к сдаче 045d7795).
     const source = SOURCES.get(ACTION_REGISTRY_REL);
     assert.ok(source !== undefined, `есть ${ACTION_REGISTRY_REL}`);
-    const declared = declaredActionGroups(source);
+    const declared = declaredActionGroups(source, ACTION_REGISTRY_REL);
     assert.ok(declared.length > 0, 'в модуле реестра есть объявления групп записей');
     const registered = new Set<string>();
-    for (const [, text] of SOURCES) {
-      for (const match of text.matchAll(
-        /defineActions\(\s*([A-Z][A-Z0-9_]*_ACTION_DEFS)\s*[,)]/g,
-      )) {
-        registered.add(match[1]!);
-      }
+    for (const [rel, text] of SOURCES) {
+      for (const name of registeredActionGroups(text, rel)) registered.add(name);
     }
     const unregistered = declared.filter((name) => !registered.has(name));
     assert.deepEqual(
@@ -441,11 +679,25 @@ describe('guard: записи реестра действий', () => {
 
   it('детектор объявлений видит группы записей и не путает прочие константы', () => {
     const probe = [
+      '// export const COPIED_ACTION_DEFS: readonly ActionDef[] = Object.freeze([]);',
       'export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze([]);',
       'const LOCAL_DEFS = [];',
       'export const GLOBAL_ACTIONS: readonly ActionDef[] = [];',
     ].join('\n');
-    assert.deepEqual(declaredActionGroups(probe), ['COMMENT_ACTION_DEFS']);
+    assert.deepEqual(declaredActionGroups(probe, 'probe.ts'), ['COMMENT_ACTION_DEFS']);
+  });
+
+  it('детектор регистрации читает вызовы по AST и не считает комментарий', () => {
+    // Проба верификации к сдаче 045d7795: закомментированный вызов держал
+    // сторож зелёным, хотя группа не регистрировалась.
+    const probe = [
+      'defineActions(COMMENT_ACTION_DEFS);',
+      '// defineActions(FIELD_ACTION_DEFS);',
+      '/* defineActions(DIALOG_ACTION_DEFS); */',
+      'defineActions(menuActionDefs);',
+      'registerActions(SUGGEST_ACTION_DEFS);',
+    ].join('\n');
+    assert.deepEqual(registeredActionGroups(probe, 'probe.ts'), ['COMMENT_ACTION_DEFS']);
   });
 });
 
@@ -491,26 +743,37 @@ describe('guard: названия действий во всех локалях'
 });
 
 /* ------------------------------------------------------------------ *
- * 3. Литеральные сочетания.
+ * 3. Сочетания мимо реестра.
  * ------------------------------------------------------------------ */
 
-describe('guard: литеральные сочетания только из белого списка (требование f806ea75)', () => {
-  it('вне белого списка нет ни одного литерального chord', () => {
-    const listed = new Map(LEGACY_LITERAL_CHORD_SITES.map((site) => [site.file, site]));
+describe('guard: сочетания только из белого списка (требование f806ea75)', () => {
+  it('вне белого списка нет ни одного сочетания мимо реестра', () => {
+    const listed = new Map(LEGACY_CHORD_SITES.map((site) => [site.file, site]));
     const offenders: string[] = [];
     for (const [rel, source] of SOURCES) {
-      const count = countLiteralChords(source, rel);
+      const sites = chordSites(source, rel);
       const site = listed.get(rel);
       if (site === undefined) {
-        if (count > 0) offenders.push(`${rel} (${count} шт.)`);
+        if (sites.literal > 0) offenders.push(`${rel}: ${sites.literal} литерал(ов)`);
+        for (const origin of sites.computedOrigins) {
+          offenders.push(`${rel}: вычисляемое chord из ${origin}`);
+        }
         continue;
       }
-      if (count !== site.count) {
+      if (sites.literal !== site.literal) {
         offenders.push(
-          `${rel}: в списке ${site.count}, в коде ${count} — обнови список ` +
-            '(переведённый литерал убирают, новый — не прячут)',
+          `${rel}: в списке литералов ${site.literal}, в коде ${sites.literal} — обнови список ` +
+            '(переведённое сочетание убирают, новое — не прячут)',
         );
       }
+      if (sites.computed !== site.computed) {
+        offenders.push(`${rel}: в списке вычисляемых ${site.computed}, в коде ${sites.computed}`);
+      }
+      assert.deepEqual(
+        sites.computedOrigins,
+        [...site.computedOrigins].sort(),
+        `${rel}: порождения вычисляемых chord разошлись со списком`,
+      );
     }
     assert.deepEqual(
       offenders,
@@ -521,34 +784,94 @@ describe('guard: литеральные сочетания только из б�
 
   it('в белом списке нет устаревших записей', () => {
     const stale: string[] = [];
-    for (const site of LEGACY_LITERAL_CHORD_SITES) {
+    for (const site of LEGACY_CHORD_SITES) {
       const source = SOURCES.get(site.file);
       if (source === undefined) {
         stale.push(`${site.file}: файла нет`);
         continue;
       }
-      if (countLiteralChords(source, site.file) === 0) {
-        stale.push(`${site.file}: литералов не осталось — убери из списка`);
+      const sites = chordSites(source, site.file);
+      if (sites.literal === 0 && sites.computed === 0) {
+        stale.push(`${site.file}: сочетаний не осталось — убери из списка`);
       }
     }
     assert.deepEqual(stale, [], `устаревшие записи белого списка: ${stale.join('; ')}`);
   });
 
   it('каждая запись белого списка обоснована', () => {
-    for (const site of LEGACY_LITERAL_CHORD_SITES) {
+    for (const site of LEGACY_CHORD_SITES) {
       assert.ok(site.reason.trim().length > 0, `${site.file}: обоснование не пустое`);
-      assert.ok(site.count > 0, `${site.file}: число литералов положительное`);
+      assert.ok(
+        site.literal > 0 || site.computed > 0,
+        `${site.file}: запись перечисляет хотя бы одно сочетание`,
+      );
+      assert.equal(
+        site.computedOrigins.length > 0,
+        site.computed > 0,
+        `${site.file}: порождения перечислены тогда и только тогда, когда есть вычисляемые chord`,
+      );
+      assert.equal(
+        new Set(site.computedOrigins).size,
+        site.computedOrigins.length,
+        `${site.file}: порождения без повторов`,
+      );
+      if (site.computed > 0) {
+        assert.ok(
+          (site.computedReason ?? '').trim().length > 0,
+          `${site.file}: у вычисляемого chord есть обоснование`,
+        );
+      } else {
+        assert.equal(
+          site.computedReason,
+          undefined,
+          `${site.file}: обоснование вычисляемого chord без вычисляемых — убери поле`,
+        );
+      }
     }
   });
 
-  it('детектор литералов видит chord в коде и не считает комментарий', () => {
+  it('детектор сочетаний: литерал, вычисляемое и комментарий', () => {
     const probe = [
       "/** Пример: `chord: 'Ctrl'` в комментарии — не литерал. */",
       'const bindings = [',
       "  { command: 'a.b', chord: 'Ctrl+B', run: () => true },",
-      "  { command: 'a.c', chord: 'Escape', run: () => true },",
+      '  { command: PROBE_COMMAND, chord: PROBE_CHORD, run: () => true },',
+      "  ...modifierChordVariants('Enter').map((chord) => ({ command: 'a.c', chord, run: () => true })),",
+      '];',
+      // Объект занятости области (`chordConflicts`) привязкой не является.
+      "const conflicts = [{ chord: 'Ctrl+B', actions: [] }];",
+    ].join('\n');
+    const sites = chordSites(probe, 'probe.ts');
+    assert.equal(sites.literal, 1);
+    assert.equal(sites.computed, 2);
+    assert.deepEqual(sites.computedOrigins, ['PROBE_CHORD', "modifierChordVariants('Enter')"]);
+  });
+
+  it('детектор сочетаний видит привязку со спредом и не считает объект занятости', () => {
+    const probe = [
+      'const bindings = [',
+      '  { ...base, chord: PROBE_CHORD },',
+      "  { chord: 'Ctrl+B', actions: [] },",
       '];',
     ].join('\n');
-    assert.equal(countLiteralChords(probe, 'probe.ts'), 2);
+    const sites = chordSites(probe, 'probe.ts');
+    assert.equal(sites.literal, 0);
+    assert.equal(sites.computed, 1);
+    assert.deepEqual(sites.computedOrigins, ['PROBE_CHORD']);
+  });
+
+  it('детектор сочетаний называет подменённый генератор', () => {
+    // Число сайтов не изменилось — сменился только генератор: список обязан
+    // покраснеть, иначе вычисляемое сочетание уходит из периметра молча.
+    const probe = [
+      "const bindings = modifierChordVariants('Enter', ['Ctrl']).map((chord) => ({",
+      "  command: 'a.b',",
+      '  chord,',
+      '  run: () => true,',
+      '}));',
+    ].join('\n');
+    assert.deepEqual(chordSites(probe, 'probe.ts').computedOrigins, [
+      "modifierChordVariants('Enter', ['Ctrl'])",
+    ]);
   });
 });
