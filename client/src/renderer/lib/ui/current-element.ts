@@ -192,8 +192,12 @@ function idOf(state: ContainerState, key: string): string {
 
 /**
  * Отдать механики контейнера в согласованное состояние: `roving` — единственный
- * `tabindex=0` у текущей строки, `activedescendant` — `aria-activedescendant` на
- * текущей строке. Идемпотентно: вызывается и после перерисовки строк.
+ * `tabindex=0` у текущей строки и корень НЕ точка остановки Tab;
+ * `activedescendant` — корень одна точка остановки Tab, строки не таббируемы,
+ * текущая указана `aria-activedescendant`. Сбрасываются ОБЕ механики, а не
+ * только текущая: при перерегистрации с другой механикой иначе остаётся вторая
+ * точка остановки Tab (требование `6136196f`). Идемпотентно: вызывается и
+ * после перерисовки строк.
  */
 function syncMechanics(state: ContainerState): void {
   const { mechanic, root, keys, elementOf } = state.options;
@@ -208,8 +212,15 @@ function syncMechanics(state: ContainerState): void {
       if (element === null) continue;
       element.tabIndex = key === target ? 0 : -1;
     }
+    root.tabIndex = -1;
     root.removeAttribute('aria-activedescendant');
     return;
+  }
+  // `activedescendant`: строки — не точки остановки Tab; бывший roving-контейнер
+  // приносит `tabindex=0` на своей строке, поэтому сбрасываем у всех.
+  for (const key of ordered) {
+    const row = elementOf(key);
+    if (row !== null) row.tabIndex = -1;
   }
   root.tabIndex = 0;
   const key = state.lastKey;

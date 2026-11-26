@@ -63,10 +63,53 @@ function keyboardTraces(source: string): string[] {
   return patterns.filter(([, re]) => re.test(clean)).map(([name]) => name);
 }
 
-/** CSS-файлы, объявляющие правило класса каретки. */
-function caretRuleFiles(sources: ReadonlyArray<{ rel: string; text: string }>): string[] {
-  const rule = new RegExp(`\\.${CARET_CLASS}\\s*\\{`);
-  return sources.filter(({ text }) => rule.test(stripCssComments(text))).map(({ rel }) => rel);
+/**
+ * Класс каретки как ТОКЕН селектора: `.ui-caret-frame`, но не
+ * `.ui-caret-frame-x` (другой класс) и не `ui-caret-frame` без точки.
+ */
+const CARET_CLASS_TOKEN = /(?:^|[^\w-])\.ui-caret-frame(?![\w-])/;
+
+/**
+ * Прелюдии правил CSS (текст перед каждой `{`), включая вложенные в `@media`
+ * и `@container`: слепая зона составных селекторов закрыта.
+ */
+function rulePreludes(css: string): string[] {
+  const clean = stripCssComments(css);
+  const out: string[] = [];
+  for (const match of clean.matchAll(/([^{}]+)\{/g)) {
+    out.push(match[1]!.trim().replace(/\s+/g, ' '));
+  }
+  return out;
+}
+
+/**
+ * Нарушения единственности правила каретки. Каноническое правило ровно одно:
+ * прелюдия `.ui-caret-frame` в `lib/ui/current-element.css`. Любое ДРУГОЕ
+ * упоминание класса в селекторе — псевдокласс/псевдоэлемент
+ * (`.ui-caret-frame:hover`), группировка (`.ui-caret-frame, .x`), вложенность
+ * (`.x .ui-caret-frame`), второй такой блок — запрещено: рамка каретки не имеет
+ * вариаций, а её вид живёт в одном правиле `lib/ui`.
+ */
+function caretRuleViolations(sources: ReadonlyArray<{ rel: string; text: string }>): string[] {
+  const problems: string[] = [];
+  const canonical = `.${CARET_CLASS}`;
+  let canonicalCount = 0;
+  for (const { rel, text } of sources) {
+    for (const prelude of rulePreludes(text)) {
+      if (!CARET_CLASS_TOKEN.test(prelude)) continue;
+      if (rel === CSS_REL && prelude === canonical) {
+        canonicalCount += 1;
+        continue;
+      }
+      problems.push(`${rel}: ${prelude}`);
+    }
+  }
+  if (canonicalCount !== 1) {
+    problems.push(
+      `${CSS_REL}: каноническое правило .${CARET_CLASS} должно быть ровно одно (найдено ${canonicalCount})`,
+    );
+  }
+  return problems;
 }
 
 /** Упрощённое вырезание CSS-комментариев (номера строк не нужны). */
@@ -113,8 +156,8 @@ describe('guard-caret-module: зависимости и клавиши', () => {
 
 describe('guard-caret-module: единственность рамки', () => {
   it('правило .ui-caret-frame объявлено ровно один раз и только в current-element.css', () => {
-    const files = caretRuleFiles(readAll(['.css']));
-    assert.deepEqual(files, [CSS_REL], 'третий вид рамки каретки запрещён (ADR e6d48e09)');
+    const problems = caretRuleViolations(readAll(['.css']));
+    assert.deepEqual(problems, [], 'третий вид рамки каретки запрещён (ADR e6d48e09)');
   });
 
   it('рамка берёт цвет цепочкой фокуса слоя, без литералов', () => {
@@ -163,12 +206,58 @@ describe('guard-caret-module: детекторы краснеют на нару�
     );
   });
 
-  it('второе правило .ui-caret-frame считается нарушением', () => {
-    const files = caretRuleFiles([
+  it('псевдоклассы, группировки и вложенность класса каретки — нарушения', () => {
+    const probe = (text: string, rel = 'lib/ui/other.css'): string[] =>
+      caretRuleViolations([
+        { rel: 'lib/ui/current-element.css', text: `.${CARET_CLASS} { outline: 1px; }` },
+        { rel, text },
+      ]);
+    assert.deepEqual(probe(`.${CARET_CLASS}:hover { outline: 2px; }`), [
+      `lib/ui/other.css: .${CARET_CLASS}:hover`,
+    ]);
+    assert.deepEqual(probe(`.${CARET_CLASS}:not([hidden]) { outline: 2px; }`), [
+      `lib/ui/other.css: .${CARET_CLASS}:not([hidden])`,
+    ]);
+    assert.deepEqual(probe(`.${CARET_CLASS}, .ui-other { outline: 2px; }`), [
+      `lib/ui/other.css: .${CARET_CLASS}, .ui-other`,
+    ]);
+    assert.deepEqual(probe(`.ui-other .${CARET_CLASS} { outline: 2px; }`), [
+      `lib/ui/other.css: .ui-other .${CARET_CLASS}`,
+    ]);
+    assert.deepEqual(
+      probe(`@media (max-width: 480px) { .${CARET_CLASS}:hover { outline: 2px; } }`),
+      [`lib/ui/other.css: .${CARET_CLASS}:hover`],
+    );
+    // Псевдокласс в САМОМ файле канонического правила — тоже нарушение: вид у
+    // рамки один, вариаций нет.
+    assert.deepEqual(probe(`.${CARET_CLASS}:hover { outline: 2px; }`, CSS_REL), [
+      `${CSS_REL}: .${CARET_CLASS}:hover`,
+    ]);
+    // Другой класс с тем же префиксом — не каретка и не нарушение.
+    assert.deepEqual(probe(`.${CARET_CLASS}-lite { outline: 2px; }`), []);
+  });
+
+  it('второе каноническое правило и его потеря считаются нарушением', () => {
+    const duplicate = caretRuleViolations([
       { rel: 'lib/ui/current-element.css', text: `.${CARET_CLASS} { outline: 1px; }` },
       { rel: 'styles/screens/chronicle.css', text: `.${CARET_CLASS} { outline: 2px solid red; }` },
     ]);
-    assert.deepEqual(files, ['lib/ui/current-element.css', 'styles/screens/chronicle.css']);
+    assert.deepEqual(duplicate, [`styles/screens/chronicle.css: .${CARET_CLASS}`]);
+
+    const doubled = caretRuleViolations([
+      {
+        rel: 'lib/ui/current-element.css',
+        text: `.${CARET_CLASS} { outline: 1px; }\n.${CARET_CLASS} { outline: 2px; }`,
+      },
+    ]);
+    assert.equal(doubled.length, 1);
+    assert.match(doubled[0]!, /должно быть ровно одно/);
+
+    const missing = caretRuleViolations([
+      { rel: 'lib/ui/other.css', text: '.ui-other { color: red; }' },
+    ]);
+    assert.equal(missing.length, 1);
+    assert.match(missing[0]!, /ровно одно/);
   });
 
   it('класс каретки в экранном модуле считается нарушением', () => {

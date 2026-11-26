@@ -123,6 +123,11 @@ function hasFrame(element: El): boolean {
   return element.classList.contains(CARET_FRAME_CLASS);
 }
 
+/** DOM-фокус узла: шим держит его полем `focused`, у `HTMLElement` такого нет. */
+function isFocused(element: El): boolean {
+  return (element as unknown as { focused?: boolean }).focused === true;
+}
+
 beforeEach(() => {
   currentElementInternals.reset();
   setActive(null);
@@ -172,6 +177,19 @@ describe('каретка: одна на окно, механика roving', () =
     const stops = fixture.keys.filter((key) => fixture.rows.get(key)!.tabIndex === 0);
     assert.deepEqual(stops, ['a'], 'без позиции Tab входит в первую строку');
   });
+
+  it('focus: true переводит фокус на элемент, а не на контейнер', () => {
+    const fixture = makeFixture(['a', 'b']);
+    registerCaretContainer(containerOptions(fixture));
+
+    setCurrent('list', 'b', { focus: true });
+    assert.equal(isFocused(fixture.rows.get('b')!), true, 'roving: фокус на текущем элементе');
+    assert.equal(isFocused(fixture.rows.get('a')!), false);
+    assert.equal(isFocused(fixture.root), false, 'корень не точка фокуса в roving');
+
+    setCurrent('list', 'a');
+    assert.equal(isFocused(fixture.rows.get('b')!), true, 'без focus: true фокус не переносим');
+  });
 });
 
 describe('каретка: механика aria-activedescendant', () => {
@@ -215,6 +233,70 @@ describe('каретка: механика aria-activedescendant', () => {
     setCurrent('list', null);
     assert.equal(fixture.root.getAttribute('aria-activedescendant'), null);
     assert.deepEqual(currentCaret(), { containerId: 'list', key: null });
+  });
+
+  it('focus: true переводит фокус на корень (aria-activedescendant)', () => {
+    const fixture = makeFixture(['a', 'b']);
+    registerCaretContainer(containerOptions(fixture, { mechanic: 'activedescendant' }));
+
+    setCurrent('list', 'b', { focus: true });
+    assert.equal(isFocused(fixture.root), true, 'фокус на контейнере — механика activedescendant');
+    assert.equal(isFocused(fixture.rows.get('b')!), false, 'строка фокус не забирает');
+
+    fixture.rows.get('b')!.focus();
+    setCurrent('list', 'a', { focus: true });
+    assert.equal(isFocused(fixture.root), true, 'и при смене строки фокус остаётся на корне');
+  });
+
+  it('id текущей строки стабилен после перерисовки (aria не переписывается)', () => {
+    const fixture = makeFixture(['a', 'b']);
+    registerCaretContainer(containerOptions(fixture, { mechanic: 'activedescendant' }));
+    setActive(fixture.root);
+    setCurrent('list', 'b');
+    const remembered = fixture.rows.get('b')!.id;
+    assert.notEqual(remembered, '', 'id выдан');
+
+    // Перерисовка: строки новые, id у них пустые — модуль обязан вернуть ТОТ ЖЕ id.
+    fixture.rerender();
+    applyCaretFrame();
+    assert.equal(fixture.rows.get('b')!.id, remembered, 'id ключа не перегенерируется');
+    assert.equal(fixture.root.getAttribute('aria-activedescendant'), remembered);
+  });
+});
+
+describe('каретка: смена механики при перерегистрации', () => {
+  /** Точки остановки Tab: корень и строки с `tabIndex === 0`. */
+  function tabStops(fixture: Fixture): string[] {
+    const stops: string[] = [];
+    if (fixture.root.tabIndex === 0) stops.push('root');
+    for (const key of fixture.keys) {
+      if (fixture.rows.get(key)!.tabIndex === 0) stops.push(key);
+    }
+    return stops;
+  }
+
+  it('roving → activedescendant: остаётся одна точка Tab — корень', () => {
+    const fixture = makeFixture(['a', 'b']);
+    registerCaretContainer(containerOptions(fixture));
+    setActive(fixture.root);
+    setCurrent('list', 'a');
+    assert.deepEqual(tabStops(fixture), ['a']);
+
+    registerCaretContainer(containerOptions(fixture, { mechanic: 'activedescendant' }));
+    assert.deepEqual(tabStops(fixture), ['root'], 'строка бывшего roving не осталась Tab-входом');
+    assert.equal(fixture.root.getAttribute('aria-activedescendant'), fixture.rows.get('a')!.id);
+  });
+
+  it('activedescendant → roving: корень перестаёт быть точкой Tab', () => {
+    const fixture = makeFixture(['a', 'b']);
+    registerCaretContainer(containerOptions(fixture, { mechanic: 'activedescendant' }));
+    setActive(fixture.root);
+    setCurrent('list', 'b');
+    assert.deepEqual(tabStops(fixture), ['root']);
+
+    registerCaretContainer(containerOptions(fixture));
+    assert.deepEqual(tabStops(fixture), ['b'], 'корень сброшен, Tab входит в текущую строку');
+    assert.equal(fixture.root.getAttribute('aria-activedescendant'), null);
   });
 });
 
