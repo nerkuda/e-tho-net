@@ -18,12 +18,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import { searchPanelClosesOnTap } from '../src/renderer/lib/pure.js';
 import { isInsideMenu } from '../src/renderer/lib/menu.js';
+import { declarePanel, nextPanel, panelNavInternals } from '../src/renderer/lib/ui/panel-nav.js';
+import { ShimElement } from './dom-shim.js';
 
 const SEARCH_TS = resolve(import.meta.dirname, '..', 'src', 'renderer', 'search', 'search.ts');
+
+/** Сеть живого стенда: поиск существует только в открытой сети. */
+const NET = '00000000-0000-4000-8000-00000000000a';
 
 function readText(path: string): string {
   return readFileSync(path, 'utf8');
@@ -138,28 +143,29 @@ describe('политика закрытия панели поиска (ошиб�
     );
   });
 
-  it('уход фокуса из строки поиска закрывает панель (задача 02a99e32)', () => {
+  it('закрытие слушает ПЕРЕХОД панелей, а не уход фокуса из строки (задача 02a99e32)', () => {
     const src = readText(SEARCH_TS);
-    // Решение заказчика 2026-11-28: F6/Shift+F6 из поля поиска уводит фокус в
-    // соседнюю панель — открытая панель результатов не должна висеть над чужим
-    // рабочим местом. Фокус В САМОЙ панели (шестерёнка, редактор настроек) и
-    // всплывающие слои уходом не считаются — их отсекают `searchRow`/`host`.
-    assert.match(
-      src,
-      /const searchRow = input\.parentElement;[\s\S]*?searchRow\?\.addEventListener\('focusout', onRowFocusOut as EventListener\);/,
-      'уход фокуса из строки поиска слушается на самой строке',
+    // Круг 3: `focusout` строки срабатывал на `mousedown` по фокусируемой цели
+    // мимо панели (облачко карты в жесте «в условие отбора») и гасил панель до
+    // `pointerup`-политики — жест терял цель (критерий 6 задачи 31b228f0).
+    assert.ok(
+      !src.includes('onRowFocusOut'),
+      'уход фокуса из строки больше не закрывает панель — закрытие идёт по переходу панелей',
     );
     assert.match(
       src,
-      /const onRowFocusOut = \(event: FocusEvent\): void => \{\s*const next = event\.relatedTarget as Node \| null;\s*if \(next === null\) return;\s*if \(searchRow\?\.contains\(next\) === true \|\| host\.contains\(next\)\) return;\s*hidePanel\(\);\s*\};/,
-      'обработчик закрывает панель, только если фокус ушёл из строки и из панели',
+      /const stopPanelEnter = onPanelEnter\(\(\) => \{/,
+      'панель подписана на программный переход F6/Shift+F6',
     );
-    // Снятие слушателя при размонтировании — панель переживает пересборку сети.
+    // Фокус, оказавшийся после перехода внутри панели (F6 вошёл в неё) или в её
+    // строке, уходом не считается; уход из зоны настроек ловится (проверяется
+    // весь хост, а не только строка ввода).
     assert.match(
       src,
-      /searchRow\?\.removeEventListener\('focusout', onRowFocusOut as EventListener\);/,
-      'слушатель снимается вместе с панелью',
+      /input\.contains\(active\) \|\| searchRow\?\.contains\(active\) === true \|\| host\.contains\(active\)/,
+      'исключение — фокус в строке поиска или в самой панели (зона настроек)',
     );
+    assert.match(src, /stopPanelEnter\(\);/, 'подписка снимается вместе с панелью');
   });
 });
 
@@ -196,6 +202,211 @@ describe('изменение отбора применяется к резуль
     assert.ok(
       applies.length >= 4,
       `каждое изменение настройки обязано сохраняться и перезапрашивать результаты (найдено ${applies.length})`,
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Живое поведение: панель поиска на общем DOM-шиме и настоящий переход
+ * панелей (`nextPanel` — тот же путь, что F6 в окне).
+ * ------------------------------------------------------------------ */
+
+/** Узел, который «держит фокус»: шим не двигает `document.activeElement` сам. */
+function setActive(element: unknown): void {
+  (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement =
+    element;
+}
+
+/** Минимальное окружение окна: `document`, `window`, IPC-заглушки панели. */
+function installShim(): void {
+  const body = new ShimElement('body');
+  (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = ShimElement;
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    createTextNode: (text: string) => new ShimElement('#text', undefined, text),
+    documentElement: new ShimElement('html'),
+    body,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    querySelector: () => null,
+    activeElement: null,
+  };
+  const win = ((globalThis as unknown as { window?: Record<string, unknown> }).window ??=
+    {}) as Record<string, unknown>;
+  win['innerWidth'] = 1200;
+  win['innerHeight'] = 800;
+  win['setTimeout'] = (fn: () => void) => {
+    fn();
+    return 1;
+  };
+  win['clearTimeout'] = () => undefined;
+  win['addEventListener'] = () => undefined;
+  win['removeEventListener'] = () => undefined;
+  win['dispatchEvent'] = () => undefined;
+  win['matchMedia'] = () => ({
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  });
+  win['localStorage'] = {
+    getItem: () => null,
+    setItem: () => undefined,
+  };
+  win['getComputedStyle'] = () => ({ getPropertyValue: () => '' });
+  win['etn'] = {
+    propertyRegistry: { list: async () => [] },
+    savedFilters: {
+      list: async () => [],
+      create: async () => ({}),
+      update: async () => ({}),
+      remove: async () => undefined,
+    },
+    chronicleFilters: { list: async () => [] },
+    tabs: { updateState: async () => undefined },
+    layers: { list: async () => [] },
+    ui: {
+      getState: async () => null,
+      setState: async () => undefined,
+    },
+  };
+  // Строка поиска и панель наблюдают за размером контейнера.
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe(): void {
+      /* раскладки в шиме нет */
+    }
+    unobserve(): void {
+      /* раскладки в шиме нет */
+    }
+    disconnect(): void {
+      /* раскладки в шиме нет */
+    }
+  };
+}
+
+interface LiveSearch {
+  host: ShimElement;
+  input: ShimElement;
+  settings: ShimElement;
+  teardown: () => void;
+}
+
+/** Смонтированная панель поиска: строка ввода, хост результатов и зона настроек. */
+async function mountLiveSearch(): Promise<LiveSearch> {
+  installShim();
+  const { store } = await import('../src/renderer/state.js');
+  store.update({ networkId: NET, activeTabId: null } as never);
+  const searchMod = await import('../src/renderer/search/search.js');
+
+  const host = new ShimElement('div', 'search-panel');
+  const input = new ShimElement('input');
+  const row = new ShimElement('div');
+  row.append(input);
+  // Раскладки в шиме нет: позиционирование панели выходит по пустому родителю.
+  (row as unknown as { parentElement: null }).parentElement = null;
+
+  const teardown = searchMod.mountSearch({
+    host: host as unknown as HTMLElement,
+    input: input as unknown as HTMLInputElement,
+  });
+  const settings = new ShimElement('div', 'search-settings');
+  host.append(settings);
+  return { host, input, settings, teardown };
+}
+
+/**
+ * Настоящий переход панелей (`nextPanel`): целевая панель объявляется с
+ * фокусируемым узлом, после `focus()` которого `document.activeElement`
+ * становится `placed` — как в окне.
+ */
+function enterPanelWithFocusOn(placed: unknown): void {
+  declarePanel({
+    id: 'probe.after-search',
+    labelKey: 'action.scope.global',
+    root: new ShimElement('div') as unknown as HTMLElement,
+    firstFocusable: () => {
+      const button = new ShimElement('button');
+      setActive(placed);
+      return button as unknown as HTMLElement;
+    },
+  });
+  nextPanel();
+}
+
+describe('панель поиска: F6 и mousedown по цели вне панели (задача 02a99e32, круг 3)', () => {
+  let live: LiveSearch;
+
+  beforeEach(async () => {
+    panelNavInternals.reset();
+    live = await mountLiveSearch();
+  });
+
+  afterEach(() => {
+    live.teardown();
+    live.teardown = () => undefined;
+  });
+
+  it('F6 из поля поиска закрывает панель', () => {
+    setActive(live.input);
+    enterPanelWithFocusOn(new ShimElement('button'));
+    assert.equal(live.host.classList.contains('hidden'), true, 'панель ушла с экрана');
+  });
+
+  it('F6 из зоны настроек (фокус внутри хоста, не в строке) закрывает панель', () => {
+    setActive(live.settings);
+    assert.equal(live.host.classList.contains('hidden'), false, 'исходно панель открыта');
+    enterPanelWithFocusOn(new ShimElement('button'));
+    assert.equal(
+      live.host.classList.contains('hidden'),
+      true,
+      'уход из зоны настроек — такой же уход из панели, как из строки ввода',
+    );
+  });
+
+  it('F6, вошедший в строку поиска, панель не закрывает', () => {
+    setActive(live.input);
+    enterPanelWithFocusOn(live.input);
+    assert.equal(live.host.classList.contains('hidden'), false, 'фокус остался в строке панели');
+  });
+
+  it('F6, вошедший в зону настроек панели, её не закрывает', () => {
+    setActive(live.settings);
+    enterPanelWithFocusOn(live.settings);
+    assert.equal(
+      live.host.classList.contains('hidden'),
+      false,
+      'цель входа — кнопка зоны настроек внутри хоста: это не уход из панели',
+    );
+  });
+
+  it('mousedown по фокусируемой цели мимо панели (облачко карты) панель не закрывает', () => {
+    const cloud = new ShimElement('div', 'cloud');
+    // mousedown по облачку уводит фокус из поля: `focusout` с целью-облачком
+    // приходит ДО `pointerup`. Панель обязана дожить до pointerup-политики,
+    // иначе жест «облачко → условие отбора» теряет цель (критерий 6 задачи 31b228f0).
+    setActive(cloud);
+    live.input.dispatchEvent({
+      type: 'focusout',
+      bubbles: true,
+      target: live.input,
+      relatedTarget: cloud,
+    });
+    assert.equal(
+      live.host.classList.contains('hidden'),
+      false,
+      'фокус ушёл к облачку, но панель жива до pointerup',
+    );
+  });
+
+  it('размонтирование снимает подписку на переход', () => {
+    live.teardown();
+    live.teardown = () => undefined;
+    setActive(new ShimElement('button'));
+    enterPanelWithFocusOn(new ShimElement('button'));
+    assert.equal(
+      live.host.classList.contains('hidden'),
+      false,
+      'снятая панель переходы не слушает',
     );
   });
 });

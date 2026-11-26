@@ -164,6 +164,26 @@ const panels = new Map<PanelId, PanelState>();
 let activeId: PanelId | null = null;
 let filterPanels: FilterPanelsToggle | null = null;
 
+/**
+ * Слушатели программного перехода в панель (F6/Shift+F6). Экранам нужно
+ * отличить переход от обычного ухода фокуса: строка поиска сворачивает свою
+ * панель при уходе в соседнюю панель, но не при `mousedown` по цели вне неё
+ * (жест «облачко → условие отбора», критерий 6 задачи 31b228f0). Слушатель
+ * получает id панели, в которую встал фокус, — уже после его расстановки.
+ */
+const panelEnterListeners = new Set<(id: PanelId) => void>();
+
+/**
+ * Подписаться на программный переход в панель (F6/Shift+F6). Возвращает
+ * отписку (размонтирование владельца).
+ */
+export function onPanelEnter(listener: (id: PanelId) => void): () => void {
+  panelEnterListeners.add(listener);
+  return () => {
+    panelEnterListeners.delete(listener);
+  };
+}
+
 /* ------------------------------------------------------------------ *
  * DOM-помощники.
  * ------------------------------------------------------------------ */
@@ -456,6 +476,15 @@ function bodyIdOf(state: PanelState): string {
  * следующей панели возвращает в то же место.
  */
 function enterPanel(state: PanelState): PanelTarget {
+  const target = placeFocus(state);
+  // Слушатели узнают о переходе ПОСЛЕ расстановки фокуса: им нужно знать, куда
+  // он попал (панель поиска сворачивает свою панель при уходе, но не при клике).
+  for (const listener of panelEnterListeners) listener(state.spec.id);
+  return target;
+}
+
+/** Расстановка цели входа в панель (ветви {@link PanelTarget}). */
+function placeFocus(state: PanelState): PanelTarget {
   activeId = state.spec.id;
   syncCollapsed(state);
   const caretId = caretContainerIdOf(state);
@@ -693,5 +722,6 @@ export const panelNavInternals = {
     bodyIds.clear();
     activeId = null;
     filterPanels = null;
+    panelEnterListeners.clear();
   },
 };

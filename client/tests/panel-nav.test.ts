@@ -40,6 +40,7 @@ import {
   filterPanelsToggleAvailable,
   hasPanels,
   nextPanel,
+  onPanelEnter,
   panelNavInternals,
   panelOrder,
   prevPanel,
@@ -746,5 +747,49 @@ describe('панельное дерево: панели отборов (Ctrl+Shi
     assert.equal(filterPanelsToggleAvailable(), true, 'действует рукоятка нового экрана');
     releaseNew();
     assert.equal(filterPanelsToggleAvailable(), false);
+  });
+});
+
+describe('панельное дерево: слушатели программного перехода (задача 02a99e32, круг 3)', () => {
+  it('слушатель получает id панели ПОСЛЕ расстановки фокуса', () => {
+    const first = makeElement('button');
+    const second = makeElement('button');
+    const seen: { id: string; firstFocused: boolean; secondFocused: boolean }[] = [];
+    const stop = onPanelEnter((id) => {
+      seen.push({ id, firstFocused: isFocused(first), secondFocused: isFocused(second) });
+    });
+    makePanel('a', { firstFocusable: () => first });
+    makePanel('b', { firstFocusable: () => second });
+
+    nextPanel();
+    nextPanel();
+    stop();
+
+    assert.deepEqual(
+      seen,
+      [
+        { id: 'a', firstFocused: true, secondFocused: false },
+        { id: 'b', firstFocused: true, secondFocused: true },
+      ],
+      'экран узнаёт о переходе уже с фокусом в целевой панели (поиск по нему решает, закрываться ли)',
+    );
+  });
+
+  it('отписка и reset снимают слушателей перехода', () => {
+    let calls = 0;
+    const stop = onPanelEnter(() => {
+      calls += 1;
+    });
+    makePanel('a');
+    nextPanel();
+    stop();
+    nextPanel();
+    assert.equal(calls, 1, 'после отписки переходы не приходят');
+
+    onPanelEnter(() => {
+      calls += 1;
+    });
+    panelNavInternals.reset();
+    assert.equal(calls, 1, 'reset панельного дерева снимает и слушателей перехода');
   });
 });

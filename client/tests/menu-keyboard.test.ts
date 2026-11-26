@@ -356,4 +356,29 @@ describe('меню: подменю с клавиатуры (решение за�
     assert.equal(space.prevented, 1, 'Space погашен — не активирует элемент под меню');
     assert.equal(space.handled, true, 'Space обработан контекстом меню');
   });
+
+  it('наведение мыши, снявшее подменю, не оставляет клавиатуре фантомного пункта', () => {
+    const { root, chosen } = withSubmenu();
+    keydown('ArrowRight');
+    assert.ok(submenu(root) !== null, 'подменю открыто клавиатурой');
+
+    // Мышь переходит на другой пункт корня: построитель подменю (тот же, что у
+    // клавиатуры) снимает слой, а клавиатурная подсветка остаётся в отсоединённой
+    // строке. Enter обязан ничего не исполнить (круг 3: PATCH /tasks не уходит).
+    rows(root)[2]?.dispatchEvent({ type: 'mouseenter' });
+    assert.equal(submenu(root), null, 'наведение мыши сняло подменю');
+
+    const enter = keydown('Enter');
+    assert.deepEqual(chosen, [], 'команда снятого пункта не исполнена');
+    assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
+    assert.equal(enter.handled, true, 'Enter всё равно принадлежит открытому меню');
+
+    // Состояние восстановимо: ↓ снова встаёт на пункт ВИДИМОГО списка (корня).
+    keydown('ArrowDown');
+    assert.deepEqual(
+      selected(root),
+      [true, false, false],
+      'подсветка снова на первом пункте корня',
+    );
+  });
 });

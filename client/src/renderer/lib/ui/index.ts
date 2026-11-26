@@ -300,6 +300,7 @@ export {
   filterPanelsToggleAvailable,
   hasPanels,
   nextPanel,
+  onPanelEnter,
   panelNavInternals,
   panelOrder,
   prevPanel,

@@ -80,6 +80,7 @@ import { isInsideDialog } from '../lib/dialog.js';
 import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { modifierChordVariants } from '../lib/keymap-chords.js';
 import { isInsidePopover } from '../lib/ui/popover.js';
+import { onPanelEnter } from '../lib/ui/panel-nav.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
 import { markCommentPreview, markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { svgIcon } from '../lib/ui/icon.js';
@@ -319,21 +320,30 @@ export function mountSearch(next: SearchChrome): () => void {
     if (searchTimer !== null) window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void run(), 250);
   });
-  // Уход фокуса из строки поиска (F6/Shift+F6 в соседнюю панель) закрывает
-  // панель поиска — она не должна оставаться открытой над чужим местом работы
-  // (решение заказчика 2026-11-28, задача 02a99e32). Фокус В САМОЙ панели
-  // (лейка настроек, редактор зоны настроек) уходом не считается. Клик мимо
-  // (`relatedTarget` пуст) закрывает панель штатной политикой `pointerdown`
-  // (`searchPanelClosesOnTap`, ошибка 72a06e01) — здесь его не дублируем, иначе
-  // клик по строке подсказки/меню гасил бы панель до выбора.
+  // Уход по F6/Shift+F6 в соседнюю панель закрывает панель поиска — она не
+  // должна оставаться открытой над чужим местом работы (решение заказчика
+  // 2026-11-28, задача 02a99e32). Слушаем именно ПЕРЕХОД панелей, а не уход
+  // фокуса вообще: `focusout` срабатывал на `mousedown` по фокусируемой цели
+  // мимо панели (облачко карты в жесте «в условие отбора») и гасил панель до
+  // `pointerup`-политики — жест терял цель (круг 3, критерий 6 задачи 31b228f0).
+  // Клик мимо по-прежнему закрывает `pointerdown/pointerup` ниже; Esc — поле.
+  // Фокус, оказавшийся ПОСЛЕ перехода внутри панели (F6 вошёл в неё, а не вышел),
+  // закрытием не считается — иначе панель гасла бы в момент, когда её выбрали
+  // клавиатурой. Уход из зоны настроек тоже ловится: слушатель смотрит на весь
+  // хост, а не на строку ввода.
   const searchRow = input.parentElement;
-  const onRowFocusOut = (event: FocusEvent): void => {
-    const next = event.relatedTarget as Node | null;
-    if (next === null) return;
-    if (searchRow?.contains(next) === true || host.contains(next)) return;
+  const stopPanelEnter = onPanelEnter(() => {
+    const active = document.activeElement;
+    // Фокус в строке поиска или в самой панели (зона настроек) — не уход:
+    // F6 мог войти в эту панель, а не покинуть её.
+    if (
+      active !== null &&
+      (input.contains(active) || searchRow?.contains(active) === true || host.contains(active))
+    ) {
+      return;
+    }
     hidePanel();
-  };
-  searchRow?.addEventListener('focusout', onRowFocusOut as EventListener);
+  });
   // Клавиатура поля поиска — через общеклиентский диспетчер: пока фокус в поле,
   // его контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleFieldKey = (event: KeyboardEvent): boolean => {
@@ -520,7 +530,7 @@ export function mountSearch(next: SearchChrome): () => void {
     document.removeEventListener('pointercancel', onDocumentPointerCancel);
     input.removeEventListener('focusin', onFieldFocusIn as EventListener);
     input.removeEventListener('focusout', onFieldFocusOut as EventListener);
-    searchRow?.removeEventListener('focusout', onRowFocusOut as EventListener);
+    stopPanelEnter();
     releaseSearchFieldContext?.();
     releaseSearchFieldContext = null;
     releaseSearchPanelContext?.();

@@ -263,6 +263,11 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
       if (item.disabled === true || item.submenu === undefined) return;
       const sub = buildMenu(item.submenu);
       sub.classList.add('menu-sub');
+      // Индекс строки-родителя: клавиатура возвращает по нему подсветку на ← и
+      // не держит ссылку на снятый слой (задача 02a99e32, круг 3).
+      sub.dataset['parentIndex'] = String(
+        Array.from(root.querySelectorAll<HTMLElement>(':scope > .menu-item')).indexOf(row),
+      );
       root.append(sub);
       const rect = row.getBoundingClientRect();
       const subRect = sub.getBoundingClientRect();
@@ -338,20 +343,43 @@ interface MenuKeyboard {
  */
 function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
   root.setAttribute('role', 'listbox');
-  /** Активный список: корень меню либо открытое подменю (`.menu-sub`). */
-  let activeList: HTMLElement = root;
-  /** Пункт корня, чьё подменю открыто (нужен для возврата по ←). */
-  let submenuParent: HTMLElement | null = null;
 
   const rowsOf = (list: HTMLElement): HTMLElement[] =>
     Array.from(list.querySelectorAll<HTMLElement>(':scope > .menu-item'));
   /** Доступные пункты: по недоступным стрелки не ходят. */
   const enabledOf = (list: HTMLElement): HTMLElement[] =>
     rowsOf(list).filter((row) => !row.classList.contains('menu-item-disabled'));
+
+  /**
+   * Открытое подменю корня. Слой строит и снимает `mouseenter` (см.
+   * {@link buildMenu}), поэтому состояние читается из DOM, а не хранится в
+   * замыкании: подменю, снятое наведением на другой пункт, не оставляет
+   * «фантомного» активного списка, по которому Enter исполнял бы невидимую
+   * команду (задача 02a99e32, круг 3).
+   */
+  const openSubOf = (): HTMLElement | null => {
+    const subs = Array.from(root.querySelectorAll<HTMLElement>(':scope > .menu-sub'));
+    return subs[subs.length - 1] ?? null;
+  };
+  /** Список, в котором сейчас курсор: открытое подменю либо корень меню. */
+  const activeList = (): HTMLElement => openSubOf() ?? root;
+  /**
+   * Список, которому ПРИНАДЛЕЖИТ строка. `null` — строка снята с экрана
+   * (например, её подменю закрыто наведением на другой пункт): такая строка не
+   * подсвечивается и не активируется.
+   */
+  const ownListOf = (row: HTMLElement | null): HTMLElement | null => {
+    if (row === null) return null;
+    const sub = openSubOf();
+    if (sub !== null && rowsOf(sub).includes(row)) return sub;
+    return rowsOf(root).includes(row) ? root : null;
+  };
+
   let active: HTMLElement | null = null;
 
   const mark = (next: HTMLElement | null): void => {
-    for (const row of rowsOf(activeList)) {
+    const list = ownListOf(next) ?? activeList();
+    for (const row of rowsOf(list)) {
       row.setAttribute('aria-selected', row === next ? 'true' : 'false');
     }
     active = next;
@@ -361,43 +389,42 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
   // Список навигационный — курсор виден сразу, без первого нажатия стрелки.
   mark(enabledOf(root)[0] ?? null);
 
-  /** Открытое подменю корня (`null` — закрыто). */
-  const openSubOf = (): HTMLElement | null => root.querySelector<HTMLElement>(':scope > .menu-sub');
-
-  /** Закрыть подменю корня (строит их `mouseenter`, см. {@link buildMenu}). */
-  const dropSubmenu = (): void => {
-    for (const sub of Array.from(root.querySelectorAll(':scope > .menu-sub'))) sub.remove();
-    submenuParent = null;
-    activeList = root;
+  /** Строка корня — родитель открытого подменю (её индекс пишет `buildMenu`). */
+  const parentRowOf = (sub: HTMLElement | null): HTMLElement | null => {
+    if (sub === null) return null;
+    const index = Number(sub.dataset['parentIndex'] ?? '-1');
+    return Number.isInteger(index) && index >= 0 ? (rowsOf(root)[index] ?? null) : null;
   };
 
   const openSubmenu = (): boolean => {
-    if (active === null || activeList !== root) return false;
+    if (active === null || ownListOf(active) !== root) return false;
     if (active.dataset['hasSubmenu'] !== '1') return false;
     // Подменю строит и позиционирует тот же построитель, что и `mouseenter`:
     // второго нет (ошибка 64b18420).
     submenuBuilders.get(active)?.();
     const sub = openSubOf();
     if (sub === null) return false;
-    submenuParent = active;
-    activeList = sub;
     mark(enabledOf(sub)[0] ?? null);
     return true;
   };
 
   const closeSubmenu = (): boolean => {
-    if (activeList === root || openSubOf() === null) return false;
-    const parent = submenuParent;
-    dropSubmenu();
-    if (parent !== null) mark(parent);
+    const sub = openSubOf();
+    if (sub === null) return false;
+    const parent = parentRowOf(sub);
+    sub.remove();
+    mark(parent);
     return true;
   };
 
   return {
     move(action) {
-      const list = enabledOf(activeList);
+      const list = enabledOf(activeList());
       if (list.length === 0) return false;
-      const current = active === null ? -1 : list.indexOf(active);
+      // Курсор в снятом подменю (или в другом списке) — ход начинается с края
+      // ТЕКУЩЕГО списка, а не с невидимого пункта.
+      const current =
+        active !== null && ownListOf(active) === activeList() ? list.indexOf(active) : -1;
       const next = nextNavIndex(action, current, list.length, { emptyTarget: 'direction' });
       const target = list[next];
       if (target === undefined || target === active) return false;
@@ -405,9 +432,19 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
       return true;
     },
     activate() {
-      if (active === null || active.classList.contains('menu-item-disabled')) return false;
+      if (active === null) return false;
+      // Строка снята с экрана (наведение мыши на другой пункт пересобрало
+      // подменю) — команду не исполняем, но клавишу меню всё равно забирает:
+      // иначе Enter провалился бы слоям под меню (задача 02a99e32, круг 3).
+      if (ownListOf(active) === null) return true;
+      if (active.classList.contains('menu-item-disabled')) return false;
       // Пункт-родитель: Enter/Space раскрывает подменю, а не закрывает меню.
-      if (active.dataset['hasSubmenu'] === '1') return openSubmenu();
+      // Вложенный родитель (второй уровень) клавиатурой не раскрывается —
+      // уровень подменю один (ADR 8f0e9412); обычным пунктом он тоже не
+      // исполняется (как и до правки круга 3).
+      if (active.dataset['hasSubmenu'] === '1') {
+        return ownListOf(active) === root ? openSubmenu() : false;
+      }
       // Строка меню сама закроет меню и выполнит свою команду (см. `buildMenu`).
       active.click();
       return true;
