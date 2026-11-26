@@ -16,6 +16,9 @@
  *     на краю клавиша не перехватывается);
  *   • ↓ на кнопке, открывающей меню (`opensMenu`), раскрывает меню её штатным
  *     кликом — позиционирование и клавиатуру меню держит `lib/menu.ts`.
+ *   • Enter/Space на фокусируемом НЕ-кнопочном элементе полосы (чип
+ *     закреплённых, `div[tabindex="0"]`) активирует его штатным кликом: у кнопок
+ *     и ссылок этот жест уже есть в браузере и не перехватывается.
  *   • ↑/↓ по пунктам открытого меню, →/Enter/Space — подменю, ← — закрыть
  *     подменю: это клавиатурный профиль меню (`lib/menu.ts`, `keyboard: true`).
  *
@@ -98,6 +101,26 @@ export function bindStripNav(spec: StripNavSpec): () => void {
     return true;
   };
 
+  /**
+   * Enter/Space на текущем элементе полосы. У кнопок и ссылок жест уже есть в
+   * браузере (Enter/Space → click) — их полоса не перехватывает, иначе клик
+   * случился бы дважды. Своя активация нужна прочим фокусируемым узлам полосы:
+   * чипы закреплённых мыслей — `div[tabindex="0"]` фабрики облачка, у которых
+   * клавиатурного жеста не было (замечание заказчика 2026-11-28, задача
+   * c9961d7d). Активация — штатный `click()`: тот же путь, что у мыши.
+   */
+  const activateFocus = (): boolean => {
+    if (isMenuOpen()) return false;
+    const items = usable();
+    const index = indexOfFocus(items);
+    const active = index < 0 ? null : items[index];
+    if (active === null || active === undefined) return false;
+    if (active.closest('button, a[href], input, select, textarea') !== null) return false;
+    if (active.getAttribute('contenteditable') === 'true') return false;
+    active.click();
+    return true;
+  };
+
   const handleKey = (event: KeyboardEvent): boolean => {
     // Меню поверх полосы читает стрелки само (контекст меню выше в стеке);
     // сюда они попадают только когда меню нажатие не приняло.
@@ -118,6 +141,7 @@ export function bindStripNav(spec: StripNavSpec): () => void {
       binding('strip.left', handleKey),
       binding('strip.right', handleKey),
       binding('strip.openMenu', handleKey),
+      binding('strip.activate', activateFocus),
     ],
   });
   let release: (() => void) | null = null;

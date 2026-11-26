@@ -799,6 +799,17 @@ export const STRIP_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     scope: STRIP_ACTION_SCOPE,
     defaultChords: Object.freeze(['ArrowDown']),
   }),
+  Object.freeze({
+    id: 'strip.activate',
+    titleKey: 'action.strip.activate',
+    scopeTitleKey: 'action.scope.strip',
+    scope: STRIP_ACTION_SCOPE,
+    // Enter/Space на фокусируемом НЕ-кнопочном элементе полосы (облачко
+    // закреплённых, `div[tabindex="0"]`): у кнопок и ссылок жест браузера уже
+    // есть, их полоса не перехватывает (см. `bindStripNav`). Только голые
+    // клавиши: модифицированные Enter/Space принадлежат другим действиям.
+    defaultChords: Object.freeze(['Enter', 'Space']),
+  }),
 ]);
 
 /** Записи клавиатуры выпадашки подсказок. */

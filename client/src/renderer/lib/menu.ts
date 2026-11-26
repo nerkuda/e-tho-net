@@ -534,6 +534,33 @@ export function showMenuAt(
   // шлёт — без этого «клик вне» не закрывал меню строки свойства (50d57b19).
   window.addEventListener('pointerdown', onDown as EventListener, true);
   window.addEventListener('resize', onResize);
+  // Уход фокуса закрывает меню: F6/Shift+F6 в соседнюю панель (решение заказчика
+  // 2026-11-28, задача c9961d7d) и любой программный перевод фокуса. Клик мимо
+  // ловится `mousedown`/`pointerdown` выше; здесь — именно уход фокуса, иначе
+  // открытое меню висело бы над чужой панелью. Триггер запоминается на
+  // открытии: возврат фокуса на него уходом не считается.
+  const activeAtOpen = document.activeElement;
+  // Триггер — только реальный элемент с фокусом: `body`/`documentElement`
+  // содержит в себе весь документ, и «возврат фокуса на триггер» стал бы
+  // вечным исключением (меню не закрывалось бы никогда).
+  const anchor =
+    activeAtOpen !== null &&
+    activeAtOpen !== document.body &&
+    activeAtOpen !== document.documentElement
+      ? activeAtOpen
+      : null;
+  const onFocusIn = (event: FocusEvent): void => {
+    const target = event.target as (Node & { nodeType?: number }) | null;
+    // Узел проверяем по `nodeType`, а не `instanceof Node`: глобального `Node`
+    // нет в тестовой DOM-заглушке, а фокус приходит только от узлов документа.
+    if (target === null || typeof target.nodeType !== 'number') return;
+    if (root.contains(target)) return;
+    if (anchor !== null && (target === anchor || anchor.contains(target))) return;
+    closeMenu();
+  };
+  // Фокус ловим на `window`: `focusin` всплывает, а обработчик окна уже есть в
+  // DOM-заглушках тестов (у `document` их нет).
+  window.addEventListener('focusin', onFocusIn as EventListener, true);
   dismissers.push(() => {
     escapeOverlay.release();
     releaseKeys();
@@ -544,6 +571,7 @@ export function showMenuAt(
     window.removeEventListener('mousedown', onDown, true);
     window.removeEventListener('pointerdown', onDown as EventListener, true);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('focusin', onFocusIn as EventListener, true);
   });
   return root;
 }

@@ -134,6 +134,8 @@ export const en = {
   'action.strip.right': 'Next strip button',
   /** Action name "open the strip button menu" (↓). */
   'action.strip.openMenu': 'Open the button menu',
+  /** Action name "open the current strip item" (Enter/Space). */
+  'action.strip.activate': 'Open the current strip item',
   /** Action name "close the suggestions" (Esc). */
   'action.suggest.close': 'Close suggestions',
   /** Gesture name "show the magnifier" (Ctrl press). */

@@ -78,6 +78,7 @@ export const zh = {
   'action.strip.left': '按钮栏左侧按钮',
   'action.strip.right': '按钮栏右侧按钮',
   'action.strip.openMenu': '打开按钮菜单',
+  'action.strip.activate': '打开按钮栏当前项',
   'action.suggest.close': '关闭建议',
   'action.imageZoom.show': '显示放大镜',
   'action.imageZoom.hide': '隐藏放大镜',

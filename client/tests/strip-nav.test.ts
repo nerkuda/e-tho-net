@@ -50,7 +50,7 @@ function keydown(key: string, mods: KeyModifiers = {}): { prevented: number; han
   const event = {
     type: 'keydown',
     key,
-    code: key,
+    code: key === ' ' ? 'Space' : key,
     target: active,
     repeat: false,
     ctrlKey: mods.ctrlKey ?? false,
@@ -178,5 +178,70 @@ describe('полоса кнопок: ←/→ и ↓ (задача 02a99e32)', ()
     const right = keydown('ArrowRight');
     assert.equal(active, buttons[0], 'фокус не двигается');
     assert.equal(right.handled, false, 'контекст полосы снят');
+  });
+});
+
+/**
+ * Enter/Space на текущем элементе полосы (замечание заказчика 2026-11-28,
+ * задача c9961d7d).
+ *
+ * Чипы закреплённых мыслей — `div[tabindex="0"]` фабрики облачка: браузер
+ * клавиатурного жеста для них не даёт, и Enter/Space молча ничего не делали.
+ * У кнопок и ссылок жест уже есть (`Enter`/`Space` → `click`), поэтому полоса
+ * их не перехватывает — иначе клик случился бы дважды.
+ */
+describe('полоса: Enter/Space на текущем элементе (задача c9961d7d)', () => {
+  /** Чип закреплённой мысли: фокусируемый `div` без кнопочного жеста. */
+  function makeChip(label: string): { chip: ShimElement; opened: string[] } {
+    const chip = new ShimElement('div');
+    chip.setAttribute('tabindex', '0');
+    chip.textContent = label;
+    (chip as unknown as { focus: () => void }).focus = (): void => {
+      active = chip;
+      chip.emit('focus');
+    };
+    const opened: string[] = [];
+    chip.addEventListener('click', () => opened.push(label));
+    return { chip, opened };
+  }
+
+  /** Полоса из кнопки и чипа; фокус — на чипе. */
+  function makeChipStrip(): { chip: ShimElement; opened: string[] } {
+    const root = new ShimElement('div');
+    const button = makeButton('Меню');
+    const { chip, opened } = makeChip('Мысль');
+    root.append(button, chip);
+    bindStripNav({
+      root: root as unknown as HTMLElement,
+      items: () => [button, chip] as unknown as HTMLElement[],
+    });
+    chip.focus();
+    root.emit('focusin');
+    return { chip, opened };
+  }
+
+  it('Enter на чипе активирует его штатным кликом', () => {
+    const { chip, opened } = makeChipStrip();
+    const enter = keydown('Enter');
+    assert.deepEqual(opened, ['Мысль'], 'Enter открыл текущую закреплённую мысль');
+    assert.equal(active, chip, 'фокус остался на чипе');
+    assert.equal(enter.handled, true, 'Enter обработан полосой');
+    assert.equal(enter.prevented, 1, 'Enter погашен — не активирует элемент под полосой');
+  });
+
+  it('Space на чипе активирует его так же, как Enter', () => {
+    const { opened } = makeChipStrip();
+    const space = keydown(' ');
+    assert.deepEqual(opened, ['Мысль'], 'Space открыл текущую закреплённую мысль');
+    assert.equal(space.handled, true, 'Space обработан полосой');
+    assert.equal(space.prevented, 1, 'Space погашен — страница не прокручивается');
+  });
+
+  it('Enter на кнопке полосы не перехватывается: жест браузера не удваивается', () => {
+    const { buttons } = makeStrip();
+    const enter = keydown('Enter');
+    assert.equal(enter.handled, false, 'кнопке Enter принадлежит браузеру');
+    assert.equal(enter.prevented, 0, 'клавиша не гасится');
+    assert.equal(active, buttons[0], 'фокус не тронут');
   });
 });

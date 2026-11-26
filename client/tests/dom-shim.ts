@@ -940,6 +940,10 @@ export class ShimElement {
   }
 
   closest(selector: string): ShimElement | null {
+    // Начинаем с САМОГО узла, как `Element.closest` в DOM: совпадение по
+    // родителю начиная с `parent` теряло случай «узел сам подходит под
+    // селектор» (например, `button.closest('button')`).
+    if (this.matchesSelector(selector)) return this;
     let current: ShimElement | null = this.parent;
     while (current !== null) {
       // Тот же предикат, что у `querySelectorAll`: классы, `#id`, тег и
@@ -1003,6 +1007,12 @@ export class ShimElement {
    *  и их составные формы (`.a.b[data-x="v"]` — продукт ищет облачко так:
    *  `querySelector('.cloud[data-id="…"]')`). */
   private matchesSelector(selector: string): boolean {
+    // Список селекторов (`button, a[href], input`) совпадает по ЛЮБОЙ части,
+    // как `Element.matches` в DOM: без этого `closest('button, a[href]')`
+    // молча не находил нечего.
+    if (selector.includes(',')) {
+      return selector.split(',').some((part) => this.matchesSelector(part.trim()));
+    }
     // Отделяем часть-атрибут (может сопровождать класс/тег): `.cloud[data-id="x"]`.
     let rest = selector;
     const bracket = rest.indexOf('[');

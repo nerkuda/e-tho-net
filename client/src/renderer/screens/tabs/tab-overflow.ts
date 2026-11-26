@@ -22,6 +22,7 @@
  */
 import { el } from '../../lib/dom.js';
 import { t } from '../../lib/i18n.js';
+import { closeMenu, showMenuAt, type MenuItem } from '../../lib/menu.js';
 
 /** Live DOM state of the tab strip, kept by the caller. */
 export interface StripElements<T> {
@@ -171,8 +172,31 @@ export function recomputeOverflow<T>(
 }
 
 /**
+ * Чем наполняется выпадающая панель `[▾N]` — два вида строк:
+ *
+ * - `renderRow` — самодельный дропдаун вкладок рабочего стола (строки с
+ *   вложенными кнопками «Активировать»/«Закрыть», `.tab-overflow-dropdown`);
+ * - `toMenuItem` — меню общего словаря (`lib/menu.ts`): клавиатурный профиль
+ *   `keyboard: true`, ARIA-роли, закрытие по уходу фокуса. Так живёт `[▾N]`
+ *   панели вкладок редактора: у него строки простые (название вкладки), и
+ *   общее меню давало бы весь профиль без своего кода.
+ *
+ * Перечень закрыт намеренно: третий вид строк заводить в этом модуле нельзя —
+ * либо строка словаря, либо самодельный ряд, но не второй дропдаун.
+ */
+export type OverflowContent<T> =
+  | {
+      /** Строка самодельного дропдауна; `close` убирает панель. */
+      readonly renderRow: (item: T, close: () => void) => HTMLElement;
+    }
+  | {
+      /** Пункт общего меню на скрытый элемент полосы. */
+      readonly toMenuItem: (item: T) => MenuItem;
+    };
+
+/**
  * Wires the overflow button: clicking opens a dropdown listing every hidden
- * item with rows built by `renderRow`. Subsequent clicks toggle the dropdown.
+ * item with rows built by `content`. Subsequent clicks toggle the dropdown.
  *
  * Returns the live button (a fresh clone — the previous one was detached via
  * `replaceWith` to reset any wired handler). The caller MUST update its
@@ -193,13 +217,15 @@ export function recomputeOverflow<T>(
 export function buildOverflowButton<T>(
   overflowBtn: HTMLButtonElement,
   getHidden: () => readonly T[],
-  renderRow: (item: T, close: () => void) => HTMLElement,
+  content: OverflowContent<T>,
 ): HTMLButtonElement {
   // Tear down any previously wired handler so we don't stack listeners.
   const clone = overflowBtn.cloneNode(true) as HTMLButtonElement;
   overflowBtn.replaceWith(clone);
   let open = false;
   let dropdown: HTMLDivElement | null = null;
+  /** Открытое нами меню (режим `toMenuItem`): нужно для переключения кликом. */
+  let menuRoot: HTMLElement | null = null;
 
   const close = (): void => {
     if (dropdown !== null) {
@@ -220,6 +246,26 @@ export function buildOverflowButton<T>(
 
   clone.addEventListener('click', (event) => {
     event.stopPropagation();
+    if ('toMenuItem' in content) {
+      // Переключение: повторный клик по кнопке закрывает уже открытое её меню.
+      if (menuRoot !== null && menuRoot.isConnected) {
+        closeMenu();
+        menuRoot = null;
+        return;
+      }
+      const items = getHidden().map((item) => content.toMenuItem(item));
+      if (items.length === 0) return;
+      const rect = clone.getBoundingClientRect();
+      const root = showMenuAt(rect.left, rect.bottom + 4, items, { keyboard: true });
+      // Правый край меню — по правому краю кнопки: `▾N` стоит у правой границы
+      // полосы, и выравнивание по левому краю уводило меню за окно (та же
+      // причина, что у прежнего дропдауна ниже).
+      const width = root.getBoundingClientRect().width;
+      const viewport = document.documentElement.clientWidth;
+      root.style.left = `${Math.max(4, Math.min(rect.right - width, viewport - width - 4))}px`;
+      menuRoot = root;
+      return;
+    }
     if (open) {
       close();
       return;
@@ -228,7 +274,7 @@ export function buildOverflowButton<T>(
     dropdown = el('div', 'tab-overflow-dropdown');
     const hidden = getHidden();
     for (const item of hidden) {
-      const row = renderRow(item, close);
+      const row = content.renderRow(item, close);
       dropdown.append(row);
     }
     if (dropdown.childElementCount === 0) {

@@ -1,0 +1,159 @@
+{
+  "name": "c9961d7d-caret-menu",
+  "description": "Задача c9961d7d (версия 0.17.1, срез «Основное»). Живой стенд: (1) подсветка пункта меню полосы ВИДНА (фон выбранной строки отличается от соседней, стрелки двигают подсветку); (2) меню `▾N` вкладок редактора управляется клавиатурой (↓/Enter открывают скрытую вкладку); (3) открытое меню закрывается по F6 и клику мимо; (4) Enter/Space на чипе закреплённой мысли активирует его кликом. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.c9961d7d-caret-menu.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-pin",
+      "api": {
+        "name": "seedPin",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/pins",
+        "body": { "ordered_ids": ["{{homeId}}"] },
+        "expression": "data.length"
+      },
+      "expect": 1
+    },
+    {
+      "name": "resize",
+      "probe": "(() => { window.resizeTo(1100, 760); return window.innerWidth + 'x' + window.innerHeight; })()"
+    },
+    { "name": "resized", "waitFor": "window.innerHeight < 900" },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    { "name": "open-home", "click": "[data-id=\"{{homeId}}\"]" },
+    {
+      "name": "editor-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-tabs') !== null"
+    },
+
+    {
+      "name": "pinned-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.pinned-bar .pinned-chip') !== null"
+    },
+    {
+      "name": "pin-spy",
+      "probe": "(() => { const chip = document.querySelector('.pinned-bar .pinned-chip'); if (chip === null) return 'no-chip'; window.__pinClicks = 0; chip.addEventListener('click', () => { window.__pinClicks = (window.__pinClicks ?? 0) + 1; }); chip.focus(); return 'focused|tabindex=' + chip.getAttribute('tabindex'); })()",
+      "expect": "focused|tabindex=0"
+    },
+    { "name": "pin-enter", "key": "Enter" },
+    { "name": "pin-clicks-after-enter", "probe": "window.__pinClicks ?? -1", "expect": 1 },
+    { "name": "pin-space", "key": " " },
+    { "name": "pin-clicks-after-space", "probe": "window.__pinClicks ?? -1", "expect": 2 },
+
+    {
+      "name": "open-net-menu",
+      "probe": "(() => { const b = document.querySelector('[data-menu-trigger]'); if (b === null) return 'no-trigger'; b.focus(); b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "menu-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "highlight-visible",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sel = rows.find((r) => r.getAttribute('aria-selected') === 'true'); const other = rows.find((r) => r.getAttribute('aria-selected') !== 'true'); if (sel === undefined || other === undefined) return 'no-rows'; const a = getComputedStyle(sel).backgroundColor; const b = getComputedStyle(other).backgroundColor; return a !== b && a !== 'rgba(0, 0, 0, 0)'; })()",
+      "expect": true
+    },
+    { "name": "menu-down", "key": "ArrowDown" },
+    {
+      "name": "highlight-moved-and-visible",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const index = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); const sel = rows[index]; const other = rows.find((r) => r.getAttribute('aria-selected') !== 'true'); if (sel === undefined || other === undefined) return 'no-rows'; const a = getComputedStyle(sel).backgroundColor; const b = getComputedStyle(other).backgroundColor; return index + '|' + (a !== b ? 'visible' : 'invisible'); })()",
+      "expect": "1|visible"
+    },
+    { "name": "menu-f6", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    {
+      "name": "menu-closed-by-f6",
+      "timeout": 5000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+
+    {
+      "name": "open-layers-menu",
+      "probe": "(() => { const all = [...document.querySelectorAll('[data-menu-trigger]')]; const b = all[all.length - 1]; if (b === undefined) return 'no-trigger'; b.focus(); b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "menu2-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "click-miss",
+      "probe": "(() => { const el = document.querySelector('.top-row') || document.body; el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "menu2-closed-by-miss",
+      "timeout": 5000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+
+    {
+      "name": "editor-overflow",
+      "timeout": 10000,
+      "waitFor": "(() => { const ov = document.querySelector('.editor-tabs .tab-overflow'); return ov !== null && !ov.hidden; })()"
+    },
+    {
+      "name": "open-overflow",
+      "probe": "(() => { const ov = document.querySelector('.editor-tabs .tab-overflow'); ov.click(); return document.querySelector('.menu') === null ? 'no-menu' : 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "overflow-is-listbox",
+      "probe": "(() => { const menu = document.querySelector('.menu'); return menu === null ? 'no-menu' : menu.getAttribute('role'); })()",
+      "expect": "listbox"
+    },
+    {
+      "name": "overflow-has-rows",
+      "probe": "(() => document.querySelectorAll('.menu > .menu-item').length > 1)()",
+      "expect": true
+    },
+    { "name": "overflow-down", "key": "ArrowDown" },
+    {
+      "name": "overflow-selected-second",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const index = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); window.__rowLabel = String(rows[index]?.textContent || '').trim(); return index; })()",
+      "expect": 1
+    },
+    { "name": "overflow-enter", "key": "Enter" },
+    {
+      "name": "overflow-menu-closed",
+      "timeout": 5000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "active-tab-is-chosen",
+      "timeout": 10000,
+      "waitFor": "(() => { const label = window.__rowLabel; const active = document.querySelector('.editor-tab.active'); return typeof label === 'string' && label.length > 0 && active !== null && String(active.textContent || '').includes(label); })()"
+    },
+    {
+      "name": "active-tab-detail",
+      "probe": "(() => { const active = document.querySelector('.editor-tab.active'); return ['row=' + String(window.__rowLabel || ''), 'active=' + String(active?.textContent || ''), 'activeCount=' + document.querySelectorAll('.editor-tab.active').length].join('|'); })()"
+    }
+  ]
+}

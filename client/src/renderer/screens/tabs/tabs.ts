@@ -21,11 +21,7 @@ import { store } from '../../state.js';
 import type { TabDto } from '../../../main/ipc/contract.js';
 import { clearTabDirty, pickNeighborTab, removeTab, upsertTab } from './tab-state.js';
 import { beginWorkspaceTransition, endWorkspaceTransition } from '../workspace-transition.js';
-import {
-  buildOverflowButton,
-  recomputeOverflow,
-  type StripElements,
-} from './tab-overflow.js';
+import { buildOverflowButton, recomputeOverflow, type StripElements } from './tab-overflow.js';
 import { wireTabDrag } from './tab-dnd.js';
 
 /**
@@ -141,10 +137,8 @@ function render(elements: StripElements<TabDto> & { reserveButton: HTMLButtonEle
     // а не сам массив: обработчик читает актуальный список на момент клика,
     // иначе при первом ренде до того, как `recomputeOverflow` обновит
     // `elements.hidden`, в дропдауне окажется пустой снимок.
-    elements.overflowButton = buildOverflowButton(
-      elements.overflowButton,
-      () => elements.hidden,
-      (tab, close) => {
+    elements.overflowButton = buildOverflowButton(elements.overflowButton, () => elements.hidden, {
+      renderRow: (tab, close) => {
         const row = el('div', 'tab-overflow-row');
         const label = el('span', 'tab-overflow-label', networkShort(tab.network_id));
         const activateBtn = el('button', 'link-btn', t('tabs.aktivirovat')) as HTMLButtonElement;
@@ -164,7 +158,7 @@ function render(elements: StripElements<TabDto> & { reserveButton: HTMLButtonEle
         row.append(label, activateBtn, closeBtn);
         return row;
       },
-    );
+    });
   }
 }
 

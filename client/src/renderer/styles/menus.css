@@ -41,6 +41,15 @@
   background: var(--surface-2);
 }
 
+/* Клавиатурный курсор меню (`keyboard: true`, lib/menu.ts): строка, выбранная
+ * стрелками, обязана быть ВИДНА. До этой правки `aria-selected` выставлялся, но
+ * ничего не рисовал — заказчик видел «по меню стрелками не перейти» (замечание
+ * 2026-11-28, задача c9961d7d). Тон сильнее hover, чтобы курсор читался и под
+ * курсором мыши; у подсветки hover остаётся свой (мягче) тон. */
+.menu-item[aria-selected='true'] {
+  background: var(--bg-hover);
+}
+
 .menu-item-danger {
   color: var(--danger);
 }
@@ -93,4 +102,3 @@
  * (MenuItem.content) and carry their own font/dim classes — the old
  * `.menu-item.font-* : .menu-item-label` and `.menu-item.dim` rules went with
  * the manual row styling in those bars. */
-

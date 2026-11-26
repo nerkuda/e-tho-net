@@ -277,6 +277,17 @@ describe('overflow-меню вкладок редактора (приёмка 0.
     );
   });
 
+  it('`▾N` редактора открывается общим меню с клавиатурой (задача c9961d7d)', () => {
+    const editorSrc = readText(SRC.editor);
+    // Строки — пункты общего словаря: стрелки/Enter/Space и закрытие по уходу
+    // фокуса приходят из `lib/menu.ts`, своего дропдауна у редактора нет.
+    assert.match(editorSrc, /toMenuItem: \(item\) => menuAction\(/, 'rows built by the menu dictionary');
+    assert.ok(
+      !editorSrc.includes('renderEditorOverflowRow') && !editorSrc.includes('tab-overflow-row'),
+      'editor keeps no hand-made dropdown rows',
+    );
+  });
+
   it('CSS задаёт стили overflow-кнопки и дропдауна (общие с воркспейс-вкладками)', () => {
     const css = readText(SRC.css);
     assert.ok(/\.tab-overflow\s*\{/.test(css), '.tab-overflow base style');

@@ -79,7 +79,7 @@ import { clear, div, el, errText, setTooltip, span } from '../lib/dom.js';
 import { buildEntityCombo } from '../lib/entity-picker.js';
 import { etn } from '../lib/etn.js';
 import { svgIcon } from '../lib/ui/icon.js';
-import { showMenuAt, type MenuItem } from '../lib/menu.js';
+import { menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
 import { createReminderFlag } from './reminder-flag.js';
 import { notice } from '../lib/notice.js';
 import { logUiEvent } from '../lib/ui-log.js';
@@ -2266,18 +2266,6 @@ function renderFull(ctx: EditorContext | null): void {
   // указывает на отсоединённую ноду, второй вызов привязал бы обработчик к
   // невидимому клону. Observer ограничиваем только пересчётом раскладки —
   // `recomputeOverflow` сам обновляет видимость и текст `[▾N]`.
-  const renderEditorOverflowRow = (item: EditorTabDef, close: () => void): HTMLElement => {
-    const row = el('div', 'tab-overflow-row');
-    const label = el('span', 'tab-overflow-label', item.title);
-    label.style.cursor = 'pointer';
-    label.addEventListener('click', (e) => {
-      e.stopPropagation();
-      activateEditorTab(item.id);
-      close();
-    });
-    row.append(label);
-    return row;
-  };
   function reflowEditorOverflow(): void {
     // Раскладка по содержимому: ширина кнопки — по заголовку (см.
     // EDITOR_TAB_MIN_W_PX). Счётчик «(N)» приходит асинхронно и расширяет
@@ -2305,11 +2293,13 @@ function renderFull(ctx: EditorContext | null): void {
   // заполнит `hidden` реальными элементами, и обработчик должен читать их
   // на момент клика, а не пустой снимок из замыкания.
   reflowEditorOverflow();
-  stripElements.overflowButton = buildOverflowButton(
-    overflowBtn,
-    () => stripElements.hidden,
-    renderEditorOverflowRow,
-  );
+  stripElements.overflowButton = buildOverflowButton(overflowBtn, () => stripElements.hidden, {
+    // Строки `▾N` — пункты общего меню (`lib/menu.ts`): стрелки ↑/↓, Enter/Space,
+    // ARIA-роли и закрытие по уходу фокуса приходят из одного места. Прежний
+    // самодельный дропдаун клавиатурой не управлялся — заказчик сообщил
+    // «стрелками по меню не переместиться» (задача c9961d7d).
+    toMenuItem: (item) => menuAction(item.title, () => activateEditorTab(item.id)),
+  });
 
   // --- tab panes (lazily built, cached for this render) ---------------------
   const paneHost = div('tab-pane-root');

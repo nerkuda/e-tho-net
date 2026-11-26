@@ -16,12 +16,17 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 
 import { dispatchKeyEvent, keymapInternals } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** Стили меню: подсветка клавиатурного курсора — здесь. */
+const MENUS_CSS = resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles', 'menus.css');
 
 type MenuModule = typeof import('../src/renderer/lib/menu.js');
 type Listener = (event: any) => void;
@@ -127,6 +132,15 @@ describe('меню: клавиатурный профиль списка выб�
       selected(root),
       [true, false, false],
       'подсвечен первый пункт: курсор виден без первого нажатия стрелки',
+    );
+  });
+
+  it('подсветка клавиатурного пункта нарисована: `aria-selected` без стиля = «стрелки не работают»', () => {
+    const css = readFileSync(MENUS_CSS, 'utf8');
+    assert.match(
+      css,
+      /\.menu-item\[aria-selected='true'\]\s*\{[^}]*background\s*:/,
+      'выбранная стрелками строка должна быть видна (замечание заказчика, задача c9961d7d)',
     );
   });
 
