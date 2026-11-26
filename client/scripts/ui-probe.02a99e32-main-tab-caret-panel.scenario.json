@@ -252,6 +252,15 @@
       "expect": "ok"
     },
     {
+      "name": "frames-distinct",
+      "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); if (caret === null) return 'no-caret'; if (caret.classList.contains('halo') || caret.closest('.cloud') !== null) return 'caret-on-canvas'; if (getComputedStyle(caret).outlineStyle !== 'solid') return 'caret-not-outline'; const halo = document.querySelector('.halo'); if (halo !== null && (halo === caret || caret.contains(halo) || halo.classList.contains('ui-caret-frame'))) return 'same-element'; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "frames-facts",
+      "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); const halo = document.querySelector('.halo'); const cs = caret === null ? null : getComputedStyle(caret); const hcs = halo === null ? null : getComputedStyle(halo); return JSON.stringify({ caretOutline: cs === null ? null : cs.outlineStyle + ' ' + cs.outlineWidth, caretOnRow: caret !== null && caret.classList.contains('ui-task-row'), halo: halo === null ? null : { tag: halo.tagName, cloud: halo.classList.contains('cloud'), className: halo.className, border: hcs.borderTopWidth + ' ' + hcs.borderTopStyle, outline: hcs.outlineStyle, boxShadow: hcs.boxShadow !== 'none' } }); })()"
+    },
+    {
       "name": "open-user-menu",
       "click": ".top-right button"
     },
