@@ -71,7 +71,7 @@ function keydown(key: string, mods: KeyModifiers = {}): { prevented: number; han
   const event = {
     type: 'keydown',
     key,
-    code: key,
+    code: key === ' ' ? 'Space' : key,
     target: body,
     repeat: false,
     ctrlKey: mods.ctrlKey ?? false,
@@ -269,5 +269,91 @@ describe('меню: клавиатурный профиль списка выб�
     }
 
     assert.deepEqual(menuContexts(), [], 'после закрытия объявлений menu- не остаётся');
+  });
+});
+
+describe('меню: подменю с клавиатуры (решение заказчика 2026-11-28, задача 02a99e32)', () => {
+  /** Открытое подменю корня (прямой ребёнок `.menu-sub`). */
+  function submenu(root: ShimElement): ShimElement | null {
+    return root.querySelector(':scope > .menu-sub') as ShimElement | null;
+  }
+
+  function withSubmenu(): { root: ShimElement; chosen: string[] } {
+    const chosen: string[] = [];
+    const root = menu.showMenuAt(
+      10,
+      10,
+      [
+        menu.menuAction('Первый', () => chosen.push('первый')),
+        menu.menuSubmenu('Родитель', [
+          menu.menuAction('Дочерний первый', () => chosen.push('дочерний-1')),
+          menu.menuAction('Дочерний второй', () => chosen.push('дочерний-2')),
+        ]),
+        menu.menuAction('Третий', () => chosen.push('третий')),
+      ],
+      { keyboard: true },
+    ) as unknown as ShimElement;
+    keydown('ArrowDown');
+    return { root, chosen };
+  }
+
+  it('→ раскрывает подменю пункта-родителя и ставит подсветку на его первый пункт', () => {
+    const { root } = withSubmenu();
+    assert.deepEqual(selected(root), [false, true, false], 'исходно подсвечен пункт-родитель');
+
+    const right = keydown('ArrowRight');
+    const sub = submenu(root);
+    assert.ok(sub !== null, '→ строит подменю тем же построителем, что и наведение');
+    assert.deepEqual(selected(sub as unknown as ShimElement), [true, false], 'подсветка в подменю');
+    assert.equal(right.prevented, 1, '→ принадлежит меню');
+    assert.equal(right.handled, true, '→ не уходит слоям под меню');
+    assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
+  });
+
+  it('↑/↓ ходят по пунктам открытого подменю, а не по корню', () => {
+    const { root } = withSubmenu();
+    keydown('ArrowRight');
+    const sub = submenu(root) as unknown as ShimElement;
+
+    keydown('ArrowDown');
+    assert.deepEqual(selected(sub), [false, true], '↓ двигает подсветку внутри подменю');
+    assert.deepEqual(selected(root), [false, true, false], 'подсветка корня не тронута');
+
+    keydown('ArrowUp');
+    assert.deepEqual(selected(sub), [true, false], '↑ возвращает на первый пункт подменю');
+  });
+
+  it('← закрывает подменю и возвращает подсветку на пункт-родитель', () => {
+    const { root } = withSubmenu();
+    keydown('ArrowRight');
+    assert.ok(submenu(root) !== null, 'подменю открыто');
+
+    const left = keydown('ArrowLeft');
+    assert.equal(submenu(root), null, '← убирает подменю');
+    assert.deepEqual(selected(root), [false, true, false], 'подсветка вернулась на родителя');
+    assert.equal(left.prevented, 1, '← принадлежит открытому подменю');
+    assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
+  });
+
+  it('Enter на пункте-родителе раскрывает подменю, а не закрывает меню', () => {
+    const { root } = withSubmenu();
+    const enter = keydown('Enter');
+    const sub = submenu(root);
+    assert.ok(sub !== null, 'Enter раскрывает подменю пункта-родителя');
+    assert.deepEqual(selected(sub as unknown as ShimElement), [true, false], 'подсветка в подменю');
+    assert.equal(enter.prevented, 1, 'Enter принадлежит меню');
+    assert.equal(menu.isMenuOpen(), true, 'меню не закрыто: выбора не было');
+  });
+
+  it('Space выбирает пункт подменю, как Enter', () => {
+    const { chosen } = withSubmenu();
+    keydown('ArrowRight');
+    keydown('ArrowDown');
+    const space = keydown(' ');
+
+    assert.deepEqual(chosen, ['дочерний-2'], 'Space выполнил команду подсвеченного пункта');
+    assert.equal(menu.isMenuOpen(), false, 'выбор закрывает меню');
+    assert.equal(space.prevented, 1, 'Space погашен — не активирует элемент под меню');
+    assert.equal(space.handled, true, 'Space обработан контекстом меню');
   });
 });

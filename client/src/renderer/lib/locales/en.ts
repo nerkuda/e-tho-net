@@ -102,6 +102,8 @@ export const en = {
   'action.scope.dialog': 'Dialog',
   /** "Menu" action scope name (shared menu keyboard). */
   'action.scope.menu': 'Menu',
+  /** "Button strip" action scope name (arrows along the screen menu row). */
+  'action.scope.strip': 'Button strip',
   /** "Dropdown suggestions" action scope name. */
   'action.scope.suggest': 'Dropdown suggestions',
   /** "Magnifier" action scope name (Ctrl+hover image zoom). */
@@ -126,6 +128,12 @@ export const en = {
   'action.menu.close': 'Close menu',
   /** Action name "navigate the menu" (↑/↓/Enter). */
   'action.menu.navigate': 'Navigate the menu',
+  /** Action name "previous strip button" (←). */
+  'action.strip.left': 'Previous strip button',
+  /** Action name "next strip button" (→). */
+  'action.strip.right': 'Next strip button',
+  /** Action name "open the strip button menu" (↓). */
+  'action.strip.openMenu': 'Open the button menu',
   /** Action name "close the suggestions" (Esc). */
   'action.suggest.close': 'Close suggestions',
   /** Gesture name "show the magnifier" (Ctrl press). */

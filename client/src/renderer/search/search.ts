@@ -319,6 +319,21 @@ export function mountSearch(next: SearchChrome): () => void {
     if (searchTimer !== null) window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void run(), 250);
   });
+  // Уход фокуса из строки поиска (F6/Shift+F6 в соседнюю панель) закрывает
+  // панель поиска — она не должна оставаться открытой над чужим местом работы
+  // (решение заказчика 2026-11-28, задача 02a99e32). Фокус В САМОЙ панели
+  // (лейка настроек, редактор зоны настроек) уходом не считается. Клик мимо
+  // (`relatedTarget` пуст) закрывает панель штатной политикой `pointerdown`
+  // (`searchPanelClosesOnTap`, ошибка 72a06e01) — здесь его не дублируем, иначе
+  // клик по строке подсказки/меню гасил бы панель до выбора.
+  const searchRow = input.parentElement;
+  const onRowFocusOut = (event: FocusEvent): void => {
+    const next = event.relatedTarget as Node | null;
+    if (next === null) return;
+    if (searchRow?.contains(next) === true || host.contains(next)) return;
+    hidePanel();
+  };
+  searchRow?.addEventListener('focusout', onRowFocusOut as EventListener);
   // Клавиатура поля поиска — через общеклиентский диспетчер: пока фокус в поле,
   // его контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleFieldKey = (event: KeyboardEvent): boolean => {
@@ -505,6 +520,7 @@ export function mountSearch(next: SearchChrome): () => void {
     document.removeEventListener('pointercancel', onDocumentPointerCancel);
     input.removeEventListener('focusin', onFieldFocusIn as EventListener);
     input.removeEventListener('focusout', onFieldFocusOut as EventListener);
+    searchRow?.removeEventListener('focusout', onRowFocusOut as EventListener);
     releaseSearchFieldContext?.();
     releaseSearchFieldContext = null;
     releaseSearchPanelContext?.();

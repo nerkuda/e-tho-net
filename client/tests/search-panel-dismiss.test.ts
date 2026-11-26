@@ -34,7 +34,9 @@ describe('слой меню для панели поиска (задача 4b1cc
     // Цель события — DOM-узел с `closest`; в тестах без jsdom подменяем его
     // минимальной заглушкой (та же конвенция, что у соседних проверок слоёв).
     const withClosest = (match: boolean): EventTarget =>
-      ({ closest: (sel: string): object | null => (match && sel === '.menu' ? {} : null) }) as unknown as EventTarget;
+      ({
+        closest: (sel: string): object | null => (match && sel === '.menu' ? {} : null),
+      }) as unknown as EventTarget;
     assert.equal(isInsideMenu(withClosest(true)), true, 'строка меню — внутри слоя');
     assert.equal(isInsideMenu(withClosest(true)), true, 'строка подменю — внутри слоя');
     assert.equal(isInsideMenu(withClosest(false)), false, 'посторонний узел — вне слоя');
@@ -133,6 +135,30 @@ describe('политика закрытия панели поиска (ошиб�
       src,
       /if \(event\.key === 'Escape' && !host\.classList\.contains\('hidden'\)\) \{[\s\S]*?hidePanel\(\);/,
       'Esc при видимой панели закрывает её независимо от фокуса',
+    );
+  });
+
+  it('уход фокуса из строки поиска закрывает панель (задача 02a99e32)', () => {
+    const src = readText(SEARCH_TS);
+    // Решение заказчика 2026-11-28: F6/Shift+F6 из поля поиска уводит фокус в
+    // соседнюю панель — открытая панель результатов не должна висеть над чужим
+    // рабочим местом. Фокус В САМОЙ панели (шестерёнка, редактор настроек) и
+    // всплывающие слои уходом не считаются — их отсекают `searchRow`/`host`.
+    assert.match(
+      src,
+      /const searchRow = input\.parentElement;[\s\S]*?searchRow\?\.addEventListener\('focusout', onRowFocusOut as EventListener\);/,
+      'уход фокуса из строки поиска слушается на самой строке',
+    );
+    assert.match(
+      src,
+      /const onRowFocusOut = \(event: FocusEvent\): void => \{\s*const next = event\.relatedTarget as Node \| null;\s*if \(next === null\) return;\s*if \(searchRow\?\.contains\(next\) === true \|\| host\.contains\(next\)\) return;\s*hidePanel\(\);\s*\};/,
+      'обработчик закрывает панель, только если фокус ушёл из строки и из панели',
+    );
+    // Снятие слушателя при размонтировании — панель переживает пересборку сети.
+    assert.match(
+      src,
+      /searchRow\?\.removeEventListener\('focusout', onRowFocusOut as EventListener\);/,
+      'слушатель снимается вместе с панелью',
     );
   });
 });

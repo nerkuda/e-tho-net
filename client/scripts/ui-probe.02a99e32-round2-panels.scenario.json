@@ -1,0 +1,269 @@
+{
+  "name": "02a99e32-round2",
+  "description": "Круг 2 среза 02a99e32 (версия 0.17.1): полный маршрут F6 по всем шести панелям «Основного» при непустом выделении и задачах, стрелки в полосе видов, меню с клавиатуры (↓ открывает, ↑/↓ ходят по пунктам, Esc закрывает), закрытие панели поиска при уходе по F6, стрелки в панели выделения (↓/↑ двигают каретку). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-round2-panels.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка.\n\n- [ ] первая задача\n- [ ] вторая задача"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "tasks-declared",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+    },
+    {
+      "name": "select-cloud",
+      "eval": "(() => { const cloud = document.querySelector('[data-id=\"{{homeId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()"
+    },
+    {
+      "name": "selection-visible",
+      "timeout": 15000,
+      "waitFor": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.selection\"]'); return p !== null && !p.classList.contains('hidden') && p.querySelectorAll('[data-selection-id]').length > 0; })()"
+    },
+    {
+      "name": "select-cloud-2",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); const clouds = [...host.querySelectorAll('[data-id]')].filter((el) => el.getAttribute('data-id') !== '{{homeId}}'); const c = clouds[0]; if (c === undefined) return 'no-second'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return c.getAttribute('data-id'); })()"
+    },
+    {
+      "name": "selection-two-rows",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 2"
+    },
+    {
+      "name": "panel-audit",
+      "probe": "(() => [...document.querySelectorAll('[data-panel-id]')].map((el) => el.getAttribute('data-panel-id') + '|hidden=' + (el.hidden === true) + '|anc=' + (el.closest('.hidden') !== null)).join('; '))()"
+    },
+    {
+      "name": "focus-comment",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
+        "at": [120, 30]
+      }
+    },
+    {
+      "name": "f6-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-tasks-focus",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute('data-row-key') ?? '')].join('|'); })()"
+    },
+    {
+      "name": "f6-toolbar",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-toolbar-focus",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24)].join('|'); })()"
+    },
+    {
+      "name": "strip-right-1",
+      "key": "ArrowRight"
+    },
+    {
+      "name": "strip-right-1-focus",
+      "probe": "(() => { const a = document.activeElement; return [a?.tagName, String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24), a?.getAttribute('data-menu-trigger') === '1' ? 'menu' : 'plain'].join('|'); })()"
+    },
+    {
+      "name": "strip-right-2",
+      "key": "ArrowRight"
+    },
+    {
+      "name": "strip-right-2-focus",
+      "probe": "(() => { const a = document.activeElement; return [a?.tagName, String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24), a?.getAttribute('data-menu-trigger') === '1' ? 'menu' : 'plain'].join('|'); })()"
+    },
+    {
+      "name": "strip-left-1",
+      "key": "ArrowLeft"
+    },
+    {
+      "name": "strip-left-1-focus",
+      "probe": "(() => { const a = document.activeElement; return [a?.tagName, String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24)].join('|'); })()"
+    },
+    {
+      "name": "focus-net-menu",
+      "eval": "(() => { const buttons = [...document.querySelectorAll('[data-panel-id=\"workspace.toolbar\"] [data-menu-trigger]')]; const b = buttons[buttons.length - 1]; if (b === undefined) return 'no-trigger'; b.focus(); return String(b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 24); })()"
+    },
+    {
+      "name": "open-menu-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "menu-open-probe",
+      "probe": "(() => { const m = document.querySelector('.menu'); return m === null ? 'no-menu' : [m.getAttribute('role') ?? '-', String(document.querySelector('.menu [aria-selected=\"true\"]')?.textContent || '').trim().slice(0, 30)].join('|'); })()"
+    },
+    {
+      "name": "menu-down-1",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "menu-down-1-probe",
+      "probe": "(() => String(document.querySelector('.menu [aria-selected=\"true\"]')?.textContent || '').trim().slice(0, 30))()"
+    },
+    {
+      "name": "menu-up-1",
+      "key": "ArrowUp"
+    },
+    {
+      "name": "menu-up-1-probe",
+      "probe": "(() => String(document.querySelector('.menu [aria-selected=\"true\"]')?.textContent || '').trim().slice(0, 30))()"
+    },
+    {
+      "name": "menu-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed-probe",
+      "probe": "(() => document.querySelector('.menu') === null ? 'closed' : 'still-open')()"
+    },
+    {
+      "name": "f6-search",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-search-focus",
+      "probe": "(() => { const a = document.activeElement; const p = document.querySelector('.search-panel'); return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.className || '').slice(0, 30), 'panelHidden=' + (p?.classList.contains('hidden') === true)].join('|'); })()"
+    },
+    {
+      "name": "f6-leave-search",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-leave-search-focus",
+      "probe": "(() => { const a = document.activeElement; const p = document.querySelector('.search-panel'); return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', 'panelHidden=' + (p?.classList.contains('hidden') === true)].join('|'); })()"
+    },
+    {
+      "name": "selection-caret-before",
+      "probe": "(() => String(document.querySelector('.selection-item.ui-caret-frame')?.getAttribute('data-selection-id') ?? 'none'))()"
+    },
+    {
+      "name": "selection-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "selection-caret-after-down",
+      "probe": "(() => String(document.querySelector('.selection-item.ui-caret-frame')?.getAttribute('data-selection-id') ?? 'none'))()"
+    },
+    {
+      "name": "selection-up",
+      "key": "ArrowUp"
+    },
+    {
+      "name": "selection-caret-after-up",
+      "probe": "(() => { const f = document.querySelector('.selection-item.ui-caret-frame')?.getAttribute('data-selection-id'); const a = document.activeElement?.getAttribute?.('data-selection-id'); return 'frame=' + (f ?? 'none') + '|focus=' + (a ?? 'none'); })()"
+    },
+    {
+      "name": "selection-rows-audit",
+      "probe": "(() => [...document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]')].map((r) => String(r.getAttribute('data-selection-id')).slice(0, 8) + ':' + String(r.className)).join(' ; '))()"
+    },
+    {
+      "name": "selection-frames-audit",
+      "probe": "(() => 'frames=' + document.querySelectorAll('.ui-caret-frame').length + ' active=' + (document.activeElement?.tagName ?? '-') + ':' + String(document.activeElement?.className ?? ''))()"
+    },
+    {
+      "name": "f6-canvas",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-canvas-focus",
+      "probe": "(() => { const a = document.activeElement; return a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; })()"
+    },
+    {
+      "name": "f6-editor",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-editor-focus",
+      "probe": "(() => { const a = document.activeElement; return a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; })()"
+    },
+    {
+      "name": "shift-f6-back",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "shift-f6-back-focus",
+      "probe": "(() => { const a = document.activeElement; return a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; })()"
+    }
+  ]
+}

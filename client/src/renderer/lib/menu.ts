@@ -199,6 +199,12 @@ export function isInsideMenu(target: EventTarget | null): boolean {
   return typeof node.closest === 'function' && node.closest('.menu') !== null;
 }
 
+/**
+ * Построители подменю строк (`mouseenter`): клавиатура раскрывает подменю ТЕМ ЖЕ
+ * построителем, что и мышь, — второго построителя нет (ошибка 64b18420).
+ */
+const submenuBuilders = new WeakMap<HTMLElement, () => void>();
+
 /** Builds a menu DOM node with items; submenus attach to the root list. */
 function buildMenu(items: MenuItem[]): HTMLDivElement {
   const root = div('menu');
@@ -230,7 +236,12 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
       }
       row.append(span(item.label, 'menu-item-label'));
     }
-    if (item.submenu !== undefined) row.append(span('▸', 'menu-item-arrow'));
+    if (item.submenu !== undefined) {
+      row.append(span('▸', 'menu-item-arrow'));
+      // Признак «пункт-родитель» для клавиатуры (→ / Enter / Space раскрывают
+      // подменю, ← закрывает): тот же построитель подменю, что у мыши.
+      row.dataset['hasSubmenu'] = '1';
+    }
     row.addEventListener('click', (event) => {
       event.stopPropagation();
       if (item.disabled === true) return;
@@ -242,7 +253,7 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
       closeMenu();
       item.onClick?.();
     });
-    row.addEventListener('mouseenter', () => {
+    const openSub = (): void => {
       // Moving the highlight to ANY row closes this list's open submenu —
       // including disabled/leaf rows (hovering them must not leave the old
       // submenu hanging, 08-ui-spec.md §2.6).
@@ -260,7 +271,9 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
       const top = Math.max(4, Math.min(rect.top, window.innerHeight - subRect.height - 4));
       sub.style.left = `${Math.max(4, left)}px`;
       sub.style.top = `${top}px`;
-    });
+    };
+    submenuBuilders.set(row, openSub);
+    row.addEventListener('mouseenter', openSub);
     root.append(row);
   }
   return root;
@@ -303,36 +316,86 @@ interface MenuKeyboard {
   move(action: 'up' | 'down'): boolean;
   /** Выбрать подсвеченный пункт (как клик по строке); `false` — выбирать нечего. */
   activate(): boolean;
+  /**
+   * → : открыть подменю подсвеченного пункта и встать на его первый доступный
+   * пункт. `false` — у пункта подменю нет.
+   */
+  openSubmenu(): boolean;
+  /**
+   * ← : закрыть открытое подменю и вернуться на его пункт-родитель.
+   * `false` — подменю не открыто (клавиша свободна).
+   */
+  closeSubmenu(): boolean;
 }
 
 /**
  * Включает клавиатурный профиль меню: ARIA `listbox`/`option`, стартовый пункт —
- * первый доступный, подсветка текущего (`aria-selected`). Логика самих клавиш
- * живёт не здесь, а в capture-слушателе {@link showMenuAt}: экранными
- * слушателями клавиатуры клиент не пользуется (ADR b420b08c, сторож
- * `guard-keymap-single-point`).
+ * первый доступный, подсветка текущего (`aria-selected`). ↑/↓ ходят по пунктам,
+ * → / Enter / Space открывают подменю (пункт-родитель), ← закрывает открытое
+ * подменю, Enter/Space выбирают пункт. Логика самих клавиш живёт не здесь, а в
+ * capture-слушателе {@link showMenuAt}: экранными слушателями клавиатуры клиент
+ * не пользуется (ADR b420b08c, сторож `guard-keymap-single-point`).
  */
 function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
   root.setAttribute('role', 'listbox');
-  const rows = (): HTMLElement[] =>
-    Array.from(root.querySelectorAll<HTMLElement>(':scope > .menu-item'));
+  /** Активный список: корень меню либо открытое подменю (`.menu-sub`). */
+  let activeList: HTMLElement = root;
+  /** Пункт корня, чьё подменю открыто (нужен для возврата по ←). */
+  let submenuParent: HTMLElement | null = null;
+
+  const rowsOf = (list: HTMLElement): HTMLElement[] =>
+    Array.from(list.querySelectorAll<HTMLElement>(':scope > .menu-item'));
   /** Доступные пункты: по недоступным стрелки не ходят. */
-  const enabled = (): HTMLElement[] =>
-    rows().filter((row) => !row.classList.contains('menu-item-disabled'));
+  const enabledOf = (list: HTMLElement): HTMLElement[] =>
+    rowsOf(list).filter((row) => !row.classList.contains('menu-item-disabled'));
   let active: HTMLElement | null = null;
 
   const mark = (next: HTMLElement | null): void => {
-    for (const row of rows()) row.setAttribute('aria-selected', row === next ? 'true' : 'false');
+    for (const row of rowsOf(activeList)) {
+      row.setAttribute('aria-selected', row === next ? 'true' : 'false');
+    }
     active = next;
   };
 
-  for (const row of rows()) row.setAttribute('role', 'option');
+  for (const row of rowsOf(root)) row.setAttribute('role', 'option');
   // Список навигационный — курсор виден сразу, без первого нажатия стрелки.
-  mark(enabled()[0] ?? null);
+  mark(enabledOf(root)[0] ?? null);
+
+  /** Открытое подменю корня (`null` — закрыто). */
+  const openSubOf = (): HTMLElement | null => root.querySelector<HTMLElement>(':scope > .menu-sub');
+
+  /** Закрыть подменю корня (строит их `mouseenter`, см. {@link buildMenu}). */
+  const dropSubmenu = (): void => {
+    for (const sub of Array.from(root.querySelectorAll(':scope > .menu-sub'))) sub.remove();
+    submenuParent = null;
+    activeList = root;
+  };
+
+  const openSubmenu = (): boolean => {
+    if (active === null || activeList !== root) return false;
+    if (active.dataset['hasSubmenu'] !== '1') return false;
+    // Подменю строит и позиционирует тот же построитель, что и `mouseenter`:
+    // второго нет (ошибка 64b18420).
+    submenuBuilders.get(active)?.();
+    const sub = openSubOf();
+    if (sub === null) return false;
+    submenuParent = active;
+    activeList = sub;
+    mark(enabledOf(sub)[0] ?? null);
+    return true;
+  };
+
+  const closeSubmenu = (): boolean => {
+    if (activeList === root || openSubOf() === null) return false;
+    const parent = submenuParent;
+    dropSubmenu();
+    if (parent !== null) mark(parent);
+    return true;
+  };
 
   return {
     move(action) {
-      const list = enabled();
+      const list = enabledOf(activeList);
       if (list.length === 0) return false;
       const current = active === null ? -1 : list.indexOf(active);
       const next = nextNavIndex(action, current, list.length, { emptyTarget: 'direction' });
@@ -343,10 +406,14 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
     },
     activate() {
       if (active === null || active.classList.contains('menu-item-disabled')) return false;
+      // Пункт-родитель: Enter/Space раскрывает подменю, а не закрывает меню.
+      if (active.dataset['hasSubmenu'] === '1') return openSubmenu();
       // Строка меню сама закроет меню и выполнит свою команду (см. `buildMenu`).
       active.click();
       return true;
     },
+    openSubmenu,
+    closeSubmenu,
   };
 }
 
@@ -401,15 +468,22 @@ export function showMenuAt(
       }),
       binding('menu.navigate', (event) => {
         if (keyboard === null) return false;
-        // Клавиатура списка выбора гасится до слушателей под меню: ↑/↓/Enter
-        // иначе одновременно двигали бы список результатов/холст под меню.
+        // Клавиатура списка выбора гасится до слушателей под меню: ↑/↓/←/→,
+        // Enter/Space иначе одновременно двигали бы список результатов/холст
+        // под меню. ←/→ — подменю (решение заказчика 2026-11-28):
+        // → / Enter / Space раскрывают пункт-родитель, ← закрывает подменю.
         const action = resolveNavAction(event.key);
+        const isSpace = event.key === ' ' || event.key === 'Spacebar' || event.key === 'Space';
         const handled =
           action === 'up' || action === 'down'
             ? keyboard.move(action)
-            : action === 'activate'
-              ? keyboard.activate()
-              : false;
+            : action === 'left'
+              ? keyboard.closeSubmenu()
+              : action === 'right'
+                ? keyboard.openSubmenu()
+                : action === 'activate' || isSpace
+                  ? keyboard.activate()
+                  : false;
         if (!handled) return false;
         event.stopImmediatePropagation();
         return true;

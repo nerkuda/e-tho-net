@@ -57,14 +57,24 @@ import { isInBaseLayer } from '../lib/layer-base.js';
 import { openMergeDialog } from '../screens/layer-thought-merge.js';
 import {
   applyCaretFrame,
+  currentCaret,
+  getCurrent,
+  onCaretChange,
   registerCaretContainer,
   setCurrent,
   unregisterCaretContainer,
 } from '../lib/ui/current-element.js';
+import { createListNav, type ListNavHandle } from '../lib/ui/list.js';
 
 /** Panel chrome the selection module renders into. */
 let host: HTMLElement | null = null;
 let listHost: HTMLElement | null = null;
+/**
+ * Стрелочная навигация строк (общее ядро списков `lib/ui/list.ts` →
+ * `nav-core.ts`, решение заказчика 2026-11-28, задача 02a99e32). `null` —
+ * панель не смонтирована.
+ */
+let nav: ListNavHandle<string> | null = null;
 /** Rendered rows keyed by thought id; updated by difference, never rebuilt whole. */
 const rows = new Map<string, SelectionRowEntry>();
 /** Last rendered id order — the source of the diff plan. */
@@ -164,11 +174,44 @@ export function mountSelection(
     keys: () => rowOrder,
     elementOf: (id) => rows.get(id)?.el ?? null,
   });
-  listHost.addEventListener('click', (event) => {
-    const target = event.target as HTMLElement | null;
-    const rowEl = target?.closest?.('[data-selection-id]') as HTMLElement | null;
-    const id = rowEl?.dataset['selectionId'];
-    if (id !== undefined) setCurrent(caretContainerId, id);
+  // Стрелки по строкам: правила (↑/↓, Home/End, Enter-активация) живут в общем
+  // ядре списков, здесь — только связь с кареткой окна (решение заказчика
+  // 2026-11-28, задача 02a99e32; образец — панель задач).
+  nav = createListNav<string>(
+    listHost,
+    {
+      entries: () => rowOrder,
+      tokenOf: (id) => id,
+      elementOf: (id) => rows.get(id)?.el ?? null,
+      // Подсветку строки рисует рамка каретки окна, не список.
+      applyHighlight: () => undefined,
+      onClick: (target) => {
+        const rowEl = target.closest?.('[data-selection-id]') as HTMLElement | null;
+        const id = rowEl?.dataset['selectionId'];
+        if (id !== undefined) setCurrent(caretContainerId, id);
+      },
+      onActivate: (id) => focusFromUi(id),
+    },
+    {
+      onCurrentChange: (id) => {
+        if (id === null) return;
+        // Каретка уже здесь (переход пришёл от неё же) — цикла не заводим.
+        if (
+          currentCaret()?.containerId === caretContainerId &&
+          getCurrent(caretContainerId) === id
+        ) {
+          return;
+        }
+        setCurrent(caretContainerId, id);
+      },
+    },
+  );
+  // Каретка сменилась извне (F6, клик по строке) — список встаёт на ту же строку.
+  const stopCaretSync = onCaretChange((position) => {
+    if (position?.containerId !== caretContainerId) return;
+    if (position.key !== null && nav !== null && nav.token() !== position.key) {
+      nav.setCurrent(position.key);
+    }
   });
 
   // A remount replaces the panel: drop the row bookkeeping of the previous host.
@@ -227,6 +270,9 @@ export function mountSelection(
 
   return () => {
     unsubscribeSelection();
+    stopCaretSync();
+    nav?.destroy();
+    nav = null;
     unregisterCaretContainer(caretContainerId);
     host = null;
   };
@@ -283,6 +329,7 @@ function render(): void {
     forgetResolveAttempts(rowOrder);
     rowOrder = [];
     applyCaretFrame();
+    nav?.refresh();
     return;
   }
   const title = host.querySelector('.selection-title');
@@ -323,6 +370,8 @@ function render(): void {
   // строке панели; владелец зовёт repaint после своей отрисовки (контракт
   // `current-element.ts`, замечание приёмки 02a99e32).
   applyCaretFrame();
+  // Навигация переприменяет текущую сущность по ключу после перерисовки строк.
+  nav?.refresh();
 }
 
 /**
@@ -497,6 +546,7 @@ function applyResolvedRows(): void {
   // Пересобранные строки — новые узлы: рамка каретки возвращается на текущую
   // (тот же контракт владельца, что и у `render()`).
   applyCaretFrame();
+  nav?.refresh();
 }
 
 /**

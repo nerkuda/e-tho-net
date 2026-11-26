@@ -27,6 +27,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import type { ThoughtRef } from '@etn/shared';
 
+import { dispatchKeyEvent } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -211,5 +212,73 @@ describe('панель выделенных: рамка каретки пере�
     assert.ok(rebuilt !== null);
     assert.notEqual(rebuilt, first, 'applyResolvedRows заменил узел строки');
     assert.equal(hasFrame(rebuilt), true, 'рамка переехала на пересобранную строку');
+  });
+});
+
+/** Клавиатурное нажатие через диспетчер (capture → bubble), как из окна. */
+function keydown(key: string, target: HTMLElement | null): boolean {
+  const event = {
+    type: 'keydown',
+    key,
+    code: key,
+    target,
+    repeat: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    preventDefault: (): void => undefined,
+    stopImmediatePropagation: (): void => undefined,
+  };
+  return (
+    dispatchKeyEvent(event as unknown as KeyboardEvent, 'capture') ||
+    dispatchKeyEvent(event as unknown as KeyboardEvent, 'bubble')
+  );
+}
+
+describe('панель выделенных: ↑/↓ двигают каретку (решение заказчика 2026-11-28)', () => {
+  const Y = '00000000-0000-4000-8000-0000000000a02';
+
+  /** Список панели и его узлы для двух выделенных мыслей. */
+  async function twoRows(): Promise<{
+    listEl: ShimElement;
+    first: HTMLElement;
+    second: HTMLElement;
+  }> {
+    store.update({ selection: [X, Y] });
+    await flush();
+    const listEl = host.querySelector('.selection-list') as unknown as ShimElement;
+    const first = rowOf(X);
+    const second = rowOf(Y);
+    assert.ok(listEl !== null, 'список панели смонтирован');
+    assert.ok(first !== null && second !== null, 'обе строки выделения отрисованы');
+    // Фокус попал в список — контекст клавиатуры списка взведён (как `focusin` окна).
+    listEl.emit('focusin');
+    return { listEl, first: first as HTMLElement, second: second as HTMLElement };
+  }
+
+  it('↓ переводит каретку на следующую строку, ↑ возвращает назад', async () => {
+    const { first, second } = await twoRows();
+    caret.setCurrent('workspace.selection', X);
+    assert.equal(hasFrame(first), true, 'стартовая каретка на первой строке');
+
+    const down = keydown('ArrowDown', first);
+    assert.equal(down, true, '↓ обработана навигацией списка');
+    assert.equal(caret.getCurrent('workspace.selection'), Y, 'каретка перешла на вторую строку');
+    assert.equal(hasFrame(second), true, 'рамка каретки на второй строке');
+    assert.equal(hasFrame(first), false, 'с прежней строки рамка снята');
+
+    keydown('ArrowUp', second);
+    assert.equal(caret.getCurrent('workspace.selection'), X, '↑ вернула каретку на первую строку');
+    assert.equal(hasFrame(first), true, 'рамка вернулась на первую строку');
+  });
+
+  it('на краях списка ↑/↓ каретку не двигают', async () => {
+    const { first } = await twoRows();
+    caret.setCurrent('workspace.selection', X);
+
+    keydown('ArrowUp', first);
+    assert.equal(caret.getCurrent('workspace.selection'), X, 'каретка осталась на первой строке');
+    assert.equal(hasFrame(first), true, 'рамка на месте');
   });
 });

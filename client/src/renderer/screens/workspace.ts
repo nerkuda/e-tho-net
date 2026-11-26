@@ -31,6 +31,7 @@ import { mountStatusMessage, unmountStatusMessage } from '../lib/status-message.
 import { initUpdateBanner, createUpdateBannerHost } from '../lib/update-banner.js';
 import { svgIcon } from '../lib/ui/icon.js';
 import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
+import { bindStripNav } from '../lib/ui/strip-nav.js';
 import { todayLocal } from '../lib/dates.js';
 import {
   store,
@@ -374,6 +375,23 @@ export function buildWorkspace(): HTMLElement {
   // полоса закреплённых растягивается и оттесняет его). Меню «бутерброд» (☰)
   // упразднено: показ/скрытие редактора переехало в меню «Мыслесеть».
   toolbar.append(viewSwitch, layerMenuButton, pinnedHost, netMenuButton);
+
+  // Стрелки по полосе и ↓ на кнопках-меню (решение заказчика 2026-11-28,
+  // задача 02a99e32): ←/→ переводят фокус по кнопкам полосы (а не Tab), ↓ на
+  // кнопке, раскрывающей меню, открывает его. Сами меню обслуживает
+  // `lib/menu.ts` (`keyboard: true` у полосных меню).
+  for (const trigger of [netMenuButton, layerMenuButton]) {
+    trigger.dataset['menuTrigger'] = '1';
+  }
+  onWorkspaceTeardown(
+    bindStripNav({
+      root: toolbar,
+      items: () =>
+        Array.from(toolbar.querySelectorAll<HTMLElement>('button, a[href], [tabindex="0"]')),
+      opensMenu: (item) =>
+        item.hasAttribute('data-menu-trigger') || item.classList.contains('pinned-more'),
+    }),
+  );
 
   // --- top row (Q3) — tab strip + user menu ----------------------------------
   // Mounts the tab strip; the user menu lives here. The network menu used to

@@ -672,6 +672,9 @@ export const HOVER_PREVIEW_ACTION_SCOPE = 'hover-preview';
 /** Область клавиатуры документа публикации. */
 export const PUBLICATION_DOCUMENT_ACTION_SCOPE = 'publication-document';
 
+/** Область клавиатуры горизонтальной полосы кнопок (строка меню экрана). */
+export const STRIP_ACTION_SCOPE = 'strip';
+
 /**
  * Сочетания «применить и перейти»: `Shift` + хотя бы один из `Ctrl`/`Meta`;
  * `Alt` прежний `isCtrlShiftEnterShortcut` не проверял, поэтому варианты с ним
@@ -758,13 +761,43 @@ export const MENU_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     // ↑/↓/Enter гасятся до слушателей под меню (прежний capture-слушатель).
     // Он сверял только `event.key`, поэтому Shift+↑/↓ и Shift+Enter работали:
     // умолчания — все модификаторные варианты трёх клавиш (прецедент
-    // `synonyms.save`, круг доработки 103d39f5).
+    // `synonyms.save`, круг доработки 103d39f5). Профиль `keyboard` (решение
+    // заказчика 2026-11-28, задача 02a99e32) добавил ←/→ (подменю) и Space
+    // (выбор пункта, как Enter).
     defaultChords: Object.freeze([
       ...modifierChordVariants('ArrowUp'),
       ...modifierChordVariants('ArrowDown'),
+      ...modifierChordVariants('ArrowLeft'),
+      ...modifierChordVariants('ArrowRight'),
       ...modifierChordVariants('Enter'),
+      ...modifierChordVariants('Space'),
     ]),
     phase: 'capture',
+  }),
+]);
+
+/** Записи клавиатуры горизонтальной полосы кнопок (решение заказчика 2026-11-28, задача 02a99e32). */
+export const STRIP_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'strip.left',
+    titleKey: 'action.strip.left',
+    scopeTitleKey: 'action.scope.strip',
+    scope: STRIP_ACTION_SCOPE,
+    defaultChords: Object.freeze(['ArrowLeft']),
+  }),
+  Object.freeze({
+    id: 'strip.right',
+    titleKey: 'action.strip.right',
+    scopeTitleKey: 'action.scope.strip',
+    scope: STRIP_ACTION_SCOPE,
+    defaultChords: Object.freeze(['ArrowRight']),
+  }),
+  Object.freeze({
+    id: 'strip.openMenu',
+    titleKey: 'action.strip.openMenu',
+    scopeTitleKey: 'action.scope.strip',
+    scope: STRIP_ACTION_SCOPE,
+    defaultChords: Object.freeze(['ArrowDown']),
   }),
 ]);
 
@@ -880,6 +913,11 @@ export function registerDialogActions(): void {
 /** Регистрирует записи клавиатуры меню (идемпотентно). */
 export function registerMenuActions(): void {
   defineActions(MENU_ACTION_DEFS);
+}
+
+/** Регистрирует записи клавиатуры полосы кнопок (идемпотентно). */
+export function registerStripActions(): void {
+  defineActions(STRIP_ACTION_DEFS);
 }
 
 /** Регистрирует записи клавиатуры выпадашки подсказок (идемпотентно). */
