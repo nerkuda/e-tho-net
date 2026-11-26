@@ -204,6 +204,31 @@ export function wallpaperBackdrop(
   if (!Number.isFinite(imageLuminance)) return null;
   return hexOf(mixColors(rgb, averageWallpaperColor(imageLuminance), alpha));
 }
+
+/**
+ * Видимая подложка ЭКРАНА с фоновой картинкой: полупрозрачная вуаль
+ * `--wallpaper-screen-tint` (цвет фона слоя/темы, плотность
+ * `wallpaperScreenTintAlpha`) над поверхностью экрана. Экранные кольца фокуса
+ * (`--layer-focus-ring-screen`) стоят на строках списков и панелях, поэтому их
+ * контраст обязан считаться против этой подложки, а не против чистого
+ * `--surface`/`--surface-2` (задача 0dbe8af0, замечание заказчика №9).
+ *
+ * `tint` — та же CSS-строка `rgba(...)`, которую выставляет
+ * `canvas/wallpaper.ts`; `null` — вуали нет (картинка снята или цвета не
+ * разобраны) — подложка равна поверхности. `null` в результате — поверхность
+ * не разобрана (адаптация не выполняется, действуют фолбэки CSS).
+ */
+export function wallpaperScreenBackdrop(surface: string, tint: string | null): string | null {
+  const rgb = parseCssColor(surface);
+  if (rgb === null) return null;
+  if (tint === null) return hexOf(rgb);
+  const alpha = parseAlpha(tint);
+  if (alpha === null) return null;
+  const veil = parseCssColor(tint);
+  if (veil === null) return null;
+  return hexOf(mixColors(veil, rgb, alpha));
+}
+
 /**
  * Итоговая подложка холста: с картинкой — композит «тинт над картинкой»
  * ({@link wallpaperBackdrop}), без картинки — цвет фона. `imageLuminance` —

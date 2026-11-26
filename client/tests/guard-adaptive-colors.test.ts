@@ -76,6 +76,7 @@ import {
   WALLPAPER_TINT_ALPHA_MAX,
   WALLPAPER_TINT_ALPHA_MIN,
   WALLPAPER_TINT_DELTA_FULL,
+  wallpaperScreenTintAlpha,
   wallpaperTintAlpha,
   wallpaperTintColor,
 } from '../src/renderer/lib/wallpaper-image.js';
@@ -491,6 +492,93 @@ function ringProblems(
   return problems;
 }
 
+/**
+ * Вуаль экрана над поверхностью — та, что рисуют `styles/screens/*.css` при
+ * активной картинке (этап 2 задачи 80324150). Считается ЗДЕСЬ, независимо от
+ * `wallpaperScreenBackdrop`: цвет и плотность берутся теми же хелперами, что и в
+ * `canvas/wallpaper.ts`, а смешение выполняется локально.
+ */
+function screenVeilBackdrop(
+  surface: string,
+  base: string,
+  imageLuminance: number,
+  inLayer: boolean,
+): string {
+  const baseRgb = rgb(base);
+  const tint = wallpaperTintColor(
+    baseRgb,
+    wallpaperScreenTintAlpha(imageLuminance, relativeLuminance(...baseRgb), inLayer),
+  );
+  const alpha = parseAlpha(tint);
+  assert.ok(alpha !== null, `вуаль не разобрана: ${tint}`);
+  const veil = rgb(tint);
+  const rgbSurface = rgb(surface);
+  return `rgb(${rgbSurface
+    .map((channel, index) => Math.round(alpha * veil[index]! + (1 - alpha) * channel))
+    .join(', ')})`;
+}
+
+/**
+ * Нарушения контраста экранного кольца на подложке с вуалью картинки (замечание
+ * заказчика №9, задача 0dbe8af0). Проверка идёт по ФАКТИЧЕСКОМУ композиту «вуаль
+ * над `--surface`/`--surface-2`»; `mode` подменяет набор подложек адаптации:
+ *
+ *   • `with-veil` — как в коде: чистые поверхности, поверхность слоя и композиты;
+ *   • `without-veil` — прежняя модель: композиты не учтены (мутация обязана
+ *     краснеть);
+ *   • `surfaces-only` — негативная проба из разбора c9961d7d: кольцо подогнано
+ *     только к `--surface`/`--surface-2`, без поверхности слоя.
+ */
+function screenRingProblems(
+  blocks: readonly ThemeBlock[],
+  mode: 'with-veil' | 'without-veil' | 'surfaces-only',
+): string[] {
+  const problems: string[] = [];
+  const images = [0, 0.5, 1] as const;
+  for (const block of blocks) {
+    const label = `${block.theme} (${block.mode})`;
+    const surface = block.tokens.get('--surface') ?? '';
+    const surface2 = block.tokens.get('--surface-2') ?? '';
+    const text = block.tokens.get('--text') ?? '';
+    const accent = block.tokens.get('--focus-accent') ?? block.tokens.get('--accent') ?? '';
+    const sources = [...USER_COLORS, accent, ...bandColors(block.mode)];
+    for (const rawBase of [...USER_COLORS, ...backdropBases(block)]) {
+      const base = adaptiveColor(rawBase, [text], TEXT_CONTRAST_MIN);
+      for (const inLayer of [false, true]) {
+        for (const imageLuminance of images) {
+          const targets = [surface, surface2].map((value) =>
+            screenVeilBackdrop(value, base, imageLuminance, inLayer),
+          );
+          const adaptSurfaces =
+            mode === 'surfaces-only'
+              ? [surface, surface2]
+              : mode === 'without-veil'
+                ? [surface, surface2, base]
+                : [...new Set([surface, surface2, base, ...targets])];
+          for (const source of sources) {
+            const ring = adaptiveColor(
+              source,
+              adaptSurfaces.filter((value) => value !== ''),
+              FRAME_CONTRAST_MIN,
+            );
+            for (const target of targets) {
+              const value = contrastRatio(rgb(ring), rgb(target));
+              if (value < FRAME_CONTRAST_MIN) {
+                problems.push(
+                  `${label}: кольцо ${source} → ${ring} на вуали ${target} ` +
+                    `${value.toFixed(2)} : 1 (${rawBase}, картинка ${imageLuminance}, ` +
+                    `${inLayer ? 'слой' : 'основа'})`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 describe('сторож: адаптация цветов — контраст на 12 блоках тем', () => {
   it('текст, поверхность и полоса проходят пороги WCAG', () => {
     const blocks = themeBlocks();
@@ -540,6 +628,34 @@ describe('сторож: адаптация цветов — контраст н�
       ringProblems(blocks, (source) => adaptiveBandColor(source, 'rgb(61, 61, 61)')).length > 0,
       'кольцо, адаптированное к холсту, обязано ловиться',
     );
+  });
+
+  it('кольца экранов с фоновой картинкой: вуаль над поверхностями учтена, мутации краснеют', () => {
+    const blocks = themeBlocks();
+    // Код обязан держать 3 : 1 на фактическом композите «вуаль над поверхностью».
+    assert.deepEqual(
+      screenRingProblems(blocks, 'with-veil'),
+      [],
+      `кольца на вуали:\n  ${screenRingProblems(blocks, 'with-veil').join('\n  ')}`,
+    );
+    // Мутация «композит не учтён» — прежняя модель подложек обязана краснеть.
+    const withoutVeil = screenRingProblems(blocks, 'without-veil');
+    assert.ok(withoutVeil.length > 0, 'кольцо без композита обязано ловиться');
+    // Негативная проба разбора c9961d7d: кольцо, подогнанное только к
+    // поверхностям без поверхности слоя, проваливается на вуали в нескольких
+    // темах (референсные худшие: retronotes light, wasp light, nordic light,
+    // current dark).
+    const surfacesOnly = screenRingProblems(blocks, 'surfaces-only');
+    assert.ok(surfacesOnly.length > 0, 'кольцо без поверхности слоя обязано ловиться');
+    const worstThemes = new Set(
+      surfacesOnly.map((problem) => problem.split(' ')[0] + ' ' + problem.split(' ')[1]),
+    );
+    for (const theme of ['retronotes', 'wasp', 'nordic', 'current']) {
+      assert.ok(
+        [...worstThemes].some((label) => label.startsWith(theme)),
+        `негативная проба не поймала худшую тему ${theme}: ${[...worstThemes].join(', ')}`,
+      );
+    }
   });
 
   it('мутации расчёта ловятся: без адаптации, сниженный порог, полоса «в цвете»', () => {
@@ -715,7 +831,9 @@ function sourceProblems(files: {
     problems.push('adaptive-color.ts: композит не принимает среднюю светлоту картинки');
   }
   const metaUses = files.adaptiveContext.split('state.meta.avg_luminance').length - 1;
-  if (metaUses < 2) {
+  // Метаданные картинки обязаны дойти до ВСЕХ подложек: тинт карты, композит
+  // холста и вуаль экранов (задача 0dbe8af0) — три обращения.
+  if (metaUses < 3) {
     problems.push(
       'adaptive-context.ts: подложка считается без метаданных картинки (avg_luminance)',
     );
@@ -766,9 +884,14 @@ function sourceProblems(files: {
   }
   if (
     !files.adaptiveContext.includes("getPropertyValue('--surface-2')") ||
-    !/ringSurfaces\s*=\s*\[surface,\s*surface2,\s*base\]/.test(files.adaptiveContext)
+    !/ringSurfaces\s*=\s*\[\.\.\.new Set\(\[surface,\s*surface2,\s*base,\s*\.\.\.screenBackdrops\]\)\]/.test(
+      files.adaptiveContext,
+    ) ||
+    !files.adaptiveContext.includes('wallpaperScreenBackdrop(')
   ) {
-    problems.push('adaptive-context.ts: экранное кольцо считается без --surface-2');
+    problems.push(
+      'adaptive-context.ts: экранное кольцо считается без --surface-2 или без вуали картинки',
+    );
   }
 
   // Диалог «Свойства слоя»: пара слотов — общий модуль, прямая инверсия запрещена.
@@ -926,7 +1049,7 @@ describe('сторож: адаптация цветов — оформление
     const insetNoSurface2 = {
       ...files,
       adaptiveContext: files.adaptiveContext.replace(
-        '[surface, surface2, base]',
+        '[...new Set([surface, surface2, base, ...screenBackdrops])]',
         '[surface, base]',
       ),
     };
@@ -935,6 +1058,14 @@ describe('сторож: адаптация цветов — оформление
       sourceProblems(insetNoSurface2).length > 0,
       'кольцо без --surface-2 обязано ловиться',
     );
+    // 13. Вуаль картинки выпала из подложек кольца — та же проверка обязана
+    //     краснеть (задача 0dbe8af0): кольцо подогнано только к чистым токенам.
+    const noVeil = {
+      ...files,
+      adaptiveContext: files.adaptiveContext.replace('...screenBackdrops', '...[]'),
+    };
+    assert.notEqual(noVeil.adaptiveContext, files.adaptiveContext, 'мутация вуали не применилась');
+    assert.ok(sourceProblems(noVeil).length > 0, 'кольцо без вуали картинки обязано ловиться');
   });
 });
 
@@ -1109,6 +1240,71 @@ describe('сторож: refreshLayerTheme пишет производные, и�
       colors,
       'исходные цвета слоя переписаны',
     );
+    resetWallpaperState();
+  });
+
+  it('экранное кольцо читается на вуали картинки (композит над поверхностями)', async () => {
+    clearAdaptiveColorCache();
+    setThemeTokens('retronotes', 'light');
+    const colors = {
+      focus_stripe: { dark: '#ffff00', light: '#ffd1dc' },
+      background: { dark: '#ff4747', light: '#ff4747' },
+    };
+    store.update({
+      uiTheme: 'retronotes',
+      theme: 'light',
+      layers: [layer(colors) as never],
+      currentLayer: { id: LAYER_ID, title: 'Проба вуали' } as never,
+    });
+    // Светлая картинка при насыщенном фоне слоя: вуаль экранов максимально
+    // сдвигает строки/панели — кольцо обязано читаться и на этом композите
+    // (замечание заказчика №9, задача 0dbe8af0).
+    wallpaperState = {
+      status: 'ok',
+      network_id: LAYER_ID,
+      data_url: 'data:image/jpeg;base64,',
+      mime_type: 'image/jpeg',
+      file_size: 1,
+      content_hash: 'probe-light-image',
+      meta: {
+        width: 320,
+        height: 180,
+        avg_luminance: 0.94,
+        dominant_hue: null,
+        dominant_sat: null,
+      },
+      source: 'cache',
+    };
+    await refreshWallpaper();
+    layerColors.refreshLayerTheme();
+
+    const ring = root.style.getPropertyValue('--layer-focus-ring-screen');
+    const bg = root.style.getPropertyValue('--layer-bg');
+    const surface = root.style.getPropertyValue('--surface');
+    const surface2 = root.style.getPropertyValue('--surface-2');
+    const bgRgb = rgb(bg);
+    const tint = wallpaperTintColor(
+      bgRgb,
+      wallpaperScreenTintAlpha(0.94, relativeLuminance(...bgRgb), true),
+    );
+    const alpha = parseAlpha(tint);
+    assert.ok(alpha !== null);
+    const veil = rgb(tint);
+    for (const value of [surface, surface2]) {
+      const composite = rgb(value).map((channel, index) =>
+        Math.round(alpha * veil[index]! + (1 - alpha) * channel),
+      );
+      assert.ok(
+        contrastRatio(rgb(ring), composite) >= FRAME_CONTRAST_MIN,
+        `кольцо ${ring} не читается на вуали ${composite.join(',')} над ${value}`,
+      );
+      // Реальная поверхность тоже остаётся читаемой: композит добавлен, а не
+      // заменил прежние подложки.
+      assert.ok(
+        contrastRatio(rgb(ring), rgb(value)) >= FRAME_CONTRAST_MIN,
+        `кольцо ${ring} не читается на реальной поверхности ${value}`,
+      );
+    }
     resetWallpaperState();
   });
 

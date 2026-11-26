@@ -29,10 +29,15 @@ import {
   canvasBackdrop,
   clearAdaptiveColorCache,
   contrastRatio,
+  wallpaperScreenBackdrop,
 } from './adaptive-color.js';
 import { parseCssColor, relativeLuminance } from './css-color.js';
 import { contrastText } from './pure.js';
-import { wallpaperTintAlpha, wallpaperTintColor } from './wallpaper-image.js';
+import {
+  wallpaperScreenTintAlpha,
+  wallpaperTintAlpha,
+  wallpaperTintColor,
+} from './wallpaper-image.js';
 import { getWallpaperState } from './wallpaper-state.js';
 
 /** Прочитанные из интерфейса опоры адаптации. */
@@ -108,6 +113,23 @@ function canvasTint(state: WallpaperState, base: string, inLayer: boolean): stri
 }
 
 /**
+ * Вуаль экранов — тот же цвет фона, но плотность слабее карты
+ * (`wallpaperScreenTintAlpha`, этап 2 задачи 80324150). Формулы не
+ * дублируются: цвет и α берутся теми же хелперами, что и в
+ * `canvas/wallpaper.ts`.
+ */
+function screenTint(state: WallpaperState, base: string, inLayer: boolean): string | null {
+  if (state.status !== 'ok') return null;
+  const rgb = parseCssColor(base);
+  if (rgb === null) return null;
+  const baseLuminance = relativeLuminance(rgb[0], rgb[1], rgb[2]);
+  return wallpaperTintColor(
+    rgb,
+    wallpaperScreenTintAlpha(state.meta.avg_luminance, baseLuminance, inLayer),
+  );
+}
+
+/**
  * Производные цвета активного слоя под текущую подложку.
  *
  *   • фон — поверхность, на которой читается текст темы (`--text`, 4.5 : 1):
@@ -164,7 +186,20 @@ export function adaptLayerColors(colors: LayerColorInputs, scope: string): Adapt
   // `--surface` без подгонки).
   const accent = styles.getPropertyValue('--focus-accent').trim();
   const ringSource = colors.focusStripe ?? accent;
-  const ringSurfaces = [surface, surface2, base].filter((value) => value !== '');
+  // Подложка кольца на экране с фоновой картинкой — композит «вуаль
+  // `--wallpaper-screen-tint` над `--surface`/`--surface-2`», а не чистые
+  // токены темы: вуаль сдвигает светлоту строк и панелей, и кольцо, подогнанное
+  // только к токенам, на фактической подложке не дотягивает 3 : 1 (замечание
+  // заказчика №9, задача 0dbe8af0). Плотность и цвет вуали — те же, что
+  // выставит `canvas/wallpaper.ts` (хелперы `wallpaperScreenTintAlpha` и
+  // `wallpaperTintColor`), поэтому формулы здесь не дублируются.
+  const veil = screenTint(state, base, background !== null);
+  const screenBackdrops = [surface, surface2]
+    .map((value) => (value === '' ? null : wallpaperScreenBackdrop(value, veil)))
+    .filter((value): value is string => value !== null);
+  const ringSurfaces = [...new Set([surface, surface2, base, ...screenBackdrops])].filter(
+    (value) => value !== '',
+  );
   const focusRing =
     ringSource === '' || ringSurfaces.length === 0
       ? null
