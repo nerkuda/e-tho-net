@@ -469,6 +469,85 @@ describe('набор вкладок зависит от сущности (0.8.1,
   });
 });
 
+describe('панель редактора в панельном дереве F6 (задача 9f500b76)', () => {
+  it('F6 входит в редактор полем наименования, а не кнопками шапки', () => {
+    const editorSrc = readText(SRC.editor);
+    // Замечание заказчика 2026-11-28: цель первого входа — поле наименования.
+    assert.match(
+      editorSrc,
+      /export function editorPanelEntryTarget\(\): HTMLElement \| null \{[\s\S]{0,600}?\.editor-title-input/,
+      'editor exports the name-field entry target',
+    );
+    assert.match(
+      editorSrc,
+      /if \(title === null \|\| title\.isConnected === false\) return null/,
+      'the entry target is checked for being on screen',
+    );
+    // Экран передаёт цель панели через `firstFocusable`, а не собственным обходом.
+    const workspaceSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'screens', 'workspace.ts'),
+      'utf8',
+    );
+    assert.match(
+      workspaceSrc,
+      /firstFocusable:\s*\(\)\s*=>\s*editorPanelEntryTarget\(\)/,
+      'workspace passes the editor entry target to declarePanel',
+    );
+  });
+
+  it('Tab+Enter/Space на вкладке уводит фокус на первый элемент вкладки', () => {
+    const editorSrc = readText(SRC.editor);
+    // Клавиатурная активация отличима от указателя и программного `.click()`
+    // (`detail === 0` + кнопка в фокусе); Tab на вкладке не заканчивается.
+    assert.match(editorSrc, /event\.detail === 0 && document\.activeElement === tab/);
+    assert.match(editorSrc, /focusFirstElementInActivePane\(\);/);
+    assert.match(
+      editorSrc,
+      /function focusFirstElementInActivePane\(\): void \{[\s\S]{0,900}?node\.focus\(\)/,
+      'the keyboard branch moves focus into the opened tab',
+    );
+    assert.ok(
+      !/addEventListener\('keydown'/.test(editorSrc),
+      'никаких собственных keydown-обработчиков (guard-keymap-single-point)',
+    );
+  });
+
+  it('заголовки групп редактора — точки остановки Tab с экранным кольцом фокуса', () => {
+    const groupSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'group.ts'),
+      'utf8',
+    );
+    // Замечание заказчика 2026-11-28: Tab выделяет группу, Enter/Space
+    // сворачивают — фокусируемость даёт фабрика групп, клавиатуру — collapsible.
+    assert.match(groupSrc, /handle\.header\.tabIndex = 0;/);
+    const css = readText(SRC.css);
+    assert.match(
+      css,
+      /\.group-header:focus-visible\s*\{[^}]*outline:[^}]*--layer-focus-ring-screen/,
+      'the group header carries the screen focus ring of the design system',
+    );
+  });
+
+  it('каретка строк зоны «Задачи» персистится в L4 (ui_state), L4+tab', () => {
+    const tasksSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'tasks-panel.ts'),
+      'utf8',
+    );
+    assert.match(tasksSrc, /createEditorCaretPersist\(requireNetworkId\(\)\)/);
+    assert.match(
+      tasksSrc,
+      /persist:\s*caretPersist\.persist/,
+      'container receives the persist callbacks',
+    );
+    const persistSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'caret-persist.ts'),
+      'utf8',
+    );
+    assert.match(persistSrc, /UI_STATE_KEY\.EDITOR_CARET_POSITIONS/);
+    assert.match(persistSrc, /createDebouncedWriter/, 'writes are debounced like other L4 state');
+  });
+});
+
 describe('вкладка «Мысли» редактора связи — облачка концов (0.8.1, задача 95775cfd)', () => {
   it('строит link-thoughts-tab с блоками «Источник»/«Назначение»', () => {
     const src = readText(SRC.links);

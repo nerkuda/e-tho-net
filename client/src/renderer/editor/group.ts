@@ -113,6 +113,12 @@ export function groupSection(spec: GroupSpec): HTMLElement {
     buildBody: () => spec.buildBody(),
   });
   groupHandles.set(handle.root, handle);
+  // Заголовок группы — точка остановки Tab (замечание заказчика 2026-11-28,
+  // задача 9f500b76): Tab выделяет группу, Enter/Space сворачивают и
+  // разворачивают (клавиатура disclosure — общая, `wireDisclosureKeys` в
+  // `collapsible`). Заголовки секций других экранов строятся вне этой фабрики
+  // и в Tab не добавляются.
+  handle.header.tabIndex = 0;
   return handle.root;
 }
 

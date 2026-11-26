@@ -290,6 +290,10 @@ export const UI_STATE_KEY = {
   /** Active editor tab id («Основное» / «Свойства» / «Связи» / etc.), задача
    *  8ab775d9 — переживает переоткрытие редактора и смену мысли. */
   EDITOR_ACTIVE_TAB: 'editor_active_tab',
+  /** Позиции каретки редактора (ТП 5, задача 9f500b76): JSON-объект
+   *  `<контейнер>: <tab>` → ключ текущего элемента. Один блоб на сеть; ключ
+   *  контейнера уже несёт суффикс вкладки (L4+tab, требование 2699cf7a). */
+  EDITOR_CARET_POSITIONS: 'editor_caret_positions',
   WINDOW_LAYOUT: 'window_layout',
   CANVAS_LAYOUT: 'canvas_layout',
   CANVAS_ZOOM: 'canvas_zoom',

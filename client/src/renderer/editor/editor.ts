@@ -2233,7 +2233,18 @@ function renderFull(ctx: EditorContext | null): void {
         });
       }
     }
-    tab.addEventListener('click', () => activateEditorTab(def.id));
+    tab.addEventListener('click', (event) => {
+      activateEditorTab(def.id);
+      // Tab+Enter/Space на кнопке вкладки (замечание заказчика 2026-11-28,
+      // задача 9f500b76): вкладка открывается, а фокус уходит на её первый
+      // элемент — на кнопке вкладки он не остаётся. Ветка только для
+      // клавиатурной активации: у неё `detail === 0` и кнопка в фокусе;
+      // программный `.click()` (переходы редактора) фокус не перехватывает,
+      // указатель — тоже (своя ветка ниже по DOM-порядку не нужна).
+      if (event.detail === 0 && document.activeElement === tab) {
+        focusFirstElementInActivePane();
+      }
+    });
     tabButtons.set(def.id, tab);
     tabBar.append(tab);
   }
@@ -2345,6 +2356,45 @@ function restoreEditorFocus(prev: HTMLElement, root: HTMLElement): void {
   if (next === null || next.isConnected === false) return;
   if (next.classList.contains('hidden')) return;
   next.focus();
+}
+
+/** Селектор фокусируемых узлов тела вкладки (первый элемент при Tab+Enter). */
+const PANE_FOCUSABLE_SELECTOR =
+  'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Первый доступный фокусируемый узел активной вкладки редактора. Нужен
+ * клавиатурной активации вкладки (Tab+Enter/Space): фокус переходит с кнопки
+ * вкладки на её первый элемент (замечание заказчика 2026-11-28, задача
+ * 9f500b76). Скрытые и `inert`-узлы пропускаются — Tab в них не ведёт.
+ */
+function focusFirstElementInActivePane(): void {
+  const pane = paneHostEl?.querySelector<HTMLElement>(':scope > .tab-pane') ?? null;
+  if (pane === null) return;
+  for (const node of Array.from(pane.querySelectorAll<HTMLElement>(PANE_FOCUSABLE_SELECTOR))) {
+    if (node.tabIndex < 0) continue;
+    if (node.hasAttribute('disabled') || node.hasAttribute('inert')) continue;
+    if (node.hidden || node.closest('.hidden') !== null || node.closest('[inert]') !== null) {
+      continue;
+    }
+    node.focus();
+    return;
+  }
+}
+
+/**
+ * Цель входа F6 в панель редактора — ПОЛЕ НАИМЕНОВАНИЯ мысли (замечание
+ * заказчика 2026-11-28, задача 9f500b76), а не кнопки шапки (меню положения,
+ * `[▾N]` вкладок). Экран передаёт колбэк панели (`declarePanel.firstFocusable`),
+ * сама панель порядок ветвей не меняет. `null` — поля нет (связь, пустое
+ * состояние): панель выберет первый фокусируемый узел своим порядком.
+ */
+export function editorPanelEntryTarget(): HTMLElement | null {
+  if (host === null) return null;
+  const title = host.querySelector<HTMLElement>('.editor-title-input');
+  if (title === null || title.isConnected === false) return null;
+  if (title.hidden || title.closest('.hidden') !== null) return null;
+  return title;
 }
 
 /** id мысли, открытой в редакторе (override редактора, иначе фокус). */

@@ -45,7 +45,7 @@ import { wireNetMenu, wireUserMenu } from './workspace-menus.js';
 import { initLayerOverridesTracking, wireLayerMenu } from './layers.js';
 import { mountCanvas } from '../canvas/canvas.js';
 import { mountHistoryBar } from './history-bar.js';
-import { mountEditor } from '../editor/editor.js';
+import { editorPanelEntryTarget, mountEditor } from '../editor/editor.js';
 import { mountEditorResizer } from './editor-resizer.js';
 import { mountEventAreaResizer } from './event-area-resizer.js';
 import { mountSelectionResizer, mountUsageResizer } from './selection-resizer.js';
@@ -634,6 +634,14 @@ export function buildWorkspace(): HTMLElement {
     root: editorHost,
     // Настройка «скрыть редактор» убирает панель из обхода вместе с телом.
     isHidden: () => store.state.editorPosition === 'hidden',
+    // Цель ПЕРВОГО входа в панель — поле наименования мысли (замечание
+    // заказчика 2026-11-28, задача 9f500b76), а не кнопки шапки редактора.
+    firstFocusable: () => editorPanelEntryTarget(),
+    // Своего контейнера каретки у панели нет: «текущий элемент» активной
+    // вкладки — DOM-фокус (списки вкладок ведут свои `nav-core`), а возврат F6
+    // встаёт на последний узел панели (`lastFocused` в panel-nav). Контейнеры
+    // строк (зона «Задачи») объявляются детьми панели со своим персистом.
+    caretContainerId: null,
   });
   onWorkspaceTeardown(() => {
     for (const id of panelIds) removePanel(id);

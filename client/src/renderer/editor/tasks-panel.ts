@@ -34,6 +34,7 @@ import {
   unregisterCaretContainer,
 } from '../lib/ui/current-element.js';
 import { requireNetworkId } from '../app.js';
+import { createEditorCaretPersist } from './caret-persist.js';
 import { createTaskRowEditor } from './task-row-editor.js';
 import {
   openLinkInEditor,
@@ -105,13 +106,18 @@ export function createEditorTasksSection(
     },
   });
   // Контейнер строк зоны: механика `roving` — единственная точка остановки Tab
-  // на текущей строке, корень панели Tab не ловит.
+  // на текущей строке, корень панели Tab не ловит. Позиция строки хранится в L4
+  // (`ui_state`, требование 2699cf7a): вернулись по F6 или перезапустили клиент
+  // — каретка на прежней строке (задача 9f500b76, «задачи — образец»).
+  const caretPersist = createEditorCaretPersist(requireNetworkId());
+  caretPersist.load();
   registerCaretContainer({
     id: EDITOR_TASKS_PANEL_ID,
     mechanic: 'roving',
     root: host,
     keys: () => list.caretKeys(),
     elementOf: (key) => list.caretElement(key),
+    persist: caretPersist.persist,
   });
   // Переход F6 в панель ставит каретку строкой — подсветка списка подтягивается.
   const stopCaretSync = onCaretChange((position) => {

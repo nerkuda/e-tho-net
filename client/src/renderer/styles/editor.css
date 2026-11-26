@@ -1039,6 +1039,15 @@
   background: var(--surface-2);
 }
 
+/* Заголовок группы — точка остановки Tab (замечание заказчика 2026-11-28,
+ * задача 9f500b76): кольцо — цепочка экранного фокуса, как у заголовка панели
+ * (lib/ui/panel-nav.css), литералов нет — снимок guard-focus-token-usage. */
+.group-header:focus-visible {
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
 .group-title {
   font-weight: 600;
 }

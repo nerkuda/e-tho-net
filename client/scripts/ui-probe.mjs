@@ -801,6 +801,15 @@ function printableText(key) {
   return key.key.length === 1 ? key.key : undefined;
 }
 
+/**
+ * Непечатаемые клавиши, которым Chromium требует 	ext в самом keyDown,
+ * чтобы сработало штатное действие. Без текста голый keyDown Enter не
+ * активирует кнопку: click на кнопке не появляется, клавиатурную активацию
+ * в сценарии не воспроизвести (грабли задачи 9f500b76; Puppeteer шлёт Enter
+ * так же). Прочие клавиши идут прежним путём — их поведение не меняется.
+ */
+const KEY_PRESS_TEXT = { Enter: '\r' };
+
 async function doKey(cdp, key) {
   const base = {
     key: key.key,
@@ -809,6 +818,17 @@ async function doKey(cdp, key) {
     windowsVirtualKeyCode: key.keyCode,
     nativeVirtualKeyCode: key.keyCode,
   };
+  const pressText = KEY_PRESS_TEXT[key.key];
+  if (pressText !== undefined) {
+    await cdp.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      ...base,
+      text: pressText,
+      unmodifiedText: pressText,
+    });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    return;
+  }
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...base });
   const text = printableText(key);
   if (text !== undefined) {
