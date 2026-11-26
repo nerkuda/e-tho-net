@@ -202,11 +202,22 @@ export type UiModeName = (typeof UI_MODES)[number];
  * network and are shared by all networks and all devices of the user on this
  * server; access is `/api/v1/users/me/settings`.
  *
- * First key: `comment_hotkeys` — JSON map «command → combination» of the
- * user's comment hotkeys. `app_language` (ADR daab6ac4) — язык приложения.
+ * L3s keys: `comment_hotkeys` — JSON map «command → combination» of the user's
+ * comment hotkeys (legacy, read-only since 0.17.1); `app_language` (ADR
+ * daab6ac4) — язык приложения; `keymap_overrides` (0.17.1, ADR c4ea4ea8) —
+ * flat map «actionId → chord» of registry actions.
  */
 export const USER_SETTING_KEY = {
   COMMENT_HOTKEYS: 'comment_hotkeys',
+  /**
+   * Переназначения сочетаний клавиш действий реестра (0.17.1; сущность 32d98a28,
+   * ADR c4ea4ea8): плоская карта `{ actionId: сочетание }` без обёрток и полей
+   * версии формата. L3s — действует на всех устройствах и во всех сетях
+   * пользователя этого сервера. Сервер проверяет только структуру карты;
+   * существование `actionId` и грамматика сочетания — на клиенте (ADR 0011f77a,
+   * требование 1bcec79e). `comment_hotkeys` — legacy-ключ команд комментария.
+   */
+  KEYMAP_OVERRIDES: 'keymap_overrides',
   /**
    * «Язык приложения» пользователя (ADR daab6ac4, задача f99f0542): `null` —
    * «использовать язык сетей»; строка — конкретный тег BCP-47. Живёт на

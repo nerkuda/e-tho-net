@@ -43,6 +43,17 @@ import {
 /** Max length of `users.display_name`; mirrors the schema CHECK. */
 const DISPLAY_NAME_MAX_LENGTH = 200;
 
+/**
+ * Max length of one `keymap_overrides` chord string (requirement 1bcec79e):
+ * headroom for future key names, not a chord grammar — the server does not
+ * parse chords at all (ADR 0011f77a). The longest canonical dispatcher chord
+ * (`Ctrl+Shift+Alt+Meta+ArrowLeft`) fits twice over.
+ */
+const KEYMAP_OVERRIDE_CHORD_MAX_LENGTH = 64;
+
+/** Control characters never belong to a chord (C0, DEL, C1 — requirement 1bcec79e). */
+const CONTROL_CHARACTERS_RE = /\p{Cc}/u;
+
 /** Keys this server understands; anything else is a client/server mismatch. */
 const KNOWN_USER_SETTING_KEYS = new Set<string>(Object.values(USER_SETTING_KEY));
 
@@ -97,6 +108,59 @@ export function parseMaxWritesPerMinute(value: unknown, requestId?: string): num
 }
 
 /**
+ * Validate the `keymap_overrides` map (entity 32d98a28, requirement 1bcec79e).
+ *
+ * Only the STRUCTURE is checked: the value is a JSON object (not `null`, not an
+ * array), keys are non-empty strings, values are non-empty strings no longer
+ * than {@link KEYMAP_OVERRIDE_CHORD_MAX_LENGTH} without control characters.
+ * Anything else is `VALIDATION_ERROR` (422).
+ *
+ * The chord grammar and the existence of an `actionId` are the client's zone
+ * (ADR 0011f77a): the server knows no action registry and must not duplicate
+ * one, so the value is stored verbatim — no canonicalisation, no trimming. The
+ * client sends the full map (ADR c4ea4ea8 §6), so bogus/unknown `actionId`s are
+ * kept as they came (requirement 6bb82d4e); the server never merges or filters.
+ */
+function validateKeymapOverrides(value: unknown, requestId: string): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      'keymap_overrides must be a JSON object "actionId → chord".',
+      { field: 'value' },
+      requestId,
+    );
+  }
+  for (const [actionId, chord] of Object.entries(value as Record<string, unknown>)) {
+    if (actionId === '') {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        'keymap_overrides keys must be non-empty action ids.',
+        { field: 'value', actionId },
+        requestId,
+      );
+    }
+    if (typeof chord !== 'string' || chord === '') {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        `Chord of action "${actionId}" must be a non-empty string.`,
+        { field: 'value', actionId },
+        requestId,
+      );
+    }
+    if (chord.length > KEYMAP_OVERRIDE_CHORD_MAX_LENGTH || CONTROL_CHARACTERS_RE.test(chord)) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        `Chord of action "${actionId}" must not exceed ` +
+          `${KEYMAP_OVERRIDE_CHORD_MAX_LENGTH} characters or contain control characters.`,
+        { field: 'value', actionId },
+        requestId,
+      );
+    }
+  }
+  return value;
+}
+
+/**
  * Validate the `value` of a server-level user setting (`PUT /users/me/settings/:key`).
  *
  * The `value` field is mandatory. The key must be one this server version
@@ -105,7 +169,10 @@ export function parseMaxWritesPerMinute(value: unknown, requestId?: string): num
  * Known keys get a value check: `ui_theme` — a name from `UI_THEME_NAMES`,
  * `ui_mode` — `light | dark`; `null` on either clears the value (the client
  * reads it as unset), `app_language` — BCP-47/null (ADR daab6ac4),
- * `comment_hotkeys` — a JSON map «command → combination». A violation is a
+ * `keymap_overrides` — a flat JSON map «actionId → chord» checked for structure
+ * only (ADR 0011f77a, see {@link validateKeymapOverrides}),
+ * `comment_hotkeys` — a JSON map «command → combination» (legacy rule: string
+ * values only, no length/emptiness checks). A violation is a
  * `VALIDATION_ERROR` (HTTP 422), same as `app_language`.
  *
  * Returns the value to store: known keys may canonicalise it (the language tag
@@ -159,6 +226,9 @@ export function validateUserSettingValue(key: string, value: unknown, requestId:
       );
     }
     return language;
+  }
+  if (key === USER_SETTING_KEY.KEYMAP_OVERRIDES) {
+    return validateKeymapOverrides(value, requestId);
   }
   if (key !== USER_SETTING_KEY.COMMENT_HOTKEYS) {
     return value;
