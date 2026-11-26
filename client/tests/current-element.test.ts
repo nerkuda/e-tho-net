@@ -31,6 +31,7 @@ import {
   getCurrent,
   onCaretChange,
   registerCaretContainer,
+  releaseCaret,
   restoreCaret,
   setCurrent,
   unregisterCaretContainer,
@@ -367,6 +368,33 @@ describe('каретка: индикация не смешивается с фо
     opened = 'a';
     setCurrent('list', 'b');
     assert.equal(hasFrame(fixture.rows.get('b')!), true, 'другая позиция — рамка на каретке');
+  });
+});
+
+describe('каретка: releaseCaret отпускает позицию окна', () => {
+  it('снимает отрисовку и позицию, шлёт null, персист контейнера не трогает', () => {
+    const fixture = makeFixture(['a', 'b']);
+    const { persist, store } = makePersist();
+    registerCaretContainer(containerOptions(fixture, { persist }));
+    setActive(fixture.root);
+    setCurrent('list', 'b');
+    const row = fixture.rows.get('b')!;
+    assert.equal(hasFrame(row), true);
+    assert.equal(store.get('list'), 'b');
+
+    const events: unknown[] = [];
+    onCaretChange((position) => events.push(position));
+    releaseCaret();
+    assert.equal(currentCaret(), null, 'позиция окна снята');
+    assert.equal(hasFrame(row), false, 'отрисовка снята');
+    assert.deepEqual(events, [null], 'подписчик узнал, что каретки нет');
+    assert.equal(store.get('list'), 'b', 'сохранённая позиция контейнера цела');
+
+    releaseCaret();
+    assert.equal(events.length, 1, 'повторный сброс без позиции не уведомляет');
+
+    assert.equal(restoreCaret('list'), 'b', 'возврат встаёт на прежний элемент');
+    assert.deepEqual(currentCaret(), { containerId: 'list', key: 'b' });
   });
 });
 

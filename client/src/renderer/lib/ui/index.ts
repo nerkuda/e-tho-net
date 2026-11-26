@@ -271,6 +271,7 @@ export {
   getCurrent,
   onCaretChange,
   registerCaretContainer,
+  releaseCaret,
   restoreCaret,
   setCurrent,
   unregisterCaretContainer,

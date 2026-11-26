@@ -356,8 +356,18 @@ describe('панельное дерево: цель входа', () => {
     assert.equal(hasFrame(row), false, 'рамка на прежней строке не воскресает');
   });
 
-  it('свёртывание фоновой панели не выдёргивает фокус из её тела, пока активна другая', () => {
-    const tasks = makePanel('tasks', { collapsible: true });
+  it('клик в тело: сворачивание переводит фокус и каретку на заголовок', () => {
+    const listRoot = makeElement('div');
+    const row = makeElement('div');
+    registerCaretContainer({
+      id: 'tasks',
+      mechanic: 'roving',
+      root: listRoot,
+      keys: () => ['r'],
+      elementOf: () => row,
+    });
+    const tasks = makePanel('tasks', { collapsible: true, caretContainerId: 'tasks' });
+    tasks.body.append(row);
     const input = makeElement('input');
     tasks.body.append(input);
     const toolbar = makePanel('toolbar');
@@ -370,10 +380,49 @@ describe('панельное дерево: цель входа', () => {
     // В браузере фокус уходит с заголовка сам; шим флаги не сбрасывает.
     shim(tasks.header).blur();
 
-    // Пользователь кликнул в тело фоновой панели: активной по F6 остаётся toolbar.
+    // Клик в список без F6: каретка на строке, фокус — в поле тела панели.
+    setCurrent('tasks', 'r');
     setActive(input);
+    assert.equal(hasFrame(row), true, 'каретка на строке вне фокуса');
+
     tasks.handle.setCollapsed(true);
-    assert.equal(isFocused(tasks.header), false, 'фокус не переехал на заголовок фоновой панели');
+    assert.equal(isFocused(tasks.header), true, 'фокус из inert-тела переехал на заголовок');
+    assert.equal(currentCaret(), null, 'каретка в свёрнутой панели снята');
+    applyCaretFrame();
+    assert.equal(hasFrame(row), false, 'рамка в inert-теле не рисуется');
+  });
+
+  it('каретка числится в неактивной панели без фокуса в теле — фокус не забираем', () => {
+    const listRoot = makeElement('div');
+    const row = makeElement('div');
+    registerCaretContainer({
+      id: 'tasks',
+      mechanic: 'roving',
+      root: listRoot,
+      keys: () => ['r'],
+      elementOf: () => row,
+    });
+    const tasks = makePanel('tasks', { collapsible: true, caretContainerId: 'tasks' });
+    tasks.body.append(row);
+    const toolbar = makePanel('toolbar');
+    const button = makeElement('button');
+    toolbar.body.append(button);
+
+    nextPanel();
+    nextPanel();
+    assert.equal(activePanel(), 'toolbar');
+    shim(tasks.header).blur();
+    setActive(button);
+
+    // Позиция каретки осталась в панели с прошлого захода, фокуса в её теле нет.
+    setCurrent('tasks', 'r');
+    tasks.handle.setCollapsed(true);
+    assert.equal(isFocused(tasks.header), false, 'место работы активной панели не тронуто');
+    assert.deepEqual(
+      currentCaret(),
+      { containerId: 'tasks', key: 'r' },
+      'каретку неактивной панели без фокуса в теле модуль не трогает',
+    );
   });
 });
 
@@ -488,6 +537,21 @@ describe('панельное дерево: регион и снятие', () => 
     });
     assert.equal(replacement.hasAttribute('inert'), true, 'новое тело снова вне Tab');
     assert.equal(replacement.getAttribute('aria-hidden'), 'true');
+    assert.equal(panel.body.hasAttribute('inert'), false, 'с прежнего тела признаки модуля сняты');
+    assert.equal(panel.body.hasAttribute('aria-hidden'), false);
+  });
+
+  it('чужой inert и aria-hidden переживают сворачивание и разворачивание', () => {
+    const panel = makePanel('tasks', { collapsible: true });
+    // Атрибуты поставил владелец до первого сворачивания.
+    panel.body.setAttribute('inert', '');
+    panel.body.setAttribute('aria-hidden', 'true');
+
+    panel.handle.setCollapsed(true);
+    assert.equal(panel.body.hasAttribute('inert'), true);
+    panel.handle.setCollapsed(false);
+    assert.equal(panel.body.hasAttribute('inert'), true, 'чужой inert модуль не снимает');
+    assert.equal(panel.body.getAttribute('aria-hidden'), 'true', 'чужой aria-hidden цел');
   });
 
   it('перерегистрация свёрнутой панели как несворачиваемой снимает inert и aria-hidden', () => {

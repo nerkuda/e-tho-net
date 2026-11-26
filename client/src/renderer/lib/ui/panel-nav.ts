@@ -287,8 +287,12 @@ function releaseBodyMarkers(state: PanelState): void {
  * `inert`/`aria-hidden` тела. Фокус/каретка, оказавшиеся в теле свёрнутой
  * панели, переезжают на заголовок (требование `6d842f7c`).
  *
- * Свёртывание ФОНОВОЙ панели фокус не забирает: пока в окне активна другая
- * панель, переезд был бы потерей места работы (замечание приёмки 59271539).
+ * Порядок правил важен:
+ *   • фокус ВНУТРИ тела свёрнутой панели → на заголовок ВСЕГДА: узел уходит в
+ *     `inert`, фокус в нём недопустим (клик в список/поле без F6 — обычный путь);
+ *   • каретка числится в панели → {@link releaseCaret} ВСЕГДА, если фокус внутри;
+ *     без фокуса переезд решает активность панели (`activeId`): каретку неактивной
+ *     панели не трогаем — это место работы другой панели.
  */
 function applyCollapsed(state: PanelState): void {
   if (state.header !== null) {
@@ -297,11 +301,13 @@ function applyCollapsed(state: PanelState): void {
   const body = state.body;
   if (body !== null) {
     if (state.collapsed) {
-      if (!state.bodyInertApplied) {
+      // Флаг — только на СОБСТВЕННЫЙ атрибут: если `inert` уже стоял (поставил
+      // владелец), модуль его не забирает и при разворачивании не снимает.
+      if (!state.bodyInertApplied && !body.hasAttribute('inert')) {
         body.setAttribute('inert', '');
         state.bodyInertApplied = true;
       }
-      if (!state.bodyAriaHiddenApplied) {
+      if (!state.bodyAriaHiddenApplied && !body.hasAttribute('aria-hidden')) {
         body.setAttribute('aria-hidden', 'true');
         state.bodyAriaHiddenApplied = true;
       }
@@ -310,15 +316,19 @@ function applyCollapsed(state: PanelState): void {
     }
   }
   if (!state.collapsed) return;
-  if (activeId !== state.spec.id) return;
   const active = activeElement();
   const focusInside = active !== null && body !== null && body.contains(active);
   const caretId = caretContainerIdOf(state);
   const caretInside = caretId !== null && currentCaret()?.containerId === caretId;
   if (!focusInside && !caretInside) return;
-  // Каретка переезжает на заголовок: в теле её больше нет и отрисовка не должна
-  // воскресать при `applyCaretFrame` (персист контейнера при этом цел).
-  releaseCaret();
+  // Каретка без фокуса в теле: переезд только у активной панели, иначе свёртывание
+  // фоновой панели унесло бы место работы из другой.
+  if (!focusInside && activeId !== state.spec.id) return;
+  if (caretInside) {
+    // Каретка переезжает на заголовок: в теле её больше нет и отрисовка не должна
+    // воскресать при `applyCaretFrame` (персист контейнера при этом цел).
+    releaseCaret();
+  }
   (state.header ?? state.root).focus();
 }
 
