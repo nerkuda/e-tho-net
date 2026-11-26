@@ -149,6 +149,27 @@ describe('панельное дерево: порядок обхода', () => {
     assert.equal(activePanel(), 'toolbar', 'цикл через видимые панели');
   });
 
+  it('скрытие предком: inert и aria-hidden убирают панель из обхода (обещание карты lib/ui)', () => {
+    const inertBox = makeElement('div');
+    const inertRoot = makeElement('div');
+    inertBox.append(inertRoot);
+    inertBox.setAttribute('inert', '');
+    declarePanel({ id: 'inert-panel', labelKey: LABEL_KEY, root: inertRoot });
+
+    const ariaBox = makeElement('div');
+    const ariaRoot = makeElement('div');
+    ariaBox.append(ariaRoot);
+    ariaBox.setAttribute('aria-hidden', 'true');
+    declarePanel({ id: 'aria-panel', labelKey: LABEL_KEY, root: ariaRoot });
+
+    makePanel('visible');
+    assert.deepEqual(panelOrder(), ['visible'], 'панели в скрытом поддереве не посещаются');
+
+    // Доступ вернули — панель снова в обходе (скрытие не «залипает»).
+    inertBox.removeAttribute('inert');
+    assert.deepEqual(panelOrder(), ['inert-panel', 'visible']);
+  });
+
   it('цикл вперёд и назад с возвратом в исходную панель', () => {
     const panels = ['a', 'b', 'c'].map((id) => makePanel(id));
     for (const panel of panels) {
@@ -332,6 +353,34 @@ describe('панельное дерево: цель входа', () => {
     assert.equal(isFocused(first), true);
     assert.equal(isFocused(second), false);
     assert.equal(isFocused(panel.header), false);
+  });
+
+  it('панель без объявленного тела: цель входа — первый фокусируемый узел корня', () => {
+    const panel = makePanel('toolbar');
+    const button = makeElement('button');
+    panel.root.append(button);
+    // Панель-полоса (виды, строка поиска) тела не объявляет: переобъявление без `body`.
+    declarePanel({ id: 'toolbar', labelKey: LABEL_KEY, root: panel.root });
+
+    nextPanel();
+    assert.equal(isFocused(button), true, 'F6 встаёт на первую кнопку, а не на регион');
+    assert.equal(isFocused(panel.root), false);
+  });
+
+  it('запасной поиск по корню не заходит во вложенную панель', () => {
+    const editor = makePanel('editor');
+    declarePanel({ id: 'editor', labelKey: LABEL_KEY, root: editor.root });
+    const tasksRoot = makeElement('div');
+    declarePanel({ id: 'tasks', parentId: 'editor', labelKey: LABEL_KEY, root: tasksRoot });
+    const nestedButton = makeElement('button');
+    tasksRoot.append(nestedButton);
+    const ownButton = makeElement('button');
+    editor.root.append(tasksRoot, ownButton);
+
+    nextPanel();
+    assert.equal(activePanel(), 'editor');
+    assert.equal(isFocused(ownButton), true, 'фокус — в разметке своей панели');
+    assert.equal(isFocused(nestedButton), false, 'чужая панель имеет свою цель входа');
   });
 
   it('первого фокусируемого можно отдать колбэком владельца (виртуализация)', () => {

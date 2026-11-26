@@ -261,6 +261,70 @@
       "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); const halo = document.querySelector('.halo'); const cs = caret === null ? null : getComputedStyle(caret); const hcs = halo === null ? null : getComputedStyle(halo); return JSON.stringify({ caretOutline: cs === null ? null : cs.outlineStyle + ' ' + cs.outlineWidth, caretOnRow: caret !== null && caret.classList.contains('ui-task-row'), halo: halo === null ? null : { tag: halo.tagName, cloud: halo.classList.contains('cloud'), className: halo.className, border: hcs.borderTopWidth + ' ' + hcs.borderTopStyle, outline: hcs.outlineStyle, boxShadow: hcs.boxShadow !== 'none' } }); })()"
     },
     {
+      "name": "to-editor-back",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": [
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "editor-panel-of-focus",
+      "probe": "(() => { const a = document.activeElement; if (a === null) return 'none'; const owner = a.closest?.('[data-panel-id]'); return owner?.getAttribute('data-panel-id') ?? 'outside'; })()",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "to-canvas-back",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": [
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "canvas-panel-of-focus",
+      "probe": "(() => { const a = document.activeElement; if (a === null) return 'none'; const owner = a.closest?.('[data-panel-id]'); return owner?.getAttribute('data-panel-id') ?? 'outside'; })()",
+      "expect": "workspace.canvas"
+    },
+    {
+      "name": "to-search-back",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": [
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "search-focusable",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.search\"]'); const a = document.activeElement; if (root === null || a === null) return 'no-panel'; if (a === root) return 'region'; if (!root.contains(a)) return 'outside'; return a.tagName === 'INPUT' ? 'search-focusable' : 'not-input'; })()",
+      "expect": "search-focusable"
+    },
+    {
+      "name": "to-toolbar-back",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": [
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "toolbar-first-focusable",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); const a = document.activeElement; if (root === null || a === null) return 'no-panel'; if (a === root) return 'region'; if (!root.contains(a)) return 'outside'; const first = root.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex=\"0\"]'); if (first === null) return 'no-first'; return first === a ? 'toolbar-focusable' : 'not-first'; })()",
+      "expect": "toolbar-focusable"
+    },
+    {
       "name": "open-user-menu",
       "click": ".top-right button"
     },

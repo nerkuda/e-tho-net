@@ -56,6 +56,7 @@ import { uiButton } from '../lib/ui/button.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { openMergeDialog } from '../screens/layer-thought-merge.js';
 import {
+  applyCaretFrame,
   registerCaretContainer,
   setCurrent,
   unregisterCaretContainer,
@@ -281,6 +282,7 @@ function render(): void {
     // замечание верификатора).
     forgetResolveAttempts(rowOrder);
     rowOrder = [];
+    applyCaretFrame();
     return;
   }
   const title = host.querySelector('.selection-title');
@@ -317,6 +319,10 @@ function render(): void {
   }
   rowOrder = [...ids];
   void resolveRows(ids);
+  // Строки пересобраны (узлы новые) — каретка окна показывает рамку на текущей
+  // строке панели; владелец зовёт repaint после своей отрисовки (контракт
+  // `current-element.ts`, замечание приёмки 02a99e32).
+  applyCaretFrame();
 }
 
 /**
@@ -488,6 +494,9 @@ function applyResolvedRows(): void {
     entry.el.replaceWith(el);
     rows.set(id, { el, ref, title: text });
   }
+  // Пересобранные строки — новые узлы: рамка каретки возвращается на текущую
+  // (тот же контракт владельца, что и у `render()`).
+  applyCaretFrame();
 }
 
 /**

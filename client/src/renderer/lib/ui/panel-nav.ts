@@ -14,13 +14,13 @@
  * перед детьми; порядок задаёт объявление, а не геометрия DOM. Цикл замыкается
  * в пределах объявленного леса — это и есть активная вкладка/экран: панели
  * неактивной вкладки не объявлены и потому не посещаются. Скрытая панель
- * (`isHidden`, `hidden` на корне) из обхода выпадает; единственная панель
- * оставляет F6 на себе (требование `dbd411e1`).
+ * (`isHidden`, `hidden` на корне, предок с `.hidden`/`inert`/`aria-hidden`) из
+ * обхода выпадает; единственная панель оставляет F6 на себе (требование `dbd411e1`).
  *
  * **Цель входа** (требование `7cf92fd8`, ветви — в {@link PanelTarget}):
  * сохранённый текущий элемент панели (контейнер каретки `current-element.ts`),
- * иначе заголовок, иначе первый фокусируемый элемент тела, иначе сама панель с
- * `tabindex=-1`. Тело свёрнутой панели недоступно: модуль помечает его `inert`
+ * иначе заголовок, иначе первый фокусируемый элемент тела (у панели без
+ * объявленного тела — разметки её корня), иначе сама панель с `tabindex=-1`. Тело свёрнутой панели недоступно: модуль помечает его `inert`
  * и `aria-hidden` (или владелец снимает его сам через `collapsible`), а
  * каретка/фокус из тела переезжают на заголовок (требование `6d842f7c`).
  *
@@ -206,6 +206,23 @@ function trackFocus(state: PanelState, target: EventTarget | null): void {
   if (node !== state.root) state.lastFocused = node;
 }
 
+/**
+ * Корень панели лежит в скрытом поддереве: у него или выше есть `inert` либо
+ * `aria-hidden="true"` (владелец убрал область из доступа — диалог, свёрнутая
+ * зона, неактивная вкладка). Такая панель из обхода выпадает, как и под
+ * `.hidden`-предком (обещание карты `lib/ui`, замечание приёмки 02a99e32).
+ */
+function inInertSubtree(root: HTMLElement): boolean {
+  let node: Element | null = root;
+  while (node !== null) {
+    const element = node as Element & { hasAttribute?: (name: string) => boolean };
+    if (element.hasAttribute?.('inert') === true) return true;
+    if (node.getAttribute?.('aria-hidden') === 'true') return true;
+    node = node.parentElement ?? null;
+  }
+  return false;
+}
+
 /** Панель не на экране: владелец скрыл её или скрыт сам корень. */
 function isHidden(state: PanelState): boolean {
   if (state.root.hidden === true) return true;
@@ -214,6 +231,7 @@ function isHidden(state: PanelState): boolean {
   const closest = (state.root as Element & { closest?: (selector: string) => Element | null })
     .closest;
   if (typeof closest === 'function' && closest.call(state.root, '.hidden') !== null) return true;
+  if (inInertSubtree(state.root)) return true;
   return state.spec.isHidden?.() === true;
 }
 
@@ -251,11 +269,17 @@ function isFocusableCandidate(element: HTMLElement): boolean {
   return FOCUSABLE_TAGS.has(tag);
 }
 
-/** Первый фокусируемый элемент тела в порядке DOM (хозяин может переопределить). */
-function firstFocusableIn(root: HTMLElement): HTMLElement | null {
+/**
+ * Первый фокусируемый элемент поддерева в порядке DOM. Вложенные объявленные
+ * панели пропускаются: у них своя цель входа, и запасной поиск по корню не
+ * должен забирать фокус из чужого региона (замечание приёмки 02a99e32).
+ */
+function firstFocusableIn(root: HTMLElement, ownerId?: PanelId): HTMLElement | null {
   for (const child of Array.from(root.children) as HTMLElement[]) {
+    const panelOwner = child.getAttribute?.('data-panel-id') ?? null;
+    if (ownerId !== undefined && panelOwner !== null && panelOwner !== ownerId) continue;
     if (isFocusableCandidate(child)) return child;
-    const nested = firstFocusableIn(child);
+    const nested = firstFocusableIn(child, ownerId);
     if (nested !== null) return nested;
   }
   return null;
@@ -263,7 +287,11 @@ function firstFocusableIn(root: HTMLElement): HTMLElement | null {
 
 function firstFocusableOf(state: PanelState): HTMLElement | null {
   if (state.spec.firstFocusable !== undefined) return state.spec.firstFocusable();
-  return state.body === null ? null : firstFocusableIn(state.body);
+  if (state.body !== null) return firstFocusableIn(state.body, state.spec.id);
+  // Тело не объявлено (панель видов, строка поиска — полоса без собственного
+  // контейнера): первый фокусируемый узел ищем по разметке самого корня, чтобы
+  // F6 встал на первую кнопку, а не на регион (требование `7cf92fd8`).
+  return firstFocusableIn(state.root, state.spec.id);
 }
 
 /* ------------------------------------------------------------------ *
