@@ -41,7 +41,8 @@ const SCREEN_TOKEN = '--layer-focus-ring-screen';
 /**
  * Снимок жёстких колец на экранном токене: файл → число объявлений-колец
  * (`outline*`, `border-color`, `border`, `box-shadow` с жёсткой ссылкой на
- * токен). Сумма — 16 (замер ревизии задачи 2bf4b53e).
+ * токен). Сумма — 17 (замер ревизии задачи 2bf4b53e; +1 — рамка каретки
+ * `lib/ui/current-element.css`, задача 5246bd93).
  *
  * Почему снимок, а не числовой порог: порог 12 не краснел на потерю 1–4 колец —
  * ровно так экранное выделение тихо сползает в мягкие заливки. Снимок требует
@@ -49,6 +50,8 @@ const SCREEN_TOKEN = '--layer-focus-ring-screen';
  * кольцо, новый файл, пропавший файл — всё краснит.
  */
 const SCREEN_RING_SNAPSHOT: Readonly<Record<string, number>> = {
+  // Рамка навигационной каретки — кольцо экранного слоя (задача 5246bd93).
+  'lib/ui/current-element.css': 1,
   'lib/ui/table.css': 2,
   'styles/editor.css': 3,
   'styles/filter-tree.css': 1,
@@ -247,7 +250,7 @@ describe('guard: роли токена фокуса — карта и экран
     const problems = screenRingSnapshotProblems(screens, SCREEN_RING_SNAPSHOT);
     assert.deepEqual(problems, [], `снимок колец экранов:\n${problems.join('\n')}`);
     const snapshotTotal = Object.values(SCREEN_RING_SNAPSHOT).reduce((sum, n) => sum + n, 0);
-    assert.equal(snapshotTotal, 16, 'снимок колец: ожидалось 16 объявлений на экранном токене');
+    assert.equal(snapshotTotal, 17, 'снимок колец: ожидалось 17 объявлений на экранном токене');
 
     // Мутация на РЕАЛЬНОМ файле: убрали ОДНО кольцо из хроники — снимок обязан
     // покраснеть (прежний порог 12 такую потерю не замечал).
@@ -265,7 +268,7 @@ describe('guard: роли токена фокуса — карта и экран
       `потеря одного кольца обязана краснить: ${oneLess.join(' | ') || 'нарушений нет'}`,
     );
     assert.ok(
-      oneLess.some((p) => p.includes('всего колец 15')),
+      oneLess.some((p) => p.includes('всего колец 16')),
       `сумма колец обязана покраснеть: ${oneLess.join(' | ') || 'нарушений нет'}`,
     );
 
@@ -278,7 +281,7 @@ describe('guard: роли токена фокуса — карта и экран
       `кольца файла вне снимка обязаны краснить: ${missingFile.join(' | ') || 'нарушений нет'}`,
     );
     assert.ok(
-      missingFile.some((p) => p.includes('всего колец 16, в снимке 11')),
+      missingFile.some((p) => p.includes('всего колец 17, в снимке 12')),
       `рассинхрон суммы обязан краснить: ${missingFile.join(' | ') || 'нарушений нет'}`,
     );
 

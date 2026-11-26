@@ -166,6 +166,9 @@ export const FOCUS_CONSUMERS: readonly FocusConsumer[] = [
   { file: 'lib/ui/table.css', selectors: ['.ui-table-cell-current'] },
   { file: 'lib/ui/table.css', selectors: ['.ui-table-focusable-current'] },
   { file: 'lib/ui/tree.css', selectors: ['.ui-tree-row--current'] },
+  // (3) каретка текущего элемента окна: рамка на списках/таблицах/деревьях
+  // (ADR d99c9d78, требование 85770e64, задача 5246bd93).
+  { file: 'lib/ui/current-element.css', selectors: ['.ui-caret-frame'] },
   // (3) редактор и модалки: текущие строки/ячейки списков
   { file: 'styles/editor.css', selectors: ['.table-list tr.selected td'] },
   { file: 'styles/editor.css', selectors: ['.table-list tr.current td'] },

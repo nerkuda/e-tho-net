@@ -103,6 +103,7 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
 | `nav-core.ts` | `NAV_KEY_ACTIONS`, `resolveNavAction`, `nextNavIndex`, `listTargetIndex`, `pickSpatialTarget`, `shouldDrawCurrentFrame`, `isEditingTarget` | **Общее ядро клавиатурной навигации** таблиц и списков: клавиши (включая `←/→` — колонки и `Ctrl+↑/↓` — свёрнутость), границы, Home/End, PgUp/PgDn, отсутствие выделения, выбор пространственной цели, отсечка полей ввода | ADR `fadf99e0`, требование `93115633`, задача `7893e429`, задача `15236418` |
 | `list.ts` | `createListNav` | **Общий компонент списка**: навигация списков (лента «Дневника», библиотека «Публикаций») через ядро; разметку caller рисует keyed-сверкой. `ListNavHandle.handleKey` — программный вход того же обработчика для моста поля поиска | ADR `fadf99e0`, требование `93115633`, задача `7893e429`, ошибка `be095da7` |
 | `search-nav.ts` | `bindSearchNav`, `SearchNavTarget`, `SEARCH_NAV_KEYS`, `SEARCH_NAV_CONTEXT_ID` | **Мост «поле поиска → навигация списка»**: ↑/↓/Enter и `Ctrl+↑/↓` (с модификаторами) из первой строки поиска уходят в `handleKey` штатного списка через общеклиентский диспетчер; своих правил клавиш и локальных `keydown` нет, фокус остаётся в поле. `←/→` намеренно не передаются — каретка поля (решение — карточка моста). Наличие моста у списков с поиском проверяет `guard-list-nav` | требование `11ddd910`, стандарт `b6b2821d`, ошибка `58981cf5`, ADR `fadf99e0`, задача `15236418` |
+| `current-element.ts` / `current-element.css` | `registerCaretContainer`, `unregisterCaretContainer`, `setCurrent`, `getCurrent`, `restoreCaret`, `currentCaret`, `applyCaretFrame`, `clearCaret`, `onCaretChange`, `CARET_FRAME_CLASS`, `currentElementInternals`, типы `Caret*`/`SetCurrentOptions` | **Навигационная каретка — «текущий элемент окна»**: одна позиция `{containerId, key}` на активное окно, две механики контейнера (`roving` tabindex / `aria-activedescendant`), один класс рамки `.ui-caret-frame`, персист позиции per-контейнер колбэками владельца (`ui_state`, L4 / L4+tab), правило двухрамочности через `shouldDrawCurrentFrame`. Клавиш не заводит — правила в `nav-core.ts`. Зависимости и единственность класса стережёт `guard-caret-module` | ADR `d99c9d78`, element `c2e1a8d5`, требования `0a3a15d4`/`85770e64`/`b369b777`/`e45dfd2a`/`b55a1d87`/`6136196f`/`2699cf7a`/`82b1ab9b`, задача `5246bd93` |
 | `drag-list.ts` / `drag-list.css` | `createDragList`, `dragHandle`, классы `DRAG_*` | **Общий drag-фасад ручного порядка**: сортируемый список поверх `createListNav` — pointer-драг с порогом, клон-призрак, линии вставки, авто-скролл, отмена `Escape` (`cancelOnEscape`) и клавиатурный сдвиг `Alt+↑/↓` (действия ядра `moveUp`/`moveDown`). Группа — «соседи одного родителя»; drag-логика только здесь | задача `d13fd645`, ADR `fadf99e0`, задача `223f7d50` |
 | `drag-tree.ts` / `drag-tree.css` | `createDragTree`, `resolveDragTreeRowTarget`, `DRAG_TREE_OVER_EMPTY_CLASS`, интерфейсы `DragTree*` | **Общий drag-фасад кросс-группового переноса узлов дерева**: pointer-жест с порогом, клон-призрак, авто-скролл, подсветка цели (`before`/`after`/`empty`), `Shift`-признак копирования, отмена `Escape` через `lib/keymap`; цель броска (`groupId`, `index`) резолвит адаптер вызывающего. Нужен там, где контракт `drag-list` («порядок одной группы») недостаточен; цели пересчитываются по точке `pointerup` | задача `31b228f0`, ADR `442e7ff5`, ADR `e538090f` |
 | `keyed-list.ts` | `reconcileKeyed`, `DEFAULT_KEY_ATTR` | Инкрементальная сверка списка по ключу (identity неизменных узлов) | задача `6952c619`, ADR keyed-обновления |
@@ -140,8 +141,10 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
 прочих экранах (отбор, таблицы, дневник, события, публикации, модалки).
 Потребители берут цвет только цепочкой
 `var(--layer-focus-stripe, var(--focus-accent, var(--accent)))`; мягкий фон
-выделения — `color-mix` от неё. Реестр потребителей и запрет литералов —
-сторож `guard-focus-color-consumers`.
+выделения — `color-mix` от неё. Кольца экранов (в том числе рамка
+навигационной каретки `.ui-caret-frame`) — цепочкой
+`var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)))`.
+Реестр потребителей и запрет литералов — сторож `guard-focus-color-consumers`.
 
 **Шкалы оформления** (требование `0dddd939`, сторож `guard-ui-tokens`):
 
@@ -191,4 +194,6 @@ CSS фасадов. Порядок внутри `register.ts` значим (см
 `guard-ui-discoverability`, `guard-ui-hit-area`, `guard-ui-container`,
 `guard-ui-tokens`, `guard-ui-theme-tokens`, `guard-ui-user-tokens`, `guard-ui-i18n`,
 `guard-ui-licenses`, `guard-ui-dialog`, `guard-ui-icons`, `guard-keyed-lists`,
-`guard-list-nav`, `guard-drag-channel`.
+`guard-list-nav`, `guard-drag-channel`, `guard-caret-module` (навигационная
+каретка: зависимости модуля `current-element.ts`, отсутствие перехвата клавиш,
+единственность класса `.ui-caret-frame`).

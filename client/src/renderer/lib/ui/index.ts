@@ -256,6 +256,35 @@ export type { NavAction, NavKeyModifiers, NavIndexOptions } from './nav-core.js'
 export { SEARCH_NAV_CONTEXT_ID, SEARCH_NAV_KEYS, bindSearchNav } from './search-nav.js';
 export type { SearchNavTarget } from './search-nav.js';
 
+// Навигационная каретка — «текущий элемент окна» (ТП «Навигационная модель»,
+// ADR d99c9d78, element c2e1a8d5, задача 5246bd93): единственный владелец
+// понятия «на этот элемент применятся клавиши». Одна каретка на окно, две
+// механики (roving tabindex / aria-activedescendant), один класс рамки и
+// персист позиции per-контейнер колбэками владельца. Клавиш не заводит —
+// правила остаются в nav-core.ts.
+export {
+  CARET_FRAME_CLASS,
+  applyCaretFrame,
+  clearCaret,
+  currentCaret,
+  currentElementInternals,
+  getCurrent,
+  onCaretChange,
+  registerCaretContainer,
+  restoreCaret,
+  setCurrent,
+  unregisterCaretContainer,
+} from './current-element.js';
+export type {
+  CaretContainerOptions,
+  CaretKey,
+  CaretListener,
+  CaretMechanic,
+  CaretPersist,
+  CaretPosition,
+  SetCurrentOptions,
+} from './current-element.js';
+
 // Диапазонный ползунок — единый фасад (задача ea1b5f14): владелец задаёт
 // границы/шаг/начальное значение и обработчики, фасад владеет разметкой, ARIA
 // и показом текущего значения. Своих `<input type="range">` в экранах нет —

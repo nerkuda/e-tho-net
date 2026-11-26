@@ -89,6 +89,11 @@ import './table.css';
 // дерева данных (`.ui-tree*`, задача d1c15a2d, требование 0086037c).
 import './tree.css';
 
+// Каретка текущего элемента окна — единственная рамка каретки на прочих
+// поверхностях (`.ui-caret-frame`, ADR d99c9d78, element c2e1a8d5, задача
+// 5246bd93). Ставит класс только `./current-element.ts`.
+import './current-element.css';
+
 // Generic-чип-лист — чипы выбранных значений с крестиком снятия и поле
 // добавления (`.ui-chip*`, требование d1cd2095).
 import './chip-list.css';
