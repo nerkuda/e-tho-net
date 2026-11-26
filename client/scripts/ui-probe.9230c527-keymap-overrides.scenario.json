@@ -1,0 +1,297 @@
+{
+  "name": "9230c527-keymap-overrides",
+  "description": "Задача 9230c527 (клиентская часть ТП «Хранение переназначений», версия 0.17.1): загрузка keymap_overrides с сервера, приоритет над legacy comment_hotkeys, миграция старого ключа, устойчивость к негодным записям и сброс к умолчаниям. Доказательство — поведение клавиатуры в поле комментария (Ctrl+B у действия comment.bold): умолчание реестра, legacy-переназначение из comment_hotkeys, переназначение из keymap_overrides (как после перезапуска на другой машине), пустая и мусорная карта. Команда: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9230c527-keymap-overrides.scenario.json --out .tmp/9230c527/keymap-overrides",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought", "click": "[data-id=\"{{thoughtId}}\"].cloud" },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "settings-have-no-keys",
+      "probe": "(async () => { const s = await window.etn.me.getSettings(); return { overrides: s.keymap_overrides ?? null, legacy: s.comment_hotkeys ?? null }; })()",
+      "expect": { "overrides": null, "legacy": null }
+    },
+    {
+      "name": "comment-visible",
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('{{seedComment}}') === true"
+    },
+    { "name": "enter-edit-default", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-default",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-default", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "default-chord", "key": "b", "modifiers": ["ctrl"] },
+    {
+      "name": "default-chord-works",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": true
+    },
+    { "name": "cancel-default", "key": "Escape" },
+    {
+      "name": "view-mode-default",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    {
+      "name": "seed-legacy-comment-hotkeys",
+      "api": {
+        "name": "seed-legacy-comment-hotkeys",
+        "method": "PUT",
+        "path": "/users/me/settings/comment_hotkeys",
+        "body": { "value": { "comment.bold": "Ctrl+Alt+B" } },
+        "expression": "data.value['comment.bold']"
+      },
+      "expect": "Ctrl+Alt+B"
+    },
+    {
+      "name": "reload-after-legacy",
+      "probe": "(() => { window.__etnReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "legacy-loaded-restore",
+      "timeout": 40000,
+      "waitFor": "window.__etnReload === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "cloud-after-legacy",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought-after-legacy", "click": "[data-id=\"{{thoughtId}}\"].cloud" },
+    {
+      "name": "thought-after-legacy",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    { "name": "enter-edit-legacy", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-legacy",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-legacy", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "legacy-chord", "key": "b", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "legacy-chord-works",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": true
+    },
+    { "name": "cancel-legacy", "key": "Escape" },
+    {
+      "name": "view-mode-legacy",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    { "name": "enter-edit-legacy-suppressed", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-legacy-suppressed",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-legacy-suppressed", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "default-chord-legacy-suppressed", "key": "b", "modifiers": ["ctrl"] },
+    {
+      "name": "default-chord-silent-under-legacy",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": false
+    },
+    { "name": "cancel-legacy-suppressed", "key": "Escape" },
+    {
+      "name": "view-mode-legacy-suppressed",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    {
+      "name": "write-keymap-overrides",
+      "api": {
+        "name": "write-keymap-overrides",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": {
+          "value": { "comment.bold": "Ctrl+Shift+Alt+B", "future.action": "Ctrl+Alt+F" }
+        },
+        "expression": "data.value['comment.bold']"
+      },
+      "expect": "Ctrl+Shift+Alt+B"
+    },
+    {
+      "name": "server-keeps-both-keys",
+      "api": {
+        "name": "server-keeps-both-keys",
+        "method": "GET",
+        "path": "/users/me/settings",
+        "expression": "[data.keymap_overrides, data.comment_hotkeys]"
+      },
+      "expect": [
+        { "comment.bold": "Ctrl+Shift+Alt+B", "future.action": "Ctrl+Alt+F" },
+        { "comment.bold": "Ctrl+Alt+B" }
+      ]
+    },
+    {
+      "name": "reload-after-overrides",
+      "probe": "(() => { window.__etnReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "overrides-loaded-restore",
+      "timeout": 40000,
+      "waitFor": "window.__etnReload === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "cloud-after-overrides",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought-after-overrides", "click": "[data-id=\"{{thoughtId}}\"].cloud" },
+    {
+      "name": "thought-after-overrides",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    { "name": "enter-edit-legacy-quiet", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-legacy-quiet",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-legacy-quiet", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "legacy-chord-quiet", "key": "b", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "legacy-chord-silent-under-overrides",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": false
+    },
+    { "name": "cancel-legacy-quiet", "key": "Escape" },
+    {
+      "name": "view-mode-legacy-quiet",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    { "name": "enter-edit-override", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-override",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-override", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "override-chord", "key": "b", "modifiers": ["ctrl", "shift", "alt"] },
+    {
+      "name": "override-chord-works",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": true
+    },
+    { "name": "cancel-override", "key": "Escape" },
+    {
+      "name": "view-mode-override",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    {
+      "name": "reset-to-empty-map",
+      "api": {
+        "name": "reset-to-empty-map",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": { "value": {} },
+        "expression": "Object.keys(data.value).length"
+      },
+      "expect": 0
+    },
+    {
+      "name": "reload-after-empty",
+      "probe": "(() => { window.__etnReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "empty-map-restore",
+      "timeout": 40000,
+      "waitFor": "window.__etnReload === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "cloud-after-empty",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought-after-empty", "click": "[data-id=\"{{thoughtId}}\"].cloud" },
+    {
+      "name": "thought-after-empty",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    { "name": "enter-edit-empty", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-empty",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-empty", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "default-chord-after-empty", "key": "b", "modifiers": ["ctrl"] },
+    {
+      "name": "defaults-back-after-empty-map",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": true
+    },
+    { "name": "cancel-empty", "key": "Escape" },
+    {
+      "name": "view-mode-empty",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    {
+      "name": "write-junk-map",
+      "api": {
+        "name": "write-junk-map",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": { "value": { "bogus.action": "Ctrl+Q", "comment.italic": "Ctrl" } },
+        "expression": "Object.keys(data.value).length"
+      },
+      "expect": 2
+    },
+    {
+      "name": "reload-after-junk",
+      "probe": "(() => { window.__etnReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "junk-restore",
+      "timeout": 40000,
+      "waitFor": "window.__etnReload === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "cloud-after-junk",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought-after-junk", "click": "[data-id=\"{{thoughtId}}\"].cloud" },
+    {
+      "name": "thought-after-junk",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    { "name": "enter-edit-junk", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode-junk",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    { "name": "select-all-junk", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "default-chord-after-junk", "key": "b", "modifiers": ["ctrl"] },
+    {
+      "name": "defaults-kept-under-junk-map",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": true
+    },
+    { "name": "cancel-junk", "key": "Escape" },
+    {
+      "name": "view-mode-junk",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    }
+  ]
+}
