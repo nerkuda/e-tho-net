@@ -59,6 +59,7 @@ import { badge } from './badge.js';
 import { iconButton, uiButton } from './button.js';
 import { choiceControl } from './choice-row.js';
 import { collapsibleSection, type CollapsibleSection } from './collapsible.js';
+import { applyCaretFrame } from './current-element.js';
 import { loadingState } from './empty-state.js';
 import { svgIcon } from './icon.js';
 import { reconcileKeyed } from './keyed-list.js';
@@ -442,6 +443,12 @@ export interface TaskPanelOptions {
    */
   headless?: boolean;
   /**
+   * Текущая строка сменилась штатной навигацией списка (стрелки, клик).
+   * Токен — `kind:key` (тот же адрес, что у каретки панели). Экран переводит его
+   * в `current-element.ts`; сама панель каретку не ведёт.
+   */
+  onCurrentRowChange?(token: string | null): void;
+  /**
    * Фабрика правки строки задачи — КОМПОНЕНТА РЕДАКТИРОВАНИЯ КОММЕНТАРИЯ
    * (0.16.1, задача `cfb8cb72`, пункт 1). Даёт экран: `lib/ui` не тянет
    * CodeMirror. Не задана — двойной клик по строке правку не открывает.
@@ -479,6 +486,12 @@ export interface TaskPanelHandle {
   panelHeight(): number | null;
   /** Запомнить высоту панели (пишет `ui_state` и CSS-переменную). */
   setPanelHeight(height: number): void;
+  /** Ключи видимых строк в порядке обхода — адреса каретки (`kind:key`). */
+  caretKeys(): string[];
+  /** Узел строки по адресу каретки; `null` — строки нет или она скрыта. */
+  caretElement(token: string): HTMLElement | null;
+  /** Сделать строку текущей штатной навигацией списка (без фокуса по умолчанию). */
+  setCurrentRow(token: string, options?: { reveal?: boolean; focus?: boolean }): void;
 }
 
 /** Подпись пункта сдвига в меню «Перенести»/«Отложить». */
@@ -1688,39 +1701,57 @@ export function mountTaskPanel(
     return root.querySelector<HTMLElement>(`[${TABLE_ROW_KEY_ATTR}="${cssEscape(entry.key)}"]`);
   }
 
-  nav = createListNav<PanelEntry>(root, {
-    entries,
-    tokenOf: (entry) => `${entry.kind}:${entry.key}`,
-    elementOf,
-    applyHighlight: (entry) => {
-      for (const node of Array.from(root.querySelectorAll<HTMLElement>('.is-current'))) {
-        node.classList.remove('is-current');
-      }
-      if (entry === null) return;
-      elementOf(entry)?.classList.add('is-current');
-    },
-    onClick: (target) => {
-      const row = target.closest?.(`[${TABLE_ROW_KEY_ATTR}]`) as HTMLElement | null;
-      if (row === null) return;
-      const key = row.getAttribute(TABLE_ROW_KEY_ATTR) ?? '';
-      const entry = entries().find((item) => item.key === key);
-      if (entry !== undefined) nav?.setCurrent(entry);
-    },
-    onActivate: (entry) => {
-      if (entry.kind !== 'task' || view === null) return;
-      for (const section of view.taskSections) {
-        const row = sectionRows(section).find((item) => item.key === entry.key);
-        if (row === undefined) continue;
-        if (actions.openRowSource !== undefined) {
-          actions.openRowSource(row);
+  /** Адрес строки для каретки: `kind:key` (задача и напоминание не смешиваются). */
+  function tokenOfEntry(entry: PanelEntry): string {
+    return `${entry.kind}:${entry.key}`;
+  }
+
+  /** Запись по адресу каретки или `null` — строки больше нет/она скрыта. */
+  function entryOfToken(token: string): PanelEntry | null {
+    return entries().find((entry) => tokenOfEntry(entry) === token) ?? null;
+  }
+
+  nav = createListNav<PanelEntry>(
+    root,
+    {
+      entries,
+      tokenOf: tokenOfEntry,
+      elementOf,
+      applyHighlight: (entry) => {
+        for (const node of Array.from(root.querySelectorAll<HTMLElement>('.is-current'))) {
+          node.classList.remove('is-current');
+        }
+        if (entry === null) return;
+        elementOf(entry)?.classList.add('is-current');
+      },
+      onClick: (target) => {
+        const row = target.closest?.(`[${TABLE_ROW_KEY_ATTR}]`) as HTMLElement | null;
+        if (row === null) return;
+        const key = row.getAttribute(TABLE_ROW_KEY_ATTR) ?? '';
+        const entry = entries().find((item) => item.key === key);
+        if (entry !== undefined) nav?.setCurrent(entry);
+      },
+      onActivate: (entry) => {
+        if (entry.kind !== 'task' || view === null) return;
+        for (const section of view.taskSections) {
+          const row = sectionRows(section).find((item) => item.key === entry.key);
+          if (row === undefined) continue;
+          if (actions.openRowSource !== undefined) {
+            actions.openRowSource(row);
+            return;
+          }
+          const day = row.due ?? row.periodFrom;
+          if (day !== null) actions.openDay(day);
           return;
         }
-        const day = row.due ?? row.periodFrom;
-        if (day !== null) actions.openDay(day);
-        return;
-      }
+      },
     },
-  });
+    {
+      onCurrentChange: (entry) => {
+        options.onCurrentRowChange?.(entry === null ? null : tokenOfEntry(entry));
+      },
+    },
+  );
 
   /** Отрисовать снимок панели (keyed-сверка групп, подгрупп и строк). */
   function render(next: TaskPanelView): void {
@@ -1793,6 +1824,9 @@ export function mountTaskPanel(
       renderSections(reminderGroup.sections, next.reminderSections, 'reminder');
     }
     nav?.refresh();
+    // Строки пересобраны — рамка каретки переносится на новые узлы (панель
+    // «Задачи» — контейнер каретки, элемент af1b8485).
+    applyCaretFrame();
   }
 
   /**
@@ -2001,6 +2035,17 @@ export function mountTaskPanel(
       actions.setPanelHeight?.(height);
       applyPanelHeight();
       nav?.refresh();
+    },
+    caretKeys(): string[] {
+      return entries().map(tokenOfEntry);
+    },
+    caretElement(token: string): HTMLElement | null {
+      const entry = entryOfToken(token);
+      return entry === null ? null : elementOf(entry);
+    },
+    setCurrentRow(token: string, options: { reveal?: boolean; focus?: boolean } = {}): void {
+      const entry = entryOfToken(token);
+      if (entry !== null) nav?.setCurrent(entry, options);
     },
   };
 }

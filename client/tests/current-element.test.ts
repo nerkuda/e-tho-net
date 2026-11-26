@@ -352,6 +352,37 @@ describe('каретка: индикация не смешивается с фо
     assert.equal(hasFrame(row), false, 'роль каретки исполняет focus-ring');
   });
 
+  it('позиция внутри inert-поддерева рамку не рисует (тело свёрнутой панели)', () => {
+    const root = new ShimElement('div') as unknown as El;
+    const body = new ShimElement('div') as unknown as El;
+    const row = new ShimElement('div', 'ui-row') as unknown as El;
+    root.append(body as unknown as Node);
+    (body as unknown as ShimElement).append(row as unknown as ShimElement);
+    registerCaretContainer({
+      id: 'hidden',
+      mechanic: 'roving',
+      root,
+      keys: () => ['r'],
+      elementOf: () => row,
+    });
+    setActive(root);
+    setCurrent('hidden', 'r');
+    assert.equal(hasFrame(row), true);
+
+    body.setAttribute('inert', '');
+    applyCaretFrame();
+    assert.equal(hasFrame(row), false, 'в inert-теле каретка не светится');
+
+    body.setAttribute('aria-hidden', 'true');
+    body.removeAttribute('inert');
+    applyCaretFrame();
+    assert.equal(hasFrame(row), false, 'aria-hidden-предок тоже скрывает');
+
+    body.removeAttribute('aria-hidden');
+    applyCaretFrame();
+    assert.equal(hasFrame(row), true, 'тело снова доступно — каретка на месте');
+  });
+
   it('элемент, открытый в редакторе, рамку каретки не получает (ADR e6d48e09)', () => {
     const fixture = makeFixture(['a', 'b']);
     let opened: string | null = 'a';

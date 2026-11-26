@@ -180,6 +180,53 @@ describe('панельное дерево: порядок обхода', () => {
     assert.equal(activePanel(), 'only');
   });
 
+  it('фокус в панели делает её активной: следующий обход идёт от неё', () => {
+    const a = makePanel('a');
+    a.body.append(makeElement('button'));
+    const b = makePanel('b');
+    const button = makeElement('button');
+    b.body.append(button);
+
+    // Клик в тело второй панели без F6 — она активна.
+    setActive(button);
+    assert.equal(prevPanel(), true);
+    assert.equal(activePanel(), 'a', 'Shift+F6 из b ведёт в a, а не замыкает на b');
+  });
+
+  it('фокус внутри вложенной панели выбирает самую глубокую', () => {
+    makePanel('editor');
+    const tasks = makePanel('tasks', { parentId: 'editor', collapsible: true });
+    const row = makeElement('div');
+    tasks.body.append(row);
+
+    shim(tasks.root).emit('focusin', { target: row });
+    assert.equal(activePanel(), 'tasks');
+    assert.equal(prevPanel(), true);
+    assert.equal(activePanel(), 'editor', 'родитель вложенной панели');
+    assert.equal(nextPanel(), true);
+    assert.equal(activePanel(), 'tasks', 'и обратно в ребёнка');
+  });
+
+  it('панель без контейнера входит на последний узел, где был фокус', () => {
+    const panel = makePanel('toolbar');
+    const first = makeElement('button');
+    const second = makeElement('button');
+    panel.body.append(first, second);
+
+    nextPanel();
+    assert.equal(isFocused(first), true, 'первый вход — первый фокусируемый');
+    // Пользователь ушёл на вторую кнопку; панель это помнит.
+    shim(panel.root).emit('focusin', { target: second });
+    assert.equal(activePanel(), 'toolbar');
+
+    makePanel('other');
+    nextPanel();
+    assert.equal(activePanel(), 'other');
+    prevPanel();
+    assert.equal(activePanel(), 'toolbar');
+    assert.equal(isFocused(second), true, 'возврат — на сохранённый текущий узел');
+  });
+
   it('без панелей нажатие не обработано (F6 не перехватывается)', () => {
     assert.equal(hasPanels(), false);
     assert.equal(nextPanel(), false);
@@ -239,6 +286,28 @@ describe('панельное дерево: цель входа', () => {
     nextPanel();
     assert.deepEqual(currentCaret(), { containerId: 'panel-list', key: 'only' });
     assert.equal(isFocused(row), true);
+  });
+
+  it('панель-список без сохранённой позиции встаёт на первую строку, а не на заголовок', () => {
+    const root = makeElement('div');
+    const rows = new Map([
+      ['first', makeElement('div')],
+      ['second', makeElement('div')],
+    ]);
+    registerCaretContainer({
+      id: 'tasks',
+      mechanic: 'roving',
+      root,
+      keys: () => [...rows.keys()],
+      elementOf: (key) => rows.get(key) ?? null,
+    });
+    makePanel('tasks', { root, caretContainerId: 'tasks', collapsible: true });
+
+    // Сценарий «Основное без мыши»: F6 из комментария — каретка на строке задач.
+    nextPanel();
+    assert.deepEqual(currentCaret(), { containerId: 'tasks', key: 'first' });
+    assert.equal(isFocused(rows.get('first')!), true);
+    assert.equal(hasFrame(rows.get('first')!), true);
   });
 
   it('заголовок интерактивен — фокус на него; у сворачиваемой панели он кнопка', () => {

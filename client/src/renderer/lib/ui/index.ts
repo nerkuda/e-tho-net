@@ -268,6 +268,7 @@ export {
   clearCaret,
   currentCaret,
   currentElementInternals,
+  firstCaretKey,
   getCurrent,
   onCaretChange,
   registerCaretContainer,

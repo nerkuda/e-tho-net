@@ -2495,6 +2495,13 @@ export const en = {
   'workspace.tab.noAccessWithId': 'No access to network %1',
   'workspace.tab.inaccessible':
     'The network opened in this tab is no longer available (you were removed from members or the network was deleted).',
+  // Рабочие панели (элемент af1b8485, задача 02a99e32): подписи регионов.
+  'panel.workspace.toolbar': 'View toolbar',
+  'panel.workspace.search': 'Search row',
+  'panel.workspace.selection': 'Selected thoughts',
+  'panel.workspace.canvas': 'Canvas',
+  'panel.workspace.editor': 'Editor',
+  'panel.workspace.tasks': 'Tasks',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)

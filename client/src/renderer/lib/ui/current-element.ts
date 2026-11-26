@@ -257,6 +257,22 @@ function reveal(element: HTMLElement): void {
   element.scrollIntoView?.({ block: 'nearest' });
 }
 
+/**
+ * Узел лежит в скрытом поддереве (`inert`/`aria-hidden`) до корня контейнера:
+ * рамка каретки там не рисуется — тела свёрнутых панелей недоступны, и
+ * «осиротевшая» позиция не должна светиться внутри (хвост 9f500b76).
+ */
+function inHiddenSubtree(element: HTMLElement, root: HTMLElement): boolean {
+  let node: Element | null = element;
+  while (node !== null) {
+    if (node.hasAttribute?.('inert') === true) return true;
+    if (node.getAttribute?.('aria-hidden') === 'true') return true;
+    if (node === root) return false;
+    node = node.parentElement ?? null;
+  }
+  return false;
+}
+
 /** Нарисовать каретку по текущей позиции; снимает прежнюю рамку. */
 function paint(): void {
   clearPainted();
@@ -269,6 +285,7 @@ function paint(): void {
   if (position.key !== null && !shouldDrawCurrentFrame(position.key, openedKeyOf(state))) {
     return; // элемент открыт в редакторе — остаётся его сплошная рамка
   }
+  if (inHiddenSubtree(element, root)) return; // тело свёрнутой панели не показывает каретку
   if (carriesFocusRing(element, root)) return; // роль каретки исполняет focus-ring
   element.classList.add(CARET_FRAME_CLASS);
   painted.add(element);
@@ -392,6 +409,15 @@ export function restoreCaret(containerId: string, options: SetCurrentOptions = {
  */
 export function getCurrent(containerId: string): CaretKey {
   return containers.get(containerId)?.lastKey ?? null;
+}
+
+/**
+ * Первый ключ контейнера в порядке показа либо `null` (контейнер не объявлен или
+ * пуст). Нужен выбору цели входа F6: у панели-списка с элементами «текущий по
+ * умолчанию» — первая строка, а не её заголовок (сценарий `1f0a1bf0`).
+ */
+export function firstCaretKey(containerId: string): CaretKey {
+  return containers.get(containerId)?.options.keys()[0] ?? null;
 }
 
 /** Текущая позиция каретки окна; `null` — каретка не установлена. */

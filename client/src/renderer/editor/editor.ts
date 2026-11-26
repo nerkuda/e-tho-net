@@ -121,7 +121,13 @@ import {
   type TypeChangeFacts,
 } from '../lib/type-definitions.js';
 import { patchFocusEdge, store } from '../state.js';
-import { groupSection, setCollapseChangeHandler, type GroupSpec } from './group.js';
+import {
+  groupSection,
+  getGroupHandle,
+  setCollapseChangeHandler,
+  setGroupExpanded,
+  type GroupSpec,
+} from './group.js';
 import { rowSplitter } from './splitter.js';
 import { applyTabGroupClamp, setClampRoot } from './list-heights.js';
 import { registerCommentSections } from './comments.js';
@@ -129,6 +135,7 @@ import { registerEditorTasksSection } from './tasks-panel.js';
 import { registerAttachmentsTab } from './attachments.js';
 import { registerPropertiesGroup } from './properties.js';
 import { registerLinksTab } from './links-tab.js';
+import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
 import { registerGraphTab } from './graph-tab.js';
 import { registerMetadataTab } from './metadata-tab.js';
 import {
@@ -177,13 +184,7 @@ export interface EditorContext {
 
 /** Editor tab ids (08-ui-spec.md §6.3, задача 8ab775d9). */
 export type EditorTabId =
-  | 'main'
-  | 'properties'
-  | 'attachments'
-  | 'links'
-  | 'chrono'
-  | 'graph'
-  | 'metadata';
+  'main' | 'properties' | 'attachments' | 'links' | 'chrono' | 'graph' | 'metadata';
 
 /**
  * Lifecycle of ONE cached editor pane. A pane is detached from the DOM while
@@ -212,10 +213,7 @@ export interface TabPaneLifecycle {
 }
 
 /** Builds the content of one tab for the current entity. */
-export type TabContentBuilder = (
-  ctx: EditorContext,
-  lifecycle: TabPaneLifecycle,
-) => HTMLElement;
+export type TabContentBuilder = (ctx: EditorContext, lifecycle: TabPaneLifecycle) => HTMLElement;
 
 /** Resolves a tab's `(N)` badge count for the current entity. */
 export type TabCountLoader = (ctx: EditorContext) => Promise<number | undefined>;
@@ -631,7 +629,10 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
     .then((thought) => {
       const target = store.state.editorTarget;
       if (target?.kind === 'thought' && target.id === id) {
-        store.update({ editorTarget: { kind: 'thought', id, thought }, structuresActiveThought: thought });
+        store.update({
+          editorTarget: { kind: 'thought', id, thought },
+          structuresActiveThought: thought,
+        });
       }
     })
     .catch(() => {
@@ -1132,7 +1133,10 @@ export function mountEditor(editorHost: HTMLElement): void {
     onQueryInvalidated((prefix) => {
       const ctx = renderCtx;
       if (ctx === null) return;
-      if (prefix !== queryKeys.attachmentsAll() && prefix !== queryKeys.attachments(ctx.ownerType, ctx.ownerId)) {
+      if (
+        prefix !== queryKeys.attachmentsAll() &&
+        prefix !== queryKeys.attachments(ctx.ownerType, ctx.ownerId)
+      ) {
         return;
       }
       refreshTabCount('attachments');
@@ -1327,6 +1331,38 @@ function buildTabPane(id: EditorTabId): HTMLElement {
     // Пустая панель «Задачи» скрывает свою зону (событие из тела панели):
     // комментарий остаётся один и занимает вкладку.
     root.addEventListener('etn:zone-visibility', () => relayout());
+    // Панель «Задачи» — сворачиваемый регион дерева F6 (элемент af1b8485,
+    // задача 02a99e32): заголовок группы — кнопка панели, тело — её текущая
+    // разметка (при раскрытии `collapsible` пересобирает тело — переобъявляем).
+    const declareGroupPanels = (): void => {
+      specs.forEach((spec, index) => {
+        if (spec.panel === undefined) return;
+        const group = groups[index];
+        if (group === undefined) return;
+        const header = group.querySelector(':scope > .group-header') as HTMLElement | null;
+        declarePanel({
+          id: spec.panel.id,
+          parentId: spec.panel.parentId,
+          labelKey: spec.panel.labelKey,
+          root: group,
+          ...(header !== null ? { header } : {}),
+          ...(bodyOf(group) !== null ? { body: bodyOf(group)! } : {}),
+          collapsible: true,
+          getCollapsed: () => getGroupHandle(group)?.collapsed() ?? false,
+          setCollapsed: (collapsed) => {
+            setGroupExpanded(group, !collapsed);
+          },
+          isHidden: () =>
+            group.isConnected === false || group.hidden || group.closest('.hidden') !== null,
+        });
+      });
+    };
+    declareGroupPanels();
+    for (const group of groups) group.addEventListener('etn:toggled', declareGroupPanels);
+    root.addEventListener('etn:zone-visibility', declareGroupPanels);
+    lifecycle.onDispose(() => {
+      for (const spec of specs) if (spec.panel !== undefined) removePanel(spec.panel.id);
+    });
     relayout();
     pane.append(root);
     return pane;
@@ -1712,7 +1748,9 @@ function updateTitleEl(ctx: EditorContext | null): void {
   if (ctx !== null && ctx.ownerType === 'thought' && ctx.thought?.marked_for_deletion === true) {
     titleEl.append(buildTrashTitleMark(ctx.thought));
   }
-  titleEl.append(ctx === null ? '' : ctx.ownerType === 'link' ? t('editor.link') : t('editor.thought'));
+  titleEl.append(
+    ctx === null ? '' : ctx.ownerType === 'link' ? t('editor.link') : t('editor.thought'),
+  );
 }
 
 /**
@@ -1879,11 +1917,7 @@ async function render(): Promise<void> {
       renderCtx = null;
     }
     titleEl.textContent = t('publication.card.title');
-    showPublicationTarget(
-      { scrollBox },
-      pubTarget.id,
-      pubTarget.publication,
-    );
+    showPublicationTarget({ scrollBox }, pubTarget.id, pubTarget.publication);
     return;
   }
   if (lastPublicationSignature !== '') {
@@ -1960,9 +1994,7 @@ async function render(): Promise<void> {
           ownerId: ctx.ownerId,
           layerId: store.state.currentLayer?.id ?? null,
           version:
-            ctx.ownerType === 'thought'
-              ? (ctx.thought?.version ?? '')
-              : (ctx.link?.version ?? ''),
+            ctx.ownerType === 'thought' ? (ctx.thought?.version ?? '') : (ctx.link?.version ?? ''),
           typeId: ctxTypeId(ctx),
         };
 
@@ -2357,8 +2389,7 @@ function focusEditorComment(
     // старой мысли не должно приниматься за целевое (блокер 4 ea1b5f14).
     const renderedOwnerId =
       renderCtx !== null && renderCtx.ownerType === 'thought' ? renderCtx.ownerId : null;
-    const field =
-      scrollBox?.querySelector<HTMLElement>('.ui-comment .md-field') ?? null;
+    const field = scrollBox?.querySelector<HTMLElement>('.ui-comment .md-field') ?? null;
     const step = commentFocusStep({
       renderedOwnerId,
       thoughtId,
@@ -2744,7 +2775,10 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
   setTooltip(iconBox, t('contextMenu.editIcon'));
   iconBox.addEventListener('click', () => void changeThoughtIcon(thought));
 
-  const titleArea = fieldTextarea({ extraClass: 'editor-title-input', bare: true }) as HTMLTextAreaElement;
+  const titleArea = fieldTextarea({
+    extraClass: 'editor-title-input',
+    bare: true,
+  }) as HTMLTextAreaElement;
   titleArea.value = thought.title;
   titleArea.maxLength = 400;
   titleArea.rows = 1;
@@ -3047,10 +3081,7 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
  * (ошибка 53d21e82). Второго тоста на штатный отказ фокуса нет: его уже
  * показал помощник.
  */
-function focusOnMapFromMenu(
-  focusOnMap: (id: string) => Promise<void>,
-  thoughtId: string,
-): void {
+function focusOnMapFromMenu(focusOnMap: (id: string) => Promise<void>, thoughtId: string): void {
   if (!canSave()) {
     offlineNotice();
     return;
@@ -3225,7 +3256,10 @@ function buildThoughtHeaderLoading(thoughtId: string): HTMLElement {
   iconBox.append(svgIcon('loader', 18));
   topRow.append(iconBox);
 
-  const titleArea = fieldTextarea({ extraClass: 'editor-title-input', bare: true }) as HTMLTextAreaElement;
+  const titleArea = fieldTextarea({
+    extraClass: 'editor-title-input',
+    bare: true,
+  }) as HTMLTextAreaElement;
   titleArea.value = t('editor.loading', thoughtId.slice(0, 8));
   titleArea.maxLength = 400;
   titleArea.rows = 1;
@@ -3254,7 +3288,11 @@ function buildLinkHeaderLoading(linkId: string): HTMLElement {
   headerShapeKey = 'link|@loading';
   const box = div('editor-fields');
   const row = div('editor-header-row');
-  const placeholder = el('span', 'muted editor-icon-loading', t('editor.loadingLink', linkId.slice(0, 8)));
+  const placeholder = el(
+    'span',
+    'muted editor-icon-loading',
+    t('editor.loadingLink', linkId.slice(0, 8)),
+  );
   row.append(placeholder);
   box.append(row);
   return box;

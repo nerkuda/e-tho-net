@@ -259,6 +259,11 @@ export interface TaskListOptions {
    * поэтому панель получает поле правки параметром, а не импортом.
    */
   createRowEditor?: TaskRowEditorFactory;
+  /**
+   * Текущая строка сменилась навигацией списка: экран ведёт каретку панели
+   * (`current-element.ts`). Токен — `kind:key`.
+   */
+  onCurrentRowChange?(token: string | null): void;
 }
 
 /** Публичный дескриптор панели. */
@@ -275,6 +280,12 @@ export interface TaskListHandle {
   panelHeight(): number | null;
   /** Запомнить высоту панели (слайдер) и применить её сразу. */
   setPanelHeight(height: number): void;
+  /** Ключи видимых строк в порядке обхода (адреса каретки `kind:key`). */
+  caretKeys(): string[];
+  /** Узел строки по адресу каретки; `null` — строки нет или она скрыта. */
+  caretElement(token: string): HTMLElement | null;
+  /** Сделать строку текущей (штатная навигация списка; фокус — по флагу). */
+  setCurrentRow(token: string, options?: { reveal?: boolean; focus?: boolean }): void;
 }
 
 /** Локальная настройка панели в `ui_state`. */
@@ -481,6 +492,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       createRowEditor: options.createRowEditor,
       // Облачка строк выключает зона «Задачи» редактора мысли (пункт 1).
       rowSubjectClouds: view.rowSubjectClouds !== false,
+      onCurrentRowChange: options.onCurrentRowChange,
     },
   );
 
@@ -2326,6 +2338,15 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     },
     setPanelHeight(height: number): void {
       panel.setPanelHeight(height);
+    },
+    caretKeys(): string[] {
+      return panel.caretKeys();
+    },
+    caretElement(token: string): HTMLElement | null {
+      return panel.caretElement(token);
+    },
+    setCurrentRow(token: string, options?: { reveal?: boolean; focus?: boolean }): void {
+      panel.setCurrentRow(token, options);
     },
   };
 }

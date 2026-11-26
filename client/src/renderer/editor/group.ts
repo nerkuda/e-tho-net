@@ -17,6 +17,7 @@
  */
 
 import { collapsibleSection } from '../lib/ui/collapsible.js';
+import type { MessageKey } from '../lib/i18n.js';
 import { store } from '../state.js';
 
 /**
@@ -65,6 +66,17 @@ export interface GroupSpec {
   onBeforeHide?(): void;
   /** Builds the body content; may be async (loading placeholders inside). */
   buildBody(): HTMLElement | Promise<HTMLElement>;
+  /**
+   * Группа — панель дерева F6 (элемент af1b8485, задача 02a99e32): редактор
+   * объявляет её регионом с этим id и подписью. Не задано — группа остаётся
+   * внутри панели редактора.
+   */
+  panel?: {
+    id: string;
+    /** Панель-родитель (редактор); не задана — корень экрана. */
+    parentId?: string;
+    labelKey: MessageKey;
+  };
 }
 
 /**
@@ -118,4 +130,13 @@ export function setGroupExpanded(root: HTMLElement, expanded: boolean): boolean 
   handle.setCollapsed(!expanded);
   root.dispatchEvent(new CustomEvent('etn:toggled', { detail: !expanded }));
   return true;
+}
+
+/**
+ * Дескриптор `collapsibleSection` построенной группы: свёрнутость и смена
+ * состояния. Нужен панельному дереву (задача 02a99e32): панель читает и меняет
+ * свёрнутость группы, не разыскивая состояние по разметке.
+ */
+export function getGroupHandle(root: HTMLElement): ReturnType<typeof collapsibleSection> | null {
+  return groupHandles.get(root) ?? null;
 }

@@ -27,6 +27,12 @@ import { notice } from '../lib/notice.js';
 import type { TaskPanelRow } from '../lib/ui/task-panel.js';
 import { taskZoneVisible } from '../lib/ui/task-panel-model.js';
 import { mountTaskList } from '../lib/ui/task-list.js';
+import {
+  onCaretChange,
+  registerCaretContainer,
+  setCurrent,
+  unregisterCaretContainer,
+} from '../lib/ui/current-element.js';
 import { requireNetworkId } from '../app.js';
 import { createTaskRowEditor } from './task-row-editor.js';
 import {
@@ -41,6 +47,12 @@ import {
 import type { GroupSpec } from './group.js';
 import { renderTaskBlock } from './task-lines-view.js';
 import { renderMarkdownWithWikiLinks } from './wiki-link-resolver.js';
+
+/**
+ * Идентификатор панели зоны «Задачи» в дереве рабочего стола (элемент
+ * af1b8485): он же — id контейнера каретки строк (регистрация ниже).
+ */
+export const EDITOR_TASKS_PANEL_ID = 'workspace.editor.tasks';
 
 /**
  * Регистрирует секцию `main.tasks` вкладки «Основное» (только мысль, только
@@ -86,8 +98,31 @@ export function createEditorTasksSection(
     // Правка строки — компонента редактирования комментария (0.16.1, задача
     // cfb8cb72, пункт 1); реализация — в слое редактора.
     createRowEditor: createTaskRowEditor,
+    // Стрелки/клик списка двигают и каретку окна: «текущая строка задач» —
+    // это одна позиция модуля каретки (элемент af1b8485, задача 02a99e32).
+    onCurrentRowChange: (token) => {
+      if (token !== null) setCurrent(EDITOR_TASKS_PANEL_ID, token);
+    },
   });
-  lifecycle.onDispose(() => list.destroy());
+  // Контейнер строк зоны: механика `roving` — единственная точка остановки Tab
+  // на текущей строке, корень панели Tab не ловит.
+  registerCaretContainer({
+    id: EDITOR_TASKS_PANEL_ID,
+    mechanic: 'roving',
+    root: host,
+    keys: () => list.caretKeys(),
+    elementOf: (key) => list.caretElement(key),
+  });
+  // Переход F6 в панель ставит каретку строкой — подсветка списка подтягивается.
+  const stopCaretSync = onCaretChange((position) => {
+    if (position?.containerId !== EDITOR_TASKS_PANEL_ID) return;
+    if (position.key !== null) list.setCurrentRow(position.key);
+  });
+  lifecycle.onDispose(() => {
+    stopCaretSync();
+    unregisterCaretContainer(EDITOR_TASKS_PANEL_ID);
+    list.destroy();
+  });
   return {
     id: 'main.tasks',
     title: t('editor.title.tasks'),
@@ -98,6 +133,11 @@ export function createEditorTasksSection(
     lazyCount: true,
     actions: list.headActions(),
     buildBody: () => host,
+    panel: {
+      id: EDITOR_TASKS_PANEL_ID,
+      parentId: 'workspace.editor',
+      labelKey: 'panel.workspace.tasks',
+    },
   };
 }
 

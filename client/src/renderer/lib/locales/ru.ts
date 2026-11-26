@@ -2542,6 +2542,13 @@ export const ru = {
   'workspace.tab.noAccessWithId': 'Нет доступа к сети %1',
   'workspace.tab.inaccessible':
     'Сеть, открытая в этом табе, больше не доступна (вы исключены из участников или сеть удалена).',
+  // Панели рабочего стола (элемент af1b8485, задача 02a99e32): подписи регионов.
+  'panel.workspace.toolbar': 'Панель видов',
+  'panel.workspace.search': 'Строка поиска',
+  'panel.workspace.selection': 'Выделенные мысли',
+  'panel.workspace.canvas': 'Холст',
+  'panel.workspace.editor': 'Редактор',
+  'panel.workspace.tasks': 'Задачи',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)

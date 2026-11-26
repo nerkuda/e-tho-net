@@ -41,6 +41,7 @@ import { t, type MessageKey } from '../i18n.js';
 import { wireDisclosureKeys } from './collapsible.js';
 import {
   currentCaret,
+  firstCaretKey,
   getCurrent,
   releaseCaret,
   restoreCaret,
@@ -146,10 +147,18 @@ interface PanelState {
   header: HTMLElement | null;
   body: HTMLElement | null;
   collapsed: boolean;
-  /** `inert`/`aria-hidden` на теле выставлены модулем (их и снимаем). */
+  /** `inert`/`aria-hidden` выставлены модулем (снимаем только свои). */
   bodyInertApplied: boolean;
   bodyAriaHiddenApplied: boolean;
+  /**
+   * Последний узел панели, получивший фокус: «сохранённый текущий элемент» для
+   * панелей без контейнера каретки (редактор, полосы). Возврат F6 встаёт на него.
+   */
+  lastFocused: HTMLElement | null;
 }
+
+/** Корни, которым уже подключён `focusin`-учёт активности панели. */
+const focusTracked = new WeakSet<HTMLElement>();
 
 const panels = new Map<PanelId, PanelState>();
 let activeId: PanelId | null = null;
@@ -165,9 +174,46 @@ function activeElement(): Element | null {
   return doc?.activeElement ?? null;
 }
 
+/**
+ * Внутренняя (самая глубокая) панель, содержащая узел: `data-panel-id` на корне
+ * панели ставит `declarePanel`. `null` — узел вне панелей.
+ */
+function panelIdOfNode(node: Element | null): PanelId | null {
+  if (node === null) return null;
+  const closest = (node as Element & { closest?: (selector: string) => Element | null }).closest;
+  if (typeof closest !== 'function') return null;
+  const owner = closest.call(node, '[data-panel-id]');
+  return owner?.getAttribute('data-panel-id') ?? null;
+}
+
+/**
+ * Сверить активную панель с фокусом перед обходом: клик/программный фокус
+ * делает панель текущей, не дожидаясь F6 (хвост 9f500b76: устаревший `activeId`
+ * уводил обход не туда).
+ */
+function syncActiveFromFocus(): void {
+  const id = panelIdOfNode(activeElement());
+  if (id !== null && panels.has(id)) activeId = id;
+}
+
+/** Фокус пришёл в панель: она становится активной, узел — «текущим». */
+function trackFocus(state: PanelState, target: EventTarget | null): void {
+  const ctor = (globalThis as { HTMLElement?: typeof HTMLElement }).HTMLElement;
+  if (ctor === undefined || !(target instanceof ctor)) return;
+  const node = target as HTMLElement;
+  if (panelIdOfNode(node) !== state.spec.id) return;
+  activeId = state.spec.id;
+  if (node !== state.root) state.lastFocused = node;
+}
+
 /** Панель не на экране: владелец скрыл её или скрыт сам корень. */
 function isHidden(state: PanelState): boolean {
   if (state.root.hidden === true) return true;
+  // Скрытие класса `.hidden` (display:none) — обычный способ экранов; предок с
+  // ним скрывает и вложенную панель.
+  const closest = (state.root as Element & { closest?: (selector: string) => Element | null })
+    .closest;
+  if (typeof closest === 'function' && closest.call(state.root, '.hidden') !== null) return true;
   return state.spec.isHidden?.() === true;
 }
 
@@ -395,6 +441,17 @@ function enterPanel(state: PanelState): PanelTarget {
         key = live;
       }
     }
+    if (key === null) {
+      // Позиции нет: у панели-списка «текущий по умолчанию» — первая строка
+      // (сценарий «Основное без мыши»: F6 из комментария встаёт на строку
+      // задач, а не на заголовок). Заголовок остаётся целью, когда контейнера
+      // нет или он пуст (требование `7cf92fd8`).
+      const first = firstCaretKey(caretId);
+      if (first !== null) {
+        setCurrent(caretId, first, { focus: true, scroll: true });
+        key = first;
+      }
+    }
     if (key !== null) return 'caret';
   }
   const header = state.header;
@@ -403,6 +460,14 @@ function enterPanel(state: PanelState): PanelTarget {
     releaseCaret();
     header.focus();
     return 'header';
+  }
+  // «Сохранённый текущий элемент» панели без контейнера каретки (редактор,
+  // полосы): возврат встаёт туда, где пользователь был, а не в первый Tab-узел.
+  const last = state.lastFocused;
+  if (last !== null && last !== state.root && state.root.contains(last)) {
+    releaseCaret();
+    last.focus();
+    return 'focusable';
   }
   if (!state.collapsed) {
     const target = firstFocusableOf(state);
@@ -438,6 +503,7 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
     collapsed: spec.collapsible === true && (spec.getCollapsed?.() ?? spec.collapsed === true),
     bodyInertApplied: false,
     bodyAriaHiddenApplied: false,
+    lastFocused: null,
   };
   state.spec = spec;
   state.root = spec.root;
@@ -462,7 +528,14 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
   state.root.classList.add(UI_PANEL_CLASS);
   state.root.setAttribute('role', 'region');
   state.root.setAttribute('aria-label', t(spec.labelKey));
-  state.root.dataset.panelId = spec.id;
+  // `closest('[data-panel-id]')` ищет панель по узлу фокуса.
+  state.root.setAttribute('data-panel-id', spec.id);
+  if (!focusTracked.has(state.root)) {
+    // Активность панели — по фокусу, не по одному F6: клик в тело делает панель
+    // текущей, и следующий F6 идёт от неё (хвост 9f500b76).
+    focusTracked.add(state.root);
+    state.root.addEventListener('focusin', (event) => trackFocus(state, event.target));
+  }
 
   const header = state.header;
   if (header !== null) {
@@ -532,6 +605,7 @@ export function activePanel(): PanelId | null {
  * нет, нажатие не обработано. На единственной панели остаётся на ней.
  */
 export function nextPanel(): boolean {
+  syncActiveFromFocus();
   const visible = visiblePanels();
   if (visible.length === 0) return false;
   const index = visible.findIndex((state) => state.spec.id === activeId);
@@ -542,6 +616,7 @@ export function nextPanel(): boolean {
 
 /** Перейти к предыдущей видимой панели (Shift+F6), с циклом в начале. */
 export function prevPanel(): boolean {
+  syncActiveFromFocus();
   const visible = visiblePanels();
   if (visible.length === 0) return false;
   const index = visible.findIndex((state) => state.spec.id === activeId);

@@ -30,8 +30,15 @@ import { activeServerMaintenanceText } from '../lib/server-maintenance-text.js';
 import { mountStatusMessage, unmountStatusMessage } from '../lib/status-message.js';
 import { initUpdateBanner, createUpdateBannerHost } from '../lib/update-banner.js';
 import { svgIcon } from '../lib/ui/icon.js';
+import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
 import { todayLocal } from '../lib/dates.js';
-import { store, getRtStatus, getRtStatusDetail, type RtStatus, type RtStatusDetail } from '../state.js';
+import {
+  store,
+  getRtStatus,
+  getRtStatusDetail,
+  type RtStatus,
+  type RtStatusDetail,
+} from '../state.js';
 import type { ServerMaintenanceDto } from '../../main/ipc/contract.js';
 import { wireNetMenu, wireUserMenu } from './workspace-menus.js';
 import { initLayerOverridesTracking, wireLayerMenu } from './layers.js';
@@ -266,11 +273,7 @@ export function buildWorkspace(): HTMLElement {
   // и то, и другое.
   const layerMenuButton = uiButton({ role: 'ghost', title: layerMenuLabelFallback() });
   const layerMenuLabel = span(layerMenuLabelFallback(), 'tb-label');
-  layerMenuButton.append(
-    svgIcon('layers'),
-    layerMenuLabel,
-    svgIcon('chevron-down', 12),
-  );
+  layerMenuButton.append(svgIcon('layers'), layerMenuLabel, svgIcon('chevron-down', 12));
 
   // View switcher (L15, 08-ui-spec.md §15.1; задача a0cdd731): ПЕРВАЯ группа
   // строки меню мыслесети — закладки-ярлыки экранов. Класс `view-tab` даёт
@@ -336,7 +339,13 @@ export function buildWorkspace(): HTMLElement {
   // Порядок закладок экранов (ошибка af076f53): «Публикации» — между
   // «Дневником» и «Действиями» (Событиями), а не последней.
   const viewSwitch = div('view-switch');
-  viewSwitch.append(mapViewButton, structuresViewButton, chronicleViewButton, publicationsViewButton, activityViewButton);
+  viewSwitch.append(
+    mapViewButton,
+    structuresViewButton,
+    chronicleViewButton,
+    publicationsViewButton,
+    activityViewButton,
+  );
 
   // Pinned-thoughts panel (L18, 08-ui-spec.md §16): right after the view
   // switcher, visible in both views.
@@ -364,12 +373,7 @@ export function buildWorkspace(): HTMLElement {
   // меню слоя, полоса закреплённых мыслей, меню «Мыслесеть» (прижато вправо —
   // полоса закреплённых растягивается и оттесняет его). Меню «бутерброд» (☰)
   // упразднено: показ/скрытие редактора переехало в меню «Мыслесеть».
-  toolbar.append(
-    viewSwitch,
-    layerMenuButton,
-    pinnedHost,
-    netMenuButton,
-  );
+  toolbar.append(viewSwitch, layerMenuButton, pinnedHost, netMenuButton);
 
   // --- top row (Q3) — tab strip + user menu ----------------------------------
   // Mounts the tab strip; the user menu lives here. The network menu used to
@@ -490,13 +494,7 @@ export function buildWorkspace(): HTMLElement {
 
   // Status-bar order (замечания заказчика после проверки GUI): zoom, history,
   // splitter, event area (indicator + caption first, flush left), conflict.
-  statusbar.append(
-    zoomLabel,
-    historyHost,
-    eventAreaResizer,
-    eventArea,
-    conflictHost,
-  );
+  statusbar.append(zoomLabel, historyHost, eventAreaResizer, eventArea, conflictHost);
 
   // --- баннер рекомендованной версии клиента (ed068706, задача b57910b5) ----
   // Ненавязчивая полоса над статус-баром. Показом владеет lib/update-banner.ts
@@ -571,12 +569,57 @@ export function buildWorkspace(): HTMLElement {
     }),
   );
   onWorkspaceTeardown(mountSearch({ input: searchInput, host: searchHost }));
-  onWorkspaceTeardown(mountSelection(selectionHost));
+  onWorkspaceTeardown(mountSelection(selectionHost, { caretContainerId: 'workspace.selection' }));
   onWorkspaceTeardown(mountUsagePanel(usageHost, usageResizer));
   onWorkspaceTeardown(mountStructures(structuresHost));
   onWorkspaceTeardown(mountChronicle(chronicleHost));
   onWorkspaceTeardown(mountActivity(activityHost));
   onWorkspaceTeardown(mountPublications(publicationsHost));
+
+  // --- панельное дерево «Основного» (ТП 5, элемент af1b8485, задача 02a99e32) --
+  // Порядок объявления — порядок обхода F6 (pre-order по объявлению). Полосы
+  // вкладок сетей/редактора и статус-бар панелями не являются (решение
+  // пользователя 2026-11-25): у них нет собственного Tab-входа в обходе.
+  // Зона «Задачи» объявляется редактором как ребёнок панели `workspace.editor`.
+  const panelIds = [
+    'workspace.toolbar',
+    'workspace.search',
+    'workspace.selection',
+    'workspace.canvas',
+    'workspace.editor',
+  ] as const;
+  declarePanel({ id: panelIds[0], labelKey: 'panel.workspace.toolbar', root: toolbar });
+  declarePanel({
+    id: panelIds[1],
+    labelKey: 'panel.workspace.search',
+    root: searchRow,
+    // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
+    isHidden: () => store.state.activeView !== 'map',
+  });
+  declarePanel({
+    id: panelIds[2],
+    labelKey: 'panel.workspace.selection',
+    root: selectionHost,
+    // Панель выделения присутствует только при непустом списке (§5).
+    isHidden: () => store.state.selection.length === 0,
+  });
+  declarePanel({
+    id: panelIds[3],
+    labelKey: 'panel.workspace.canvas',
+    root: canvasHost,
+    // Холст — вид «Карта мыслей»; каретка здесь — существующая курсорная рамка.
+    isHidden: () => store.state.activeView !== 'map',
+  });
+  declarePanel({
+    id: panelIds[4],
+    labelKey: 'panel.workspace.editor',
+    root: editorHost,
+    // Настройка «скрыть редактор» убирает панель из обхода вместе с телом.
+    isHidden: () => store.state.editorPosition === 'hidden',
+  });
+  onWorkspaceTeardown(() => {
+    for (const id of panelIds) removePanel(id);
+  });
 
   /** Re-renders store-driven chrome (labels, indicator, editor position). */
   let lastMapActive = true;
@@ -590,7 +633,12 @@ export function buildWorkspace(): HTMLElement {
     layerMenuLabel.textContent = truncateLayerMenuLabel(st.currentLayer?.title);
     setTooltip(layerMenuButton, layerMenuTooltip(st.currentLayer?.title));
     const rtStatus = getRtStatus(st);
-    const glyph = statusGlyph(rtStatus, getRtStatusDetail(st), st.serverLabel, st.serverMaintenance);
+    const glyph = statusGlyph(
+      rtStatus,
+      getRtStatusDetail(st),
+      st.serverLabel,
+      st.serverMaintenance,
+    );
     statusLeft.className = `status-light ${glyph.cls}`.trimEnd();
     // One tooltip for the whole indicator block (dot + caption).
     setTooltip(sbStatus, glyph.title);
@@ -679,8 +727,7 @@ function mountInaccessiblePlaceholder(host: HTMLElement): void {
 
   const update = (): void => {
     const id = store.state.activeTabId;
-    const inaccessible =
-      id !== null && store.state.inaccessibleTabIds.has(id);
+    const inaccessible = id !== null && store.state.inaccessibleTabIds.has(id);
     host.classList.toggle('hidden', !inaccessible);
     if (inaccessible) {
       const tab = store.state.tabs.find((t) => t.tab_id === id);
