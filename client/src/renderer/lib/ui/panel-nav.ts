@@ -40,9 +40,9 @@
 import { t, type MessageKey } from '../i18n.js';
 import { wireDisclosureKeys } from './collapsible.js';
 import {
-  clearCaret,
   currentCaret,
   getCurrent,
+  releaseCaret,
   restoreCaret,
   setCurrent,
 } from './current-element.js';
@@ -266,9 +266,29 @@ function visiblePanels(): PanelState[] {
  * ------------------------------------------------------------------ */
 
 /**
+ * Снять с тела выставленные модулем `inert`/`aria-hidden`. Чужие атрибуты (их
+ * поставил владелец) не трогаются — только то, что помечено флагами модуля.
+ */
+function releaseBodyMarkers(state: PanelState): void {
+  const body = state.body;
+  if (body === null) return;
+  if (state.bodyInertApplied) {
+    body.removeAttribute('inert');
+    state.bodyInertApplied = false;
+  }
+  if (state.bodyAriaHiddenApplied) {
+    body.removeAttribute('aria-hidden');
+    state.bodyAriaHiddenApplied = false;
+  }
+}
+
+/**
  * Отдать состояние сворачивания панели в разметку: `aria-expanded` заголовка,
  * `inert`/`aria-hidden` тела. Фокус/каретка, оказавшиеся в теле свёрнутой
  * панели, переезжают на заголовок (требование `6d842f7c`).
+ *
+ * Свёртывание ФОНОВОЙ панели фокус не забирает: пока в окне активна другая
+ * панель, переезд был бы потерей места работы (замечание приёмки 59271539).
  */
 function applyCollapsed(state: PanelState): void {
   if (state.header !== null) {
@@ -286,23 +306,19 @@ function applyCollapsed(state: PanelState): void {
         state.bodyAriaHiddenApplied = true;
       }
     } else {
-      if (state.bodyInertApplied) {
-        body.removeAttribute('inert');
-        state.bodyInertApplied = false;
-      }
-      if (state.bodyAriaHiddenApplied) {
-        body.removeAttribute('aria-hidden');
-        state.bodyAriaHiddenApplied = false;
-      }
+      releaseBodyMarkers(state);
     }
   }
   if (!state.collapsed) return;
+  if (activeId !== state.spec.id) return;
   const active = activeElement();
   const focusInside = active !== null && body !== null && body.contains(active);
   const caretId = caretContainerIdOf(state);
   const caretInside = caretId !== null && currentCaret()?.containerId === caretId;
   if (!focusInside && !caretInside) return;
-  clearCaret();
+  // Каретка переезжает на заголовок: в теле её больше нет и отрисовка не должна
+  // воскресать при `applyCaretFrame` (персист контейнера при этом цел).
+  releaseCaret();
   (state.header ?? state.root).focus();
 }
 
@@ -373,19 +389,20 @@ function enterPanel(state: PanelState): PanelTarget {
   }
   const header = state.header;
   if (header !== null && (headerInteractive(state) || state.collapsed)) {
-    clearCaret();
+    // Ушли из контейнера каретки — «текущим» окна оставаться нечему.
+    releaseCaret();
     header.focus();
     return 'header';
   }
   if (!state.collapsed) {
     const target = firstFocusableOf(state);
     if (target !== null) {
-      clearCaret();
+      releaseCaret();
       target.focus();
       return 'focusable';
     }
   }
-  clearCaret();
+  releaseCaret();
   state.root.tabIndex = -1;
   state.root.focus();
   return 'panel';
@@ -417,13 +434,19 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
   state.header = spec.header ?? null;
   const nextBody = spec.body ?? null;
   if (state.body !== nextBody) {
-    // Пересобранное тело: признаки `inert`/`aria-hidden` принадлежат
-    // прежнему узлу, новое тело получает их заново.
+    // Пересобранное тело: признаки `inert`/`aria-hidden` снимаются с прежнего
+    // узла (их выставлял модуль) и заново применяются к новому.
+    releaseBodyMarkers(state);
+    state.body = nextBody;
     state.bodyInertApplied = false;
     state.bodyAriaHiddenApplied = false;
   }
-  state.body = nextBody;
-  if (spec.collapsible !== true) state.collapsed = false;
+  if (spec.collapsible !== true) {
+    // Панель перестала быть сворачиваемой: тело больше не скрыто, поэтому
+    // собственные признаки модуля должны уйти (замечание приёмки 59271539).
+    state.collapsed = false;
+    releaseBodyMarkers(state);
+  }
   panels.set(spec.id, state);
 
   state.root.classList.add(UI_PANEL_CLASS);

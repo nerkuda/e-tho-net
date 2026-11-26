@@ -1,0 +1,129 @@
+/**
+ * Клавиатура disclosure заголовка (`collapsible.ts`, требование `0f4d4571`,
+ * задача 59271539).
+ *
+ * Проверяем то, за что отвечает общий механизм:
+ *   • Space/Enter на самом заголовке переключают секцию и гасят прокрутку;
+ *   • событие, всплывшее из вложенного контрола (кнопки зоны действий), секцию
+ *     НЕ переключает — кнопка обрабатывает клавишу сама. Без этой страховки
+ *     Enter на «Отмена»/«Обновить» в заголовке панели задач переключал секцию
+ *     (регресс круга 1 приёмки 59271539);
+ *   • клик по кнопке зоны действий по-прежнему не переключает секцию;
+ *   • повторное подключение клавиатуры к тому же заголовку — no-op: два
+ *     владельца (группа и панель) не переключают состояние дважды.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { ShimElement } from './dom-shim.js';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+type El = HTMLElement;
+
+function shimDom(): void {
+  (globalThis as any).document = {
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    createTextNode: (text: string) => new ShimElement('#text', undefined, text),
+    documentElement: { style: { setProperty: () => undefined, removeProperty: () => undefined } },
+    body: new ShimElement('body'),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    querySelector: () => null,
+    activeElement: null,
+  };
+  const win = ((globalThis as any).window ?? ((globalThis as any).window = {})) as Record<
+    string,
+    unknown
+  >;
+  win['addEventListener'] ??= () => undefined;
+  win['removeEventListener'] ??= () => undefined;
+  win['dispatchEvent'] ??= () => undefined;
+  (globalThis as any).HTMLElement = ShimElement;
+}
+
+function keydown(target: El, key: string, prevented: { count: number }): void {
+  const event = {
+    type: 'keydown',
+    key,
+    target,
+    bubbles: true,
+    preventDefault: () => {
+      prevented.count += 1;
+    },
+  };
+  (target as unknown as ShimElement).dispatchEvent(event);
+}
+
+describe('disclosure-клавиатура заголовка: вложенные кнопки', () => {
+  it('Space и Enter на самом заголовке переключают секцию', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const section = collapsibleSection({ title: 'Секция' });
+    const prevented = { count: 0 };
+
+    keydown(section.header, ' ', prevented);
+    assert.equal(section.collapsed(), true);
+    assert.equal(prevented.count, 1, 'Space не прокручивает страницу');
+
+    keydown(section.header, 'Enter', prevented);
+    assert.equal(section.collapsed(), false);
+  });
+
+  it('Enter и Space с кнопки зоны действий секцию не переключают', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const button = new ShimElement('button') as unknown as El;
+    const section = collapsibleSection({ title: 'Задачи', actions: [button] });
+
+    let toggles = 0;
+    section.root.addEventListener('etn:toggled', () => {
+      toggles += 1;
+    });
+
+    const prevented = { count: 0 };
+    keydown(button, 'Enter', prevented);
+    keydown(button, ' ', prevented);
+
+    assert.equal(section.collapsed(), false, 'секция осталась развёрнутой');
+    assert.equal(toggles, 0, 'событие переключения не отправлено');
+    assert.equal(prevented.count, 0, 'клавиша принадлежит кнопке');
+  });
+
+  it('клик по кнопке зоны действий секцию не переключает (страховка клика цела)', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const button = new ShimElement('button') as unknown as El;
+    const section = collapsibleSection({ title: 'Задачи', actions: [button] });
+
+    (button as unknown as ShimElement).click();
+    assert.equal(section.collapsed(), false);
+  });
+
+  it('повторное подключение клавиатуры к тому же заголовку — no-op', async () => {
+    shimDom();
+    const { wireDisclosureKeys } = await import('../src/renderer/lib/ui/collapsible.js');
+    const header = new ShimElement('div') as unknown as El;
+    let calls = 0;
+
+    assert.equal(
+      wireDisclosureKeys(header, () => {
+        calls += 1;
+      }),
+      true,
+      'первое подключение',
+    );
+    assert.equal(
+      wireDisclosureKeys(header, () => {
+        calls += 1;
+      }),
+      false,
+      'второй владелец обработчик не получает',
+    );
+
+    keydown(header, ' ', { count: 0 });
+    assert.equal(calls, 1, 'состояние переключается один раз');
+  });
+});

@@ -26,6 +26,7 @@ import { ShimElement } from './dom-shim.js';
 import { t } from '../src/renderer/lib/i18n.js';
 import {
   CARET_FRAME_CLASS,
+  applyCaretFrame,
   currentCaret,
   currentElementInternals,
   registerCaretContainer,
@@ -103,6 +104,8 @@ function makePanel(
 }
 
 beforeEach(() => {
+  // Модуль различает вложенные контролы через `instanceof HTMLElement`.
+  (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = ShimElement;
   panelNavInternals.reset();
   currentElementInternals.reset();
   setActive(null);
@@ -312,12 +315,65 @@ describe('панельное дерево: цель входа', () => {
       persist: { read: () => 'r', write: () => undefined },
     });
     const panel = makePanel('tasks', { collapsible: true, caretContainerId: 'tasks' });
-    setCurrent('tasks', 'r');
+    nextPanel();
+    assert.deepEqual(currentCaret(), { containerId: 'tasks', key: 'r' });
     assert.equal(hasFrame(row), true);
 
     panel.handle.setCollapsed(true);
     assert.equal(isFocused(panel.header), true);
     assert.equal(hasFrame(row), false, 'рамка каретки в скрытом теле снята');
+    assert.equal(currentCaret(), null, 'каретка ушла на заголовок — позиции в теле нет');
+  });
+
+  it('сворачивание фоновой панели не забирает фокус и не воскрешает каретку', () => {
+    const listRoot = makeElement('div');
+    const row = makeElement('div');
+    registerCaretContainer({
+      id: 'tasks',
+      mechanic: 'roving',
+      root: listRoot,
+      keys: () => ['r'],
+      elementOf: () => row,
+      persist: { read: () => 'r', write: () => undefined },
+    });
+    const tasks = makePanel('tasks', { collapsible: true, caretContainerId: 'tasks' });
+    const toolbar = makePanel('toolbar');
+    const button = makeElement('button');
+    toolbar.body.append(button);
+
+    nextPanel();
+    assert.equal(activePanel(), 'tasks');
+    nextPanel();
+    assert.equal(activePanel(), 'toolbar');
+    assert.equal(isFocused(button), true);
+    assert.equal(currentCaret(), null, 'переход в не-контейнерную цель отпускает позицию');
+
+    tasks.handle.setCollapsed(true);
+    assert.equal(isFocused(button), true, 'фокус остался в активной панели');
+    assert.equal(isFocused(tasks.header), false, 'заголовок фоновой панели фокус не берёт');
+
+    applyCaretFrame();
+    assert.equal(hasFrame(row), false, 'рамка на прежней строке не воскресает');
+  });
+
+  it('свёртывание фоновой панели не выдёргивает фокус из её тела, пока активна другая', () => {
+    const tasks = makePanel('tasks', { collapsible: true });
+    const input = makeElement('input');
+    tasks.body.append(input);
+    const toolbar = makePanel('toolbar');
+    toolbar.body.append(makeElement('button'));
+
+    nextPanel();
+    assert.equal(activePanel(), 'tasks');
+    nextPanel();
+    assert.equal(activePanel(), 'toolbar');
+    // В браузере фокус уходит с заголовка сам; шим флаги не сбрасывает.
+    shim(tasks.header).blur();
+
+    // Пользователь кликнул в тело фоновой панели: активной по F6 остаётся toolbar.
+    setActive(input);
+    tasks.handle.setCollapsed(true);
+    assert.equal(isFocused(tasks.header), false, 'фокус не переехал на заголовок фоновой панели');
   });
 });
 
@@ -330,16 +386,44 @@ describe('панельное дерево: заголовок-кнопка', () 
     });
 
     let prevented = false;
-    shim(panel.header).emit('keydown', { key: ' ', preventDefault: () => (prevented = true) });
+    shim(panel.header).emit('keydown', {
+      key: ' ',
+      target: panel.header,
+      preventDefault: () => (prevented = true),
+    });
     assert.deepEqual(calls, [true]);
     assert.equal(prevented, true, 'Space не прокручивает страницу');
     assert.equal(panel.header.getAttribute('aria-expanded'), 'false');
     assert.equal(panel.body.hasAttribute('inert'), true);
 
-    shim(panel.header).emit('keydown', { key: 'Enter', preventDefault: () => undefined });
+    shim(panel.header).emit('keydown', {
+      key: 'Enter',
+      target: panel.header,
+      preventDefault: () => undefined,
+    });
     assert.deepEqual(calls, [true, false]);
     assert.equal(panel.header.getAttribute('aria-expanded'), 'true');
     assert.equal(panel.body.hasAttribute('inert'), false);
+  });
+
+  it('Space/Enter с кнопки в заголовке панели не переключают панель', () => {
+    const calls: boolean[] = [];
+    const panel = makePanel('editor', {
+      collapsible: true,
+      setCollapsed: (collapsed) => calls.push(collapsed),
+    });
+    const action = makeElement('button');
+    panel.header.append(action);
+
+    let prevented = false;
+    shim(action).emit('keydown', {
+      key: 'Enter',
+      target: action,
+      preventDefault: () => (prevented = true),
+    });
+    assert.deepEqual(calls, [], 'кнопка заголовка обрабатывает клавишу сама');
+    assert.equal(prevented, false);
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'true');
   });
 
   it('живое состояние getCollapsed перечитывается после внешнего сворачивания', () => {
@@ -404,6 +488,25 @@ describe('панельное дерево: регион и снятие', () => 
     });
     assert.equal(replacement.hasAttribute('inert'), true, 'новое тело снова вне Tab');
     assert.equal(replacement.getAttribute('aria-hidden'), 'true');
+  });
+
+  it('перерегистрация свёрнутой панели как несворачиваемой снимает inert и aria-hidden', () => {
+    const panel = makePanel('tasks', { collapsible: true, getCollapsed: () => true });
+    assert.equal(panel.body.hasAttribute('inert'), true, 'свёрнутая панель ушла из Tab');
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'false');
+
+    // Владелец переобъявил панель без сворачивания (например, режим экрана).
+    declarePanel({
+      id: 'tasks',
+      labelKey: LABEL_KEY,
+      root: panel.root,
+      header: panel.header,
+      body: panel.body,
+    });
+
+    assert.equal(panel.body.hasAttribute('inert'), false, 'тело снова доступно');
+    assert.equal(panel.body.hasAttribute('aria-hidden'), false);
+    assert.equal(panel.header.hasAttribute('aria-expanded'), false, 'заголовок больше не кнопка');
   });
 
   it('id тела уникальны для aria-controls', () => {

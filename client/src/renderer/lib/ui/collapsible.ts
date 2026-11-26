@@ -115,6 +115,45 @@ const LAZY_COUNT_PLACEHOLDER = '…';
 /** Признак «клавиатура disclosure уже подключена к заголовку». */
 const DISCLOSURE_KEYS_ATTR = 'data-disclosure-keys';
 
+/** Роли вложенных узлов, которым Space/Enter принадлежат по смыслу. */
+const NESTED_CONTROL_ROLES = new Set(['button', 'link', 'menuitem', 'checkbox', 'switch', 'tab']);
+
+/** Теги вложенных контролов заголовка (кнопки действий, меню группы). */
+const NESTED_CONTROL_TAGS = new Set(['button', 'input', 'select', 'textarea', 'summary', 'a']);
+
+/**
+ * Узел вложенного контрола: сам обрабатывает Space/Enter, а событие лишь
+ * всплывает через заголовок. Признаки — тег контрола, интерактивная роль,
+ * `contenteditable` или собственный `tabindex`.
+ */
+function isControlNode(element: HTMLElement): boolean {
+  if (NESTED_CONTROL_TAGS.has(element.tagName.toLowerCase())) return true;
+  const role = element.getAttribute('role');
+  if (role !== null && NESTED_CONTROL_ROLES.has(role)) return true;
+  if (element.getAttribute('contenteditable') === 'true') return true;
+  return element.hasAttribute('tabindex');
+}
+
+/**
+ * Клавиатурное событие пришло из вложенного контрола заголовка. Та же страховка,
+ * что у клика (`.ui-collapsible-actions`, строка ниже): кнопка в зоне действий
+ * (отмена/обновление задачи, меню группы, «Очистить все», «+ свойство») получает
+ * Enter/Space первой, и переключать секцию за ней нельзя — регресс круга 1
+ * приёмки 59271539.
+ */
+function fromNestedControl(header: HTMLElement, target: EventTarget | null): boolean {
+  // `HTMLElement` может отсутствовать в окружении без DOM (тестовый шим):
+  // тогда цель события заведомо не контрол.
+  const ctor = (globalThis as { HTMLElement?: typeof HTMLElement }).HTMLElement;
+  if (ctor === undefined || !(target instanceof ctor)) return false;
+  let node: Element | null = target;
+  while (node !== null && node !== header) {
+    if (node instanceof ctor && isControlNode(node)) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
 /**
  * Клавиатура заголовка-раскрывашки (WAI-ARIA disclosure, требование `0f4d4571`):
  * Space и Enter переключают состояние, событие принадлежит самому фокусируемому
@@ -123,12 +162,14 @@ const DISCLOSURE_KEYS_ATTR = 'data-disclosure-keys';
  * Один обработчик на элемент: повторный вызов для того же заголовка — no-op
  * (`false`), чтобы два владельца (группа `collapsible` и панель `panel-nav`) не
  * переключили состояние дважды. Клик не трогается — он остаётся у потребителя.
+ * События из вложенных контролов заголовка пропускаются: они их собственные.
  */
 export function wireDisclosureKeys(header: HTMLElement, toggle: () => void): boolean {
   if (header.hasAttribute(DISCLOSURE_KEYS_ATTR)) return false;
   header.setAttribute(DISCLOSURE_KEYS_ATTR, '');
   header.addEventListener('keydown', (event: KeyboardEvent) => {
     if (event.key !== ' ' && event.key !== 'Enter') return;
+    if (fromNestedControl(header, event.target)) return;
     event.preventDefault();
     toggle();
   });
