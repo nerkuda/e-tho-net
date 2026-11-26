@@ -193,6 +193,73 @@ describe('lib/keymap: стек контекстов', () => {
   });
 });
 
+describe('lib/keymap: форма привязки (замечание верификации 968b24e4)', () => {
+  /** Привязка вне типа: так выглядел бы вызов из JS без проверки формы. */
+  function malformed(init: Record<string, unknown>): KeyBindingDef {
+    return { run: () => true, ...init } as unknown as KeyBindingDef;
+  }
+
+  it('привязка без реестра и без литерального сочетания — ошибка объявления', () => {
+    assert.throws(
+      () =>
+        defineKeyContext({
+          id: 'broken',
+          bindings: [malformed({ command: 'broken.action' })],
+        }),
+      /привязка "broken\.action": нет ни записи реестра \(registry\), ни литерального сочетания \(chord\)/,
+    );
+    assert.equal(
+      keymapInternals.contextIds().includes('broken'),
+      false,
+      'негодный контекст не объявлен — молча не срабатывающая привязка не живёт',
+    );
+  });
+
+  it('пустое литеральное сочетание — тоже ошибка', () => {
+    assert.throws(
+      () =>
+        defineKeyContext({
+          id: 'broken',
+          bindings: [malformed({ command: 'broken.action', chord: '   ' })],
+        }),
+      /нет ни записи реестра/,
+    );
+  });
+
+  it('сочетание задано и реестром, и литерально — ошибка', () => {
+    assert.throws(
+      () =>
+        defineKeyContext({
+          id: 'broken',
+          bindings: [malformed({ command: 'broken.action', registry: true, chord: 'Ctrl+B' })],
+        }),
+      /и реестром \(registry\), и литерально \(chord\)/,
+    );
+  });
+
+  it('обе законные формы объявляются, литеральная — срабатывает', () => {
+    const globalCalls = registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
+    defineKeyContext({
+      id: 'legacy',
+      bindings: [malformed({ command: 'legacy.action', chord: 'Ctrl+L' })],
+    });
+    // Форма «из реестра» проверки формы не боится; сочетания ей даст запись
+    // действия (здесь записи нет — привязка просто ни с чем не совпадёт).
+    defineKeyContext({
+      id: 'from-registry',
+      bindings: [malformed({ command: 'app.probe', registry: true })],
+    });
+    pushKeyContext('legacy');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'b', ctrlKey: true }) as unknown as KeyboardEvent),
+      true,
+      'литеральная привязка с нижнего контекста работает',
+    );
+    assert.equal(globalCalls(), 1);
+    assert.deepEqual(keymapInternals.contextIds().sort(), ['from-registry', 'global', 'legacy']);
+  });
+});
+
 describe('lib/keymap: preventDefault', () => {
   it('обработанное сочетание помечается preventDefault', () => {
     registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');

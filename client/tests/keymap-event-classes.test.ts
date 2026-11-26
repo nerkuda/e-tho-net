@@ -71,9 +71,12 @@ function keyEvent(init: Partial<FakeKeyEvent>): FakeKeyEvent {
   return event;
 }
 
-/** Привязка со счётчиком вызовов. */
+/** Привязка со счётчиком вызовов (литеральная форма переходного периода). */
 function counted(
-  init: Pick<KeyBindingDef, 'command' | 'chord' | 'event' | 'phase' | 'gesture'>,
+  init: Pick<
+    Extract<KeyBindingDef, { chord: string }>,
+    'command' | 'chord' | 'event' | 'phase' | 'gesture'
+  >,
   calls: string[],
 ): KeyBindingDef {
   return {

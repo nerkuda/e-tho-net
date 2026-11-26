@@ -114,6 +114,7 @@ store.update({ networkId: 'net-1' });
 
 const { createMarkdownField, editMarkdownField, disposeMarkdownField } =
   await import('../src/renderer/editor/markdown-field.js');
+const { runCommentCommand } = await import('../src/renderer/editor/comment-commands.js');
 const { dispatchKeyEvent, keymapInternals, setKeymapOverrides } =
   await import('../src/renderer/lib/keymap.js');
 
@@ -358,6 +359,36 @@ describe('markdown-field: прочие markdown-поля вне области c
       assert.equal(isEditing(root), false, 'правка сохранена как раньше');
     } finally {
       disposeMarkdownField(root);
+    }
+  });
+});
+
+describe('markdown-field: dispose снимает контекст и хост команд (замечание верификации cd8aac0d)', () => {
+  it('после dispose команда адресует следующее поле, а не уничтоженное', () => {
+    const first = mountedField();
+    const second = mountedField();
+    try {
+      enterEdit(first);
+      enterEdit(second);
+      assert.equal(runCommentCommand('comment.cancel'), true, 'команда уходит верхнему полю');
+      assert.equal(isEditing(second), false, 'верхнее поле отменило правку');
+      assert.equal(isEditing(first), true, 'нижнее поле не тронуто');
+
+      // Верхнее поле снимают вместе с экраном — оно снова в правке, чтобы
+      // проверка ловила именно утечку хоста, а не закрытую правку.
+      enterEdit(second);
+      disposeMarkdownField(second);
+      second.remove();
+
+      assert.equal(
+        runCommentCommand('comment.cancel'),
+        true,
+        'команда принята живым полем — хост уничтоженного снят',
+      );
+      assert.equal(isEditing(first), false, 'команда адресована следующему полю');
+    } finally {
+      disposeMarkdownField(first);
+      disposeMarkdownField(second);
     }
   });
 });

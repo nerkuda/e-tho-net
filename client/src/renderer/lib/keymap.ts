@@ -81,20 +81,16 @@ export type KeyPhase = 'capture' | 'bubble';
 
 export type KeyCommandHandler = (event: KeyboardEvent) => boolean | void;
 
-/** Привязка «команда — сочетание — контекст». */
-export interface KeyBindingDef {
+/**
+ * Общая часть привязки: команда, обработчик и условия события. Различитель
+ * «откуда сочетание» — в {@link KeyBindingDef}.
+ */
+interface KeyBindingCommon {
   /**
    * Идентификатор команды; у привязки из реестра действий ({@link binding}) —
    * `ActionDef.id` (требование 6b5ba293).
    */
   readonly command: string;
-  /**
-   * Литеральное сочетание переходного периода, напр. `Ctrl+Shift+8`. У привязки
-   * из реестра отсутствует: сочетания берутся из `defaultChords` действия.
-   */
-  readonly chord?: string;
-  /** Сочетания берутся из реестра действий по `command` (фабрика {@link binding}). */
-  readonly registry?: true;
   /** Обработчик команды. */
   readonly run: KeyCommandHandler;
   /** Дополнительное условие применимости; `false` — привязка пропускается. */
@@ -118,6 +114,28 @@ export interface KeyBindingDef {
    */
   readonly phase?: KeyPhase;
 }
+
+/**
+ * Привязка «команда — сочетание — контекст».
+ *
+ * Дискриминированное объединение (замечание верификации 968b24e4): сочетание
+ * берётся ЛИБО из реестра действий (`registry: true`, фабрика {@link binding}),
+ * ЛИБО задано литерально переходным периодом (`chord`). Формы «ни того, ни
+ * другого» в типе нет — раньше такая привязка молча принималась и никогда не
+ * срабатывала; `defineKeyContext` отклоняет её и на уровне рантайма.
+ */
+export type KeyBindingDef =
+  | (KeyBindingCommon & {
+      /** Сочетания берутся из реестра действий по `command`. */
+      readonly registry: true;
+      /** У привязки из реестра литерального сочетания нет. */
+      readonly chord?: never;
+    })
+  | (KeyBindingCommon & {
+      /** Литеральное сочетание переходного периода, напр. `Ctrl+Shift+8`. */
+      readonly chord: string;
+      readonly registry?: false;
+    });
 
 /**
  * Привязка действия реестра: сочетания берутся из записи действия
@@ -297,9 +315,37 @@ function isKnownContext(id: string): boolean {
 }
 
 /** Объявляет (или заменяет) контекст сочетаний. Базовый контекст
- *  ({@link GLOBAL_CONTEXT_ID}) объявляется так же и всегда разрешается последним. */
+ *  ({@link GLOBAL_CONTEXT_ID}) объявляется так же и всегда разрешается последним.
+ *
+ *  Привязки проверяются на форму (замечание верификации 968b24e4): сочетание
+ *  обязано прийти ЛИБО из реестра (`registry: true`), ЛИБО из литерального
+ *  `chord`. Привязка без обоих полей раньше принималась молча и никогда не
+ *  срабатывала — теперь это ошибка объявления, как и оба поля сразу. */
 export function defineKeyContext(def: KeyContextDef): void {
+  for (const binding of def.bindings) assertBindingShape(def.id, binding);
   contexts.set(def.id, { id: def.id, bindings: [...def.bindings] });
+}
+
+/** Текст ошибки формы привязки; `null` — форма допустима. */
+function bindingShapeError(binding: KeyBindingDef): string | null {
+  const hasRegistry = binding.registry === true;
+  const hasChord = typeof binding.chord === 'string' && binding.chord.trim() !== '';
+  if (hasRegistry && binding.chord !== undefined) {
+    return 'сочетание задано и реестром (registry), и литерально (chord)'; // i18n: technical — ошибка объявления для разработчика
+  }
+  if (!hasRegistry && !hasChord) {
+    return 'нет ни записи реестра (registry), ни литерального сочетания (chord)'; // i18n: technical — ошибка объявления для разработчика
+  }
+  return null;
+}
+
+/** Падает, если привязка не сможет совпасть ни с одним нажатием. */
+function assertBindingShape(contextId: string, binding: KeyBindingDef): void {
+  const problem = bindingShapeError(binding);
+  if (problem === null) return;
+  throw new Error(
+    `Контекст "${contextId}", привязка "${binding.command}": ${problem}`, // i18n: technical — ошибка программиста, не пользовательская строка
+  );
 }
 
 /** Убирает объявление контекста и все его активации. */
@@ -455,7 +501,7 @@ function bindingChords(binding: KeyBindingDef): readonly string[] {
     const action = getAction(binding.command);
     return action === undefined ? [] : [...action.defaultChords];
   }
-  return binding.chord === undefined ? [] : [binding.chord];
+  return [binding.chord];
 }
 
 /** Пересекаются ли сочетания привязки с нажатием (по эквивалентным формам). */
@@ -494,14 +540,28 @@ interface BlockContext {
   readonly editable: boolean;
 }
 
+/**
+ * Единственный источник «действие глобальное» — запись реестра (`action.scope`),
+ * как и в {@link runAction} (замечание верификации 968b24e4): раньше
+ * `bindingBlock` смотрел на контекст привязки, и глобальное действие,
+ * объявленное в локальном контексте, расходилось с программным вызовом —
+ * модальность и класс его не видели. Литеральная привязка переходного периода
+ * записи не имеет: для неё решает контекст (прежнее поведение).
+ */
+function bindingIsGlobal(binding: KeyBindingDef, context: BlockContext): boolean {
+  if (binding.registry === true) return getAction(binding.command)?.scope === GLOBAL_CONTEXT_ID;
+  return context.isGlobal;
+}
+
 /** Проверки диспетчера перед исполнением привязки: модальность, `enabled`, класс. */
 function bindingBlock(binding: KeyBindingDef, context: BlockContext): BindingBlock {
-  if (context.isGlobal && context.modalBlocked) return 'modal';
+  const isGlobal = bindingIsGlobal(binding, context);
+  if (isGlobal && context.modalBlocked) return 'modal';
   if (binding.registry !== true) return 'none';
   const action = getAction(binding.command);
   if (action === undefined) return 'none';
   if (!isActionAvailable(action)) return 'unavailable';
-  if (context.isGlobal && context.editable && action.class === 'text') return 'textInField';
+  if (isGlobal && context.editable && action.class === 'text') return 'textInField';
   return 'none';
 }
 

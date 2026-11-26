@@ -294,6 +294,33 @@ describe('модальность', () => {
     assert.equal(dispatchKeyEvent(keyEvent({ key: 'F1', code: 'F1', ctrlKey: true })), true);
     assert.equal(palette.calls(), 1);
   });
+
+  it('источник «действие глобальное» один — запись реестра, как у runAction', () => {
+    // Глобальное действие объявлено в ЛОКАЛЬНОМ контексте — ошибка регистрации,
+    // которую клавиатура и программный вызов обязаны трактовать одинаково:
+    // раньше `bindingBlock` верил контексту привязки, а `runAction` — записи.
+    defineAction(actionDef({ id: 'app.across', defaultChords: ['Ctrl+F2'] }));
+    const handler = runSpy();
+    defineKeyContext({ id: 'test-dialog', bindings: [binding('app.across', handler.run)] });
+    pushKeyContext('test-dialog');
+
+    setGlobalBlockPredicate(() => true);
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'F2', code: 'F2', ctrlKey: true })),
+      false,
+      'под диалогом глобальное действие молчит и из локального контекста',
+    );
+    assert.equal(handler.calls(), 0);
+    assert.equal(runAction('app.across'), false, 'программный вызов согласен с клавиатурой');
+
+    setGlobalBlockPredicate(() => false);
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'F2', code: 'F2', ctrlKey: true })),
+      true,
+      'без модальности действие исполняется',
+    );
+    assert.equal(handler.calls(), 1);
+  });
 });
 
 /* ------------------------------------------------------------------ *

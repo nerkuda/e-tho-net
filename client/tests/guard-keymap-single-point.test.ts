@@ -24,7 +24,13 @@
  * упразднена задачей 103d39f5: capture-фаза, `keyup` и модификатор-онли жесты
  * выражены моделью привязки (`phase`, `event`, `gesture`), а локальные
  * слушатели механик переведены в контексты диспетчера. Новый `mechanism`-случай
- * — повод расширять модель диспетчера, а не белый список.
+ * — повод расширять модель диспетчера, а не белый список. Значение убрано из
+ * типа категории и из списка допустимых (задача 1a12f11f, хвост верификации
+ * 103d39f5): запись `mechanism` теперь невозможна структурно.
+ *
+ * `keyup` проверяется тем же способом, что и `keydown` (хвост верификации
+ * acb882ac): собственный инвентарь и счётчик диспетчера. Диспетчер держит по
+ * слушателю на каждую пару «тип × фаза» — 2 `keydown` и 2 `keyup`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -41,7 +47,15 @@ const KEYMAP_REL = 'lib/keymap.ts';
 interface LegacyKeydownSite {
   file: string;
   count: number;
-  category: 'boundary' | 'mechanism' | 'element';
+  /** Категория записи; `mechanism` упразднена — значение в тип не входит. */
+  category: 'boundary' | 'element';
+  reason: string;
+}
+
+/** Легаси-место `keyup` вне диспетчера: путь, число слушателей и обоснование. */
+interface LegacyKeyupSite {
+  file: string;
+  count: number;
   reason: string;
 }
 
@@ -109,6 +123,17 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
   },
 ];
 
+/**
+ * Инвентарь `keyup`-слушателей вне диспетчера (хвост верификации acb882ac).
+ *
+ * `keyup` выражается моделью привязки (`event: 'keyup'` записи действия или
+ * привязки), поэтому собственный слушатель отпускания клавиши вне
+ * `lib/keymap.ts` — такой же обход диспетчера, как локальный `keydown`. Список
+ * пуст: законных мест сейчас нет. Появилось — запись с обоснованием и точным
+ * числом; список обязан сокращаться, устаревшая запись краснит сторож.
+ */
+const LEGACY_KEYUP_SITES: readonly LegacyKeyupSite[] = [];
+
 /** Установка keydown-слушателя: `addEventListener('keydown'` и
  *  `addEventListener?.('keydown'` (optional-chaining у `lib/ui/drag-list`). */
 const KEYDOWN_INSTALL_RE = /addEventListener\??\.?\(\s*['"]keydown['"]/g;
@@ -138,6 +163,15 @@ function countKeyupListeners(source: string): number {
   return source.match(KEYUP_INSTALL_RE)?.length ?? 0;
 }
 
+/** Установки слушателя одного типа с capture-флагом (`true` или `{ capture: true }`). */
+function countCaptureListeners(source: string, type: 'keydown' | 'keyup'): number {
+  const re = new RegExp(
+    `addEventListener\\??\\.?\\(\\s*['"]${type}['"][^)]*?,\\s*(?:true|\\{\\s*capture:\\s*true\\s*\\})\\s*\\)`,
+    'g',
+  );
+  return source.match(re)?.length ?? 0;
+}
+
 const FILES = collectTsFiles(RENDERER_ROOT);
 const SOURCES = new Map(
   FILES.map((rel) => [rel, fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')]),
@@ -148,20 +182,39 @@ describe('сторож: единственная точка перехвата k
     const keymap = SOURCES.get(KEYMAP_REL);
     assert.ok(keymap !== undefined, `есть ${KEYMAP_REL}`);
     // Расширенный диспетчер (задача acb882ac): capture-фаза и keyup не
-    // выражались одним bubble-слушателем. Счётчики проверяются по факту —
-    // ровно по слушателю на каждую пару, лишний слушатель в диспетчере так же
-    // краснит сторож, как и локальный перехват вне инвентаря.
-    assert.equal(
-      countKeydownListeners(keymap),
-      2,
-      'lib/keymap.ts — keydown: один capture- и один bubble-слушатель диспетчера',
-    );
-    assert.equal(
-      countKeyupListeners(keymap),
-      2,
-      'lib/keymap.ts — keyup: один capture- и один bubble-слушатель диспетчера',
-    );
+    // выражались одним bubble-слушателем. Счётчики проверяются по факту, по
+    // каждой паре отдельно: лишний слушатель, потерянная capture-фаза или
+    // второй bubble-слушатель в диспетчере так же краснят сторож, как и
+    // локальный перехват вне инвентаря.
+    const pairs: ReadonlyArray<readonly ['keydown' | 'keyup', number]> = [
+      ['keydown', countKeydownListeners(keymap)],
+      ['keyup', countKeyupListeners(keymap)],
+    ];
+    for (const [type, total] of pairs) {
+      assert.equal(total, 2, `lib/keymap.ts — ${type}: ровно два слушателя (capture + bubble)`);
+      assert.equal(
+        countCaptureListeners(keymap, type),
+        1,
+        `lib/keymap.ts — ${type}: один capture-слушатель`,
+      );
+      assert.equal(
+        total - countCaptureListeners(keymap, type),
+        1,
+        `lib/keymap.ts — ${type}: один bubble-слушатель`,
+      );
+    }
     assert.ok(keymap.includes('installKeymap'), 'диспетчер выставляет installKeymap');
+  });
+
+  it('счётчик фаз отличает capture-слушатель от bubble-слушателя', () => {
+    const probe = [
+      "target.addEventListener('keydown', onKeydownCapture, true);",
+      "target.addEventListener('keydown', onKeydownBubble);",
+      "target.addEventListener('keyup', onKeyupCapture, { capture: true });",
+    ].join('\n');
+    assert.equal(countCaptureListeners(probe, 'keydown'), 1, 'boolean-флаг capture');
+    assert.equal(countCaptureListeners(probe, 'keyup'), 1, 'объект опций capture');
+    assert.equal(countKeydownListeners(probe) - countCaptureListeners(probe, 'keydown'), 1);
   });
 
   it('вне инвентаря нет ни одного локального слушателя keydown', () => {
@@ -208,8 +261,9 @@ describe('сторож: единственная точка перехвата k
   it('каждая запись инвентаря обоснована', () => {
     for (const site of LEGACY_KEYDOWN_SITES) {
       assert.ok(site.reason.trim().length > 0, `${site.file}: обоснование не пустое`);
+      // `mechanism` в наборе нет: категория упразднена (задача 1a12f11f).
       assert.ok(
-        ['boundary', 'mechanism', 'element'].includes(site.category),
+        (['boundary', 'element'] as readonly string[]).includes(site.category),
         `${site.file}: категория из набора`,
       );
     }
@@ -255,6 +309,65 @@ describe('сторож: единственная точка перехвата k
     const main = SOURCES.get('main.ts');
     assert.ok(main !== undefined, 'есть main.ts');
     assert.ok(main.includes('initKeyboard()'), 'main.ts вызывает initKeyboard');
+  });
+});
+
+describe('сторож: keyup — тоже только через диспетчер (хвост верификации acb882ac)', () => {
+  it('вне инвентаря нет ни одного локального слушателя keyup', () => {
+    const listed = new Map(LEGACY_KEYUP_SITES.map((site) => [site.file, site]));
+    const offenders: string[] = [];
+    for (const [rel, source] of SOURCES) {
+      if (rel === KEYMAP_REL) continue;
+      const count = countKeyupListeners(source);
+      const entry = listed.get(rel);
+      if (entry === undefined) {
+        if (count > 0) offenders.push(`${rel} (${count} шт.)`);
+        continue;
+      }
+      if (count !== entry.count) {
+        offenders.push(
+          `${rel}: в инвентаре ${entry.count}, в коде ${count} — обнови инвентарь ` +
+            '(переведённый слушатель из списка убирают, новый — не добавляют)',
+        );
+      }
+    }
+    assert.deepEqual(
+      offenders,
+      [],
+      `отпускание клавиши выражается привязкой event: 'keyup'; белый список: ${offenders.join('; ')}`,
+    );
+  });
+
+  it('в инвентаре нет устаревших записей', () => {
+    const stale: string[] = [];
+    for (const site of LEGACY_KEYUP_SITES) {
+      const source = SOURCES.get(site.file);
+      if (source === undefined) {
+        stale.push(`${site.file}: файла нет`);
+        continue;
+      }
+      if (countKeyupListeners(source) === 0) {
+        stale.push(`${site.file}: слушателей не осталось — убери из инвентаря`);
+      }
+    }
+    assert.deepEqual(stale, [], `устаревшие записи белого списка: ${stale.join('; ')}`);
+  });
+
+  it('каждая запись инвентаря keyup обоснована', () => {
+    for (const site of LEGACY_KEYUP_SITES) {
+      assert.ok(site.reason.trim().length > 0, `${site.file}: обоснование не пустое`);
+      assert.ok(site.count > 0, `${site.file}: число слушателей положительное`);
+    }
+  });
+
+  it('счётчик keyup видит установку слушателя и не считает keydown', () => {
+    const probe = [
+      "target.addEventListener('keyup', onKeyupBubble);",
+      "target.addEventListener?.('keyup', onKeyupCapture, true);",
+      "target.addEventListener('keydown', onKeydown);",
+    ].join('\n');
+    assert.equal(countKeyupListeners(probe), 2, 'два keyup-слушателя, keydown не в счёт');
+    assert.equal(countKeydownListeners(probe), 1);
   });
 });
 

@@ -287,6 +287,39 @@ describe('регистрация', () => {
     assert.deepEqual(allActions(), []);
   });
 
+  it('батч откатывает уже применённое обновление enabled', () => {
+    // Замечание верификации b5f5cee9: падение в СЕРЕДИНЕ регистрации после
+    // успешного обновления `enabled` первого действия (второй экземпляр
+    // resolveAction не ловит — набор уже нормализован) возвращает прежний
+    // предикат, иначе реестр остаётся в промежуточном состоянии.
+    const original = (): boolean => true;
+    const replacement = (): boolean => false;
+    defineAction(localDef({ id: 'comment.existing', enabled: original }));
+    assert.equal(isActionAvailable('comment.existing'), true);
+    assert.equal(getAction('comment.existing')?.enabled, original);
+
+    assert.throws(
+      () =>
+        defineActions([
+          // Успешное обновление: предикат уже вытеснен.
+          localDef({ id: 'comment.existing', enabled: replacement }),
+          localDef({ id: 'comment.other', defaultChords: ['Ctrl+1'] }),
+          // Дубль id внутри набора — падение после двух успешных записей.
+          localDef({ id: 'comment.other', defaultChords: ['Ctrl+2'] }),
+        ]),
+      /уже зарегистрировано/,
+    );
+
+    assert.equal(getAction('comment.existing')?.enabled, original, 'прежний предикат вернулся');
+    assert.equal(isActionAvailable('comment.existing'), true, 'действие снова доступно');
+    assert.equal(getAction('comment.other'), undefined, 'новая запись батча не осталась');
+    assert.deepEqual(
+      allActions().map((action) => action.id),
+      ['comment.existing'],
+      'реестр — ровно в состоянии до вызова',
+    );
+  });
+
   it('выдачи реестра заморожены', () => {
     defineAction(localDef({ id: 'comment.bold' }));
     defineAction(globalDef({ id: 'app.activate' }));
