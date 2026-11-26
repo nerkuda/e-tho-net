@@ -22,7 +22,13 @@
 
 import { div, el, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
-import { binding, defineKeyContext, pushKeyContext, pushKeyOverlay } from './keymap.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  undefineKeyContext,
+} from './keymap.js';
 import { registerMenuActions } from './action-registry.js';
 import { nextNavIndex, resolveNavAction } from './ui/nav-core.js';
 
@@ -420,6 +426,10 @@ export function showMenuAt(
   dismissers.push(() => {
     escapeOverlay.release();
     releaseKeys();
+    // Снятие объявления, не только стека (замечание верификатора 103d39f5):
+    // иначе `menu-N` жил до конца сессии вместе с замыканиями привязок и
+    // состоянием меню — 5 циклов «открыть/закрыть» давали 5 контекстов.
+    undefineKeyContext(contextId);
     window.removeEventListener('mousedown', onDown, true);
     window.removeEventListener('pointerdown', onDown as EventListener, true);
     window.removeEventListener('resize', onResize);

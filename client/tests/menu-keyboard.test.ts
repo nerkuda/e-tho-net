@@ -57,8 +57,16 @@ function installShim(): void {
   };
 }
 
+/** Модификаторы нажатия (как их видит событие окна). */
+interface KeyModifiers {
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  metaKey?: boolean;
+}
+
 /** Клавиатурное событие через диспетчер: сначала capture, затем bubble. */
-function keydown(key: string): { prevented: number; handled: boolean } {
+function keydown(key: string, mods: KeyModifiers = {}): { prevented: number; handled: boolean } {
   const calls = { prevented: 0 };
   const event = {
     type: 'keydown',
@@ -66,10 +74,10 @@ function keydown(key: string): { prevented: number; handled: boolean } {
     code: key,
     target: body,
     repeat: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    metaKey: false,
+    ctrlKey: mods.ctrlKey ?? false,
+    altKey: mods.altKey ?? false,
+    shiftKey: mods.shiftKey ?? false,
+    metaKey: mods.metaKey ?? false,
     defaultPrevented: false,
     preventDefault: (): void => {
       calls.prevented += 1;
@@ -225,5 +233,41 @@ describe('меню: клавиатурный профиль списка выб�
     keydown('Enter');
 
     assert.deepEqual(chosen, ['ok'], 'Enter выбрал доступный пункт, недоступный пропущен');
+  });
+
+  it('Shift+↓ и Shift+Enter работают как прежний литеральный жест (круг доработки 103d39f5)', () => {
+    const chosen: string[] = [];
+    const root = menu.showMenuAt(
+      10,
+      10,
+      [
+        menu.menuAction('Первый', () => chosen.push('первый')),
+        menu.menuAction('Второй', () => chosen.push('второй')),
+      ],
+      { keyboard: true },
+    ) as unknown as ShimElement;
+
+    const down = keydown('ArrowDown', { shiftKey: true });
+    assert.deepEqual(selected(root), [false, true], 'Shift+↓ двигает подсветку, как прежний жест');
+    assert.equal(down.handled, true, 'Shift+↓ обработана контекстом меню');
+    assert.equal(down.prevented, 1, 'Shift+↓ погашена — не двигает список под меню');
+
+    const enter = keydown('Enter', { shiftKey: true });
+    assert.deepEqual(chosen, ['второй'], 'Shift+Enter выбирает подсвеченный пункт');
+    assert.equal(enter.handled, true, 'Shift+Enter обработан контекстом меню');
+    assert.equal(menu.isMenuOpen(), false, 'выбор закрывает меню');
+  });
+
+  it('контекст меню снимается при закрытии: циклы открыть/закрыть не копят объявления', () => {
+    const menuContexts = (): string[] =>
+      keymapInternals.contextIds().filter((id) => id.startsWith('menu-'));
+
+    for (let i = 0; i < 5; i += 1) {
+      menu.showMenuAt(10, 10, [menu.menuAction('Первый')], { keyboard: true });
+      assert.equal(menuContexts().length, 1, 'пока меню открыто, объявлен ровно один контекст');
+      menu.closeMenu();
+    }
+
+    assert.deepEqual(menuContexts(), [], 'после закрытия объявлений menu- не остаётся');
   });
 });

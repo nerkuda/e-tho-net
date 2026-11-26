@@ -97,6 +97,9 @@ function drainDialogs(): void {
 
 interface KeyOverrides {
   shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
 }
 
 /** Нажатие клавиши всем слушателям `keydown` окна (как шлёт браузер). */
@@ -104,10 +107,10 @@ function pressKey(key: string, overrides: KeyOverrides = {}): void {
   const event = {
     key,
     repeat: false,
-    ctrlKey: false,
-    metaKey: false,
+    ctrlKey: overrides.ctrlKey ?? false,
+    metaKey: overrides.metaKey ?? false,
     shiftKey: overrides.shiftKey ?? false,
-    altKey: false,
+    altKey: overrides.altKey ?? false,
     defaultPrevented: false,
     preventDefault: () => {
       event.defaultPrevented = true;
@@ -393,5 +396,55 @@ describe('порядок ловушки Tab учитывает tabindex (оши�
     const tabButtons = collectFocusables(root as unknown as Element).filter((element) => element.tagName === 'button');
     assert.equal(tabButtons.length, 1, 'в порядке только активная вкладка');
     assert.equal(tabButtons[0]!.textContent, 'A', 'активная вкладка — первая');
+  });
+});
+
+describe('модификаторные варианты прежних жестов каркаса (круг доработки 103d39f5)', () => {
+  /** Диалог с дополнительными сочетаниями «применить» и «применить и перейти». */
+  function openShortcutsDialog(calls: string[]): void {
+    const bodyEl = div('form-stack');
+    bodyEl.append(doc().createElement('input') as unknown as Node);
+    showDialog({
+      title: 'Настройки',
+      size: 'm',
+      body: bodyEl,
+      extraShortcuts: {
+        shiftEnter: () => calls.push('shiftEnter'),
+        ctrlShiftEnter: () => calls.push('ctrlShiftEnter'),
+      },
+      buttons: [{ label: t('actions.cancel') }, { label: t('actions.apply'), primary: true }],
+    });
+  }
+
+  it('Shift+стрелка двигает фокус по кнопкам, как прежний литеральный обработчик', () => {
+    installShim();
+    drainDialogs();
+    openShortcutsDialog([]);
+    const dialog = topDialog();
+    const cancel = buttonByLabel(dialog, t('actions.cancel'));
+    const apply = buttonByLabel(dialog, t('actions.apply'));
+
+    doc().activeElement = cancel;
+    pressKey('ArrowRight', { shiftKey: true });
+    assert.equal(active(), apply, 'Shift+→ перевела фокус на следующую кнопку');
+    pressKey('ArrowLeft', { shiftKey: true });
+    assert.equal(active(), cancel, 'Shift+← вернула фокус на предыдущую кнопку');
+  });
+
+  it('Ctrl+Shift+Alt+Enter срабатывает как «применить и перейти»', () => {
+    installShim();
+    drainDialogs();
+    const calls: string[] = [];
+    openShortcutsDialog(calls);
+
+    pressKey('Enter', { ctrlKey: true, shiftKey: true, altKey: true });
+    assert.deepEqual(calls, ['ctrlShiftEnter'], 'Alt не мешал прежнему обработчику');
+
+    pressKey('Enter', { ctrlKey: true, shiftKey: true });
+    assert.deepEqual(
+      calls,
+      ['ctrlShiftEnter', 'ctrlShiftEnter'],
+      'Ctrl+Shift+Enter работает как раньше',
+    );
   });
 });

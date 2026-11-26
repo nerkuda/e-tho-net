@@ -672,6 +672,17 @@ export const HOVER_PREVIEW_ACTION_SCOPE = 'hover-preview';
 /** Область клавиатуры документа публикации. */
 export const PUBLICATION_DOCUMENT_ACTION_SCOPE = 'publication-document';
 
+/**
+ * Сочетания «применить и перейти»: `Shift` + хотя бы один из `Ctrl`/`Meta`;
+ * `Alt` прежний `isCtrlShiftEnterShortcut` не проверял, поэтому варианты с ним
+ * тоже входят (круг доработки 103d39f5 — прежняя семантика литерального жеста).
+ */
+const APPLY_AND_FOCUS_CHORDS: readonly string[] = Object.freeze(
+  modifierChordVariants('Enter', ['Ctrl', 'Meta', 'Shift', 'Alt']).filter(
+    (chord) => chord.includes('Shift') && (chord.includes('Ctrl') || chord.includes('Meta')),
+  ),
+);
+
 /** Записи клавиатуры каркаса диалога. */
 export const DIALOG_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   Object.freeze({
@@ -703,7 +714,7 @@ export const DIALOG_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.dialog.applyAndFocus',
     scopeTitleKey: 'action.scope.dialog',
     scope: DIALOG_ACTION_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+Shift+Enter', 'Shift+Meta+Enter']),
+    defaultChords: APPLY_AND_FOCUS_CHORDS,
   }),
   Object.freeze({
     id: 'dialog.cycleFocus',
@@ -717,7 +728,15 @@ export const DIALOG_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.dialog.moveFocus',
     scopeTitleKey: 'action.scope.dialog',
     scope: DIALOG_ACTION_SCOPE,
-    defaultChords: Object.freeze(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']),
+    // Прежний обработчик сверял только `event.key` и отвергал Ctrl/Meta/Alt:
+    // Shift+стрелка двигала фокус по кнопкам (круг доработки 103d39f5) —
+    // поэтому в умолчаниях обе формы каждой стрелки.
+    defaultChords: Object.freeze([
+      ...modifierChordVariants('ArrowLeft', ['Shift']),
+      ...modifierChordVariants('ArrowRight', ['Shift']),
+      ...modifierChordVariants('ArrowUp', ['Shift']),
+      ...modifierChordVariants('ArrowDown', ['Shift']),
+    ]),
   }),
 ]);
 
@@ -737,7 +756,14 @@ export const MENU_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     scopeTitleKey: 'action.scope.menu',
     scope: MENU_ACTION_SCOPE,
     // ↑/↓/Enter гасятся до слушателей под меню (прежний capture-слушатель).
-    defaultChords: Object.freeze(['ArrowUp', 'ArrowDown', 'Enter']),
+    // Он сверял только `event.key`, поэтому Shift+↑/↓ и Shift+Enter работали:
+    // умолчания — все модификаторные варианты трёх клавиш (прецедент
+    // `synonyms.save`, круг доработки 103d39f5).
+    defaultChords: Object.freeze([
+      ...modifierChordVariants('ArrowUp'),
+      ...modifierChordVariants('ArrowDown'),
+      ...modifierChordVariants('Enter'),
+    ]),
     phase: 'capture',
   }),
 ]);

@@ -1032,6 +1032,11 @@ export function showDialog(opts: DialogOptions): () => void {
     opts.extraShortcuts.shiftEnter();
     return true;
   };
+  /**
+   * «Применить и перейти»: Shift + Ctrl/Meta, Alt допускается — прежний
+   * `isCtrlShiftEnterShortcut` Alt не проверял, поэтому в умолчания записи
+   * `dialog.applyAndFocus` входят варианты и с Alt (круг доработки 103d39f5).
+   */
   const handleApplyAndFocus: KeyCommandHandler = (event) => {
     if (!isCtrlShiftEnterShortcut(event)) return false;
     if (event.defaultPrevented) return false;
@@ -1084,6 +1089,10 @@ export function showDialog(opts: DialogOptions): () => void {
    * подтверждения Tab и ←/→/↑/↓ одинаково ходят по кнопкам. Перехватываем
    * только когда фокус уже на кнопке футера или на самом боксе диалога —
    * в поле стрелки двигают курсор, и там их трогать нельзя.
+   *
+   * Shift допускается, Ctrl/Meta/Alt — нет: ровно та же семантика, что у
+   * прежнего литерального обработчика, поэтому умолчания `dialog.moveFocus`
+   * перечисляют обе формы каждой стрелки (круг доработки 103d39f5).
    */
   const handleMoveFocus: KeyCommandHandler = (event) => {
     if (!ARROW_KEYS.has(event.key) || event.repeat) return false;
