@@ -60,6 +60,10 @@ const CONTROLS: InteractiveControl[] = [
   { file: 'chip-list.css', selector: '.ui-chip-remove', states: ['hover', 'active', 'focus-visible', 'disabled'] },
   { file: 'splitter.css', selector: '.ui-splitter--grip', states: ['hover', 'active', 'focus-visible'] },
   { file: 'table.css', selector: '.ui-table', states: ['focus-visible'] },
+  // Панель-регион и её заголовок-кнопка (задача 59271539): кольцо фокуса —
+  // единственный видимый признак, когда F6 ставит фокус на панель/заголовок.
+  { file: 'panel-nav.css', selector: '.ui-panel', states: ['focus-visible'] },
+  { file: 'panel-nav.css', selector: '.ui-panel-header', states: ['focus-visible'] },
 ];
 
 const readUi = (file: string): string => fs.readFileSync(path.join(UI_ROOT, file), 'utf8');

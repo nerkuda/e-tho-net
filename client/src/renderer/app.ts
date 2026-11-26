@@ -37,6 +37,13 @@ import {
   setGlobalBlockPredicate,
   type KeyBindingDef,
 } from './lib/keymap.js';
+import {
+  filterPanelsToggleAvailable,
+  hasPanels,
+  nextPanel,
+  prevPanel,
+  toggleFilterPanels,
+} from './lib/ui/panel-nav.js';
 import { queryKeys } from './lib/live/query-keys.js';
 import {
   LOCAL_CAUSE,
@@ -1252,6 +1259,42 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+0', 'Meta+0'],
     enabled: canvasVisible,
   },
+  // Панельное дерево рабочего стола (ТП 5, ADR 5480424c, требование b69d1740):
+  // F6/Shift+F6 — действия навигационного класса, работают и в поле ввода.
+  // Сочетания — из пакета конвенций (ТП ea469a22), не из привязки; переход
+  // исполняет `panel-nav.ts`, панели объявляет экран.
+  {
+    id: 'panel.next',
+    titleKey: 'action.panel.next',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['F6'],
+    // На экране без объявленных панелей F6 не перехватывается (и палитра
+    // показывает действие неактивным), требование dbd411e1.
+    enabled: hasPanels,
+  },
+  {
+    id: 'panel.prev',
+    titleKey: 'action.panel.prev',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Shift+F6'],
+    enabled: hasPanels,
+  },
+  // Панели отборов (требование 3c7e92e6, сценарий ff4a72ba): действие общее
+  // для всех экранов, исполнение — на экране-потребителе (этап 5, задача
+  // 54035eff). Вне экрана с панелью отбора недоступно по предикату.
+  {
+    id: 'panel.toggleFilters',
+    titleKey: 'action.panel.toggleFilters',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+O'],
+    enabled: filterPanelsToggleAvailable,
+  },
 ];
 
 /** Рабочий стол с открытой сетью — общая часть условий копирования/вставки. */
@@ -1308,6 +1351,13 @@ function globalKeyBindings(): KeyBindingDef[] {
       applyCanvasZoom('reset');
       return true;
     }),
+    // Панельное дерево (требование b69d1740): переход по панелям. `false` —
+    // панелей нет, нажатие не обработано; предикат доступности — `enabled`.
+    binding('panel.next', () => nextPanel()),
+    binding('panel.prev', () => prevPanel()),
+    // Панели отборов (требование 3c7e92e6): исполнение — рукоятка активного
+    // экрана (этап 5, задача 54035eff); без неё действие недоступно.
+    binding('panel.toggleFilters', () => toggleFilterPanels()),
   ];
 }
 

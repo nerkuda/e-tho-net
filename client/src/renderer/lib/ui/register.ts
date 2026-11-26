@@ -94,6 +94,11 @@ import './tree.css';
 // 5246bd93). Ставит класс только `./current-element.ts`.
 import './current-element.css';
 
+// Панельное дерево рабочего стола — регион панели и кольцо фокуса её
+// заголовка-кнопки (`.ui-panel*`, ADR 5480424c, element af1b8485, задача
+// 59271539). Разметку и обход ведёт `./panel-nav.ts`.
+import './panel-nav.css';
+
 // Generic-чип-лист — чипы выбранных значений с крестиком снятия и поле
 // добавления (`.ui-chip*`, требование d1cd2095).
 import './chip-list.css';

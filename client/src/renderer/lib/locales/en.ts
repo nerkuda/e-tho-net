@@ -68,6 +68,12 @@ export const en = {
   'action.canvas.zoomOut': 'Zoom out',
   /** Action name "reset the canvas zoom" (100 %). */
   'action.canvas.zoomReset': 'Reset zoom',
+  /** Action name "next panel" (F6 — panel tree of the workspace). */
+  'action.panel.next': 'Next panel',
+  /** Action name "previous panel" (Shift+F6 — panel tree of the workspace). */
+  'action.panel.prev': 'Previous panel',
+  /** Action name "show/hide filter panels" (Ctrl+Shift+O on screens with a filter panel). */
+  'action.panel.toggleFilters': 'Show/hide filter panels',
   /** "Thought header" action scope name (thought title and synonyms fields). */
   'action.scope.thoughtHeader': 'Thought header',
   /** "Publication title" action scope name (publication card). */

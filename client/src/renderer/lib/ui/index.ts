@@ -285,6 +285,34 @@ export type {
   SetCurrentOptions,
 } from './current-element.js';
 
+// Панельное дерево рабочего стола (ТП 5, ADR 5480424c, элемент af1b8485,
+// задача 59271539): единственный владелец понятия «панель экрана» — регионы с
+// подписью, pre-order обход с циклом в пределах объявленного экрана, цель входа
+// через каретку `current-element.ts`, заголовок-кнопка у сворачиваемых панелей.
+// Клавиш не перехватывает: F6/Shift+F6 — действия реестра, исполняет диспетчер.
+export {
+  UI_PANEL_CLASS,
+  UI_PANEL_HEADER_CLASS,
+  activePanel,
+  declarePanel,
+  filterPanelsToggleAvailable,
+  hasPanels,
+  nextPanel,
+  panelNavInternals,
+  panelOrder,
+  prevPanel,
+  registerFilterPanelsToggle,
+  removePanel,
+  toggleFilterPanels,
+} from './panel-nav.js';
+export type {
+  FilterPanelsToggle,
+  PanelHandle,
+  PanelId,
+  PanelSpec,
+  PanelTarget,
+} from './panel-nav.js';
+
 // Диапазонный ползунок — единый фасад (задача ea1b5f14): владелец задаёт
 // границы/шаг/начальное значение и обработчики, фасад владеет разметкой, ARIA
 // и показом текущего значения. Своих `<input type="range">` в экранах нет —

@@ -1,0 +1,24 @@
+/*
+ * Панельное дерево рабочего стола (ТП 5, ADR 5480424c, элемент af1b8485,
+ * задача 59271539): панель — именованный регион окна, у сворачиваемой панели
+ * заголовок — кнопка-раскрывашка. Вид самих панелей задаёт владелец; здесь
+ * только то, без чего регион не читается, и кольцо фокуса заголовка.
+ *
+ * Кольцо — цепочка экранного фокуса (требование c19cbb81): литералов нет,
+ * снимок `guard-focus-token-usage` учитывает правило.
+ */
+
+.ui-panel {
+  min-width: 0;
+}
+
+.ui-panel:focus-visible,
+.ui-panel-header:focus-visible {
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.ui-panel-header {
+  cursor: pointer;
+}

@@ -223,6 +223,11 @@ const EXPECTED = [
     chords: ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
   },
   { id: 'canvas.zoomReset', actionClass: 'navigation', chords: ['Ctrl+0', 'Meta+0'] },
+  // Панельное дерево рабочего стола (ТП 5, требование b69d1740, задача 59271539):
+  // F6/Shift+F6 и Ctrl+Shift+O — глобальные навигационные действия.
+  { id: 'panel.next', actionClass: 'navigation', chords: ['F6'] },
+  { id: 'panel.prev', actionClass: 'navigation', chords: ['Shift+F6'] },
+  { id: 'panel.toggleFilters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
 ] as const;
 
 describe('глобальные команды app.ts — записи реестра действий', () => {
@@ -231,13 +236,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('шесть глобальных действий с классом и прежними наборами сочетаний', async () => {
+  it('девять глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно шесть глобальных действий',
+      'в реестре ровно девять глобальных действий',
     );
     for (const expected of EXPECTED) {
       const action = registry.getAction(expected.id);

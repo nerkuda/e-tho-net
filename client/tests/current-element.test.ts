@@ -128,6 +128,12 @@ function isFocused(element: El): boolean {
   return (element as unknown as { focused?: boolean }).focused === true;
 }
 
+/** Состояние `:focus-visible` браузера: `matches` на шиме подставляет тест. */
+function setFocusVisible(element: El, visible: boolean): void {
+  (element as unknown as { matches: (selector: string) => boolean }).matches = (selector) =>
+    selector === ':focus-visible' ? visible : false;
+}
+
 beforeEach(() => {
   currentElementInternals.reset();
   setActive(null);
@@ -326,6 +332,23 @@ describe('каретка: индикация не смешивается с фо
     setActive(checkbox);
     setCurrent('list', 'a');
     assert.equal(hasFrame(row), false, 'двойной индикации быть не может');
+  });
+
+  it('клик по строке activedescendant (фокус без :focus-visible) рамку не гасит', () => {
+    const fixture = makeFixture(['a', 'b']);
+    registerCaretContainer(containerOptions(fixture, { mechanic: 'activedescendant' }));
+    const row = fixture.rows.get('a')!;
+    setFocusVisible(row, false);
+
+    // Браузер фокусирует строку по клику, но кольца `:focus-visible` нет.
+    setActive(row);
+    setCurrent('list', 'a');
+    assert.equal(hasFrame(row), true, 'каретка не пропадает до первого клавиатурного шага');
+
+    // Клавиатурный фокус показывает кольцо — вторая рамка не нужна.
+    setFocusVisible(row, true);
+    applyCaretFrame();
+    assert.equal(hasFrame(row), false, 'роль каретки исполняет focus-ring');
   });
 
   it('элемент, открытый в редакторе, рамку каретки не получает (ADR e6d48e09)', () => {

@@ -1,0 +1,465 @@
+/**
+ * Панельное дерево рабочего стола — регионы окна и обход F6 (ТП 5, ADR
+ * `5480424c`, элемент `af1b8485`, требования `cced8e02`/`dbd411e1`/`7cf92fd8`/
+ * `6d842f7c`/`0f4d4571`/`80b15fe0`, задача 59271539): `lib/ui/panel-nav.ts`.
+ *
+ * Проверяем то, за что отвечает модуль, а не экраны:
+ *   • порядок обхода — pre-order по объявлению (`parentId`), скрытые панели вне
+ *     обхода, цикл вперёд/назад, единственная панель;
+ *   • все ветви цели входа: текущий элемент (каретка), заголовок, первый
+ *     фокусируемый элемент тела, сама панель;
+ *   • свёрнутая панель остаётся в обходе, тело вне Tab (`inert`/`aria-hidden`),
+ *     каретка из тела переезжает на заголовок;
+ *   • заголовок-кнопка: `role="button"`, `aria-expanded`, `aria-controls`,
+ *     Space/Enter переключают, клик модуль не трогает, несворачиваемая панель
+ *     кнопкой не становится;
+ *   • регион: `role="region"` и подпись из словаря.
+ *
+ * jsdom в проекте нет — общий DOM-шим (`./dom-shim.js`); фокус окна
+ * подставляется глобальным `document.activeElement`.
+ */
+
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+
+import { ShimElement } from './dom-shim.js';
+import { t } from '../src/renderer/lib/i18n.js';
+import {
+  CARET_FRAME_CLASS,
+  currentCaret,
+  currentElementInternals,
+  registerCaretContainer,
+  setCurrent,
+} from '../src/renderer/lib/ui/current-element.js';
+import {
+  UI_PANEL_CLASS,
+  UI_PANEL_HEADER_CLASS,
+  activePanel,
+  declarePanel,
+  filterPanelsToggleAvailable,
+  hasPanels,
+  nextPanel,
+  panelNavInternals,
+  panelOrder,
+  prevPanel,
+  registerFilterPanelsToggle,
+  removePanel,
+  toggleFilterPanels,
+  type PanelSpec,
+} from '../src/renderer/lib/ui/panel-nav.js';
+
+type El = HTMLElement;
+
+/** Подпись региона: любой существующий ключ словаря (подпись — забота словаря). */
+const LABEL_KEY = 'action.scope.global';
+
+/** Заглушка окна: модуль читает `document.activeElement`. */
+function setActive(element: El | null): void {
+  (globalThis as unknown as { document: { activeElement: El | null } }).document = {
+    activeElement: element,
+  };
+}
+
+function makeElement(tag: string, className?: string): El {
+  return new ShimElement(tag, className) as unknown as El;
+}
+
+function isFocused(element: El): boolean {
+  return (element as unknown as { focused?: boolean }).focused === true;
+}
+
+/** Шим-элемент под видом `HTMLElement`: драйвер событий и слушатели теста. */
+function shim(element: El): ShimElement {
+  return element as unknown as ShimElement;
+}
+
+function hasFrame(element: El): boolean {
+  return element.classList.contains(CARET_FRAME_CLASS);
+}
+
+/** Части панели и рукоятка объявления. */
+function makePanel(
+  id: string,
+  overrides: Partial<PanelSpec> = {},
+): {
+  root: El;
+  header: El;
+  body: El;
+  handle: ReturnType<typeof declarePanel>;
+} {
+  const root = makeElement('div');
+  const header = makeElement('div');
+  const body = makeElement('div');
+  root.append(header, body);
+  const handle = declarePanel({
+    id,
+    labelKey: LABEL_KEY,
+    root,
+    header,
+    body,
+    ...overrides,
+  });
+  return { root, header, body, handle };
+}
+
+beforeEach(() => {
+  panelNavInternals.reset();
+  currentElementInternals.reset();
+  setActive(null);
+});
+
+describe('панельное дерево: порядок обхода', () => {
+  it('pre-order по объявлению: родитель перед детьми, вложенность сразу за родителем', () => {
+    makePanel('toolbar');
+    makePanel('search', { isHidden: () => false });
+    makePanel('selection', { isHidden: () => false });
+    makePanel('canvas');
+    makePanel('editor');
+    makePanel('editor-tasks', { parentId: 'editor' });
+
+    assert.deepEqual(panelOrder(), [
+      'toolbar',
+      'search',
+      'selection',
+      'canvas',
+      'editor',
+      'editor-tasks',
+    ]);
+  });
+
+  it('скрытая панель выпадает из обхода и из F6', () => {
+    makePanel('toolbar');
+    let hidden = false;
+    makePanel('search', { isHidden: () => hidden });
+    makePanel('canvas');
+
+    assert.deepEqual(panelOrder(), ['toolbar', 'search', 'canvas']);
+    hidden = true;
+    assert.deepEqual(panelOrder(), ['toolbar', 'canvas']);
+
+    // Обход идёт по видимым: search не становится целью.
+    nextPanel();
+    assert.equal(activePanel(), 'toolbar');
+    nextPanel();
+    assert.equal(activePanel(), 'canvas', 'скрытая поисковая строка пропущена');
+    nextPanel();
+    assert.equal(activePanel(), 'toolbar', 'цикл через видимые панели');
+  });
+
+  it('цикл вперёд и назад с возвратом в исходную панель', () => {
+    const panels = ['a', 'b', 'c'].map((id) => makePanel(id));
+    for (const panel of panels) {
+      panel.body.append(makeElement('button'));
+    }
+
+    nextPanel();
+    assert.equal(activePanel(), 'a');
+    nextPanel();
+    assert.equal(activePanel(), 'b');
+    nextPanel();
+    assert.equal(activePanel(), 'c');
+    nextPanel();
+    assert.equal(activePanel(), 'a', 'последняя → первая');
+
+    prevPanel();
+    assert.equal(activePanel(), 'c', 'первая → последняя');
+    prevPanel();
+    assert.equal(activePanel(), 'b');
+  });
+
+  it('единственная панель: F6 и Shift+F6 остаются на ней', () => {
+    makePanel('only');
+    assert.equal(nextPanel(), true);
+    assert.equal(activePanel(), 'only');
+    assert.equal(nextPanel(), true);
+    assert.equal(activePanel(), 'only');
+    assert.equal(prevPanel(), true);
+    assert.equal(activePanel(), 'only');
+  });
+
+  it('без панелей нажатие не обработано (F6 не перехватывается)', () => {
+    assert.equal(hasPanels(), false);
+    assert.equal(nextPanel(), false);
+    assert.equal(prevPanel(), false);
+    assert.equal(activePanel(), null);
+  });
+
+  it('родитель, объявленный после ребёнка, всё равно идёт первым; цикл parentId не теряет панели', () => {
+    makePanel('child', { parentId: 'parent' });
+    makePanel('parent');
+    // Ошибка объявления: взаимные родители — панели остаются в обходе.
+    makePanel('x', { parentId: 'y' });
+    makePanel('y', { parentId: 'x' });
+
+    const order = panelOrder();
+    assert.deepEqual(order.slice(0, 2), ['parent', 'child']);
+    assert.deepEqual([...order].sort(), ['child', 'parent', 'x', 'y']);
+  });
+});
+
+describe('панельное дерево: цель входа', () => {
+  it('сохранённый текущий элемент панели: каретка восстанавливается и получает фокус', () => {
+    const root = makeElement('div');
+    const rows = new Map([
+      ['a', makeElement('div')],
+      ['b', makeElement('div')],
+    ]);
+    registerCaretContainer({
+      id: 'tasks',
+      mechanic: 'roving',
+      root,
+      keys: () => [...rows.keys()],
+      elementOf: (key) => rows.get(key) ?? null,
+      persist: { read: () => 'b', write: () => undefined },
+    });
+    makePanel('tasks', { root, caretContainerId: 'tasks' });
+
+    assert.equal(nextPanel(), true);
+    assert.deepEqual(currentCaret(), { containerId: 'tasks', key: 'b' });
+    assert.equal(isFocused(rows.get('b')!), true, 'каретка ставится до перехода');
+    assert.equal(hasFrame(rows.get('b')!), true, 'рамка каретки на текущем элементе');
+  });
+
+  it('текущий элемент в памяти контейнера (без персиста) тоже восстанавливается', () => {
+    const root = makeElement('div');
+    const row = makeElement('div');
+    registerCaretContainer({
+      id: 'panel-list',
+      mechanic: 'roving',
+      root,
+      keys: () => ['only'],
+      elementOf: () => row,
+    });
+    setCurrent('panel-list', 'only');
+    makePanel('panel-list', { root });
+
+    nextPanel();
+    assert.deepEqual(currentCaret(), { containerId: 'panel-list', key: 'only' });
+    assert.equal(isFocused(row), true);
+  });
+
+  it('заголовок интерактивен — фокус на него; у сворачиваемой панели он кнопка', () => {
+    const panel = makePanel('editor', { collapsible: true });
+    panel.body.append(makeElement('button'));
+
+    nextPanel();
+    assert.equal(panel.header.getAttribute('role'), 'button');
+    assert.equal(panel.header.tabIndex, 0);
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'true');
+    assert.equal(panel.header.getAttribute('aria-controls'), panel.body.id);
+    assert.equal(isFocused(panel.header), true, 'заголовок важнее первого элемента тела');
+  });
+
+  it('заголовок не интерактивен — первый фокусируемый элемент тела', () => {
+    const panel = makePanel('toolbar');
+    const first = makeElement('button');
+    const second = makeElement('input');
+    panel.body.append(makeElement('span'), first, second);
+
+    nextPanel();
+    assert.equal(isFocused(first), true);
+    assert.equal(isFocused(second), false);
+    assert.equal(isFocused(panel.header), false);
+  });
+
+  it('первого фокусируемого можно отдать колбэком владельца (виртуализация)', () => {
+    const panel = makePanel('canvas');
+    const target = makeElement('div');
+    declarePanel({
+      id: 'canvas',
+      labelKey: LABEL_KEY,
+      root: panel.root,
+      header: panel.header,
+      body: panel.body,
+      firstFocusable: () => target,
+    });
+
+    nextPanel();
+    assert.equal(isFocused(target), true);
+  });
+
+  it('в панели нет фокусируемого — фокус на саму панель с tabindex=-1', () => {
+    const panel = makePanel('empty');
+    panel.body.append(makeElement('span'));
+
+    nextPanel();
+    assert.equal(isFocused(panel.root), true);
+    assert.equal(panel.root.tabIndex, -1, 'панель — не точка остановки Tab');
+  });
+
+  it('свёрнутая панель: цель — заголовок, тело вне Tab, каретка из тела на заголовке', () => {
+    const panel = makePanel('tasks', { collapsible: true, getCollapsed: () => true });
+    const button = makeElement('button');
+    panel.body.append(button);
+
+    nextPanel();
+    assert.equal(isFocused(panel.header), true);
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'false');
+    assert.equal(panel.body.hasAttribute('inert'), true, 'тело свёрнутой панели вне Tab');
+    assert.equal(panel.body.getAttribute('aria-hidden'), 'true');
+    assert.equal(isFocused(button), false);
+  });
+
+  it('сворачивание панели с кареткой в теле переводит её на заголовок', () => {
+    const listRoot = makeElement('div');
+    const row = makeElement('div');
+    registerCaretContainer({
+      id: 'tasks',
+      mechanic: 'roving',
+      root: listRoot,
+      keys: () => ['r'],
+      elementOf: () => row,
+      persist: { read: () => 'r', write: () => undefined },
+    });
+    const panel = makePanel('tasks', { collapsible: true, caretContainerId: 'tasks' });
+    setCurrent('tasks', 'r');
+    assert.equal(hasFrame(row), true);
+
+    panel.handle.setCollapsed(true);
+    assert.equal(isFocused(panel.header), true);
+    assert.equal(hasFrame(row), false, 'рамка каретки в скрытом теле снята');
+  });
+});
+
+describe('панельное дерево: заголовок-кнопка', () => {
+  it('Space и Enter переключают свёрнутость и обновляют aria-expanded', () => {
+    const calls: boolean[] = [];
+    const panel = makePanel('editor', {
+      collapsible: true,
+      setCollapsed: (collapsed) => calls.push(collapsed),
+    });
+
+    let prevented = false;
+    shim(panel.header).emit('keydown', { key: ' ', preventDefault: () => (prevented = true) });
+    assert.deepEqual(calls, [true]);
+    assert.equal(prevented, true, 'Space не прокручивает страницу');
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'false');
+    assert.equal(panel.body.hasAttribute('inert'), true);
+
+    shim(panel.header).emit('keydown', { key: 'Enter', preventDefault: () => undefined });
+    assert.deepEqual(calls, [true, false]);
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'true');
+    assert.equal(panel.body.hasAttribute('inert'), false);
+  });
+
+  it('живое состояние getCollapsed перечитывается после внешнего сворачивания', () => {
+    let collapsed = false;
+    const panel = makePanel('editor', { collapsible: true, getCollapsed: () => collapsed });
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'true');
+
+    collapsed = true;
+    panel.handle.sync();
+    assert.equal(panel.header.getAttribute('aria-expanded'), 'false');
+    assert.equal(panel.body.hasAttribute('inert'), true);
+  });
+
+  it('клик по заголовку модуль не перехватывает', () => {
+    const panel = makePanel('editor', { collapsible: true });
+    assert.equal(shim(panel.header).listeners.click, undefined, 'клик остаётся владельцу');
+  });
+
+  it('несворачиваемая панель кнопкой не становится и aria-expanded не несёт', () => {
+    const panel = makePanel('toolbar');
+    assert.equal(panel.header.hasAttribute('role'), false);
+    assert.equal(panel.header.hasAttribute('aria-expanded'), false);
+    assert.equal(panel.header.hasAttribute('aria-controls'), false);
+    assert.equal(panel.header.classList.contains(UI_PANEL_HEADER_CLASS), false);
+  });
+
+  it('перерегистрация несворачиваемой панели снимает заголовок-кнопку', () => {
+    const panel = makePanel('editor', { collapsible: true });
+    assert.equal(panel.header.classList.contains(UI_PANEL_HEADER_CLASS), true);
+    declarePanel({
+      id: 'editor',
+      labelKey: LABEL_KEY,
+      root: panel.root,
+      header: panel.header,
+      body: panel.body,
+    });
+    assert.equal(panel.header.hasAttribute('role'), false);
+    assert.equal(panel.header.classList.contains(UI_PANEL_HEADER_CLASS), false);
+  });
+});
+
+describe('панельное дерево: регион и снятие', () => {
+  it('панель — region с подписью из словаря', () => {
+    const panel = makePanel('toolbar');
+    assert.equal(panel.root.getAttribute('role'), 'region');
+    assert.equal(panel.root.getAttribute('aria-label'), t(LABEL_KEY));
+    assert.equal(panel.root.classList.contains(UI_PANEL_CLASS), true);
+  });
+
+  it('перерегистрация с новым телом применяет inert к новому узлу', () => {
+    const panel = makePanel('tasks', { collapsible: true, getCollapsed: () => true });
+    assert.equal(panel.body.hasAttribute('inert'), true);
+    const replacement = makeElement('div');
+    declarePanel({
+      id: 'tasks',
+      labelKey: LABEL_KEY,
+      root: panel.root,
+      header: panel.header,
+      body: replacement,
+      collapsible: true,
+      getCollapsed: () => true,
+    });
+    assert.equal(replacement.hasAttribute('inert'), true, 'новое тело снова вне Tab');
+    assert.equal(replacement.getAttribute('aria-hidden'), 'true');
+  });
+
+  it('id тела уникальны для aria-controls', () => {
+    const first = makePanel('editor', { collapsible: true });
+    const second = makePanel('editor-tasks', { parentId: 'editor', collapsible: true });
+    assert.notEqual(first.body.id, '', 'id тела выдан');
+    assert.notEqual(second.body.id, '');
+    assert.notEqual(first.body.id, second.body.id, 'дубли DOM-id запрещены');
+    assert.equal(first.header.getAttribute('aria-controls'), first.body.id);
+    assert.equal(second.header.getAttribute('aria-controls'), second.body.id);
+  });
+
+  it('снятие панели убирает её из обхода и сбрасывает активную', () => {
+    makePanel('a');
+    makePanel('b');
+    nextPanel();
+    assert.equal(activePanel(), 'a');
+
+    removePanel('a');
+    assert.deepEqual(panelOrder(), ['b']);
+    assert.equal(activePanel(), null);
+    nextPanel();
+    assert.equal(activePanel(), 'b');
+  });
+});
+
+describe('панельное дерево: панели отборов (Ctrl+Shift+O)', () => {
+  it('вне экрана с панелью отбора действие недоступно и ничего не делает', () => {
+    assert.equal(filterPanelsToggleAvailable(), false);
+    assert.equal(toggleFilterPanels(), false);
+  });
+
+  it('рукоятка экрана включает действие и исполняет показ/скрытие', () => {
+    let toggled = 0;
+    const release = registerFilterPanelsToggle({
+      isAvailable: () => true,
+      toggle: () => {
+        toggled += 1;
+        return true;
+      },
+    });
+    assert.equal(filterPanelsToggleAvailable(), true);
+    assert.equal(toggleFilterPanels(), true);
+    assert.equal(toggled, 1);
+
+    release();
+    assert.equal(filterPanelsToggleAvailable(), false, 'экран размонтирован — действие молчит');
+    assert.equal(toggleFilterPanels(), false);
+  });
+
+  it('отписка старого экрана не снимает новую рукоятку', () => {
+    const releaseOld = registerFilterPanelsToggle({ isAvailable: () => true, toggle: () => true });
+    const releaseNew = registerFilterPanelsToggle({ isAvailable: () => true, toggle: () => true });
+    releaseOld();
+    assert.equal(filterPanelsToggleAvailable(), true, 'действует рукоятка нового экрана');
+    releaseNew();
+    assert.equal(filterPanelsToggleAvailable(), false);
+  });
+});

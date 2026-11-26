@@ -1,0 +1,561 @@
+/**
+ * Панельное дерево рабочего стола — регионы окна и обход F6/Shift+F6 (ТП 5
+ * «Навигационная модель», ADR `5480424c`, элемент `af1b8485`, требования
+ * `cced8e02`/`dbd411e1`/`7cf92fd8`/`6d842f7c`/`0f4d4571`/`80b15fe0`/`b69d1740`,
+ * задача 59271539).
+ *
+ * **Зачем модуль отдельный.** Дерево областей окна нужно сразу всем экранам:
+ * `nav-core.ts` чист от DOM и об областях не знает, `collapsible.ts` знает только
+ * свою секцию, `lib/keymap.ts` — только перехват. Здесь живёт единственное
+ * понятие «панель экрана»: владелец объявляет панели в порядке обхода, модуль
+ * размечает регионы, ведёт активную панель и переводит в неё каретку.
+ *
+ * **Порядок обхода.** Pre-order по объявленному дереву (`parentId`), родитель
+ * перед детьми; порядок задаёт объявление, а не геометрия DOM. Цикл замыкается
+ * в пределах объявленного леса — это и есть активная вкладка/экран: панели
+ * неактивной вкладки не объявлены и потому не посещаются. Скрытая панель
+ * (`isHidden`, `hidden` на корне) из обхода выпадает; единственная панель
+ * оставляет F6 на себе (требование `dbd411e1`).
+ *
+ * **Цель входа** (требование `7cf92fd8`, ветви — в {@link PanelTarget}):
+ * сохранённый текущий элемент панели (контейнер каретки `current-element.ts`),
+ * иначе заголовок, иначе первый фокусируемый элемент тела, иначе сама панель с
+ * `tabindex=-1`. Тело свёрнутой панели недоступно: модуль помечает его `inert`
+ * и `aria-hidden` (или владелец снимает его сам через `collapsible`), а
+ * каретка/фокус из тела переезжают на заголовок (требование `6d842f7c`).
+ *
+ * **Клавиши здесь не перехватываются.** F6/Shift+F6 — записи реестра действий
+ * (`app.ts`, класс `navigation`), исполняет диспетчер `lib/keymap.ts`
+ * (требование `b69d1740`). Единственный элемент-scoped обработчик — Space/Enter
+ * на заголовке сворачиваемой панели (WAI-ARIA disclosure), он общий с
+ * `collapsible.ts` ({@link wireDisclosureKeys}); экранных `keydown`-обработчиков
+ * F6 нет — за этим следит `guard-keymap-single-point`.
+ *
+ * **Чего модуль не делает.** Не переключает вкладки, виды и экраны; не рисует
+ * вид панели (оформление — владельца, здесь только то, без чего регион не
+ * читается); не добавляет клик по заголовку (клик остаётся за владельцем —
+ * `collapsible` или собственный обработчик экрана).
+ */
+
+import { t, type MessageKey } from '../i18n.js';
+import { wireDisclosureKeys } from './collapsible.js';
+import {
+  clearCaret,
+  currentCaret,
+  getCurrent,
+  restoreCaret,
+  setCurrent,
+} from './current-element.js';
+
+/** Класс панели-региона (вид — `panel-nav.css`). */
+export const UI_PANEL_CLASS = 'ui-panel';
+
+/** Класс заголовка сворачиваемой панели (кнопка-раскрывашка). */
+export const UI_PANEL_HEADER_CLASS = 'ui-panel-header';
+
+/** Идентификатор панели: стабильная строка, уникальная на объявленный экран. */
+export type PanelId = string;
+
+/**
+ * Куда модуль поставил фокус/каретку при переходе в панель — ветви требования
+ * `7cf92fd8`. Возвращается внутренними переходами и используется тестами.
+ */
+export type PanelTarget = 'caret' | 'header' | 'focusable' | 'panel';
+
+/** Объявление панели при монтировании экрана. */
+export interface PanelSpec {
+  /** Стабильный идентификатор панели (он же id контейнера каретки по умолчанию). */
+  readonly id: PanelId;
+  /**
+   * Родительская панель: вложенность дерева обхода. Не задана (или ссылается на
+   * неизвестную панель) — корневая панель экрана.
+   */
+  readonly parentId?: PanelId;
+  /** Ключ доступной подписи региона в словаре локализации (требование `cced8e02`). */
+  readonly labelKey: MessageKey;
+  /** Корень панели: на него ставится `role="region"` и подпись. */
+  readonly root: HTMLElement;
+  /** Заголовок панели (у сворачиваемой — фокусируемая кнопка). */
+  readonly header?: HTMLElement;
+  /** Тело панели: источник заголовка (`aria-controls`) и первого фокусируемого. */
+  readonly body?: HTMLElement;
+  /** Сворачиваемая панель: заголовок становится кнопкой с `aria-expanded`. */
+  readonly collapsible?: boolean;
+  /** Начальная свёрнутость, когда {@link getCollapsed} не задан (по умолчанию развёрнута). */
+  readonly collapsed?: boolean;
+  /** Внешнее состояние свёрнутости (персист L4, как у панели задач). */
+  readonly getCollapsed?: () => boolean;
+  /** Уведомление о переключении (запись персиста). */
+  readonly setCollapsed?: (collapsed: boolean) => void;
+  /**
+   * Контейнер каретки панели — «текущий элемент» (требование `7cf92fd8`).
+   * Не задан — берётся {@link PanelSpec.id}; `null` — каретки у панели нет.
+   */
+  readonly caretContainerId?: string | null;
+  /** Панель сейчас не на экране: из обхода выпадает (требование `dbd411e1`). */
+  readonly isHidden?: () => boolean;
+  /**
+   * Заголовок — уже интерактивный элемент (кнопка владельца) и годится целью
+   * входа. По умолчанию интерактивен только заголовок сворачиваемой панели.
+   */
+  readonly headerInteractive?: boolean;
+  /**
+   * Первый фокусируемый элемент тела, если владелец не хочет полагаться на
+   * поиск по разметке (виртуализация, вендорские контролы).
+   */
+  readonly firstFocusable?: () => HTMLElement | null;
+}
+
+/** Рукоятка объявленной панели. */
+export interface PanelHandle {
+  readonly id: PanelId;
+  readonly root: HTMLElement;
+  readonly header: HTMLElement | null;
+  readonly body: HTMLElement | null;
+  /** Текущая свёрнутость (живое состояние `getCollapsed`, иначе локальное). */
+  collapsed(): boolean;
+  /** Свернуть/развернуть панель (persist — через {@link PanelSpec.setCollapsed}). */
+  setCollapsed(collapsed: boolean): void;
+  /**
+   * Перечитать внешнее состояние свёрнутости после изменения в обход модуля
+   * (например, `Ctrl+↑/↓` свернул группу, заголовок которой — заголовок панели).
+   */
+  sync(): void;
+  /** Снять панель с обхода (размонтирование экрана). */
+  remove(): void;
+}
+
+/**
+ * Канал «Показать/скрыть панели отборов» (требование `3c7e92e6`, сценарий
+ * `ff4a72ba`): действие реестра общее для всех экранов, а исполнение живёт на
+ * экране-потребителе (этап 5, задача 54035eff). Экран с панелью отбора
+ * регистрирует здесь свою рукоятку; вне такого экрана действие недоступно по
+ * предикату — сочетание не перехватывается и ничего не делает.
+ */
+export interface FilterPanelsToggle {
+  /** Есть ли сейчас экран с панелью отбора. */
+  isAvailable(): boolean;
+  /** Показать/скрыть панель; `true` — нажатие обработано. */
+  toggle(): boolean;
+}
+
+/** Состояние объявленной панели. */
+interface PanelState {
+  spec: PanelSpec;
+  root: HTMLElement;
+  header: HTMLElement | null;
+  body: HTMLElement | null;
+  collapsed: boolean;
+  /** `inert`/`aria-hidden` на теле выставлены модулем (их и снимаем). */
+  bodyInertApplied: boolean;
+  bodyAriaHiddenApplied: boolean;
+}
+
+const panels = new Map<PanelId, PanelState>();
+let activeId: PanelId | null = null;
+let filterPanels: FilterPanelsToggle | null = null;
+
+/* ------------------------------------------------------------------ *
+ * DOM-помощники.
+ * ------------------------------------------------------------------ */
+
+/** Узел, несущий фокус клавиатуры (в тестах — подставленный `document`). */
+function activeElement(): Element | null {
+  const doc = (globalThis as { document?: { activeElement?: Element | null } }).document;
+  return doc?.activeElement ?? null;
+}
+
+/** Панель не на экране: владелец скрыл её или скрыт сам корень. */
+function isHidden(state: PanelState): boolean {
+  if (state.root.hidden === true) return true;
+  return state.spec.isHidden?.() === true;
+}
+
+/** Заголовок — цель входа: кнопка сворачиваемой панели либо заявленный владельцем. */
+function headerInteractive(state: PanelState): boolean {
+  if (state.spec.headerInteractive !== undefined) return state.spec.headerInteractive;
+  return state.spec.collapsible === true;
+}
+
+/** Контейнер каретки панели; `null` — каретка панели не ведётся. */
+function caretContainerIdOf(state: PanelState): string | null {
+  if (state.spec.caretContainerId === undefined) return state.spec.id;
+  return state.spec.caretContainerId;
+}
+
+/* ------------------------------------------------------------------ *
+ * Поиск первого фокусируемого элемента тела.
+ * ------------------------------------------------------------------ */
+
+/** Теги, фокусируемые по умолчанию (без явного `tabindex`). */
+const FOCUSABLE_TAGS = new Set(['button', 'input', 'select', 'textarea', 'summary']);
+
+/** Может ли узел получить фокус клавиатуры (грубая, но предсказуемая проверка). */
+function isFocusableCandidate(element: HTMLElement): boolean {
+  if (element.hidden === true) return false;
+  if (element.hasAttribute('disabled') || element.hasAttribute('inert')) return false;
+  if (element.getAttribute('aria-hidden') === 'true') return false;
+  const tabindex = element.getAttribute('tabindex');
+  if (tabindex !== null) {
+    const value = Number(tabindex);
+    return Number.isFinite(value) && value >= 0;
+  }
+  const tag = element.tagName.toLowerCase();
+  if (tag === 'a') return element.hasAttribute('href');
+  return FOCUSABLE_TAGS.has(tag);
+}
+
+/** Первый фокусируемый элемент тела в порядке DOM (хозяин может переопределить). */
+function firstFocusableIn(root: HTMLElement): HTMLElement | null {
+  for (const child of Array.from(root.children) as HTMLElement[]) {
+    if (isFocusableCandidate(child)) return child;
+    const nested = firstFocusableIn(child);
+    if (nested !== null) return nested;
+  }
+  return null;
+}
+
+function firstFocusableOf(state: PanelState): HTMLElement | null {
+  if (state.spec.firstFocusable !== undefined) return state.spec.firstFocusable();
+  return state.body === null ? null : firstFocusableIn(state.body);
+}
+
+/* ------------------------------------------------------------------ *
+ * Дерево и обход.
+ * ------------------------------------------------------------------ */
+
+/** Все объявленные панели в порядке pre-order (родитель перед детьми). */
+function orderedPanels(): PanelState[] {
+  const children = new Map<PanelId | null, PanelState[]>();
+  for (const state of panels.values()) {
+    const parentId = state.spec.parentId;
+    const parent =
+      parentId !== undefined && parentId !== state.spec.id && panels.has(parentId)
+        ? parentId
+        : null;
+    const list = children.get(parent) ?? [];
+    list.push(state);
+    children.set(parent, list);
+  }
+  const out: PanelState[] = [];
+  const visited = new Set<PanelId>();
+  const visit = (parentId: PanelId | null): void => {
+    for (const state of children.get(parentId) ?? []) {
+      if (visited.has(state.spec.id)) continue;
+      visited.add(state.spec.id);
+      out.push(state);
+      visit(state.spec.id);
+    }
+  };
+  visit(null);
+  // Цикл в `parentId` (ошибка объявления) не должен терять панели: остаток
+  // добавляется в порядке объявления, без рекурсии.
+  for (const state of panels.values()) {
+    if (!visited.has(state.spec.id)) out.push(state);
+  }
+  return out;
+}
+
+/** Видимые панели в порядке обхода. */
+function visiblePanels(): PanelState[] {
+  return orderedPanels().filter((state) => !isHidden(state));
+}
+
+/* ------------------------------------------------------------------ *
+ * Свёрнутость и разметка региона.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Отдать состояние сворачивания панели в разметку: `aria-expanded` заголовка,
+ * `inert`/`aria-hidden` тела. Фокус/каретка, оказавшиеся в теле свёрнутой
+ * панели, переезжают на заголовок (требование `6d842f7c`).
+ */
+function applyCollapsed(state: PanelState): void {
+  if (state.header !== null) {
+    state.header.setAttribute('aria-expanded', state.collapsed ? 'false' : 'true');
+  }
+  const body = state.body;
+  if (body !== null) {
+    if (state.collapsed) {
+      if (!state.bodyInertApplied) {
+        body.setAttribute('inert', '');
+        state.bodyInertApplied = true;
+      }
+      if (!state.bodyAriaHiddenApplied) {
+        body.setAttribute('aria-hidden', 'true');
+        state.bodyAriaHiddenApplied = true;
+      }
+    } else {
+      if (state.bodyInertApplied) {
+        body.removeAttribute('inert');
+        state.bodyInertApplied = false;
+      }
+      if (state.bodyAriaHiddenApplied) {
+        body.removeAttribute('aria-hidden');
+        state.bodyAriaHiddenApplied = false;
+      }
+    }
+  }
+  if (!state.collapsed) return;
+  const active = activeElement();
+  const focusInside = active !== null && body !== null && body.contains(active);
+  const caretId = caretContainerIdOf(state);
+  const caretInside = caretId !== null && currentCaret()?.containerId === caretId;
+  if (!focusInside && !caretInside) return;
+  clearCaret();
+  (state.header ?? state.root).focus();
+}
+
+/** Перечитать внешнее состояние сворачивания и применить его к разметке. */
+function syncCollapsed(state: PanelState): void {
+  if (state.spec.collapsible !== true) return;
+  const collapsed = state.spec.getCollapsed?.() ?? state.collapsed;
+  if (collapsed === state.collapsed) {
+    applyCollapsed(state);
+    return;
+  }
+  state.collapsed = collapsed;
+  applyCollapsed(state);
+}
+
+/** Переключить свёрнутость панели (Space/Enter заголовка, рукоятка владельца). */
+function togglePanel(state: PanelState): void {
+  if (state.spec.collapsible !== true) return;
+  const next = !(state.spec.getCollapsed?.() ?? state.collapsed);
+  state.spec.setCollapsed?.(next);
+  state.collapsed = next;
+  applyCollapsed(state);
+}
+
+/** Уникальный id тела панели для `aria-controls` (не перетирает id владельца). */
+const bodyIds = new Set<string>();
+
+function bodyIdOf(state: PanelState): string {
+  const body = state.body;
+  if (body === null) return '';
+  if (body.id !== '') return body.id;
+  const slug = state.spec.id.replace(/[^\w-]/g, '_');
+  let id = `ui-panel-${slug}-body`;
+  let suffix = 1;
+  while (bodyIds.has(id)) {
+    suffix += 1;
+    id = `ui-panel-${slug}-body-${suffix}`;
+  }
+  bodyIds.add(id);
+  body.id = id;
+  return id;
+}
+
+/* ------------------------------------------------------------------ *
+ * Переход в панель.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Сделать панель активной и поставить в неё каретку/фокус. Ветви цели —
+ * требование `7cf92fd8`; каретка ставится ДО перехода, поэтому Shift+F6 из
+ * следующей панели возвращает в то же место.
+ */
+function enterPanel(state: PanelState): PanelTarget {
+  activeId = state.spec.id;
+  syncCollapsed(state);
+  const caretId = caretContainerIdOf(state);
+  if (!state.collapsed && caretId !== null) {
+    let key = restoreCaret(caretId, { focus: true, scroll: true });
+    if (key === null) {
+      // Позиция в памяти контейнера (персиста у владельца может не быть).
+      const live = getCurrent(caretId);
+      if (live !== null) {
+        setCurrent(caretId, live, { focus: true, scroll: true });
+        key = live;
+      }
+    }
+    if (key !== null) return 'caret';
+  }
+  const header = state.header;
+  if (header !== null && (headerInteractive(state) || state.collapsed)) {
+    clearCaret();
+    header.focus();
+    return 'header';
+  }
+  if (!state.collapsed) {
+    const target = firstFocusableOf(state);
+    if (target !== null) {
+      clearCaret();
+      target.focus();
+      return 'focusable';
+    }
+  }
+  clearCaret();
+  state.root.tabIndex = -1;
+  state.root.focus();
+  return 'panel';
+}
+
+/* ------------------------------------------------------------------ *
+ * Публичный API.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Объявить панель (идемпотентно: повторное объявление с тем же id обновляет
+ * панель, сохраняя место в порядке обхода). Размечает регион (`role="region"` и
+ * подпись из словаря), у сворачиваемой панели — заголовок-кнопку с
+ * `aria-expanded`/`aria-controls` и Space/Enter.
+ */
+export function declarePanel(spec: PanelSpec): PanelHandle {
+  const previous = panels.get(spec.id);
+  const state: PanelState = previous ?? {
+    spec,
+    root: spec.root,
+    header: spec.header ?? null,
+    body: spec.body ?? null,
+    collapsed: spec.collapsible === true && (spec.getCollapsed?.() ?? spec.collapsed === true),
+    bodyInertApplied: false,
+    bodyAriaHiddenApplied: false,
+  };
+  state.spec = spec;
+  state.root = spec.root;
+  state.header = spec.header ?? null;
+  const nextBody = spec.body ?? null;
+  if (state.body !== nextBody) {
+    // Пересобранное тело: признаки `inert`/`aria-hidden` принадлежат
+    // прежнему узлу, новое тело получает их заново.
+    state.bodyInertApplied = false;
+    state.bodyAriaHiddenApplied = false;
+  }
+  state.body = nextBody;
+  if (spec.collapsible !== true) state.collapsed = false;
+  panels.set(spec.id, state);
+
+  state.root.classList.add(UI_PANEL_CLASS);
+  state.root.setAttribute('role', 'region');
+  state.root.setAttribute('aria-label', t(spec.labelKey));
+  state.root.dataset.panelId = spec.id;
+
+  const header = state.header;
+  if (header !== null) {
+    const wasToggle = header.classList.contains(UI_PANEL_HEADER_CLASS);
+    if (spec.collapsible === true) {
+      header.classList.add(UI_PANEL_HEADER_CLASS);
+      header.setAttribute('role', 'button');
+      header.tabIndex = 0;
+      const bodyId = bodyIdOf(state);
+      if (bodyId !== '') header.setAttribute('aria-controls', bodyId);
+      // Клавиатура disclosure — одна на заголовок (общая с collapsible): если
+      // владелец уже подключил заголовок как collapsible-секцию, второй
+      // обработчик не ставится, а состояние подтянется через `sync()`.
+      wireDisclosureKeys(header, () => togglePanel(state));
+    } else if (wasToggle) {
+      // Панель перестала быть сворачиваемой при перерегистрации: снимаем наш
+      // заголовок-кнопку, чтобы в Tab не осталась мёртвая точка.
+      header.classList.remove(UI_PANEL_HEADER_CLASS);
+      header.removeAttribute('role');
+      header.removeAttribute('aria-expanded');
+      header.removeAttribute('aria-controls');
+      header.tabIndex = -1;
+    }
+  }
+  syncCollapsed(state);
+
+  return {
+    id: spec.id,
+    root: state.root,
+    header: state.header,
+    body: state.body,
+    collapsed: () => state.spec.getCollapsed?.() ?? state.collapsed,
+    setCollapsed: (collapsed: boolean) => {
+      if (state.spec.collapsible !== true) return;
+      state.spec.setCollapsed?.(collapsed);
+      state.collapsed = collapsed;
+      applyCollapsed(state);
+    },
+    sync: () => syncCollapsed(state),
+    remove: () => removePanel(spec.id),
+  };
+}
+
+/** Снять панель с обхода (размонтирование экрана/вкладки). */
+export function removePanel(id: PanelId): void {
+  if (!panels.delete(id)) return;
+  if (activeId === id) activeId = null;
+}
+
+/** Идентификаторы видимых панелей в порядке обхода F6 (для тестов и отладки). */
+export function panelOrder(): readonly PanelId[] {
+  return visiblePanels().map((state) => state.spec.id);
+}
+
+/** Есть ли на экране хотя бы одна видимая панель (предикат F6-действий). */
+export function hasPanels(): boolean {
+  return visiblePanels().length > 0;
+}
+
+/** Активная панель (последняя, в которую переводили каретку), либо `null`. */
+export function activePanel(): PanelId | null {
+  return activeId;
+}
+
+/**
+ * Перейти к следующей видимой панели (F6), с циклом в конце. `false` — панелей
+ * нет, нажатие не обработано. На единственной панели остаётся на ней.
+ */
+export function nextPanel(): boolean {
+  const visible = visiblePanels();
+  if (visible.length === 0) return false;
+  const index = visible.findIndex((state) => state.spec.id === activeId);
+  const target = visible[(index + 1) % visible.length]!;
+  enterPanel(target);
+  return true;
+}
+
+/** Перейти к предыдущей видимой панели (Shift+F6), с циклом в начале. */
+export function prevPanel(): boolean {
+  const visible = visiblePanels();
+  if (visible.length === 0) return false;
+  const index = visible.findIndex((state) => state.spec.id === activeId);
+  const target =
+    index < 0
+      ? visible[visible.length - 1]!
+      : visible[(index - 1 + visible.length) % visible.length]!;
+  enterPanel(target);
+  return true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Панели отборов (Ctrl+Shift+O): исполнение — на экране-потребителе.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Зарегистрировать рукоятку панелей отборов активного экрана (этап 5,
+ * задача 54035eff). Возвращает отписку; отписка старого экрана не снимает
+ * рукоятку нового (сравнение по ссылке).
+ */
+export function registerFilterPanelsToggle(control: FilterPanelsToggle): () => void {
+  filterPanels = control;
+  return () => {
+    if (filterPanels === control) filterPanels = null;
+  };
+}
+
+/** Доступно ли действие «Показать/скрыть панели отборов» на текущем экране. */
+export function filterPanelsToggleAvailable(): boolean {
+  return filterPanels?.isAvailable() === true;
+}
+
+/** Показать/скрыть панели отборов; `false` — экрана с панелями нет. */
+export function toggleFilterPanels(): boolean {
+  return filterPanels?.toggle() === true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Тестовые и отладочные операции.
+ * ------------------------------------------------------------------ */
+
+/** Сброс состояния модуля между тестами (в продукте не вызывается). */
+export const panelNavInternals = {
+  reset(): void {
+    panels.clear();
+    bodyIds.clear();
+    activeId = null;
+    filterPanels = null;
+  },
+};

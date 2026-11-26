@@ -153,11 +153,30 @@ function focusedNode(root: HTMLElement): Element | null {
  * Элемент уже несёт индикацию фокуса: сам в фокусе или фокус внутри него
  * (чекбокс строки). Вторая рамка каретки на нём не рисуется (требование
  * `b369b777`).
+ *
+ * Фокус считается индикацией только если браузер показывает кольцо
+ * `:focus-visible`. Клик по строке `aria-activedescendant` с `tabindex=-1`
+ * ставит на неё DOM-фокус без кольца — и рамка каретки обязана остаться
+ * видимой (хвост приёмки 5246bd93, задача 59271539). В окружении без
+ * `matches(':focus-visible')` (тестовый DOM-шим) поведение прежнее: фокус
+ * считается видимым.
  */
 function carriesFocusRing(element: HTMLElement, root: HTMLElement): boolean {
   const active = focusedNode(root);
   if (active === null) return false;
-  return active === element || element.contains(active);
+  if (active === element) return showsFocusRing(active);
+  return element.contains(active) && showsFocusRing(active);
+}
+
+/** Показывает ли браузер у узла кольцо `:focus-visible` (без селектора — да). */
+function showsFocusRing(element: Element): boolean {
+  const matches = (element as { matches?: (selector: string) => boolean }).matches;
+  if (typeof matches !== 'function') return true;
+  try {
+    return matches.call(element, ':focus-visible');
+  } catch {
+    return true;
+  }
 }
 
 /** Снять класс каретки со всех узлов, которым его выставлял модуль. */

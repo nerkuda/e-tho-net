@@ -112,6 +112,29 @@ export interface CollapsibleSection {
 /** Текст бейджа `lazyCount`-группы до первого раскрытия. */
 const LAZY_COUNT_PLACEHOLDER = '…';
 
+/** Признак «клавиатура disclosure уже подключена к заголовку». */
+const DISCLOSURE_KEYS_ATTR = 'data-disclosure-keys';
+
+/**
+ * Клавиатура заголовка-раскрывашки (WAI-ARIA disclosure, требование `0f4d4571`):
+ * Space и Enter переключают состояние, событие принадлежит самому фокусируемому
+ * заголовку (элемент-scoped, белый список `guard-keymap-single-point`).
+ *
+ * Один обработчик на элемент: повторный вызов для того же заголовка — no-op
+ * (`false`), чтобы два владельца (группа `collapsible` и панель `panel-nav`) не
+ * переключили состояние дважды. Клик не трогается — он остаётся у потребителя.
+ */
+export function wireDisclosureKeys(header: HTMLElement, toggle: () => void): boolean {
+  if (header.hasAttribute(DISCLOSURE_KEYS_ATTR)) return false;
+  header.setAttribute(DISCLOSURE_KEYS_ATTR, '');
+  header.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    toggle();
+  });
+  return true;
+}
+
 const DEFAULT_CLASSES: Required<CollapsibleClasses> = {
   root: 'ui-collapsible',
   header: 'ui-collapsible-header',
@@ -173,7 +196,10 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
 
   const lazy = spec.lazyCount === true && spec.count === undefined;
   const withCount = spec.count !== undefined || spec.loadCount !== undefined || lazy;
-  const countBadge = span(spec.count ?? (lazy ? LAZY_COUNT_PLACEHOLDER : ''), classes.count.join(' '));
+  const countBadge = span(
+    spec.count ?? (lazy ? LAZY_COUNT_PLACEHOLDER : ''),
+    classes.count.join(' '),
+  );
   if (withCount) {
     if (spec.count === undefined && !lazy) countBadge.classList.add('hidden');
     header.append(countBadge);
@@ -247,19 +273,33 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
     });
   };
 
+  /** Общее переключение свёрнутости для клика и клавиатуры заголовка. */
+  const toggle = (): void => {
+    collapsed = !collapsed;
+    built = true;
+    spec.onToggle?.(collapsed);
+    if (!collapsed && lazy && !countLoaded) updateCount();
+    apply();
+    root.dispatchEvent(
+      new CustomEvent(spec.toggleEventName ?? 'etn:toggled', { detail: collapsed }),
+    );
+  };
+
   if (spec.collapsible !== false) {
     header.addEventListener('click', (event) => {
       const actionsClass = classes.actions[0]!;
-      if (event.target instanceof HTMLElement && event.target.closest(`.${actionsClass}`) !== null) {
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest(`.${actionsClass}`) !== null
+      ) {
         return;
       }
-      collapsed = !collapsed;
-      built = true;
-      spec.onToggle?.(collapsed);
-      if (!collapsed && lazy && !countLoaded) updateCount();
-      apply();
-      root.dispatchEvent(new CustomEvent(spec.toggleEventName ?? 'etn:toggled', { detail: collapsed }));
+      toggle();
     });
+    // Space/Enter на фокусируемом заголовке: та же конвенция, что у панели
+    // (требование `0f4d4571`). У группы заголовок не в Tab, поэтому обработчик
+    // срабатывает только там, где потребитель сделал его фокусируемым.
+    wireDisclosureKeys(header, toggle);
   }
 
   apply();
