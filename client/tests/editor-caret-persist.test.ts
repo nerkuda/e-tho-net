@@ -14,8 +14,57 @@ import { beforeEach, describe, it } from 'node:test';
 import { UI_STATE_KEY } from '@etn/shared';
 
 import { createEditorCaretPersist } from '../src/renderer/editor/caret-persist.js';
+import {
+  currentElementInternals,
+  registerCaretContainer,
+  restoreCaret,
+  setCurrent,
+  type CaretPersist,
+} from '../src/renderer/lib/ui/current-element.js';
+import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** id контейнера строк зоны «Задачи» (совпадает с `EDITOR_TASKS_PANEL_ID`). */
+const TASKS_ID = 'workspace.editor.tasks';
+
+type El = HTMLElement;
+
+/** Строки контейнера задач: корень и ключи со своими узлами. */
+interface TaskList {
+  root: El;
+  keys: string[];
+  rows: Map<string, El>;
+}
+
+function makeTaskList(keys: readonly string[]): TaskList {
+  const root = new ShimElement('div', 'ui-list') as unknown as El;
+  const rows = new Map<string, El>();
+  for (const key of keys) {
+    const row = new ShimElement('div', 'ui-task-row') as unknown as El;
+    row.dataset.rowKey = key;
+    rows.set(key, row);
+  }
+  return { root, keys: [...keys], rows };
+}
+
+/** Фокус окна: модуль каретки читает `document.activeElement`. */
+function setActive(element: El | null): void {
+  (globalThis as any).document = { activeElement: element };
+}
+
+/** Регистрация контейнера задач в «вкладке» сети (L4+tab). */
+function registerTasks(list: TaskList, tabId: string, persist: CaretPersist): void {
+  registerCaretContainer({
+    id: TASKS_ID,
+    tabId,
+    mechanic: 'roving',
+    root: list.root,
+    keys: () => list.keys,
+    elementOf: (key) => list.rows.get(key) ?? null,
+    persist,
+  });
+}
 
 /** Сохранённые записи `setState`: ключ и JSON-блоб. */
 const writes: Array<{ key: string; value: string }> = [];
@@ -112,5 +161,40 @@ describe('персист каретки редактора (L4 ui_state, L4+tab)
     await new Promise((resolve) => setTimeout(resolve, 5));
 
     assert.equal(caret.persist.read('workspace.editor.tasks: tab-a'), null);
+  });
+});
+
+describe('ключ контейнера «Задачи» — L4+tab (проводка редактора)', () => {
+  it('две вкладки сети пишут разные ключи и восстанавливают каждая свою позицию', async () => {
+    currentElementInternals.reset();
+    const caret = createEditorCaretPersist('net-1');
+    const tabA = makeTaskList(['task-1', 'task-2']);
+    const tabB = makeTaskList(['task-1', 'task-2']);
+
+    setActive(tabA.root);
+    registerTasks(tabA, 'tab-a', caret.persist);
+    setCurrent(TASKS_ID, 'task-2');
+    setActive(tabB.root);
+    registerTasks(tabB, 'tab-b', caret.persist);
+    setCurrent(TASKS_ID, 'task-1');
+
+    // Реальный ключ хранилища: суффикс вкладки даёт `storageKeyOf` по `tabId`.
+    assert.equal(caret.persist.read(`${TASKS_ID}: tab-a`), 'task-2');
+    assert.equal(caret.persist.read(`${TASKS_ID}: tab-b`), 'task-1');
+
+    await flushWrites();
+    const blob = JSON.parse(writes[writes.length - 1]!.value) as Record<string, string>;
+    assert.deepEqual(
+      blob,
+      { [`${TASKS_ID}: tab-a`]: 'task-2', [`${TASKS_ID}: tab-b`]: 'task-1' },
+      'позиции вкладок не перетираются в одном блобе',
+    );
+
+    setActive(tabA.root);
+    registerTasks(tabA, 'tab-a', caret.persist);
+    assert.equal(restoreCaret(TASKS_ID), 'task-2', 'вкладка A вернула свою строку');
+    setActive(tabB.root);
+    registerTasks(tabB, 'tab-b', caret.persist);
+    assert.equal(restoreCaret(TASKS_ID), 'task-1', 'вкладка B — свою');
   });
 });

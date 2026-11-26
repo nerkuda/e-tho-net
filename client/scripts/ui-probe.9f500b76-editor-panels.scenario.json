@@ -122,6 +122,11 @@
       "probe": "(() => { const header = document.querySelector('.tab-pane-root > .tab-pane .group > .group-header'); if (header === null) return 'no-header'; window.__groupHeader = header; header.focus(); return [document.activeElement === header, header.tabIndex].join('|'); })()",
       "expect": "true|0"
     },
+    {
+      "name": "group-header-aria",
+      "probe": "(() => { const h = window.__groupHeader; const role = h.getAttribute('role'); const expanded = h.getAttribute('aria-expanded'); const controls = h.getAttribute('aria-controls'); const body = controls === null ? null : document.getElementById(controls); return [role, expanded, controls !== null && body !== null].join('|'); })()",
+      "expect": "button|true|true"
+    },
     { "name": "group-collapse-space", "key": "Space" },
     {
       "name": "group-collapsed",
@@ -132,10 +137,20 @@
       "probe": "(() => { const group = window.__groupHeader?.closest?.('.group'); if (group === null || group === undefined) return 'no-group'; const body = group.querySelector('.group-body'); const hidden = body === null || !body.isConnected || body.hasAttribute('inert') || body.getAttribute('aria-hidden') === 'true'; return [hidden, document.activeElement === window.__groupHeader].join('|'); })()",
       "expect": "true|true"
     },
+    {
+      "name": "group-aria-collapsed",
+      "probe": "window.__groupHeader.getAttribute('aria-expanded')",
+      "expect": "false"
+    },
     { "name": "group-expand-space", "key": "Space" },
     {
       "name": "group-expanded",
       "waitFor": "(() => { const header = window.__groupHeader; const group = header?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') !== null; })()"
+    },
+    {
+      "name": "group-aria-expanded",
+      "probe": "window.__groupHeader.getAttribute('aria-expanded')",
+      "expect": "true"
     },
 
     {
@@ -169,7 +184,7 @@
     },
     {
       "name": "caret-persisted-in-l4",
-      "probe": "(() => { const raw = window.__caretBlob; if (raw === null || raw === undefined || raw === '') return 'no-blob'; const blob = JSON.parse(raw); const row = String(window.__taskRowKey); return Object.entries(blob).some(([key, value]) => key.startsWith('workspace.editor.tasks') && typeof value === 'string' && value.endsWith(row)) ? 'ok' : JSON.stringify(blob); })()",
+      "probe": "(() => { const raw = window.__caretBlob; if (raw === null || raw === undefined || raw === '') return 'no-blob'; const blob = JSON.parse(raw); const row = String(window.__taskRowKey); return Object.entries(blob).some(([key, value]) => key.startsWith('workspace.editor.tasks: ') && key.length > 'workspace.editor.tasks: '.length && typeof value === 'string' && value.endsWith(row)) ? 'ok' : JSON.stringify(blob); })()",
       "expect": "ok"
     },
 

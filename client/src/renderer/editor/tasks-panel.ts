@@ -34,6 +34,7 @@ import {
   unregisterCaretContainer,
 } from '../lib/ui/current-element.js';
 import { requireNetworkId } from '../app.js';
+import { store } from '../state.js';
 import { createEditorCaretPersist } from './caret-persist.js';
 import { createTaskRowEditor } from './task-row-editor.js';
 import {
@@ -109,10 +110,17 @@ export function createEditorTasksSection(
   // на текущей строке, корень панели Tab не ловит. Позиция строки хранится в L4
   // (`ui_state`, требование 2699cf7a): вернулись по F6 или перезапустили клиент
   // — каретка на прежней строке (задача 9f500b76, «задачи — образец»).
+  // Ключ — L4+tab: суффикс `: <tabId>` даёт `storageKeyOf` модуля каретки, а
+  // вкладку передаём явно. Источник — `store.state.activeTabId`: `openNetwork`
+  // публикует сеть/вкладку/экран ОДНИМ обновлением до монтирования рабочего
+  // стола (`app.ts`), а смена вкладки пересобирает рабочее место (секция
+  // строится заново и регистрируется с новым tabId). `null` — вкладка ещё не
+  // создана (сбой списка вкладок): ключ без суффикса, позиция общая.
   const caretPersist = createEditorCaretPersist(requireNetworkId());
   caretPersist.load();
   registerCaretContainer({
     id: EDITOR_TASKS_PANEL_ID,
+    tabId: store.state.activeTabId,
     mechanic: 'roving',
     root: host,
     keys: () => list.caretKeys(),

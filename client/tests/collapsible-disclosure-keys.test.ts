@@ -127,3 +127,33 @@ describe('disclosure-клавиатура заголовка: вложенные
     assert.equal(calls, 1, 'состояние переключается один раз');
   });
 });
+
+describe('ARIA заголовка-раскрывашки (требование 0f4d4571)', () => {
+  it('роль кнопки, aria-expanded и aria-controls на тело; состояние обновляется', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const body = new ShimElement('div') as unknown as El;
+    const section = collapsibleSection({ id: 'grp', title: 'Секция', body });
+
+    assert.equal(section.header.getAttribute('role'), 'button');
+    assert.equal(section.header.getAttribute('aria-expanded'), 'true');
+    const controls = section.header.getAttribute('aria-controls');
+    assert.ok(controls !== null && controls.startsWith('ui-collapsible-grp-body'));
+    assert.equal(body.id, controls, 'aria-controls указывает на тело');
+
+    keydown(section.header, ' ', { count: 0 });
+    assert.equal(section.header.getAttribute('aria-expanded'), 'false');
+    keydown(section.header, 'Enter', { count: 0 });
+    assert.equal(section.header.getAttribute('aria-expanded'), 'true');
+  });
+
+  it('блок без свёрнутого состояния кнопкой не объявляется', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const section = collapsibleSection({ title: 'Статичный', collapsible: false });
+
+    assert.equal(section.header.getAttribute('role'), null);
+    assert.equal(section.header.getAttribute('aria-expanded'), null);
+    assert.equal(section.header.getAttribute('aria-controls'), null);
+  });
+});

@@ -115,6 +115,26 @@ const LAZY_COUNT_PLACEHOLDER = '…';
 /** Признак «клавиатура disclosure уже подключена к заголовку». */
 const DISCLOSURE_KEYS_ATTR = 'data-disclosure-keys';
 
+/** Уникальные id тел сворачиваемых секций для `aria-controls` (не перетирают id владельца). */
+const collapsibleBodyIds = new Set<string>();
+
+/**
+ * Зарезервировать id тела секции: стабилен между сворачиванием и пересборкой
+ * (тело снимается с экрана, а `aria-controls` заголовка продолжает указывать на
+ * будущий узел). `spec.id` даёт читаемый адрес, счётчик разводит совпадения.
+ */
+function reserveBodyId(specId: string | undefined): string {
+  const slug = (specId ?? 'section').replace(/[^\w-]/g, '_');
+  let id = `ui-collapsible-${slug}-body`;
+  let suffix = 1;
+  while (collapsibleBodyIds.has(id)) {
+    suffix += 1;
+    id = `ui-collapsible-${slug}-body-${suffix}`;
+  }
+  collapsibleBodyIds.add(id);
+  return id;
+}
+
 /** Роли вложенных узлов, которым Space/Enter принадлежат по смыслу. */
 const NESTED_CONTROL_ROLES = new Set(['button', 'link', 'menuitem', 'checkbox', 'switch', 'tab']);
 
@@ -210,6 +230,8 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
   const initial = spec.getCollapsed?.() ?? spec.collapsed === true;
   let collapsed = initial;
   let built = !collapsed;
+  const collapsible = spec.collapsible !== false;
+  const bodyId = collapsible ? reserveBodyId(spec.id) : '';
 
   const root = div();
   root.classList.add(...classes.root);
@@ -220,6 +242,16 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
 
   const header = div();
   header.classList.add(...classes.header);
+  // Заголовок-раскрывашка — кнопка WAI-ARIA disclosure (требование `0f4d4571`):
+  // `role="button"`, `aria-expanded` (обновляется в `apply`) и `aria-controls` на
+  // тело. Фокусируемость даёт потребитель (у групп редактора — `groupSection`),
+  // механика клавиатуры — `wireDisclosureKeys` ниже. У блока без свёрнутого
+  // состояния своего состояния раскрытия нет — кнопкой он не объявляется.
+  if (collapsible) {
+    header.setAttribute('role', 'button');
+    header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    header.setAttribute('aria-controls', bodyId);
+  }
 
   const caret = span('', classes.caret.join(' '));
   const triangle = spec.caretKind === 'triangle';
@@ -287,6 +319,8 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
   const apply = (): void => {
     caret.classList.toggle('collapsed', collapsed);
     if (triangle) caret.textContent = collapsed ? '▸' : '▾';
+    // Состояние раскрытия — в разметку (WAI-ARIA disclosure, требование 0f4d4571).
+    if (collapsible) header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     if (body !== null) {
       // Тело уходит с экрана: поля сообщают хосту о недописанном до снятия.
       spec.onBeforeHide?.();
@@ -296,6 +330,7 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
     if (collapsed || !built) return;
     // Готовое тело потребителя: показываем тот же узел (состояние формы цело).
     if (spec.body !== undefined) {
+      if (bodyId !== '' && spec.body.id === '') spec.body.id = bodyId;
       root.append(spec.body);
       body = spec.body;
       return;
@@ -304,6 +339,7 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
     // Обёртка тела живёт до перерисовки: в неё монтируется содержимое, и по ней
     // оформление и сплиттеры адресуют тело надёжно.
     const bodyBox = div();
+    if (bodyId !== '') bodyBox.id = bodyId;
     bodyBox.classList.add(...classes.body);
     bodyBox.append(el('span', 'muted', t('common.loading')));
     root.append(bodyBox);

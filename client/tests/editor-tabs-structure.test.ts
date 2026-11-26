@@ -539,6 +539,15 @@ describe('панель редактора в панельном дереве F6 
       /persist:\s*caretPersist\.persist/,
       'container receives the persist callbacks',
     );
+    // L4+tab: ключ контейнера несёт суффикс вкладки сети, иначе вкладки одной
+    // сети перетирают позиции (требование 2699cf7a). Источник — активная
+    // вкладка стора на момент сборки секции.
+    assert.match(
+      tasksSrc,
+      /tabId:\s*store\.state\.activeTabId/,
+      'container receives the active network tab id',
+    );
+    assert.match(tasksSrc, /import \{ store \} from '\.\.\/state\.js'/);
     const persistSrc = readFileSync(
       resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'caret-persist.ts'),
       'utf8',
