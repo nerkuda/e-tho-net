@@ -1,6 +1,6 @@
 {
   "name": "c9961d7d-caret-menu",
-  "description": "Задача c9961d7d (версия 0.17.1, срез «Основное»). Живой стенд: (1) подсветка пункта меню полосы ВИДНА (фон выбранной строки отличается от соседней, стрелки двигают подсветку); (2) меню `▾N` вкладок редактора управляется клавиатурой (↓/Enter открывают скрытую вкладку); (3) открытое меню закрывается по F6 и клику мимо; (4) Enter/Space на чипе закреплённой мысли активирует его кликом. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.c9961d7d-caret-menu.scenario.json",
+  "description": "Задача c9961d7d (версия 0.17.1, срез «Основное»). Живой стенд: (1) подсветка пункта меню полосы ВИДНА (фон выбранной строки отличается от соседней, стрелки двигают подсветку), её тон равен `--bg-active` и отличается от hover (`--surface-2`) и фона меню (`--surface`) в СВЕТЛОЙ и ТЁМНОЙ темах (режим переключается атрибутом `data-mode` — проверка чисто CSS-уровня, слоевая адаптация не затрагивается); (2) меню `▾N` вкладок редактора управляется клавиатурой (↓/Enter открывают скрытую вкладку); (3) открытое меню закрывается по F6 и клику мимо; (4) Enter/Space на чипе закреплённой мысли активирует его кликом. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.c9961d7d-caret-menu.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -85,6 +85,34 @@
       "name": "highlight-moved-and-visible",
       "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const index = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); const sel = rows[index]; const other = rows.find((r) => r.getAttribute('aria-selected') !== 'true'); if (sel === undefined || other === undefined) return 'no-rows'; const a = getComputedStyle(sel).backgroundColor; const b = getComputedStyle(other).backgroundColor; return index + '|' + (a !== b ? 'visible' : 'invisible'); })()",
       "expect": "1|visible"
+    },
+    {
+      "name": "menu-colors-mode-light",
+      "eval": "document.documentElement.dataset.mode = 'light'"
+    },
+    {
+      "name": "menu-colors-light-settled",
+      "timeout": 5000,
+      "waitFor": "(() => { const read = (token) => { const probe = document.createElement('div'); probe.style.background = 'var(' + token + ')'; document.body.appendChild(probe); const value = getComputedStyle(probe).backgroundColor; probe.remove(); return value; }; const sel = [...document.querySelectorAll('.menu > .menu-item')].find((r) => r.getAttribute('aria-selected') === 'true'); return sel !== undefined && getComputedStyle(sel).backgroundColor === read('--bg-active'); })()"
+    },
+    {
+      "name": "menu-colors-light",
+      "probe": "(() => { const read = (token) => { const probe = document.createElement('div'); probe.style.background = 'var(' + token + ')'; document.body.appendChild(probe); const value = getComputedStyle(probe).backgroundColor; probe.remove(); return value; }; const sel = [...document.querySelectorAll('.menu > .menu-item')].find((r) => r.getAttribute('aria-selected') === 'true'); if (sel === undefined) return 'no-rows'; const cursor = getComputedStyle(sel).backgroundColor; const hover = read('--surface-2'); const surface = read('--surface'); const active = read('--bg-active'); const result = [document.documentElement.dataset.mode, cursor === active, cursor !== hover, cursor !== surface].join('|'); return result; })()",
+      "expect": "light|true|true|true"
+    },
+    {
+      "name": "menu-colors-mode-dark",
+      "eval": "document.documentElement.dataset.mode = 'dark'"
+    },
+    {
+      "name": "menu-colors-dark-settled",
+      "timeout": 5000,
+      "waitFor": "(() => { const read = (token) => { const probe = document.createElement('div'); probe.style.background = 'var(' + token + ')'; document.body.appendChild(probe); const value = getComputedStyle(probe).backgroundColor; probe.remove(); return value; }; const sel = [...document.querySelectorAll('.menu > .menu-item')].find((r) => r.getAttribute('aria-selected') === 'true'); return sel !== undefined && getComputedStyle(sel).backgroundColor === read('--bg-active'); })()"
+    },
+    {
+      "name": "menu-colors-dark",
+      "probe": "(() => { const read = (token) => { const probe = document.createElement('div'); probe.style.background = 'var(' + token + ')'; document.body.appendChild(probe); const value = getComputedStyle(probe).backgroundColor; probe.remove(); return value; }; const sel = [...document.querySelectorAll('.menu > .menu-item')].find((r) => r.getAttribute('aria-selected') === 'true'); if (sel === undefined) return 'no-rows'; const cursor = getComputedStyle(sel).backgroundColor; const hover = read('--surface-2'); const surface = read('--surface'); const active = read('--bg-active'); const result = [document.documentElement.dataset.mode, cursor === active, cursor !== hover, cursor !== surface].join('|'); document.documentElement.dataset.mode = 'light'; return result; })()",
+      "expect": "dark|true|true|true"
     },
     { "name": "menu-f6", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
     {

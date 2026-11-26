@@ -16,8 +16,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 
 import { dispatchKeyEvent, keymapInternals } from '../src/renderer/lib/keymap.js';
@@ -142,6 +142,62 @@ describe('меню: клавиатурный профиль списка выб�
       /\.menu-item\[aria-selected='true'\]\s*\{[^}]*background\s*:/,
       'выбранная стрелками строка должна быть видна (замечание заказчика, задача c9961d7d)',
     );
+  });
+
+  it('курсор отличается от hover и от фона меню в ОБЕИХ темах (тёмная: курсор ≠ hover)', () => {
+    const css = readFileSync(MENUS_CSS, 'utf8');
+    const backgroundToken = (pattern: RegExp, label: string): string => {
+      const rule = pattern.exec(css);
+      const body = rule?.[1];
+      if (body === undefined) throw new Error(`правило ${label} не найдено в styles/menus.css`);
+      const match = /background\s*:\s*var\((--[a-z0-9-]+)\)/i.exec(body);
+      const token = match?.[1];
+      if (token === undefined) throw new Error(`фон ${label} не задан токеном темы`);
+      return token;
+    };
+
+    const hoverToken = backgroundToken(/\.menu-item:hover\s*\{([^}]*)\}/, '.menu-item:hover');
+    const cursorToken = backgroundToken(
+      /\.menu-item\[aria-selected='true'\]\s*\{([^}]*)\}/,
+      ".menu-item[aria-selected='true']",
+    );
+    assert.notEqual(
+      cursorToken,
+      hoverToken,
+      'курсор и hover — разные токены: иначе под мышью строка неотличима',
+    );
+
+    // В тёмных темах `--bg-hover` совпадает с `--surface-2` (фоном hover), поэтому
+    // токен курсора обязан быть ступенью сильнее в КАЖДОМ блоке каждой темы и режима.
+    const themesDir = resolve(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'ui', 'themes');
+    const themeFiles = readdirSync(themesDir).filter((file) => file.endsWith('.css'));
+    assert.ok(themeFiles.length >= 6, 'все темы дизайн-системы на месте');
+
+    const normalize = (value: string): string => value.replace(/\s+/g, '').toLowerCase();
+    const checked: string[] = [];
+    for (const file of themeFiles) {
+      const themeCss = readFileSync(join(themesDir, file), 'utf8');
+      for (const block of themeCss.matchAll(/\{([^}]*)\}/g)) {
+        const body = block[1];
+        if (body === undefined) continue;
+        const declarations = body.replace(/\/\*[\s\S]*?\*\//g, '');
+        const value = (token: string): string | undefined => {
+          const found = new RegExp(`${token}\\s*:\\s*([^;]+);`).exec(declarations);
+          const raw = found?.[1];
+          return raw === undefined ? undefined : normalize(raw);
+        };
+        const surface = value('--surface');
+        const hover = value(hoverToken);
+        const cursor = value(cursorToken);
+        if (surface === undefined || hover === undefined || cursor === undefined) continue;
+        const where = `${file}: ${cursorToken}=${cursor}, ${hoverToken}=${hover}, --surface=${surface}`;
+        checked.push(where);
+        assert.notEqual(cursor, hover, `курсор неотличим от hover — ${where}`);
+        assert.notEqual(cursor, surface, `курсор неотличим от фона меню — ${where}`);
+      }
+    }
+
+    assert.ok(checked.length >= 12, `проверены все темы и оба режима (найдено ${checked.length})`);
   });
 
   it('↓/↑ двигают подсветку и ПРОПУСКАЮТ недоступные пункты', () => {
