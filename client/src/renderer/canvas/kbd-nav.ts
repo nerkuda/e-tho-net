@@ -133,8 +133,10 @@ function handleHostKey(event: KeyboardEvent): boolean {
 export function initKbdNav(host: HTMLElement): void {
   hostEl = host;
   // Панельный уровень: пунктир курсора снимается, пока текущий объект — панель
-  // (требование 7cf92fd8). Подписка одна на модуль: хост переустанавливается.
-  levelWatch ??= onPanelLevelChange((active) => {
+  // (требование 7cf92fd8). Подписка переставляется на каждый монтаж холста:
+  // `panelNavInternals.reset` (тесты, смена сети) чистит слушателей уровня.
+  levelWatch?.();
+  levelWatch = onPanelLevelChange((active) => {
     panelLevelSuspended = active;
     if (active) clearCursorFrame();
     else syncCanvasCursor();
