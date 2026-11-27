@@ -58,6 +58,7 @@ import { badge, setBadgeText } from '../../lib/ui/badge.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { bindSearchNav } from '../../lib/ui/search-nav.js';
+import { declarePanel } from '../../lib/ui/panel-nav.js';
 import { store } from '../../state.js';
 import * as users from '../../lib/users.js';
 import {
@@ -263,6 +264,25 @@ export function mountPublications(hostEl: HTMLElement): () => void {
       persist();
     },
   });
+  // Центральная область экрана «Публикации» — библиотека (полки + список) и
+  // рабочая область открытой публикации — одна экранная панель (задача
+  // d0b7f292, элемент af1b8485): обе области по очереди занимают центр экрана
+  // и одновременно не видны. Цель входа — видимая область: корень библиотеки
+  // (клавиатурный курсор `library-nav.ts`) либо тело документа в режиме
+  // чтения (`.pub-doc`, `tabIndex=0`). На других экранах хост скрыт классом
+  // `.hidden` — панель выпадает из обхода (требование dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.publications',
+    labelKey: 'panel.publications',
+    root: hostEl,
+    caretContainerId: null,
+    firstFocusable: () => {
+      const ws = wsHost;
+      const reading = ws !== null && !ws.classList.contains('hidden');
+      const doc = reading ? ws.querySelector<HTMLElement>('.pub-doc') : null;
+      return doc ?? ui?.root ?? null;
+    },
+  });
   // Реактивность библиотеки — через слой данных (G4 тех.проекта 269016e2):
   // список и полки живут под ключами запросов, роутер/мутации их гасят, экран
   // перечитывает снимок. Локальные каналы (`lib/publication-events`) снесены.
@@ -295,6 +315,7 @@ export function mountPublications(hostEl: HTMLElement): () => void {
     // Устаревший teardown не вправе снять более новое монтирование.
     if (generation !== instanceGeneration) return;
     instanceGeneration += 1;
+    screenPanel.remove();
     unsubStore?.();
     unsubStore = null;
     layerUnsub?.();

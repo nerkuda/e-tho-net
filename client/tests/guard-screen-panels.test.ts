@@ -1,0 +1,213 @@
+/**
+ * Сторож экранных панелей центральных областей (ТП 5, элемент `af1b8485`,
+ * задача d0b7f292).
+ *
+ * Правила:
+ *  1) центральная область каждого экрана объявлена панелью `declarePanel` с
+ *     id `screen.<вид>` и подписью `panel.<вид>`, корень — контейнер именно
+ *     этой области (дерево, лента, библиотека, таблица событий), а не весь
+ *     экран вместе с панелью отбора;
+ *  2) панель снимается в teardown своего экрана (`screenPanel.remove()`), иначе
+ *     после размонтирования регион остаётся в обходе F6;
+ *  3) подпись есть во всех трёх словарях (ru/en/zh) — регион не остаётся без
+ *     доступного имени.
+ *
+ * Детекторы проверяются синтетическими пробами: сторож обязан краснеть на
+ * удалении объявления, снятия панели или подписи (мутационная проверка
+ * задания). Входит в обычный прогон `npm -w @etn/client test`.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
+const LOCALES = path.join(RENDERER, 'lib', 'locales');
+
+interface ScreenPanelExpectation {
+  /** Модуль экрана, владеющий объявлением. */
+  readonly file: string;
+  /** Id панели в обходе F6. */
+  readonly id: string;
+  /** Ключ подписи региона. */
+  readonly labelKey: string;
+  /** Выражение корня панели — центральная область, не панель отбора. */
+  readonly root: string;
+}
+
+const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
+  {
+    file: 'screens/structures/structures.ts',
+    id: 'screen.structures',
+    labelKey: 'panel.structures',
+    root: 'results',
+  },
+  {
+    file: 'screens/chronicle/chronicle.ts',
+    id: 'screen.chronicle',
+    labelKey: 'panel.chronicle',
+    root: 'feedWrap',
+  },
+  {
+    file: 'screens/publications/publications.ts',
+    id: 'screen.publications',
+    labelKey: 'panel.publications',
+    root: 'hostEl',
+  },
+  {
+    file: 'screens/activity/activity.ts',
+    id: 'screen.activity',
+    labelKey: 'panel.activity',
+    root: 'results',
+  },
+];
+
+const LOCALE_FILES = ['ru.ts', 'en.ts', 'zh.ts'] as const;
+
+/** Экранирование строки для регулярного выражения. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Нарушения объявлений: нет `declarePanel` с ожидаемыми id/подписью/корнем или
+ * панель не снимается в teardown экрана.
+ */
+function declarationProblems(
+  screens: ReadonlyArray<ScreenPanelExpectation & { text: string }>,
+): string[] {
+  const problems: string[] = [];
+  for (const screen of screens) {
+    if (screen.text === '') {
+      problems.push(`${screen.file}: файл не найден`);
+      continue;
+    }
+    const declaration = new RegExp(
+      `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(screen.id)}'` +
+        `[\\s\\S]{0,700}?labelKey:\\s*'${escapeRegExp(screen.labelKey)}'`,
+    );
+    if (!declaration.test(screen.text)) {
+      problems.push(`${screen.file}: нет declarePanel с id '${screen.id}' и '${screen.labelKey}'`);
+    }
+    const root = new RegExp(
+      `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(screen.id)}'` +
+        `[\\s\\S]{0,700}?root:\\s*${escapeRegExp(screen.root)}\\b`,
+    );
+    if (!root.test(screen.text)) {
+      problems.push(`${screen.file}: корень панели '${screen.id}' должен быть ${screen.root}`);
+    }
+    if (!/screenPanel\.remove\(\)/.test(screen.text)) {
+      problems.push(`${screen.file}: панель '${screen.id}' не снимается в teardown`);
+    }
+  }
+  return problems;
+}
+
+/** Нарушения подписей: ключ панели отсутствует в одном из трёх словарей. */
+function labelProblems(
+  screens: ReadonlyArray<ScreenPanelExpectation>,
+  locales: ReadonlyMap<string, string>,
+): string[] {
+  const problems: string[] = [];
+  for (const screen of screens) {
+    for (const file of LOCALE_FILES) {
+      const text = locales.get(file) ?? '';
+      if (!text.includes(`'${screen.labelKey}':`)) {
+        problems.push(`locales/${file}: нет подписи '${screen.labelKey}'`);
+      }
+    }
+  }
+  return problems;
+}
+
+function readScreens(): Array<ScreenPanelExpectation & { text: string }> {
+  return SCREEN_PANELS.map((screen) => ({
+    ...screen,
+    text: fs.readFileSync(path.join(RENDERER, screen.file), 'utf8'),
+  }));
+}
+
+function readLocales(): Map<string, string> {
+  const locales = new Map<string, string>();
+  for (const file of LOCALE_FILES) {
+    locales.set(file, fs.readFileSync(path.join(LOCALES, file), 'utf8'));
+  }
+  return locales;
+}
+
+describe('guard-screen-panels: центральные области экранов объявлены панелями', () => {
+  it('каждый экран объявляет свою панель с подписью и снимает её в teardown', () => {
+    const problems = declarationProblems(readScreens());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подписи панелей есть во всех трёх словарях (ru/en/zh)', () => {
+    const problems = labelProblems(SCREEN_PANELS, readLocales());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('id экранных панелей не повторяются и не совпадают с панелями хрома', () => {
+    const ids = SCREEN_PANELS.map((screen) => screen.id);
+    assert.equal(new Set(ids).size, ids.length, 'id экранных панелей должны быть уникальны');
+    for (const id of ids) {
+      assert.match(id, /^screen\.[a-z]+$/, `id '${id}' — вид screen.<экран>`);
+    }
+  });
+
+  it('детектор краснеет на удалении объявления, снятия панели, корня и подписи', () => {
+    const good = readScreens();
+    assert.deepEqual(declarationProblems(good), []);
+
+    const withoutDeclaration = good.map((screen) =>
+      screen.file === 'screens/structures/structures.ts'
+        ? {
+            ...screen,
+            text: screen.text.replace(
+              /const screenPanel = declarePanel\(\{[\s\S]*?\n {2}\}\);\n/,
+              '',
+            ),
+          }
+        : screen,
+    );
+    assert.ok(
+      declarationProblems(withoutDeclaration).some((problem) =>
+        problem.includes('screen.structures'),
+      ),
+      'удалённое объявление обязано краснить',
+    );
+
+    const withoutRemove = good.map((screen) =>
+      screen.file === 'screens/activity/activity.ts'
+        ? { ...screen, text: screen.text.replace('screenPanel.remove();\n', '') }
+        : screen,
+    );
+    assert.ok(
+      declarationProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
+      'отсутствующее снятие панели обязано краснить',
+    );
+
+    const wrongRoot = good.map((screen) =>
+      screen.file === 'screens/chronicle/chronicle.ts'
+        ? { ...screen, text: screen.text.replace('root: feedWrap', 'root: hostEl') }
+        : screen,
+    );
+    assert.ok(
+      declarationProblems(wrongRoot).some((problem) => problem.includes('корень панели')),
+      'чужой корень (весь экран вместо ленты) обязан краснить',
+    );
+
+    const locales = readLocales();
+    const withoutLabel = new Map(locales);
+    withoutLabel.set(
+      'en.ts',
+      (locales.get('en.ts') ?? '').replace("  'panel.activity': 'Activity',\n", ''),
+    );
+    assert.ok(
+      labelProblems(SCREEN_PANELS, withoutLabel).some((problem) =>
+        problem.includes("'panel.activity'"),
+      ),
+      'пропавшая подпись в словаре обязана краснить',
+    );
+  });
+});

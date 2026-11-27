@@ -42,6 +42,7 @@ import { operationError } from '../../lib/ui/messages.js';
 import { loadingState } from '../../lib/ui/empty-state.js';
 import { createTable, type TableHandle } from '../../lib/ui/table.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
+import { declarePanel } from '../../lib/ui/panel-nav.js';
 import { etn } from '../../lib/etn.js';
 import { resolveThoughtRefs } from '../../lib/thought-ref-batch.js';
 import { formatDateTime } from '../../lib/metadata.js';
@@ -474,6 +475,20 @@ export function mountActivity(hostEl: HTMLElement): () => void {
     }),
   );
   results.append(tableWrapEl, pager);
+  // Центральная область «Событий» — лента журнала — экранная панель (задача
+  // d0b7f292, элемент af1b8485). Цель входа — таблица событий (её
+  // `tabIndex=0`-обёртка `lib/ui/table.ts`), а не кнопки служебной панели над
+  // ней; пока таблица не построена, общее правило панели берёт первый
+  // фокусируемый. Панель отбора — отдельная задача 49c66a95. На других экранах
+  // хост скрыт классом `.hidden` — панель выпадает из обхода (dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.activity',
+    labelKey: 'panel.activity',
+    root: results,
+    caretContainerId: null,
+    firstFocusable: () => activityTable?.element ?? null,
+  });
+
 
   // Restore the view when the network opens with `active_view = 'activity'`.
   const unsubscribe = store.subscribe(() => {
@@ -520,6 +535,7 @@ export function mountActivity(hostEl: HTMLElement): () => void {
   const unsubscribeUsers = subscribeUsers(() => repaintNames());
 
   return () => {
+    screenPanel.remove();
     filterEditor?.destroy();
     filterEditor = null;
     unsubscribe();

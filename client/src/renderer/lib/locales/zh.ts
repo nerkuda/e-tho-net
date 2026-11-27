@@ -1356,6 +1356,11 @@ export const zh = {
   'panel.workspace.editor': '编辑器',
   'panel.workspace.tasks': '任务',
   'panel.workspace.statusBar': '底部面板',
+  // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
+  'panel.structures': '结构',
+  'panel.chronicle': '日记',
+  'panel.publications': '发布',
+  'panel.activity': '动态',
   'admin.key': '密钥',
   'admin.sgenerirovatApiKey': '生成 API 密钥',
   'admin.vklyuchit': '启用',

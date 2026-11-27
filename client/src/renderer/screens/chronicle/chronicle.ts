@@ -111,6 +111,7 @@ import { bindWikiCreateContext } from '../../lib/wiki-create-context.js';
 import { operationError } from '../../lib/ui/messages.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { splitterElement, wireSplitter, type SplitterPlan } from '../../lib/ui/splitter.js';
+import { declarePanel } from '../../lib/ui/panel-nav.js';
 import { TABLE_ROW_KEY_ATTR } from '../../lib/ui/table.js';
 import { shouldLoadMore, type ZonePagingCounters } from '../../lib/zone-paging.js';
 import { store } from '../../state.js';
@@ -951,6 +952,19 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   // Лента — фокусируемая область: клавиатурная навигация слушает keydown здесь
   // (требование 165323a7). Клик по карточке/заголовку тоже делает сущность текущей.
   feedWrap.tabIndex = 0;
+  // Центральная область «Дневника» — лента записей — экранная панель (задача
+  // d0b7f292, элемент af1b8485). Цель входа — сам хост ленты: он Tab-стоп и
+  // владелец клавиатурного курсора `feed-nav.ts`, поэтому Enter/F6 возвращают в
+  // ленту. Панель отбора и «Задачи и напоминания» в состав этой задачи не
+  // входят. На других экранах хост скрыт классом `.hidden` — панель выпадает
+  // из обхода (требование dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.chronicle',
+    labelKey: 'panel.chronicle',
+    root: feedWrap,
+    caretContainerId: null,
+    firstFocusable: () => feedWrap,
+  });
   feedNav = attachFeedNav(feedWrap, {
     onSetDayCollapsed: (day, collapsed) => setDayCollapsed(day, collapsed),
     onSetRecordCollapsed: (day, id, collapsed) => setRecordCollapsed(day, id, collapsed),
@@ -1111,6 +1125,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   });
 
   return () => {
+    screenPanel.remove();
     unmountChronicleFilterPanel();
     unsubscribe();
     trashUnsub();

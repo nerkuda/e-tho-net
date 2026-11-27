@@ -62,6 +62,7 @@ import {
 } from '../../lib/live/query-registry.js';
 import { preserveScroll } from '../../lib/ui/scroll-anchor.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
+import { declarePanel } from '../../lib/ui/panel-nav.js';
 import { deepEqual } from '../../lib/ui/state.js';
 import { errText } from '../../lib/dom.js';
 import { getRtStatus, store } from '../../state.js';
@@ -768,6 +769,21 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   const results = div('st-results');
   host.append(panel, splitter, results);
   resultsHost = results;
+  // Центральная область экрана — экранная панель (задача d0b7f292, элемент
+  // af1b8485): дерево/вид целиком. Панель отбора (`.st-filter`) объявляется
+  // отдельной задачей 49c66a95 и здесь панелью не является. Цель входа — сам
+  // хост дерева: он же Tab-стоп и владелец клавиатурного курсора
+  // (`kbd-nav.ts`), поэтому Enter/F6 возвращают пользователя в дерево, а не в
+  // первую кнопку «Показать ещё». На других экранах хост скрыт классом
+  // `.hidden` — панель выпадает из обхода (требование dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.structures',
+    labelKey: 'panel.structures',
+    root: results,
+    caretContainerId: null,
+    firstFocusable: () => results,
+  });
+
   // Общий каркас панели отбора (задача 2ebe4206): скрываемость плавающей
   // кнопкой, положение по ширине полотна (слева/вверху), перетаскивание
   // границы; состояние — локально в `ui_state.structures_filter_panel`.
@@ -881,6 +897,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   bindStructuresQuery();
 
   return () => {
+    screenPanel.remove();
     setScreenThoughtSource('structures', null);
     unmountFilterPanel();
     unsubscribe();

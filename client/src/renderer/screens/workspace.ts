@@ -593,10 +593,6 @@ export function buildWorkspace(): HTMLElement {
   onWorkspaceTeardown(mountSearch({ input: searchInput, host: searchHost }));
   onWorkspaceTeardown(mountSelection(selectionHost, { caretContainerId: 'workspace.selection' }));
   onWorkspaceTeardown(mountUsagePanel(usageHost, usageResizer));
-  onWorkspaceTeardown(mountStructures(structuresHost));
-  onWorkspaceTeardown(mountChronicle(chronicleHost));
-  onWorkspaceTeardown(mountActivity(activityHost));
-  onWorkspaceTeardown(mountPublications(publicationsHost));
 
   // --- экранные панели «Основного» (ТП 5, af1b8485, ADR 5480424c; задача
   // 1dce11fd) --------------------------------------------------------------
@@ -644,6 +640,14 @@ export function buildWorkspace(): HTMLElement {
     // Панель выделения присутствует только при непустом списке (§5).
     isHidden: () => store.state.selection.length === 0,
   });
+  // Экраны вида: каждый объявляет свою центральную панель сам (задача
+  // d0b7f292). Монтирование стоит здесь, между объявлением панели выделения и
+  // панели холста, потому что порядок объявления — это порядок F6 (dbd411e1):
+  // центральная область экрана идёт после полос хрома и до редактора.
+  onWorkspaceTeardown(mountStructures(structuresHost));
+  onWorkspaceTeardown(mountChronicle(chronicleHost));
+  onWorkspaceTeardown(mountActivity(activityHost));
+  onWorkspaceTeardown(mountPublications(publicationsHost));
   declarePanel({
     id: panelIds[4],
     labelKey: 'panel.workspace.canvas',

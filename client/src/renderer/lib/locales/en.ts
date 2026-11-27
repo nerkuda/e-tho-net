@@ -2542,6 +2542,11 @@ export const en = {
   'panel.workspace.editor': 'Editor',
   'panel.workspace.tasks': 'Tasks',
   'panel.workspace.statusBar': 'Bottom bar',
+  // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
+  'panel.structures': 'Structures',
+  'panel.chronicle': 'Diary',
+  'panel.publications': 'Publications',
+  'panel.activity': 'Activity',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
