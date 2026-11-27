@@ -565,17 +565,13 @@ function buildCrossNetworkRefEditor(opts: ValueEditorOptions): HTMLElement {
     );
     chip.setAttribute('role', 'button');
     chip.setAttribute('aria-label', entry.title);
-    // Клавиатура — доменная часть чипа: Enter открывает цель, Shift+F10/F10 —
-    // меню; пробел отдаём общим жестам фабрики (фокус).
+    // Клавиатура чипа — у фабрики облачка (требование 0d64d860: Enter/Space —
+    // его onClick, Ctrl+Enter — двойной жест). Здесь остаётся только меню чипа:
+    // Shift+F10/F10 или ContextMenu.
     chip.addEventListener('keydown', (event) => {
       if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
         event.preventDefault();
         openChipMenu(entry, chip);
-        return;
-      }
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        void openEntry(entry);
       }
     });
     return chip;
@@ -1757,20 +1753,13 @@ export function buildOutsideReadonlyEdgeChip(
   markThoughtCommentPreview(chip, edge.target_id, fullTitle);
   chip.setAttribute('role', 'button');
   chip.setAttribute('aria-label', fullTitle);
-  // Клавиатура — доменная часть чипа (фабрика даёт только мышь): Enter —
-  // открыть в редакторе, пробел — в фокус, Shift+F10/ContextMenu — меню.
+  // Клавиатура чипа — у фабрики облачка (требование 0d64d860: Enter/Space —
+  // открыть в редакторе, Ctrl+Enter — в фокус). Здесь только общее меню мысли:
+  // Shift+F10/ContextMenu.
   chip.addEventListener('keydown', (event) => {
     if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
       event.preventDefault();
       openMenu();
-      return;
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      openLinkRefInEditor(networkId, edge.target_id);
-    } else if (event.key === ' ' || event.key === 'Spacebar') {
-      event.preventDefault();
-      focusLinkRef(networkId, edge.target_id);
     }
   });
   return chip;
@@ -2021,20 +2010,13 @@ export function buildLinkValueEditor(opts: {
     setTooltip(cloud, fullTitle);
     cloud.setAttribute('role', 'button');
     cloud.setAttribute('aria-label', fullTitle);
-    // Клавиатура — доменная часть чипа: Enter открывает мысль в редакторе,
-    // пробел ставит в фокус, Shift+F10/ContextMenu — общее меню мысли.
+    // Клавиатура чипа — у фабрики облачка (требование 0d64d860: Enter/Space —
+    // открыть мысль, Ctrl+Enter — в фокус). Здесь только общее меню мысли:
+    // Shift+F10/ContextMenu.
     cloud.addEventListener('keydown', (event) => {
       if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
         event.preventDefault();
         openMenu();
-        return;
-      }
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        openLinkRefInEditor(networkId, id);
-      } else if (event.key === ' ' || event.key === 'Spacebar') {
-        event.preventDefault();
-        focusLinkRef(networkId, id);
       }
     });
     return cloud;

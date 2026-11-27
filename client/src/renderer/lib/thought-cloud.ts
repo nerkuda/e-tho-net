@@ -41,6 +41,7 @@ import { store } from '../state.js';
 import { div, el, renderHighlightedText, setTooltip, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
 import { renderLibraryIcon, svgIcon } from './ui/icon.js';
+import { isFromNestedControl } from './ui/nested-control.js';
 import { renderDefaultThoughtIcon } from './ui/thought-default-icon.js';
 import { adaptThoughtColors } from './adaptive-context.js';
 import { contrastText } from './pure.js';
@@ -369,6 +370,11 @@ export function wireCloudGestures(
       if (!enter && !space) return;
       // Ctrl/Cmd+Enter — двойной жест; Ctrl/Cmd+Space не наш.
       if ((event.ctrlKey || event.metaKey) && !enter) return;
+      // Событие из вложенного контрола («✕» удаления чипа, кнопка в облачке
+      // действия) принадлежит ему: жест не активируем и событие не гасим —
+      // иначе клавиатурное удаление значения открывало бы мысль (блокер
+      // приёмки eb0a132c). Правило общее с disclosure-заголовком.
+      if (isFromNestedControl(root, event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       pendingClick?.cancel();

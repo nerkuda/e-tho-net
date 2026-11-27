@@ -34,6 +34,10 @@ export type { TabSpec, TabsOptions, TabsHandle } from './tabs.js';
 export { collapsibleSection } from './collapsible.js';
 export type { CollapsibleSpec, CollapsibleSection, CollapsibleClasses } from './collapsible.js';
 
+// Вложенный контрол внутри контейнера с собственной клавиатурой (требование
+// 0d64d860): общее правило disclosure-заголовка и фабрики облачка мысли.
+export { isControlNode, isFromNestedControl } from './nested-control.js';
+
 // Сообщения и строки ошибок — единственный вид строк ошибок клиента
 // (задача e20761c2, требование 397c5a56).
 export {

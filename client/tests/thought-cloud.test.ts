@@ -90,6 +90,8 @@ interface FakeKeyEvent {
   defaultPrevented: boolean;
   propagationStopped: boolean;
   immediatePropagationStopped: boolean;
+  /** Цель события: вложенный контрол проверяется по ней. */
+  target?: unknown;
   preventDefault: () => void;
   stopPropagation: () => void;
   stopImmediatePropagation: () => void;
@@ -123,7 +125,9 @@ function keyEvent(init: Partial<FakeKeyEvent> = {}): FakeKeyEvent {
 
 /** Устанавливает шим DOM и window.setTimeout (таким, что mock.timers его видит). */
 function installShim(): void {
-  (globalThis as Record<string, unknown>).HTMLElement = class {};
+  // Класс элемента — сам шим: по `instanceof HTMLElement` распознаётся
+  // вложенный контрол внутри облачка (`isFromNestedControl`).
+  (globalThis as Record<string, unknown>).HTMLElement = ShimElement;
   (globalThis as Record<string, unknown>).document = {
     createElement: (tag: string) => new ShimElement(tag),
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
@@ -890,6 +894,65 @@ describe('клавиатурные жесты облачка (требовани
     });
     assert.equal(canvas.getAttribute('role'), null, 'на карте облачко не кнопка');
     assert.equal(canvas.hasAttribute('data-cloud-keys'), false);
+  });
+
+  it('Enter/Space из вложенной кнопки чипа не активируют облачко и не гасятся', () => {
+    // Блокер приёмки eb0a132c: «✕» удаления значения — настоящая кнопка внутри
+    // облачка; жест облачка не имеет права её перехватывать.
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      actions: {
+        onClick: () => calls.push('click'),
+        onDoubleClick: () => calls.push('double'),
+      },
+    });
+    const removeButton = document.createElement('button') as unknown as ShimElement;
+    removeButton.classList.add('st-f-clear-inline');
+    root.append(removeButton);
+
+    for (const key of ['Enter', ' ', 'Spacebar']) {
+      const event = keyEvent({ key, target: removeButton });
+      root.fire('keydown', event);
+      assert.equal(event.defaultPrevented, false, `«${key}» с кнопки не гасится жестом`);
+      assert.equal(event.immediatePropagationStopped, false, 'событие доходит до кнопки');
+    }
+    assert.deepEqual(calls, [], 'жест облачка не сработал');
+  });
+
+  it('вложенный контрол распознаётся по роли, tabindex и contenteditable', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      actions: { onClick: () => calls.push('click') },
+    });
+    const roleButton = document.createElement('span') as unknown as ShimElement;
+    roleButton.setAttribute('role', 'button');
+    const tabbable = document.createElement('span') as unknown as ShimElement;
+    tabbable.setAttribute('tabindex', '0');
+    const editable = document.createElement('span') as unknown as ShimElement;
+    editable.setAttribute('contenteditable', 'true');
+    for (const child of [roleButton, tabbable, editable]) {
+      root.append(child);
+      const event = keyEvent({ target: child });
+      root.fire('keydown', event);
+      assert.equal(event.defaultPrevented, false, 'событие остаётся вложенному контролу');
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it('обычный потомок (подпись) — не контрол: жест облачка работает', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      actions: { onClick: (id) => calls.push(id) },
+    });
+    const label = document.createElement('span') as unknown as ShimElement;
+    root.append(label);
+    const event = keyEvent({ target: label });
+    root.fire('keydown', event);
+    assert.deepEqual(calls, ['t-1']);
+    assert.equal(event.defaultPrevented, true);
   });
 });
 

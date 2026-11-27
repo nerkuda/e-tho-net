@@ -1,6 +1,6 @@
 {
   "name": "eb0a132c-cloud-keyboard-gestures",
-  "description": "GUI-проба задачи eb0a132c (сценарий 84249e32, требование 0d64d860): клавиатурные жесты облачка мысли вне карты. Проверяется: (1) Enter на чипе истории — одиночный клик БЕЗ задержки 220 мс и БЕЗ повторного click() полосы (счётчик click-событий остаётся 0 — один путь действия); (2) Ctrl+Enter на чипе истории — двойной клик: экран «Карта мыслей» + фокус мысли; (3) Ctrl+Enter на чипе панели закреплённых — тот же результат; (4) Space на чипе истории — тоже одиночный клик; (5) ARIA чипа вне карты: role=button, aria-label = имя мысли, data-cloud-keys=1; (6) облачко НА карте жестов не получает: role и data-cloud-keys отсутствуют. История наполняется штатно: три мысли открываются из панели закреплённых (история пишется при смене открытой мысли), панель закреплённых — через etn.pins.set. Каретка ставится прямым focus() чипа (полоса — только контекст клавиатуры; после открытия мысли фокус забирает редактор, поэтому перед жестом чип фокусируется заново — как Tab пользователя); клавиши шлются настоящими CDP-событиями. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.eb0a132c-cloud-keyboard-gestures.scenario.json --seed-name 'eb0a132c keyboard' --seed-title 'Мысль A eb0a132c' --out .tmp/ui-stand/eb0a132c",
+  "description": "GUI-проба задачи eb0a132c (сценарий 84249e32, требование 0d64d860, круг 2): клавиатурные жесты облачка мысли вне карты. Проверяется: (1) каретка на чип истории ставится штатной панельной навигацией (F6 → нижняя панель → Enter), Enter открывает мысль БЕЗ задержки 220 мс и БЕЗ повторного click() полосы (счётчик click-событий чипа остаётся 0 — один путь действия); (2) Space на чипе истории — тоже одиночный клик; (3) Ctrl+Enter — двойной клик: экран «Карта мыслей» + фокус мысли; (4) Ctrl+Enter на чипе панели закреплённых — тот же результат (каретка ставится прямым focus(): панель закреплённых не входит в кольцо F6; жест при этом настоящий CDP); (5) блокер круга 1: Enter и Space на «✕» внутри чипа значения свойства — удаление значения, редактор не переключается, жест облачка не перехватывает (вложенный контрол); (6) ARIA чипа вне карты: role=button, aria-label = имя мысли, data-cloud-keys=1; облачко НА карте жестов не получает. История наполняется штатно: три мысли открываются из панели закреплённых; дети HOME для ветви «✕» создаются через thoughts.create с create_link. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.eb0a132c-cloud-keyboard-gestures.scenario.json --seed-name 'eb0a132c keyboard' --seed-title 'Мысль A eb0a132c' --out .tmp/ui-stand/eb0a132c",
   "timeout": 300000,
   "steps": [
     {
@@ -10,17 +10,35 @@
         "frames": 2
       }
     },
-    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
-    { "name": "server-url-typed", "text": "{{serverUrl}}" },
-    { "name": "fill-api-key", "click": "input[type=password]" },
-    { "name": "api-key-typed", "text": "{{apiKey}}" },
-    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
     {
       "name": "networks-visible",
       "timeout": 30000,
       "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
     },
-    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
     {
       "name": "workspace-ready",
       "timeout": 60000,
@@ -96,19 +114,107 @@
       }
     },
     {
-      "name": "focus-history-chip-and-count-clicks",
+      "name": "anchor-top-row-a",
+      "click": {
+        "selector": ".tab[aria-selected=\"true\"]"
+      }
+    },
+    {
+      "name": "f6-a-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-a-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-a-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-a-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-a-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-a-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "panel-statusbar-a",
+      "probe": {
+        "name": "panelstatusbara",
+        "expression": "document.querySelector('.ui-panel-current')?.dataset.panelId ?? '-'"
+      },
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "enter-statusbar",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "chip-focused-by-panel",
       "expect": "cloud",
       "probe": {
-        "name": "focusHistoryChip",
-        "expression": "(() => { const el = document.querySelector('.history-cloud[data-id]'); if (el === null) return 'no-chip'; el.focus(); window.__clicks = 0; el.addEventListener('click', () => { window.__clicks += 1; }); window.__g.first = el.dataset.id; window.__g.firstTitle = el.getAttribute('aria-label'); return document.activeElement === el ? 'cloud' : 'other'; })()"
+        "name": "chipFocusedByPanel",
+        "expression": "(() => { const a = document.activeElement; if (a === null || !a.classList?.contains('history-cloud')) return 'no-chip'; return 'cloud'; })()"
+      }
+    },
+    {
+      "name": "remember-and-count-clicks",
+      "expect": "ok",
+      "probe": {
+        "name": "rememberAndCountClicks",
+        "expression": "(() => { const a = document.activeElement; if (a === null) return 'no-chip'; window.__clicks = 0; a.addEventListener('click', () => { window.__clicks += 1; }); window.__g.first = a.dataset.id; window.__g.firstTitle = a.getAttribute('aria-label'); return 'ok'; })()"
       }
     },
     {
       "name": "clicks-before-enter",
-      "probe": { "name": "clicksBeforeEnter", "expression": "window.__clicks" },
+      "probe": {
+        "name": "clicksBeforeEnter",
+        "expression": "window.__clicks"
+      },
       "expect": 0
     },
-    { "name": "press-enter", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "press-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
     {
       "name": "editor-shows-first-history-thought",
       "timeout": 60000,
@@ -128,16 +234,182 @@
       }
     },
     {
-      "name": "pick-history-chip-for-ctrl-enter",
-      "expect": "cloud",
+      "name": "anchor-top-row-b",
+      "click": {
+        "selector": ".tab[aria-selected=\"true\"]"
+      }
+    },
+    {
+      "name": "f6-b-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-b-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-b-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-b-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-b-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-b-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "panel-statusbar-b",
       "probe": {
-        "name": "pickHistoryChipForCtrlEnter",
-        "expression": "(() => { const els = [...document.querySelectorAll('.history-cloud[data-id]')]; if (els.length === 0) return 'none'; const el = els[0]; el.focus(); window.__g.kbd = { id: el.dataset.id, title: el.getAttribute('aria-label') }; return document.activeElement === el ? 'cloud' : 'other'; })()"
+        "name": "panelstatusbarb",
+        "expression": "document.querySelector('.ui-panel-current')?.dataset.panelId ?? '-'"
+      },
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "enter-statusbar-2",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "remember-space-chip",
+      "expect": "ok",
+      "probe": {
+        "name": "rememberSpaceChip",
+        "expression": "(() => { const a = document.activeElement; if (a === null || !a.classList?.contains('history-cloud')) return 'no-chip'; window.__g.kbd2 = { id: a.dataset.id, title: a.getAttribute('aria-label') }; return 'ok'; })()"
+      }
+    },
+    {
+      "name": "press-space",
+      "key": {
+        "key": " ",
+        "code": "Space",
+        "keyCode": 32
+      }
+    },
+    {
+      "name": "editor-shows-space-thought",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.kbd2.title"
+    },
+    {
+      "name": "anchor-top-row-c",
+      "click": {
+        "selector": ".tab[aria-selected=\"true\"]"
+      }
+    },
+    {
+      "name": "f6-c-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-c-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-c-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-c-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-c-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-c-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "panel-statusbar-c",
+      "probe": {
+        "name": "panelstatusbarc",
+        "expression": "document.querySelector('.ui-panel-current')?.dataset.panelId ?? '-'"
+      },
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "enter-statusbar-3",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "remember-ctrl-chip",
+      "expect": "ok",
+      "probe": {
+        "name": "rememberCtrlChip",
+        "expression": "(() => { const a = document.activeElement; if (a === null || !a.classList?.contains('history-cloud')) return 'no-chip'; window.__g.kbd3 = { id: a.dataset.id, title: a.getAttribute('aria-label') }; return 'ok'; })()"
       }
     },
     {
       "name": "press-ctrl-enter",
-      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl"] }
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13,
+        "modifiers": ["ctrl"]
+      }
     },
     {
       "name": "map-active-after-ctrl-enter",
@@ -147,14 +419,14 @@
     {
       "name": "focus-after-ctrl-enter",
       "timeout": 60000,
-      "waitFor": "window.etn.tabs.list().then((tabs) => { const t = tabs.find((x) => x.network_id === '{{networkId}}'); return t !== undefined && t.focus_id === window.__g.kbd.id; })"
+      "waitFor": "window.etn.tabs.list().then((tabs) => { const t = tabs.find((x) => x.network_id === '{{networkId}}'); return t !== undefined && t.focus_id === window.__g.kbd3.id; })"
     },
     {
-      "name": "ctrl-enter-result",
-      "expect": true,
+      "name": "canvas-cloud-no-gestures",
+      "expect": "none|no|no",
       "probe": {
-        "name": "ctrlEnterFocusMatches",
-        "expression": "window.etn.tabs.list().then((tabs) => { const t = tabs.find((x) => x.network_id === '{{networkId}}'); return t !== undefined && t.focus_id === window.__g.kbd.id; })"
+        "name": "canvasCloudNoGestures",
+        "expression": "(() => { const el = document.querySelector('.canvas.view-host .cloud[data-id]'); if (el === null) return 'no-cloud'; return [el.getAttribute('role') ?? 'none', el.hasAttribute('data-cloud-keys') ? 'yes' : 'no', el.hasAttribute('aria-label') ? 'yes' : 'no'].join('|'); })()"
       }
     },
     {
@@ -175,7 +447,12 @@
     },
     {
       "name": "press-ctrl-enter-pinned",
-      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl"] }
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13,
+        "modifiers": ["ctrl"]
+      }
     },
     {
       "name": "focus-after-pinned-ctrl-enter",
@@ -191,25 +468,109 @@
       "expect": true
     },
     {
-      "name": "pick-history-chip-for-space",
-      "expect": "cloud",
+      "name": "create-children-of-home",
+      "timeout": 60000,
+      "expect": 2,
       "probe": {
-        "name": "pickHistoryChipForSpace",
-        "expression": "(() => { const els = [...document.querySelectorAll('.history-cloud[data-id]')]; if (els.length === 0) return 'none'; const el = els[0]; el.focus(); window.__g.kbd2 = { id: el.dataset.id, title: el.getAttribute('aria-label') }; return document.activeElement === el ? 'cloud' : 'other'; })()"
+        "name": "createChildrenOfHome",
+        "expression": "(async () => { const nid = '{{networkId}}'; const d = await window.etn.thoughts.create(nid, { title: 'Мысль D eb0a132c', create_link: { direction: 'parent', target_thought_id: '{{homeId}}' } }); const e = await window.etn.thoughts.create(nid, { title: 'Мысль E eb0a132c', create_link: { direction: 'parent', target_thought_id: '{{homeId}}' } }); window.__g.d = d.id; window.__g.e = e.id; return 2; })()"
       }
     },
-    { "name": "press-space", "key": { "key": " ", "code": "Space", "keyCode": 32 } },
     {
-      "name": "editor-shows-space-thought",
-      "timeout": 60000,
-      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.kbd2.title"
+      "name": "open-home-again",
+      "expect": "ok",
+      "probe": {
+        "name": "openHomeAgain",
+        "expression": "(() => { const el = document.querySelector('.pinned-chip[data-id=\"{{homeId}}\"]'); if (el === null) return 'no-chip'; el.click(); return 'ok'; })()"
+      }
     },
     {
-      "name": "canvas-cloud-no-gestures",
-      "expect": "none|no|no",
+      "name": "editor-shows-home-again",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.homeTitle"
+    },
+    {
+      "name": "editor-tabs-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.editor-tab').length > 0"
+    },
+    {
+      "name": "open-properties-tab",
+      "expect": "ok",
       "probe": {
-        "name": "canvasCloudNoGestures",
-        "expression": "(() => { const el = document.querySelector('.canvas.view-host .cloud[data-id]'); if (el === null) return 'no-cloud'; return [el.getAttribute('role') ?? 'none', el.hasAttribute('data-cloud-keys') ? 'yes' : 'no', el.hasAttribute('aria-label') ? 'yes' : 'no'].join('|'); })()"
+        "name": "openPropertiesTab",
+        "expression": "(() => { /* Вкладка «Свойства» — по позиции в TABS_THOUGHT (editor.ts): 0 — основной, 1 — свойства. Подписи локализованы (ADR daab6ac4), поэтому только индекс. */ const tab = [...document.querySelectorAll('.editor-tab')][1]; if (tab === undefined) return 'no-tab'; tab.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "value-chips-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.link-value-field .st-f-clear-inline').length >= 3"
+    },
+    {
+      "name": "x-count-before",
+      "probe": {
+        "name": "xCountBefore",
+        "expression": "(() => { window.__g.xCount = document.querySelectorAll('.link-value-field .st-f-clear-inline').length; return window.__g.xCount >= 3 ? 'ok' : 'few'; })()"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "focus-first-x",
+      "expect": "x",
+      "probe": {
+        "name": "focusFirstX",
+        "expression": "(() => { const btn = document.querySelector('.link-value-field .st-f-clear-inline'); if (btn === null) return 'no-x'; btn.focus(); return document.activeElement === btn ? 'x' : 'other'; })()"
+      }
+    },
+    {
+      "name": "press-enter-on-x",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "x-removed-by-enter",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.link-value-field .st-f-clear-inline').length === window.__g.xCount - 1"
+    },
+    {
+      "name": "editor-not-switched-by-enter-on-x",
+      "expect": true,
+      "probe": {
+        "name": "editorNotSwitchedByEnterOnX",
+        "expression": "new Promise((resolve) => { setTimeout(() => resolve(document.querySelector('.editor-title-input')?.value === window.__g.homeTitle), 500); })"
+      }
+    },
+    {
+      "name": "focus-next-x",
+      "expect": "x",
+      "probe": {
+        "name": "focusNextX",
+        "expression": "(() => { const btn = document.querySelector('.link-value-field .st-f-clear-inline'); if (btn === null) return 'no-x'; btn.focus(); return document.activeElement === btn ? 'x' : 'other'; })()"
+      }
+    },
+    {
+      "name": "press-space-on-x",
+      "key": {
+        "key": " ",
+        "code": "Space",
+        "keyCode": 32
+      }
+    },
+    {
+      "name": "x-removed-by-space",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.link-value-field .st-f-clear-inline').length === window.__g.xCount - 2"
+    },
+    {
+      "name": "editor-not-switched-by-space-on-x",
+      "expect": true,
+      "probe": {
+        "name": "editorNotSwitchedBySpaceOnX",
+        "expression": "new Promise((resolve) => { setTimeout(() => resolve(document.querySelector('.editor-title-input')?.value === window.__g.homeTitle), 500); })"
       }
     },
     {
