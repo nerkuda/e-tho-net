@@ -38,6 +38,7 @@ import {
   type KeyBindingDef,
 } from './lib/keymap.js';
 import {
+  PANEL_ACTION_DEFS,
   filterPanelsToggleAvailable,
   hasPanels,
   nextPanel,
@@ -1305,6 +1306,10 @@ function workspaceWithNetwork(): boolean {
 /** Регистрирует глобальные действия в реестре (идемпотентно). */
 function registerGlobalActions(): void {
   defineActions(GLOBAL_ACTIONS);
+  // Панельный уровень: действия объявлены рядом с модулем панелей (там же их
+  // привязки), но регистрируются вместе с остальными глобальными действиями —
+  // модальность, класс `navigation` и локали проверяет общая модель реестра.
+  defineActions(PANEL_ACTION_DEFS);
 }
 
 /** Привязки глобального контекста: команды уровня приложения. Сочетания берутся

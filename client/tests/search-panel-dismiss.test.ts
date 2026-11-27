@@ -363,19 +363,24 @@ describe('панель поиска: F6 и mousedown по цели вне пан
     );
   });
 
-  it('F6, вошедший в строку поиска, панель не закрывает', () => {
+  it('F6 из строки поиска: панельный уровень закрывает поповер результатов', () => {
     setActive(live.input);
     enterPanelWithFocusOn(live.input);
-    assert.equal(live.host.classList.contains('hidden'), false, 'фокус остался в строке панели');
+    assert.equal(
+      live.host.classList.contains('hidden'),
+      true,
+      'панельный уровень уводит фокус в body — открытый поповер не висит над рамкой',
+    );
+    assert.equal(live.input.hidden, false, 'сама строка поиска остаётся на экране');
   });
 
-  it('F6, вошедший в зону настроек панели, её не закрывает', () => {
+  it('F6 из зоны настроек панели тоже закрывает поповер', () => {
     setActive(live.settings);
     enterPanelWithFocusOn(live.settings);
     assert.equal(
       live.host.classList.contains('hidden'),
-      false,
-      'цель входа — кнопка зоны настроек внутри хоста: это не уход из панели',
+      true,
+      'панельный уровень закрывает поповер независимо от того, где был фокус',
     );
   });
 

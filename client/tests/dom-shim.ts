@@ -895,12 +895,40 @@ export class ShimElement {
   }
 
   focus(): void {
+    // Фокус окна: `document.activeElement` — единственный активный узел
+    // (требование 7cf92fd8: панельный уровень переводит фокус в body). Раньше
+    // шим ставил только флаг `focused`, и «фокус в body» был непроверяем.
+    // `document.activeElement` шим ведёт лишь по согласию документа: тест,
+    // которому важна подмена фокуса, ставит `activeElementTracking: true`
+    // (см. `panel-nav.test.ts`). Иначе фокус отрисованного, но не подключённого
+    // к документу узла перебивал бы activeElement, выставленный другим тестом.
     this.focused = true;
+    const doc = (
+      globalThis as {
+        document?: { activeElement?: unknown; activeElementTracking?: boolean };
+      }
+    ).document;
+    if (doc !== undefined && doc !== null && doc.activeElementTracking === true) {
+      doc.activeElement = this;
+    }
     this.emit('focus');
   }
 
   blur(): void {
     this.focused = false;
+    const doc = (
+      globalThis as {
+        document?: { activeElement?: unknown; activeElementTracking?: boolean };
+      }
+    ).document;
+    if (
+      doc !== undefined &&
+      doc !== null &&
+      doc.activeElementTracking === true &&
+      doc.activeElement === this
+    ) {
+      doc.activeElement = null;
+    }
     this.emit('blur');
   }
 

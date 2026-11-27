@@ -80,7 +80,7 @@ import { isInsideDialog } from '../lib/dialog.js';
 import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { modifierChordVariants } from '../lib/keymap-chords.js';
 import { isInsidePopover } from '../lib/ui/popover.js';
-import { onPanelEnter } from '../lib/ui/panel-nav.js';
+import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
 import { markCommentPreview, markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { svgIcon } from '../lib/ui/icon.js';
@@ -344,6 +344,12 @@ export function mountSearch(next: SearchChrome): () => void {
     }
     hidePanel();
   });
+  // Панельный уровень (F6) снимает фокус с поля и уводит его в body: открытая
+  // панель результатов не должна висеть над рамкой выбора панели (требование
+  // 7cf92fd8, задача 7a3e8ded). Строка поиска (корень панели) остаётся на экране.
+  const stopPanelLevel = onPanelLevelChange((active) => {
+    if (active) hidePanel();
+  });
   // Клавиатура поля поиска — через общеклиентский диспетчер: пока фокус в поле,
   // его контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleFieldKey = (event: KeyboardEvent): boolean => {
@@ -531,6 +537,7 @@ export function mountSearch(next: SearchChrome): () => void {
     input.removeEventListener('focusin', onFieldFocusIn as EventListener);
     input.removeEventListener('focusout', onFieldFocusOut as EventListener);
     stopPanelEnter();
+    stopPanelLevel();
     releaseSearchFieldContext?.();
     releaseSearchFieldContext = null;
     releaseSearchPanelContext?.();

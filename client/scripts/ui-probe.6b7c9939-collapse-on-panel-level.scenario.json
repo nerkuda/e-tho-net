@@ -1,0 +1,172 @@
+{
+  "name": "6b7c9939-collapse-on-panel-level",
+  "description": "GUI-проба сценария 6b7c9939 (версия 0.17.1, задача 7a3e8ded): сворачивание панели на панельном уровне. Работает на объявленной сворачиваемой экранной панели «Задачи» (панель отборов из карточки сценария ещё не объявлена — состав экранных панелей ведёт подпроект af1b8485; класс панели тот же). Программные ассерты: каретка стоит на строке задач; F6 включает панельный уровень — рамка на панели «Задачи», DOM-фокус в body; Space сворачивает панель, рамка остаётся, aria-expanded=false, тело недостижимо; Enter разворачивает и входит одним шагом — фокус внутри панели, не на кнопке сворачивания; Ctrl+↑ на рамке снова сворачивает; после входа F6 снова ставит рамку на свёрнутую панель. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.6b7c9939-collapse-on-panel-level.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка.\n\n- [ ] первая задача\n- [ ] вторая задача"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "tasks-declared",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+    },
+    {
+      "name": "focus-task-row",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]",
+        "at": [
+          120,
+          12
+        ]
+      }
+    },
+    {
+      "name": "tasks-expanded-before",
+      "probe": {
+        "name": "expandedBefore",
+        "expression": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'"
+      },
+      "expect": "true"
+    },
+    {
+      "name": "f6-tasks-level",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-tasks",
+      "probe": {
+        "name": "frameTasks",
+        "expression": "(() => { const el = document.querySelector('.ui-panel-current'); return [el?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body)].join('|'); })()"
+      },
+      "expect": "workspace.editor.tasks|true"
+    },
+    {
+      "name": "space-collapse",
+      "key": " "
+    },
+    {
+      "name": "collapsed-on-level",
+      "probe": {
+        "name": "collapsedOnLevel",
+        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(h?.getAttribute('aria-expanded') ?? '-'), String(document.activeElement === document.body), String(p?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1)].join('|'); })()"
+      },
+      "expect": "workspace.editor.tasks|false|true|0"
+    },
+    {
+      "name": "enter-expands",
+      "key": "Enter"
+    },
+    {
+      "name": "expanded-and-inside",
+      "probe": {
+        "name": "expandedAndInside",
+        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const a = document.activeElement; return [String(h?.getAttribute('aria-expanded') ?? '-'), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-'), String(a === document.body)].join('|'); })()"
+      },
+      "expect": "true|workspace.editor.tasks|-|false"
+    },
+    {
+      "name": "f6-to-level",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-tasks-again",
+      "probe": {
+        "name": "frameTasksAgain",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor.tasks"
+    },
+    {
+      "name": "ctrl-up-collapse",
+      "key": {
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "keyCode": 38,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "collapsed-by-ctrl-up",
+      "probe": {
+        "name": "collapsedByCtrlUp",
+        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(h?.getAttribute('aria-expanded') ?? '-'), String(document.activeElement === document.body)].join('|'); })()"
+      },
+      "expect": "workspace.editor.tasks|false|true"
+    },
+    {
+      "name": "tab-expands-from-start",
+      "key": "Tab"
+    },
+    {
+      "name": "tab-entry-inside",
+      "probe": {
+        "name": "tabEntryInside",
+        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const a = document.activeElement; return [String(h?.getAttribute('aria-expanded') ?? '-'), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-')].join('|'); })()"
+      },
+      "expect": "true|workspace.editor.tasks|-"
+    }
+  ]
+}

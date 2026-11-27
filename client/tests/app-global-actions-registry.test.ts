@@ -230,21 +230,48 @@ const EXPECTED = [
   { id: 'panel.toggleFilters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
 ] as const;
 
+/**
+ * Действия панельного уровня (задача 7a3e8ded): тоже глобальные записи класса
+ * `navigation` (модальность и поле ввода видит диспетчер), но привязки живут в
+ * контексте `panel-level` (`panel-nav.ts`), а не в глобальном: так Escape
+ * панельного уровня приоритетнее escape-перехватчиков строки поиска.
+ */
+const PANEL_LEVEL = [
+  { id: 'panel.enter', actionClass: 'navigation', chords: ['Enter'] },
+  { id: 'panel.enterTab', actionClass: 'navigation', chords: ['Tab'] },
+  { id: 'panel.enterTabPrev', actionClass: 'navigation', chords: ['Shift+Tab'] },
+  { id: 'panel.escape', actionClass: 'navigation', chords: ['Escape'] },
+  { id: 'panel.toggle', actionClass: 'navigation', chords: ['Space'] },
+  { id: 'panel.collapse', actionClass: 'navigation', chords: ['Ctrl+ArrowUp', 'Meta+ArrowUp'] },
+  {
+    id: 'panel.expand',
+    actionClass: 'navigation',
+    chords: ['Ctrl+ArrowDown', 'Meta+ArrowDown'],
+  },
+  { id: 'panel.move.up', actionClass: 'navigation', chords: ['ArrowUp'] },
+  { id: 'panel.move.down', actionClass: 'navigation', chords: ['ArrowDown'] },
+  { id: 'panel.move.left', actionClass: 'navigation', chords: ['ArrowLeft'] },
+  { id: 'panel.move.right', actionClass: 'navigation', chords: ['ArrowRight'] },
+] as const;
+
+/** Все глобальные записи: контекст приложения + панельный уровень. */
+const ALL_EXPECTED = [...EXPECTED, ...PANEL_LEVEL] as const;
+
 describe('глобальные команды app.ts — записи реестра действий', () => {
   beforeEach(async () => {
     shimDom();
     await installApp();
   });
 
-  it('девять глобальных действий с классом и наборами сочетаний', async () => {
+  it('девятнадцать глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
-      EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно девять глобальных действий',
+      ALL_EXPECTED.map((item) => item.id).sort(),
+      'в реестре ровно девятнадцать глобальных действий',
     );
-    for (const expected of EXPECTED) {
+    for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
       assert.ok(action !== undefined, `${expected.id} зарегистрировано`);
       assert.equal(action?.scope, 'global', `${expected.id}: глобальная область`);
@@ -273,7 +300,7 @@ describe('глобальные команды app.ts — записи реест
     const { ru } = await import('../src/renderer/lib/locales/ru.js');
     const { en } = await import('../src/renderer/lib/locales/en.js');
     const { zh } = await import('../src/renderer/lib/locales/zh.js');
-    for (const expected of EXPECTED) {
+    for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
       assert.ok(action !== undefined, `${expected.id} зарегистрировано`);
       if (action === undefined) continue;

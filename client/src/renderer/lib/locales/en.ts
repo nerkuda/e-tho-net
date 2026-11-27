@@ -58,6 +58,8 @@ export const en = {
   // -- Action registry: global commands (task 95424d9c) ------------------
   /** "Global" action scope name in the registry (shortcut editor, command palette). */
   'action.scope.global': 'Global',
+  /** "Panel level" action scope name (panel selection keys after F6). */
+  'action.scope.panelLevel': 'Panel level',
   /** Action name "paste thought" (Ctrl+V on the map and in structures). */
   'action.app.pasteThought': 'Paste thought',
   /** Action name "search the map" (Ctrl+Shift+F). */
@@ -74,6 +76,28 @@ export const en = {
   'action.panel.prev': 'Previous panel',
   /** Action name "show/hide filter panels" (Ctrl+Shift+O on screens with a filter panel). */
   'action.panel.toggleFilters': 'Show/hide filter panels',
+  /** Action name "enter the highlighted panel" (Enter on the panel level). */
+  'action.panel.enter': 'Enter panel',
+  /** Action name "enter the panel from the start of its tab order" (Tab on the panel level). */
+  'action.panel.enterTab': 'Enter panel from start',
+  /** Action name "enter the panel from the end of its tab order" (Shift+Tab on the panel level). */
+  'action.panel.enterTabPrev': 'Enter panel from end',
+  /** Action name "return focus into the highlighted panel" (Escape on the panel level). */
+  'action.panel.escape': 'Return to panel',
+  /** Action name "collapse or expand the highlighted panel" (Space on the panel level). */
+  'action.panel.toggle': 'Collapse or expand panel',
+  /** Action name "collapse the highlighted panel" (Ctrl+↑ on the panel level). */
+  'action.panel.collapse': 'Collapse panel',
+  /** Action name "expand the highlighted panel" (Ctrl+↓ on the panel level). */
+  'action.panel.expand': 'Expand panel',
+  /** Action name "move the panel frame up". */
+  'action.panel.move.up': 'Panel above',
+  /** Action name "move the panel frame down". */
+  'action.panel.move.down': 'Panel below',
+  /** Action name "move the panel frame left". */
+  'action.panel.move.left': 'Panel to the left',
+  /** Action name "move the panel frame right". */
+  'action.panel.move.right': 'Panel to the right',
   /** "Thought header" action scope name (thought title and synonyms fields). */
   'action.scope.thoughtHeader': 'Thought header',
   /** "Publication title" action scope name (publication card). */

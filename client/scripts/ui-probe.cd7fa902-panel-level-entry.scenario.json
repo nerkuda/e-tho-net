@@ -1,0 +1,162 @@
+{
+  "name": "cd7fa902-panel-level-entry",
+  "description": "GUI-проба сценария cd7fa902 (версия 0.17.1, задача 7a3e8ded): двухуровневая панельная навигация на «Карте мыслей» после открытия карточки. Проверяется программными ассертами: F6 из поля строки поиска включает панельный уровень — рамка ui-panel-current вокруг панели поиска, DOM-фокус в body; печать в панельном уровне не попадает в поле; F6 по циклу ведёт к рамке редактора; Enter входит и возвращает сохранённый элемент (тот же узел редактора); F6+Escape входит с возвратом фокуса; F6 до панели «Задачи» + Tab входят с начала Tab-обхода, кнопка сворачивания пропущена. Панель отборов из карточки сценария пока не объявлена экранной панелью (состав — подпроект af1b8485), поэтому шаги 5 проверяются на панели «Задачи» — том же классе сворачиваемой панели. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.cd7fa902-panel-level-entry.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка.\n\n- [ ] первая задача\n- [ ] вторая задача"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    { "name": "open-home", "click": "[data-id=\"{{homeId}}\"]" },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .comment-view') !== null"
+    },
+    {
+      "name": "focus-editor",
+      "click": "[data-panel-id=\"workspace.editor\"] textarea.editor-title-input"
+    },
+    {
+      "name": "editor-element",
+      "probe": {
+        "name": "editorElement",
+        "expression": "(() => { const a = document.activeElement; return [a?.tagName ?? '-', String(a?.className ?? '').slice(0, 40), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'].join('|'); })()"
+      }
+    },
+    { "name": "focus-search", "click": ".search-input" },
+    {
+      "name": "search-focused",
+      "probe": {
+        "name": "searchFocused",
+        "expression": "String(document.activeElement?.className?.includes?.('search-input') === true)"
+      },
+      "expect": "true"
+    },
+    {
+      "name": "f6-panel-level",
+      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+    },
+    {
+      "name": "frame-search",
+      "probe": {
+        "name": "frameSearch",
+        "expression": "(() => { const el = document.querySelector('.ui-panel-current'); return [el?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body), String(document.activeElement?.tagName ?? '-')].join('|'); })()"
+      },
+      "expect": "workspace.search|true|BODY"
+    },
+    { "name": "type-a", "key": { "key": "a", "code": "KeyA", "keyCode": 65 } },
+    { "name": "type-b", "key": { "key": "b", "code": "KeyB", "keyCode": 66 } },
+    { "name": "type-c", "key": { "key": "c", "code": "KeyC", "keyCode": 67 } },
+    {
+      "name": "search-value-untouched",
+      "probe": {
+        "name": "searchValueAfterTyping",
+        "expression": "document.querySelector('.search-input')?.value ?? null"
+      },
+      "expect": ""
+    },
+    {
+      "name": "f6-to-canvas",
+      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+    },
+    {
+      "name": "frame-canvas",
+      "probe": {
+        "name": "frameCanvas",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.canvas"
+    },
+    {
+      "name": "f6-to-editor",
+      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+    },
+    {
+      "name": "frame-editor",
+      "probe": {
+        "name": "frameEditor",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor"
+    },
+    { "name": "enter-editor", "key": "Enter" },
+    {
+      "name": "editor-caret-restored",
+      "probe": {
+        "name": "editorRestored",
+        "expression": "(() => { const a = document.activeElement; return [a?.tagName ?? '-', String(a?.className ?? '').slice(0, 40), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'].join('|'); })()"
+      },
+      "expectFrom": "editor-element"
+    },
+    {
+      "name": "f6-back-to-level",
+      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+    },
+    {
+      "name": "frame-editor-again",
+      "probe": {
+        "name": "frameEditorAgain",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor"
+    },
+    { "name": "escape-enter-editor", "key": "Escape" },
+    {
+      "name": "editor-back-restored",
+      "probe": {
+        "name": "editorBackRestored",
+        "expression": "(() => { const a = document.activeElement; return [a?.tagName ?? '-', String(a?.className ?? '').slice(0, 40), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'].join('|'); })()"
+      },
+      "expectFrom": "editor-element"
+    },
+    { "name": "f6-to-level-again", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    { "name": "f6-to-tasks", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    {
+      "name": "frame-tasks",
+      "probe": {
+        "name": "frameTasks",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor.tasks"
+    },
+    { "name": "tab-enter-tasks", "key": "Tab" },
+    {
+      "name": "tab-entry-skips-collapse",
+      "probe": {
+        "name": "tabEntry",
+        "expression": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-'), String(a?.closest?.('[aria-expanded]') !== null)].join('|'); })()"
+      },
+      "expect": "workspace.editor.tasks|-|false"
+    }
+  ]
+}

@@ -41,10 +41,11 @@ const SCREEN_TOKEN = '--layer-focus-ring-screen';
 /**
  * Снимок жёстких колец на экранном токене: файл → число объявлений-колец
  * (`outline*`, `border-color`, `border`, `box-shadow` с жёсткой ссылкой на
- * токен). Сумма — 19 (замер ревизии задачи 2bf4b53e; +1 — рамка каретки
+ * токен). Сумма — 20 (замер ревизии задачи 2bf4b53e; +1 — рамка каретки
  * `lib/ui/current-element.css`, задача 5246bd93; +1 — кольцо фокуса панели и её
  * заголовка-кнопки `lib/ui/panel-nav.css`, задача 59271539; +1 — кольцо
- * заголовка группы редактора `styles/editor.css`, задача 9f500b76).
+ * заголовка группы редактора `styles/editor.css`, задача 9f500b76; +1 — рамка
+ * панельного уровня `.ui-panel-current` `lib/ui/panel-nav.css`, задача 7a3e8ded).
  *
  * Почему снимок, а не числовой порог: порог 12 не краснел на потерю 1–4 колец —
  * ровно так экранное выделение тихо сползает в мягкие заливки. Снимок требует
@@ -54,9 +55,9 @@ const SCREEN_TOKEN = '--layer-focus-ring-screen';
 const SCREEN_RING_SNAPSHOT: Readonly<Record<string, number>> = {
   // Рамка навигационной каретки — кольцо экранного слоя (задача 5246bd93).
   'lib/ui/current-element.css': 1,
-  // Кольцо фокуса панели-региона и её заголовка-кнопки (задача 59271539):
-  // `.ui-panel:focus-visible` и `.ui-panel-header:focus-visible` — одно правило.
-  'lib/ui/panel-nav.css': 1,
+  // Кольцо фокуса панели-региона/заголовка-кнопки и рамка панельного уровня
+  // `.ui-panel-current` (задачи 59271539, 7a3e8ded) — два правила.
+  'lib/ui/panel-nav.css': 2,
   'lib/ui/table.css': 2,
   'styles/editor.css': 4,
   'styles/filter-tree.css': 1,
@@ -255,7 +256,7 @@ describe('guard: роли токена фокуса — карта и экран
     const problems = screenRingSnapshotProblems(screens, SCREEN_RING_SNAPSHOT);
     assert.deepEqual(problems, [], `снимок колец экранов:\n${problems.join('\n')}`);
     const snapshotTotal = Object.values(SCREEN_RING_SNAPSHOT).reduce((sum, n) => sum + n, 0);
-    assert.equal(snapshotTotal, 19, 'снимок колец: ожидалось 19 объявлений на экранном токене');
+    assert.equal(snapshotTotal, 20, 'снимок колец: ожидалось 20 объявлений на экранном токене');
 
     // Мутация на РЕАЛЬНОМ файле: убрали ОДНО кольцо из хроники — снимок обязан
     // покраснеть (прежний порог 12 такую потерю не замечал).
@@ -273,7 +274,7 @@ describe('guard: роли токена фокуса — карта и экран
       `потеря одного кольца обязана краснить: ${oneLess.join(' | ') || 'нарушений нет'}`,
     );
     assert.ok(
-      oneLess.some((p) => p.includes('всего колец 18')),
+      oneLess.some((p) => p.includes('всего колец 19')),
       `сумма колец обязана покраснеть: ${oneLess.join(' | ') || 'нарушений нет'}`,
     );
 
@@ -286,7 +287,7 @@ describe('guard: роли токена фокуса — карта и экран
       `кольца файла вне снимка обязаны краснить: ${missingFile.join(' | ') || 'нарушений нет'}`,
     );
     assert.ok(
-      missingFile.some((p) => p.includes('всего колец 19, в снимке 14')),
+      missingFile.some((p) => p.includes('всего колец 20, в снимке 15')),
       `рассинхрон суммы обязан краснить: ${missingFile.join(' | ') || 'нарушений нет'}`,
     );
 

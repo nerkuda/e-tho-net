@@ -28,6 +28,7 @@ import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { modifierChordVariants } from '../lib/keymap-chords.js';
 import { notice } from '../lib/notice.js';
 import { pickSpatialTarget, shouldDrawCurrentFrame } from '../lib/ui/nav-core.js';
+import { onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { store } from '../state.js';
 import { reorderZone } from './drag-cloud.js';
 import { t } from '../lib/i18n.js';
@@ -61,14 +62,7 @@ export function pickSpatialCandidate(
   dx: -1 | 0 | 1,
   dy: -1 | 0 | 1,
 ): CloudBox | null {
-  return pickSpatialTarget<CloudBox>(
-    boxes,
-    current,
-    dx,
-    dy,
-    (box) => box.id,
-    current.id,
-  );
+  return pickSpatialTarget<CloudBox>(boxes, current, dx, dy, (box) => box.id, current.id);
 }
 
 let hostEl: HTMLElement | null = null;
@@ -76,6 +70,14 @@ let hostEl: HTMLElement | null = null;
 let cursorId: string | null = null;
 /** Счётчик установок навигации: уникальный id контекста (переустановка хоста). */
 let kbdNavContextSeq = 0;
+/**
+ * Панельный уровень F6: пунктир курсора снят, `syncCanvasCursor` не рисует его и
+ * не возвращает фокус на холст. Позиция `cursorId` при этом цела — при входе в
+ * панель курсор возвращается на прежнее место (требование 7cf92fd8).
+ */
+let panelLevelSuspended = false;
+/** Подписка на панельный уровень ставится один раз (host переустанавливается). */
+let levelWatch: (() => void) | null = null;
 
 /** Клавиатурная команда карты; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
@@ -130,6 +132,13 @@ function handleHostKey(event: KeyboardEvent): boolean {
 /** Wires the keyboard navigation onto the canvas host. */
 export function initKbdNav(host: HTMLElement): void {
   hostEl = host;
+  // Панельный уровень: пунктир курсора снимается, пока текущий объект — панель
+  // (требование 7cf92fd8). Подписка одна на модуль: хост переустанавливается.
+  levelWatch ??= onPanelLevelChange((active) => {
+    panelLevelSuspended = active;
+    if (active) clearCursorFrame();
+    else syncCanvasCursor();
+  });
   // The keyboard navigation is active while the focus is inside the host.
   // Plain mouse presses keep the focus on the host itself: without
   // preventDefault the browser would move it onto the pressed cloud (its
@@ -153,7 +162,8 @@ export function initKbdNav(host: HTMLElement): void {
       // прочем Enter (в т.ч. Shift/Alt) — открывал мысль. Набор модификаторов
       // выражен привязками, различение — в handleHostKey (`lib/keymap-chords.ts`).
       ...modifierChordVariants('Enter').map((chord) => ({
-        command: chord.includes('Ctrl+') || chord.includes('Meta+') ? 'canvas.focusCursor' : 'canvas.open',
+        command:
+          chord.includes('Ctrl+') || chord.includes('Meta+') ? 'canvas.focusCursor' : 'canvas.open',
         chord,
         run: handleHostKey,
       })),
@@ -200,6 +210,17 @@ export function getCanvasCursor(): string | null {
 }
 
 /**
+ * Снять пунктир курсора, сохранив `cursorId`: панельный уровень F6 показывает
+ * одну рамку (панели), курсор вернётся на прежнюю мысль при входе в панель.
+ */
+function clearCursorFrame(): void {
+  if (hostEl === null) return;
+  for (const el of hostEl.querySelectorAll<HTMLElement>(`.${CURSOR_CLS}`)) {
+    el.classList.remove(CURSOR_CLS);
+  }
+}
+
+/**
  * Re-applies the cursor frame after a re-render (the canvas rebuilds clouds on
  * every store change; virtualized zones rebuild them on scroll). A cursor
  * thought scrolled out of the virtualization window simply loses the frame
@@ -208,6 +229,8 @@ export function getCanvasCursor(): string | null {
  */
 export function syncCanvasCursor(): void {
   if (hostEl === null) return;
+  // Панельный уровень: рамку панели не дублируем пунктиром, фокус не отбираем.
+  if (panelLevelSuspended) return;
   for (const el of hostEl.querySelectorAll<HTMLElement>(`.${CURSOR_CLS}`)) {
     el.classList.remove(CURSOR_CLS);
   }
@@ -295,12 +318,7 @@ async function step(dx: -1 | 0 | 1, dy: -1 | 0 | 1, retry: boolean): Promise<voi
   const origin = originBox();
   if (origin === null) return;
   const clouds = visibleClouds();
-  const next = pickSpatialCandidate(
-    clouds.map(boxOf),
-    origin,
-    dx,
-    dy,
-  );
+  const next = pickSpatialCandidate(clouds.map(boxOf), origin, dx, dy);
   if (next !== null) {
     const el = cloudEl(next.id);
     if (el === null) return;

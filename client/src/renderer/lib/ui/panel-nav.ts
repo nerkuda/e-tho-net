@@ -1,14 +1,26 @@
 /**
- * Панельное дерево рабочего стола — регионы окна и обход F6/Shift+F6 (ТП 5
- * «Навигационная модель», ADR `5480424c`, элемент `af1b8485`, требования
- * `cced8e02`/`dbd411e1`/`7cf92fd8`/`6d842f7c`/`0f4d4571`/`80b15fe0`/`b69d1740`,
- * задача 59271539).
+ * Панельное дерево рабочего стола — регионы окна и двухуровневая навигация
+ * (ТП 5 «Навигационная модель», ADR `5480424c`, элемент `af1b8485`, требования
+ * `cced8e02`/`dbd411e1`/`7cf92fd8`/`6d842f7c`/`0f4d4571`/`53f3b026`,
+ * задача 7a3e8ded).
  *
  * **Зачем модуль отдельный.** Дерево областей окна нужно сразу всем экранам:
  * `nav-core.ts` чист от DOM и об областях не знает, `collapsible.ts` знает только
  * свою секцию, `lib/keymap.ts` — только перехват. Здесь живёт единственное
  * понятие «панель экрана»: владелец объявляет панели в порядке обхода, модуль
  * размечает регионы, ведёт активную панель и переводит в неё каретку.
+ *
+ * **Два уровня (требование `7cf92fd8`).** «Элементный» — каретка/DOM-фокус
+ * внутри панели; «панельный» — текущий объект панель целиком, подсвеченная
+ * рамкой {@link UI_PANEL_CURRENT_CLASS}, DOM-фокус в `body`, каретка снята
+ * (позиции контейнеров сохраняются per-контейнер в `current-element.ts`).
+ * Первый F6/Shift+F6 с элементного уровня ставит рамку на ТЕКУЩУЮ панель;
+ * повторные — двигают её по циклу. Вход — Enter/Tab/Shift+Tab/Escape, Space и
+ * Ctrl+↑/↓ — свёртка, стрелки — геометрия (`pickSpatialTarget`). Клавиши
+ * панельного уровня — записи реестра действий ({@link PANEL_ACTION_DEFS}),
+ * исполняет диспетчер; контекст {@link PANEL_LEVEL_CONTEXT_ID} лежит на вершине
+ * стека, поэтому приоритетнее escape-перехватчиков строки поиска и панели
+ * записей.
  *
  * **Порядок обхода.** Pre-order по объявленному дереву (`parentId`), родитель
  * перед детьми; порядок задаёт объявление, а не геометрия DOM. Цикл замыкается
@@ -18,26 +30,31 @@
  * обхода выпадает; единственная панель оставляет F6 на себе (требование `dbd411e1`).
  *
  * **Цель входа** (требование `7cf92fd8`, ветви — в {@link PanelTarget}):
- * сохранённый текущий элемент панели (контейнер каретки `current-element.ts`),
- * иначе заголовок, иначе первый фокусируемый элемент тела (у панели без
- * объявленного тела — разметки её корня), иначе сама панель с `tabindex=-1`. Тело свёрнутой панели недоступно: модуль помечает его `inert`
- * и `aria-hidden` (или владелец снимает его сам через `collapsible`), а
- * каретка/фокус из тела переезжают на заголовок (требование `6d842f7c`).
+ * сохранённый текущий элемент панели (персист контейнера каретки
+ * `current-element.ts`, иначе последний узел панели, где был фокус), иначе
+ * первая строка непустого списка тела, иначе заголовок, иначе первый
+ * фокусируемый элемент тела, иначе сама панель с `tabindex=-1`. Кнопка
+ * сворачивания при входе пропускается — она достаётся только полным
+ * Tab/Shift+Tab-обходом. Тело свёрнутой панели недоступно: модуль помечает его
+ * `inert` и `aria-hidden` (или владелец снимает его сам через `collapsible`).
  *
  * **Клавиши здесь не перехватываются.** F6/Shift+F6 — записи реестра действий
  * (`app.ts`, класс `navigation`), исполняет диспетчер `lib/keymap.ts`
  * (требование `b69d1740`). Единственный элемент-scoped обработчик — Space/Enter
  * на заголовке сворачиваемой панели (WAI-ARIA disclosure), он общий с
  * `collapsible.ts` ({@link wireDisclosureKeys}); экранных `keydown`-обработчиков
- * F6 нет — за этим следит `guard-keymap-single-point`.
+ * нет — за этим следит `guard-keymap-single-point`, панельные — `guard-panel-nav`.
  *
  * **Чего модуль не делает.** Не переключает вкладки, виды и экраны; не рисует
- * вид панели (оформление — владельца, здесь только то, без чего регион не
- * читается); не добавляет клик по заголовку (клик остаётся за владельцем —
- * `collapsible` или собственный обработчик экрана).
+ * вид панели (оформление — владельца, здесь только рамка панельного уровня и
+ * то, без чего регион не читается); не добавляет клик по заголовку (клик
+ * остаётся за владельцем — `collapsible` или собственный обработчик экрана).
  */
 
 import { t, type MessageKey } from '../i18n.js';
+import { GLOBAL_ACTION_SCOPE, type ActionDef } from '../action-registry.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
+import { closeMenu } from '../menu.js';
 import { wireDisclosureKeys } from './collapsible.js';
 import {
   currentCaret,
@@ -47,12 +64,23 @@ import {
   restoreCaret,
   setCurrent,
 } from './current-element.js';
+import { pickSpatialTarget } from './nav-core.js';
 
 /** Класс панели-региона (вид — `panel-nav.css`). */
 export const UI_PANEL_CLASS = 'ui-panel';
 
 /** Класс заголовка сворачиваемой панели (кнопка-раскрывашка). */
 export const UI_PANEL_HEADER_CLASS = 'ui-panel-header';
+
+/**
+ * Класс подсвеченной панели на панельном уровне (вид — `panel-nav.css`).
+ * Ставит и снимает только этот модуль: экран, рисующий рамку сам, обходит
+ * единственного владельца панельного уровня.
+ */
+export const UI_PANEL_CURRENT_CLASS = 'ui-panel-current';
+
+/** Идентификатор контекста клавиш панельного уровня (вершина стека диспетчера). */
+export const PANEL_LEVEL_CONTEXT_ID = 'panel-level';
 
 /** Идентификатор панели: стабильная строка, уникальная на объявленный экран. */
 export type PanelId = string;
@@ -62,6 +90,9 @@ export type PanelId = string;
  * `7cf92fd8`. Возвращается внутренними переходами и используется тестами.
  */
 export type PanelTarget = 'caret' | 'header' | 'focusable' | 'panel';
+
+/** Режим входа в панель: обычный, с начала/конца Tab-обхода или возврат. */
+export type PanelEntryMode = 'caret' | 'tabFirst' | 'tabLast' | 'back';
 
 /** Объявление панели при монтировании экрана. */
 export interface PanelSpec {
@@ -152,7 +183,7 @@ interface PanelState {
   bodyAriaHiddenApplied: boolean;
   /**
    * Последний узел панели, получивший фокус: «сохранённый текущий элемент» для
-   * панелей без контейнера каретки (редактор, полосы). Возврат F6 встаёт на него.
+   * панелей без контейнера каретки (редактор, полосы). Возврат встаёт на него.
    */
   lastFocused: HTMLElement | null;
 }
@@ -164,8 +195,30 @@ const panels = new Map<PanelId, PanelState>();
 let activeId: PanelId | null = null;
 let filterPanels: FilterPanelsToggle | null = null;
 
+/* ------------------------------------------------------------------ *
+ * Состояние панельного уровня (режима выбора панели).
+ * ------------------------------------------------------------------ */
+
+/** Панельный уровень включён: текущий объект — панель, DOM-фокус в `body`. */
+let panelLevelActive = false;
+
+/** Корень, несущий класс рамки панельного уровня (снимаем адресно). */
+let framedRoot: HTMLElement | null = null;
+
+/** Снятие контекста клавиш панельного уровня (вершина стека диспетчера). */
+let releaseLevelContext: (() => void) | null = null;
+
+/** Документ, на котором уже стоит учёт клика вне панелей. */
+let pointerDoc: Document | null = null;
+
+/** Объявлен ли контекст клавиш панельного уровня. */
+let levelContextDefined = false;
+
+/** Слушатели входа/выхода панельного уровня (поиск, каретка холста, тесты). */
+const levelListeners = new Set<(active: boolean, panelId: PanelId | null) => void>();
+
 /**
- * Слушатели программного перехода в панель (F6/Shift+F6). Экранам нужно
+ * Слушатели программного перехода в панель (F6/Shift+F6/прыжок). Экранам нужно
  * отличить переход от обычного ухода фокуса: строка поиска сворачивает свою
  * панель при уходе в соседнюю панель, но не при `mousedown` по цели вне неё
  * (жест «облачко → условие отбора», критерий 6 задачи 31b228f0). Слушатель
@@ -174,8 +227,8 @@ let filterPanels: FilterPanelsToggle | null = null;
 const panelEnterListeners = new Set<(id: PanelId) => void>();
 
 /**
- * Подписаться на программный переход в панель (F6/Shift+F6). Возвращает
- * отписку (размонтирование владельца).
+ * Подписаться на программный переход в панель. Возвращает отписку
+ * (размонтирование владельца).
  */
 export function onPanelEnter(listener: (id: PanelId) => void): () => void {
   panelEnterListeners.add(listener);
@@ -184,14 +237,189 @@ export function onPanelEnter(listener: (id: PanelId) => void): () => void {
   };
 }
 
+/**
+ * Подписаться на включение/выключение панельного уровня. Слушатели получают
+ * `active = true` после перевода DOM-фокуса в `body` (строке поиска и панели
+ * записей нужно закрыть свой поповер), `active = false` — после расстановки
+ * фокуса при входе в панель (каретка холста возвращает пунктир, не отбирая
+ * фокус). Возврат — отписка.
+ */
+export function onPanelLevelChange(
+  listener: (active: boolean, panelId: PanelId | null) => void,
+): () => void {
+  levelListeners.add(listener);
+  return () => {
+    levelListeners.delete(listener);
+  };
+}
+
+/** Панельный уровень сейчас включён (предикат записей реестра). */
+export function isPanelLevelActive(): boolean {
+  return panelLevelActive;
+}
+
+/* ------------------------------------------------------------------ *
+ * Записи реестра действий панельного уровня.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Действия панельного уровня (требование `7cf92fd8`, решение 7 задачи
+ * 7a3e8ded): область `global` (класс `navigation` — диспетчер пропускает их
+ * сквозь поле ввода и блокирует модальным диалогом), но привязки живут в
+ * контексте {@link PANEL_LEVEL_CONTEXT_ID} на вершине стека. Так Escape
+ * панельного уровня приоритетнее локальных escape-перехватчиков строки поиска
+ * и панели записей. Доступность — предикат «панельный уровень активен»:
+ * сочетания не перехватываются на элементном уровне.
+ */
+export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
+  {
+    id: 'panel.enter',
+    titleKey: 'action.panel.enter',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Enter'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.enterTab',
+    titleKey: 'action.panel.enterTab',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Tab'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.enterTabPrev',
+    titleKey: 'action.panel.enterTabPrev',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Shift+Tab'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.escape',
+    titleKey: 'action.panel.escape',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Escape'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.toggle',
+    titleKey: 'action.panel.toggle',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Space'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.collapse',
+    titleKey: 'action.panel.collapse',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+ArrowUp', 'Meta+ArrowUp'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.expand',
+    titleKey: 'action.panel.expand',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+ArrowDown', 'Meta+ArrowDown'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.move.up',
+    titleKey: 'action.panel.move.up',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['ArrowUp'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.move.down',
+    titleKey: 'action.panel.move.down',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['ArrowDown'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.move.left',
+    titleKey: 'action.panel.move.left',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['ArrowLeft'],
+    enabled: isPanelLevelActive,
+  },
+  {
+    id: 'panel.move.right',
+    titleKey: 'action.panel.move.right',
+    scopeTitleKey: 'action.scope.panelLevel',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['ArrowRight'],
+    enabled: isPanelLevelActive,
+  },
+];
+
+/**
+ * Объявить контекст панельного уровня в диспетчере. Лениво: модуль импортируют
+ * тесты без клавиатуры, а контекст нужен только при первом входе в режим.
+ * Привязки — из реестра (`binding`), литеральных сочетаний здесь нет.
+ */
+function ensureLevelContext(): void {
+  if (levelContextDefined) return;
+  levelContextDefined = true;
+  defineKeyContext({
+    id: PANEL_LEVEL_CONTEXT_ID,
+    bindings: [
+      binding('panel.enter', () => enterFramedPanel('caret')),
+      binding('panel.enterTab', () => enterFramedPanel('tabFirst')),
+      binding('panel.enterTabPrev', () => enterFramedPanel('tabLast')),
+      binding('panel.escape', () => enterFramedPanel('back')),
+      binding('panel.toggle', () => {
+        toggleFramedPanel();
+        return true;
+      }),
+      binding('panel.collapse', () => {
+        setFramedCollapsed(true);
+        return true;
+      }),
+      binding('panel.expand', () => {
+        setFramedCollapsed(false);
+        return true;
+      }),
+      binding('panel.move.up', () => moveFramedPanel(0, -1)),
+      binding('panel.move.down', () => moveFramedPanel(0, 1)),
+      binding('panel.move.left', () => moveFramedPanel(-1, 0)),
+      binding('panel.move.right', () => moveFramedPanel(1, 0)),
+    ],
+  });
+}
+
 /* ------------------------------------------------------------------ *
  * DOM-помощники.
  * ------------------------------------------------------------------ */
 
+/** Документ окна (в тестах — подставленный объект или отсутствует). */
+function documentLike(): Document | null {
+  return (globalThis as { document?: Document }).document ?? null;
+}
+
 /** Узел, несущий фокус клавиатуры (в тестах — подставленный `document`). */
 function activeElement(): Element | null {
-  const doc = (globalThis as { document?: { activeElement?: Element | null } }).document;
-  return doc?.activeElement ?? null;
+  return documentLike()?.activeElement ?? null;
 }
 
 /**
@@ -207,23 +435,18 @@ function panelIdOfNode(node: Element | null): PanelId | null {
 }
 
 /**
- * Сверить активную панель с фокусом перед обходом: клик/программный фокус
- * делает панель текущей, не дожидаясь F6 (хвост 9f500b76: устаревший `activeId`
- * уводил обход не туда).
+ * Фокус пришёл в панель: она становится активной, узел — «текущим». На
+ * панельном уровне фокус живёт в `body`, поэтому `focusin` внутри панели —
+ * уже выход из режима: активную панель не перебиваем.
  */
-function syncActiveFromFocus(): void {
-  const id = panelIdOfNode(activeElement());
-  if (id !== null && panels.has(id)) activeId = id;
-}
-
-/** Фокус пришёл в панель: она становится активной, узел — «текущим». */
 function trackFocus(state: PanelState, target: EventTarget | null): void {
+  if (panelLevelActive) return;
   const ctor = (globalThis as { HTMLElement?: typeof HTMLElement }).HTMLElement;
   if (ctor === undefined || !(target instanceof ctor)) return;
   const node = target as HTMLElement;
   if (panelIdOfNode(node) !== state.spec.id) return;
   activeId = state.spec.id;
-  if (node !== state.root) state.lastFocused = node;
+  if (node !== state.root && node !== state.header) state.lastFocused = node;
 }
 
 /**
@@ -268,7 +491,7 @@ function caretContainerIdOf(state: PanelState): string | null {
 }
 
 /* ------------------------------------------------------------------ *
- * Поиск первого фокусируемого элемента тела.
+ * Поиск фокусируемых элементов.
  * ------------------------------------------------------------------ */
 
 /** Теги, фокусируемые по умолчанию (без явного `tabindex`). */
@@ -293,25 +516,55 @@ function isFocusableCandidate(element: HTMLElement): boolean {
  * Первый фокусируемый элемент поддерева в порядке DOM. Вложенные объявленные
  * панели пропускаются: у них своя цель входа, и запасной поиск по корню не
  * должен забирать фокус из чужого региона (замечание приёмки 02a99e32).
+ * `skip` — узел, который целью входа не является (кнопка сворачивания).
  */
-function firstFocusableIn(root: HTMLElement, ownerId?: PanelId): HTMLElement | null {
+function firstFocusableIn(
+  root: HTMLElement,
+  ownerId?: PanelId,
+  skip?: HTMLElement | null,
+): HTMLElement | null {
   for (const child of Array.from(root.children) as HTMLElement[]) {
+    if (skip !== undefined && child === skip) continue;
     const panelOwner = child.getAttribute?.('data-panel-id') ?? null;
     if (ownerId !== undefined && panelOwner !== null && panelOwner !== ownerId) continue;
     if (isFocusableCandidate(child)) return child;
-    const nested = firstFocusableIn(child, ownerId);
+    const nested = firstFocusableIn(child, ownerId, skip);
     if (nested !== null) return nested;
+  }
+  return null;
+}
+
+/** Последний фокусируемый элемент поддерева (вход Shift+Tab — с конца обхода). */
+function lastFocusableIn(
+  root: HTMLElement,
+  ownerId?: PanelId,
+  skip?: HTMLElement | null,
+): HTMLElement | null {
+  const children = Array.from(root.children) as HTMLElement[];
+  for (let index = children.length - 1; index >= 0; index -= 1) {
+    const child = children[index]!;
+    if (skip !== undefined && child === skip) continue;
+    const panelOwner = child.getAttribute?.('data-panel-id') ?? null;
+    if (ownerId !== undefined && panelOwner !== null && panelOwner !== ownerId) continue;
+    const nested = lastFocusableIn(child, ownerId, skip);
+    if (nested !== null) return nested;
+    if (isFocusableCandidate(child)) return child;
   }
   return null;
 }
 
 function firstFocusableOf(state: PanelState): HTMLElement | null {
   if (state.spec.firstFocusable !== undefined) return state.spec.firstFocusable();
-  if (state.body !== null) return firstFocusableIn(state.body, state.spec.id);
+  if (state.body !== null) return firstFocusableIn(state.body, state.spec.id, state.header);
   // Тело не объявлено (панель видов, строка поиска — полоса без собственного
   // контейнера): первый фокусируемый узел ищем по разметке самого корня, чтобы
-  // F6 встал на первую кнопку, а не на регион (требование `7cf92fd8`).
-  return firstFocusableIn(state.root, state.spec.id);
+  // вход встал на первую кнопку, а не на регион (требование `7cf92fd8`).
+  return firstFocusableIn(state.root, state.spec.id, state.header);
+}
+
+function lastFocusableOf(state: PanelState): HTMLElement | null {
+  if (state.body !== null) return lastFocusableIn(state.body, state.spec.id, state.header);
+  return lastFocusableIn(state.root, state.spec.id, state.header);
 }
 
 /* ------------------------------------------------------------------ *
@@ -381,6 +634,10 @@ function releaseBodyMarkers(state: PanelState): void {
  * `inert`/`aria-hidden` тела. Фокус/каретка, оказавшиеся в теле свёрнутой
  * панели, переезжают на заголовок (требование `6d842f7c`).
  *
+ * На панельном уровне фокус держит `body`: свёртывание рамки не должно
+ * возвращать его в панель (иначе печать попадёт в поле, а режим выбора
+ * сломается) — каретка снимается, разметка обновляется, фокус остаётся.
+ *
  * Порядок правил важен:
  *   • фокус ВНУТРИ тела свёрнутой панели → на заголовок ВСЕГДА: узел уходит в
  *     `inert`, фокус в нём недопустим (клик в список/поле без F6 — обычный путь);
@@ -410,6 +667,12 @@ function applyCollapsed(state: PanelState): void {
     }
   }
   if (!state.collapsed) return;
+  if (panelLevelActive) {
+    // Фокус на панельном уровне — в `body`; переезд на заголовок отменил бы
+    // режим выбора. Позиция каретки контейнера при этом сохраняется.
+    releaseCaret();
+    return;
+  }
   const active = activeElement();
   const focusInside = active !== null && body !== null && body.contains(active);
   const caretId = caretContainerIdOf(state);
@@ -441,9 +704,14 @@ function syncCollapsed(state: PanelState): void {
 /** Переключить свёрнутость панели (Space/Enter заголовка, рукоятка владельца). */
 function togglePanel(state: PanelState): void {
   if (state.spec.collapsible !== true) return;
-  const next = !(state.spec.getCollapsed?.() ?? state.collapsed);
-  state.spec.setCollapsed?.(next);
-  state.collapsed = next;
+  setPanelCollapsed(state, !(state.spec.getCollapsed?.() ?? state.collapsed));
+}
+
+/** Свернуть/развернуть панель с записью персиста владельца. */
+function setPanelCollapsed(state: PanelState, collapsed: boolean): void {
+  if (state.spec.collapsible !== true) return;
+  state.spec.setCollapsed?.(collapsed);
+  state.collapsed = collapsed;
   applyCollapsed(state);
 }
 
@@ -467,26 +735,253 @@ function bodyIdOf(state: PanelState): string {
 }
 
 /* ------------------------------------------------------------------ *
- * Переход в панель.
+ * Панельный уровень: рамка, фокус в body, контекст клавиш.
  * ------------------------------------------------------------------ */
 
-/**
- * Сделать панель активной и поставить в неё каретку/фокус. Ветви цели —
- * требование `7cf92fd8`; каретка ставится ДО перехода, поэтому Shift+F6 из
- * следующей панели возвращает в то же место.
- */
-function enterPanel(state: PanelState): PanelTarget {
-  const target = placeFocus(state);
-  // Слушатели узнают о переходе ПОСЛЕ расстановки фокуса: им нужно знать, куда
-  // он попал (панель поиска сворачивает свою панель при уходе, но не при клике).
-  for (const listener of panelEnterListeners) listener(state.spec.id);
-  return target;
+/** Нарисовать рамку по `activeId` (снять прежнюю). */
+function paintFrame(): void {
+  if (framedRoot !== null) {
+    framedRoot.classList.remove(UI_PANEL_CURRENT_CLASS);
+    framedRoot = null;
+  }
+  if (!panelLevelActive || activeId === null) return;
+  const state = panels.get(activeId);
+  if (state === undefined || isHidden(state)) return;
+  framedRoot = state.root;
+  framedRoot.classList.add(UI_PANEL_CURRENT_CLASS);
 }
 
-/** Расстановка цели входа в панель (ветви {@link PanelTarget}). */
-function placeFocus(state: PanelState): PanelTarget {
+/** Перевести DOM-фокус в `body` (печать никуда не попадает; требование `7cf92fd8`). */
+function focusDocumentBody(): void {
+  const doc = documentLike();
+  const body = doc?.body as (HTMLElement & { focus?: (options?: FocusOptions) => void }) | null;
+  if (body !== null && body !== undefined) {
+    body.tabIndex = -1;
+    body.focus?.({ preventScroll: true });
+    return;
+  }
+  // Документ без body (тестовый шим): снимаем фокус с текущего узла.
+  (activeElement() as HTMLElement | null)?.blur?.();
+}
+
+/** Включить панельный уровень; `false` — видимых панелей нет. */
+function enterPanelLevel(fallback: 'first' | 'last' = 'first'): boolean {
+  const visible = visiblePanels();
+  if (visible.length === 0) return false;
+  if (panelLevelActive) return true;
+  const focusedId = panelIdOfNode(activeElement());
+  const target =
+    (focusedId === null ? undefined : visible.find((state) => state.spec.id === focusedId)) ??
+    (activeId === null ? undefined : visible.find((state) => state.spec.id === activeId)) ??
+    (fallback === 'last' ? visible[visible.length - 1] : visible[0]);
+  if (target === undefined) return false;
+  ensureLevelContext();
+  panelLevelActive = true;
+  activeId = target.spec.id;
+  // Каретка снимается: на панельном уровне текущий объект — панель, а позиции
+  // контейнеров остаются в персисте и в `lastKey`.
+  releaseCaret();
+  // Открытые меню закрываются программно: фокус уходит в body, и меню не должно
+  // висеть над рамкой (требование `7cf92fd8`, решение 2).
+  closeMenu();
+  paintFrame();
+  focusDocumentBody();
+  releaseLevelContext = pushKeyContext(PANEL_LEVEL_CONTEXT_ID);
+  for (const listener of [...levelListeners]) listener(true, activeId);
+  return true;
+}
+
+/**
+ * Выключить панельный уровень: снять рамку и контекст клавиш. `activeId`
+ * сохраняется — следующий F6 начнёт от той же панели.
+ */
+function exitPanelLevel(): void {
+  if (!panelLevelActive) return;
+  panelLevelActive = false;
+  releaseLevelContext?.();
+  releaseLevelContext = null;
+  paintFrame();
+  for (const listener of [...levelListeners]) listener(false, activeId);
+}
+
+/** Рамка ещё на видимой панели? Иначе уровень закрывается. */
+function ensureFramedVisible(): boolean {
+  if (!panelLevelActive) return false;
+  if (activeId === null) {
+    exitPanelLevel();
+    return false;
+  }
+  const state = panels.get(activeId);
+  if (state === undefined || isHidden(state)) {
+    exitPanelLevel();
+    return false;
+  }
+  return true;
+}
+
+/** Сдвинуть рамку по циклу обхода (`direction = ±1`). */
+function stepFramedPanel(direction: 1 | -1): boolean {
+  if (!ensureFramedVisible()) return false;
+  const visible = visiblePanels();
+  if (visible.length === 0) {
+    exitPanelLevel();
+    return false;
+  }
+  const index = visible.findIndex((state) => state.spec.id === activeId);
+  const nextIndex =
+    index < 0
+      ? direction > 0
+        ? 0
+        : visible.length - 1
+      : (index + direction + visible.length) % visible.length;
+  const target = visible[nextIndex]!;
+  if (target.spec.id !== activeId) {
+    activeId = target.spec.id;
+    paintFrame();
+  }
+  return true;
+}
+
+/** Прямоугольник панели для геометрии стрелок (viewport-координаты). */
+function boxOf(state: PanelState): { x: number; y: number; w: number; h: number } {
+  const rect = state.root.getBoundingClientRect?.();
+  if (rect === undefined || rect === null) return { x: 0, y: 0, w: 0, h: 0 };
+  return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+}
+
+/**
+ * Сдвинуть рамку к панели в геометрической стороне (требование `53f3b026`).
+ * Кандидаты — видимые панели активного экрана, кроме текущей; метрика —
+ * `pickSpatialTarget` по прямоугольникам (`lateral: 'overlap'`: панели — широкие
+ * прямоугольники, зазор важнее расстояния центров). Пустое направление гасит
+ * нажатие: `true` возвращается, чтобы диспетчер сделал `preventDefault` и
+ * страница не прокрутилась.
+ */
+function moveFramedPanel(dx: -1 | 0 | 1, dy: -1 | 0 | 1): boolean {
+  if (!ensureFramedVisible()) return false;
+  const current = activeId === null ? undefined : panels.get(activeId);
+  if (current === undefined) return false;
+  const candidates = visiblePanels().filter((state) => state.spec.id !== current.spec.id);
+  if (candidates.length === 0) return true;
+  const boxes = candidates.map((state) => ({ state, ...boxOf(state) }));
+  const target = pickSpatialTarget(
+    boxes,
+    boxOf(current),
+    dx,
+    dy,
+    (box) => box.state.spec.id,
+    current.spec.id,
+    { lateral: 'overlap' },
+  );
+  if (target !== null && target.state.spec.id !== activeId) {
+    activeId = target.state.spec.id;
+    paintFrame();
+  }
+  return true;
+}
+
+/** Space на рамке: свернуть/развернуть подсвеченную панель. */
+function toggleFramedPanel(): void {
+  if (!ensureFramedVisible() || activeId === null) return;
+  const state = panels.get(activeId);
+  if (state === undefined || state.spec.collapsible !== true) return;
+  setPanelCollapsed(state, !(state.spec.getCollapsed?.() ?? state.collapsed));
+}
+
+/** Ctrl+↑/Ctrl+↓ на рамке: свернуть или развернуть подсвеченную панель. */
+function setFramedCollapsed(collapsed: boolean): void {
+  if (!ensureFramedVisible() || activeId === null) return;
+  const state = panels.get(activeId);
+  if (state === undefined || state.spec.collapsible !== true) return;
+  setPanelCollapsed(state, collapsed);
+}
+
+/* ------------------------------------------------------------------ *
+ * Вход в панель и цель входа.
+ * ------------------------------------------------------------------ */
+
+/** Слушатели узнают о переходе после расстановки фокуса. */
+function notifyPanelEnter(id: PanelId): void {
+  for (const listener of panelEnterListeners) listener(id);
+}
+
+/**
+ * Войти в подсвеченную панель (Enter/Tab/Shift+Tab/Escape). `false` — панельного
+ * уровня нет или панель исчезла. Свёрнутая панель для Enter/Tab/Shift+Tab
+ * разворачивается; Escape возвращает фокус без разворота (паттерн отмены).
+ */
+function enterFramedPanel(mode: PanelEntryMode): boolean {
+  if (!ensureFramedVisible() || activeId === null) return false;
+  const state = panels.get(activeId);
+  if (state === undefined) return false;
+  if (mode !== 'back') syncCollapsed(state);
+  const expanding = mode !== 'back' && state.collapsed;
+  if (expanding) setPanelCollapsed(state, false);
+  placeFocus(state, mode);
+  // Вход после разворота: тело сворачиваемой панели пересобирается
+  // асинхронно (`collapsible.apply` вставляет содержимое промисом), поэтому
+  // синхронный `focus()` попадает в ещё не вставленные узлы. Повторяем
+  // постановку фокуса после вставки (уровень к этому моменту уже снят).
+  if (expanding) scheduleEntryRetry(state.spec.id, mode);
+  // Выход ПОСЛЕ расстановки фокуса: слушатели уровня (каретка холста) увидят
+  // фокус уже внутри панели и не отберут его возвратом на хост.
+  exitPanelLevel();
+  notifyPanelEnter(state.spec.id);
+  return true;
+}
+
+/**
+ * Программный вход в панель (прямой прыжок, эквивалент F6+Enter; задача
+ * b2238b7c). Свёрнутая панель разворачивается. Слушатели `onPanelEnter`
+ * получают id панели после расстановки фокуса.
+ */
+export function jumpToPanel(id: PanelId, mode: PanelEntryMode = 'caret'): boolean {
+  const state = panels.get(id);
+  if (state === undefined || isHidden(state)) return false;
+  if (mode !== 'back' && state.collapsed) {
+    setPanelCollapsed(state, false);
+    scheduleEntryRetry(id, mode);
+  }
+  activeId = id;
+  placeFocus(state, mode);
+  if (panelLevelActive) exitPanelLevel();
+  notifyPanelEnter(id);
+  return true;
+}
+
+/**
+ * Повтор входа после разворота свёрнутой панели. `collapsible.apply` вставляет
+ * пересобранное тело промисом: в момент `Enter` узлы ещё не в документе и
+ * `focus()` молчит. Повтор идёт микрозадачей — после вставки тела; если уровень
+ * уже снова включён (пользователь успел нажать F6), повтор не выполняется.
+ */
+function scheduleEntryRetry(id: PanelId, mode: PanelEntryMode): void {
+  queueMicrotask(() => {
+    const fresh = panels.get(id);
+    if (fresh === undefined || panelLevelActive || isHidden(fresh)) return;
+    placeFocus(fresh, mode);
+  });
+}
+
+/**
+ * Расстановка цели входа в панель (ветви {@link PanelTarget}). Порядок —
+ * требование `7cf92fd8`: сохранённый текущий элемент (персист каретки, иначе
+ * последний узел с фокусом), первая строка непустого списка, заголовок, первый
+ * фокусируемый, сама панель. `tabFirst`/`tabLast` — вход с края Tab-обхода;
+ * заголовок-кнопка сворачивания пропускается.
+ */
+function placeFocus(state: PanelState, mode: PanelEntryMode = 'caret'): PanelTarget {
   activeId = state.spec.id;
   syncCollapsed(state);
+  if (mode === 'tabFirst' || mode === 'tabLast') {
+    const target = mode === 'tabFirst' ? firstFocusableOf(state) : lastFocusableOf(state);
+    if (target !== null) {
+      releaseCaret();
+      target.focus();
+      return 'focusable';
+    }
+    return focusHeaderOrPanel(state);
+  }
   const caretId = caretContainerIdOf(state);
   if (!state.collapsed && caretId !== null) {
     let key = restoreCaret(caretId, { focus: true, scroll: true });
@@ -498,34 +993,32 @@ function placeFocus(state: PanelState): PanelTarget {
         key = live;
       }
     }
-    if (key === null) {
-      // Позиции нет: у панели-списка «текущий по умолчанию» — первая строка
-      // (сценарий «Основное без мыши»: F6 из комментария встаёт на строку
-      // задач, а не на заголовок). Заголовок остаётся целью, когда контейнера
-      // нет или он пуст (требование `7cf92fd8`).
-      const first = firstCaretKey(caretId);
-      if (first !== null) {
-        setCurrent(caretId, first, { focus: true, scroll: true });
-        key = first;
-      }
-    }
     if (key !== null) return 'caret';
   }
-  const header = state.header;
-  if (header !== null && (headerInteractive(state) || state.collapsed)) {
-    // Ушли из контейнера каретки — «текущим» окна оставаться нечему.
-    releaseCaret();
-    header.focus();
-    return 'header';
-  }
   // «Сохранённый текущий элемент» панели без контейнера каретки (редактор,
-  // полосы): возврат встаёт туда, где пользователь был, а не в первый Tab-узел.
+  // полосы): возврат встаёт туда, где пользователь был.
   const last = state.lastFocused;
-  if (last !== null && last !== state.root && state.root.contains(last)) {
+  if (
+    !state.collapsed &&
+    last !== null &&
+    last !== state.root &&
+    last !== state.header &&
+    state.root.contains(last) &&
+    isFocusableCandidate(last)
+  ) {
     releaseCaret();
     last.focus();
     return 'focusable';
   }
+  // Первая строка непустого списка тела (сценарий «Основное без мыши»).
+  if (!state.collapsed && caretId !== null) {
+    const first = firstCaretKey(caretId);
+    if (first !== null) {
+      setCurrent(caretId, first, { focus: true, scroll: true });
+      return 'caret';
+    }
+  }
+  if (headerInteractive(state) || state.collapsed) return focusHeaderOrPanel(state);
   if (!state.collapsed) {
     const target = firstFocusableOf(state);
     if (target !== null) {
@@ -538,6 +1031,47 @@ function placeFocus(state: PanelState): PanelTarget {
   state.root.tabIndex = -1;
   state.root.focus();
   return 'panel';
+}
+
+/** Заголовок как цель входа, иначе сама панель (tabindex=-1). */
+function focusHeaderOrPanel(state: PanelState): PanelTarget {
+  releaseCaret();
+  if (state.header !== null) {
+    state.header.focus();
+    return 'header';
+  }
+  state.root.tabIndex = -1;
+  state.root.focus();
+  return 'panel';
+}
+
+/* ------------------------------------------------------------------ *
+ * Учёт клика вне панелей (снятие активной панели).
+ * ------------------------------------------------------------------ */
+
+/** Клик мимо панелей снимает активную; клик по панели делает её текущей. */
+function onDocumentClick(event: Event): void {
+  const target = event.target as Element | null;
+  const id = panelIdOfNode(target);
+  if (panelLevelActive) exitPanelLevel();
+  if (id === null) {
+    activeId = null;
+    return;
+  }
+  if (panels.has(id)) activeId = id;
+}
+
+/**
+ * Подключить учёт клика один раз на документ (в шиме без `addEventListener` —
+ * нет). Слушатель `click`, а не pointerdown: перетаскивание строк и облачков не
+ * должно сбрасывать активную панель посреди жеста (общий канал DnD —
+ * `lib/ui/drag-list.ts`, `guard-row-reorder`).
+ */
+function trackPointer(): void {
+  const doc = documentLike();
+  if (doc === null || typeof doc.addEventListener !== 'function' || pointerDoc === doc) return;
+  pointerDoc = doc;
+  doc.addEventListener('click', onDocumentClick, true);
 }
 
 /* ------------------------------------------------------------------ *
@@ -581,6 +1115,7 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
     releaseBodyMarkers(state);
   }
   panels.set(spec.id, state);
+  trackPointer();
 
   state.root.classList.add(UI_PANEL_CLASS);
   state.root.setAttribute('role', 'region');
@@ -618,6 +1153,8 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
     }
   }
   syncCollapsed(state);
+  // Перерегистрация с новым корнем: рамка панельного уровня переезжает.
+  if (panelLevelActive && activeId === spec.id) paintFrame();
 
   return {
     id: spec.id,
@@ -626,10 +1163,7 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
     body: state.body,
     collapsed: () => state.spec.getCollapsed?.() ?? state.collapsed,
     setCollapsed: (collapsed: boolean) => {
-      if (state.spec.collapsible !== true) return;
-      state.spec.setCollapsed?.(collapsed);
-      state.collapsed = collapsed;
-      applyCollapsed(state);
+      setPanelCollapsed(state, collapsed);
     },
     sync: () => syncCollapsed(state),
     remove: () => removePanel(spec.id),
@@ -638,8 +1172,17 @@ export function declarePanel(spec: PanelSpec): PanelHandle {
 
 /** Снять панель с обхода (размонтирование экрана/вкладки). */
 export function removePanel(id: PanelId): void {
-  if (!panels.delete(id)) return;
-  if (activeId === id) activeId = null;
+  const state = panels.get(id);
+  if (state === undefined) return;
+  panels.delete(id);
+  if (framedRoot === state.root) {
+    state.root.classList.remove(UI_PANEL_CURRENT_CLASS);
+    framedRoot = null;
+  }
+  if (activeId === id) {
+    activeId = null;
+    if (panelLevelActive) exitPanelLevel();
+  }
 }
 
 /** Идентификаторы видимых панелей в порядке обхода F6 (для тестов и отладки). */
@@ -652,37 +1195,27 @@ export function hasPanels(): boolean {
   return visiblePanels().length > 0;
 }
 
-/** Активная панель (последняя, в которую переводили каретку), либо `null`. */
+/** Активная панель (последняя, в которую переводили каретку/рамку), либо `null`. */
 export function activePanel(): PanelId | null {
   return activeId;
 }
 
 /**
- * Перейти к следующей видимой панели (F6), с циклом в конце. `false` — панелей
- * нет, нажатие не обработано. На единственной панели остаётся на ней.
+ * F6: с элементного уровня — панельный уровень на текущей панели (первый шаг),
+ * на панельном — рамка к следующей панели по циклу. `false` — панелей нет.
  */
 export function nextPanel(): boolean {
-  syncActiveFromFocus();
-  const visible = visiblePanels();
-  if (visible.length === 0) return false;
-  const index = visible.findIndex((state) => state.spec.id === activeId);
-  const target = visible[(index + 1) % visible.length]!;
-  enterPanel(target);
-  return true;
+  if (!panelLevelActive) return enterPanelLevel('first');
+  return stepFramedPanel(1);
 }
 
-/** Перейти к предыдущей видимой панели (Shift+F6), с циклом в начале. */
+/**
+ * Shift+F6: с элементного уровня — панельный уровень на текущей панели, на
+ * панельном — рамка к предыдущей панели по циклу. `false` — панелей нет.
+ */
 export function prevPanel(): boolean {
-  syncActiveFromFocus();
-  const visible = visiblePanels();
-  if (visible.length === 0) return false;
-  const index = visible.findIndex((state) => state.spec.id === activeId);
-  const target =
-    index < 0
-      ? visible[visible.length - 1]!
-      : visible[(index - 1 + visible.length) % visible.length]!;
-  enterPanel(target);
-  return true;
+  if (!panelLevelActive) return enterPanelLevel('last');
+  return stepFramedPanel(-1);
 }
 
 /* ------------------------------------------------------------------ *
@@ -718,10 +1251,26 @@ export function toggleFilterPanels(): boolean {
 /** Сброс состояния модуля между тестами (в продукте не вызывается). */
 export const panelNavInternals = {
   reset(): void {
+    if (framedRoot !== null) framedRoot.classList.remove(UI_PANEL_CURRENT_CLASS);
+    framedRoot = null;
+    if (panelLevelActive) releaseLevelContext?.();
+    releaseLevelContext = null;
+    panelLevelActive = false;
     panels.clear();
     bodyIds.clear();
     activeId = null;
     filterPanels = null;
     panelEnterListeners.clear();
+    levelListeners.clear();
+    pointerDoc = null;
+    levelContextDefined = false;
+  },
+  /** Панельный уровень включён (для проб и сторожа). */
+  levelActive(): boolean {
+    return panelLevelActive;
+  },
+  /** Корень с рамкой панельного уровня (для проб и сторожа). */
+  framedRoot(): HTMLElement | null {
+    return framedRoot;
   },
 };

@@ -2,10 +2,11 @@
  * Панельное дерево рабочего стола (ТП 5, ADR 5480424c, элемент af1b8485,
  * задача 59271539): панель — именованный регион окна, у сворачиваемой панели
  * заголовок — кнопка-раскрывашка. Вид самих панелей задаёт владелец; здесь
- * только то, без чего регион не читается, и кольцо фокуса заголовка.
+ * только то, без чего регион не читается, кольцо фокуса заголовка и рамка
+ * панельного уровня.
  *
- * Кольцо — цепочка экранного фокуса (требование c19cbb81): литералов нет,
- * снимок `guard-focus-token-usage` учитывает правило.
+ * Кольца — цепочка экранного фокуса (требование c19cbb81): литералов нет,
+ * снимок `guard-focus-token-usage` учитывает оба правила.
  */
 
 .ui-panel {
@@ -14,6 +15,17 @@
 
 .ui-panel:focus-visible,
 .ui-panel-header:focus-visible {
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+/*
+ * Панельный уровень (требование 7cf92fd8, задача 7a3e8ded): подсвеченная
+ * панель целиком. Inset-рамка тем же экранным кольцом, что и кольцо фокуса
+ * поверхностей; класс ставит и снимает только `panel-nav.ts`.
+ */
+.ui-panel-current {
   outline: var(--focus-ring-width) solid
     var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
   outline-offset: calc(-1 * var(--focus-ring-width));

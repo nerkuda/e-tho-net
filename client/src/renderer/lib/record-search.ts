@@ -31,10 +31,7 @@ import type { ChronicleRow } from '@etn/shared';
 
 import { div, el, fmtDate, renderHtml, span } from './dom.js';
 import { requireNetworkId } from '../app.js';
-import {
-  paintWikiIdsInSnippet,
-  resolveWikiIdsInSnippet,
-} from '../editor/wiki-link-resolver.js';
+import { paintWikiIdsInSnippet, resolveWikiIdsInSnippet } from '../editor/wiki-link-resolver.js';
 import { t } from './i18n.js';
 import { svgIcon } from './ui/icon.js';
 import { iconButton } from './ui/button.js';
@@ -45,6 +42,7 @@ import { isInsideDialog } from './dialog.js';
 import { isInsideSuggestDropdown } from './suggest-dropdown.js';
 import { defineKeyContext, pushKeyContext } from './keymap.js';
 import { modifierChordVariants } from './keymap-chords.js';
+import { onPanelLevelChange } from './ui/panel-nav.js';
 import { watchOutsideTap, isInsidePopover } from './ui/popover.js';
 import { searchPanelClosesOnTap, searchSettingsPlacement } from './pure.js';
 
@@ -461,7 +459,8 @@ export function mountRecordSearch(
     const info = div('search-hit-info');
     info.style.flex = '1';
     info.style.minWidth = '0';
-    const label = row.title !== null && row.title.trim() !== '' ? row.title : t('recordSearch.untitled');
+    const label =
+      row.title !== null && row.title.trim() !== '' ? row.title : t('recordSearch.untitled');
     info.append(el('div', 'hit-title', `${fmtDate(row.valid_from)} — ${label}`));
     const snippet = el('div', 'hit-snippet');
     // Сниппет несёт сырой `[[#<id>]]` — подставляем имена мыслей: синхронно
@@ -482,6 +481,11 @@ export function mountRecordSearch(
   container.replaceChildren(input, panel);
   applySettingsOpen();
   applySettingsPlacement();
+  // Панельный уровень (F6) уводит фокус в body: открытый поповер совпадений не
+  // должен висеть над рамкой выбора панели (требование 7cf92fd8).
+  const stopPanelLevel = onPanelLevelChange((active) => {
+    if (active) hidePanel();
+  });
 
   return {
     input,
@@ -494,6 +498,7 @@ export function mountRecordSearch(
     destroy: () => {
       destroyed = true;
       if (timer !== null) window.clearTimeout(timer);
+      stopPanelLevel();
       releaseFieldContext?.();
       releaseFieldContext = null;
       releasePanelContext?.();
