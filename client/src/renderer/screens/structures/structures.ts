@@ -769,6 +769,19 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   const results = div('st-results');
   host.append(panel, splitter, results);
   resultsHost = results;
+  // Панель отборов — экранная панель (af1b8485 п. 6, задача 49c66a95): есть на
+  // экранах, где смонтирован каркас. Скрытие каркасом (`fp-hidden`) убирает
+  // панель с экрана целиком (display:none), оставляя плавающую кнопку
+  // разворачивания, — поэтому скрытая панель из обхода выпадает: рамку F6 на
+  // невидимом узле не рисуем. Вход в развёрнутую панель — общее правило
+  // двухуровневой модели (первый фокусируемый элемент тела).
+  const filtersPanel = declarePanel({
+    id: 'screen.structures.filters',
+    labelKey: 'panel.filters',
+    root: panel,
+    caretContainerId: null,
+    isHidden: () => hostEl.classList.contains('fp-hidden'),
+  });
   // Центральная область экрана — экранная панель (задача d0b7f292, элемент
   // af1b8485): дерево/вид целиком. Панель отбора (`.st-filter`) объявляется
   // отдельной задачей 49c66a95 и здесь панелью не является. Цель входа — сам
@@ -897,6 +910,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   bindStructuresQuery();
 
   return () => {
+    filtersPanel.remove();
     screenPanel.remove();
     setScreenThoughtSource('structures', null);
     unmountFilterPanel();

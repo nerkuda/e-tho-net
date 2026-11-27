@@ -65,6 +65,35 @@ const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
 
 const LOCALE_FILES = ['ru.ts', 'en.ts', 'zh.ts'] as const;
 
+/**
+ * Панели отборов — частично глобальные экранные панели (af1b8485 п. 6, задача
+ * 49c66a95): объявлены на каждом экране, где монтируется общий каркас, с одной
+ * подписью `panel.filters`. Скрытие каркасом (`fp-hidden`) убирает панель с
+ * экрана, поэтому `isHidden` обязан читать состояние каркаса.
+ */
+const FILTER_PANELS = [
+  {
+    file: 'screens/structures/structures.ts',
+    id: 'screen.structures.filters',
+    root: 'panel',
+    hiddenOf: 'hostEl',
+  },
+  {
+    file: 'screens/chronicle/chronicle.ts',
+    id: 'screen.chronicle.filters',
+    root: 'filterArea',
+    hiddenOf: 'frameHost',
+  },
+  {
+    file: 'screens/activity/activity.ts',
+    id: 'screen.activity.filters',
+    root: 'panel',
+    hiddenOf: 'hostEl',
+  },
+] as const;
+
+const FILTER_LABEL_KEY = 'panel.filters';
+
 /** Экранирование строки для регулярного выражения. */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -208,6 +237,88 @@ describe('guard-screen-panels: центральные области экран�
         problem.includes("'panel.activity'"),
       ),
       'пропавшая подпись в словаре обязана краснить',
+    );
+  });
+});
+
+describe('guard-screen-panels: панели отборов объявлены экранными панелями', () => {
+  function filterPanelProblems(
+    panels: ReadonlyArray<(typeof FILTER_PANELS)[number] & { text: string }>,
+  ): string[] {
+    const problems: string[] = [];
+    for (const panel of panels) {
+      const declaration = new RegExp(
+        `declarePanel\\(\\{[\\s\\S]{0,700}?id:\\s*'${escapeRegExp(panel.id)}'` +
+          `[\\s\\S]{0,700}?labelKey:\\s*'${escapeRegExp(FILTER_LABEL_KEY)}'` +
+          `[\\s\\S]{0,700}?root:\\s*${escapeRegExp(panel.root)}\\b`,
+      );
+      if (!declaration.test(panel.text)) {
+        problems.push(`${panel.file}: нет declarePanel '${panel.id}' с подписью и корнем`);
+      }
+      const hidden = new RegExp(
+        `isHidden:\\s*\\(\\)\\s*=>\\s*${escapeRegExp(panel.hiddenOf)}` +
+          `\\.classList\\.contains\\('fp-hidden'\\)`,
+      );
+      if (!hidden.test(panel.text)) {
+        problems.push(
+          `${panel.file}: isHidden панели '${panel.id}' должен читать 'fp-hidden' у ${panel.hiddenOf}`,
+        );
+      }
+      if (!/filtersPanel\.remove\(\)/.test(panel.text)) {
+        problems.push(`${panel.file}: панель '${panel.id}' не снимается в teardown`);
+      }
+    }
+    return problems;
+  }
+
+  function readFilterPanels(): Array<(typeof FILTER_PANELS)[number] & { text: string }> {
+    return FILTER_PANELS.map((panel) => ({
+      ...panel,
+      text: fs.readFileSync(path.join(RENDERER, panel.file), 'utf8'),
+    }));
+  }
+
+  it('на каждом экране с каркасом: объявление, корень, isHidden и снятие', () => {
+    const problems = filterPanelProblems(readFilterPanels());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подпись «Отборы» есть во всех трёх словарях', () => {
+    const locales = readLocales();
+    const problems = LOCALE_FILES.filter(
+      (file) => !(locales.get(file) ?? '').includes(`'${FILTER_LABEL_KEY}':`),
+    ).map((file) => `locales/${file}: нет подписи '${FILTER_LABEL_KEY}'`);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('детектор краснеет без isHidden по каркасу и без снятия панели', () => {
+    const good = readFilterPanels();
+    assert.deepEqual(filterPanelProblems(good), []);
+
+    const withoutHidden = good.map((panel) =>
+      panel.file === 'screens/structures/structures.ts'
+        ? {
+            ...panel,
+            text: panel.text.replace(
+              "    isHidden: () => hostEl.classList.contains('fp-hidden'),\n",
+              '',
+            ),
+          }
+        : panel,
+    );
+    assert.ok(
+      filterPanelProblems(withoutHidden).some((problem) => problem.includes("'fp-hidden'")),
+      'isHidden без состояния каркаса обязан краснить',
+    );
+
+    const withoutRemove = good.map((panel) =>
+      panel.file === 'screens/chronicle/chronicle.ts'
+        ? { ...panel, text: panel.text.replace('filtersPanel.remove();\n', '') }
+        : panel,
+    );
+    assert.ok(
+      filterPanelProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
+      'отсутствующее снятие панели отборов обязано краснить',
     );
   });
 });

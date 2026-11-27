@@ -1,6 +1,6 @@
 {
   "name": "cd7fa902-panel-level-entry",
-  "description": "GUI-проба сценария cd7fa902 (версия 0.17.1, задача 7a3e8ded): двухуровневая панельная навигация на «Карте мыслей» после открытия карточки. Проверяется программными ассертами: F6 из поля строки поиска включает панельный уровень — рамка ui-panel-current вокруг панели поиска, DOM-фокус в body; печать в панельном уровне не попадает в поле; F6 по циклу ведёт к рамке редактора; Enter входит и возвращает сохранённый элемент (тот же узел редактора); F6+Escape входит с возвратом фокуса; F6 до панели «Задачи» + Tab входят с начала Tab-обхода, кнопка сворачивания пропущена. Панель отборов из карточки сценария пока не объявлена экранной панелью (состав — подпроект af1b8485), поэтому шаги 5 проверяются на панели «Задачи» — том же классе сворачиваемой панели. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.cd7fa902-panel-level-entry.scenario.json",
+  "description": "GUI-проба сценария cd7fa902 (версия 0.17.1, задача 7a3e8ded): двухуровневая панельная навигация на «Карте мыслей» после открытия карточки. Проверяется программными ассертами: F6 из поля строки поиска включает панельный уровень — рамка ui-panel-current вокруг панели поиска, DOM-фокус в body; печать в панельном уровне не попадает в поле; F6 по циклу ведёт к рамке редактора; Enter входит и возвращает сохранённый элемент (тот же узел редактора); F6+Escape входит с возвратом фокуса; F6 до панели «Задачи» + Tab входят с начала Tab-обхода, кнопка сворачивания пропущена. Панель отборов объявлена экранной панелью (задача 49c66a95) на экранах «Структуры», «Дневник», «Активность»; последние шаги переключают экран на «Структуры» и входят в панель отборов по Tab с начала Tab-обхода — кнопка скрытия панели в тело не входит. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.cd7fa902-panel-level-entry.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -157,6 +157,60 @@
         "expression": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-'), String(a?.closest?.('[aria-expanded]') !== null)].join('|'); })()"
       },
       "expect": "workspace.editor.tasks|-|false"
+    },
+    {
+      "name": "switch-structures-for-filters",
+      "probe": {
+        "name": "switchStructuresForFilters",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); button.focus(); return 'ok'; })()"
+      },
+      "expect": "ok"
+    },
+    {
+      "name": "structures-screen-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "f6-filters-current",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-filters-current",
+      "probe": {
+        "name": "frameFiltersCurrent",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.toolbar"
+    },
+    {
+      "name": "f6-to-filters-panel",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-filters-panel",
+      "probe": {
+        "name": "frameFiltersPanel",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "screen.structures.filters"
+    },
+    { "name": "tab-enter-filters", "key": "Tab" },
+    {
+      "name": "filters-tab-entry",
+      "probe": {
+        "name": "filtersTabEntry",
+        "expression": "(() => { const a = document.activeElement; const panel = a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; const toggle = a?.classList?.contains?.('fp-toggle') === true; const inside = document.querySelector('[data-panel-id=\"screen.structures.filters\"]')?.contains(a ?? null) === true; return [panel, toggle ? 'toggle' : '-', inside ? 'true' : 'false'].join('|'); })()"
+      },
+      "expect": "screen.structures.filters|-|true"
     }
   ]
 }

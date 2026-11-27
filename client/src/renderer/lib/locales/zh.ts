@@ -1361,6 +1361,7 @@ export const zh = {
   'panel.chronicle': '日记',
   'panel.publications': '发布',
   'panel.activity': '动态',
+  'panel.filters': '筛选',
   'admin.key': '密钥',
   'admin.sgenerirovatApiKey': '生成 API 密钥',
   'admin.vklyuchit': '启用',

@@ -891,6 +891,17 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     // минимальную рабочую высоту отбора и не выдавливает его содержимое.
     resultsMinSize: () => filterPanelReserve(frameHost.clientHeight, addBarHeight()),
   });
+  // Панель отборов — частично глобальная экранная панель (af1b8485 п. 6,
+  // задача 49c66a95). Скрытие каркасом (`fp-hidden`) убирает панель с экрана
+  // целиком, оставляя кнопку разворачивания; скрытая выпадает из обхода, иначе
+  // F6 рисовал бы рамку на скрытом узле (см. «Структуры»).
+  const filtersPanel = declarePanel({
+    id: 'screen.chronicle.filters',
+    labelKey: 'panel.filters',
+    root: filterArea,
+    caretContainerId: null,
+    isHidden: () => frameHost.classList.contains('fp-hidden'),
+  });
 
   // Строка поиска дневниковых записей — переиспользуемый компонент
   // (`lib/record-search.ts`): мини-синтаксис keywords, выпадающий список
@@ -1125,6 +1136,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   });
 
   return () => {
+    filtersPanel.remove();
     screenPanel.remove();
     unmountChronicleFilterPanel();
     unsubscribe();

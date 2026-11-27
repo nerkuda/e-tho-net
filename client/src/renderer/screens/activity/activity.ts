@@ -417,6 +417,19 @@ export function mountActivity(hostEl: HTMLElement): () => void {
     maxSizeTop: 600,
     legacySize: () => panelWidth,
   });
+  // Панель отборов — экранная панель (af1b8485 п. 6, задача 49c66a95): есть на
+  // экранах, где смонтирован каркас. Скрытие каркасом (`fp-hidden`) убирает
+  // панель с экрана целиком (display:none), оставляя плавающую кнопку
+  // разворачивания, — поэтому скрытая панель из обхода выпадает: рамку F6 на
+  // невидимом узле не рисуем. Вход в развёрнутую панель — общее правило
+  // двухуровневой модели (первый фокусируемый элемент тела).
+  const filtersPanel = declarePanel({
+    id: 'screen.activity.filters',
+    labelKey: 'panel.filters',
+    root: panel,
+    caretContainerId: null,
+    isHidden: () => hostEl.classList.contains('fp-hidden'),
+  });
 
   firstDayOfWeekSeen = resolveFirstDayOfWeek(store.state.network?.first_day_of_week);
   // Контроллер личных отборов создаётся ДО панели: футер обращается к нему
@@ -535,6 +548,7 @@ export function mountActivity(hostEl: HTMLElement): () => void {
   const unsubscribeUsers = subscribeUsers(() => repaintNames());
 
   return () => {
+    filtersPanel.remove();
     screenPanel.remove();
     filterEditor?.destroy();
     filterEditor = null;

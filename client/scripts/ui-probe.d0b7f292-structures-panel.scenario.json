@@ -1,6 +1,6 @@
 {
   "name": "d0b7f292-structures-panel",
-  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «structures» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → screen.structures → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (хост дерева — он же Tab-стоп и владелец клавиатурного курсора kbd-nav.ts); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-structures-panel.scenario.json",
+  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «structures» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → панель отборов (screen.structures.filters) → screen.structures → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (хост дерева — он же Tab-стоп и владелец клавиатурного курсора kbd-nav.ts); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-structures-panel.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -68,6 +68,14 @@
       }
     },
     {
+      "name": "filters-region",
+      "expect": "screen.structures.filters|region|1|0|0",
+      "probe": {
+        "name": "filtersRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const collapsed = root.parentElement?.classList.contains('fp-hidden') === true; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0', collapsed ? '1' : '0'].join('|'); })()"
+      }
+    },
+    {
       "name": "escape-reset",
       "key": {
         "key": "Escape",
@@ -96,6 +104,22 @@
       "expect": "workspace.toolbar",
       "probe": {
         "name": "frameCurrentToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-filters",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-filters",
+      "expect": "screen.structures.filters",
+      "probe": {
+        "name": "frameFilters",
         "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
       }
     },
@@ -180,6 +204,22 @@
       }
     },
     {
+      "name": "f6-to-filters-again",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-filters-again",
+      "expect": "screen.structures.filters",
+      "probe": {
+        "name": "frameFiltersAgain",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
       "name": "f6-screen-again",
       "key": {
         "key": "F6",
@@ -244,10 +284,10 @@
       }
     },
     {
-      "name": "frame-neighbor-toolbar",
-      "expect": "workspace.toolbar",
+      "name": "frame-neighbor-filters",
+      "expect": "screen.structures.filters",
       "probe": {
-        "name": "frameNeighborToolbar",
+        "name": "frameNeighborFilters",
         "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
       }
     },

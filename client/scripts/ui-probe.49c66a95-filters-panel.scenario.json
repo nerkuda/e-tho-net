@@ -1,0 +1,234 @@
+{
+  "name": "49c66a95-filters-panel",
+  "description": "GUI-проба задачи 49c66a95 (версия 0.17.1): панель отборов объявлена экранной панелью. Проверяет на экране «Структуры»: панель — регион с подписью и входит в круг F6 перед центральной областью; Enter ставит фокус в тело панели (первый фокусируемый элемент, не кнопка скрытия); скрытие плавающей кнопкой каркаса убирает панель с экрана (display:none), кнопка разворачивания остаётся, и панель выпадает из круга F6 (рамка идёт сразу к центральной области); повторный клик возвращает панель в круг. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.49c66a95-filters-panel.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-view",
+      "expect": "ok",
+      "probe": {
+        "name": "switchView",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "screen-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "filters-region",
+      "expect": "screen.structures.filters|region|1|0|0",
+      "probe": {
+        "name": "filtersRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const collapsed = root.parentElement?.classList.contains('fp-hidden') === true; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0', collapsed ? '1' : '0'].join('|'); })()"
+      }
+    },
+    {
+      "name": "escape-reset",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "f6-current",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-current-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameCurrentToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-filters",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-filters",
+      "expect": "screen.structures.filters",
+      "probe": {
+        "name": "frameFilters",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "enter-filters",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "focus-inside-filters",
+      "expect": true,
+      "probe": {
+        "name": "focusInsideFilters",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); const active = document.activeElement; return root !== null && active !== null && root.contains(active) && !active.classList.contains('fp-toggle'); })()"
+      }
+    },
+    {
+      "name": "f6-from-filters",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-filters-back",
+      "expect": "screen.structures.filters",
+      "probe": {
+        "name": "frameFiltersBack",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "escape-filters",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "hide-filters",
+      "expect": "ok",
+      "probe": {
+        "name": "hideFilters",
+        "expression": "(() => { const toggle = document.querySelector('.structures > .fp-toggle'); if (toggle === null) return 'no-toggle'; toggle.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "filters-hidden",
+      "expect": "none|visible",
+      "probe": {
+        "name": "filtersHidden",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); const toggle = document.querySelector('.structures > .fp-toggle'); const toggleVisible = toggle !== null && getComputedStyle(toggle).display !== 'none'; const panelGone = root === null || getComputedStyle(root).display === 'none'; return [panelGone ? 'none' : 'shown', toggleVisible ? 'visible' : 'invisible'].join('|'); })()"
+      }
+    },
+    {
+      "name": "f6-after-hide",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-toprow-after-hide",
+      "expect": "workspace.top-row",
+      "probe": {
+        "name": "frameToprowAfterHide",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-toolbar-after-hide",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-toolbar-after-hide",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameToolbarAfterHide",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-screen-after-hide",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-screen-after-hide",
+      "expect": "screen.structures",
+      "probe": {
+        "name": "frameScreenAfterHide",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "escape-after-hide",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "show-filters",
+      "expect": "ok",
+      "probe": {
+        "name": "showFilters",
+        "expression": "(() => { const toggle = document.querySelector('.structures > .fp-toggle'); if (toggle === null) return 'no-toggle'; toggle.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "filters-visible-again",
+      "expect": "shown|visible",
+      "probe": {
+        "name": "filtersVisibleAgain",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); const toggle = document.querySelector('.structures > .fp-toggle'); const toggleVisible = toggle !== null && getComputedStyle(toggle).display !== 'none'; const panelShown = root !== null && getComputedStyle(root).display !== 'none'; return [panelShown ? 'shown' : 'none', toggleVisible ? 'visible' : 'invisible'].join('|'); })()"
+      }
+    }
+  ]
+}

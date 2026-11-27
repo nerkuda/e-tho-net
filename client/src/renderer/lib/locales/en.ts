@@ -2547,6 +2547,7 @@ export const en = {
   'panel.chronicle': 'Diary',
   'panel.publications': 'Publications',
   'panel.activity': 'Activity',
+  'panel.filters': 'Filters',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
