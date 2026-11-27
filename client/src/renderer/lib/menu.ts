@@ -29,7 +29,7 @@
  * переводе — `t('…')` из `lib/i18n.ts`).
  */
 
-import { computePosition, flip, offset, shift } from '@floating-ui/dom';
+import { computePosition, flip, offset, shift, type Middleware } from '@floating-ui/dom';
 import { div, el, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
 import {
@@ -509,6 +509,27 @@ function pointRect(
 }
 
 /**
+ * План позиционирования меню: выравнивание и middleware `@floating-ui/dom`.
+ * Вынесен из {@link placeMenuAt} отдельной функцией, чтобы состав middleware и
+ * зазоры проверялись unit-тестом без раскладки: сама геометрия `flip`/`shift`
+ * требует браузера (её доказывает GUI-сценарий стенда).
+ */
+export function menuPositionPlan(anchorOptions?: MenuAnchor): {
+  placement: 'bottom-start' | 'bottom-end';
+  middleware: Middleware[];
+} {
+  return {
+    placement: anchorOptions?.align === 'end' ? 'bottom-end' : 'bottom-start',
+    middleware: [
+      // Меню по точке открытия ставится вплотную; у якоря-элемента — зазор.
+      offset(anchorOptions === undefined ? 0 : MENU_ANCHOR_GAP),
+      flip({ padding: MENU_VIEWPORT_PADDING }),
+      shift({ padding: MENU_VIEWPORT_PADDING }),
+    ],
+  };
+}
+
+/**
  * Позиционирует открытое меню по точке открытия (задача 611d47d1).
  *
  * Точка — виртуальный якорь: `flip` разворачивает меню НАД точкой, если снизу
@@ -535,15 +556,11 @@ export function placeMenuAt(
   }
   const reference: Element | { getBoundingClientRect: () => ReturnType<typeof pointRect> } =
     anchorOptions?.element ?? { getBoundingClientRect: () => pointRect(x, y) };
-  const placement = anchorOptions?.align === 'end' ? 'bottom-end' : 'bottom-start';
+  const plan = menuPositionPlan(anchorOptions);
   void computePosition(reference, root, {
-    placement,
+    placement: plan.placement,
     strategy: 'fixed',
-    middleware: [
-      offset(anchorOptions === undefined ? 0 : MENU_ANCHOR_GAP),
-      flip({ padding: MENU_VIEWPORT_PADDING }),
-      shift({ padding: MENU_VIEWPORT_PADDING }),
-    ],
+    middleware: plan.middleware,
   })
     .then(({ x: left, y: top }) => {
       root.style.left = `${Math.round(left)}px`;

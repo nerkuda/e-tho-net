@@ -127,6 +127,9 @@ export function mountPicker(host: HTMLElement): () => void {
     try {
       const tab = await etn.tabs.open(networkId);
       upsertTab(tab);
+      // Выбор сети — не «закрытие оверлея»: фокус возвращать на «+» нельзя,
+      // рабочее пространство сейчас переключится на новую вкладку.
+      focusReturn = null;
       store.update({ activeTabId: tab.tab_id, pickerOpen: false });
       await openNetwork(networkId, tab.tab_id);
       void refreshNetworkList();
@@ -231,6 +234,26 @@ export function mountPicker(host: HTMLElement): () => void {
     store.update({ pickerOpen: false });
   }
 
+  /**
+   * Владелец фокуса до открытия оверлея — кнопка «+» (или иной элемент, которым
+   * пикер открыли). Запоминается в момент открытия: при закрытии оверлея фокус
+   * возвращается туда, а не остаётся «в никуда».
+   */
+  let focusReturn: HTMLElement | null = null;
+
+  /**
+   * Дефолтный элемент фокуса оверлея: первая карточка сети, иначе «Создать
+   * сеть». Оверлей перекрывает рабочее пространство, поэтому Tab обязан
+   * начинаться внутри него, а не идти по элементам под ним (замечание
+   * верификатора к задаче 611d47d1: до правки первая карточка была 36-м
+   * Tab-стопом документа).
+   */
+  function focusFirstCard(): void {
+    if (card.contains(document.activeElement)) return;
+    const first = list.querySelector('.network-item') as HTMLElement | null;
+    (first ?? createButton).focus();
+  }
+
   // Refresh the list when the picker becomes visible; reload tab-strip data
   // too so newly revoked memberships surface as «блеклые» tabs.
   let lastOpen = false;
@@ -240,13 +263,29 @@ export function mountPicker(host: HTMLElement): () => void {
     const open = store.state.pickerOpen;
     host.classList.toggle('hidden', !open);
     if (open && !lastOpen) {
+      // Запоминаем владельца фокуса ДО того, как оверлей его заберёт.
+      const owner = document.activeElement as (Element & { focus?: () => void }) | null;
+      focusReturn =
+        owner !== null && owner !== undefined && typeof owner.focus === 'function'
+          ? (owner as unknown as HTMLElement)
+          : null;
       escapeOverlay ??= pushKeyOverlay({ id: 'picker', onEscape: () => closePicker() });
-      void load();
+      // Фокус — после загрузки списка: карточек до неё ещё нет.
+      void load().finally(() => {
+        if (store.state.pickerOpen) focusFirstCard();
+      });
       void refreshTabAccessibility();
     }
-    if (!open && escapeOverlay !== null) {
-      escapeOverlay.release();
-      escapeOverlay = null;
+    if (!open && lastOpen) {
+      if (escapeOverlay !== null) {
+        escapeOverlay.release();
+        escapeOverlay = null;
+      }
+      // Возврат фокуса владельцу (кнопке «+»): без него Tab начинался бы с
+      // body после закрытия оверлея.
+      const target = focusReturn;
+      focusReturn = null;
+      if (target !== null && target.isConnected !== false) target.focus();
     }
     lastOpen = open;
   };

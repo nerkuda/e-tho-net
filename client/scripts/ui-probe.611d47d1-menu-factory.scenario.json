@@ -1,7 +1,7 @@
 {
   "name": "611d47d1-menu-factory",
-  "description": "Приёмочная проба задачи 611d47d1: меню фабрики клавиатурное по умолчанию (мышь не требуется), Esc — ровно верхний слой, ▾N табов открывает меню и переключает скрытую вкладку, пикер сети закрывается Esc, меню у правого края остаётся в окне (floating-ui), диалог из меню забирает фокус и удерживает Tab (focus-trap).",
-  "timeout": 300000,
+  "description": "Приёмочная проба задачи 611d47d1 (язык-независимая): меню фабрики клавиатурное по умолчанию (мышь не требуется), Esc — ровно верхний слой; пикер сети при открытии ставит фокус в первую карточку и возвращает его на «+» при закрытии; ▾N полосы ВОРКСПЕЙСА открывает общее меню, Enter активирует скрытую вкладку, подменю «Закрыть вкладку» закрывает её; меню у правого края остаётся в окне (floating-ui); диалог из меню забирает фокус и удерживает Tab (focus-trap). Все проверки — по DOM-атрибутам, индексам и классам, без подписей интерфейса.",
+  "timeout": 600000,
   "steps": [
     {
       "name": "onboarding-visible",
@@ -94,44 +94,119 @@
       "waitFor": "document.querySelector('.menu') === null"
     },
     {
-      "name": "open-tabs-for-overflow",
-      "timeout": 60000,
-      "expect": "ok",
+      "name": "open-picker",
+      "expect": "clicked",
       "probe": {
-        "name": "openTabsForOverflow",
-        "expression": "(async () => { for (let i = 0; i < 5; i += 1) await window.etn.tabs.open('{{networkId}}'); return 'ok'; })()"
+        "name": "openPicker",
+        "expression": "(() => { const plus = document.querySelector('.tab-plus'); if (plus === null) return 'no-plus'; plus.focus(); plus.click(); return 'clicked'; })()"
+      }
+    },
+    {
+      "name": "picker-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\nreturn pickerOpen(); })()"
+    },
+    {
+      "name": "picker-focus-first-card",
+      "expect": true,
+      "probe": {
+        "name": "pickerFocusFirstCard",
+        "expression": "(() => { const a = document.activeElement; const first = document.querySelector('.workspace-picker .network-item'); return first !== null && a === first; })()"
+      }
+    },
+    {
+      "name": "picker-tab",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "picker-tab-inside",
+      "expect": true,
+      "probe": {
+        "name": "pickerTabInside",
+        "expression": "(() => { const a = document.activeElement; const card = document.querySelector('.picker-card'); return card !== null && a !== null && card.contains(a); })()"
+      }
+    },
+    {
+      "name": "picker-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "picker-closed",
+      "timeout": 30000,
+      "waitFor": "(() => { const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\nreturn !pickerOpen(); })()"
+    },
+    {
+      "name": "picker-focus-returned",
+      "expect": true,
+      "probe": {
+        "name": "pickerFocusReturned",
+        "expression": "(() => { const a = document.activeElement; return a !== null && typeof a.classList !== 'undefined' && a.classList.contains('tab-plus'); })()"
+      }
+    },
+    {
+      "name": "open-many-tabs",
+      "timeout": 120000,
+      "expect": true,
+      "probe": {
+        "name": "openManyTabs",
+        "expression": "(async () => {\n        const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\n        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n        for (let target = 2; target <= 17; target += 1) {\n          if (totalTabs() >= 17) break;\n          let opened = false;\n          for (let attempt = 0; attempt < 40 && !opened; attempt += 1) {\n            if (!pickerOpen()) document.querySelector('.tab-plus')?.click();\n            await sleep(80);\n            opened = pickerOpen();\n          }\n          if (!opened) { window.__overflowFailure = 'no-picker@' + target; return false; }\n          const item = document.querySelector('.workspace-picker .network-item');\n          if (item === null) { window.__overflowFailure = 'no-item@' + target; return false; }\n          item.click();\n          for (let attempt = 0; attempt < 300 && totalTabs() < target; attempt += 1) await sleep(50);\n          if (totalTabs() < target) { window.__overflowFailure = 'no-tab@' + target; return false; }\n        }\n        return hiddenTabs().length > 0;\n      })()"
       }
     },
     {
       "name": "overflow-visible",
-      "timeout": 60000,
-      "waitFor": "document.querySelector('.tab-overflow:not([hidden])') !== null"
+      "timeout": 30000,
+      "waitFor": "(() => { const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\nreturn hiddenTabs().length > 0; })()"
     },
     {
-      "name": "overflow-click",
-      "expect": "ok",
+      "name": "overflow-facts",
       "probe": {
-        "name": "overflowClick",
-        "expression": "(() => { const btn = document.querySelector('.tab-overflow:not([hidden])'); if (btn === null) return 'no-overflow'; btn.click(); return document.querySelector('.menu') !== null ? 'ok' : 'no-menu'; })()"
+        "name": "overflowFacts",
+        "expression": "(() => {\n        const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\n        const s = strip();\n        const btn = s === null ? null : s.querySelector('.tab-overflow');\n        const hidden = hiddenTabs();\n        window.__overflowFacts = { total: totalTabs(), hidden: hidden.length, text: btn === null ? null : btn.textContent, shown: btn !== null && btn.hidden === false };\n        window.__hiddenFirstId = hidden.length > 0 ? hidden[0].dataset.tabId : null;\n        return JSON.stringify(window.__overflowFacts);\n      })()"
       }
     },
     {
-      "name": "overflow-menu-inside-window",
+      "name": "overflow-label-matches",
       "expect": true,
       "probe": {
-        "name": "overflowMenuInsideWindow",
-        "expression": "(() => { const m = document.querySelector('.menu'); if (m === null) return false; const r = m.getBoundingClientRect(); return r.right <= window.innerWidth + 0.5 && r.left >= -0.5; })()"
+        "name": "overflowLabelMatches",
+        "expression": "(() => { const f = window.__overflowFacts; return f !== undefined && f.shown === true && f.hidden > 0 && f.text === '▾' + f.hidden; })()"
       }
     },
     {
-      "name": "overflow-cursor-and-enter",
+      "name": "overflow-open",
+      "expect": "clicked",
       "probe": {
-        "name": "overflowCursorAndEnter",
-        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return idx + '|' + (rows[idx]?.textContent ?? '').trim(); })()"
+        "name": "overflowOpen",
+        "expression": "(() => { const s = document.querySelector('.tab[data-tab-id]')?.parentElement; const btn = s === null || s === undefined ? null : s.querySelector('.tab-overflow'); if (btn === null) return 'no-overflow'; btn.click(); return 'clicked'; })()"
       }
     },
     {
-      "name": "overflow-enter",
+      "name": "overflow-menu-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "overflow-menu-shape",
+      "expect": true,
+      "probe": {
+        "name": "overflowMenuShape",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const hidden = window.__overflowFacts?.hidden ?? -1; const subRow = rows.findIndex((r) => r.dataset.hasSubmenu === '1'); const cursor = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return rows.length === hidden + 1 && subRow === rows.length - 1 && cursor === 0; })()"
+      }
+    },
+    {
+      "name": "overflow-inside-window",
+      "expect": true,
+      "probe": {
+        "name": "overflowInsideWindow",
+        "expression": "(() => { const m = document.querySelector('.menu'); if (m === null) return false; const r = m.getBoundingClientRect(); return r.right <= window.innerWidth + 0.5 && r.left >= -0.5 && r.bottom <= window.innerHeight + 0.5 && r.top >= -0.5; })()"
+      }
+    },
+    {
+      "name": "overflow-activate",
       "key": {
         "key": "Enter",
         "code": "Enter",
@@ -140,14 +215,129 @@
     },
     {
       "name": "overflow-menu-closed",
-      "timeout": 30000,
+      "timeout": 15000,
       "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "hidden-tab-activated-wait",
+      "timeout": 15000,
+      "waitFor": "(() => { const active = document.querySelector('.tab-active[data-tab-id]'); return active !== null && window.__hiddenFirstId !== null && active.dataset.tabId === window.__hiddenFirstId; })()"
+    },
+    {
+      "name": "hidden-tab-activated",
+      "expect": true,
+      "probe": {
+        "name": "hiddenTabActivated",
+        "expression": "(() => { const active = document.querySelector('.tab-active[data-tab-id]'); return active !== null && window.__hiddenFirstId !== null && active.dataset.tabId === window.__hiddenFirstId; })()"
+      }
+    },
+    {
+      "name": "overflow-reopen",
+      "expect": "clicked",
+      "probe": {
+        "name": "overflowReopen",
+        "expression": "(() => { const s = document.querySelector('.tab[data-tab-id]')?.parentElement; const btn = s === null || s === undefined ? null : s.querySelector('.tab-overflow'); if (btn === null) return 'no-overflow'; btn.click(); return 'clicked'; })()"
+      }
+    },
+    {
+      "name": "overflow-menu-visible-2",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "submenu-facts",
+      "probe": {
+        "name": "submenuFacts",
+        "expression": "(() => {\n        const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\n        const hidden = hiddenTabs();\n        window.__beforeClose = { total: totalTabs(), hidden: hidden.length, firstId: hidden.length > 0 ? hidden[0].dataset.tabId : null };\n        return JSON.stringify(window.__beforeClose);\n      })()"
+      }
+    },
+    {
+      "name": "submenu-hover-open",
+      "expect": true,
+      "probe": {
+        "name": "submenuHoverOpen",
+        "expression": "(() => { const row = document.querySelector('.menu > .menu-item[data-has-submenu=\"1\"]'); if (row === null) return false; row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); return document.querySelector('.menu-sub') !== null; })()"
+      }
+    },
+    {
+      "name": "submenu-rows-match",
+      "expect": true,
+      "probe": {
+        "name": "submenuRowsMatch",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu-sub > .menu-item')]; return rows.length > 0 && rows.length === window.__beforeClose?.hidden; })()"
+      }
+    },
+    {
+      "name": "submenu-close-left",
+      "key": {
+        "key": "ArrowLeft",
+        "code": "ArrowLeft",
+        "keyCode": 37
+      }
+    },
+    {
+      "name": "submenu-closed-by-left",
+      "expect": true,
+      "probe": {
+        "name": "submenuClosedByLeft",
+        "expression": "(() => { const parent = document.querySelector('.menu > .menu-item[aria-selected=\"true\"]'); return document.querySelector('.menu-sub') === null && parent !== null && parent.dataset.hasSubmenu === '1'; })()"
+      }
+    },
+    {
+      "name": "submenu-hover-open-2",
+      "expect": true,
+      "probe": {
+        "name": "submenuHoverOpen2",
+        "expression": "(() => { const row = document.querySelector('.menu > .menu-item[data-has-submenu=\"1\"]'); if (row === null) return false; row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })); return document.querySelector('.menu-sub') !== null; })()"
+      }
+    },
+    {
+      "name": "submenu-cursor-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "submenu-cursor-inside",
+      "expect": true,
+      "probe": {
+        "name": "submenuCursorInside",
+        "expression": "(() => { const sel = document.querySelector('.menu-sub > .menu-item[aria-selected=\"true\"]'); return sel !== null; })()"
+      }
+    },
+    {
+      "name": "submenu-activate",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "submenu-menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "hidden-tab-closed",
+      "timeout": 15000,
+      "waitFor": "(() => { const s = document.querySelector('.tab[data-tab-id]')?.parentElement; if (s === null || s === undefined) return false; return s.querySelectorAll('.tab[data-tab-id]').length === (window.__beforeClose?.total ?? -1) - 1; })()"
+    },
+    {
+      "name": "hidden-tab-closed-facts",
+      "expect": true,
+      "probe": {
+        "name": "hiddenTabClosedFacts",
+        "expression": "(() => {\n        const strip = () => document.querySelector('.tab[data-tab-id]')?.parentElement ?? null;\nconst hiddenTabs = () => { const s = strip(); return s === null ? [] : [...s.querySelectorAll('.tab[data-tab-id][hidden]')]; };\nconst totalTabs = () => { const s = strip(); return s === null ? 0 : s.querySelectorAll('.tab[data-tab-id]').length; };\nconst pickerOpen = () => { const h = document.querySelector('.workspace-picker'); return h !== null && !h.classList.contains('hidden'); };\n        const s = strip();\n        const btn = s === null ? null : s.querySelector('.tab-overflow');\n        const gone = document.querySelector('.tab[data-tab-id=\"' + (window.__beforeClose?.firstId ?? '') + '\"]') === null;\n        const hidden = hiddenTabs().length;\n        const labelOk = btn === null || btn.hidden === true || btn.textContent === '▾' + hidden;\n        return gone && totalTabs() === (window.__beforeClose?.total ?? -1) - 1 && labelOk;\n      })()"
+      }
     },
     {
       "name": "open-net-menu",
       "probe": {
         "name": "openNetMenu",
-        "expression": "(() => { const list = [...document.querySelectorAll('[data-menu-trigger]')]; const btn = list[list.length - 1]; if (btn === undefined) return 'no-trigger'; btn.click(); const menu = document.querySelector('.menu'); return menu !== null ? 'ok' : 'no-menu'; })()"
+        "expression": "(() => { const list = [...document.querySelectorAll('[data-menu-trigger]')]; const btn = list[list.length - 1]; if (btn === undefined) return 'no-trigger'; btn.click(); return 'clicked'; })()"
       }
     },
     {
@@ -188,11 +378,11 @@
       }
     },
     {
-      "name": "net-menu-cursor",
-      "expect": true,
+      "name": "net-menu-cursor-index",
+      "expect": 4,
       "probe": {
-        "name": "netMenuCursor",
-        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return /settings/i.test(rows[idx]?.textContent ?? ''); })()"
+        "name": "netMenuCursorIndex",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; return rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); })()"
       }
     },
     {
@@ -312,28 +502,6 @@
       "name": "dialog-closed",
       "timeout": 30000,
       "waitFor": "document.querySelector('.dialog-box') === null"
-    },
-    {
-      "name": "open-picker",
-      "expect": "ok",
-      "probe": {
-        "name": "openPicker",
-        "expression": "(() => { const plus = [...document.querySelectorAll('.tab-plus')][0]; if (plus === undefined) return 'no-plus'; plus.click(); return 'ok'; })()"
-      }
-    },
-    {
-      "name": "picker-visible",
-      "timeout": 30000,
-      "waitFor": "document.querySelector('.picker-card') !== null && document.querySelector('.workspace-picker:not(.hidden), .picker-card') !== null"
-    },
-    {
-      "name": "picker-escape",
-      "key": "Escape"
-    },
-    {
-      "name": "picker-closed",
-      "timeout": 30000,
-      "waitFor": "document.querySelector('.workspace-picker') !== null && document.querySelector('.workspace-picker').classList.contains('hidden')"
     },
     {
       "name": "visibility",

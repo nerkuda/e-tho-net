@@ -1,11 +1,11 @@
 /**
  * Позиционирование меню фабрики (задача 611d47d1): точка открытия
- * ограничивается окном, а в живом клиенте уточняется `@floating-ui/dom`
- * (`flip`/`shift` — структурная проверка в `guard-menu-keyboard.test.ts`).
+ * ограничивается окном, план `@floating-ui/dom` (выравнивание, `offset`,
+ * `flip`, `shift` с отступом окна) проверяется unit-тестом, а сама геометрия
+ * flip/shift требует раскладки — её доказывает GUI-сценарий стенда.
  *
- * В тестовом DOM-шимe нет `getComputedStyle`, поэтому `placeMenuAt` работает
- * fallback-ветвью: меню уходит за край окна только до предела отступа. Живая
- * геометрия flip/shift проверяется GUI-сценарием стенда.
+ * В тестовом DOM-шиме нет раскладки, поэтому `placeMenuAt` работает
+ * fallback-ветвью: меню уходит за край окна только до предела отступа.
  */
 
 import assert from 'node:assert/strict';
@@ -70,5 +70,60 @@ describe('позиционирование меню (задача 611d47d1)', ()
 
   it('placeMenuAt экспортирован — единая точка позиционирования фабрики', () => {
     assert.equal(typeof menu.placeMenuAt, 'function');
+  });
+
+  it('план позиционирования по точке: bottom-start, offset без зазора, flip/shift с отступом', () => {
+    const plan = menu.menuPositionPlan();
+    assert.equal(plan.placement, 'bottom-start', 'точка открытия — выравнивание по левому краю');
+    assert.deepEqual(
+      plan.middleware.map((entry) => entry.name),
+      ['offset', 'flip', 'shift'],
+      'состав middleware: зазор, разворот у нижнего края, сдвиг у боковых',
+    );
+    assert.equal(plan.middleware[0]?.options, 0, 'по точке меню ставится вплотную');
+    assert.deepEqual(
+      plan.middleware[1]?.options,
+      { padding: menu.MENU_VIEWPORT_PADDING },
+      'flip держит отступ окна',
+    );
+    assert.deepEqual(
+      plan.middleware[2]?.options,
+      { padding: menu.MENU_VIEWPORT_PADDING },
+      'shift держит отступ окна',
+    );
+  });
+
+  it('план позиционирования по якорю с align «end»: bottom-end и зазор якоря', () => {
+    const anchor = {
+      element: new ShimElement('button') as unknown as Element,
+      align: 'end' as const,
+    };
+    const plan = menu.menuPositionPlan(anchor);
+    assert.equal(plan.placement, 'bottom-end', 'правый край меню — по правому краю якоря');
+    assert.equal(plan.middleware[0]?.options, menu.MENU_ANCHOR_GAP, 'меню отступает от якоря');
+  });
+
+  it('при наличии getComputedStyle работает ветка floating-ui, а не упрощённый clamp', () => {
+    // `getComputedStyle` — признак живого окружения в `placeMenuAt`. Ветка
+    // floating-ui асинхронна: сразу после вызова упрощённый clamp не применён
+    // (иначе он перебил бы расчётную геометрию). Саму геометрию flip/shift
+    // доказывает GUI-сценарий стенда: в шиме нет раскладки.
+    const g = globalThis as any;
+    g.getComputedStyle = () => ({ position: 'fixed' });
+    try {
+      const root = new ShimElement('div');
+      menu.placeMenuAt(root as unknown as HTMLElement, 100, 50);
+      // В шиме незаданное свойство стиля — `undefined`, в браузере — ''.
+      assert.ok(
+        root.style.left === undefined || root.style.left === '',
+        'синхронный clamp не применяется',
+      );
+      assert.ok(
+        root.style.top === undefined || root.style.top === '',
+        'синхронный clamp не применяется',
+      );
+    } finally {
+      delete g.getComputedStyle;
+    }
   });
 });
