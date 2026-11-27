@@ -128,6 +128,13 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     reason:
       'Space/Enter на заголовке disclosure (WAI-ARIA button, требование 0f4d4571): событие принадлежит фокусируемому заголовку секции/панели и обрабатывается на нём; F6/Shift+F6 — действия реестра, исполняет диспетчер.',
   },
+  {
+    file: 'lib/thought-cloud.ts',
+    count: 1,
+    category: 'element',
+    reason:
+      'Enter/Space и Ctrl+Enter на облачке мысли (требование 0d64d860): клавиатурный жест объявлен в самом компоненте (`wireCloudGestures`), событие принадлежит фокусируемому узлу-кнопке и обрабатывается на нём (element-scoped, гасится до внешних обработчиков); полосы активацию не дублируют — атрибут `data-cloud-keys` в `strip-nav`.',
+  },
 ];
 
 /**

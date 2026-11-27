@@ -1,0 +1,228 @@
+{
+  "name": "eb0a132c-cloud-keyboard-gestures",
+  "description": "GUI-проба задачи eb0a132c (сценарий 84249e32, требование 0d64d860): клавиатурные жесты облачка мысли вне карты. Проверяется: (1) Enter на чипе истории — одиночный клик БЕЗ задержки 220 мс и БЕЗ повторного click() полосы (счётчик click-событий остаётся 0 — один путь действия); (2) Ctrl+Enter на чипе истории — двойной клик: экран «Карта мыслей» + фокус мысли; (3) Ctrl+Enter на чипе панели закреплённых — тот же результат; (4) Space на чипе истории — тоже одиночный клик; (5) ARIA чипа вне карты: role=button, aria-label = имя мысли, data-cloud-keys=1; (6) облачко НА карте жестов не получает: role и data-cloud-keys отсутствуют. История наполняется штатно: три мысли открываются из панели закреплённых (история пишется при смене открытой мысли), панель закреплённых — через etn.pins.set. Каретка ставится прямым focus() чипа (полоса — только контекст клавиатуры; после открытия мысли фокус забирает редактор, поэтому перед жестом чип фокусируется заново — как Tab пользователя); клавиши шлются настоящими CDP-событиями. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.eb0a132c-cloud-keyboard-gestures.scenario.json --seed-name 'eb0a132c keyboard' --seed-title 'Мысль A eb0a132c' --out .tmp/ui-stand/eb0a132c",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": {
+        "expression": "document.querySelector(\"input[placeholder^='http']\") !== null",
+        "frames": 2
+      }
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": {
+        "expression": "document.querySelector('.canvas.view-host') !== null && document.querySelector('[role=\"tablist\"]') !== null",
+        "frames": 3
+      }
+    },
+    {
+      "name": "seed-thoughts-and-pins",
+      "timeout": 120000,
+      "expect": 6,
+      "probe": {
+        "name": "seedThoughtsAndPins",
+        "expression": "(async () => { const nid = '{{networkId}}'; const home = await window.etn.thoughts.get(nid, '{{homeId}}'); const b = await window.etn.thoughts.create(nid, { title: 'Мысль B eb0a132c' }); const c = await window.etn.thoughts.create(nid, { title: 'Мысль C eb0a132c' }); await window.etn.pins.set(nid, ['{{homeId}}', b.id, c.id]); window.__g = { home: '{{homeId}}', homeTitle: home.title, b: b.id, bTitle: b.title, c: c.id, cTitle: c.title }; return Object.keys(window.__g).length; })()"
+      }
+    },
+    {
+      "name": "pinned-chips-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.pinned-chip[data-id]').length >= 3"
+    },
+    {
+      "name": "open-home-from-pinned",
+      "expect": "ok",
+      "probe": {
+        "name": "openHomeFromPinned",
+        "expression": "(() => { const el = document.querySelector('.pinned-chip[data-id=\"{{homeId}}\"]'); if (el === null) return 'no-chip'; el.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "editor-shows-home",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.homeTitle"
+    },
+    {
+      "name": "open-b-from-pinned",
+      "expect": "ok",
+      "probe": {
+        "name": "openBFromPinned",
+        "expression": "(() => { const el = document.querySelector('.pinned-chip[data-id=\"' + window.__g.b + '\"]'); if (el === null) return 'no-chip'; el.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "editor-shows-b",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.bTitle"
+    },
+    {
+      "name": "open-c-from-pinned",
+      "expect": "ok",
+      "probe": {
+        "name": "openCFromPinned",
+        "expression": "(() => { const el = document.querySelector('.pinned-chip[data-id=\"' + window.__g.c + '\"]'); if (el === null) return 'no-chip'; el.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "editor-shows-c",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.cTitle"
+    },
+    {
+      "name": "history-chips-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.history-cloud[data-id]').length >= 2"
+    },
+    {
+      "name": "history-chip-aria",
+      "expect": "button|named|1|true",
+      "probe": {
+        "name": "historyChipAria",
+        "expression": "(() => { const el = document.querySelector('.history-cloud[data-id]'); if (el === null) return 'no-chip'; const label = el.getAttribute('aria-label') ?? ''; return [el.getAttribute('role') ?? '-', label.length > 0 ? 'named' : 'unnamed', el.getAttribute('data-cloud-keys') ?? '-', String(el.tabIndex === 0)].join('|'); })()"
+      }
+    },
+    {
+      "name": "focus-history-chip-and-count-clicks",
+      "expect": "cloud",
+      "probe": {
+        "name": "focusHistoryChip",
+        "expression": "(() => { const el = document.querySelector('.history-cloud[data-id]'); if (el === null) return 'no-chip'; el.focus(); window.__clicks = 0; el.addEventListener('click', () => { window.__clicks += 1; }); window.__g.first = el.dataset.id; window.__g.firstTitle = el.getAttribute('aria-label'); return document.activeElement === el ? 'cloud' : 'other'; })()"
+      }
+    },
+    {
+      "name": "clicks-before-enter",
+      "probe": { "name": "clicksBeforeEnter", "expression": "window.__clicks" },
+      "expect": 0
+    },
+    { "name": "press-enter", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "editor-shows-first-history-thought",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.firstTitle && window.__g.firstTitle !== window.__g.cTitle"
+    },
+    {
+      "name": "clicks-after-enter",
+      "timeout": 30000,
+      "waitFor": "window.__clicks === 0"
+    },
+    {
+      "name": "clicks-after-delay",
+      "expect": 0,
+      "probe": {
+        "name": "clicksAfterDelay",
+        "expression": "new Promise((resolve) => { setTimeout(() => resolve(window.__clicks), 600); })"
+      }
+    },
+    {
+      "name": "pick-history-chip-for-ctrl-enter",
+      "expect": "cloud",
+      "probe": {
+        "name": "pickHistoryChipForCtrlEnter",
+        "expression": "(() => { const els = [...document.querySelectorAll('.history-cloud[data-id]')]; if (els.length === 0) return 'none'; const el = els[0]; el.focus(); window.__g.kbd = { id: el.dataset.id, title: el.getAttribute('aria-label') }; return document.activeElement === el ? 'cloud' : 'other'; })()"
+      }
+    },
+    {
+      "name": "press-ctrl-enter",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "map-active-after-ctrl-enter",
+      "timeout": 60000,
+      "waitFor": "(() => { const host = document.querySelector('.canvas.view-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-after-ctrl-enter",
+      "timeout": 60000,
+      "waitFor": "window.etn.tabs.list().then((tabs) => { const t = tabs.find((x) => x.network_id === '{{networkId}}'); return t !== undefined && t.focus_id === window.__g.kbd.id; })"
+    },
+    {
+      "name": "ctrl-enter-result",
+      "expect": true,
+      "probe": {
+        "name": "ctrlEnterFocusMatches",
+        "expression": "window.etn.tabs.list().then((tabs) => { const t = tabs.find((x) => x.network_id === '{{networkId}}'); return t !== undefined && t.focus_id === window.__g.kbd.id; })"
+      }
+    },
+    {
+      "name": "pinned-chip-aria",
+      "expect": "button|named|1|true",
+      "probe": {
+        "name": "pinnedChipAria",
+        "expression": "(() => { const el = document.querySelector('.pinned-chip[data-id=\"' + window.__g.c + '\"]'); if (el === null) return 'no-chip'; const label = el.getAttribute('aria-label') ?? ''; return [el.getAttribute('role') ?? '-', label.length > 0 ? 'named' : 'unnamed', el.getAttribute('data-cloud-keys') ?? '-', String(el.tabIndex === 0)].join('|'); })()"
+      }
+    },
+    {
+      "name": "focus-pinned-chip",
+      "expect": "pinned",
+      "probe": {
+        "name": "focusPinnedChip",
+        "expression": "(() => { const el = document.querySelector('.pinned-chip[data-id=\"' + window.__g.c + '\"]'); if (el === null) return 'no-chip'; el.focus(); return document.activeElement === el ? 'pinned' : 'other'; })()"
+      }
+    },
+    {
+      "name": "press-ctrl-enter-pinned",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "focus-after-pinned-ctrl-enter",
+      "timeout": 60000,
+      "waitFor": "window.etn.tabs.list().then((tabs) => { const t = tabs.find((x) => x.network_id === '{{networkId}}'); return t !== undefined && t.focus_id === window.__g.c; })"
+    },
+    {
+      "name": "map-still-active",
+      "probe": {
+        "name": "mapStillActive",
+        "expression": "(() => { const host = document.querySelector('.canvas.view-host'); return host !== null && !host.classList.contains('hidden'); })()"
+      },
+      "expect": true
+    },
+    {
+      "name": "pick-history-chip-for-space",
+      "expect": "cloud",
+      "probe": {
+        "name": "pickHistoryChipForSpace",
+        "expression": "(() => { const els = [...document.querySelectorAll('.history-cloud[data-id]')]; if (els.length === 0) return 'none'; const el = els[0]; el.focus(); window.__g.kbd2 = { id: el.dataset.id, title: el.getAttribute('aria-label') }; return document.activeElement === el ? 'cloud' : 'other'; })()"
+      }
+    },
+    { "name": "press-space", "key": { "key": " ", "code": "Space", "keyCode": 32 } },
+    {
+      "name": "editor-shows-space-thought",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === window.__g.kbd2.title"
+    },
+    {
+      "name": "canvas-cloud-no-gestures",
+      "expect": "none|no|no",
+      "probe": {
+        "name": "canvasCloudNoGestures",
+        "expression": "(() => { const el = document.querySelector('.canvas.view-host .cloud[data-id]'); if (el === null) return 'no-cloud'; return [el.getAttribute('role') ?? 'none', el.hasAttribute('data-cloud-keys') ? 'yes' : 'no', el.hasAttribute('aria-label') ? 'yes' : 'no'].join('|'); })()"
+      }
+    },
+    {
+      "name": "no-error-dialog",
+      "probe": "document.querySelectorAll('.dialog-backdrop').length === 0",
+      "expect": true
+    },
+    {
+      "name": "visibility",
+      "probe": {
+        "name": "visibility",
+        "expression": "document.visibilityState + '|' + String(document.hasFocus())"
+      }
+    }
+  ]
+}

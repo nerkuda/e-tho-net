@@ -291,15 +291,33 @@ export interface ThoughtCloudActions {
 }
 
 /**
+ * Атрибут корня облачка «клавиатурные жесты компонента подключены» (требование
+ * `0d64d860`). По нему полосы (`lib/ui/strip-nav`) узнают, что `Enter`/`Space`
+ * уже обработаны element-scoped `keydown` облачка, и не кликают его повторно —
+ * один путь действия без двойной активации.
+ */
+export const CLOUD_KEYS_ATTR = 'data-cloud-keys';
+
+/**
  * Монтирует единые жесты облачка на готовый элемент: одиночный клик
  * (отложенный — двойной клик успевает отменить его), двойной клик
  * (игнорируется с модификаторами), Ctrl/Cmd+клик и контекстное меню.
  * Вызывающий подставляет только действия своей области.
+ *
+ * `options.keyboard` (по умолчанию включено) добавляет клавиатурные жесты
+ * компонента (требование `0d64d860`): `Enter`/`Space` без модификаторов —
+ * действие одиночного клика СРАЗУ (мимо {@link deferSingleClick}), `Ctrl+Enter`/
+ * `Cmd+Enter` — действие двойного клика (тот `onDoubleClick`, что и у мыши:
+ * фабрика уже подставила {@link doubleClickFocusOnMap} там, где он положен).
+ * Слушатель element-scoped — клавиатурный контракт самого фокусируемого узла
+ * (категория `element` белого списка `guard-keymap-single-point`). Профиль
+ * `canvas` жестов не получает: там клавиатуру ведёт навигация холста.
  */
 export function wireCloudGestures(
   root: HTMLElement,
   id: string,
   actions: ThoughtCloudActions,
+  options: { keyboard?: boolean } = {},
 ): void {
   let pendingClick: { cancel: () => void } | null = null;
   root.addEventListener('click', (event) => {
@@ -338,6 +356,30 @@ export function wireCloudGestures(
     event.preventDefault();
     actions.onContextMenu(event, id);
   });
+  if (options.keyboard !== false) {
+    // Клавиатурные жесты компонента (требование 0d64d860): Enter/Space — как
+    // одиночный клик, Ctrl/Cmd+Enter — как двойной. `stopImmediatePropagation`
+    // обязателен: у того же узла могут быть свои keydown-обработчики домена
+    // (чип значения свойства в `editor/value-editor.ts`) — иначе облачко
+    // активируется дважды.
+    root.addEventListener('keydown', (event) => {
+      if (event.isComposing === true || event.shiftKey || event.altKey) return;
+      const enter = event.key === 'Enter';
+      const space = event.key === ' ' || event.key === 'Spacebar';
+      if (!enter && !space) return;
+      // Ctrl/Cmd+Enter — двойной жест; Ctrl/Cmd+Space не наш.
+      if ((event.ctrlKey || event.metaKey) && !enter) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pendingClick?.cancel();
+      pendingClick = null;
+      if (event.ctrlKey || event.metaKey) {
+        actions.onDoubleClick?.(id);
+        return;
+      }
+      actions.onClick?.(id);
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -658,6 +700,13 @@ export function createThoughtCloud(
   }
   root.dataset['id'] = input.id;
   root.tabIndex = 0;
+  // Вне карты облачко — фокусируемый узел-кнопка с именем мысли (требование
+  // 0d64d860): клавиатура и скринридер видят его как кнопку. На карте роль
+  // ведёт навигация холста, ARIA-кнопкой облачко там не объявляется.
+  if (profile !== 'canvas') {
+    root.setAttribute('role', 'button');
+    root.setAttribute('aria-label', input.title);
+  }
 
   // Состояние: неактуальная и помеченная на удаление читаются как «блёклая»
   // (08-ui-spec.md §2.2) — метка корзины поверх отличает вторую.
@@ -719,12 +768,18 @@ export function createThoughtCloud(
       (options.navigation ?? true) &&
       profile !== 'canvas' &&
       options.actions.onDoubleClick === undefined;
+    // Клавиатурный жест — только у профилей вне карты со списковой семантикой:
+    // `canvas` ведёт навигация холста, `graph` (мини-граф связей) имеет
+    // собственный контракт Enter/Space в `editor/mini-graph.ts`.
+    const keyboard = profile === 'tree' || profile === 'chip';
+    if (keyboard) root.setAttribute(CLOUD_KEYS_ATTR, '1');
     wireCloudGestures(
       root,
       input.id,
       navigationDoubleClick
         ? { ...options.actions, onDoubleClick: doubleClickFocusOnMap }
         : options.actions,
+      { keyboard },
     );
   }
   return root;

@@ -85,6 +85,14 @@ describe('полоса истории: чипы и «▾N» (ea1f9ac0)', () => {
     assert.deepEqual(opened, ['a'], 'чип под фокусом открыт');
   });
 
+  it('облачко с собственным клавиатурным жестом полоса не кликает (0d64d860)', () => {
+    // Фабрика облачка ставит `data-cloud-keys`: Enter/Space обрабатывает сам
+    // компонент, повторный `click()` полосы дал бы вторую активацию.
+    host.children[0]!.setAttribute('data-cloud-keys', '1');
+    assert.equal(runAction('strip.activate'), true, 'нажатие остаётся обработанным');
+    assert.deepEqual(opened, [], 'клика полосы нет — активирует компонент');
+  });
+
   it('←/→ переводят фокус по чипам без заворота на краях', () => {
     assert.equal(press('ArrowRight'), true);
     assert.equal(

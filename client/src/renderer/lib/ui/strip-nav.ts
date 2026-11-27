@@ -132,6 +132,10 @@ export function bindStripNav(spec: StripNavSpec): () => void {
     if (active === null || active === undefined) return false;
     if (active.closest('button, a[href], input, select, textarea') !== null) return false;
     if (active.getAttribute('contenteditable') === 'true') return false;
+    // Облачко мысли с собственным клавиатурным жестом (требование 0d64d860,
+    // атрибут выставляет `lib/thought-cloud.ts`): Enter/Space уже обработаны его
+    // element-scoped keydown — повторный `click()` дал бы вторую активацию.
+    if (active.hasAttribute('data-cloud-keys')) return true;
     active.click();
     return true;
   };
