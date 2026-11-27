@@ -1350,7 +1350,7 @@ function buildTabPane(id: EditorTabId): HTMLElement {
           collapsible: true,
           getCollapsed: () => getGroupHandle(group)?.collapsed() ?? false,
           setCollapsed: (collapsed) => {
-            setGroupExpanded(group, !collapsed);
+            setGroupExpanded(group, !collapsed, { persist: true });
           },
           isHidden: () =>
             group.isConnected === false || group.hidden || group.closest('.hidden') !== null,

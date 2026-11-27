@@ -394,6 +394,36 @@ describe('вкладка «Основное»: две зоны и сплитте
     }
   });
 
+  it('панельный уровень: свёртка с `persist` пишет store и L4 (задача 7a3e8ded)', async () => {
+    const h = await setup([taskRow()]);
+    try {
+      const { store } = await import('../src/renderer/state.js');
+      const { setGroupExpanded } = await import('../src/renderer/editor/group.js');
+      // Действие пользователя с панельного уровня (Space/Ctrl+↑/Enter) —
+      // `persist: true`: свёрнутость должна пережить перерисовку и перезагрузку.
+      assert.equal(
+        setGroupExpanded(h.groups[1] as unknown as HTMLElement, false, { persist: true }),
+        true,
+        'зона задач свёрнута',
+      );
+      assert.equal(
+        store.state.collapsedGroups['main.tasks'],
+        true,
+        'store помнит свёрнутость с панельного уровня',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const saved = uiStateWrites.find((write) => write.key === 'editor_collapsed_groups');
+      assert.ok(saved, 'свёрнутость с панельного уровня ушла в `editor_collapsed_groups`');
+      assert.equal(
+        JSON.parse(saved!.value)['main.tasks'],
+        true,
+        'в настройке свёрнутость зоны задач',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
   it('сохранённая свёрнутость восстанавливается при монтировании: сплиттера нет', async () => {
     const h = await setup([taskRow()], { collapsedGroups: { permanent: true } });
     try {

@@ -67,10 +67,7 @@
       "name": "focus-task-row",
       "click": {
         "selector": "[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]",
-        "at": [
-          120,
-          12
-        ]
+        "at": [120, 12]
       }
     },
     {
@@ -143,9 +140,7 @@
         "key": "ArrowUp",
         "code": "ArrowUp",
         "keyCode": 38,
-        "modifiers": [
-          "ctrl"
-        ]
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -167,6 +162,61 @@
         "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const a = document.activeElement; return [String(h?.getAttribute('aria-expanded') ?? '-'), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-')].join('|'); })()"
       },
       "expect": "true|workspace.editor.tasks|-"
+    },
+    {
+      "name": "f6-for-persist",
+      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+    },
+    {
+      "name": "space-collapse-for-persist",
+      "key": " "
+    },
+    {
+      "name": "collapsed-before-reload",
+      "probe": {
+        "name": "collapsedBeforeReload",
+        "expression": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'"
+      },
+      "expect": "false"
+    },
+    {
+      "name": "settle-collapse-persist",
+      "waitFor": { "expression": "true", "frames": 30 }
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-after-reload",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-network-open",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "home-visible-after-reload",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home-after-reload",
+      "eval": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); if (el === null) return 'no-cloud'; el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); return 'clicked'; })()"
+    },
+    {
+      "name": "tasks-declared-after-reload",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header') !== null"
+    },
+    {
+      "name": "collapsed-survives-reload",
+      "probe": {
+        "name": "collapsedAfterReload",
+        "expression": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'"
+      },
+      "expect": "false"
     }
   ]
 }

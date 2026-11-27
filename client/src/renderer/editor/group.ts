@@ -25,6 +25,8 @@ import { store } from '../state.js';
  * (задача 3054fe86) не требует повторного поиска по DOM и состояния в разметке.
  */
 const groupHandles = new WeakMap<HTMLElement, ReturnType<typeof collapsibleSection>>();
+/** id группы по её корню — для записи свёрнутости из программного пути. */
+const groupIds = new WeakMap<HTMLElement, string>();
 
 /** Callback fired when a group is collapsed/expanded (persistence hook). */
 export type CollapseChange = (groupId: string, collapsed: boolean) => void;
@@ -113,6 +115,7 @@ export function groupSection(spec: GroupSpec): HTMLElement {
     buildBody: () => spec.buildBody(),
   });
   groupHandles.set(handle.root, handle);
+  groupIds.set(handle.root, spec.id);
   // Заголовок группы — точка остановки Tab (замечание заказчика 2026-11-28,
   // задача 9f500b76): Tab выделяет группу, Enter/Space сворачивают и
   // разворачивают (клавиатура disclosure — общая, `wireDisclosureKeys` в
@@ -125,15 +128,27 @@ export function groupSection(spec: GroupSpec): HTMLElement {
 /**
  * Раскрыть/свернуть группу ПОМИМО клика по заголовку (задача 3054fe86: переход
  * к строке свойства может вести в свёрнутую группу «Свойства вне типа»).
- * Сохранённое предпочтение пользователя не переписывается — раскрытие нужно
- * текущему переходу. Событие `etn:toggled` шлётся как при клике: на нём держится
- * раскладка панели (сплиттеры/высоты групп).
+ * По умолчанию сохранённое предпочтение пользователя не переписывается —
+ * раскрытие нужно текущему переходу. `persist: true` — действие пользователя
+ * (панельный уровень F6: Space/Enter/Ctrl+↑↓, задача 7a3e8ded): состояние
+ * пишется в `store.state.collapsedGroups` и L4 через общий хук, иначе
+ * свёрнутость не переживает перерисовку и перезагрузку клиента. Событие
+ * `etn:toggled` шлётся как при клике: на нём держится раскладка панели
+ * (сплиттеры/высоты групп).
  */
-export function setGroupExpanded(root: HTMLElement, expanded: boolean): boolean {
+export function setGroupExpanded(
+  root: HTMLElement,
+  expanded: boolean,
+  options: { persist?: boolean } = {},
+): boolean {
   const handle = groupHandles.get(root);
   if (handle === undefined) return false;
   if (handle.collapsed() === !expanded) return true;
   handle.setCollapsed(!expanded);
+  if (options.persist === true) {
+    const groupId = groupIds.get(root);
+    if (groupId !== undefined) collapseChange?.(groupId, !expanded);
+  }
   root.dispatchEvent(new CustomEvent('etn:toggled', { detail: !expanded }));
   return true;
 }
