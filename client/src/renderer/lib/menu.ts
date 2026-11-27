@@ -11,15 +11,25 @@
  *
  * Одно готовое меню поддерживает один уровень hover-подменю, закрытие кликом
  * вне / Escape / потерей фокуса / изменением размера окна, флаги пункта
- * `disabled` / `danger` / `checked` и — по опции `keyboard` — клавиатурный
- * профиль списка выбора (↑/↓/Enter, ARIA `listbox`/`option`, 0.15.4,
- * ADR 8f0e9412). Потребители: меню тулбара, меню мысли холста и редактора, меню
- * сортировки зон, панель выделения, меню списков.
+ * `disabled` / `danger` / `checked` и клавиатурный профиль списка выбора
+ * (↑/↓/→/←/Enter/Esc, ARIA `listbox`/`option`, 0.15.4, ADR 8f0e9412).
+ * Клавиатура — УМОЛЧАНИЕ любого меню (требование 77319b3a, задача 611d47d1):
+ * меню, открытое мышью, тоже отвечает на клавиши; отказ — осознанный
+ * `keyboard: false` с обоснованием в месте вызова (белый список сторожа
+ * `guard-menu-keyboard`). Потребители: меню тулбара, меню мысли холста и
+ * редактора, меню сортировки зон, панель выделения, меню списков.
+ *
+ * Позиционирование — `@floating-ui/dom` (задача 611d47d1): точка открытия —
+ * виртуальный якорь, `flip` разворачивает меню над точкой у нижнего края окна,
+ * `shift` сдвигает внутрь окна у боковых. Отдельного модуля-фасада нет: меню —
+ * собственный модуль рендерера (пункт 11 тех.проекта), а не вендорская
+ * Web Component (ADR 03eb2c61).
  *
  * Строк интерфейса у словаря нет: подпись пункта задаёт потребитель (при
  * переводе — `t('…')` из `lib/i18n.ts`).
  */
 
+import { computePosition, flip, offset, shift } from '@floating-ui/dom';
 import { div, el, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
 import {
@@ -60,20 +70,41 @@ export interface MenuItem {
 export const MENU_SEPARATOR: MenuItem = { label: '—' };
 
 /**
+ * Якорь позиционирования меню: элемент и выравнивание по его краю.
+ * `align: 'end'` — правый край меню по правому краю якоря (кнопка `▾N` у
+ * правой границы окна), `'start'` (по умолчанию) — по левому.
+ */
+export interface MenuAnchor {
+  element: Element;
+  align?: 'start' | 'end';
+}
+
+/**
  * Опции готового меню (профили поведения).
  *
  * `keyboard` — клавиатурная навигация по строкам (0.15.4, ADR 8f0e9412,
  * элемент 50299ca1 «Список выбора привязки дневниковой записи»): ↑/↓ двигают
- * подсвеченный пункт с пропуском недоступных, Enter выбирает его, текущий пункт
- * подсвечен, контейнер — ARIA `listbox`, строки — `option` с `aria-selected`.
- * Клавиши гасятся в СУЩЕСТВУЮЩЕМ capture-слушателе ({@link showMenuAt}) с
- * `stopImmediatePropagation`: иначе стрелки одновременно двигали бы список
- * результатов/холст под меню (сторож `guard-keymap-single-point` — второй
- * слушатель здесь не заводится).
+ * подсвеченный пункт с пропуском недоступных, →/Enter/Space раскрывают подменю,
+ * ← закрывает подменю, Enter выбирает его, текущий пункт подсвечен, контейнер —
+ * ARIA `listbox`, строки — `option` с `aria-selected`. С задачи 611d47d1
+ * (требование 77319b3a) профиль ВКЛЮЧЁН ПО УМОЛЧАНИЮ; отказ — только
+ * `keyboard: false` с обоснованием в коде и записью в белом списке сторожа
+ * `guard-menu-keyboard`. Клавиши гасятся в СУЩЕСТВУЮЩЕМ capture-слушателе
+ * ({@link showMenuAt}) с `stopImmediatePropagation`: иначе стрелки одновременно
+ * двигали бы список результатов/холст под меню (сторож
+ * `guard-keymap-single-point` — второй слушатель здесь не заводится).
  */
 export interface MenuOptions {
-  /** Клавиатурный профиль списка выбора (↑/↓/Enter, ARIA listbox/option). */
+  /**
+   * Клавиатурный профиль списка выбора. По умолчанию `true`; `false` —
+   * осознанный отказ (обоснование обязательно, см. сторож).
+   */
   keyboard?: boolean;
+  /**
+   * Якорь меню — элемент, к которому оно привязано (кнопка `▾N`, кнопка
+   * панели). Не задан — меню ставится по точке `(x, y)` открытия.
+   */
+  anchor?: MenuAnchor;
   /**
    * Владелец меню — метка источника, который его открыл (`reminder-flag` и т. п.).
    * Нужна, чтобы фоновое обновление компонента закрывало ТОЛЬКО своё меню:
@@ -454,14 +485,82 @@ function setupMenuKeyboard(root: HTMLElement): MenuKeyboard {
   };
 }
 
+/** Отступ меню от краёв окна (прежняя семантика ограничения позиции). */
+export const MENU_VIEWPORT_PADDING = 4;
+
+/** Зазор между меню и якорем-элементом (прежние `+2`/`+4` в местах вызова). */
+export const MENU_ANCHOR_GAP = 4;
+
+/** Прямоугольник точки открытия для floating-ui (нулевой размер). */
+function pointRect(
+  x: number,
+  y: number,
+): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+} {
+  return { x, y, width: 0, height: 0, top: y, right: x, bottom: y, left: x };
+}
+
+/**
+ * Позиционирует открытое меню по точке открытия (задача 611d47d1).
+ *
+ * Точка — виртуальный якорь: `flip` разворачивает меню НАД точкой, если снизу
+ * оно не помещается в окно, `shift` сдвигает его внутрь окна у боковых краёв;
+ * `strategy: 'fixed'` совпадает с CSS (`.menu { position: fixed }`). Без
+ * layout-окружения (тестовая DOM-заглушка без `getComputedStyle`) действует
+ * прежнее простое ограничение по размеру окна — тесты видят ту же функцию
+ * позиционирования, но без расчёта геометрии.
+ */
+export function placeMenuAt(
+  root: HTMLElement,
+  x: number,
+  y: number,
+  anchorOptions?: MenuAnchor,
+): void {
+  const rect = root.getBoundingClientRect();
+  const clamp = (): void => {
+    root.style.left = `${Math.max(MENU_VIEWPORT_PADDING, Math.min(x, window.innerWidth - rect.width - MENU_VIEWPORT_PADDING))}px`;
+    root.style.top = `${Math.max(MENU_VIEWPORT_PADDING, Math.min(y, window.innerHeight - rect.height - MENU_VIEWPORT_PADDING))}px`;
+  };
+  if (typeof globalThis.getComputedStyle !== 'function') {
+    clamp();
+    return;
+  }
+  const reference: Element | { getBoundingClientRect: () => ReturnType<typeof pointRect> } =
+    anchorOptions?.element ?? { getBoundingClientRect: () => pointRect(x, y) };
+  const placement = anchorOptions?.align === 'end' ? 'bottom-end' : 'bottom-start';
+  void computePosition(reference, root, {
+    placement,
+    strategy: 'fixed',
+    middleware: [
+      offset(anchorOptions === undefined ? 0 : MENU_ANCHOR_GAP),
+      flip({ padding: MENU_VIEWPORT_PADDING }),
+      shift({ padding: MENU_VIEWPORT_PADDING }),
+    ],
+  })
+    .then(({ x: left, y: top }) => {
+      root.style.left = `${Math.round(left)}px`;
+      root.style.top = `${Math.round(top)}px`;
+    })
+    .catch(clamp);
+}
+
 /**
  * Shows a menu at viewport coordinates and returns its root element (so the
  * caller can wire extra behaviour onto the rows, e.g. drag sources).
  * Coordinates are clamped to the viewport and the menu is closed on outside
  * click, Escape, blur or window resize.
  *
- * `options.keyboard` включает клавиатурный профиль списка выбора (0.15.4,
- * ADR 8f0e9412): ↑/↓/Enter обслуживает ТОТ ЖЕ capture-слушатель ниже.
+ * Клавиатурный профиль списка выбора включён ПО УМОЛЧАНИЮ (требование
+ * 77319b3a, задача 611d47d1): ↑/↓/→/←/Enter/Esc обслуживает ТОТ ЖЕ
+ * capture-слушатель ниже. `keyboard: false` — осознанный отказ с обоснованием.
  */
 export function showMenuAt(
   x: number,
@@ -474,11 +573,9 @@ export function showMenuAt(
   document.body.append(root);
   roots.push(root);
   currentOwner = options.owner ?? null;
-  const keyboard = options.keyboard === true ? setupMenuKeyboard(root) : null;
+  const keyboard = options.keyboard === false ? null : setupMenuKeyboard(root);
 
-  const rect = root.getBoundingClientRect();
-  root.style.left = `${Math.max(4, Math.min(x, window.innerWidth - rect.width - 4))}px`;
-  root.style.top = `${Math.max(4, Math.min(y, window.innerHeight - rect.height - 4))}px`;
+  placeMenuAt(root, x, y, options.anchor);
 
   const onDown = (event: MouseEvent): void => {
     if (!root.contains(event.target as Node)) closeMenu();

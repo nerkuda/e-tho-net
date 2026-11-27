@@ -259,31 +259,6 @@
   display: none;
 }
 
-.tab-overflow-dropdown {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 4px 12px var(--shadow-xs-c);
-  min-width: 220px;
-  padding: 4px;
-  z-index: 1000;
-}
-
-.tab-overflow-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-}
-
-.tab-overflow-label {
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-}
-
 .tab-ghost {
   background: var(--surface-2);
   border: 1px solid var(--border);

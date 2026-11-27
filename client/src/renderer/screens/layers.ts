@@ -136,9 +136,7 @@ export function wireLayerMenu(handles: WorkspaceHandles): void {
       } catch {
         // Offline — show the last known list.
       }
-      showMenuAt(rect.left, rect.bottom + 4, buildLayerMenuItems(networkId, layers), {
-        keyboard: true,
-      });
+      showMenuAt(rect.left, rect.bottom + 4, buildLayerMenuItems(networkId, layers));
     })();
   });
 }

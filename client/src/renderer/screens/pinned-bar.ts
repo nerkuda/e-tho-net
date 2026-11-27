@@ -256,7 +256,7 @@ function openOverflowMenu(restIds: string[], refs: Map<string, ThoughtRef>): voi
   const buttonRect = host?.querySelector<HTMLElement>('.pinned-more')?.getBoundingClientRect();
   const x = buttonRect?.left ?? 8;
   const y = (buttonRect?.bottom ?? 56) + 4;
-  const root = showMenuAt(x, y, items, { keyboard: true });
+  const root = showMenuAt(x, y, items);
   root.classList.add('pinned-menu');
   for (const row of root.querySelectorAll<HTMLElement>('.menu-item')) {
     const rowId = row.dataset['dragId'];

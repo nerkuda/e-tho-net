@@ -28,6 +28,7 @@ import { iconButton, uiButton } from './ui/button.js';
 import { fieldInput, fieldRow } from './ui/field.js';
 import { isFooterErrorLine, type ErrorAddress } from './ui/messages.js';
 import { uiTabs, type TabsHandle } from './ui/tabs.js';
+import { createFocusTrap, type FocusTrap } from 'focus-trap';
 import { FOCUS_ANCHOR_ATTR, FOCUS_ANCHOR_SELECTOR } from './ui/focus-anchor.js';
 import {
   binding,
@@ -570,10 +571,13 @@ function tabStopRank(node: Element): number | null {
 
 /**
  * Все фокусируемые потомки диалога в НАТИВНОМ порядке табуляции — для ловушки
- * Tab. Положительный `tabindex` идёт впереди нулевого и сортируется по
- * возрастанию; элементы с нулевым рангом — в порядке DOM (`Array.sort` в Node
- * стабильна). Порядок совпадает с браузерной последовательностью фокуса, иначе
- * Tab «перепрыгивал» бы элементы (ошибка ed26b7a3).
+ * Tab и выбора дефолтного элемента. Положительный `tabindex` идёт впереди
+ * нулевого и сортируется по возрастанию; элементы с нулевым рангом — в порядке
+ * DOM (`Array.sort` в Node стабильна). Порядок совпадает с браузерной
+ * последовательностью фокуса, иначе Tab «перепрыгивал» бы элементы (ошибка
+ * ed26b7a3). Реализация своя, а не `tabbable`: в тестовом DOM-шиме у узлов нет
+ * раскладки, и библиотека отбрасывает реальные поля (проверено на 30 тестах
+ * диалогов); `tabbable` работает внутри `focus-trap` на живом клиенте.
  */
 export function collectFocusables(root: Element): HTMLElement[] {
   const out: Array<{ el: HTMLElement; rank: number }> = [];
@@ -618,24 +622,26 @@ function footerButtons(box: Element): HTMLButtonElement[] {
  * может переопределить выбор своим `onMount` — он вызывается после.
  */
 function focusOpenedDialog(backdrop: HTMLElement, box: HTMLElement): void {
+  defaultDialogFocus(backdrop, box).focus();
+}
+
+/**
+ * Дефолтный элемент фокуса диалога: первое текстовое поле → первая кнопка
+ * панели кнопок → любой фокусируемый элемент → сам бокс (`tabindex="-1"`).
+ * Вынесено из {@link focusOpenedDialog}, чтобы та же точка выбора служила
+ * `initialFocus` для `focus-trap` (задача 611d47d1): библиотека и собственный
+ * фолбэк ставят фокус в ОДИН и тот же элемент.
+ */
+function defaultDialogFocus(backdrop: HTMLElement, box: HTMLElement): HTMLElement {
   const text = firstTextField(backdrop);
-  if (text !== null) {
-    text.focus();
-    return;
-  }
+  if (text !== null) return text;
   const buttons = footerButtons(box);
   const firstButton = buttons[0];
-  if (firstButton !== undefined) {
-    firstButton.focus();
-    return;
-  }
+  if (firstButton !== undefined) return firstButton;
   const focusables = collectFocusables(box);
   const firstFocusable = focusables[0];
-  if (firstFocusable !== undefined) {
-    firstFocusable.focus();
-    return;
-  }
-  box.focus();
+  if (firstFocusable !== undefined) return firstFocusable;
+  return box;
 }
 
 /**
@@ -725,6 +731,25 @@ function restoreFocus(
     return;
   }
 }
+
+/**
+ * Поддерживает ли окружение библиотечную фокус-ловушку `focus-trap`.
+ *
+ * В тестовом DOM-шиме селекторный движок узлов неполон (`:not([type=hidden])`
+ * и подобные), и `tabbable` внутри библиотеки не находит реальные поля —
+ * поэтому там работает собственный Tab-цикл реестра (он же покрыт тестами
+ * `dialog-focus-stack`/`dialog-shortcuts`). В живом клиенте (Chromium) ловушку
+ * держит `focus-trap` (задача 611d47d1, решение заказчика по библиотекам:
+ * `tabbable` + `focus-trap`).
+ */
+function supportsFocusTrap(): boolean {
+  const carrier = globalThis as { getComputedStyle?: unknown };
+  const treeWalker = (document as { createTreeWalker?: unknown }).createTreeWalker;
+  return typeof carrier.getComputedStyle === 'function' && typeof treeWalker === 'function';
+}
+
+/** Ловушки фокуса открытых диалогов — стопка LIFO: нижние на паузе. */
+const focusTraps: FocusTrap[] = [];
 
 /**
  * Shows a modal dialog. Returns its close function. Opening while another
@@ -891,6 +916,8 @@ export function showDialog(opts: DialogOptions): () => void {
   /** Снятие контекста клавиатуры диалога (задача 103d39f5). */
   let releaseDialogKeys: (() => void) | null = null;
   let dialogContextId: string | null = null;
+  /** Ловушка фокуса этого диалога (`focus-trap`, живой клиент; `null` — шим). */
+  let focusTrap: FocusTrap | null = null;
   /**
    * Единственная точка закрытия диалога: снимает его со стопки, отписывает
    * слушатели, возвращает фокус и зовёт `onClose`, затем убирает подложку из
@@ -926,6 +953,16 @@ export function showDialog(opts: DialogOptions): () => void {
     dialogKeys.delete(backdrop);
     releaseDialogKeys?.();
     releaseDialogKeys = null;
+    // Снимаем ловушку фокуса до возврата фокуса владельцу: `focus-trap` не
+    // возвращает фокус сам (`returnFocusOnDeactivate: false`), это делает
+    // `restoreFocus` ниже. Ловушка диалога ниже — снимается с паузы.
+    if (focusTrap !== null) {
+      focusTrap.deactivate();
+      const trapIndex = focusTraps.indexOf(focusTrap);
+      if (trapIndex >= 0) focusTraps.splice(trapIndex, 1);
+      focusTraps[focusTraps.length - 1]?.unpause();
+      focusTrap = null;
+    }
     if (dialogContextId !== null) {
       undefineKeyContext(dialogContextId);
       dialogContextId = null;
@@ -1147,6 +1184,11 @@ export function showDialog(opts: DialogOptions): () => void {
   // Идентификатор уникален для инстанса: у стопки диалогов у каждого свой
   // набор замыканий, а приоритет задаёт порядок контекстов (строгий LIFO).
   registerDialogActions();
+  // Библиотечная фокус-ловушка доступна только в живом окружении (см.
+  // `supportsFocusTrap`); решение принимается ДО регистрации привязок: при
+  // активной ловушке собственный Tab-цикл не регистрируется, иначе Tab
+  // обработали бы двое (двойной шаг фокуса).
+  const usesFocusTrap = supportsFocusTrap();
   const contextId = `dialog-${(dialogContextSeq += 1)}`;
   dialogContextId = contextId;
   defineKeyContext({
@@ -1156,7 +1198,10 @@ export function showDialog(opts: DialogOptions): () => void {
       binding('dialog.confirm', handleConfirm),
       binding('dialog.apply', handleApply),
       binding('dialog.applyAndFocus', handleApplyAndFocus),
-      binding('dialog.cycleFocus', handleCycleFocus),
+      // Tab-цикл: в живом клиенте его держит `focus-trap` (ниже), а
+      // реестровый обработчик остаётся фолбэком для тестового DOM-шима, где
+      // библиотека не видит фокусируемых узлов.
+      ...(usesFocusTrap ? [] : [binding('dialog.cycleFocus', handleCycleFocus)]),
       binding('dialog.moveFocus', handleMoveFocus),
     ],
   });
@@ -1176,6 +1221,27 @@ export function showDialog(opts: DialogOptions): () => void {
     else focusOpenedDialog(backdrop, box);
   }
   opts.onMount?.(close, box);
+  // Ловушка фокуса библиотекой (задача 611d47d1, решение по библиотекам):
+  // `focus-trap` держит Tab/Shift+Tab внутри диалога и ставит `initialFocus` в
+  // дефолтный элемент диалога — тот же, что выбрал бы собственный цикл. Нижние
+  // диалоги стопки на паузе: пока открыт верхний, фокус принадлежит ему.
+  if (usesFocusTrap) {
+    focusTrap = createFocusTrap(box, {
+      escapeDeactivates: false,
+      clickOutsideDeactivates: false,
+      allowOutsideClick: true,
+      returnFocusOnDeactivate: false,
+      fallbackFocus: box,
+      initialFocus: () =>
+        box.contains(document.activeElement)
+          ? (document.activeElement as HTMLElement)
+          : defaultDialogFocus(backdrop, box),
+      tabbableOptions: { displayCheck: 'none' },
+    });
+    focusTraps[focusTraps.length - 1]?.pause();
+    focusTraps.push(focusTrap);
+    focusTrap.activate();
+  }
   return close;
 }
 

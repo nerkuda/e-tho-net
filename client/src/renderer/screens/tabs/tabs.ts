@@ -17,6 +17,7 @@ import { t } from '../../lib/i18n.js';
 import { div, el, setTooltip, span } from '../../lib/dom.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { bindStripNav } from '../../lib/ui/strip-nav.js';
+import { MENU_SEPARATOR, menuAction, menuSubmenu } from '../../lib/menu.js';
 import { confirmDialog } from '../../lib/dialog.js';
 import { etn } from '../../lib/etn.js';
 import { store } from '../../state.js';
@@ -239,25 +240,27 @@ function render(elements: StripElements<TabDto> & { reserveButton: HTMLButtonEle
     // иначе при первом ренде до того, как `recomputeOverflow` обновит
     // `elements.hidden`, в дропдауне окажется пустой снимок.
     elements.overflowButton = buildOverflowButton(elements.overflowButton, () => elements.hidden, {
-      renderRow: (tab, close) => {
-        const row = el('div', 'tab-overflow-row');
-        const label = el('span', 'tab-overflow-label', networkShort(tab.network_id));
-        const activateBtn = el('button', 'link-btn', t('tabs.aktivirovat')) as HTMLButtonElement;
-        activateBtn.type = 'button';
-        activateBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          void activateTab(tab.tab_id);
-          close();
-        });
-        const closeBtn = el('button', 'link-btn', t('actions.close')) as HTMLButtonElement;
-        closeBtn.type = 'button';
-        closeBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          void closeTab(tab.tab_id);
-          close();
-        });
-        row.append(label, activateBtn, closeBtn);
-        return row;
+      // Пункт меню на скрытую вкладку: Enter/клик активирует её — тот же
+      // состав, что у видимых кнопок полосы, но через общее меню (задача
+      // 611d47d1): стрелки/Enter/Esc дают клавиатурный профиль фабрики.
+      toMenuItem: (tab) =>
+        menuAction(networkLabel(tab.network_id), () => void activateTab(tab.tab_id)),
+      // Закрытие скрытой вкладки — действием над списком, а не второй кнопкой
+      // в строке: строка меню — сама кнопка, вложенные кнопки в ней недопустимы.
+      extraItems: () => {
+        const hidden = elements.hidden;
+        if (hidden.length === 0) return [];
+        return [
+          MENU_SEPARATOR,
+          menuSubmenu(
+            t('tabs.closeTab'),
+            hidden.map((tab) =>
+              menuAction(networkLabel(tab.network_id), () => void closeTab(tab.tab_id), {
+                danger: true,
+              }),
+            ),
+          ),
+        ];
       },
     });
   }
@@ -270,11 +273,6 @@ function render(elements: StripElements<TabDto> & { reserveButton: HTMLButtonEle
       : (elements.visible.find((b) => b.dataset['tabId'] === focusedBefore) ?? null);
   applyTabStops(elements, restored);
   if (restored !== null) restored.focus();
-}
-
-/** Short network id for the overflow dropdown label. */
-function networkShort(networkId: string): string {
-  return networkId.length <= 8 ? networkId : `${networkId.slice(0, 8)}…`;
 }
 
 /** Builds the button element for one tab. */

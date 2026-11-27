@@ -1,0 +1,346 @@
+{
+  "name": "611d47d1-menu-factory",
+  "description": "Приёмочная проба задачи 611d47d1: меню фабрики клавиатурное по умолчанию (мышь не требуется), Esc — ровно верхний слой, ▾N табов открывает меню и переключает скрытую вкладку, пикер сети закрывается Esc, меню у правого края остаётся в окне (floating-ui), диалог из меню забирает фокус и удерживает Tab (focus-trap).",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": {
+        "expression": "document.querySelector(\"input[placeholder^='http']\") !== null",
+        "frames": 2
+      }
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": {
+        "expression": "document.querySelector('.canvas.view-host') !== null && document.querySelector('[role=\"tablist\"]') !== null",
+        "frames": 3
+      }
+    },
+    {
+      "name": "cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "menu-open",
+      "expect": "ok",
+      "probe": {
+        "name": "menuOpen",
+        "expression": "(() => { const el = document.querySelector('.cloud[data-id=\"{{homeId}}\"]'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 })); return document.querySelector('.menu') !== null ? 'ok' : 'no-menu'; })()"
+      }
+    },
+    {
+      "name": "keyboard-cursor-on-first",
+      "expect": 0,
+      "probe": {
+        "name": "keyboardCursorOnFirst",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; return rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); })()"
+      }
+    },
+    {
+      "name": "arrow-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "keyboard-cursor-moved",
+      "expect": true,
+      "probe": {
+        "name": "keyboardCursorMoved",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; return rows.findIndex((r) => r.getAttribute('aria-selected') === 'true') > 0; })()"
+      }
+    },
+    {
+      "name": "escape-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "open-tabs-for-overflow",
+      "timeout": 60000,
+      "expect": "ok",
+      "probe": {
+        "name": "openTabsForOverflow",
+        "expression": "(async () => { for (let i = 0; i < 5; i += 1) await window.etn.tabs.open('{{networkId}}'); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "overflow-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.tab-overflow:not([hidden])') !== null"
+    },
+    {
+      "name": "overflow-click",
+      "expect": "ok",
+      "probe": {
+        "name": "overflowClick",
+        "expression": "(() => { const btn = document.querySelector('.tab-overflow:not([hidden])'); if (btn === null) return 'no-overflow'; btn.click(); return document.querySelector('.menu') !== null ? 'ok' : 'no-menu'; })()"
+      }
+    },
+    {
+      "name": "overflow-menu-inside-window",
+      "expect": true,
+      "probe": {
+        "name": "overflowMenuInsideWindow",
+        "expression": "(() => { const m = document.querySelector('.menu'); if (m === null) return false; const r = m.getBoundingClientRect(); return r.right <= window.innerWidth + 0.5 && r.left >= -0.5; })()"
+      }
+    },
+    {
+      "name": "overflow-cursor-and-enter",
+      "probe": {
+        "name": "overflowCursorAndEnter",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return idx + '|' + (rows[idx]?.textContent ?? '').trim(); })()"
+      }
+    },
+    {
+      "name": "overflow-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "overflow-menu-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "open-net-menu",
+      "probe": {
+        "name": "openNetMenu",
+        "expression": "(() => { const list = [...document.querySelectorAll('[data-menu-trigger]')]; const btn = list[list.length - 1]; if (btn === undefined) return 'no-trigger'; btn.click(); const menu = document.querySelector('.menu'); return menu !== null ? 'ok' : 'no-menu'; })()"
+      }
+    },
+    {
+      "name": "net-menu-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "net-menu-down-1",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "net-menu-down-2",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "net-menu-down-3",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "net-menu-down-4",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "net-menu-cursor",
+      "expect": true,
+      "probe": {
+        "name": "netMenuCursor",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return /settings/i.test(rows[idx]?.textContent ?? ''); })()"
+      }
+    },
+    {
+      "name": "net-menu-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-box') !== null"
+    },
+    {
+      "name": "dialog-focus-inside",
+      "expect": true,
+      "probe": {
+        "name": "dialogFocusInside",
+        "expression": "(() => { const a = document.activeElement; const box = document.querySelector('.dialog-box'); return box !== null && a !== null && box.contains(a); })()"
+      }
+    },
+    {
+      "name": "tab-probe-install",
+      "expect": "ok",
+      "probe": {
+        "name": "tabProbeInstall",
+        "expression": "(() => { const box = document.querySelector('.dialog-box'); if (box === null) return 'no-dialog'; const nodes = [...box.querySelectorAll('button, input, select, textarea, a[href]')].filter((n) => typeof n.getClientRects === 'function' && n.getClientRects().length > 0); nodes.forEach((n, i) => { n.dataset.probeId = 'f' + i; }); window.__tabSeq = []; if (window.__tabProbeInstalled !== true) { window.__tabProbeInstalled = true; window.addEventListener('keydown', (event) => { if (event.key !== 'Tab') return; const before = document.activeElement?.dataset?.probeId ?? 'outside'; setTimeout(() => { window.__tabSeq.push(before + '>' + (document.activeElement?.dataset?.probeId ?? 'outside')); }, 0); }, true); } return 'ok'; })()"
+      }
+    },
+    {
+      "name": "tab-1",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-2",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-3",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-4",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-5",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-6",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-7",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-8",
+      "key": {
+        "key": "Tab",
+        "code": "Tab",
+        "keyCode": 9
+      }
+    },
+    {
+      "name": "tab-single-step",
+      "expect": true,
+      "probe": {
+        "name": "tabSingleStep",
+        "expression": "(() => { const seq = window.__tabSeq ?? []; if (seq.length === 0) return false; return seq.every((pair) => { const [from, to] = pair.split('>'); if (to === 'outside') return false; const a = Number(from.slice(1)); const b = Number(to.slice(1)); return Number.isFinite(a) && b === a + 1; }); })()"
+      }
+    },
+    {
+      "name": "focus-trap-holds",
+      "expect": true,
+      "probe": {
+        "name": "focusTrapHolds",
+        "expression": "(() => { const a = document.activeElement; const box = document.querySelector('.dialog-box'); return box !== null && a !== null && box.contains(a); })()"
+      }
+    },
+    {
+      "name": "close-dialog",
+      "key": "Escape"
+    },
+    {
+      "name": "dialog-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-box') === null"
+    },
+    {
+      "name": "open-picker",
+      "expect": "ok",
+      "probe": {
+        "name": "openPicker",
+        "expression": "(() => { const plus = [...document.querySelectorAll('.tab-plus')][0]; if (plus === undefined) return 'no-plus'; plus.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "picker-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.picker-card') !== null && document.querySelector('.workspace-picker:not(.hidden), .picker-card') !== null"
+    },
+    {
+      "name": "picker-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "picker-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.workspace-picker') !== null && document.querySelector('.workspace-picker').classList.contains('hidden')"
+    },
+    {
+      "name": "visibility",
+      "probe": {
+        "name": "visibility",
+        "expression": "document.visibilityState + '|' + String(document.hasFocus())"
+      }
+    }
+  ]
+}

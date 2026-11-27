@@ -29,6 +29,7 @@ import type { NetworkListItem } from '@etn/shared';
 import { upsertTab } from './tab-state.js';
 import { refreshTabAccessibility } from './tab-accessibility.js';
 import { beginWorkspaceTransition, endWorkspaceTransition } from '../workspace-transition.js';
+import { pushKeyOverlay, type KeyOverlayHandle } from '../../lib/keymap.js';
 import { uiButton } from '../../lib/ui/button.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { badge } from '../../lib/ui/badge.js';
@@ -94,7 +95,10 @@ export function mountPicker(host: HTMLElement): () => void {
       return;
     }
     for (const net of networks) {
-      const item = div('network-item');
+      // Карточка сети — настоящая кнопка (задача 611d47d1): Tab обходит список,
+      // Enter/Space выбирают сеть нативно, без самодельного keydown-диспетчера.
+      const item = el('button', 'network-item') as HTMLButtonElement;
+      item.type = 'button';
       const info = div('network-info');
       info.append(span(net.display_name, 'network-name'));
       info.append(el('p', 'muted', t('networks.owner2', net.owner.display_name ?? net.owner.id)));
@@ -230,12 +234,19 @@ export function mountPicker(host: HTMLElement): () => void {
   // Refresh the list when the picker becomes visible; reload tab-strip data
   // too so newly revoked memberships surface as «блеклые» tabs.
   let lastOpen = false;
+  /** Слой Escape пикера: закрывается верхним из реестра (сценарий e4b7fd90). */
+  let escapeOverlay: KeyOverlayHandle | null = null;
   const update = (): void => {
     const open = store.state.pickerOpen;
     host.classList.toggle('hidden', !open);
     if (open && !lastOpen) {
+      escapeOverlay ??= pushKeyOverlay({ id: 'picker', onEscape: () => closePicker() });
       void load();
       void refreshTabAccessibility();
+    }
+    if (!open && escapeOverlay !== null) {
+      escapeOverlay.release();
+      escapeOverlay = null;
     }
     lastOpen = open;
   };

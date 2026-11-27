@@ -16,11 +16,10 @@
  *
  * The function is fully generic over the item type: callers pass `allItems`
  * (the source of truth — e.g. `store.state.tabs` or the editor's TABS array)
- * and a `renderRow` callback that produces a dropdown row DOM. The callback
- * itself decides which actions to expose (e.g. «Активировать»/«Закрыть» for
- * workspace tabs, just a clickable label for editor tabs).
+ * and a `toMenuItem` callback that turns a hidden item into a dictionary row
+ * (`lib/menu.ts`). The callback decides the action (workspace tabs activate
+ * the tab, editor tabs switch the editor tab).
  */
-import { el } from '../../lib/dom.js';
 import { t } from '../../lib/i18n.js';
 import { closeMenu, showMenuAt, type MenuItem } from '../../lib/menu.js';
 
@@ -175,31 +174,24 @@ export function recomputeOverflow<T>(
 }
 
 /**
- * Чем наполняется выпадающая панель `[▾N]` — два вида строк:
- *
- * - `renderRow` — самодельный дропдаун вкладок рабочего стола (строки с
- *   вложенными кнопками «Активировать»/«Закрыть», `.tab-overflow-dropdown`);
- * - `toMenuItem` — меню общего словаря (`lib/menu.ts`): клавиатурный профиль
- *   `keyboard: true`, ARIA-роли, закрытие по уходу фокуса. Так живёт `[▾N]`
- *   панели вкладок редактора: у него строки простые (название вкладки), и
- *   общее меню давало бы весь профиль без своего кода.
- *
- * Перечень закрыт намеренно: третий вид строк заводить в этом модуле нельзя —
- * либо строка словаря, либо самодельный ряд, но не второй дропдаун.
+ * Чем наполняется выпадающее меню `[▾N]`: пункт общего словаря (`lib/menu.ts`)
+ * на каждый скрытый элемент полосы. Самодельного дропдауна больше нет —
+ * `▾N` открывает ту же фабрику меню, что и остальные поверхности (задача
+ * 611d47d1, требование 77319b3a: клавиатурный профиль по умолчанию).
  */
-export type OverflowContent<T> =
-  | {
-      /** Строка самодельного дропдауна; `close` убирает панель. */
-      readonly renderRow: (item: T, close: () => void) => HTMLElement;
-    }
-  | {
-      /** Пункт общего меню на скрытый элемент полосы. */
-      readonly toMenuItem: (item: T) => MenuItem;
-    };
+export type OverflowContent<T> = {
+  /** Пункт общего меню на скрытый элемент полосы. */
+  readonly toMenuItem: (item: T) => MenuItem;
+  /**
+   * Дополнительные пункты ПОСЛЕ разделителя (например, действия над всем
+   * списком скрытых элементов). Не заданы — меню только из элементов.
+   */
+  readonly extraItems?: () => MenuItem[];
+};
 
 /**
- * Wires the overflow button: clicking opens a dropdown listing every hidden
- * item with rows built by `content`. Subsequent clicks toggle the dropdown.
+ * Wires the overflow button: clicking opens the shared menu listing every
+ * hidden item as a dictionary row. Subsequent clicks toggle the menu.
  *
  * Returns the live button (a fresh clone — the previous one was detached via
  * `replaceWith` to reset any wired handler). The caller MUST update its
@@ -209,11 +201,11 @@ export type OverflowContent<T> =
  *
  * `getHidden` is called LAZILY on every click — it must return the live
  * `elements.hidden` array. The caller passes a getter (not the array itself)
- * because the dropdown's contents can change between renders: e.g. the
+ * because the menu's contents can change between renders: e.g. the
  * editor mounts the tab strip while `tabBar` is detached, so the very first
  * `recomputeOverflow` is an early return (`clientWidth === 0`) and
  * `elements.hidden` is still `[]`. The click handler is wired with that
- * empty snapshot if the array is captured directly — every later dropdown
+ * empty snapshot if the array is captured directly — every later menu
  * opens empty even after ResizeObserver populates `elements.hidden`. The
  * getter sidesteps the stale-snapshot trap by re-reading at click time.
  */
@@ -225,86 +217,27 @@ export function buildOverflowButton<T>(
   // Tear down any previously wired handler so we don't stack listeners.
   const clone = overflowBtn.cloneNode(true) as HTMLButtonElement;
   overflowBtn.replaceWith(clone);
-  let open = false;
-  let dropdown: HTMLDivElement | null = null;
-  /** Открытое нами меню (режим `toMenuItem`): нужно для переключения кликом. */
+  /** Открытое нами меню: нужно для переключения кликом. */
   let menuRoot: HTMLElement | null = null;
-
-  const close = (): void => {
-    if (dropdown !== null) {
-      dropdown.remove();
-      dropdown = null;
-    }
-    open = false;
-    document.removeEventListener('click', onDocClick, true);
-  };
-
-  const onDocClick = (event: MouseEvent): void => {
-    const target = event.target as Node | null;
-    if (target === null) return;
-    if (dropdown !== null && dropdown.contains(target)) return;
-    if (clone.contains(target)) return;
-    close();
-  };
 
   clone.addEventListener('click', (event) => {
     event.stopPropagation();
-    if ('toMenuItem' in content) {
-      // Переключение: повторный клик по кнопке закрывает уже открытое её меню.
-      if (menuRoot !== null && menuRoot.isConnected) {
-        closeMenu();
-        menuRoot = null;
-        return;
-      }
-      const items = getHidden().map((item) => content.toMenuItem(item));
-      if (items.length === 0) return;
-      const rect = clone.getBoundingClientRect();
-      const root = showMenuAt(rect.left, rect.bottom + 4, items, { keyboard: true });
-      // Правый край меню — по правому краю кнопки: `▾N` стоит у правой границы
-      // полосы, и выравнивание по левому краю уводило меню за окно (та же
-      // причина, что у прежнего дропдауна ниже).
-      const width = root.getBoundingClientRect().width;
-      const viewport = document.documentElement.clientWidth;
-      root.style.left = `${Math.max(4, Math.min(rect.right - width, viewport - width - 4))}px`;
-      menuRoot = root;
+    // Переключение: повторный клик по кнопке закрывает уже открытое её меню.
+    if (menuRoot !== null && menuRoot.isConnected) {
+      closeMenu();
+      menuRoot = null;
       return;
     }
-    if (open) {
-      close();
-      return;
-    }
-    open = true;
-    dropdown = el('div', 'tab-overflow-dropdown');
-    const hidden = getHidden();
-    for (const item of hidden) {
-      const row = content.renderRow(item, close);
-      dropdown.append(row);
-    }
-    if (dropdown.childElementCount === 0) {
-      close();
-      return;
-    }
+    const items = getHidden().map((item) => content.toMenuItem(item));
+    if (items.length === 0) return;
+    const extra = content.extraItems?.() ?? [];
     const rect = clone.getBoundingClientRect();
-    dropdown.style.position = 'fixed';
-    dropdown.style.top = `${rect.bottom + 4}px`;
-    // The `▾N` button sits at the right edge of its strip (right after the
-    // last visible tab), so anchoring the dropdown by its LEFT edge (old
-    // `dropdown.style.left = rect.left`) pushed it mostly off-screen when the
-    // strip itself was near the window's right border — only the sliver up
-    // to the window edge was visible, the rest was clipped by the OS window
-    // boundary. Measure the real width first (min-width: 220px in CSS, but
-    // workspace rows with «Активировать»/«Закрыть» buttons can be wider) and
-    // anchor the RIGHT edge to the button's right edge instead, clamping
-    // both sides to a 4px viewport margin so a narrow window never clips it.
-    dropdown.style.visibility = 'hidden';
-    document.body.append(dropdown);
-    const dropdownWidth = dropdown.getBoundingClientRect().width;
-    const viewportWidth = document.documentElement.clientWidth;
-    let left = rect.right - dropdownWidth;
-    left = Math.max(4, Math.min(left, viewportWidth - dropdownWidth - 4));
-    dropdown.style.left = `${left}px`;
-    dropdown.style.visibility = '';
-    document.addEventListener('click', onDocClick, true);
+    // Якорь — сама кнопка `▾N`, выравнивание по её правому краю: кнопка стоит
+    // у правой границы полосы, и `flip`/`shift` floating-ui сами удерживают
+    // меню в окне (задача 611d47d1).
+    menuRoot = showMenuAt(rect.left, rect.bottom + 4, [...items, ...extra], {
+      anchor: { element: clone, align: 'end' },
+    });
   });
 
   return clone;

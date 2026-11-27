@@ -365,7 +365,7 @@ function openHistoryMenu(
   // ↑/↓ по строкам, Enter — открыть, Escape — закрыть; позиционирование и
   // ARIA-роли держит `lib/menu`. Своих keydown-обработчиков строк не заводим —
   // общая фабрика меню (задача 611d47d1) поглотит вызовы.
-  const root = showMenuAt(rect.left, rect.bottom + 2, items, { keyboard: true });
+  const root = showMenuAt(rect.left, rect.bottom + 2, items);
   // Dropdown rows mirror the strip chips: they drag onto the canvas (§11.1)
   // and Ctrl+hover previews the thought's permanent comment (preview stage 3,
   // same marking as `buildChip` — rows are built by `showMenuAt`, so they are

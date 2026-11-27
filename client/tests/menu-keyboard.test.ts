@@ -269,13 +269,30 @@ describe('меню: клавиатурный профиль списка выб�
     assert.equal(escape.prevented, 1, 'Esc принадлежит меню, а не слоям под ним');
   });
 
-  it('без `keyboard` профиль выключен: нет listbox и стрелки не гасятся', () => {
+  it('профиль включён по умолчанию: меню без опции — listbox со стрелками (задача 611d47d1)', () => {
     const root = menu.showMenuAt(10, 10, [
       menu.menuAction('Первый'),
       menu.menuAction('Второй'),
     ]) as unknown as ShimElement;
 
-    assert.equal(root.getAttribute('role'), null, 'обычное меню не объявляет себя списком');
+    assert.equal(root.getAttribute('role'), 'listbox', 'меню само объявляет себя списком');
+    assert.deepEqual(
+      rows(root).map((row) => row.getAttribute('aria-selected')),
+      ['true', 'false'],
+      'курсор стоит на первом доступном пункте сразу',
+    );
+
+    const down = keydown('ArrowDown');
+    assert.equal(down.prevented, 1, 'стрелка принадлежит меню');
+    assert.equal(down.handled, true, 'событие погашено до слоёв ниже');
+  });
+
+  it('осознанный `keyboard: false` выключает профиль: нет listbox и стрелки не гасятся', () => {
+    const root = menu.showMenuAt(10, 10, [menu.menuAction('Первый'), menu.menuAction('Второй')], {
+      keyboard: false,
+    }) as unknown as ShimElement;
+
+    assert.equal(root.getAttribute('role'), null, 'меню не объявляет себя списком');
     assert.deepEqual(
       rows(root).map((row) => row.getAttribute('aria-selected')),
       [null, null],

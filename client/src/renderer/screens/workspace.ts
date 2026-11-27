@@ -379,7 +379,7 @@ export function buildWorkspace(): HTMLElement {
   // Стрелки по полосе и ↓ на кнопках-меню (решение заказчика 2026-11-28,
   // задача 02a99e32): ←/→ переводят фокус по кнопкам полосы (а не Tab), ↓ на
   // кнопке, раскрывающей меню, открывает его. Сами меню обслуживает
-  // `lib/menu.ts` (`keyboard: true` у полосных меню).
+  // `lib/menu.ts` (профиль по умолчанию у полосных меню).
   for (const trigger of [netMenuButton, layerMenuButton]) {
     trigger.dataset['menuTrigger'] = '1';
   }

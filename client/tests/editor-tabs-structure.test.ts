@@ -288,12 +288,13 @@ describe('overflow-меню вкладок редактора (приёмка 0.
     );
   });
 
-  it('CSS задаёт стили overflow-кнопки и дропдауна (общие с воркспейс-вкладками)', () => {
+  it('CSS задаёт стили overflow-кнопки (меню — общая фабрика, своих строк нет)', () => {
     const css = readText(SRC.css);
     assert.ok(/\.tab-overflow\s*\{/.test(css), '.tab-overflow base style');
     assert.ok(/\.tab-overflow\[hidden\]/.test(css), '.tab-overflow[hidden] rule');
-    assert.ok(/\.tab-overflow-dropdown\s*\{/.test(css), '.tab-overflow-dropdown style');
-    assert.ok(/\.tab-overflow-row\s*\{/.test(css), '.tab-overflow-row style');
+    // Самодельного дропдауна больше нет: `▾N` открывает общее меню
+    // (`lib/menu.ts`, задача 611d47d1), его стили — в `styles/menus.css`.
+    assert.ok(!css.includes('.tab-overflow-dropdown'), 'no hand-made dropdown styles');
   });
 
   it('CSS вкладок редактора: кнопка по содержимому, без сжатия и переноса', () => {

@@ -305,7 +305,6 @@ export function createReminderFlag(options: ReminderFlagOptions): ReminderFlagHa
       ...reminders.map((reminder) => reminderMenu(reminder)),
     ];
     showMenuAt(rect.left, rect.bottom, items, {
-      keyboard: true,
       owner: REMINDER_FLAG_MENU_OWNER,
     });
   };

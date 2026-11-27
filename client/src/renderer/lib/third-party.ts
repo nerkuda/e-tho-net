@@ -134,6 +134,30 @@ export const THIRD_PARTY_COMPONENTS: readonly ThirdPartyComponent[] = [
     url: 'https://d3js.org/',
     packages: ['d3-drag', 'd3-force', 'd3-selection', 'd3-zoom'],
   },
+  // Позиционирование меню и удержание фокуса диалогов (задача 611d47d1,
+  // решение заказчика по библиотекам): меню ставятся `@floating-ui/dom`,
+  // Tab внутри диалога держат `focus-trap` + `tabbable`.
+  {
+    title: 'Floating UI',
+    license: 'MIT',
+    copyright: '© 2021-present Floating UI contributors',
+    url: 'https://floating-ui.com/',
+    packages: ['@floating-ui/dom'],
+  },
+  {
+    title: 'tabbable',
+    license: 'MIT',
+    copyright: '© 2015 David Clark',
+    url: 'https://github.com/focus-trap/tabbable',
+    packages: ['tabbable'],
+  },
+  {
+    title: 'focus-trap',
+    license: 'MIT',
+    copyright: '© 2015-2016 David Clark',
+    url: 'https://github.com/focus-trap/focus-trap',
+    packages: ['focus-trap'],
+  },
   {
     title: 'ws',
     license: 'MIT',

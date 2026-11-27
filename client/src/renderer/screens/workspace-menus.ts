@@ -86,7 +86,6 @@ export function wireNetMenu(handles: WorkspaceHandles): void {
         rect.right - 200,
         rect.bottom + 4,
         buildNetMenuItems({ properties: propertyCount, trash: trashCount }),
-        { keyboard: true },
       );
     })();
   });
@@ -417,7 +416,7 @@ async function leaveNetwork(): Promise<void> {
 export function wireUserMenu(handles: WorkspaceHandles): void {
   handles.userMenuButton.addEventListener('click', (event) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    showMenuAt(rect.right - 200, rect.bottom + 4, buildUserMenuItems(), { keyboard: true });
+    showMenuAt(rect.right - 200, rect.bottom + 4, buildUserMenuItems());
   });
 }
 

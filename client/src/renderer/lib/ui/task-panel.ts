@@ -781,7 +781,7 @@ export function mountTaskPanel(
         const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
         const items = kind === 'tasks' ? (actions.headMenu?.() ?? tasksGroupMenu()) : [];
         if (items.length === 0) return;
-        showMenuAt(rect.left, rect.bottom, items, { keyboard: true });
+        showMenuAt(rect.left, rect.bottom, items);
       },
     });
   }
@@ -1144,7 +1144,7 @@ export function mountTaskPanel(
             title: t('tasks.moreSubjects', [String(rest.length)]),
             onClick: (event) => {
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              showMenuAt(rect.left, rect.bottom, subjectListMenu(rest), { keyboard: true });
+              showMenuAt(rect.left, rect.bottom, subjectListMenu(rest));
             },
           }),
         );
@@ -1160,7 +1160,7 @@ export function mountTaskPanel(
         class: 'ui-task-row-menu',
         onClick: (event) => {
           const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-          showMenuAt(rect.left, rect.bottom, taskRowMenu(row), { keyboard: true });
+          showMenuAt(rect.left, rect.bottom, taskRowMenu(row));
         },
       }),
     );
@@ -1340,7 +1340,7 @@ export function mountTaskPanel(
         class: 'ui-reminder-row-menu',
         onClick: (event) => {
           const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-          showMenuAt(rect.left, rect.bottom, reminderRowMenu(row), { keyboard: true });
+          showMenuAt(rect.left, rect.bottom, reminderRowMenu(row));
         },
       }),
     );
@@ -1984,7 +1984,7 @@ export function mountTaskPanel(
                     subgroupReminderRows.get(node) ?? [],
                   );
             if (items.length === 0) return;
-            showMenuAt(rect.left, rect.bottom, items, { keyboard: true });
+            showMenuAt(rect.left, rect.bottom, items);
           },
         }),
       );
