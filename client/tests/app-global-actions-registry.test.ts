@@ -228,6 +228,9 @@ const EXPECTED = [
   { id: 'panel.next', actionClass: 'navigation', chords: ['F6'] },
   { id: 'panel.prev', actionClass: 'navigation', chords: ['Shift+F6'] },
   { id: 'panel.toggleFilters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
+  // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
+  // Ctrl+W — глобальное действие с подтверждением в модальном диалоге.
+  { id: 'tabs.closeCurrent', actionClass: 'navigation', chords: ['Ctrl+W', 'Meta+W'] },
 ] as const;
 
 /**
@@ -263,13 +266,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('девятнадцать глобальных действий с классом и наборами сочетаний', async () => {
+  it('двадцать глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно девятнадцать глобальных действий',
+      'в реестре ровно двадцать глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);

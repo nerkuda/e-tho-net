@@ -16,6 +16,8 @@ import { openNetwork } from '../../app.js';
 import { t } from '../../lib/i18n.js';
 import { div, el, setTooltip, span } from '../../lib/dom.js';
 import { svgIcon } from '../../lib/ui/icon.js';
+import { bindStripNav } from '../../lib/ui/strip-nav.js';
+import { confirmDialog } from '../../lib/dialog.js';
 import { etn } from '../../lib/etn.js';
 import { store } from '../../state.js';
 import type { TabDto } from '../../../main/ipc/contract.js';
@@ -36,7 +38,12 @@ const TAB_LAYOUT = { kind: 'fixed', defaultWidth: 180, minWidth: 120 } as const;
  */
 export function mountTabStrip(host: HTMLElement): () => void {
   const root = div('tab-strip');
+  // Полоса табов — одна ARIA-вкладка-полоса (требование 837badde): `tablist`,
+  // табы — `tab` с `aria-selected`, ровно один Tab-стоп (roving tabindex).
+  root.setAttribute('role', 'tablist');
+  root.setAttribute('aria-label', t('tabs.listLabel'));
   host.append(root);
+  mountedStripRoot = root;
 
   const elements: StripElements<TabDto> & { reserveButton: HTMLButtonElement } = {
     root,
@@ -48,6 +55,9 @@ export function mountTabStrip(host: HTMLElement): () => void {
 
   elements.reserveButton.type = 'button';
   elements.reserveButton.title = t('tabs.openNetwork');
+  // Доступное имя, а не только title (требование 837badde): «+» — кнопка
+  // полосы, у неё нет видимого текста.
+  elements.reserveButton.setAttribute('aria-label', t('tabs.openNetwork'));
   elements.reserveButton.append(svgIcon('plus', 14));
   elements.reserveButton.addEventListener('click', () => {
     // In-workspace picker overlay (Q-bugfix): the tab strip stays visible
@@ -78,15 +88,103 @@ export function mountTabStrip(host: HTMLElement): () => void {
   wireTabDrag(root, (orderedIds) => {
     void onReorder(orderedIds);
   });
+  // Стрелки/активация/закрытие полосы — общая механика полос (`lib/ui/strip-nav`):
+  // ←/→ по табам без заворота, Enter/Space — штатный клик кнопки, Delete/
+  // Backspace — закрытие с подтверждением. `roving` разрешает стрелкам ходить
+  // по табам с `tabindex="-1"` (один Tab-стоп на полосу, требование 837badde).
+  const releaseStripNav = bindStripNav({
+    root,
+    items: () => stripItems(elements),
+    roving: true,
+    onClose: () => {
+      const tabId = focusedTabId(elements);
+      if (tabId === null) return false;
+      void requestCloseTab(tabId);
+      return true;
+    },
+  });
+  // Roving tabindex: Tab-стоп переезжает на элемент, получивший фокус, и
+  // возвращается к активному табу, когда фокус уходит из полосы (APG Tabs).
+  const onFocusIn = (event: Event): void => {
+    const target = event.target as HTMLElement | null;
+    if (target === null) return;
+    applyTabStops(elements, target);
+  };
+  const onFocusOut = (event: Event): void => {
+    const next = (event as FocusEvent).relatedTarget as Node | null;
+    if (next !== null && root.contains(next)) return;
+    applyTabStops(elements, null);
+  };
+  root.addEventListener('focusin', onFocusIn as EventListener);
+  root.addEventListener('focusout', onFocusOut as EventListener);
   void refreshTabs();
 
   // Release the store subscription and the ResizeObserver on workspace
   // teardown — otherwise each network open adds another live subscriber
   // (ошибка 37b713de).
   return () => {
+    root.removeEventListener('focusin', onFocusIn as EventListener);
+    root.removeEventListener('focusout', onFocusOut as EventListener);
+    releaseStripNav();
+    if (mountedStripRoot === root) mountedStripRoot = null;
     unsubscribe();
     observer.disconnect();
   };
+}
+
+/** Элементы полосы в порядке слева→вправо: табы, «+», видимый «▾N». */
+function stripItems(
+  elements: StripElements<TabDto> & { reserveButton: HTMLButtonElement },
+): HTMLElement[] {
+  const items: HTMLElement[] = [...elements.visible];
+  if (elements.overflowButton !== null && elements.overflowButton.hidden !== true) {
+    items.push(elements.overflowButton);
+  }
+  items.push(elements.reserveButton);
+  return items;
+}
+
+/** id таба, на котором сейчас фокус (или `null`). */
+function focusedTabId(
+  elements: StripElements<TabDto> & { reserveButton: HTMLButtonElement },
+): string | null {
+  const active = (globalThis as { document?: { activeElement?: Element | null } }).document
+    ?.activeElement;
+  if (active === null || active === undefined) return null;
+  for (const button of elements.visible) {
+    if (button === active || button.contains(active)) return button.dataset['tabId'] ?? null;
+  }
+  return null;
+}
+
+/**
+ * Roving tabindex: ровно один Tab-стоп на полосу. `stop` — узел, получивший
+ * фокус; `null` — вернуть стоп на активный таб (фокуса в полосе нет). Стоп —
+ * табы, «+» и «▾N»: остальные получают `tabindex="-1"` и остаются достижимы
+ * стрелками (`bindStripNav` с `roving`).
+ */
+function applyTabStops(
+  elements: StripElements<TabDto> & { reserveButton: HTMLButtonElement },
+  stop: Element | null,
+): void {
+  const activeId = store.state.activeTabId;
+  const activeButton = elements.visible.find((b) => b.dataset['tabId'] === activeId) ?? null;
+  const stopTabId =
+    stop !== null && stop.closest('.tab[data-tab-id]') !== null
+      ? ((stop.closest('.tab[data-tab-id]') as HTMLElement).dataset['tabId'] ?? null)
+      : null;
+  const stopIsPlus = stop !== null && stop === elements.reserveButton;
+  const stopIsOverflow = stop !== null && stop === elements.overflowButton;
+  for (const button of elements.visible) {
+    const isStop =
+      stopTabId !== null ? button.dataset['tabId'] === stopTabId : button === activeButton;
+    button.tabIndex = isStop ? 0 : -1;
+  }
+  const hasTabStop = stopTabId !== null || activeButton !== null;
+  elements.reserveButton.tabIndex = stopIsPlus || !hasTabStop ? 0 : -1;
+  if (elements.overflowButton !== null) {
+    elements.overflowButton.tabIndex = stopIsOverflow ? 0 : -1;
+  }
 }
 
 /** Pulls the latest tab list from main and merges into the store. */
@@ -106,6 +204,9 @@ function render(elements: StripElements<TabDto> & { reserveButton: HTMLButtonEle
   const dirty = store.state.dirtyTabIds;
   const inaccessible = store.state.inaccessibleTabIds;
   const pickerOpen = store.state.pickerOpen;
+  // Фокус полосы не теряется при пересборке кнопок (требование 837badde):
+  // запоминаем таб под фокусом и возвращаем фокус на его новую кнопку.
+  const focusedBefore = focusedTabId(elements);
 
   // Clear existing tab buttons (keep + and overflow).
   for (const button of elements.visible) {
@@ -160,6 +261,15 @@ function render(elements: StripElements<TabDto> & { reserveButton: HTMLButtonEle
       },
     });
   }
+
+  // Roving tabindex и возврат фокуса — после пересборки: таб под фокусом
+  // получает `tabindex="0"` и фокус обратно, иначе — активный таб.
+  const restored =
+    focusedBefore === null
+      ? null
+      : (elements.visible.find((b) => b.dataset['tabId'] === focusedBefore) ?? null);
+  applyTabStops(elements, restored);
+  if (restored !== null) restored.focus();
 }
 
 /** Short network id for the overflow dropdown label. */
@@ -175,6 +285,11 @@ function buildTabButton(
   const button = el('button', 'tab') as HTMLButtonElement;
   button.type = 'button';
   button.dataset['tabId'] = tab.tab_id;
+  // ARIA вкладки (требование 837badde): полоса — `tablist`, таб — `tab` с
+  // `aria-selected`; `tabindex` полосы роутится в `applyTabStops` (один Tab-стоп).
+  button.setAttribute('role', 'tab');
+  button.setAttribute('aria-selected', flags.active ? 'true' : 'false');
+  button.tabIndex = flags.active ? 0 : -1;
   if (flags.active) button.classList.add('tab-active');
   if (flags.inaccessible) button.classList.add('tab-inaccessible');
   if (flags.dirty) button.classList.add('tab-dirty');
@@ -183,9 +298,14 @@ function buildTabButton(
   const title = el('span', 'tab-title', label);
   if (flags.dirty) title.prepend(span('* ', 'tab-marker'));
 
+  // «✕» — не отдельный Tab-стоп (требование 837badde): внутри таба одна
+  // остановка Tab, крестик достижим мышью и клавишей закрытия (Delete/
+  // Backspace), поэтому он `tabindex="-1"` и не перехватывает Tab.
   const closeBtn = el('button', 'tab-close') as HTMLButtonElement;
   closeBtn.type = 'button';
+  closeBtn.tabIndex = -1;
   closeBtn.title = t('tabs.closeTab');
+  closeBtn.setAttribute('aria-label', t('tabs.closeTab'));
   closeBtn.append(svgIcon('x', 12));
   closeBtn.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -227,6 +347,12 @@ function networkLabel(networkId: string): string {
  * Exported for unit tests.
  */
 export async function activateTab(tabId: string): Promise<void> {
+  // Активация вкладки не выбрасывает фокус в `body` (требование 837badde):
+  // открытие сети пересобирает workspace вместе с полосой табов, и без
+  // возврата фокуса клавиатурный пользователь после Enter на вкладке теряет
+  // место в обходе. Возвращаем фокус только если он был в полосе — фокус
+  // рабочей области не перехватываем.
+  const wasInStrip = stripHasFocus();
   // Picking any tab closes the picker — the user opened it via «+», clicking
   // elsewhere (including the «+» again) is their way to dismiss.
   store.update({ pickerOpen: false });
@@ -253,6 +379,29 @@ export async function activateTab(tabId: string): Promise<void> {
   } catch {
     // ignore — workspace stays on its current state if the switch fails
   }
+  // Возврат фокуса — после пересборки workspace (требование 837badde): новый
+  // `tab-strip` уже отрисован с `aria-selected` на активной вкладке.
+  if (wasInStrip) focusActiveTab();
+}
+
+/** Фокус сейчас внутри полосы табов? (тесты без `document` — «нет».) */
+function stripHasFocus(): boolean {
+  const doc = (globalThis as { document?: Document }).document;
+  const active = doc?.activeElement ?? null;
+  const closest = active as (Element & { closest?: (selector: string) => Element | null }) | null;
+  if (closest === null || typeof closest.closest !== 'function') return false;
+  return closest.closest('.tab-strip') !== null;
+}
+
+/** Корень смонтированной полосы: одна на workspace, нужна для возврата фокуса. */
+let mountedStripRoot: HTMLElement | null = null;
+
+/** Поставить DOM-фокус на активную вкладку текущей полосы (если она есть). */
+function focusActiveTab(): void {
+  if (mountedStripRoot === null) return;
+  const buttons = Array.from(mountedStripRoot.querySelectorAll<HTMLElement>('.tab'));
+  const active = buttons.find((button) => button.getAttribute('aria-selected') === 'true');
+  active?.focus();
 }
 
 /**
@@ -286,6 +435,10 @@ async function openNetworkTab(networkId: string, tabId: string): Promise<void> {
  * Exported for unit tests.
  */
 export async function closeTab(tabId: string): Promise<void> {
+  // Фокус после закрытия не уезжает в `body` (требование 837badde): закрытие
+  // пересобирает полосу, а затем активирует соседнюю вкладку; клавиатурный
+  // пользователь должен остаться в полосе. Запоминаем до закрытия.
+  const wasInStrip = stripHasFocus();
   const wasActive = store.state.activeTabId === tabId;
   const tabsBeforeClose = store.state.tabs;
   const closedIndex = tabsBeforeClose.findIndex((t) => t.tab_id === tabId);
@@ -294,13 +447,47 @@ export async function closeTab(tabId: string): Promise<void> {
   } finally {
     removeTab(tabId);
   }
-  if (!wasActive || closedIndex === -1) return;
+  if (!wasActive || closedIndex === -1) {
+    if (wasInStrip) focusActiveTab();
+    return;
+  }
   const neighbor = pickNeighborTab(tabsBeforeClose, closedIndex);
   if (neighbor !== null) {
     await activateTab(neighbor.tab_id);
   } else {
     store.update({ pickerOpen: true });
   }
+  if (wasInStrip) focusActiveTab();
+}
+
+/**
+ * Закрытие вкладки с клавиатуры — всегда с подтверждением (требование
+ * 837badde): Delete/Backspace на табе и глобальный Ctrl+W открывают модальный
+ * диалог «Закрыть вкладку сети <имя>?»; Enter подтверждает, Escape отменяет.
+ * «✕» мышью закрывает сразу, без диалога.
+ */
+export async function requestCloseTab(tabId: string): Promise<void> {
+  const tab = store.state.tabs.find((candidate) => candidate.tab_id === tabId);
+  if (tab === undefined) return;
+  const confirmed = await confirmDialog(
+    t('tabs.closeConfirmTitle', networkLabel(tab.network_id)),
+    t('tabs.closeConfirmMessage'),
+    false,
+    t('actions.close'),
+  );
+  if (!confirmed) return;
+  await closeTab(tabId);
+}
+
+/**
+ * Ctrl+W (глобальное действие реестра): закрытие активной вкладки с тем же
+ * подтверждением. `false` — активной вкладки нет, нажатие не обработано.
+ */
+export function requestCloseActiveTab(): boolean {
+  const id = store.state.activeTabId;
+  if (id === null) return false;
+  void requestCloseTab(id);
+  return true;
 }
 
 /**

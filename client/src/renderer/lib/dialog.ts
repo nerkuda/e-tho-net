@@ -221,6 +221,13 @@ export interface DialogOptions {
    */
   primaryButton?: HTMLButtonElement;
   /**
+   * Куда поставить фокус при открытии диалога без `onMount`. По умолчанию —
+   * первое текстовое поле, затем первая кнопка футера. `'confirm'` —
+   * подтверждающая кнопка (`confirm: true` либо primary): так диалог
+   * подтверждения отвечает «Enter — да, Escape — нет» (требование 837badde).
+   */
+  initialFocus?: 'confirm';
+  /**
    * Строка ошибки в панели кнопок (футере) — ОБЯЗАТЕЛЬНОЕ место любой ошибки
    * диалога: футер лежит вне тела и не переключается вместе с вкладками,
    * поэтому сообщение видно при активной любой вкладке (требование 397c5a56
@@ -1161,7 +1168,13 @@ export function showDialog(opts: DialogOptions): () => void {
   // БЕЗ `onMount` (подтверждения, сообщения): иначе при открытии подтверждения
   // над редактором фокус остаётся в редакторе, и Tab ходит по нему — ошибка
   // 0c45bce8.
-  if (opts.onMount === undefined) focusOpenedDialog(backdrop, box);
+  if (opts.onMount === undefined) {
+    // Диалог подтверждения ставит фокус на подтверждающую кнопку, а не на
+    // первую в футере (требование 837badde): Enter — «да», Escape — «нет».
+    // Остальные диалоги сохраняют прежний приоритет (поле → первая кнопка).
+    if (opts.initialFocus === 'confirm' && primaryBtn !== null) primaryBtn.focus();
+    else focusOpenedDialog(backdrop, box);
+  }
   opts.onMount?.(close, box);
   return close;
 }
@@ -1260,6 +1273,8 @@ export function confirmDialog(
       // Esc и × — отказ: контракт «`false` on cancel», ровно как по кнопке
       // «Отмена» (ошибка e0360076).
       onClose: () => finish(false),
+      // Фокус — на «да»: Enter подтверждает, Escape отменяет (837badde).
+      initialFocus: 'confirm',
     });
   });
 }

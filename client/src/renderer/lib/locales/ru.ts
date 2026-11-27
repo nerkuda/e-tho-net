@@ -162,6 +162,10 @@ export const ru = {
   'action.strip.openMenu': 'Открыть меню кнопки',
   /** Название действия «открыть текущий элемент полосы» (Enter/Space). */
   'action.strip.activate': 'Открыть текущий элемент полосы',
+  /** Название действия «закрыть элемент полосы» (Delete/Backspace, полоса табов). */
+  'action.strip.close': 'Закрыть вкладку сети',
+  /** Название глобального действия «закрыть активную вкладку» (Ctrl+W). */
+  'action.tabs.closeCurrent': 'Закрыть активную вкладку сети',
   /** Название действия «закрыть подсказки» (Esc). */
   'action.suggest.close': 'Закрыть подсказки',
   /** Название жеста «показать лупу» (нажатие Ctrl). */
@@ -2576,13 +2580,16 @@ export const ru = {
   'workspace.tab.noAccessWithId': 'Нет доступа к сети %1',
   'workspace.tab.inaccessible':
     'Сеть, открытая в этом табе, больше не доступна (вы исключены из участников или сеть удалена).',
-  // Панели рабочего стола (элемент af1b8485, задача 02a99e32): подписи регионов.
-  'panel.workspace.toolbar': 'Панель видов',
+  // Экранные панели рабочего стола (af1b8485 ред. 2026-11-28, задача 1dce11fd):
+  // подписи регионов. Верхняя строка и нижняя панель — полосы хрома в обходе F6.
+  'panel.workspace.topRow': 'Верхняя строка',
+  'panel.workspace.toolbar': 'Панель переключателей экранов',
   'panel.workspace.search': 'Строка поиска',
   'panel.workspace.selection': 'Выделенные мысли',
   'panel.workspace.canvas': 'Холст',
   'panel.workspace.editor': 'Редактор',
   'panel.workspace.tasks': 'Задачи',
+  'panel.workspace.statusBar': 'Нижняя панель',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
@@ -4242,6 +4249,11 @@ export const ru = {
   'tabs.aktivirovat': 'Активировать',
   'tabs.closeTab': 'Закрыть таб',
   'tabs.networkUnavailable': 'Сеть недоступна',
+  /** Доступное имя полосы табов сетей (требование 837badde, задача 1dce11fd). */
+  'tabs.listLabel': 'Вкладки открытых сетей',
+  /** Подтверждение клавиатурного закрытия вкладки (Delete/Backspace, Ctrl+W). */
+  'tabs.closeConfirmTitle': 'Закрыть вкладку сети %1?',
+  'tabs.closeConfirmMessage': 'Вкладка закроется, сеть будет отключена в этом окне.',
 
   // -- thoughtTypes ------------------------------------------------------
   'thoughtTypes.viewsPublikuyutKnopkiPolosyPodThought':

@@ -448,3 +448,33 @@ describe('модификаторные варианты прежних жест�
     );
   });
 });
+
+describe('фокус при открытии диалога подтверждения (требование 837badde)', () => {
+  it('confirmDialog ставит фокус на «да» — Enter подтверждает без Tab по футеру', async () => {
+    installShim();
+    drainDialogs();
+    const done = confirmDialog('Закрыть вкладку?', 'Закрыть?');
+    const dialog = topDialog();
+    const current = active();
+    assert.ok(current !== null, 'у подтверждения есть активный элемент');
+    assert.equal(
+      current!.textContent,
+      t('actions.confirm'),
+      'фокус — на подтверждающей кнопке, а не на «Отмена»',
+    );
+    assert.ok(dialog.contains(current!), 'активный элемент — внутри диалога');
+    buttonByLabel(dialog, t('actions.confirm')).click();
+    assert.equal(await done, true, 'подтверждение возвращает true');
+  });
+
+  it('promptDialog по-прежнему ставит фокус в текстовое поле', () => {
+    installShim();
+    drainDialogs();
+    void promptDialog('Имя', 'Введите');
+    const dialog = topDialog();
+    const current = active();
+    assert.ok(current !== null, 'у запроса есть активный элемент');
+    assert.equal(current!.tagName.toLowerCase(), 'input', 'фокус — в поле ввода');
+    assert.ok(dialog.contains(current!), 'поле принадлежит диалогу');
+  });
+});

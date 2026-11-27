@@ -810,6 +810,17 @@ export const STRIP_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     // клавиши: модифицированные Enter/Space принадлежат другим действиям.
     defaultChords: Object.freeze(['Enter', 'Space']),
   }),
+  Object.freeze({
+    id: 'strip.close',
+    titleKey: 'action.strip.close',
+    scopeTitleKey: 'action.scope.strip',
+    scope: STRIP_ACTION_SCOPE,
+    // Delete/Backspace на элементе полосы — «закрыть» (полоса табов сетей,
+    // требование `837badde`: закрытие вкладки с подтверждением). Привязку
+    // заводит только полоса с обработчиком (`bindStripNav.onClose`), в
+    // остальных полосах клавиши остаются чужими.
+    defaultChords: Object.freeze(['Delete', 'Backspace']),
+  }),
 ]);
 
 /** Записи клавиатуры выпадашки подсказок. */

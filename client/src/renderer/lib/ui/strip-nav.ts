@@ -44,6 +44,19 @@ export interface StripNavSpec {
   readonly items: () => readonly HTMLElement[];
   /** Кнопка открывает меню: ↓ раскрывает его штатным кликом. */
   readonly opensMenu?: (item: HTMLElement) => boolean;
+  /**
+   * Полоса с roving tabindex (полоса табов сетей, требование `837badde`): один
+   * Tab-стоп на всю полосу, стрелки ходят и по элементам с `tabindex="-1"`.
+   * Без флага такие элементы для стрелок недоступны — у обычной полосы
+   * `tabindex="-1"` значит «вне обхода».
+   */
+  readonly roving?: boolean;
+  /**
+   * Delete/Backspace на элементе полосы — «закрыть элемент» (полоса табов:
+   * подтверждение закрытия вкладки, требование `837badde`). Не задан — клавиши
+   * полосой не перехватываются (в других полосах Delete остаётся чужим).
+   */
+  readonly onClose?: () => boolean;
 }
 
 /** Элемент окна, несущий фокус (в тестах — подставленный `document`). */
@@ -54,10 +67,11 @@ function focusedElement(): HTMLElement | null {
 }
 
 /** Кнопка полосы доступна для стрелок: не скрыта и не выключена. */
-function isUsable(item: HTMLElement): boolean {
+function isUsable(item: HTMLElement, roving: boolean): boolean {
   if (item.hidden === true) return false;
   if (item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true') return false;
-  if (item.getAttribute('tabindex') === '-1') return false;
+  // Roving tabindex: `tabindex="-1"` — не Tab-стоп, но стрелками достижим.
+  if (item.getAttribute('tabindex') === '-1' && !roving) return false;
   // Скрытая раскладкой кнопка (display:none) стрелку не принимает: пропускаем,
   // если окружение умеет отвечать про геометрию.
   const rects = (item as { getClientRects?: () => { length: number } }).getClientRects;
@@ -78,7 +92,8 @@ function indexOfFocus(items: readonly HTMLElement[]): number {
  */
 export function bindStripNav(spec: StripNavSpec): () => void {
   const { root } = spec;
-  const usable = (): HTMLElement[] => spec.items().filter(isUsable);
+  const roving = spec.roving === true;
+  const usable = (): HTMLElement[] => spec.items().filter((item) => isUsable(item, roving));
 
   const moveFocus = (delta: -1 | 1): boolean => {
     const items = usable();
@@ -133,6 +148,14 @@ export function bindStripNav(spec: StripNavSpec): () => void {
     return false;
   };
 
+  /** Delete/Backspace на элементе полосы — владельцу полосы (закрытие). */
+  const closeFocus = (): boolean => {
+    if (isMenuOpen()) return false;
+    if (spec.onClose === undefined) return false;
+    if (indexOfFocus(usable()) < 0) return false;
+    return spec.onClose();
+  };
+
   registerStripActions();
   const contextId = `ui-strip-${(stripSeq += 1)}`;
   defineKeyContext({
@@ -142,6 +165,7 @@ export function bindStripNav(spec: StripNavSpec): () => void {
       binding('strip.right', handleKey),
       binding('strip.openMenu', handleKey),
       binding('strip.activate', activateFocus),
+      binding('strip.close', closeFocus),
     ],
   });
   let release: (() => void) | null = null;

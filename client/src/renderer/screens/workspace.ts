@@ -481,6 +481,10 @@ export function buildWorkspace(): HTMLElement {
   // клиента («сохранено», «скопировано») справа от индикации сервера. Одно
   // сообщение — новое заменяет предыдущее, TTL — `lib/status-message.ts`.
   const sbMessage = span('', 'sb-item sb-message');
+  // Зона сообщений — живой регион (требование ea1f9ac0): `role="status"` и
+  // `aria-live="polite"`, чтобы смена текста озвучивалась без переноса фокуса.
+  sbMessage.setAttribute('role', 'status');
+  sbMessage.setAttribute('aria-live', 'polite');
   // Zoom indicator (08-ui-spec §11): sits to the LEFT of the history strip,
   // immediately after the connection dot — the old position next to the
   // event area invited the layout to repaint the history chips every time
@@ -594,42 +598,61 @@ export function buildWorkspace(): HTMLElement {
   onWorkspaceTeardown(mountActivity(activityHost));
   onWorkspaceTeardown(mountPublications(publicationsHost));
 
-  // --- панельное дерево «Основного» (ТП 5, элемент af1b8485, задача 02a99e32) --
-  // Порядок объявления — порядок обхода F6 (pre-order по объявлению). Полосы
-  // вкладок сетей/редактора и статус-бар панелями не являются (решение
-  // пользователя 2026-11-25): у них нет собственного Tab-входа в обходе.
-  // Зона «Задачи» объявляется редактором как ребёнок панели `workspace.editor`.
+  // --- экранные панели «Основного» (ТП 5, af1b8485, ADR 5480424c; задача
+  // 1dce11fd) --------------------------------------------------------------
+  // Порядок объявления — порядок обхода F6 (pre-order). Модель «экранных
+  // панелей» (af1b8485, редакция 2026-11-28) включила в состав полосы хрома:
+  // верхняя строка (табы сетей + меню пользователя) — ПЕРВАЯ панель обхода,
+  // нижняя панель (статус-бар) — ПОСЛЕДНЯЯ; прежнее решение 2026-11-25 о
+  // непанельности полос отменено. Полоса вкладок редактора панелью не является —
+  // она внутри панели `workspace.editor` (вкладки — Alt+цифры). Зона «Задачи»
+  // объявляется редактором как ребёнок панели `workspace.editor`.
   const panelIds = [
+    'workspace.top-row',
     'workspace.toolbar',
     'workspace.search',
     'workspace.selection',
     'workspace.canvas',
     'workspace.editor',
+    'workspace.status-bar',
   ] as const;
-  declarePanel({ id: panelIds[0], labelKey: 'panel.workspace.toolbar', root: toolbar });
   declarePanel({
-    id: panelIds[1],
+    id: panelIds[0],
+    labelKey: 'panel.workspace.topRow',
+    root: topRow,
+    // Вход встаёт на активный таб — единственный Tab-стоп полосы (требование
+    // 837badde). Нет вкладок — общее правило цели входа (меню пользователя).
+    firstFocusable: () =>
+      topRow.querySelector<HTMLElement>('.tab[aria-selected="true"]') ??
+      topRow.querySelector<HTMLElement>('.tab'),
+    // Контейнера каретки у полосы нет: «текущий элемент» — DOM-фокус (полоса
+    // ведёт свой roving tabindex), возврат F6 встаёт на `lastFocused`.
+    caretContainerId: null,
+  });
+  declarePanel({ id: panelIds[1], labelKey: 'panel.workspace.toolbar', root: toolbar });
+  declarePanel({
+    id: panelIds[2],
     labelKey: 'panel.workspace.search',
     root: searchRow,
     // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
     isHidden: () => store.state.activeView !== 'map',
   });
   declarePanel({
-    id: panelIds[2],
+    id: panelIds[3],
     labelKey: 'panel.workspace.selection',
     root: selectionHost,
     // Панель выделения присутствует только при непустом списке (§5).
     isHidden: () => store.state.selection.length === 0,
   });
   declarePanel({
-    id: panelIds[3],
+    id: panelIds[4],
     labelKey: 'panel.workspace.canvas',
     root: canvasHost,
     // Холст — вид «Карта мыслей»; каретка здесь — существующая курсорная рамка.
     isHidden: () => store.state.activeView !== 'map',
   });
   declarePanel({
-    id: panelIds[4],
+    id: panelIds[5],
     labelKey: 'panel.workspace.editor',
     root: editorHost,
     // Настройка «скрыть редактор» убирает панель из обхода вместе с телом.
@@ -641,6 +664,15 @@ export function buildWorkspace(): HTMLElement {
     // вкладки — DOM-фокус (списки вкладок ведут свои `nav-core`), а возврат F6
     // встаёт на последний узел панели (`lastFocused` в panel-nav). Контейнеры
     // строк (зона «Задачи») объявляются детьми панели со своим персистом.
+    caretContainerId: null,
+  });
+  declarePanel({
+    id: panelIds[6],
+    labelKey: 'panel.workspace.statusBar',
+    root: statusbar,
+    // Цель входа — общее правило панели без каретки: последний использованный
+    // элемент, иначе первый фокусируемый (чип истории → «▾N» → сплиттер →
+    // кнопка конфликта; требование ea1f9ac0).
     caretContainerId: null,
   });
   onWorkspaceTeardown(() => {

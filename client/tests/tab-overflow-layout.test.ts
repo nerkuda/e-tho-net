@@ -128,7 +128,18 @@ function buildStrip(opts: {
     opts.accessoryWidth === undefined
       ? undefined
       : { getBoundingClientRect: () => ({ width: opts.accessoryWidth }) as DOMRect };
-  const overflow = { hidden: true, textContent: '', title: '' };
+  // Фейк кнопки `[▾N]` обязан отвечать на те же вызовы, что и DOM-кнопка:
+  // `title` и `aria-label` (доступное имя, требование 837badde).
+  const overflowAttrs: Record<string, string> = {};
+  const overflow = {
+    hidden: true,
+    textContent: '',
+    title: '',
+    setAttribute: (name: string, value: string) => {
+      overflowAttrs[name] = value;
+    },
+    getAttribute: (name: string) => overflowAttrs[name] ?? null,
+  };
 
   const elements = {
     root,
@@ -214,6 +225,12 @@ describe('recomputeOverflow — режим content (вкладки редакт�
       'elements.hidden — хвост allItems',
     );
     assert.equal(strip.elements.overflowButton?.textContent, `▾${strip.elements.hidden.length}`);
+    // Доступное имя кнопки, а не только title (требование 837badde).
+    assert.equal(
+      strip.elements.overflowButton?.getAttribute?.('aria-label'),
+      strip.elements.overflowButton?.title,
+      'доступное имя «▾N» совпадает с подсказкой',
+    );
   });
 
   it('minWidth работает как пол для коротких заголовков', () => {
@@ -528,7 +545,11 @@ describe('buildOverflowButton — `▾N` на общем меню (задача 
 
     const root = menuRoot();
     assert.ok(root !== null, 'клик по `▾N` открывает меню');
-    assert.equal(root.getAttribute('role'), 'listbox', 'меню — список выбора, а не голый div-список');
+    assert.equal(
+      root.getAttribute('role'),
+      'listbox',
+      'меню — список выбора, а не голый div-список',
+    );
     assert.deepEqual(selected(root), [true, false], 'стартовая подсветка на первой строке');
 
     assert.equal(keydown('ArrowDown').handled, true, '↓ принадлежит меню');

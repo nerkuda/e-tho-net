@@ -166,7 +166,10 @@ export function recomputeOverflow<T>(
     overflowBtn.hidden = !needsOverflow;
     if (needsOverflow) {
       overflowBtn.textContent = `▾${elements.hidden.length}`;
+      // Доступное имя, а не только title (требование 837badde): видимый текст
+      // «▾N» сам по себе не описывает назначение кнопки.
       overflowBtn.title = t('tabs.more', elements.hidden.length);
+      overflowBtn.setAttribute('aria-label', t('tabs.more', elements.hidden.length));
     }
   }
 }

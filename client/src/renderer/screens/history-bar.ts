@@ -56,6 +56,7 @@ import { etn } from '../lib/etn.js';
 import { commitEntity, getEntity } from '../lib/live/index.js';
 import { markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { svgIcon } from '../lib/ui/icon.js';
+import { bindStripNav } from '../lib/ui/strip-nav.js';
 import { showMenuAt, type MenuItem } from '../lib/menu.js';
 import { showOutOfCanvasThoughtMenu } from '../canvas/context-menu.js';
 import { getRtStatus, store } from '../state.js';
@@ -115,9 +116,21 @@ export function mountHistoryBar(historyHost: HTMLElement): () => void {
     });
   });
   resizeObserver.observe(historyHost);
+  // Стрелки по чипам и активация Enter/Space — общая механика полос
+  // (требование ea1f9ac0): чип — облачко фабрики (`div[tabindex="0"]`) со
+  // штатным кликом, «▾N» — кнопка полосы.
+  const releaseStripNav = bindStripNav({
+    root: historyHost,
+    items: () => {
+      const chips = Array.from(historyHost.querySelectorAll<HTMLElement>('.history-cloud'));
+      const more = historyHost.querySelector<HTMLElement>('.history-more');
+      return more === null ? chips : [...chips, more];
+    },
+  });
   void render();
 
   return () => {
+    releaseStripNav();
     unsubscribe();
     resizeObserver?.disconnect();
     resizeObserver = null;
@@ -348,7 +361,11 @@ function openHistoryMenu(
     onClick: () => openEntry(id),
   }));
   const rect = anchor.getBoundingClientRect();
-  const root = showMenuAt(rect.left, rect.bottom + 2, items);
+  // Дропдаун истории — меню с клавиатурой по умолчанию (требование ea1f9ac0):
+  // ↑/↓ по строкам, Enter — открыть, Escape — закрыть; позиционирование и
+  // ARIA-роли держит `lib/menu`. Своих keydown-обработчиков строк не заводим —
+  // общая фабрика меню (задача 611d47d1) поглотит вызовы.
+  const root = showMenuAt(rect.left, rect.bottom + 2, items, { keyboard: true });
   // Dropdown rows mirror the strip chips: they drag onto the canvas (§11.1)
   // and Ctrl+hover previews the thought's permanent comment (preview stage 3,
   // same marking as `buildChip` — rows are built by `showMenuAt`, so they are

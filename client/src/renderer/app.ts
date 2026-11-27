@@ -107,6 +107,7 @@ import { invalidateAllRefs, invalidateRef } from './canvas/canvas.js';
 import { invalidateStripContextCaches } from './canvas/focus-filter-strip.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
+import { requestCloseActiveTab } from './screens/tabs/tabs.js';
 import { refreshSearchIfVisible } from './search/search.js';
 import {
   invalidateStructuresThought,
@@ -1296,6 +1297,19 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+Shift+O'],
     enabled: filterPanelsToggleAvailable,
   },
+  // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
+  // Ctrl+W — глобальное действие, всегда с подтверждением (модальный диалог,
+  // Enter — да, Escape — нет). Класс `navigation`: закрытие вкладки не текстовая
+  // операция и срабатывает в любом поле (в Electron нативного Ctrl+W нет).
+  {
+    id: 'tabs.closeCurrent',
+    titleKey: 'action.tabs.closeCurrent',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+W', 'Meta+W'],
+    enabled: () => store.state.screen === 'workspace' && store.state.activeTabId !== null,
+  },
 ];
 
 /** Рабочий стол с открытой сетью — общая часть условий копирования/вставки. */
@@ -1363,6 +1377,9 @@ function globalKeyBindings(): KeyBindingDef[] {
     // Панели отборов (требование 3c7e92e6): исполнение — рукоятка активного
     // экрана (этап 5, задача 54035eff); без неё действие недоступно.
     binding('panel.toggleFilters', () => toggleFilterPanels()),
+    // Ctrl+W — закрытие активной вкладки с подтверждением (требование 837badde).
+    // `false` — вкладки нет, нажатие не обработано; доступность — в `enabled`.
+    binding('tabs.closeCurrent', () => requestCloseActiveTab()),
   ];
 }
 

@@ -160,6 +160,10 @@ export const en = {
   'action.strip.openMenu': 'Open the button menu',
   /** Action name "open the current strip item" (Enter/Space). */
   'action.strip.activate': 'Open the current strip item',
+  /** Action name "close the strip item" (Delete/Backspace, tab strip). */
+  'action.strip.close': 'Close the network tab',
+  /** Global action name "close the active tab" (Ctrl+W). */
+  'action.tabs.closeCurrent': 'Close the active network tab',
   /** Action name "close the suggestions" (Esc). */
   'action.suggest.close': 'Close suggestions',
   /** Gesture name "show the magnifier" (Ctrl press). */
@@ -2530,12 +2534,14 @@ export const en = {
   'workspace.tab.inaccessible':
     'The network opened in this tab is no longer available (you were removed from members or the network was deleted).',
   // Рабочие панели (элемент af1b8485, задача 02a99e32): подписи регионов.
-  'panel.workspace.toolbar': 'View toolbar',
+  'panel.workspace.topRow': 'Top bar',
+  'panel.workspace.toolbar': 'Screen switcher bar',
   'panel.workspace.search': 'Search row',
   'panel.workspace.selection': 'Selected thoughts',
   'panel.workspace.canvas': 'Canvas',
   'panel.workspace.editor': 'Editor',
   'panel.workspace.tasks': 'Tasks',
+  'panel.workspace.statusBar': 'Bottom bar',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
@@ -4195,6 +4201,12 @@ export const en = {
   'tabs.aktivirovat': 'Activate',
   'tabs.closeTab': 'Close tab',
   'tabs.networkUnavailable': 'Network unavailable',
+  /** Accessible name of the network tab strip (requirement 837badde). */
+  'tabs.listLabel': 'Open network tabs',
+  /** Keyboard close confirmation for a tab (Delete/Backspace, Ctrl+W). */
+  'tabs.closeConfirmTitle': 'Close the network tab %1?',
+  'tabs.closeConfirmMessage':
+    'The tab will close and the network will be disconnected in this window.',
 
   // -- thoughtTypes ------------------------------------------------------
   'thoughtTypes.viewsPublikuyutKnopkiPolosyPodThought':
