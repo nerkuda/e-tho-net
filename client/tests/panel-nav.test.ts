@@ -769,6 +769,36 @@ describe('панельный уровень: стрелки-геометрия',
     assert.equal(activePanel(), 'collapsed');
     hidden = false;
   });
+
+  it('регресс bfe89e22: ← из закреплённого справа редактора выбирает плекс, не строку поиска', () => {
+    // Раскладка «Основного» из живой пробы (1264×729): строка поиска тянется во
+    // всю ширину НАД холстом и редактором, поэтому её центр ближе к центру
+    // редактора, чем центр широкого плекса; полуплоскость шага её отсекает.
+    const toolbar = makePanel('workspace.toolbar');
+    const search = makePanel('workspace.search');
+    const canvas = makePanel('workspace.canvas');
+    const editor = makePanel('workspace.editor');
+    setRect(toolbar.root, 0, 38, 1264, 46);
+    setRect(search.root, 0, 84, 1264, 43);
+    setRect(canvas.root, 0, 127, 924, 602);
+    setRect(editor.root, 924, 127, 340, 602);
+    frameAt(editor);
+
+    assert.equal(runAction('panel.move.left'), true);
+    assert.equal(activePanel(), 'workspace.canvas', '← из редактора ведёт в плекс');
+
+    assert.equal(runAction('panel.move.left'), true);
+    assert.equal(
+      activePanel(),
+      'workspace.canvas',
+      'слева от плекса панелей нет — нажатие гасится',
+    );
+
+    assert.equal(runAction('panel.move.right'), true);
+    assert.equal(activePanel(), 'workspace.editor');
+    assert.equal(runAction('panel.move.up'), true);
+    assert.equal(activePanel(), 'workspace.search', 'над редактором — строка поиска');
+  });
 });
 
 describe('панельный уровень: клавиатурный контекст', () => {

@@ -16,7 +16,7 @@
  * (позиции контейнеров сохраняются per-контейнер в `current-element.ts`).
  * Первый F6/Shift+F6 с элементного уровня ставит рамку на ТЕКУЩУЮ панель;
  * повторные — двигают её по циклу. Вход — Enter/Tab/Shift+Tab/Escape, Space и
- * Ctrl+↑/↓ — свёртка, стрелки — геометрия (`pickSpatialTarget`). Клавиши
+ * Ctrl+↑/↓ — свёртка, стрелки — геометрия (`pickSpatialTargetByEdges`). Клавиши
  * панельного уровня — записи реестра действий ({@link PANEL_ACTION_DEFS}),
  * исполняет диспетчер; контекст {@link PANEL_LEVEL_CONTEXT_ID} лежит на вершине
  * стека, поэтому приоритетнее escape-перехватчиков строки поиска и панели
@@ -64,7 +64,7 @@ import {
   restoreCaret,
   setCurrent,
 } from './current-element.js';
-import { pickSpatialTarget } from './nav-core.js';
+import { pickSpatialTargetByEdges } from './nav-core.js';
 
 /** Класс панели-региона (вид — `panel-nav.css`). */
 export const UI_PANEL_CLASS = 'ui-panel';
@@ -852,10 +852,13 @@ function boxOf(state: PanelState): { x: number; y: number; w: number; h: number 
 /**
  * Сдвинуть рамку к панели в геометрической стороне (требование `53f3b026`).
  * Кандидаты — видимые панели активного экрана, кроме текущей; метрика —
- * `pickSpatialTarget` по прямоугольникам (`lateral: 'overlap'`: панели — широкие
- * прямоугольники, зазор важнее расстояния центров). Пустое направление гасит
- * нажатие: `true` возвращается, чтобы диспетчер сделал `preventDefault` и
- * страница не прокрутилась.
+ * {@link pickSpatialTargetByEdges} по прямоугольникам: продвижение по зазору
+ * КРАЁВ вдоль оси шага (широкая панель не штрафуется за размер), боковое
+ * смещение решает при близком зазоре, кандидат обязан лежать в полуплоскости
+ * шага (панель, тянущаяся над текущей, — не «слева», а «сверху»). Общая
+ * метрика карты и «Полок» (`pickSpatialTarget`) не затронута. Пустое
+ * направление гасит нажатие: `true` возвращается, чтобы диспетчер сделал
+ * `preventDefault` и страница не прокрутилась.
  */
 function moveFramedPanel(dx: -1 | 0 | 1, dy: -1 | 0 | 1): boolean {
   if (!ensureFramedVisible()) return false;
@@ -864,14 +867,13 @@ function moveFramedPanel(dx: -1 | 0 | 1, dy: -1 | 0 | 1): boolean {
   const candidates = visiblePanels().filter((state) => state.spec.id !== current.spec.id);
   if (candidates.length === 0) return true;
   const boxes = candidates.map((state) => ({ state, ...boxOf(state) }));
-  const target = pickSpatialTarget(
+  const target = pickSpatialTargetByEdges(
     boxes,
     boxOf(current),
     dx,
     dy,
     (box) => box.state.spec.id,
     current.spec.id,
-    { lateral: 'overlap' },
   );
   if (target !== null && target.state.spec.id !== activeId) {
     activeId = target.state.spec.id;

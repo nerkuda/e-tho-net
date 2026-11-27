@@ -302,6 +302,91 @@ export function pickSpatialTarget<T extends NavBox>(
   return best;
 }
 
+/** Допуск «близкого» краевого зазора и границы полуплоскости, px. */
+export const SPATIAL_EDGE_TOLERANCE_PX = 1;
+
+/**
+ * Кандидат лежит в полуплоскости шага `(dx, dy)` от `current`? Полуплоскость
+ * ограничена ближней гранью текущего прямоугольника: для ← это «правый край
+ * кандидата не восточнее левого края текущего». Прямоугольник, который тянется
+ * НАД текущим (перекрывает его проекцию на ось шага), в стороне не находится —
+ * это панель сверху/снизу, а не слева/справа (требование `53f3b026`: «кандидат
+ * — панель, чей ПРЯМОУГОЛЬНИК попадает в полуплоскость направления»).
+ */
+function inDirectionHalfPlane(
+  current: NavBox,
+  item: NavBox,
+  dx: -1 | 0 | 1,
+  dy: -1 | 0 | 1,
+): boolean {
+  const eps = SPATIAL_EDGE_TOLERANCE_PX;
+  if (dy !== 0) {
+    return dy === 1 ? item.y >= current.y + current.h - eps : item.y + item.h <= current.y + eps;
+  }
+  return dx === 1 ? item.x >= current.x + current.w - eps : item.x + item.w <= current.x + eps;
+}
+
+/**
+ * Продвижение по ЗАЗОРУ КРАЁВ вдоль оси шага: от ближней грани текущего
+ * прямоугольника до ближней грани кандидата. Ширина и высота панели в счёт не
+ * входят — широкая панель не штрафуется за размер (требование `53f3b026`,
+ * правка 2026-11-28: из закреплённого редактора ← выбирался поиск, потому что
+ * его ЦЕНТР ближе к центру редактора, чем центр широкого плекса).
+ */
+function forwardEdgeGap(current: NavBox, item: NavBox, dx: -1 | 0 | 1, dy: -1 | 0 | 1): number {
+  const gap =
+    dy !== 0
+      ? dy === 1
+        ? item.y - (current.y + current.h)
+        : current.y - (item.y + item.h)
+      : dx === 1
+        ? item.x - (current.x + current.w)
+        : current.x - (item.x + item.w);
+  return Math.max(0, gap);
+}
+
+/**
+ * Выбор цели для ПАНЕЛЬНОГО уровня (требование `53f3b026`, правка 2026-11-28).
+ * Отличается от {@link pickSpatialTarget} метрикой: продвижение — зазор КРАЁВ,
+ * а не проекция центров. Порядок правил:
+ *  1. кандидат обязан лежать в полуплоскости шага (см. `inDirectionHalfPlane`);
+ *  2. минимум краевого зазора; кандидаты в пределах
+ *     {@link SPATIAL_EDGE_TOLERANCE_PX} считаются равноудалёнными;
+ *  3. среди равноудалённых решает боковое смещение — зазор по перпендикулярной
+ *     оси (0 при перекрытии/касании), то есть панель «вплотную по курсу и на
+ *     одной линии»;
+ *  4. при полном равенстве — порядок объявления (первый в массиве).
+ * Общая метрика карты и «Полок» ({@link pickSpatialTarget}) не меняется.
+ */
+export function pickSpatialTargetByEdges<T extends NavBox>(
+  items: readonly T[],
+  current: NavBox,
+  dx: -1 | 0 | 1,
+  dy: -1 | 0 | 1,
+  keyOf: (item: T) => string,
+  currentKey: string,
+): T | null {
+  const ahead: Array<{ item: T; forward: number; lateral: number }> = [];
+  let bestForward = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    if (keyOf(item) === currentKey) continue;
+    if (!inDirectionHalfPlane(current, item, dx, dy)) continue;
+    const forward = forwardEdgeGap(current, item, dx, dy);
+    ahead.push({ item, forward, lateral: perpendicularGap(current, item, dx, dy) });
+    if (forward < bestForward) bestForward = forward;
+  }
+  let best: T | null = null;
+  let bestLateral = Number.POSITIVE_INFINITY;
+  for (const entry of ahead) {
+    if (entry.forward > bestForward + SPATIAL_EDGE_TOLERANCE_PX) continue;
+    if (entry.lateral < bestLateral) {
+      bestLateral = entry.lateral;
+      best = entry.item;
+    }
+  }
+  return best;
+}
+
 /**
  * Целевой индекс для одношагового перемещения по списку (`delta = ±1`).
  * Без выделения (`current < 0`) встаёт на первую строку при движении вниз и на
