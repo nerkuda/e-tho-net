@@ -57,7 +57,7 @@
     {
       "name": "home-visible",
       "timeout": 30000,
-      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "open-home",
@@ -297,7 +297,7 @@
     },
     {
       "name": "open-overflow",
-      "probe": "(() => { const ov = document.querySelector('.editor-tabs .tab-overflow'); ov.click(); return document.querySelector('.menu') === null ? 'no-menu' : 'ok'; })()",
+      "probe": "(async () => { const isList = () => document.querySelector('.menu')?.getAttribute('role') === 'listbox'; const clickOverflow = () => { const ov = document.querySelector('.editor-tabs .tab-overflow'); if (ov !== null && !ov.hidden) ov.click(); }; clickOverflow(); for (let i = 0; i < 40; i += 1) { if (isList()) return 'ok'; await new Promise((resolve) => setTimeout(resolve, 50)); if (document.querySelector('.menu') === null) clickOverflow(); } return document.querySelector('.menu') === null ? 'no-menu' : 'wrong-role'; })()",
       "expect": "ok"
     },
     {

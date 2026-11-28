@@ -52,7 +52,7 @@
     {
       "name": "home-visible",
       "timeout": 30000,
-      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "open-home",

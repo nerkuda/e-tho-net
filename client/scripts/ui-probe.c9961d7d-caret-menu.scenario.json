@@ -57,7 +57,7 @@
     {
       "name": "home-visible",
       "timeout": 30000,
-      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
     },
     {
       "name": "open-home",
@@ -69,9 +69,19 @@
       "waitFor": "document.querySelector('.editor-title-input') !== null"
     },
     {
+      "name": "editor-loaded",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.editor-icon-loading') === null"
+    },
+    {
       "name": "pinned-visible",
       "timeout": 30000,
       "waitFor": "document.querySelectorAll('.pinned-bar .pinned-chip[data-id]').length >= 2"
+    },
+    {
+      "name": "pinned-settled-before-enter",
+      "timeout": 15000,
+      "waitFor": "(async () => { const list = () => Array.from(document.querySelectorAll('.pinned-bar .pinned-chip[data-id]')); let ref = list(); if (ref.length < 2) return false; for (let i = 0; i < 5; i += 1) { await new Promise((resolve) => setTimeout(resolve, 80)); const now = list(); if (now.length !== ref.length || now.some((node, index) => node !== ref[index])) return false; ref = now; } return true; })()"
     },
     {
       "name": "record-active-tab",
@@ -95,6 +105,11 @@
       "name": "pin-enter-facts",
       "probe": "(() => [String(window.__pinClicks), String(document.querySelector('.editor-title-input')?.value ?? '-'), String(String(document.querySelector('.editor-tab.active')?.textContent ?? '') === window.__tabBefore)].join('|'))()",
       "expect": "0|Закреплённая мысль c9961d7d|true"
+    },
+    {
+      "name": "pinned-settled-before-space",
+      "timeout": 15000,
+      "waitFor": "(async () => { const list = () => Array.from(document.querySelectorAll('.pinned-bar .pinned-chip[data-id]')); let ref = list(); if (ref.length < 2) return false; for (let i = 0; i < 5; i += 1) { await new Promise((resolve) => setTimeout(resolve, 80)); const now = list(); if (now.length !== ref.length || now.some((node, index) => node !== ref[index])) return false; ref = now; } return true; })()"
     },
     {
       "name": "first-chip-focus",
