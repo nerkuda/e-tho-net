@@ -16,7 +16,10 @@
  *     (сворачиваемая: заголовок-кнопка, тело-список, состояние у панели),
  *     чтение публикации `.pub-doc` — отдельно от библиотеки;
  *  5) панели отборов объявлены с подписью `panel.filters` и `isHidden` по
- *     `fp-hidden` каркаса.
+ *     `fp-hidden` каркаса;
+ *  6) каждый экран с панелью отбора регистрирует рукоятку прыжка Ctrl+Shift+O
+ *     (`registerFilterPanelsControl`: доступность/показ/panelId) и снимает её
+ *     в teardown — иначе действие `panel.jump.filters` навсегда недоступно.
  *
  * Детекторы проверяются синтетическими пробами: сторож обязан краснеть на
  * удалении объявления, снятия панели или подписи (мутационная проверка
@@ -471,6 +474,148 @@ describe('guard-screen-panels: отдельные центральные пан�
         problem.includes("'panel.publicationsReader'"),
       ),
       'пропавшая подпись панели чтения обязана краснить',
+    );
+  });
+});
+
+/**
+ * Рукоятки прыжка в панель отборов (требование `0c1e12f6`, задача `b2238b7c`):
+ * Ctrl+Shift+O исполняет `jumpToFilterPanels` — он находит рукоятку активного
+ * экрана, показывает скрытую панель (`show`) и входит в неё (`panelId`).
+ * Экран, не зарегистрировавший рукоятку, оставляет действие `enabled: false` —
+ * клавиша молчит; живой сценарий покрывает не все экраны, поэтому регистрацию
+ * и снятие стережёт этот тест (мутация верификатора: заглушка регистрации в
+ * `activity.ts` оставляла 7065/7065 зелёными).
+ */
+const FILTER_HANDLES = [
+  {
+    file: 'screens/structures/structures.ts',
+    view: 'structures',
+    frame: 'structuresFrame',
+    panelId: 'screen.structures.filters',
+  },
+  {
+    file: 'screens/chronicle/chronicle.ts',
+    view: 'chronicle',
+    frame: 'filterFrame',
+    panelId: 'screen.chronicle.filters',
+  },
+  {
+    file: 'screens/activity/activity.ts',
+    view: 'activity',
+    frame: 'activityFrame',
+    panelId: 'screen.activity.filters',
+  },
+] as const;
+
+/**
+ * Нарушения рукоятки: нет регистрации, доступность не привязана к экрану,
+ * `show` не снимает скрытие каркаса, чужой `panelId`, рукоятка не снимается
+ * в teardown.
+ */
+function filterHandleProblems(
+  handles: ReadonlyArray<(typeof FILTER_HANDLES)[number] & { text: string }>,
+): string[] {
+  const problems: string[] = [];
+  for (const handle of handles) {
+    if (handle.text === '') {
+      problems.push(`${handle.file}: файл не найден`);
+      continue;
+    }
+    if (!/registerFilterPanelsControl\(\{/.test(handle.text)) {
+      problems.push(`${handle.file}: не регистрирует рукоятку registerFilterPanelsControl`);
+    } else {
+      const available = new RegExp(
+        `isAvailable:\\s*\\(\\)\\s*=>\\s*store\\.state\\.activeView\\s*===\\s*'${escapeRegExp(handle.view)}'`,
+      );
+      if (!available.test(handle.text)) {
+        problems.push(
+          `${handle.file}: рукоятка отборов должна быть доступна только на экране '${handle.view}'`,
+        );
+      }
+      const show = new RegExp(
+        `show:\\s*\\(\\)\\s*=>\\s*\\{[\\s\\S]{0,200}?` +
+          `${escapeRegExp(handle.frame)}\\??\\.setHidden\\(false\\);`,
+      );
+      if (!show.test(handle.text)) {
+        problems.push(
+          `${handle.file}: show рукоятки не снимает скрытие каркаса (${handle.frame}.setHidden(false))`,
+        );
+      }
+      const panelId = new RegExp(`panelId:\\s*\\(\\)\\s*=>\\s*'${escapeRegExp(handle.panelId)}'`);
+      if (!panelId.test(handle.text)) {
+        problems.push(`${handle.file}: panelId рукоятки должен быть '${handle.panelId}'`);
+      }
+    }
+    if (!/releaseFiltersControl\(\);/.test(handle.text)) {
+      problems.push(`${handle.file}: рукоятка отборов не снимается в teardown`);
+    }
+  }
+  return problems;
+}
+
+describe('guard-screen-panels: рукоятки прыжка в отборы (Ctrl+Shift+O)', () => {
+  function readFilterHandles(): Array<(typeof FILTER_HANDLES)[number] & { text: string }> {
+    return FILTER_HANDLES.map((handle) => ({
+      ...handle,
+      text: fs.readFileSync(path.join(RENDERER, handle.file), 'utf8'),
+    }));
+  }
+
+  it('каждый экран регистрирует рукоятку отборов и снимает её в teardown', () => {
+    const problems = filterHandleProblems(readFilterHandles());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('детектор краснеет на заглушке регистрации, чужом panelId и без снятия', () => {
+    const good = readFilterHandles();
+    assert.deepEqual(filterHandleProblems(good), []);
+
+    // Мутация приёмки: регистрация в activity заменена заглушкой с той же формой.
+    const stubbed = good.map((handle) =>
+      handle.file === 'screens/activity/activity.ts'
+        ? {
+            ...handle,
+            text: handle.text.replace(
+              'const releaseFiltersControl = registerFilterPanelsControl({',
+              'const releaseFiltersControl = ((_control: unknown) => () => undefined)({',
+            ),
+          }
+        : handle,
+    );
+    assert.ok(
+      filterHandleProblems(stubbed).some((problem) =>
+        problem.includes('registerFilterPanelsControl'),
+      ),
+      'заглушка регистрации обязана краснить',
+    );
+
+    const wrongPanel = good.map((handle) =>
+      handle.file === 'screens/chronicle/chronicle.ts'
+        ? {
+            ...handle,
+            text: handle.text.replace(
+              "panelId: () => 'screen.chronicle.filters'",
+              "panelId: () => 'screen.chronicle'",
+            ),
+          }
+        : handle,
+    );
+    assert.ok(
+      filterHandleProblems(wrongPanel).some((problem) =>
+        problem.includes("'screen.chronicle.filters'"),
+      ),
+      'чужой panelId рукоятки обязан краснить',
+    );
+
+    const withoutRelease = good.map((handle) =>
+      handle.file === 'screens/structures/structures.ts'
+        ? { ...handle, text: handle.text.replace(/ {4}releaseFiltersControl\(\);\r?\n/, '') }
+        : handle,
+    );
+    assert.ok(
+      filterHandleProblems(withoutRelease).some((problem) => problem.includes('не снимается')),
+      'отсутствующее снятие рукоятки обязано краснить',
     );
   });
 });

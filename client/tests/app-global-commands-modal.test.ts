@@ -3,7 +3,7 @@
  * Ctrl+Shift+F) срабатывают при открытом модальном диалоге»).
  *
  * Глобальные привязки `app.copyThought` / `app.pasteThought` /
- * `app.focusMapSearch` (`app.ts:globalKeyBindings`) гейтились только
+ * `panel.jump.search` (`app.ts:globalKeyBindings`) гейтились только
  * `isEditableTarget(event.target)` + состоянием экрана. Пока фокус в поле
  * диалога, `isEditableTarget` отдавал нажатие нативной обработке, но стоило
  * уйти Tab'ом на кнопку футера — защита исчезала, и:
@@ -29,7 +29,7 @@ import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** Строка поиска карты: `focusMapSearch` ставит фокус именно в неё. */
+/** Строка поиска карты: прыжок `panel.jump.search` ставит фокус именно в неё. */
 let searchInput: ShimElement | null = null;
 
 /** Минимальное событие клавиатуры (форма — как в `canvas-zoom-scope.test.ts`). */

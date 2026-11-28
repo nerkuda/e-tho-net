@@ -305,6 +305,7 @@ export {
   filterPanelsJumpAvailable,
   hasPanels,
   jumpToFilterPanels,
+  jumpToPanel,
   nextPanel,
   onPanelEnter,
   panelNavInternals,

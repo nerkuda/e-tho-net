@@ -26,7 +26,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
 
-/** Строка поиска карты: `app.focusMapSearch` ставит фокус именно в неё. */
+/** Строка поиска карты: прыжок `panel.jump.search` ставит фокус именно в неё. */
 let searchInput: ShimElement | null = null;
 
 /** Минимальное событие клавиатуры (форма — как в `keymap.test.ts`). */
