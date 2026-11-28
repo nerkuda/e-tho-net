@@ -45,6 +45,11 @@ import {
   prevPanel,
   toggleFilterPanels,
 } from './lib/ui/panel-nav.js';
+import {
+  TAB_CONTAINER_CONTEXT_ID,
+  TAB_CONTAINER_SLOTS,
+  hasFocusedTabContainerWithTabs,
+} from './lib/tab-containers.js';
 import { queryKeys } from './lib/live/query-keys.js';
 import {
   LOCAL_CAUSE,
@@ -107,7 +112,7 @@ import { invalidateAllRefs, invalidateRef } from './canvas/canvas.js';
 import { invalidateStripContextCaches } from './canvas/focus-filter-strip.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
-import { requestCloseActiveTab } from './screens/tabs/tabs.js';
+import { cycleNetworkTab, requestCloseActiveTab } from './screens/tabs/tabs.js';
 import { refreshSearchIfVisible } from './search/search.js';
 import {
   invalidateStructuresThought,
@@ -1310,7 +1315,58 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+W', 'Meta+W'],
     enabled: () => store.state.screen === 'workspace' && store.state.activeTabId !== null,
   },
+  // Цикл табов открытых сетей (требование d62078ac, задача 7cf99a14):
+  // Ctrl+Tab/Ctrl+Shift+Tab — глобальные навигационные действия, работают в
+  // любой панели и в поле ввода. Сети «главнее» локальных контейнеров
+  // (прежняя конвенция «Ctrl+Tab — вкладки редактора» отменена решением
+  // заказчика 2026-11-28). Табов меньше двух — не перехватывается (`enabled`).
+  {
+    id: 'tabs.network.next',
+    titleKey: 'action.tabs.networkNext',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Tab'],
+    enabled: networkTabsCyclingAvailable,
+  },
+  {
+    id: 'tabs.network.prev',
+    titleKey: 'action.tabs.networkPrev',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+Tab'],
+    enabled: networkTabsCyclingAvailable,
+  },
 ];
+
+/**
+ * Alt+цифры: вкладка активного контейнера по фокусу (требование 31980c9d,
+ * задача 7cf99a14). Область — контекст контейнеров (`lib/tab-containers.ts`):
+ * привязки живут там и работают, только пока фокус внутри зарегистрированного
+ * контейнера. Класса нет (он только у глобальных); `enabled` — «в контейнере
+ * под фокусом больше одной вкладки»: палитра и диспетчер видят одно правило.
+ * `Alt+9` — последняя вкладка набора (синоним номера при наборе меньше девяти).
+ */
+const TAB_CONTAINER_ACTIONS: readonly ActionDef[] = Array.from(
+  { length: TAB_CONTAINER_SLOTS },
+  (_, slot): ActionDef => ({
+    id: `tabs.container.${slot + 1}`,
+    titleKey:
+      slot === TAB_CONTAINER_SLOTS - 1
+        ? 'action.tabs.containerLast'
+        : `action.tabs.container${slot + 1}`,
+    scopeTitleKey: 'action.scope.tabContainer',
+    scope: TAB_CONTAINER_CONTEXT_ID,
+    defaultChords: [`Alt+${slot + 1}`],
+    enabled: hasFocusedTabContainerWithTabs,
+  }),
+);
+
+/** Есть ли что переключать: две и более вкладок сети на рабочем столе. */
+function networkTabsCyclingAvailable(): boolean {
+  return store.state.screen === 'workspace' && store.state.tabs.length >= 2;
+}
 
 /** Рабочий стол с открытой сетью — общая часть условий копирования/вставки. */
 function workspaceWithNetwork(): boolean {
@@ -1320,6 +1376,9 @@ function workspaceWithNetwork(): boolean {
 /** Регистрирует глобальные действия в реестре (идемпотентно). */
 function registerGlobalActions(): void {
   defineActions(GLOBAL_ACTIONS);
+  // Вкладки активного контейнера (Alt+цифры): записи регистрируются вместе с
+  // глобальными — модель, локали и занятость проверяет общий реестр.
+  defineActions(TAB_CONTAINER_ACTIONS);
   // Панельный уровень: действия объявлены рядом с модулем панелей (там же их
   // привязки), но регистрируются вместе с остальными глобальными действиями —
   // модальность, класс `navigation` и локали проверяет общая модель реестра.
@@ -1380,6 +1439,12 @@ function globalKeyBindings(): KeyBindingDef[] {
     // Ctrl+W — закрытие активной вкладки с подтверждением (требование 837badde).
     // `false` — вкладки нет, нажатие не обработано; доступность — в `enabled`.
     binding('tabs.closeCurrent', () => requestCloseActiveTab()),
+    // Ctrl+Tab/Ctrl+Shift+Tab — цикл табов открытых сетей (требование d62078ac).
+    // `false` — табов меньше двух, нажатие не перехвачено (дублирует `enabled`
+    // для программного вызова; обработчик не проверяет модальность — её даёт
+    // диспетчер глобальной области).
+    binding('tabs.network.next', () => cycleNetworkTab(1)),
+    binding('tabs.network.prev', () => cycleNetworkTab(-1)),
   ];
 }
 

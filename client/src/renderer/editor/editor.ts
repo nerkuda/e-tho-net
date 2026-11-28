@@ -136,6 +136,7 @@ import { registerAttachmentsTab } from './attachments.js';
 import { registerPropertiesGroup } from './properties.js';
 import { registerLinksTab } from './links-tab.js';
 import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
+import { registerTabContainer } from '../lib/tab-containers.js';
 import { registerGraphTab } from './graph-tab.js';
 import { registerMetadataTab } from './metadata-tab.js';
 import {
@@ -791,6 +792,8 @@ function persistCollapsed(): void {
 
 let host: HTMLElement | null = null;
 let scrollBox: HTMLElement | null = null;
+/** Отписка контейнера вкладок редактора от реестра Alt+цифр (задача 7cf99a14). */
+let releaseTabContainer: (() => void) | null = null;
 let positionButton: HTMLButtonElement | null = null;
 let titleEl: HTMLElement | null = null;
 let lastSignature = '';
@@ -1043,6 +1046,15 @@ export function refreshTabCount(id: EditorTabId): void {
 export function mountEditor(editorHost: HTMLElement): void {
   host = editorHost;
   host.replaceChildren();
+  // Alt+цифры: вкладки редактора — контейнер вкладок (требование 31980c9d,
+  // задача 7cf99a14). Перерегистрация на каждое монтирование: корень — новый
+  // host, отписка прежнего снимается, чтобы реестр не копил мёртвые корни.
+  releaseTabContainer?.();
+  releaseTabContainer = registerTabContainer({
+    root: () => host,
+    count: () => (renderCtx === null ? 0 : tabsFor(renderCtx).length),
+    activate: activateEditorTabByIndex,
+  });
 
   const header = div('editor-header');
   titleEl = span('', 'editor-title');
@@ -1424,6 +1436,21 @@ function activateEditorTab(id: EditorTabId): void {
   activeTab = id;
   displayTab(id);
   if (changed) persistActiveTab();
+}
+
+/**
+ * Alt+цифра: вкладка редактора по номеру (требование 31980c9d, задача 7cf99a14).
+ * Набор вкладок — текущей сущности (у связи три, у мысли семь), поэтому номера
+ * за пределами набора молчат. Фокус и проверки — `lib/tab-containers.ts`;
+ * каретка после перехода — первый фокусируемый элемент открывшейся вкладки
+ * (то же правило цели входа, что у клавиатурной активации кнопки вкладки).
+ */
+function activateEditorTabByIndex(index: number): void {
+  if (renderCtx === null) return;
+  const def = tabsFor(renderCtx)[index];
+  if (def === undefined) return;
+  activateEditorTab(def.id);
+  focusFirstElementInActivePane();
 }
 
 /**

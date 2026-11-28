@@ -50,6 +50,7 @@ const REQUIRED_LANGS = ['ru', 'en'];
  */
 const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.21b9d23b-type-change.scenario.json',
+  'ui-probe.27b63955-network-tab-cycle.scenario.json',
   'ui-probe.2e87285b-property-order.scenario.json',
   'ui-probe.42a7c0a1-graph-refresh-class.scenario.json',
   'ui-probe.42a7c0a1-mass-links.scenario.json',

@@ -42,6 +42,7 @@ import { svgIcon } from '../../lib/ui/icon.js';
 import { errorDialog, promptDialog } from '../../lib/dialog.js';
 import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
 import { modifierChordVariants } from '../../lib/keymap-chords.js';
+import { registerTabContainer } from '../../lib/tab-containers.js';
 import { openEntityDeleteDialog } from '../../lib/delete-dialog.js';
 import {
   MENU_SEPARATOR,
@@ -228,6 +229,22 @@ export function mountPublications(hostEl: HTMLElement): () => void {
   // Корень принимает фокус: клавиатурная навигация (↑/↓/Home/End/←/→/Enter)
   // слушается на нём и обслуживает оба вида (задача 55ee3c85).
   ui.root.tabIndex = 0;
+  // Alt+цифры: режимы библиотеки («Полки»/«Список») — контейнер вкладок
+  // (требование 31980c9d, задача 7cf99a14). Корень — библиотека, а не рабочая
+  // область чтения: у документа публикации своих вкладок нет.
+  const releaseTabContainer = registerTabContainer({
+    root: () => ui?.root ?? null,
+    count: () => 2,
+    activate: (index) => {
+      const mode = index === 0 ? 'shelves' : 'list';
+      if (viewState.viewMode !== mode) {
+        viewState = { ...viewState, viewMode: mode };
+        persist();
+        renderBody();
+      }
+      ui?.viewSwitch.setActive(mode);
+    },
+  });
   libraryNav = attachLibraryNav(ui.root, {
     onToggleShelf: (shelfId, collapsed) => setShelfCollapsed(shelfId, collapsed),
     onEditShelf: (shelfId) => beginShelfRenameById(shelfId),
@@ -326,6 +343,7 @@ export function mountPublications(hostEl: HTMLElement): () => void {
     // Устаревший teardown не вправе снять более новое монтирование.
     if (generation !== instanceGeneration) return;
     instanceGeneration += 1;
+    releaseTabContainer();
     screenPanel.remove();
     readerPanel?.remove();
     unsubStore?.();

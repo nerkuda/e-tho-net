@@ -164,6 +164,30 @@ export const en = {
   'action.strip.close': 'Close the network tab',
   /** Global action name "close the active tab" (Ctrl+W). */
   'action.tabs.closeCurrent': 'Close the active network tab',
+  /** Scope name "container tabs" (Alt+digits inside the focused container). */
+  'action.scope.tabContainer': 'Container tabs',
+  /** Action name "next network tab" (Ctrl+Tab). */
+  'action.tabs.networkNext': 'Next network tab',
+  /** Action name "previous network tab" (Ctrl+Shift+Tab). */
+  'action.tabs.networkPrev': 'Previous network tab',
+  /** Action name "first tab of the active container" (Alt+1). */
+  'action.tabs.container1': 'Container tab 1',
+  /** Action name "second tab of the active container" (Alt+2). */
+  'action.tabs.container2': 'Container tab 2',
+  /** Action name "third tab of the active container" (Alt+3). */
+  'action.tabs.container3': 'Container tab 3',
+  /** Action name "fourth tab of the active container" (Alt+4). */
+  'action.tabs.container4': 'Container tab 4',
+  /** Action name "fifth tab of the active container" (Alt+5). */
+  'action.tabs.container5': 'Container tab 5',
+  /** Action name "sixth tab of the active container" (Alt+6). */
+  'action.tabs.container6': 'Container tab 6',
+  /** Action name "seventh tab of the active container" (Alt+7). */
+  'action.tabs.container7': 'Container tab 7',
+  /** Action name "eighth tab of the active container" (Alt+8). */
+  'action.tabs.container8': 'Container tab 8',
+  /** Action name "last tab of the active container" (Alt+9). */
+  'action.tabs.containerLast': 'Last container tab',
   /** Action name "close the suggestions" (Esc). */
   'action.suggest.close': 'Close suggestions',
   /** Gesture name "show the magnifier" (Ctrl press). */

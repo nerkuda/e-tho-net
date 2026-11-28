@@ -20,9 +20,17 @@ import { bindStripNav } from '../../lib/ui/strip-nav.js';
 import { MENU_SEPARATOR, menuAction, menuSubmenu } from '../../lib/menu.js';
 import { confirmDialog } from '../../lib/dialog.js';
 import { etn } from '../../lib/etn.js';
+import { registerTabContainer } from '../../lib/tab-containers.js';
+import { resetPanelLevel } from '../../lib/ui/panel-nav.js';
 import { store } from '../../state.js';
 import type { TabDto } from '../../../main/ipc/contract.js';
-import { clearTabDirty, pickNeighborTab, removeTab, upsertTab } from './tab-state.js';
+import {
+  clearTabDirty,
+  pickCycledTab,
+  pickNeighborTab,
+  removeTab,
+  upsertTab,
+} from './tab-state.js';
 import { beginWorkspaceTransition, endWorkspaceTransition } from '../workspace-transition.js';
 import { buildOverflowButton, recomputeOverflow, type StripElements } from './tab-overflow.js';
 import { wireTabDrag } from './tab-dnd.js';
@@ -45,6 +53,20 @@ export function mountTabStrip(host: HTMLElement): () => void {
   root.setAttribute('aria-label', t('tabs.listLabel'));
   host.append(root);
   mountedStripRoot = root;
+
+  // Alt+цифры: полоса сетей — контейнер вкладок (требование 31980c9d, задача
+  // 7cf99a14). Корень — смонтированная полоса, число вкладок — список табов,
+  // исполнение — обычная активация таба; правила фокуса и молчания решает
+  // `lib/tab-containers.ts`.
+  const releaseTabContainer = registerTabContainer({
+    root: () => (mountedStripRoot === root ? root : null),
+    count: () => store.state.tabs.length,
+    activate: (index) => {
+      const tab = store.state.tabs[index];
+      if (tab === undefined) return;
+      void activateTab(tab.tab_id).then(() => focusActiveTab());
+    },
+  });
 
   const elements: StripElements<TabDto> & { reserveButton: HTMLButtonElement } = {
     root,
@@ -127,6 +149,7 @@ export function mountTabStrip(host: HTMLElement): () => void {
     root.removeEventListener('focusin', onFocusIn as EventListener);
     root.removeEventListener('focusout', onFocusOut as EventListener);
     releaseStripNav();
+    releaseTabContainer();
     if (mountedStripRoot === root) mountedStripRoot = null;
     unsubscribe();
     observer.disconnect();
@@ -400,6 +423,28 @@ function focusActiveTab(): void {
   const buttons = Array.from(mountedStripRoot.querySelectorAll<HTMLElement>('.tab'));
   const active = buttons.find((button) => button.getAttribute('aria-selected') === 'true');
   active?.focus();
+}
+
+/**
+ * Ctrl+Tab / Ctrl+Shift+Tab — цикл табов открытых сетей (требование d62078ac,
+ * действие `tabs.network.next`/`tabs.network.prev`, задача 7cf99a14).
+ *
+ * Работает откуда угодно, включая поля ввода: сочетание глобальное и сеть
+ * «главнее» локальных контейнеров. Переход вперёд — следующий таб, назад —
+ * предыдущий, по кругу. Панельный уровень прежней вкладки сбрасывается: у новой
+ * вкладки свой лес панелей. Каретка после переключения — на активном табе новой
+ * вкладки (roving-стоп полосы), даже если до нажатия фокус был в поле
+ * комментария: полосы не входят в обход F6, и это единственный клавиатурный
+ * след переключения.
+ *
+ * `false` — табов меньше двух: нажатие не перехватывается (требование d62078ac).
+ */
+export function cycleNetworkTab(direction: 1 | -1): boolean {
+  const target = pickCycledTab(store.state.tabs, store.state.activeTabId, direction);
+  if (target === null) return false;
+  resetPanelLevel();
+  void activateTab(target.tab_id).then(() => focusActiveTab());
+  return true;
 }
 
 /**

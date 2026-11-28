@@ -231,6 +231,11 @@ const EXPECTED = [
   // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
   // Ctrl+W — глобальное действие с подтверждением в модальном диалоге.
   { id: 'tabs.closeCurrent', actionClass: 'navigation', chords: ['Ctrl+W', 'Meta+W'] },
+  // Цикл табов открытых сетей (требование d62078ac, задача 7cf99a14):
+  // Ctrl+Tab/Ctrl+Shift+Tab — глобальные навигационные действия, работают и в
+  // поле ввода; сети «главнее» вкладок локальных контейнеров.
+  { id: 'tabs.network.next', actionClass: 'navigation', chords: ['Ctrl+Tab'] },
+  { id: 'tabs.network.prev', actionClass: 'navigation', chords: ['Ctrl+Shift+Tab'] },
 ] as const;
 
 /**
@@ -266,13 +271,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('двадцать глобальных действий с классом и наборами сочетаний', async () => {
+  it('двадцать два глобальных действия с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно двадцать глобальных действий',
+      'в реестре ровно двадцать два глобальных действия',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
@@ -435,5 +440,129 @@ describe('условия состояния — в enabled записей, а н
     store.update({ ...liveMapState('cursor-1'), activeView: 'chronicle' } as any);
     assert.equal(dispatch(keyEvent(COPY)), false, 'Ctrl+C на Дневнике не перехвачен');
     assert.equal(dispatch(keyEvent(PASTE)), false, 'Ctrl+V на Дневнике не перехвачен');
+  });
+});
+
+describe('вкладки активного контейнера: Alt+цифры (требование 31980c9d)', () => {
+  beforeEach(async () => {
+    shimDom();
+    await installApp();
+  });
+
+  /** Таб сети минимальной формы: циклу Ctrl+Tab нужны id и порядок. */
+  function networkTab(tabId: string, slot: number): Record<string, unknown> {
+    return { tab_id: tabId, slot_idx: slot, network_id: `n-${tabId}` };
+  }
+
+  /** Зарегистрированный контейнер с фокусом внутри: корень + ребёнок. */
+  async function installContainer(count: number) {
+    const containers = await import('../src/renderer/lib/tab-containers.js');
+    containers.tabContainerInternals.reset();
+    const root = new ShimElement('div', 'probe-container');
+    const child = new ShimElement('div', 'probe-child');
+    root.append(child);
+    const calls: number[] = [];
+    let current = count;
+    containers.registerTabContainer({
+      root: () => root as unknown as HTMLElement,
+      count: () => current,
+      activate: (index) => calls.push(index),
+    });
+    (globalThis as any).document.activeElement = child;
+    containers.tabContainerInternals.sync();
+    return {
+      containers,
+      root,
+      child,
+      calls,
+      setCount: (next: number): void => {
+        current = next;
+      },
+    };
+  }
+
+  it('девять записей: Alt+1…Alt+9, область контейнеров, без класса, локали', async () => {
+    const { registry } = await installApp();
+    const { t } = await import('../src/renderer/lib/i18n.js');
+    const { ru } = await import('../src/renderer/lib/locales/ru.js');
+    const { en } = await import('../src/renderer/lib/locales/en.js');
+    const { zh } = await import('../src/renderer/lib/locales/zh.js');
+    for (let slot = 1; slot <= 9; slot += 1) {
+      const action = registry.getAction(`tabs.container.${slot}`);
+      assert.ok(action !== undefined, `tabs.container.${slot} зарегистрировано`);
+      assert.equal(action?.scope, 'tabs-container', 'область — контейнеры вкладок');
+      assert.equal(action?.class, undefined, 'класс — только у глобальных действий');
+      assert.deepEqual(action?.defaultChords, [`Alt+${slot}`], 'сочетание по номеру');
+      for (const locale of [ru, en, zh] as unknown as Array<Record<string, string>>) {
+        assert.ok(
+          (locale[action!.titleKey] ?? '').trim() !== '',
+          `tabs.container.${slot}: ключ названия ${action!.titleKey} есть в локали`,
+        );
+        assert.ok(
+          (locale[action!.scopeTitleKey] ?? '').trim() !== '',
+          `tabs.container.${slot}: ключ области ${action!.scopeTitleKey} есть в локали`,
+        );
+      }
+      assert.ok(
+        t(action!.titleKey as Parameters<typeof t>[0]).trim() !== '',
+        'название локализуется',
+      );
+    }
+  });
+
+  it('Alt+2 переключает вторую вкладку контейнера под фокусом, Alt+9 — последнюю', async () => {
+    const { dispatch } = await installApp();
+    const { calls } = await installContainer(3);
+
+    assert.equal(dispatch(keyEvent({ key: '2', code: 'Digit2', altKey: true })), true);
+    assert.deepEqual(calls, [1], 'вторая вкладка — индекс 1');
+
+    assert.equal(dispatch(keyEvent({ key: '9', code: 'Digit9', altKey: true })), true);
+    assert.deepEqual(calls, [1, 2], 'Alt+9 — последняя вкладка набора');
+  });
+
+  it('вне контейнера и в контейнере с одной вкладкой — молчит', async () => {
+    const { dispatch } = await installApp();
+    const single = await installContainer(1);
+
+    const alt1 = { key: '1', code: 'Digit1', altKey: true } as const;
+    assert.equal(dispatch(keyEvent(alt1)), false, 'одна вкладка — не перехватывается');
+
+    single.setCount(2);
+    (globalThis as any).document.activeElement = new ShimElement('div', 'outside');
+    single.containers.tabContainerInternals.sync();
+    assert.equal(dispatch(keyEvent(alt1)), false, 'фокус вне контейнера — не перехватывается');
+  });
+
+  it('модальный диалог глушит Alt+цифры: фокус уходит из контейнера', async () => {
+    const { dispatch } = await installApp();
+    const { containers } = await installContainer(3);
+    const close = await openModalOnButton();
+    try {
+      containers.tabContainerInternals.sync();
+      assert.equal(dispatch(keyEvent({ key: '1', code: 'Digit1', altKey: true })), false);
+    } finally {
+      close();
+    }
+  });
+
+  it('Ctrl+Tab при одном табе не перехватывается, при двух — перехватывается', async () => {
+    const { dispatch, store, registry } = await installApp();
+    store.update({
+      screen: 'workspace',
+      tabs: [networkTab('t1', 0)],
+      activeTabId: 't1',
+    } as any);
+    assert.equal(registry.isActionAvailable('tabs.network.next'), false, 'один таб — недоступно');
+
+    store.update({
+      tabs: [networkTab('t1', 0), networkTab('t2', 1)],
+    } as any);
+    assert.equal(registry.isActionAvailable('tabs.network.next'), true, 'два таба — доступно');
+    assert.equal(dispatch(keyEvent({ key: 'Tab', code: 'Tab', ctrlKey: true })), true);
+    assert.equal(
+      dispatch(keyEvent({ key: 'Tab', code: 'Tab', ctrlKey: true, shiftKey: true })),
+      true,
+    );
   });
 });
