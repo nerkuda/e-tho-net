@@ -669,6 +669,51 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     );
   });
 
+  it('порядок модификаторов в запросе не важен: Shift+Ctrl ≡ Ctrl+Shift', () => {
+    // Реестр хранит парные формы как `Shift+Meta+P` — обратный порядок в запросе
+    // не экзотика. Слово-сочетание канонизируется тем же порядком, что и индекс.
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+Shift+B' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+
+    typeQuery(input, 'Shift+Ctrl+P');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:panel.jump.plex'],
+      'обратный порядок находит прыжок',
+    );
+
+    typeQuery(input, 'Ctrl+Shift+P');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:panel.jump.plex'],
+      'прямой порядок — та же строка',
+    );
+
+    typeQuery(input, 'shift+ctrl+h');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:comment.highlight'],
+      'регистр и порядок в запросе не важны',
+    );
+
+    typeQuery(input, 'Shift+Ctrl+B');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:comment.bold'],
+      'пользовательская Ctrl+Shift+B находится в обратном порядке',
+    );
+
+    // Обычные слова названий не канонизируются: подстрочный поиск прежний.
+    typeQuery(input, t('comment.cmd.bold'));
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:comment.bold'],
+      'поиск по названию не сломан',
+    );
+  });
+
   it('несколько слов — пересечение осей: все слова обязательны', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();

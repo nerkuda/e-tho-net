@@ -40,7 +40,8 @@
  * Подстрочный, без учёта регистра: слова запроса ищутся и в названии действия,
  * и в тексте действующих комбинаций — только тех, что видны в строке (основная
  * и «также» по {@link platformChords}; `Ctrl`/`Meta`/`Cmd` — один токен, форма
- * другой ОС тоже находится). Парные формы другой ОС и снятые двойники не
+ * другой ОС тоже находится; порядок модификаторов в запросе не важен —
+ * `Shift+Ctrl+P` ≡ `Ctrl+Shift+P`). Парные формы другой ОС и снятые двойники не
  * индексируются: после замены основной запрос прежним текстом даёт пусто. Все
  * слова обязательны, но каждое может найтись на любой оси. Это ТЕКСТОВЫЙ поиск,
  * а не режим записи сочетания.
@@ -439,9 +440,14 @@ function normalizeSearchText(text: string): string {
 /**
  * Порядок модификаторов в нормализованном каноническом тексте поиска. Не
  * зависит от порядка записи в реестре: `Shift+Meta+P` даёт `ctrl+shift+p`, а не
- * `shift+ctrl+p` — иначе запрос `Ctrl+P` находил бы его подстрокой.
+ * `shift+ctrl+p` — иначе запрос `Ctrl+P` находил бы его подстрокой. Тот же
+ * порядок применяется к слову запроса (`normalizeQueryWord`), поэтому порядок
+ * модификаторов в запросе не важен.
  */
 const SEARCH_MODIFIER_ORDER = ['ctrl', 'alt', 'shift'] as const;
+
+/** Модификаторы, после нормализации синонимов: слово из них — сочетание. */
+const CHORD_MODIFIERS: ReadonlySet<string> = new Set(SEARCH_MODIFIER_ORDER);
 
 /** Нормализованный канонический текст сочетания диспетчера. */
 function canonicalSearchChord(chord: string): string {
@@ -479,10 +485,25 @@ function chordSearchForms(
   return [...forms];
 }
 
+/**
+ * Нормализация слова запроса: слово, разбираемое как сочетание (все части до
+ * последней — известные модификаторы), канонизируется теми же правилами, что и
+ * индекс, — тогда `Shift+Ctrl+P` находит `Ctrl+Shift+P` (порядок модификаторов
+ * у пользователя и в реестре разный, `app.ts` хранит `Shift+Meta+P`). Обычные
+ * слова — названия — только приводятся к нижнему регистру: подстрочный поиск по
+ * названиям не меняется.
+ */
+function normalizeQueryWord(word: string): string {
+  const { mods } = splitChord(word);
+  const isChord =
+    mods.length > 0 && mods.every((modifier) => CHORD_MODIFIERS.has(normalizeSearchText(modifier)));
+  return isChord ? canonicalSearchChord(word) : normalizeSearchText(word);
+}
+
 /** Слова запроса: подстрочный поиск без учёта регистра, все слова обязательны. */
 function searchWords(query: string): string[] {
   const trimmed = query.trim().toLocaleLowerCase();
-  return trimmed === '' ? [] : trimmed.split(/\s+/).map(normalizeSearchText);
+  return trimmed === '' ? [] : trimmed.split(/\s+/).map(normalizeQueryWord);
 }
 
 /**
