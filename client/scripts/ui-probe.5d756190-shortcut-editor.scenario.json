@@ -378,6 +378,22 @@
       }
     },
     {
+      "name": "filter-ctrl-up",
+      "key": "ArrowUp",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "filter-ctrl-up-keeps-matches",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); const headers = [...d.querySelectorAll('.group-header')]; return { hasRows: rows.length > 0, allMatch: rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), activeInDom: rows.some((r) => r.id === active), groupExpanded: headers.every((h) => h.getAttribute('aria-expanded') === 'true'), expanded: d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-expanded') }; })()",
+      "expect": {
+        "hasRows": true,
+        "allMatch": true,
+        "activeInDom": true,
+        "groupExpanded": true,
+        "expanded": "true"
+      }
+    },
+    {
       "name": "select-all",
       "key": "a",
       "modifiers": ["ctrl"]

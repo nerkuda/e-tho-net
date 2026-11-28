@@ -38,7 +38,11 @@
  * Enter/Space (общее правило вложенных контролов списка). Фокус остаётся в
  * поле поиска, текущая строка подсвечивается и объявляется
  * `aria-activedescendant`; после сброса строки фокус возвращается в поиск —
- * выключенная кнопка сброса иначе уронила бы его в `body`.
+ * выключенная кнопка сброса иначе уронила бы его в `body`. Активация заголовка
+ * группы фокус из раскрывашки не вытягивает: иначе повторный Enter уже не
+ * переключил бы группу (WAI-ARIA disclosure). При непустом запросе поиска
+ * `Ctrl+↑` группу не сворачивает — совпадения обязаны оставаться видимыми
+ * (требование `c089b880`).
  *
  * **A11y.** Поле поиска — `combobox` (`aria-expanded`, `aria-controls` на
  * список, `aria-autocomplete`), строки — `option` в `listbox`. Строка
@@ -427,8 +431,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       else searchInput.setAttribute('aria-activedescendant', rowNodeId(row));
     },
     // Фокус остаётся в поле поиска: набор запроса продолжается, а текущая
-    // строка видна и объявлена `aria-activedescendant`.
-    focus: () => searchInput.focus(),
+    // строка видна и объявлена `aria-activedescendant`. Исключение — фокус на
+    // заголовке группы: это фокусируемая раскрывашка (WAI-ARIA disclosure), и
+    // навигация не должна вытягивать фокус из неё в поиск — иначе повторный
+    // Enter/Space уже не переключит группу.
+    focus: () => {
+      if (document.activeElement?.closest('.group-header') != null) return;
+      searchInput.focus();
+    },
     onActivate: (row) => options.onRequestCapture?.(row.id),
     onClick: (target) => {
       const node = target.closest<HTMLElement>('[data-key]');
@@ -444,6 +454,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       // Развернуть строкой нельзя — раскрытие делает заголовок группы
       // (клавиатурный disclosure `collapsibleSection`): событие не перехватываем.
       if (!collapsed) return false;
+      // Во время поиска группы раскрыты принудительно (требование c089b880):
+      // свёртка спрятала бы найденные строки, оставив навигацию по невидимым
+      // узлам и `aria-activedescendant` на отсутствующем элементе. Заголовок в
+      // этом режиме ведёт себя так же — отказываем, как и он.
+      if (query.trim() !== '') return false;
       if (collapsedGroups.has(row.groupKey)) return false;
       setGroupCollapsed(row.groupKey, true);
       return true;

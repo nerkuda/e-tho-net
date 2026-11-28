@@ -229,11 +229,11 @@ function pressEscape(): void {
 }
 
 /** Нажатие из поля поиска: контекст списка кладёт `focusin` моста. */
-function pressInSearch(input: ShimElement, key: string): void {
+function pressInSearch(input: ShimElement, key: string, ctrlKey = false): void {
   input.emit('focusin', {});
   pressThroughDispatcher({
     key,
-    ctrlKey: false,
+    ctrlKey,
     metaKey: false,
     shiftKey: false,
     altKey: false,
@@ -241,6 +241,17 @@ function pressInSearch(input: ShimElement, key: string): void {
     preventDefault: () => undefined,
   });
   input.emit('focusout', {});
+}
+
+/** Нажатие на самом узле (заголовок-раскрывашка вне поля поиска). */
+function pressOn(target: ShimElement, key: string): void {
+  target.dispatchEvent({
+    type: 'keydown',
+    key,
+    target,
+    bubbles: true,
+    preventDefault: () => undefined,
+  });
 }
 
 beforeEach(() => {
@@ -399,6 +410,45 @@ describe('shortcut-editor: группы и строка из реестра (c08
       'после очистки запроса группа снова свёрнута',
     );
   });
+
+  it('Ctrl+↑ при непустом запросе не сворачивает группу и не теряет совпадения', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const action = allActions().find((candidate) => candidate.defaultChords.length > 0)!;
+    const input = searchOf(backdrop);
+    typeQuery(input, t(action.titleKey as any));
+    const beforeActive = input.getAttribute('aria-activedescendant');
+    assert.ok(beforeActive !== null, 'текущая строка объявлена до сворачивания');
+    const group = topGroupsOf(backdrop).find(
+      (candidate) => candidate.getAttribute('data-key') === `group:${action.scope}`,
+    )!;
+    assert.ok(group !== undefined, 'группа совпадения построена');
+
+    pressInSearch(input, 'ArrowUp', true);
+
+    assert.equal(
+      headerOf(group).getAttribute('aria-expanded'),
+      'true',
+      'группа осталась раскрытой — совпадения видны (требование c089b880)',
+    );
+    assert.ok(
+      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === `action:${action.id}`),
+      'строка совпадения осталась в DOM',
+    );
+    assert.equal(
+      input.getAttribute('aria-activedescendant'),
+      beforeActive,
+      'aria-activedescendant не остался на скрытом узле',
+    );
+    assert.equal(input.getAttribute('aria-expanded'), 'true', 'список раскрыт');
+
+    typeQuery(input, '');
+    assert.equal(
+      rowsOf(backdrop).length,
+      allActions().length,
+      'свёрнутость не пережила очистку запроса',
+    );
+  });
 });
 
 describe('shortcut-editor: поиск (e3bfd7a2)', () => {
@@ -548,6 +598,38 @@ describe('shortcut-editor: клавиатура и сохранение (5433497
     openShortcutEditor();
     footerButton(editorBackdrop(), t('actions.save')).click();
     assert.equal(backdrops().length, 0, 'диалог закрыт');
+  });
+
+  it('Enter на заголовке группы не вытягивает фокус из раскрывашки (после ↓)', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    // «Взводим» навигацию, как это делает ↓ из поля: navActive = true.
+    pressInSearch(input, 'ArrowDown');
+
+    const action = allActions().find((candidate) => candidate.scope !== GLOBAL_ACTION_SCOPE)!;
+    const group = topGroupsOf(backdrop).find(
+      (candidate) => candidate.getAttribute('data-key') === `group:${action.scope}`,
+    )!;
+    const header = headerOf(group);
+    header.focus();
+    assert.equal((globalThis as any).document.activeElement, header, 'фокус на раскрывашке');
+
+    pressOn(header, 'Enter');
+    assert.equal(header.getAttribute('aria-expanded'), 'false', 'Enter свернул группу');
+    assert.equal(
+      (globalThis as any).document.activeElement,
+      header,
+      'фокус остался на раскрывашке, а не ушёл в поиск',
+    );
+
+    pressOn(header, 'Enter');
+    assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
+    assert.equal(
+      (globalThis as any).document.activeElement,
+      header,
+      'после разворота фокус по-прежнему на заголовке',
+    );
   });
 
   it('↓/↑ из поля двигают текущую строку, Enter активирует её — без мыши', () => {
