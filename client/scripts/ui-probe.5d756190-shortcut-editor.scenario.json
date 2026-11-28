@@ -1,6 +1,6 @@
 {
   "name": "5d756190-shortcut-editor",
-  "description": "Ранний визуальный срез редактора сочетаний клавиш (ТП 3 1efb393c, задача 5d756190, элемент 2b84929e, версия 0.17.1): группы из реестра, поиск по названию, клавиатура из поля поиска, сброс строки и «Сбросить все» ТОЛЬКО в черновике. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en. Запись сочетаний/конфликты/сохранение карты — задачи 665c4cca/74ebd295: здесь проверяется, что каркас ничего не пишет на сервер.",
+  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задача 5d756190, элемент 2b84929e, версия 0.17.1): группы из реестра крупным шрифтом и сворачиваемые, подгруппы классов, поиск по названию, полный клавиатурный набор списка из поля поиска, сброс строки и «Сбросить все» ТОЛЬКО в черновике, Enter на вложенной кнопке строки не активирует строку. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en. Запись сочетаний/конфликты/сохранение карты — задачи 665c4cca/74ebd295: здесь проверяется, что каркас ничего не пишет на сервер.",
   "timeout": 240000,
   "texts": {
     "editorTitle": {
@@ -11,21 +11,17 @@
       "ru": "Глобальные",
       "en": "Global"
     },
-    "classNavigation": {
-      "ru": "навигационное",
-      "en": "navigation"
+    "subgroupNavigation": {
+      "ru": "Навигационные",
+      "en": "Navigation"
     },
-    "classText": {
-      "ru": "текстовое",
-      "en": "text"
+    "subgroupText": {
+      "ru": "Текстовые",
+      "en": "Text"
     },
-    "defaultState": {
-      "ru": "по умолчанию",
-      "en": "default"
-    },
-    "customState": {
-      "ru": "изменено",
-      "en": "customized"
+    "recordLabel": {
+      "ru": "Назначить",
+      "en": "Assign"
     },
     "searchWord": {
       "ru": "Копировать",
@@ -146,15 +142,63 @@
     },
     {
       "name": "global-group-first",
-      "probe": "document.querySelector('.dialog-backdrop [data-key^=\"group:\"]')?.textContent ?? null",
+      "probe": "document.querySelector('.dialog-backdrop [data-key^=\"group:\"] .group-title')?.textContent ?? null",
       "expect": "{{text:globalGroup}}"
     },
     {
-      "name": "class-labels",
-      "probe": "(() => { const labels = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"] [data-class]')].map((n) => n.textContent).filter((t) => t !== ''); return { navigation: labels.includes('{{text:classNavigation}}'), text: labels.includes('{{text:classText}}') }; })()",
+      "name": "subgroups-present",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:global\"]'); if (!g) return null; const titles = [...g.querySelectorAll('.shortcut-editor-subgroup .group-title')].map((n) => n.textContent); const headers = [...g.querySelectorAll('.shortcut-editor-subgroup .group-header')]; return { navigation: titles.includes('{{text:subgroupNavigation}}'), text: titles.includes('{{text:subgroupText}}'), collapsible: headers.length > 0 && headers.every((h) => h.getAttribute('role') === 'button' && h.getAttribute('aria-expanded') === 'true') }; })()",
       "expect": {
         "navigation": true,
-        "text": true
+        "text": true,
+        "collapsible": true
+      }
+    },
+    {
+      "name": "no-state-or-class-labels",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-state], .dialog-backdrop [data-class]').length",
+      "expect": 0
+    },
+    {
+      "name": "group-font-larger",
+      "probe": "(() => { const group = document.querySelector('.shortcut-editor-group > .group-header .group-title'); const row = document.querySelector('.shortcut-editor-row .shortcut-editor-title'); const size = (node) => (node ? parseFloat(getComputedStyle(node).fontSize) : 0); return { larger: size(group) > size(row) }; })()",
+      "expect": {
+        "larger": true
+      }
+    },
+    {
+      "name": "record-button-label",
+      "probe": "document.querySelector('.dialog-backdrop [data-key^=\"action:\"] [data-record]')?.textContent ?? null",
+      "expect": "{{text:recordLabel}}"
+    },
+    {
+      "name": "group-collapse",
+      "eval": {
+        "name": "collapseGroup",
+        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
+      }
+    },
+    {
+      "name": "group-collapsed",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"]'); return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, rows: g?.querySelectorAll('[role=\"option\"]').length ?? -1 }; })()",
+      "expect": {
+        "expanded": "false",
+        "rows": 0
+      }
+    },
+    {
+      "name": "group-expand",
+      "eval": {
+        "name": "expandGroup",
+        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
+      }
+    },
+    {
+      "name": "group-restored",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"]'); const rows = g?.querySelectorAll('[role=\"option\"]').length ?? 0; return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, hasRows: rows > 0 }; })()",
+      "expect": {
+        "expanded": "true",
+        "hasRows": true
       }
     },
     {
@@ -194,25 +238,40 @@
       }
     },
     {
-      "name": "seeded-state",
-      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { state: row?.querySelector('[data-state]')?.textContent ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, resetEnabled: row?.querySelector('[data-reset]')?.disabled === false }; })()",
+      "name": "row-highlight-without-inline-styles",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; const current = rows.find((r) => r.getAttribute('aria-selected') === 'true'); const groupTitle = document.querySelector('.shortcut-editor-group .group-title'); return { currentClass: current?.classList.contains('is-current') === true, inlineBackground: current?.style.backgroundColor ?? '', groupInlineWeight: groupTitle?.style.fontWeight ?? '' }; })()",
       "expect": {
-        "state": "{{text:customState}}",
+        "currentClass": true,
+        "inlineBackground": "",
+        "groupInlineWeight": ""
+      }
+    },
+    {
+      "name": "seeded-state",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, resetEnabled: row?.querySelector('[data-reset]')?.disabled === false }; })()",
+      "expect": {
+        "custom": "true",
         "chords": "Ctrl+Alt+B",
         "resetEnabled": true
       }
     },
     {
-      "name": "reset-row",
-      "click": ".dialog-backdrop [data-reset=\"comment.bold\"]"
+      "name": "focus-reset-button",
+      "probe": "(() => { const b = document.querySelector('.dialog-backdrop [data-reset=\"comment.bold\"]'); if (!b) return false; b.focus(); return document.activeElement === b; })()",
+      "expect": true
     },
     {
-      "name": "row-back-to-default",
-      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { state: row?.querySelector('[data-state]')?.textContent ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, resetDisabled: row?.querySelector('[data-reset]')?.disabled === true }; })()",
+      "name": "enter-on-reset",
+      "key": "Enter"
+    },
+    {
+      "name": "reset-by-enter",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, resetDisabled: row?.querySelector('[data-reset]')?.disabled === true, focusInSearch: document.activeElement === d?.querySelector('input[role=\"combobox\"]') }; })()",
       "expect": {
-        "state": "{{text:defaultState}}",
+        "custom": "false",
         "chords": "Ctrl+B",
-        "resetDisabled": true
+        "resetDisabled": true,
+        "focusInSearch": true
       }
     },
     {
@@ -224,7 +283,7 @@
     },
     {
       "name": "all-default-in-draft",
-      "probe": "(() => { const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; return rows.filter((r) => r.querySelector('[data-state]')?.textContent !== '{{text:defaultState}}').length; })()",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"][data-custom=\"true\"]').length",
       "expect": 0
     },
     {
@@ -256,12 +315,54 @@
     },
     {
       "name": "draft-discarded",
-      "probe": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"] [data-state]')?.textContent ?? null",
-      "expect": "{{text:customState}}"
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null }; })()",
+      "expect": {
+        "custom": "true",
+        "chords": "Ctrl+Alt+B"
+      }
     },
     {
       "name": "focus-search",
       "click": ".dialog-backdrop input[role=\"combobox\"]"
+    },
+    {
+      "name": "keyboard-end",
+      "key": "End"
+    },
+    {
+      "name": "end-is-last",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { atLast: rows.length > 1 && rows[rows.length - 1].id === active, focusInSearch: document.activeElement === d.querySelector('input[role=\"combobox\"]') }; })()",
+      "expect": {
+        "atLast": true,
+        "focusInSearch": true
+      }
+    },
+    {
+      "name": "keyboard-home",
+      "key": "Home"
+    },
+    {
+      "name": "home-is-first",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows[0]?.id === active; })()",
+      "expect": true
+    },
+    {
+      "name": "keyboard-pagedown",
+      "key": "PageDown"
+    },
+    {
+      "name": "pagedown-is-page",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows.findIndex((r) => r.id === active); })()",
+      "expect": 10
+    },
+    {
+      "name": "keyboard-pageup",
+      "key": "PageUp"
+    },
+    {
+      "name": "pageup-is-first",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows[0]?.id === active; })()",
+      "expect": true
     },
     {
       "name": "type-search",
@@ -279,9 +380,7 @@
     {
       "name": "select-all",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-search",
@@ -314,9 +413,7 @@
     {
       "name": "select-all-again",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-search-again",

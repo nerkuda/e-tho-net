@@ -821,18 +821,14 @@ export const en = {
   'shortcutEditor.search': 'Search by action name',
   /** Доступное имя списка действий редактора. */
   'shortcutEditor.list': 'Actions',
-  /** Класс глобального действия «навигационное». */
-  'shortcutEditor.class.navigation': 'navigation',
-  /** Класс глобального действия «текстовое». */
-  'shortcutEditor.class.text': 'text',
-  /** Пометка строки: действует сочетание по умолчанию. */
-  'shortcutEditor.chord.default': 'default',
-  /** Пометка строки: назначено пользовательское сочетание. */
-  'shortcutEditor.chord.custom': 'customized',
+  /** Подгруппа «Глобальных»: навигационные действия. */
+  'shortcutEditor.class.navigation': 'Navigation',
+  /** Подгруппа «Глобальных»: текстовые действия. */
+  'shortcutEditor.class.text': 'Text',
   /** Заглушка отсутствующего сочетания. */
   'shortcutEditor.chord.none': 'Not assigned',
-  /** Кнопка строки, начинающая запись сочетания. */
-  'shortcutEditor.record': 'Record',
+  /** Кнопка строки, начинающая назначение сочетания. */
+  'shortcutEditor.record': 'Assign',
   /** Подсказка кнопки сброса сочетания строки. */
   'shortcutEditor.resetRow': 'Reset to default',
   /** Кнопка сброса всех переопределений в черновике. */

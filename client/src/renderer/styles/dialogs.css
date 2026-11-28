@@ -231,6 +231,75 @@
   max-height: none;
 }
 
+/* --- Редактор сочетаний клавиш: группы и строки списка (задача 5d756190) ---
+   Заголовки групп крупнее строк действий и сворачиваемые (компонент
+   `lib/ui/collapsible`: общий `.group-header`/`.group-title`/`.group-caret`);
+   подгруппы классов «Глобальных» — уровнем ниже. Текущая строка — класс
+   `is-current` (общая конвенция списков), а не инлайн-стиль; жирным показано
+   пользовательское сочетание (решение визуального среза 2026-11-28). */
+.shortcut-editor-group {
+  margin-top: var(--space-3);
+}
+
+.shortcut-editor-group:first-child {
+  margin-top: 0;
+}
+
+.shortcut-editor-group > .group-header {
+  padding: var(--space-2) var(--space-3);
+}
+
+.shortcut-editor-group > .group-header .group-title {
+  font-size: var(--font-size-m);
+}
+
+.shortcut-editor-subgroup {
+  margin-left: var(--space-6);
+}
+
+.shortcut-editor-subgroup > .group-header .group-title {
+  font-size: var(--font-size-m);
+  font-weight: var(--font-weight-medium);
+}
+
+.shortcut-editor-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.shortcut-editor-row {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  font-size: var(--font-size-s);
+}
+
+.shortcut-editor-row:hover {
+  background: var(--bg-hover);
+}
+
+.shortcut-editor-row.is-current {
+  background: var(--bg-active);
+}
+
+/* Название действия — одна строка с многоточием; полный текст дублируется
+   атрибутом `title`, чтобы обрезка не теряла информацию. */
+.shortcut-editor-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut-editor-chord {
+  white-space: nowrap;
+}
+
+.shortcut-editor-chord--custom {
+  font-weight: var(--font-weight-bold);
+}
+
 /* Кнопки управления список — ниже обычной компактной кнопки (правило 12):
    ряд над списком не выглядит громоздко рядом с полем поиска. Правило общее
    для ВСЕХ рядов управления (не только внутри `.list-dialog-body`): таблицы
