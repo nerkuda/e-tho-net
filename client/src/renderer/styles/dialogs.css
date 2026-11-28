@@ -268,6 +268,12 @@
   background: var(--surface-3);
 }
 
+/* Текущий заголовок группы — та же подсветка, что у текущей строки списка
+   (ревизия 2026-11-28, п. 1: заголовки входят в стрелочную навигацию). */
+.shortcut-editor-group > .group-header.is-current {
+  background: var(--bg-active);
+}
+
 .shortcut-editor-group-body {
   display: flex;
   flex-direction: column;
@@ -275,7 +281,20 @@
   padding-left: var(--space-5);
 }
 
+/* Ряд поиска с массовыми кнопками: поле занимает свободное место, кнопки
+   стоят рядом (ревизия 2026-11-28, п. 3). */
+.shortcut-editor-toolbar .ui-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Строка действия — ДВУХСТРОЧНЫЙ контейнер (ревизия 2026-11-28, п. 2):
+   выделение и наведение принадлежат ему целиком, обе строки подсвечиваются
+   вместе. Внутри — первая строка (`-main`) и подстрока «также». */
 .shortcut-editor-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-s);
   font-size: var(--font-size-s);
@@ -287,6 +306,10 @@
 
 .shortcut-editor-row.is-current {
   background: var(--bg-active);
+}
+
+.shortcut-editor-main {
+  width: 100%;
 }
 
 /* Название действия — одна строка с многоточием; полный текст дублируется
@@ -305,6 +328,16 @@
 
 .shortcut-editor-chord--custom {
   font-weight: var(--font-weight-bold);
+}
+
+/* Вторая строка строки действия: «также: …» мелким шрифтом, без смешения с
+   основной комбинацией (`Ctrl++` и «также» — разные строки, п. 2). */
+.shortcut-editor-also {
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Кнопки управления список — ниже обычной компактной кнопки (правило 12):

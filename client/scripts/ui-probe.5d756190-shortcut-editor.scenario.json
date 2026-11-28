@@ -28,12 +28,12 @@
       "en": "Comment: lines and sections"
     },
     "groupTabs": {
-      "ru": "Вкладки активной области",
-      "en": "Active area tabs"
+      "ru": "Переключение вкладок",
+      "en": "Switch tabs"
     },
     "groupPublicationDocument": {
-      "ru": "Документ публикации",
-      "en": "Publication document"
+      "ru": "Текст публикации",
+      "en": "Publication text"
     },
     "editorLastTab": {
       "ru": "Последняя вкладка",
@@ -66,6 +66,22 @@
     "resetAll": {
       "ru": "Сбросить все",
       "en": "Reset all"
+    },
+    "collapseAll": {
+      "ru": "Свернуть все",
+      "en": "Collapse all"
+    },
+    "expandAll": {
+      "ru": "Развернуть все",
+      "en": "Expand all"
+    },
+    "userMenuTitle": {
+      "ru": "Меню пользователя",
+      "en": "User menu"
+    },
+    "shortcutsLabel": {
+      "ru": "Сочетания клавиш",
+      "en": "Keyboard shortcuts"
     },
     "cancel": {
       "ru": "Отмена",
@@ -213,7 +229,7 @@
     },
     {
       "name": "hover-group-header",
-      "hover": ".dialog-backdrop [data-key^=\"group:\"] > .group-header"
+      "hover": ".dialog-backdrop [data-key=\"group:canvas-zoom\"] > .group-header"
     },
     {
       "name": "arm-hover-settle-light",
@@ -229,7 +245,7 @@
     },
     {
       "name": "hover-surface-3-light",
-      "probe": "(() => { const colorOf = (value) => { const el = document.createElement('i'); el.style.background = value; document.body.append(el); const c = getComputedStyle(el).backgroundColor; el.remove(); return c; }; const headers = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"] > .group-header')]; const s2 = colorOf('var(--surface-2)'); const s3 = colorOf('var(--surface-3)'); const bh = colorOf('var(--bg-hover)'); const hoverBg = headers[0] ? getComputedStyle(headers[0]).backgroundColor : null; const restBg = headers[1] ? getComputedStyle(headers[1]).backgroundColor : null; return { mode: document.documentElement.getAttribute('data-mode'), hoverIsSurface3: hoverBg !== null && hoverBg === s3, restIsSurface2: restBg !== null && restBg === s2, surface3DiffersFromSurface2: s3 !== s2, surface3DiffersFromBgHover: s3 !== bh, hoverDiffersFromRest: hoverBg !== restBg }; })()",
+      "probe": "(() => { const colorOf = (value) => { const el = document.createElement('i'); el.style.background = value; document.body.append(el); const c = getComputedStyle(el).backgroundColor; el.remove(); return c; }; const headers = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"] > .group-header')]; const s2 = colorOf('var(--surface-2)'); const s3 = colorOf('var(--surface-3)'); const bh = colorOf('var(--bg-hover)'); const hoverBg = headers[1] ? getComputedStyle(headers[1]).backgroundColor : null; const restBg = headers[2] ? getComputedStyle(headers[2]).backgroundColor : null; return { mode: document.documentElement.getAttribute('data-mode'), hoverIsSurface3: hoverBg !== null && hoverBg === s3, restIsSurface2: restBg !== null && restBg === s2, surface3DiffersFromSurface2: s3 !== s2, surface3DiffersFromBgHover: s3 !== bh, hoverDiffersFromRest: hoverBg !== restBg }; })()",
       "expect": {
         "mode": "light",
         "hoverIsSurface3": true,
@@ -248,7 +264,7 @@
     },
     {
       "name": "hover-group-header-dark",
-      "hover": ".dialog-backdrop [data-key^=\"group:\"] > .group-header"
+      "hover": ".dialog-backdrop [data-key=\"group:canvas-zoom\"] > .group-header"
     },
     {
       "name": "arm-hover-settle-dark",
@@ -264,7 +280,7 @@
     },
     {
       "name": "hover-surface-3-dark",
-      "probe": "(() => { const colorOf = (value) => { const el = document.createElement('i'); el.style.background = value; document.body.append(el); const c = getComputedStyle(el).backgroundColor; el.remove(); return c; }; const headers = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"] > .group-header')]; const s2 = colorOf('var(--surface-2)'); const s3 = colorOf('var(--surface-3)'); const bh = colorOf('var(--bg-hover)'); const hoverBg = headers[0] ? getComputedStyle(headers[0]).backgroundColor : null; const restBg = headers[1] ? getComputedStyle(headers[1]).backgroundColor : null; return { mode: document.documentElement.getAttribute('data-mode'), hoverIsSurface3: hoverBg !== null && hoverBg === s3, restIsSurface2: restBg !== null && restBg === s2, surface3DiffersFromSurface2: s3 !== s2, surface3DiffersFromBgHover: s3 !== bh, hoverDiffersFromRest: hoverBg !== restBg }; })()",
+      "probe": "(() => { const colorOf = (value) => { const el = document.createElement('i'); el.style.background = value; document.body.append(el); const c = getComputedStyle(el).backgroundColor; el.remove(); return c; }; const headers = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"] > .group-header')]; const s2 = colorOf('var(--surface-2)'); const s3 = colorOf('var(--surface-3)'); const bh = colorOf('var(--bg-hover)'); const hoverBg = headers[1] ? getComputedStyle(headers[1]).backgroundColor : null; const restBg = headers[2] ? getComputedStyle(headers[2]).backgroundColor : null; return { mode: document.documentElement.getAttribute('data-mode'), hoverIsSurface3: hoverBg !== null && hoverBg === s3, restIsSurface2: restBg !== null && restBg === s2, surface3DiffersFromSurface2: s3 !== s2, surface3DiffersFromBgHover: s3 !== bh, hoverDiffersFromRest: hoverBg !== restBg }; })()",
       "expect": {
         "mode": "dark",
         "hoverIsSurface3": true,
@@ -352,6 +368,16 @@
       }
     },
     {
+      "name": "row-is-two-lines",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const mainLine = row?.querySelector('.shortcut-editor-main'); const chords = row?.querySelector('[data-chords]'); const also = row?.querySelector('[data-also]'); const size = (node) => (node ? parseFloat(getComputedStyle(node).fontSize) : 0); return { chordsInMainLine: mainLine !== null && mainLine !== undefined && mainLine.contains(chords), alsoOutsideMainLine: mainLine !== null && mainLine !== undefined && !mainLine.contains(also), alsoSecondChild: row?.children[1] === also, alsoSmaller: size(also) > 0 && size(also) < size(chords) }; })()",
+      "expect": {
+        "chordsInMainLine": true,
+        "alsoOutsideMainLine": true,
+        "alsoSecondChild": true,
+        "alsoSmaller": true
+      }
+    },
+    {
       "name": "box-height",
       "probe": "Math.round(document.querySelector('.dialog-backdrop .dialog-box')?.getBoundingClientRect().height ?? 0)"
     },
@@ -361,21 +387,28 @@
       "expect": true
     },
     {
-      "name": "first-row-current",
-      "probe": "(() => { const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; const active = document.querySelector('.dialog-backdrop input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows[0]?.id === active; })()",
-      "expect": true
+      "name": "first-entry-is-group-header",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { firstIsHeader: entries[0]?.classList.contains('group-header') === true, currentIsHeader: entries.some((e) => e.classList.contains('group-header') && e.id === active) }; })()",
+      "expect": {
+        "firstIsHeader": true,
+        "currentIsHeader": true
+      }
+    },
+    {
+      "name": "home-before-row-walk",
+      "key": "Home"
     },
     {
       "name": "arrow-down",
       "key": "ArrowDown"
     },
     {
-      "name": "second-row-current",
-      "probe": "(() => { const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; const active = document.querySelector('.dialog-backdrop input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { movedToSecond: rows[1]?.id === active, secondSelected: rows[1]?.getAttribute('aria-selected') === 'true', firstSelected: rows[0]?.getAttribute('aria-selected') === 'true' }; })()",
+      "name": "second-entry-is-first-action-row",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const firstRow = entries.find((e) => e.getAttribute('data-key')?.startsWith('action:')); const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { movedToFirstRow: entries[1]?.id === active && firstRow?.id === active, rowSelected: firstRow?.getAttribute('aria-selected') === 'true', headerNotCurrent: entries[0]?.getAttribute('aria-current') === null }; })()",
       "expect": {
-        "movedToSecond": true,
-        "secondSelected": true,
-        "firstSelected": false
+        "movedToFirstRow": true,
+        "rowSelected": true,
+        "headerNotCurrent": true
       }
     },
     {
@@ -496,6 +529,37 @@
       "expect": "true"
     },
     {
+      "name": "collapse-all-groups",
+      "click": ".dialog-backdrop [data-collapse-all]"
+    },
+    {
+      "name": "all-groups-collapsed",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; const first = headers[0]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); const collapseBtn = d.querySelector('[data-collapse-all]'); const expandBtn = d.querySelector('[data-expand-all]'); return { allCollapsed: headers.length === 7 && headers.every((h) => h.getAttribute('aria-expanded') === 'false'), rowsGone: d.querySelectorAll('[data-key^=\"action:\"]').length === 0, currentFirstHeader: first?.id === active, collapseLabel: collapseBtn?.textContent ?? null, expandLabel: expandBtn?.textContent ?? null, collapseDisabled: collapseBtn?.disabled === true, expandEnabled: expandBtn?.disabled === false }; })()",
+      "expect": {
+        "allCollapsed": true,
+        "rowsGone": true,
+        "currentFirstHeader": true,
+        "collapseLabel": "{{text:collapseAll}}",
+        "expandLabel": "{{text:expandAll}}",
+        "collapseDisabled": true,
+        "expandEnabled": true
+      }
+    },
+    {
+      "name": "expand-all-groups",
+      "click": ".dialog-backdrop [data-expand-all]"
+    },
+    {
+      "name": "all-groups-expanded",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; return { allExpanded: headers.length === 7 && headers.every((h) => h.getAttribute('aria-expanded') === 'true'), rows: d.querySelectorAll('[data-key^=\"action:\"]').length, expandDisabled: d.querySelector('[data-expand-all]')?.disabled === true, collapseEnabled: d.querySelector('[data-collapse-all]')?.disabled === false }; })()",
+      "expect": {
+        "allExpanded": true,
+        "rows": 38,
+        "expandDisabled": true,
+        "collapseEnabled": true
+      }
+    },
+    {
       "name": "focus-record-button",
       "click": ".dialog-backdrop [data-key=\"action:panel.jump.editor\"] [data-record]"
     },
@@ -532,9 +596,38 @@
       "key": "Home"
     },
     {
-      "name": "home-is-first",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows[0]?.id === active; })()",
-      "expect": true
+      "name": "home-is-first-group-header",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { firstIsHeader: entries[0]?.classList.contains('group-header') === true, current: entries[0]?.id === active, ariaCurrent: entries[0]?.getAttribute('aria-current') === 'true' }; })()",
+      "expect": {
+        "firstIsHeader": true,
+        "current": true,
+        "ariaCurrent": true
+      }
+    },
+    {
+      "name": "header-collapse-by-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-on-header-collapses-group",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const h = d.querySelector('[data-key=\"group:panel-jumps\"] > .group-header'); const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { expanded: h?.getAttribute('aria-expanded') ?? null, rowsGone: d.querySelector('[data-key=\"action:panel.jump.editor\"]') === null, currentHeader: h?.id === active }; })()",
+      "expect": {
+        "expanded": "false",
+        "rowsGone": true,
+        "currentHeader": true
+      }
+    },
+    {
+      "name": "header-expand-by-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-on-header-expands-group",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const h = d.querySelector('[data-key=\"group:panel-jumps\"] > .group-header'); return { expanded: h?.getAttribute('aria-expanded') ?? null, rowBack: d.querySelector('[data-key=\"action:panel.jump.editor\"]') !== null }; })()",
+      "expect": {
+        "expanded": "true",
+        "rowBack": true
+      }
     },
     {
       "name": "keyboard-pagedown",
@@ -542,7 +635,7 @@
     },
     {
       "name": "pagedown-is-page",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows.findIndex((r) => r.id === active); })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return entries.findIndex((e) => e.id === active); })()",
       "expect": 10
     },
     {
@@ -551,7 +644,7 @@
     },
     {
       "name": "pageup-is-first",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return rows[0]?.id === active; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return entries[0]?.id === active; })()",
       "expect": true
     },
     {
@@ -574,13 +667,14 @@
     },
     {
       "name": "filter-ctrl-up-keeps-matches",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); const headers = [...d.querySelectorAll('.group-header')]; return { hasRows: rows.length > 0, allMatch: rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), activeInDom: rows.some((r) => r.id === active), groupExpanded: headers.every((h) => h.getAttribute('aria-expanded') === 'true'), expanded: d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-expanded') }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); const activeNode = active ? d.querySelector('[id=\"' + active + '\"]') : null; const headers = [...d.querySelectorAll('.group-header')]; return { hasRows: rows.length > 0, allMatch: rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), activeInDom: activeNode !== null, groupExpanded: headers.every((h) => h.getAttribute('aria-expanded') === 'true'), expanded: d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-expanded'), bulkDisabled: d.querySelector('[data-collapse-all]')?.disabled === true && d.querySelector('[data-expand-all]')?.disabled === true }; })()",
       "expect": {
         "hasRows": true,
         "allMatch": true,
         "activeInDom": true,
         "groupExpanded": true,
-        "expanded": "true"
+        "expanded": "true",
+        "bulkDisabled": true
       }
     },
     {
@@ -820,6 +914,42 @@
         "expression": "Object.keys(data.value).sort().join(',')"
       },
       "expect": "app.copyThought,comment.bold"
+    },
+    {
+      "name": "close-editor-before-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "editor-closed-before-menu",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "open-user-menu",
+      "click": "button[title=\"{{text:userMenuTitle}}\"]"
+    },
+    {
+      "name": "user-menu-has-shortcuts",
+      "waitFor": "(() => [...document.querySelectorAll('.menu .menu-item')].some((b) => b.textContent.includes('{{text:shortcutsLabel}}')))()"
+    },
+    {
+      "name": "open-shortcuts-from-menu",
+      "eval": {
+        "name": "openShortcutsFromMenu",
+        "expression": "(() => { const item = [...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('{{text:shortcutsLabel}}')); if (!item) return 'no-item'; item.click(); return 'clicked'; })()"
+      }
+    },
+    {
+      "name": "editor-opened-from-menu",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "menu-entry-opens-editor",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { title: d?.querySelector('.dialog-title')?.textContent ?? document.title, rows: d?.querySelectorAll('[data-key^=\"action:\"]').length ?? 0 }; })()",
+      "expect": {
+        "title": "{{text:editorTitle}}",
+        "rows": 38
+      }
     }
   ]
 }

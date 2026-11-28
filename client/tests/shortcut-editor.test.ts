@@ -12,8 +12,13 @@
  *   • строка — название, ОСНОВНАЯ комбинация и подстрока «также: …» с
  *     остальными вариантами набора (без повтора основной); модификатор — по
  *     платформе, numpad и знаки — человекочитаемо (`Ctrl+Num +`, `Ctrl++`);
+ *   • строка ДВУХСТРОЧНАЯ: основная комбинация и кнопки — в первой строке,
+ *     «также: …» — отдельной подстрокой мелким шрифтом (ревизия 2026-11-28, п. 2);
  *   • замена ЧАСТИЧНАЯ: переопределение меняет только основную комбинацию,
  *     остальные варианты продолжают работать; сброс возвращает основную;
+ *   • заголовки групп входят в стрелочную навигацию как текущая строка:
+ *     ↓/↑ выделяют их, Enter сворачивает/разворачивает группу (п. 1); массовые
+ *     кнопки «Свернуть все»/«Развернуть все» управляют всеми группами (п. 3);
  *   • группы сворачиваются общим компонентом `collapsible`, поиск (только по
  *     названию) раскрывает совпадения, после очистки свёрнутость цела;
  *   • после клика по строке фокус возвращается в поле поиска (кроме заголовка
@@ -303,6 +308,18 @@ function rowsOf(backdrop: ShimElement): ShimElement[] {
   return listOf(backdrop).querySelectorAll('.shortcut-editor-row');
 }
 
+/**
+ * Последовательность навигации в порядке DOM: заголовок каждой группы и её
+ * видимые строки (строки свёрнутой группы сняты с экрана компонентом).
+ */
+function navEntriesOf(backdrop: ShimElement): ShimElement[] {
+  const out: ShimElement[] = [];
+  for (const group of groupsOf(backdrop)) {
+    out.push(headerOf(group), ...group.querySelectorAll('.shortcut-editor-row'));
+  }
+  return out;
+}
+
 function groupsOf(backdrop: ShimElement): ShimElement[] {
   return listOf(backdrop).children.filter((child) =>
     child.classList.contains('shortcut-editor-group'),
@@ -326,9 +343,14 @@ function headerOf(group: ShimElement): ShimElement {
 }
 
 function rowOf(backdrop: ShimElement, actionId: string): ShimElement {
-  const row = listOf(backdrop).querySelector(`[data-key="action:${actionId}"]`);
+  const row = rowOfSafe(backdrop, actionId);
   assert.ok(row !== null, `строка действия <${actionId}> есть в списке`);
   return row!;
+}
+
+/** Строка действия, если она сейчас в списке (свёрнутая группа её прячет). */
+function rowOfSafe(backdrop: ShimElement, actionId: string): ShimElement | null {
+  return listOf(backdrop).querySelector(`[data-key="action:${actionId}"]`);
 }
 
 function searchOf(backdrop: ShimElement): ShimElement {
@@ -496,6 +518,25 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
       `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
       '«также» — остальные варианты набора без повтора основной',
     );
+    // Двухстрочность (ревизия 2026-11-28, п. 2): комбинация — в первой строке,
+    // «также» — отдельным вторым ребёнком контейнера, а не в той же строке.
+    const mainLine = zoomIn.querySelector('.shortcut-editor-main') as ShimElement | null;
+    assert.ok(mainLine !== null, 'первая строка строки действия есть');
+    assert.equal(
+      mainLine!.contains(zoomIn.querySelector('[data-chords]') as ShimElement),
+      true,
+      'основная комбинация — в первой строке',
+    );
+    assert.equal(
+      mainLine!.contains(zoomIn.querySelector('[data-also]') as ShimElement),
+      false,
+      '«также» не приклеено к основной комбинации',
+    );
+    assert.equal(
+      zoomIn.children[1],
+      zoomIn.querySelector('[data-also]'),
+      '«также» — вторая строка контейнера',
+    );
 
     const zoomOut = rowOf(backdrop, 'canvas.zoomOut');
     assert.equal(textOf('[data-chords]', zoomOut), 'Ctrl+−', 'основная — Ctrl+−');
@@ -509,7 +550,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(
       textOf('[data-title]', lastTab),
       t('shortcutEditor.tab.last'),
-      'вкладка в редакторе — терминология «активная область»',
+      'подпись строки вкладки остаётся «Последняя вкладка»',
     );
     assert.notEqual(
       t('shortcutEditor.tab.last'),
@@ -884,33 +925,133 @@ describe('shortcut-editor: сброс только в черновике (7e3e6b
 });
 
 describe('shortcut-editor: клавиатура и фокус (54334971, решение 2026-11-28)', () => {
-  it('↓/↑ из поля двигают текущую строку, Enter активирует её — без мыши', () => {
+  it('↓/↑ ходят по заголовкам и строкам, Enter активирует текущую — без мыши', () => {
     const captured: string[] = [];
     openShortcutEditor({ onRequestCapture: (id) => captured.push(id) });
     const backdrop = editorBackdrop();
     const input = searchOf(backdrop);
-    const rows = rowsOf(backdrop);
+    const entries = navEntriesOf(backdrop);
+    // Первая строка навигации — заголовок первой группы (ревизия 2026-11-28, п. 1).
     assert.equal(
       input.getAttribute('aria-activedescendant'),
-      rows[0]!.id,
-      'при открытии текущая — первая строка',
+      entries[0]!.id,
+      'при открытии текущий — первый заголовок группы',
+    );
+    assert.equal(
+      entries[0]!.classList.contains('group-header'),
+      true,
+      'текущая сущность — заголовок',
     );
 
     pressInSearch(input, 'ArrowDown');
     assert.equal(
       input.getAttribute('aria-activedescendant'),
-      rows[1]!.id,
-      '↓ перевёл текущую строку на следующую',
+      entries[1]!.id,
+      '↓ перевёл текущую на первую строку действия',
     );
-    assert.equal(rows[0]!.getAttribute('aria-selected'), 'false', 'прежняя строка не выделена');
-    assert.equal(rows[1]!.getAttribute('aria-selected'), 'true', 'новая строка выделена');
+    assert.equal(
+      (entries[1]!.getAttribute('data-key') ?? '').startsWith('action:'),
+      true,
+      'вторая строка навигации — действие',
+    );
+    assert.equal(entries[0]!.getAttribute('aria-current'), null, 'заголовок больше не текущий');
+    assert.equal(entries[1]!.getAttribute('aria-selected'), 'true', 'строка выделена');
 
     pressInSearch(input, 'Enter');
     assert.deepEqual(
       captured,
-      [(rows[1]!.getAttribute('data-key') ?? '').replace(/^action:/, '')],
+      [(entries[1]!.getAttribute('data-key') ?? '').replace(/^action:/, '')],
       'Enter активировал текущее действие',
     );
+  });
+
+  it('↑ с первой строки возвращает текущую на заголовок группы', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    const entries = navEntriesOf(backdrop);
+    const header = entries[0]!;
+
+    pressInSearch(input, 'ArrowDown');
+    pressInSearch(input, 'ArrowUp');
+
+    assert.equal(input.getAttribute('aria-activedescendant'), header.id, 'текущий — заголовок');
+    assert.equal(header.getAttribute('aria-current'), 'true', 'заголовок объявлен текущим');
+    assert.equal(header.classList.contains('is-current'), true, 'заголовок подсвечен');
+    assert.equal(entries[1]!.getAttribute('aria-selected'), 'false', 'строка больше не выделена');
+  });
+
+  it('Enter на текущем заголовке сворачивает и разворачивает его группу', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    const header = headerOf(groupOf(backdrop, 'panel-jumps'));
+    assert.equal(input.getAttribute('aria-activedescendant'), header.id, 'заголовок текущий');
+
+    pressInSearch(input, 'Enter');
+    assert.equal(header.getAttribute('aria-expanded'), 'false', 'Enter свернул группу');
+    assert.equal(
+      rowOfSafe(backdrop, 'panel.jump.editor'),
+      null,
+      'строки свёрнутой группы ушли из списка',
+    );
+    assert.equal(
+      input.getAttribute('aria-activedescendant'),
+      header.id,
+      'текущая осталась на заголовке — он виден',
+    );
+
+    pressInSearch(input, 'Enter');
+    assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
+    assert.ok(rowOfSafe(backdrop, 'panel.jump.editor') !== null, 'строки вернулись');
+  });
+
+  it('«Свернуть все»/«Развернуть все» управляют всеми группами; при поиске недоступны', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    const collapseAll = backdrop.querySelector('[data-collapse-all]') as ShimElement;
+    const expandAll = backdrop.querySelector('[data-expand-all]') as ShimElement;
+    assert.ok(collapseAll !== null && expandAll !== null, 'массовые кнопки в ряду поиска');
+    assert.equal(collapseAll.disabled, false, 'есть что сворачивать');
+    assert.equal(expandAll.disabled, true, 'разворачивать нечего');
+
+    collapseAll.click();
+    const groups = groupsOf(backdrop);
+    assert.equal(
+      groups.every((group) => headerOf(group).getAttribute('aria-expanded') === 'false'),
+      true,
+      'все группы свёрнуты',
+    );
+    assert.equal(rowsOf(backdrop).length, 0, 'строк действий на экране нет');
+    assert.equal(collapseAll.disabled, true, 'сворачивать больше нечего');
+    assert.equal(expandAll.disabled, false, 'теперь можно развернуть');
+    assert.equal(
+      input.getAttribute('aria-activedescendant'),
+      headerOf(groups[0]!).id,
+      'текущий переведён на первый заголовок',
+    );
+
+    expandAll.click();
+    assert.equal(
+      groupsOf(backdrop).every((group) => headerOf(group).getAttribute('aria-expanded') === 'true'),
+      true,
+      'все группы развёрнуты',
+    );
+    assert.equal(rowsOf(backdrop).length, 38, 'строки вернулись');
+
+    typeQuery(input, t('comment.cmd.bold'));
+    assert.equal(collapseAll.disabled, true, 'при поиске «Свернуть все» недоступна');
+    assert.equal(expandAll.disabled, true, 'при поиске «Развернуть все» недоступна');
+    collapseAll.click();
+    assert.equal(
+      headerOf(groupOf(backdrop, 'comment-format')).getAttribute('aria-expanded'),
+      'true',
+      'в режиме поиска массовая свёртка не применяется',
+    );
+
+    typeQuery(input, '');
+    assert.equal(collapseAll.disabled, false, 'после очистки кнопки снова доступны');
   });
 
   it('клик по строке выделяет её и возвращает фокус в поле поиска', () => {

@@ -35,6 +35,10 @@ import { countVisibleProperties } from '../lib/pure.js';
 import { etn } from '../lib/etn.js';
 import { refresh as refreshLockCache } from '../lib/lock-cache.js';
 import { notice } from '../lib/notice.js';
+// Редактор сочетаний — прямой вызов модуля: пункт меню не зависит от временного
+// хука `window.__openShortcutEditor` (ревизия 2026-11-28, п. 9; хук удаляется
+// задачей 23dc28a6, а пункт остаётся).
+import { openShortcutEditor } from '../lib/shortcut-editor.js';
 import { MENU_SEPARATOR, menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
 import { store } from '../state.js';
 import { toggleEditorVisibility } from '../editor/editor.js';
@@ -463,6 +467,10 @@ export function buildUserMenuItems(): MenuItem[] {
     menuAction(t('userMenu.createNetwork'), () => void showCreateNetworkDialog()),
     MENU_SEPARATOR,
     menuAction(t('userMenu.settings'), () => showSettingsDialog('user')),
+    // «Сочетания клавиш» (ревизия 2026-11-28, п. 9): публичный вход рядом с
+    // «Настройками». Прямой вызов модуля — пункт переживает удаление временного
+    // хука `__openShortcutEditor` (задача 23dc28a6).
+    menuAction(t('userMenu.shortcuts'), () => openShortcutEditor()),
     // «О программе» (ошибка 0e623d4c): пункт вернулся в меню пользователя —
     // его потеряли при перекомпоновке верхних меню (a0cdd731). Прежняя точка
     // входа на экране списка мыслесетей (`screens/networks.ts`) сохранена,

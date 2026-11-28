@@ -15,14 +15,17 @@
  * **Состав (решение заказчика 2026-11-28, второй визуальный срез).** Показаны
  * только переназначаемые действия: «Навигация по панелям», «Масштаб карты»,
  * три группы комментария (оформление; заголовки и блоки; строки и разделы),
- * «Вкладки активной области» и «Документ публикации». Стандартные сочетания
+ * «Переключение вкладок» и «Текст публикации». Стандартные сочетания
  * (буфер, F6 и панельный уровень, Ctrl+W/Tab сетей, конвенции полей, каркасы
  * диалогов/меню/полос/подсказок) и жесты (`gesture`: лупа, предпросмотр) в
  * диалог не выводятся — класса «стандартное» в модели нет, состав задаёт
  * таблица групп.
  *
- * **Строка.** Название действия и ОСНОВНАЯ комбинация; остальные варианты
- * набора — подстрока «также: …» (без повтора основной). Платформенный
+ * **Строка — двухстрочная (ревизия 2026-11-28, п. 2).** Первая строка —
+ * название действия, ОСНОВНАЯ комбинация и кнопки «Назначить»/«Сбросить»;
+ * вторая — «также: …» мелким шрифтом под основной (без повтора основной).
+ * Выделение живёт на контейнере обеих строк (одна nav-строка), поэтому
+ * «также» не прилипает к комбинации. Платформенный
  * модификатор — `Ctrl` на Windows/Linux, `Meta` на macOS (платформа приходит из
  * `etn.system.appInfo().platform`, renderer своего API платформы не имеет);
  * парная форма другого модификатора в «также» не дублируется. Цифровой блок и
@@ -51,9 +54,13 @@
  * `.shortcut-editor-group*`). Группы сворачиваемые; строятся общим компонентом
  * `lib/ui/collapsible.ts` (`collapsibleSection`): клик, Enter и Space на
  * заголовке (WAI-ARIA disclosure, требование `0f4d4571`), Ctrl+↑ на текущей
- * строке — свёртка её группы (стандарт `b6b2821d`). При непустом поиске группы
- * раскрываются, иначе совпадение было бы спрятано; после очистки запроса
- * прежняя свёрнутость возвращается.
+ * строке — свёртка её группы (стандарт `b6b2821d`). Заголовки входят в
+ * стрелочную навигацию как текущая строка (ревизия 2026-11-28, п. 1): ↓/↑
+ * выделяют и их, Enter/Space на текущем заголовке сворачивают/разворачивают
+ * группу. Кнопки «Свернуть все»/«Развернуть все» в ряду поиска управляют
+ * всеми группами сразу (п. 3). При непустом поиске группы раскрываются, иначе
+ * совпадение было бы спрятано; после очистки запроса прежняя свёрнутость
+ * возвращается, а массовые кнопки в этом режиме не действуют.
  *
  * **Клавиатура.** Собственных обработчиков `keydown` нет (сторож
  * `guard-keymap-single-point`): полный набор списка (↑/↓, Home/End, PgUp/PgDn,
@@ -71,13 +78,16 @@
  * **A11y.** Поле поиска — `combobox` (`aria-expanded`, `aria-controls` на
  * список, `aria-autocomplete`), строки — `option` в `listbox`. Строка содержит
  * кнопки назначения и сброса — они достижимы `Tab`; заголовки групп —
- * фокусируемые раскрывашки (`aria-expanded`).
+ * фокусируемые раскрывашки (`aria-expanded`), текущий заголовок помечается
+ * `aria-current`, текущая строка — `aria-selected`, `aria-activedescendant`
+ * поля указывает на узел текущей строки любого вида.
  *
  * **Локализация.** Названия действий — по i18n-ключам записи реестра
  * (`titleKey`), групп и служебных строк — из словаря (требования `9fbc6041`,
  * `238aa693`). Исключение — вкладки: терминология РАЗДЕЛЕНА по потребителю
- * (решение третьего среза 2026-11-28): реестр и палитра команд говорят
- * «контейнер», редактор — «активная область» (`EditorGroupDef.titles`).
+ * (решение третьего среза 2026-11-28; группа переименована в «Переключение
+ * вкладок» ревизией 2026-11-28, п. 8): реестр и палитра команд говорят
+ * «контейнер», редактор — «переключение вкладок» (`EditorGroupDef.titles`).
  * Литеральных названий в модуле нет.
  *
  * **Ранний визуальный срез.** Компонента новая, члена коллекции «Эталонные
@@ -128,8 +138,8 @@ export interface ShortcutEditorOptions {
  * `id` — ключ группы в `data-key` (`group:<id>`) и суффикс i18n-ключа названия;
  * `actions` — id записей реестра в порядке показа; `titles` — собственные
  * подписи строк, если терминология редактора отличается от терминологии
- * реестра (решение третьего среза 2026-11-28: вкладки — «активная область»,
- * а палитра команд и старый диалог остаются на «контейнере»).
+ * реестра (решение третьего среза 2026-11-28: группа вкладок — «Переключение
+ * вкладок», а палитра команд и старый диалог остаются на «контейнере»).
  */
 interface EditorGroupDef {
   readonly id: string;
@@ -214,7 +224,8 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
     ]),
     // Терминология РАЗДЕЛЕНА по потребителю (решение третьего среза
     // 2026-11-28): реестр и палитра команд говорят «контейнер», редактор —
-    // «активная область». Поэтому подписи строк заданы здесь, а не в реестре.
+    // «переключение вкладок»/«вкладка N». Поэтому подписи строк заданы здесь,
+    // а не в реестре.
     titles: Object.freeze({
       'tabs.container.1': 'shortcutEditor.tab.1',
       'tabs.container.2': 'shortcutEditor.tab.2',
@@ -268,6 +279,13 @@ interface GroupModel {
   readonly title: string;
   readonly rows: readonly RowModel[];
 }
+
+/**
+ * Текущая строка списка: заголовок группы или строка действия (ревизия
+ * 2026-11-28, п. 1 — заголовок входит в стрелочную навигацию как строка).
+ * У обеих ветвей есть стабильный ключ `key`, он же `data-key` узла.
+ */
+type EditorNavEntry = GroupModel | RowModel;
 
 /** Идентификатор списка в DOM — на него ссылается `aria-controls` поля. */
 const LIST_ID = 'shortcut-editor-list';
@@ -586,16 +604,19 @@ function buildModel(
 }
 
 /**
- * Видимые строки для навигации: строки свёрнутых групп скрыты. При непустом
- * запросе группы раскрыты принудительно — показываем все совпадения.
+ * Видимая последовательность навигации: заголовки групп — такие же строки
+ * списка, как строки действий; строки свёрнутой группы скрыты, но её заголовок
+ * остаётся достижимым стрелками. При непустом запросе группы раскрыты
+ * принудительно — показываем все совпадения.
  */
-function visibleRowsOf(
+function visibleEntriesOf(
   groups: readonly GroupModel[],
   collapsed: ReadonlySet<string>,
   filtering: boolean,
-): RowModel[] {
-  const out: RowModel[] = [];
+): EditorNavEntry[] {
+  const out: EditorNavEntry[] = [];
   for (const group of groups) {
+    out.push(group);
     if (!filtering && collapsed.has(group.key)) continue;
     out.push(...group.rows);
   }
@@ -607,11 +628,17 @@ function optionId(seq: number, actionId: string): string {
   return `shortcut-editor-${seq}-option-${actionId}`;
 }
 
-/** Запись построенной группы: компонент, его постоянное тело и подпись. */
+/** DOM-id заголовка группы: цель `aria-activedescendant`, когда текущий — он. */
+function groupOptionId(seq: number, groupKey: string): string {
+  return `shortcut-editor-${seq}-option-${groupKey.replace(/^group:/, 'group-')}`;
+}
+
+/** Запись построенной группы: компонент, его постоянное тело, подпись и заголовок. */
 interface GroupRecord {
   readonly section: CollapsibleSection;
   readonly body: HTMLElement;
   readonly title: HTMLElement | null;
+  readonly header: HTMLElement;
 }
 
 /**
@@ -645,8 +672,25 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   searchInput.setAttribute('aria-controls', listId);
   searchInput.spellcheck = false;
 
-  const searchRow = div('form-row');
-  searchRow.append(searchInput);
+  // Массовые кнопки — в ряду поиска (ревизия 2026-11-28, п. 3). Они управляют
+  // состоянием групп, а не списком, поэтому живут вне корня навигации.
+  const collapseAllButton = uiButton({
+    label: t('shortcutEditor.collapseAll'),
+    role: 'secondary',
+    size: 's',
+    onClick: () => collapseAllGroups(),
+  });
+  collapseAllButton.dataset['collapseAll'] = '';
+  const expandAllButton = uiButton({
+    label: t('shortcutEditor.expandAll'),
+    role: 'secondary',
+    size: 's',
+    onClick: () => expandAllGroups(),
+  });
+  expandAllButton.dataset['expandAll'] = '';
+
+  const searchRow = div('form-row shortcut-editor-toolbar');
+  searchRow.append(searchInput, collapseAllButton, expandAllButton);
 
   // Прокручиваемая область списка: `.admin-table-wrap` + `.list-dialog-body`
   // дают рамку и растяжение (существующие классы диалогов-списков).
@@ -662,8 +706,8 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   const body = div('list-dialog-body');
   body.append(searchRow, scroll);
 
-  /** Видимые строки текущей отрисовки — вход навигации списка. */
-  let visibleRows: RowModel[] = [];
+  /** Видимые строки текущей отрисовки (заголовки групп + строки) — вход навигации. */
+  let visibleEntries: EditorNavEntry[] = [];
   /** Группы последней отрисовки — для пересчёта видимых строк при сворачивании. */
   let lastGroups: readonly GroupModel[] = [];
   /** Строки по id — для `elementOf` и обработки клика. */
@@ -686,6 +730,12 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     return node === null ? null : (groupRecords.get(node) ?? null);
   };
 
+  const headerOfGroup = (group: GroupModel): HTMLElement | null =>
+    recordOf(group.key)?.header ?? null;
+
+  const groupEntryOf = (key: string): GroupModel | undefined =>
+    lastGroups.find((group) => group.key === key);
+
   /**
    * Привести тела групп к состоянию «свёрнуто/развёрнуто». При непустом
    * поиске группы раскрываются (иначе совпадение спрятано), при пустом —
@@ -701,11 +751,16 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   };
 
   /** Пересчитать видимые строки после сворачивания и переприменить выделение. */
-  const syncVisibleRows = (): void => {
-    visibleRows = visibleRowsOf(lastGroups, collapsedGroups, query.trim() !== '');
+  const syncVisibleEntries = (): void => {
+    visibleEntries = visibleEntriesOf(lastGroups, collapsedGroups, query.trim() !== '');
     rowsById.clear();
-    for (const row of visibleRows) rowsById.set(row.id, row);
+    for (const entry of visibleEntries) {
+      if (entry.kind === 'row') rowsById.set(entry.id, entry);
+    }
     nav.refresh();
+    // Массовые кнопки отражают состояние групп: после одиночной/массовой
+    // свёртки доступность меняется без полной отрисовки.
+    updateBulkButtons(query.trim() !== '');
   };
 
   /** Свернуть/развернуть группу программно (Ctrl+↑ на строке, клик по заголовку). */
@@ -716,21 +771,83 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     if (record !== null && record.section.collapsed() !== collapsed) {
       record.section.setCollapsed(collapsed);
     }
-    syncVisibleRows();
+    syncVisibleEntries();
+    // Строки свёрнутой группы ушли из навигации — текущим становится её
+    // заголовок: он остался видим и это та же сущность, что свернул пользователь.
+    if (collapsed) {
+      const group = groupEntryOf(key);
+      if (group !== undefined) nav.setCurrent(group);
+    }
   };
 
-  const adapter: ListNavAdapter<RowModel> = {
-    entries: () => visibleRows,
-    tokenOf: (row) => row.id,
-    elementOf: (row) => elementOfRow(row),
-    applyHighlight: (row) => {
+  /** Переключить группу с текущего заголовка (Enter/Space, Ctrl+↑/↓). */
+  const toggleGroup = (group: GroupModel): boolean => {
+    // Во время поиска группы раскрыты принудительно (требование c089b880):
+    // свёртка спрятала бы найденные строки. Заголовок-раскрывашка в этом режиме
+    // ведёт себя так же — отказываем.
+    if (query.trim() !== '') return false;
+    setGroupCollapsed(group.key, !collapsedGroups.has(group.key));
+    return true;
+  };
+
+  /** Есть ли хотя бы одна раскрытая (видимая строками) группа. */
+  const anyExpandedGroup = (): boolean =>
+    lastGroups.some((group) => !collapsedGroups.has(group.key));
+
+  /** Есть ли свёрнутая группа. */
+  const anyCollapsedGroup = (): boolean =>
+    lastGroups.some((group) => collapsedGroups.has(group.key));
+
+  /** Обновить доступность массовых кнопок под текущий режим и состояние. */
+  function updateBulkButtons(filtering: boolean): void {
+    collapseAllButton.disabled = filtering || lastGroups.length === 0 || !anyExpandedGroup();
+    expandAllButton.disabled = filtering || !anyCollapsedGroup();
+  }
+
+  /** «Свернуть все»: свёрнутость всех групп; при поиске не действует. */
+  function collapseAllGroups(): void {
+    if (query.trim() !== '' || lastGroups.length === 0) return;
+    for (const group of lastGroups) collapsedGroups.add(group.key);
+    applyExpansion(lastGroups, false);
+    syncVisibleEntries();
+    const first = lastGroups[0];
+    if (first !== undefined) nav.setCurrent(first);
+  }
+
+  /** «Развернуть все»: снять свёрнутость всех групп; при поиске не действует. */
+  function expandAllGroups(): void {
+    if (query.trim() !== '') return;
+    collapsedGroups.clear();
+    applyExpansion(lastGroups, false);
+    syncVisibleEntries();
+  }
+
+  const entryNodeId = (entry: EditorNavEntry): string =>
+    entry.kind === 'group' ? groupOptionId(seq, entry.key) : rowNodeId(entry);
+
+  const adapter: ListNavAdapter<EditorNavEntry> = {
+    entries: () => visibleEntries,
+    tokenOf: (entry) => entry.key,
+    elementOf: (entry) => (entry.kind === 'group' ? headerOfGroup(entry) : elementOfRow(entry)),
+    applyHighlight: (entry) => {
       for (const node of list.querySelectorAll<HTMLElement>('.shortcut-editor-row')) {
-        const isCurrent = row !== null && node.getAttribute('data-key') === row.key;
+        const isCurrent =
+          entry !== null && entry.kind === 'row' && node.getAttribute('data-key') === entry.key;
         node.setAttribute('aria-selected', isCurrent ? 'true' : 'false');
         node.classList.toggle('is-current', isCurrent);
       }
-      if (row === null) searchInput.removeAttribute('aria-activedescendant');
-      else searchInput.setAttribute('aria-activedescendant', rowNodeId(row));
+      // Заголовок — раскрывашка (`role=button`), поэтому «текущий» объявляется
+      // `aria-current`, а не `aria-selected` (тот принадлежит строкам-опциям).
+      for (const group of lastGroups) {
+        const header = headerOfGroup(group);
+        if (header === null) continue;
+        const isCurrent = entry !== null && entry.kind === 'group' && entry.key === group.key;
+        header.classList.toggle('is-current', isCurrent);
+        if (isCurrent) header.setAttribute('aria-current', 'true');
+        else header.removeAttribute('aria-current');
+      }
+      if (entry === null) searchInput.removeAttribute('aria-activedescendant');
+      else searchInput.setAttribute('aria-activedescendant', entryNodeId(entry));
     },
     // Фокус остаётся в поле поиска: набор запроса продолжается, а текущая
     // строка видна и объявлена `aria-activedescendant`. Исключение — фокус на
@@ -741,7 +858,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       if (document.activeElement?.closest('.group-header') != null) return;
       searchInput.focus();
     },
-    onActivate: (row) => options.onRequestCapture?.(row.id),
+    onActivate: (entry) => {
+      // Enter на текущем заголовке сворачивает/разворачивает его группу
+      // (ревизия 2026-11-28, п. 1); на строке — запрашивает назначение.
+      if (entry.kind === 'group') {
+        toggleGroup(entry);
+        return;
+      }
+      options.onRequestCapture?.(entry.id);
+    },
     onNavKey: () => {
       // Навигационная клавиша обработана при фокусе вне поля (заголовок группы,
       // кнопка строки): маршрут набора запроса продолжается в поиске.
@@ -751,9 +876,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       const node = target.closest<HTMLElement>('[data-key]');
       if (node === null) return;
       const key = node.getAttribute('data-key') ?? '';
-      if (!key.startsWith('action:')) return;
-      const row = rowsById.get(key.replace(/^action:/, ''));
-      if (row !== undefined) nav.setCurrent(row);
+      if (key.startsWith('action:')) {
+        const row = rowsById.get(key.slice('action:'.length));
+        if (row !== undefined) nav.setCurrent(row);
+      } else if (key.startsWith('group:')) {
+        const group = groupEntryOf(key);
+        if (group !== undefined) nav.setCurrent(group);
+      } else {
+        return;
+      }
       // Фокус после клика по строке возвращается в поле поиска (решение
       // 2026-11-28): div строки не фокусируем, иначе `focusout` снял бы контекст
       // списка и стрелки умирали бы. Заголовок группы — фокусируемая
@@ -763,8 +894,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       if (target.closest('button') !== null) return;
       searchInput.focus();
     },
-    onCollapse: (row, collapsed) => {
-      // Свёртка: текущая строка всегда в раскрытой группе, поэтому Ctrl+↑
+    onCollapse: (entry, collapsed) => {
+      // На свёрнутом/развёрнутом заголовке Ctrl+↑/↓ — прямая свёрнутость группы.
+      if (entry.kind === 'group') {
+        if (query.trim() !== '') return false;
+        if (collapsed === collapsedGroups.has(entry.key)) return false;
+        setGroupCollapsed(entry.key, collapsed);
+        return true;
+      }
+      // На строке: текущая строка всегда в раскрытой группе, поэтому Ctrl+↑
       // сворачивает её группу (как свёрнутость узла дерева, стандарт b6b2821d).
       // Развернуть строкой нельзя — раскрытие делает заголовок группы
       // (клавиатурный disclosure `collapsibleSection`): событие не перехватываем.
@@ -774,13 +912,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       // узлам и `aria-activedescendant` на отсутствующем элементе. Заголовок в
       // этом режиме ведёт себя так же — отказываем, как и он.
       if (query.trim() !== '') return false;
-      if (collapsedGroups.has(row.groupKey)) return false;
-      setGroupCollapsed(row.groupKey, true);
+      if (collapsedGroups.has(entry.groupKey)) return false;
+      setGroupCollapsed(entry.groupKey, true);
       return true;
     },
   };
 
-  const nav: ListNavHandle<RowModel> = createListNav<RowModel>(
+  const nav: ListNavHandle<EditorNavEntry> = createListNav<EditorNavEntry>(
     scroll as unknown as HTMLElement,
     adapter,
   );
@@ -806,7 +944,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
         }
         if (collapsed) collapsedGroups.add(group.key);
         else collapsedGroups.delete(group.key);
-        syncVisibleRows();
+        syncVisibleEntries();
+        // Строки свёрнутой группы ушли из навигации — текущим становится её
+        // заголовок (та же сущность, что свернул пользователь).
+        if (collapsed) {
+          const groupEntry = groupEntryOf(group.key);
+          if (groupEntry !== undefined) nav.setCurrent(groupEntry);
+        }
       },
       classes: {
         root: 'shortcut-editor-group',
@@ -820,13 +964,16 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     sectionRef.current = section;
     // Заголовок-раскрывашка — в Tab: Enter/Space сворачивает и разворачивает
     // группу (WAI-ARIA disclosure, прецедент `editor/group.ts`, задача 9f500b76).
+    // Он же — строка навигации: DOM-id служит целью `aria-activedescendant`.
     section.header.tabIndex = 0;
+    section.header.id = groupOptionId(seq, group.key);
     section.root.setAttribute('role', 'group');
     section.root.setAttribute('aria-label', group.title);
     groupRecords.set(section.root, {
       section,
       body: bodyBox,
       title: section.header.querySelector<HTMLElement>('.group-title'),
+      header: section.header,
     });
     return section.root;
   };
@@ -851,7 +998,9 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   };
 
   const renderRow = (row: RowModel): HTMLElement => {
-    const node = div('form-row shortcut-editor-row');
+    // Контейнер — одна nav-строка из ДВУХ визуальных строк (ревизия
+    // 2026-11-28, п. 2): выделение живёт здесь, обе строки подсвечиваются вместе.
+    const node = div('shortcut-editor-row');
     // `data-key` строке ставит `reconcileKeyed` по ключу модели — вручную не
     // дублируем, чтобы адрес строки задавался одним местом.
     node.dataset['custom'] = row.custom ? 'true' : 'false';
@@ -859,19 +1008,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     node.setAttribute('role', 'option');
     node.setAttribute('aria-selected', 'false');
 
+    // Первая строка: название, основная комбинация и кнопки.
+    const mainLine = div('form-row shortcut-editor-main');
     const title = span(row.title, 'shortcut-editor-title');
     title.dataset['title'] = '';
     title.title = row.title;
-    node.append(title);
-
-    // Колонка сочетаний: основная комбинация и подстрока «также: …».
-    const chords = div('shortcut-editor-chords');
     const main = span('', 'shortcut-editor-chord');
     main.dataset['chords'] = '';
-    const also = span('', 'shortcut-editor-also');
-    also.dataset['also'] = '';
-    chords.append(main, also);
-    node.append(chords);
+    mainLine.append(title, main);
 
     const record = uiButton({
       label: t('shortcutEditor.record'),
@@ -898,24 +1042,30 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       },
     });
     reset.dataset['reset'] = row.id;
-    node.append(record, reset);
+    mainLine.append(record, reset);
 
-    updateChords(chords, row);
+    // Вторая строка — «также: …» мелким шрифтом; отдельный узел, поэтому
+    // подпись комбинации не склеивается с ней (п. 2: `Ctrl++` + `также`).
+    const also = span('', 'shortcut-editor-also');
+    also.dataset['also'] = '';
+    node.append(mainLine, also);
+
+    updateChords(node, row);
     return node;
   };
 
   /**
    * Текст сочетаний: основная — «не назначено» приглушено, пользовательская
-   * жирным; остальные варианты набора — подстрокой «также: …».
+   * жирным; остальные варианты набора — отдельной подстрокой «также: …».
    */
-  function updateChords(chords: HTMLElement, row: RowModel): void {
-    const main = chords.querySelector<HTMLElement>('[data-chords]');
+  function updateChords(container: HTMLElement, row: RowModel): void {
+    const main = container.querySelector<HTMLElement>('[data-chords]');
     if (main !== null) {
       main.textContent = row.main === '' ? t('shortcutEditor.chord.none') : row.main;
       main.classList.toggle('muted', row.main === '');
       main.classList.toggle('shortcut-editor-chord--custom', row.custom);
     }
-    const also = chords.querySelector<HTMLElement>('[data-also]');
+    const also = container.querySelector<HTMLElement>('[data-also]');
     if (also !== null) {
       const text =
         row.also.length === 0 ? '' : `${t('shortcutEditor.also')} ${row.also.join(', ')}`;
@@ -932,8 +1082,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       title.textContent = row.title;
       title.title = row.title;
     }
-    const chords = node.querySelector<HTMLElement>('.shortcut-editor-chords');
-    if (chords !== null) updateChords(chords, row);
+    updateChords(node, row);
     const record = node.querySelector<HTMLButtonElement>('[data-record]');
     if (record !== null) record.textContent = t('shortcutEditor.record');
     const reset = node.querySelector<HTMLButtonElement>('[data-reset]');
@@ -946,7 +1095,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     node.setAttribute('aria-selected', 'false');
   };
 
-  function currentRow(): RowModel | null {
+  function currentEntry(): EditorNavEntry | null {
     return nav.current();
   }
 
@@ -968,12 +1117,16 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     const filtering = query.trim() !== '';
     // При поиске все совпадения обязаны быть видны — группы раскрываем.
     applyExpansion(model.groups, filtering);
-    visibleRows = visibleRowsOf(model.groups, collapsedGroups, filtering);
+    visibleEntries = visibleEntriesOf(model.groups, collapsedGroups, filtering);
     rowsById.clear();
-    for (const row of visibleRows) rowsById.set(row.id, row);
+    for (const entry of visibleEntries) {
+      if (entry.kind === 'row') rowsById.set(entry.id, entry);
+    }
 
-    searchInput.setAttribute('aria-expanded', visibleRows.length > 0 ? 'true' : 'false');
-    if (visibleRows.length === 0) {
+    searchInput.setAttribute('aria-expanded', visibleEntries.length > 0 ? 'true' : 'false');
+    // Пустой результат — это пустая ПОСЛЕДОВАТЕЛЬНОСТЬ навигации; свёрнутые
+    // группы оставляют свои заголовки, поэтому список не «пуст».
+    if (visibleEntries.length === 0) {
       emptyHost.classList.remove('hidden');
       emptyHost.replaceChildren(
         emptyState({
@@ -986,14 +1139,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       emptyHost.replaceChildren();
     }
 
-    const before = currentRow();
+    const before = currentEntry();
     nav.refresh();
-    if (visibleRows.length > 0 && nav.current() === null) {
+    if (visibleEntries.length > 0 && nav.current() === null) {
       const target =
-        (before !== null ? visibleRows.find((row) => row.id === before.id) : undefined) ??
-        visibleRows[0];
+        (before !== null ? visibleEntries.find((entry) => entry.key === before.key) : undefined) ??
+        visibleEntries[0];
       nav.setCurrent(target ?? null);
     }
+    updateBulkButtons(filtering);
   }
 
   const unbindSearchNav = bindSearchNav(searchInput, {
@@ -1039,6 +1193,9 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       searchInput.placeholder = t('shortcutEditor.search');
       searchInput.setAttribute('aria-label', t('shortcutEditor.search'));
       list.setAttribute('aria-label', t('shortcutEditor.list'));
+      // Массовые кнопки не пересоздаются отрисовкой — подписи обновляем здесь.
+      collapseAllButton.textContent = t('shortcutEditor.collapseAll');
+      expandAllButton.textContent = t('shortcutEditor.expandAll');
       render();
     },
     onClose: () => {

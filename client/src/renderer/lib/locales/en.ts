@@ -831,11 +831,11 @@ export const en = {
   'shortcutEditor.group.commentBlocks': 'Comment: headings and blocks',
   /** Группа «Комментарий: строки и разделы». */
   'shortcutEditor.group.commentLines': 'Comment: lines and sections',
-  /** Группа «Вкладки активной области» (терминология редактора; реестр и палитра — «контейнер»). */
-  'shortcutEditor.group.tabs': 'Active area tabs',
-  /** Группа «Документ публикации». */
-  'shortcutEditor.group.publicationDocument': 'Publication document',
-  /** Подписи вкладок в редакторе: терминология «активная область» (решение 2026-11-28). */
+  /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8). */
+  'shortcutEditor.group.tabs': 'Switch tabs',
+  /** Группа «Текст публикации» (ревизия 2026-11-28, п. 4). */
+  'shortcutEditor.group.publicationDocument': 'Publication text',
+  /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
   'shortcutEditor.tab.1': 'Tab 1',
   'shortcutEditor.tab.2': 'Tab 2',
   'shortcutEditor.tab.3': 'Tab 3',
@@ -855,6 +855,10 @@ export const en = {
   'shortcutEditor.resetRow': 'Reset to default',
   /** Кнопка сброса всех переопределений в черновике. */
   'shortcutEditor.resetAll': 'Reset all',
+  /** Массовая кнопка: свернуть все группы (ревизия 2026-11-28, п. 3). */
+  'shortcutEditor.collapseAll': 'Collapse all',
+  /** Массовая кнопка: развернуть все группы. */
+  'shortcutEditor.expandAll': 'Expand all',
   /** Заголовок пустого результата поиска. */
   'shortcutEditor.emptyTitle': 'Nothing found',
   /** Подсказка пустого результата поиска. */
@@ -1466,6 +1470,8 @@ export const en = {
   'userMenu.createNetwork': 'Create thought network',
   /** Объединённый диалог настроек на вкладке «Пользователь». */
   'userMenu.settings': 'Settings',
+  /** Редактор сочетаний клавиш (ревизия 2026-11-28, п. 9). */
+  'userMenu.shortcuts': 'Keyboard shortcuts',
   /** Информационный диалог «О программе» (восстановлен, ошибка 0e623d4c). */
   'userMenu.about': 'About',
   /** Отключиться от сервера. */
