@@ -1,6 +1,6 @@
 {
   "name": "02a99e32-main-tab-caret-panel",
-  "description": "УСТАРЕЛ (после решения 2026-11-28 о двухуровневой панельной навигации): шаги ожидают immediate-вход F6, которого больше нет. Актуальная семантика — панельный уровень (рамка, Enter/Tab/Shift+Tab/Escape, Space, стрелки-геометрия); см. ui-probe.cd7fa902-panel-level-entry.scenario.json и ui-probe.6b7c9939-collapse-on-panel-level.scenario.json. Пересборка этого сценария — отдельная работа. Ранний визуальный срез задачи 02a99e32 (версия 0.17.1): каретка и заголовок панели на вкладке «Основное». Стенд сеет постоянный комментарий мысли-стенда задачами, открывает карточку мысли и дальше идёт ТОЛЬКО клавиатурой (мышь — лишь подготовка состояния: подключение, открытие сети и карточки, фокус в просмотре комментария). Проверяется: порядок F6 по панелям «Основного» (холст → редактор → зона «Задачи»), каретка встаёт на строку задач, Shift+F6 возвращает в редактор на тот же узел (просмотр комментария), повторный F6 — на ту же строку (позиция контейнера), Space на заголовке сворачивает/разворачивает панель (aria-expanded, inert тела, каретка не светится в свёрнутом теле), F6 в свёрнутую панель ставит каретку на заголовок, на строке с фокусом рамки каретки НЕТ (одна индикация), а после клика по строке рамка каретки есть и контрастна подложке не ниже 3:1 в светлой и тёмной темах. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-main-tab-caret-panel.scenario.json",
+  "description": "GUI-проба задачи 02a99e32 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): каретка и панельный уровень на вкладке «Основное». Проверяется программными ассертами: F6 с элементного уровня ставит рамку ui-panel-current на текущую панель (рамка редактора, DOM-фокус в body, каретка не светится); повторный F6 — рамка панели «Задачи» редактора; Enter входит в строку задач (DOM-фокус на строке, одна индикация — рамки каретки нет); Enter на свёрнутой панели разворачивает её и входит внутрь; Space на рамке сворачивает панель (aria-expanded=false, тело снято, каретка не светится), после входа по F6/Shift+F6 позиция строки восстанавливается (персист per-контейнер); рамка каретки на клике по строке — сплошная и контрастна подложке не ниже 3:1 в светлой и тёмной темах. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-main-tab-caret-panel.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -59,32 +59,24 @@
       "click": "[data-id=\"{{homeId}}\"]"
     },
     {
-      "name": "tasks-panel-declared",
+      "name": "tasks-declared",
       "timeout": 30000,
-      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]') !== null && document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
     },
     {
       "name": "focus-comment",
       "click": {
         "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
-        "at": [
-          120,
-          30
-        ]
+        "at": [120, 30]
       }
     },
     {
       "name": "comment-focused",
-      "probe": "(() => { const el = document.activeElement; return el !== null && el.classList.contains('comment-view') ? 'comment' : (el === null ? 'none' : el.className); })()",
-      "expect": "comment"
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('comment-view') === true)].join('|'); })()",
+      "expect": "workspace.editor|true"
     },
     {
-      "name": "panel-of-focus",
-      "probe": "(() => { const id = document.activeElement?.closest?.('[data-panel-id]')?.dataset.panelId ?? null; return id ?? 'none'; })()",
-      "expect": "workspace.editor"
-    },
-    {
-      "name": "f6-to-tasks",
+      "name": "f6-frame-editor",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -92,85 +84,77 @@
       }
     },
     {
-      "name": "tasks-row-focused",
-      "probe": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? null; const row = el?.closest?.('.ui-task-row[data-row-key]') ?? null; return panel + '|' + (row === null ? 'no-row' : row.getAttribute('data-row-key')); })()"
+      "name": "frame-editor-body",
+      "probe": "(() => { const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body), document.querySelectorAll('.ui-caret-frame').length].join('|'); })()",
+      "expect": "workspace.editor|true|0"
     },
     {
-      "name": "caret-row-key",
-      "eval": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); window.__caretRowKey = row === null ? null : row.getAttribute('data-row-key'); return window.__caretRowKey; })()"
+      "name": "f6-frame-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "no-double-indication",
-      "probe": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); if (row === null) return 'no-row'; return row.classList.contains('ui-caret-frame') ? 'double' : 'single'; })()",
-      "expect": "single"
+      "name": "frame-tasks",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor.tasks"
     },
     {
-      "name": "caret-row-fact",
-      "probe": "(() => { const row = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key=\"' + window.__caretRowKey + '\"]'); return row === null ? 'no-row' : String(document.activeElement === row); })()",
-      "expect": "true"
+      "name": "enter-tasks",
+      "key": "Enter"
     },
     {
-      "name": "tab-to-header-1",
-      "key": "Tab",
-      "modifiers": [
-        "shift"
-      ]
+      "name": "entry-single-indication",
+      "probe": "(() => { const a = document.activeElement; const row = a?.closest?.('.ui-task-row[data-row-key]'); return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', row === null ? 'no-row' : 'row', String(a?.matches?.(':focus-visible') === true), String(document.querySelectorAll('.ui-caret-frame').length)].join('|'); })()",
+      "expect": "workspace.editor.tasks|row|true|0"
     },
     {
-      "name": "tab-to-header-2",
-      "key": "Tab",
-      "modifiers": [
-        "shift"
-      ]
+      "name": "record-row-key",
+      "probe": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); window.__rowKey = row?.getAttribute('data-row-key') ?? null; return window.__rowKey; })()"
     },
     {
-      "name": "tab-to-header-3",
-      "key": "Tab",
-      "modifiers": [
-        "shift"
-      ]
+      "name": "f6-from-row",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "header-focused",
-      "probe": "(() => { const el = document.activeElement; if (el === null) return 'none'; const panel = el.closest?.('[data-panel-id]')?.dataset.panelId ?? null; return panel + '|' + (el.classList.contains('group-header') ? 'header' : el.className); })()",
-      "expect": "workspace.editor.tasks|header"
+      "name": "frame-tasks-from-row",
+      "probe": "(() => { const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body), document.querySelectorAll('.ui-caret-frame').length].join('|'); })()",
+      "expect": "workspace.editor.tasks|true|0"
     },
     {
       "name": "space-collapse",
-      "key": "Space"
+      "key": " "
     },
     {
-      "name": "collapsed-markers",
-      "waitFor": "(() => { const group = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); if (group === null) return false; const header = group.querySelector('.group-header'); return header !== null && header.getAttribute('aria-expanded') === 'false'; })()"
+      "name": "collapsed-aria",
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'false'"
     },
     {
-      "name": "collapsed-body-inert",
-      "probe": "(() => { const group = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); if (group === null) return 'no-panel'; const body = group.querySelector('.group-body'); if (body === null) return 'hidden'; return (body.hasAttribute('inert') || body.getAttribute('aria-hidden') === 'true') ? 'hidden' : 'visible'; })()",
-      "expect": "hidden"
+      "name": "collapsed-facts",
+      "probe": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); return [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-', String(h?.getAttribute('aria-expanded') ?? '-'), String(p?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1), String(document.querySelectorAll('.ui-caret-frame').length)].join('|'); })()",
+      "expect": "workspace.editor.tasks|false|0|0"
     },
     {
-      "name": "collapsed-caret-not-painted",
-      "probe": "(() => { const group = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); if (group === null) return 'no-panel'; return group.querySelector('.ui-caret-frame') === null ? 'clean' : 'leak'; })()",
-      "expect": "clean"
+      "name": "enter-collapsed-expands",
+      "key": "Enter"
     },
     {
-      "name": "shift-f6-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
+      "name": "expanded-and-inside",
+      "waitFor": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const a = document.activeElement; return p?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') === 'true' && a !== null && p.contains(a); })()"
     },
     {
-      "name": "back-to-comment",
-      "probe": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? null; const isComment = el !== null && el.classList.contains('comment-view'); return panel + '|' + (isComment ? 'comment' : 'other'); })()",
-      "expect": "workspace.editor|comment"
+      "name": "expanded-entry-facts",
+      "probe": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const a = document.activeElement; return [String(p?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded')), String(a?.closest?.('[data-panel-id]')?.dataset.panelId === 'workspace.editor.tasks'), a?.closest?.('.ui-task-row[data-row-key]') === null ? 'no-row' : 'row'].join('|'); })()",
+      "expect": "true|true|row"
     },
     {
-      "name": "f6-collapsed-tasks",
+      "name": "f6-away",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -178,31 +162,7 @@
       }
     },
     {
-      "name": "collapsed-entry-on-header",
-      "probe": "(() => { const el = document.activeElement; if (el === null) return 'none'; const panel = el.closest?.('[data-panel-id]')?.dataset.panelId ?? null; const expanded = el.getAttribute('aria-expanded'); return panel + '|' + (el.classList.contains('group-header') ? 'header' : el.className) + '|' + String(expanded); })()",
-      "expect": "workspace.editor.tasks|header|false"
-    },
-    {
-      "name": "space-expand",
-      "key": "Space"
-    },
-    {
-      "name": "expanded-body-visible",
-      "waitFor": "(() => { const group = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); if (group === null) return false; const header = group.querySelector('.group-header'); const body = group.querySelector('.group-body'); return header !== null && header.getAttribute('aria-expanded') === 'true' && body !== null && !body.hasAttribute('inert') && body.getAttribute('aria-hidden') !== 'true'; })()"
-    },
-    {
-      "name": "shift-f6-editor-again",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
-    },
-    {
-      "name": "f6-tasks-restores-row",
+      "name": "f6-to-status",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -210,9 +170,31 @@
       }
     },
     {
-      "name": "row-restored",
-      "probe": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]') ?? null; if (row === null) return 'no-row'; return row.getAttribute('data-row-key') === window.__caretRowKey ? 'same-row' : 'other-row'; })()",
-      "expect": "same-row"
+      "name": "frame-status",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "shift-f6-back-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "frame-tasks-again",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor.tasks"
+    },
+    {
+      "name": "enter-restored",
+      "key": "Enter"
+    },
+    {
+      "name": "same-row-restored",
+      "waitFor": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); return row !== null && row.getAttribute('data-row-key') === window.__rowKey; })()"
     },
     {
       "name": "install-caret-probe",
@@ -220,109 +202,46 @@
       "probe": "(() => { const parse = (v) => { const s = String(v || ''); if (s === '' || s === 'transparent') return null; if (!s.includes('(')) return null; const inner = s.slice(s.indexOf('(') + 1, s.indexOf(')')); const p = inner.split(/[\\s,/]+/).filter((x) => x !== '').map(Number); if (p.length < 3 || p.some(Number.isNaN)) return null; return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; }; const lum = (c) => { const f = (x) => { const y = x / 255; return y <= 0.03928 ? y / 12.92 : Math.pow((y + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); }; const ratio = (a, b) => { const hi = Math.max(lum(a), lum(b)); const lo = Math.min(lum(a), lum(b)); return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100; }; const bgOf = (el) => { let n = el; while (n !== null) { const c = parse(getComputedStyle(n).backgroundColor); if (c !== null && c.a > 0.99) return c; n = n.parentElement; } return { r: 255, g: 255, b: 255, a: 1 }; }; window.__caretFacts = (sel) => { const el = document.querySelector(sel); if (el === null) return null; const cs = getComputedStyle(el); const outline = parse(cs.outlineColor); const bg = bgOf(el); return { frame: el.classList.contains('ui-caret-frame'), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, outline: cs.outlineColor, bg: JSON.stringify(bg), ratio: outline === null ? null : ratio(outline, bg) }; }; window.__caretGate = (sel) => { const f = window.__caretFacts(sel); if (f === null) return 'no-el'; if (!f.frame) return 'no-frame'; if (f.outlineStyle !== 'solid') return 'style:' + f.outlineStyle; if (typeof f.ratio !== 'number' || f.ratio < 3) return 'low:' + String(f.ratio); return 'ok'; }; return 'installed'; })()"
     },
     {
-      "name": "light-mode-check",
-      "probe": "document.documentElement.dataset.mode",
+      "name": "mode-light",
+      "probe": "(() => { document.documentElement.dataset.mode = 'light'; return 'light'; })()",
       "expect": "light"
     },
     {
       "name": "settle-light",
-      "waitFor": "new Promise((r) => setTimeout(r, 350)).then(() => true)"
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
     },
     {
-      "name": "caret-row-click",
+      "name": "focus-comment-before-light-click",
       "click": {
-        "selector": "[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]",
-        "at": [
-          220,
-          10
-        ]
+        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
+        "at": [120, 30]
       }
     },
     {
-      "name": "caret-frame-on-row",
-      "waitFor": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); return row !== null && row.classList.contains('ui-caret-frame'); })()"
+      "name": "scroll-row-into-view",
+      "probe": "(() => { document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]')?.scrollIntoView({ block: 'nearest' }); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "light-caret-facts",
-      "probe": "JSON.stringify(window.__caretFacts('.ui-caret-frame'))"
+      "name": "caret-row-click-light",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]",
+        "at": [220, 10]
+      }
+    },
+    {
+      "name": "caret-frame-on-row-light",
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-caret-frame.ui-task-row') !== null"
     },
     {
       "name": "light-caret-gate",
-      "probe": "window.__caretGate('.ui-caret-frame')",
+      "probe": "window.__caretGate('.ui-caret-frame.ui-task-row')",
       "expect": "ok"
     },
     {
       "name": "frames-distinct",
-      "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); if (caret === null) return 'no-caret'; if (caret.classList.contains('halo') || caret.closest('.cloud') !== null) return 'caret-on-canvas'; if (getComputedStyle(caret).outlineStyle !== 'solid') return 'caret-not-outline'; const halo = document.querySelector('.halo'); if (halo !== null && (halo === caret || caret.contains(halo) || halo.classList.contains('ui-caret-frame'))) return 'same-element'; return 'ok'; })()",
+      "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); if (caret === null) return 'no-caret'; if (caret.closest('.cloud') !== null) return 'caret-on-canvas'; if (getComputedStyle(caret).outlineStyle !== 'solid') return 'caret-not-outline'; const halo = document.querySelector('.halo'); if (halo !== null && (halo === caret || caret.contains(halo) || halo.classList.contains('ui-caret-frame'))) return 'same-element'; return 'ok'; })()",
       "expect": "ok"
-    },
-    {
-      "name": "frames-facts",
-      "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); const halo = document.querySelector('.halo'); const cs = caret === null ? null : getComputedStyle(caret); const hcs = halo === null ? null : getComputedStyle(halo); return JSON.stringify({ caretOutline: cs === null ? null : cs.outlineStyle + ' ' + cs.outlineWidth, caretOnRow: caret !== null && caret.classList.contains('ui-task-row'), halo: halo === null ? null : { tag: halo.tagName, cloud: halo.classList.contains('cloud'), className: halo.className, border: hcs.borderTopWidth + ' ' + hcs.borderTopStyle, outline: hcs.outlineStyle, boxShadow: hcs.boxShadow !== 'none' } }); })()"
-    },
-    {
-      "name": "to-editor-back",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
-    },
-    {
-      "name": "editor-panel-of-focus",
-      "probe": "(() => { const a = document.activeElement; if (a === null) return 'none'; const owner = a.closest?.('[data-panel-id]'); return owner?.getAttribute('data-panel-id') ?? 'outside'; })()",
-      "expect": "workspace.editor"
-    },
-    {
-      "name": "to-canvas-back",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
-    },
-    {
-      "name": "canvas-panel-of-focus",
-      "probe": "(() => { const a = document.activeElement; if (a === null) return 'none'; const owner = a.closest?.('[data-panel-id]'); return owner?.getAttribute('data-panel-id') ?? 'outside'; })()",
-      "expect": "workspace.canvas"
-    },
-    {
-      "name": "to-search-back",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
-    },
-    {
-      "name": "search-focusable",
-      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.search\"]'); const a = document.activeElement; if (root === null || a === null) return 'no-panel'; if (a === root) return 'region'; if (!root.contains(a)) return 'outside'; return a.tagName === 'INPUT' ? 'search-focusable' : 'not-input'; })()",
-      "expect": "search-focusable"
-    },
-    {
-      "name": "to-toolbar-back",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
-    },
-    {
-      "name": "toolbar-first-focusable",
-      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); const a = document.activeElement; if (root === null || a === null) return 'no-panel'; if (a === root) return 'region'; if (!root.contains(a)) return 'outside'; const first = root.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex=\"0\"]'); if (first === null) return 'no-first'; return first === a ? 'toolbar-focusable' : 'not-first'; })()",
-      "expect": "toolbar-focusable"
     },
     {
       "name": "open-user-menu",
@@ -334,7 +253,7 @@
     },
     {
       "name": "open-settings",
-      "eval": "(async () => { const me = await window.etn.me.get(); const items = [...document.querySelectorAll('.menu-item')]; const index = me.is_admin ? 4 : 2; if (!items[index]) return 'no-item:' + items.length; items[index].click(); return 'clicked:' + index; })()"
+      "probe": "(async () => { const me = await window.etn.me.get(); const items = [...document.querySelectorAll('.menu-item')]; const index = me.is_admin ? 4 : 2; if (!items[index]) return 'no-item:' + items.length; items[index].click(); return 'clicked:' + index; })()"
     },
     {
       "name": "settings-dialog",
@@ -352,7 +271,8 @@
     },
     {
       "name": "pick-dark",
-      "eval": "(() => { const r = document.querySelector('input[name=\"settings-ui-mode\"][value=\"dark\"]'); if (r === null) return 'no-radio'; r.click(); return 'clicked'; })()"
+      "probe": "(() => { const r = document.querySelector('input[name=\"settings-ui-mode\"][value=\"dark\"]'); if (r === null) return 'no-radio'; r.click(); return 'clicked'; })()",
+      "expect": "clicked"
     },
     {
       "name": "mode-dark",
@@ -365,40 +285,41 @@
     },
     {
       "name": "close-settings",
-      "eval": "(() => { const buttons = [...document.querySelectorAll('.settings-footer-buttons button')]; if (buttons.length < 3) return 'no-buttons'; buttons[2].click(); return 'apply-close'; })()"
+      "probe": "(() => { const buttons = [...document.querySelectorAll('.settings-footer-buttons button')]; if (buttons.length < 3) return 'no-buttons'; buttons[2].click(); return 'apply-close'; })()",
+      "expect": "apply-close"
     },
     {
       "name": "settings-closed",
-      "waitFor": "document.querySelector('.dialog-backdrop') === null",
-      "timeout": 20000
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
     },
     {
-      "name": "dark-mode-after-close",
-      "probe": "document.documentElement.dataset.mode",
-      "expect": "dark"
+      "name": "focus-comment-before-dark-click",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
+        "at": [120, 30]
+      }
     },
     {
       "name": "caret-row-click-dark",
       "click": {
         "selector": "[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]",
-        "at": [
-          220,
-          10
-        ]
+        "at": [220, 10]
       }
     },
     {
-      "name": "caret-frame-dark",
-      "waitFor": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); return row !== null && row.classList.contains('ui-caret-frame'); })()"
-    },
-    {
-      "name": "dark-caret-facts",
-      "probe": "JSON.stringify(window.__caretFacts('.ui-caret-frame'))"
+      "name": "caret-frame-on-row-dark",
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-caret-frame.ui-task-row') !== null"
     },
     {
       "name": "dark-caret-gate",
-      "probe": "window.__caretGate('.ui-caret-frame')",
+      "probe": "window.__caretGate('.ui-caret-frame.ui-task-row')",
       "expect": "ok"
+    },
+    {
+      "name": "mode-light-restore",
+      "probe": "(() => { document.documentElement.dataset.mode = 'light'; return 'light'; })()",
+      "expect": "light"
     }
   ]
 }

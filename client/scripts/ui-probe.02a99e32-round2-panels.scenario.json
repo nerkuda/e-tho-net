@@ -1,6 +1,6 @@
 {
-  "name": "02a99e32-round2",
-  "description": "УСТАРЕЛ (после решения 2026-11-28 о двухуровневой панельной навигации): шаги ожидают immediate-вход F6, которого больше нет. Актуальная семантика — панельный уровень (рамка, Enter/Tab/Shift+Tab/Escape, Space, стрелки-геометрия); см. ui-probe.cd7fa902-panel-level-entry.scenario.json и ui-probe.6b7c9939-collapse-on-panel-level.scenario.json. Пересборка этого сценария — отдельная работа. Круг 2 среза 02a99e32 (версия 0.17.1): полный маршрут F6 по всем шести панелям «Основного» при непустом выделении и задачах, стрелки в полосе видов, меню с клавиатуры (↓ открывает, ↑/↓ ходят по пунктам, Esc закрывает), закрытие панели поиска при уходе по F6, стрелки в панели выделения (↓/↑ двигают каретку). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-round2-panels.scenario.json",
+  "name": "02a99e32-round2-panels",
+  "description": "GUI-проба задачи 02a99e32 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): полный панельный маршрут по фактическому составу экранных панелей (элемент af1b8485). Программные ассерты: полный круг F6 на «Карте мыслей» (переключатели → строка поиска → выделение → плекс → редактор → задачи → нижняя панель → верхняя строка) замыкается на исходной панели; стрелки панельного уровня ведут к панели в геометрической стороне (верхняя строка ↓ → переключатели, переключатели ↓ → поиск, плекс ↑ → поиск, редактор ← → плекс), пустое направление гасится; меню переключателей управляется клавиатурой (↓ открывает, ↑/↓ ходят, Esc закрывает); F6 из строки поиска ставит рамку на панель поиска и скрывает попап результатов, повторный F6 уводит рамку; каретка выделения ходит стрелками. Затем круги F6 и входы Enter по панелям «Структур» (отборы → результаты), «Дневника» (отборы → задачи → лента), «Активности» (отборы → таблица) и «Публикаций» (библиотека → чтение): панель отборов входит внутрь телом, а не кнопкой скрытия. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-round2-panels.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -43,7 +43,7 @@
         "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
         "body": {
           "kind": "permanent",
-          "body_md": "Подготовка.\n\n- [ ] первая задача\n- [ ] вторая задача"
+          "body_md": "Подготовка круга 2.\n\n- [ ] первая задача\n- [ ] вторая задача"
         },
         "expression": "data.kind"
       },
@@ -61,20 +61,16 @@
     {
       "name": "tasks-declared",
       "timeout": 30000,
-      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
     },
     {
-      "name": "select-cloud",
-      "eval": "(() => { const cloud = document.querySelector('[data-id=\"{{homeId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()"
-    },
-    {
-      "name": "selection-visible",
-      "timeout": 15000,
-      "waitFor": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.selection\"]'); return p !== null && !p.classList.contains('hidden') && p.querySelectorAll('[data-selection-id]').length > 0; })()"
+      "name": "select-cloud-1",
+      "probe": "(() => { const cloud = document.querySelector('[data-id=\"{{homeId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
     },
     {
       "name": "select-cloud-2",
-      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); const clouds = [...host.querySelectorAll('[data-id]')].filter((el) => el.getAttribute('data-id') !== '{{homeId}}'); const c = clouds[0]; if (c === undefined) return 'no-second'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return c.getAttribute('data-id'); })()"
+      "probe": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); const clouds = [...host.querySelectorAll('[data-id]')].filter((el) => el.getAttribute('data-id') !== '{{homeId}}'); const c = clouds[0]; if (c === undefined) return 'no-second'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return c.getAttribute('data-id'); })()"
     },
     {
       "name": "selection-two-rows",
@@ -82,18 +78,12 @@
       "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 2"
     },
     {
-      "name": "panel-audit",
-      "probe": "(() => [...document.querySelectorAll('[data-panel-id]')].map((el) => el.getAttribute('data-panel-id') + '|hidden=' + (el.hidden === true) + '|anc=' + (el.closest('.hidden') !== null)).join('; '))()"
+      "name": "focus-main-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
     },
     {
-      "name": "focus-comment",
-      "click": {
-        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
-        "at": [120, 30]
-      }
-    },
-    {
-      "name": "f6-tasks",
+      "name": "cycle-main-1",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -101,11 +91,12 @@
       }
     },
     {
-      "name": "f6-tasks-focus",
-      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute('data-row-key') ?? '')].join('|'); })()"
+      "name": "cycle-main-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "f6-toolbar",
+      "name": "cycle-main-2",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -113,71 +104,318 @@
       }
     },
     {
-      "name": "f6-toolbar-focus",
-      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24)].join('|'); })()"
+      "name": "cycle-main-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "strip-right-1",
-      "key": "ArrowRight"
+      "name": "cycle-main-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "strip-right-1-focus",
-      "probe": "(() => { const a = document.activeElement; return [a?.tagName, String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24), a?.getAttribute('data-menu-trigger') === '1' ? 'menu' : 'plain'].join('|'); })()"
+      "name": "cycle-main-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "strip-right-2",
-      "key": "ArrowRight"
+      "name": "cycle-main-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "strip-right-2-focus",
-      "probe": "(() => { const a = document.activeElement; return [a?.tagName, String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24), a?.getAttribute('data-menu-trigger') === '1' ? 'menu' : 'plain'].join('|'); })()"
+      "name": "cycle-main-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "strip-left-1",
-      "key": "ArrowLeft"
+      "name": "cycle-main-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "strip-left-1-focus",
-      "probe": "(() => { const a = document.activeElement; return [a?.tagName, String(a?.getAttribute('aria-label') || a?.textContent || '').trim().slice(0, 24)].join('|'); })()"
+      "name": "cycle-main-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "focus-net-menu",
-      "eval": "(() => { const buttons = [...document.querySelectorAll('[data-panel-id=\"workspace.toolbar\"] [data-menu-trigger]')]; const b = buttons[buttons.length - 1]; if (b === undefined) return 'no-trigger'; b.focus(); return String(b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 24); })()"
+      "name": "cycle-main-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "open-menu-down",
-      "key": "ArrowDown"
+      "name": "cycle-main-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "menu-open-probe",
-      "probe": "(() => { const m = document.querySelector('.menu'); return m === null ? 'no-menu' : [m.getAttribute('role') ?? '-', String(document.querySelector('.menu [aria-selected=\"true\"]')?.textContent || '').trim().slice(0, 30)].join('|'); })()"
+      "name": "cycle-main-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "menu-down-1",
-      "key": "ArrowDown"
+      "name": "cycle-main-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "menu-down-1-probe",
-      "probe": "(() => String(document.querySelector('.menu [aria-selected=\"true\"]')?.textContent || '').trim().slice(0, 30))()"
+      "name": "cycle-main-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
     {
-      "name": "menu-up-1",
-      "key": "ArrowUp"
+      "name": "cycle-main-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "menu-up-1-probe",
-      "probe": "(() => String(document.querySelector('.menu [aria-selected=\"true\"]')?.textContent || '').trim().slice(0, 30))()"
+      "name": "cycle-main-9",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-main-rec-9",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-main-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.search > workspace.selection > workspace.canvas > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-main-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "geo-top-row-focus",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.top-row\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".tab[aria-selected=\\\"true\\\"]\") ? root : root.querySelector(\".tab[aria-selected=\\\"true\\\"]\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "geo-top-row-f6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "geo-top-row-before",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.top-row"
+    },
+    {
+      "name": "geo-top-row-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "geo-top-row-down-fact",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.toolbar"
+    },
+    {
+      "name": "geo-top-row-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "geo-toolbar-focus",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "geo-toolbar-f6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "geo-toolbar-left",
+      "key": {
+        "key": "ArrowLeft",
+        "code": "ArrowLeft",
+        "keyCode": 37
+      }
+    },
+    {
+      "name": "geo-toolbar-left-fact",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.toolbar"
+    },
+    {
+      "name": "geo-toolbar-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "geo-toolbar-down-fact",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.search"
+    },
+    {
+      "name": "geo-toolbar-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "geo-canvas-focus",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".cloud[data-id]\") ? root : root.querySelector(\".cloud[data-id]\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "geo-canvas-f6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "geo-canvas-up",
+      "key": {
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "keyCode": 38
+      }
+    },
+    {
+      "name": "geo-canvas-up-fact",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.search"
+    },
+    {
+      "name": "geo-canvas-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "geo-editor-focus",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.editor\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".editor-title-input\") ? root : root.querySelector(\".editor-title-input\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "geo-editor-f6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "geo-editor-left",
+      "key": {
+        "key": "ArrowLeft",
+        "code": "ArrowLeft",
+        "keyCode": 37
+      }
+    },
+    {
+      "name": "geo-editor-left-fact",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.canvas"
+    },
+    {
+      "name": "geo-editor-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-menu-trigger",
+      "probe": "(() => { const buttons = [...document.querySelectorAll('[data-panel-id=\"workspace.toolbar\"] [data-menu-trigger]')]; const b = buttons[buttons.length - 1]; if (b === undefined) return 'no-trigger'; b.focus(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "menu-open-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "menu-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "menu-selected-first",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); window.__menuIdx = idx; return idx >= 0 ? 'selected' : 'none'; })()",
+      "expect": "selected"
+    },
+    {
+      "name": "menu-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "menu-selection-moved",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return idx !== window.__menuIdx ? 'moved' : 'same'; })()",
+      "expect": "moved"
+    },
+    {
+      "name": "menu-up",
+      "key": {
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "keyCode": 38
+      }
+    },
+    {
+      "name": "menu-selection-back",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu .menu-item')]; const idx = rows.findIndex((r) => r.getAttribute('aria-selected') === 'true'); return idx === window.__menuIdx ? 'same' : 'other'; })()",
+      "expect": "same"
     },
     {
       "name": "menu-escape",
       "key": "Escape"
     },
     {
-      "name": "menu-closed-probe",
-      "probe": "(() => document.querySelector('.menu') === null ? 'closed' : 'still-open')()"
+      "name": "menu-closed",
+      "timeout": 5000,
+      "waitFor": "document.querySelector('.menu') === null"
     },
     {
-      "name": "f6-search",
+      "name": "focus-search-input",
+      "probe": "(() => { const input = document.querySelector('.search-input'); if (input === null) return 'no-input'; input.focus(); return 'focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "search-panel-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.search-panel')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "f6-search-level",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -185,8 +423,9 @@
       }
     },
     {
-      "name": "f6-search-focus",
-      "probe": "(() => { const a = document.activeElement; const p = document.querySelector('.search-panel'); return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.className || '').slice(0, 30), 'panelHidden=' + (p?.classList.contains('hidden') === true)].join('|'); })()"
+      "name": "search-level-facts",
+      "probe": "(() => { const f = document.querySelector('.ui-panel-current'); const p = document.querySelector('.search-panel'); return [f?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body), String(p?.classList.contains('hidden') === true)].join('|'); })()",
+      "expect": "workspace.search|true|true"
     },
     {
       "name": "f6-leave-search",
@@ -197,39 +436,84 @@
       }
     },
     {
-      "name": "f6-leave-search-focus",
-      "probe": "(() => { const a = document.activeElement; const p = document.querySelector('.search-panel'); return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', 'panelHidden=' + (p?.classList.contains('hidden') === true)].join('|'); })()"
+      "name": "f6-leave-search-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.selection"
     },
     {
-      "name": "selection-caret-before",
-      "probe": "(() => String(document.querySelector('.selection-item.ui-caret-frame')?.getAttribute('data-selection-id') ?? 'none'))()"
+      "name": "search-level-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-selection-row",
+      "probe": "(() => { const rows = document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]'); if (rows.length === 0) return 'no-rows'; rows[0].focus(); return String(rows[0] === document.activeElement); })()",
+      "expect": "true"
+    },
+    {
+      "name": "f6-selection",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "selection-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.selection"
+    },
+    {
+      "name": "enter-selection",
+      "key": "Enter"
+    },
+    {
+      "name": "selection-entry",
+      "probe": "(() => { const a = document.activeElement; const row = a?.closest?.('[data-selection-id]'); window.__selStart = row?.getAttribute('data-selection-id') ?? null; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', row === null ? 'no-row' : 'row'].join('|'); })()",
+      "expect": "workspace.selection|row"
     },
     {
       "name": "selection-down",
-      "key": "ArrowDown"
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
     },
     {
-      "name": "selection-caret-after-down",
-      "probe": "(() => String(document.querySelector('.selection-item.ui-caret-frame')?.getAttribute('data-selection-id') ?? 'none'))()"
+      "name": "selection-caret-moved",
+      "probe": "(() => { const frame = document.querySelector('.ui-caret-frame[data-selection-id]')?.getAttribute('data-selection-id') ?? '-'; return String(frame !== '-' && frame !== window.__selStart); })()",
+      "expect": "true"
     },
     {
       "name": "selection-up",
-      "key": "ArrowUp"
+      "key": {
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "keyCode": 38
+      }
     },
     {
-      "name": "selection-caret-after-up",
-      "probe": "(() => { const f = document.querySelector('.selection-item.ui-caret-frame')?.getAttribute('data-selection-id'); const a = document.activeElement?.getAttribute?.('data-selection-id'); return 'frame=' + (f ?? 'none') + '|focus=' + (a ?? 'none'); })()"
+      "name": "selection-caret-back",
+      "probe": "(() => { const frame = document.querySelector('.ui-caret-frame[data-selection-id]'); const active = document.activeElement?.closest?.('[data-selection-id]'); return [frame === null ? 'none' : 'frame', String(active?.getAttribute('data-selection-id') === window.__selStart)].join('|'); })()",
+      "expect": "none|true"
     },
     {
-      "name": "selection-rows-audit",
-      "probe": "(() => [...document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]')].map((r) => String(r.getAttribute('data-selection-id')).slice(0, 8) + ':' + String(r.className)).join(' ; '))()"
+      "name": "switch-structures",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "selection-frames-audit",
-      "probe": "(() => 'frames=' + document.querySelectorAll('.ui-caret-frame').length + ' active=' + (document.activeElement?.tagName ?? '-') + ':' + String(document.activeElement?.className ?? ''))()"
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector(\".structures\"); return host !== null && !host.classList.contains('hidden'); })()"
     },
     {
-      "name": "f6-canvas",
+      "name": "focus-structures-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-1",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -237,11 +521,12 @@
       }
     },
     {
-      "name": "f6-canvas-focus",
-      "probe": "(() => { const a = document.activeElement; return a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; })()"
+      "name": "cycle-structures-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "f6-editor",
+      "name": "cycle-structures-2",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -249,21 +534,919 @@
       }
     },
     {
-      "name": "f6-editor-focus",
-      "probe": "(() => { const a = document.activeElement; return a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; })()"
+      "name": "cycle-structures-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
-      "name": "shift-f6-back",
+      "name": "cycle-structures-3",
       "key": {
         "key": "F6",
         "code": "F6",
-        "keyCode": 117,
-        "modifiers": ["shift"]
+        "keyCode": 117
       }
     },
     {
-      "name": "shift-f6-back-focus",
-      "probe": "(() => { const a = document.activeElement; return a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-'; })()"
+      "name": "cycle-structures-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-structures-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-structures-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-structures-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-structures-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-structures-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-9",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-structures-rec-9",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-structures-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.selection > screen.structures.filters > screen.structures > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-structures-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-structures-filters",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-structures-filters",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-structures-filters",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.structures.filters"
+    },
+    {
+      "name": "enter-structures-filters",
+      "key": "Enter"
+    },
+    {
+      "name": "structures-filters-entry",
+      "probe": "(() => { const a = document.activeElement; const panel = a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside'; const toggle = a?.classList?.contains?.('fp-toggle') === true || a?.closest?.('.fp-toggle') !== null; return [panel, toggle ? 'toggle' : '-'].join('|'); })()",
+      "expect": "screen.structures.filters|-"
+    },
+    {
+      "name": "focus-structures",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.structures\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".st-results\") ? root : root.querySelector(\".st-results\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-structures",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-structures",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.structures"
+    },
+    {
+      "name": "enter-structures",
+      "key": "Enter"
+    },
+    {
+      "name": "structures-entry",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('st-results') === true)].join('|'); })()",
+      "expect": "screen.structures|true"
+    },
+    {
+      "name": "prepare-task",
+      "timeout": 90000,
+      "probe": "(async () => { const nid = '{{networkId}}'; const now = new Date().toISOString(); await window.etn.comments.create(nid, 'thought', '{{thoughtId}}', { kind: 'chronological', title: 'Запись круга 2', body_md: '- [ ] Задача круга 2 в панели', valid_from: now, valid_to: now }); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "switch-chronicle",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector(\".chronicle\"); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "chronicle-task-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-panel-id=\"chronicle.tasks\"] .ui-task-row-text') !== null"
+    },
+    {
+      "name": "focus-chronicle-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-9",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-9",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-10",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-chronicle-rec-10",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-chronicle-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.selection > screen.chronicle.filters > chronicle.tasks > screen.chronicle > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-chronicle-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-chronicle-filters",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.chronicle.filters\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-chronicle-filters",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-chronicle-filters",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.chronicle.filters"
+    },
+    {
+      "name": "enter-chronicle-filters",
+      "key": "Enter"
+    },
+    {
+      "name": "chronicle-filters-entry",
+      "probe": "(() => { const a = document.activeElement; const panel = a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside'; const toggle = a?.classList?.contains?.('fp-toggle') === true || a?.closest?.('.fp-toggle') !== null; return [panel, toggle ? 'toggle' : '-'].join('|'); })()",
+      "expect": "screen.chronicle.filters|-"
+    },
+    {
+      "name": "focus-chronicle-tasks",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".ui-task-row-text\") ? root : root.querySelector(\".ui-task-row-text\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-chronicle-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-chronicle-tasks",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "chronicle.tasks"
+    },
+    {
+      "name": "enter-chronicle-tasks",
+      "key": "Enter"
+    },
+    {
+      "name": "chronicle-tasks-entry",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('ui-task-row-text') === true)].join('|'); })()",
+      "expect": "chronicle.tasks|true"
+    },
+    {
+      "name": "focus-chronicle",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.chronicle\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"[data-panel-id=\\\"screen.chronicle\\\"]\") ? root : root.querySelector(\"[data-panel-id=\\\"screen.chronicle\\\"]\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-chronicle",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-chronicle",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.chronicle"
+    },
+    {
+      "name": "enter-chronicle",
+      "key": "Enter"
+    },
+    {
+      "name": "chronicle-entry",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('chron-feed-wrap') === true)].join('|'); })()",
+      "expect": "screen.chronicle|true"
+    },
+    {
+      "name": "switch-activity",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[4]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "activity-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector(\".activity\"); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-activity-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-9",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-activity-rec-9",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-activity-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.selection > screen.activity.filters > screen.activity > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-activity-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-activity-filters",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.activity.filters\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-activity-filters",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-activity-filters",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.activity.filters"
+    },
+    {
+      "name": "enter-activity-filters",
+      "key": "Enter"
+    },
+    {
+      "name": "activity-filters-entry",
+      "probe": "(() => { const a = document.activeElement; const panel = a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside'; const toggle = a?.classList?.contains?.('fp-toggle') === true || a?.closest?.('.fp-toggle') !== null; return [panel, toggle ? 'toggle' : '-'].join('|'); })()",
+      "expect": "screen.activity.filters|-"
+    },
+    {
+      "name": "focus-activity",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.activity\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".ui-table\") ? root : root.querySelector(\".ui-table\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-activity",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-activity",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.activity"
+    },
+    {
+      "name": "enter-activity",
+      "key": "Enter"
+    },
+    {
+      "name": "activity-entry",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('ui-table') === true)].join('|'); })()",
+      "expect": "screen.activity|true"
+    },
+    {
+      "name": "prepare-publication",
+      "timeout": 120000,
+      "probe": "(async () => { const nid = '{{networkId}}'; const section = await window.etn.thoughts.create(nid, { title: 'Раздел круга 2', comment: { body_md: 'Предисловие.' } }); const text = await window.etn.thoughts.create(nid, { title: 'Текст круга 2', comment: { body_md: 'Текст публикации.' } }); const prop = await window.etn.propertyRegistry.create(nid, { name: 'Связь текстов круга 2', value_type: 'link', name_forward: 'содержит', name_reverse: 'входит в' }); await window.etn.properties.set(nid, 'thought', section.id, prop.name, text.id, 'source'); await window.etn.publications.create(nid, { title: 'Публикация круга 2', summary_md: 'Резюме.', title_recipe: { keywords: 'Раздел круга 2', keyword_scope: ['title'], sort: 'alpha', order: 'asc' }, text_sources: [prop.id] }); return 'ok'; })()"
+    },
+    {
+      "name": "switch-publications",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[3]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "publications-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); const card = document.querySelector('.publications .pub-card'); return host !== null && !host.classList.contains('hidden') && card !== null; })()"
+    },
+    {
+      "name": "focus-publications-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-publications-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-publications-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.selection > screen.publications > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-publications-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-publications",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"[data-panel-id=\\\"screen.publications\\\"]\") ? root : root.querySelector(\"[data-panel-id=\\\"screen.publications\\\"]\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-publications",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-publications",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.publications"
+    },
+    {
+      "name": "enter-publications",
+      "key": "Enter"
+    },
+    {
+      "name": "publications-entry",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('publications') === true)].join('|'); })()",
+      "expect": "screen.publications|true"
+    },
+    {
+      "name": "open-reading",
+      "probe": "(() => { const card = document.querySelector('.publications .pub-card'); if (card === null) return 'no-card'; card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "reading-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const ws = document.querySelector('.pub-ws-host'); const lib = document.querySelector('[data-panel-id=\"screen.publications\"]'); const doc = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); return ws !== null && !ws.classList.contains('hidden') && lib?.closest('.hidden') !== null && doc !== null && doc.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "focus-reader-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-reader-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-reader-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.selection > screen.publications.reader > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-reader-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-reader",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"[data-panel-id=\\\"screen.publications.reader\\\"]\") ? root : root.querySelector(\"[data-panel-id=\\\"screen.publications.reader\\\"]\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-reader",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-reader",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "screen.publications.reader"
+    },
+    {
+      "name": "enter-reader",
+      "key": "Enter"
+    },
+    {
+      "name": "reader-entry",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('pub-doc') === true)].join('|'); })()",
+      "expect": "screen.publications.reader|true"
     }
   ]
 }

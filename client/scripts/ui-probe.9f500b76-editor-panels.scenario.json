@@ -1,22 +1,40 @@
 {
   "name": "9f500b76-editor-panels",
-  "description": "УСТАРЕЛ (после решения 2026-11-28 о двухуровневой панельной навигации): шаги ожидают immediate-вход F6, которого больше нет. Актуальная семантика — панельный уровень (рамка, Enter/Tab/Shift+Tab/Escape, Space, стрелки-геометрия); см. ui-probe.cd7fa902-panel-level-entry.scenario.json и ui-probe.6b7c9939-collapse-on-panel-level.scenario.json. Пересборка этого сценария — отдельная работа. Задача 9f500b76 (версия 0.17.1): панельное дерево РЕДАКТОРА мысли. Живой стенд: (1) F6 входит в панель редактора ПОЛЕМ НАИМЕНОВАНИЯ (`input.editor-title-input`), а не кнопкой шапки, и полный круг F6/Shift+F6 проходит по панелям без переключения вкладки; (2) Tab+Enter на кнопке вкладки открывает вкладку и уводит фокус на первый элемент вкладки; (3) заголовки сворачиваемых групп редактора — точки остановки Tab, Space сворачивает и разворачивает; (4) подменю `▾N` вкладок редактора закрывается по уходу фокуса (F6); (5) каретка строки зоны «Задачи» возвращается по F6 на ту же строку. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.9f500b76-editor-panels.scenario.json",
+  "description": "GUI-проба задачи 9f500b76 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): панельное дерево редактора мысли. Программные ассерты: полный круг F6 по фактическому составу панелей «Основного» (переключатели → поиск → плекс → редактор → задачи → нижняя панель → верхняя строка) замыкается, вкладка редактора не меняется; F6 ставит рамку на редактор, Enter входит ПОЛЕМ НАИМЕНОВАНИЯ (textarea.editor-title-input); Tab+Enter на кнопке вкладки открывает вкладку и уводит фокус в её панель, а не оставляет на кнопке; заголовки сворачиваемых групп — точки остановки Tab, Space сворачивает и разворачивает; меню ▾N вкладок закрывается по F6, при этом рамка встаёт на панель редактора; Enter возвращает каретку на ту же строку зоны «Задачи» после ухода по F6/Shift+F6, позиция пишется в L4 (editor_caret_positions). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9f500b76-editor-panels.scenario.json",
   "timeout": 300000,
   "steps": [
     {
       "name": "onboarding-visible",
       "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
     },
-    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
-    { "name": "server-url-typed", "text": "{{serverUrl}}" },
-    { "name": "fill-api-key", "click": "input[type=password]" },
-    { "name": "api-key-typed", "text": "{{apiKey}}" },
-    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
     {
       "name": "networks-visible",
       "waitFor": "document.querySelectorAll('.network-item').length > 0"
     },
-    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
     {
       "name": "seed-tasks",
       "api": {
@@ -41,85 +59,196 @@
       "timeout": 30000,
       "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
     },
-    { "name": "open-home", "click": "[data-id=\"{{homeId}}\"]" },
     {
-      "name": "tasks-panel-declared",
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "tasks-declared",
       "timeout": 30000,
-      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]') !== null && document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
     },
     {
       "name": "title-field-visible",
       "timeout": 30000,
       "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
     },
-
     {
-      "name": "f6-reset",
-      "eval": "(() => { window.__f6 = []; window.__tabBefore = document.querySelector('.editor-tab.active')?.textContent ?? ''; document.querySelector('[data-panel-id=\"workspace.toolbar\"] button')?.focus(); return document.activeElement?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; })()"
-    },
-    { "name": "f6-1", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "f6-1-record",
-      "eval": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; window.__f6.push(panel + '|' + (el?.classList?.contains('editor-title-input') ? 'editor-title-input' : (el?.className || 'none'))); return panel; })()"
-    },
-    { "name": "f6-2", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "f6-2-record",
-      "eval": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; window.__f6.push(panel + '|' + (el?.classList?.contains('editor-title-input') ? 'editor-title-input' : (el?.className || 'none'))); return panel; })()"
-    },
-    { "name": "f6-3", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "f6-3-record",
-      "eval": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; window.__f6.push(panel + '|' + (el?.classList?.contains('editor-title-input') ? 'editor-title-input' : (el?.className || 'none'))); return panel; })()"
-    },
-    { "name": "f6-4", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "f6-4-record",
-      "eval": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; window.__f6.push(panel + '|' + (el?.classList?.contains('editor-title-input') ? 'editor-title-input' : (el?.className || 'none'))); return panel; })()"
-    },
-    { "name": "f6-5", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "f6-5-record",
-      "eval": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; window.__f6.push(panel + '|' + (el?.classList?.contains('editor-title-input') ? 'editor-title-input' : (el?.className || 'none'))); return panel; })()"
-    },
-    { "name": "f6-6", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "f6-6-record",
-      "eval": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; window.__f6.push(panel + '|' + (el?.classList?.contains('editor-title-input') ? 'editor-title-input' : (el?.className || 'none'))); return panel; })()"
+      "name": "record-active-tab",
+      "probe": "(() => { window.__tabBefore = String(document.querySelector('.editor-tab.active')?.textContent ?? ''); return window.__tabBefore; })()"
     },
     {
-      "name": "f6-sequence",
-      "probe": "(() => window.__f6.join(' > '))()"
+      "name": "focus-editor-start",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.toolbar\"]'); if (root === null) return 'no-panel'; const el = root.matches(\"button\") ? root : root.querySelector(\"button\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
     },
     {
-      "name": "f6-cycle-closed-and-editor-entry-is-name-field",
-      "probe": "(() => { const seq = window.__f6; const ids = seq.map((s) => s.split('|')[0]); const unique = [...new Set(ids)]; const cycle = ids[0] === ids[unique.length]; const editorEntry = seq.find((s) => s.startsWith('workspace.editor|')); const tasksSeen = ids.includes('workspace.editor.tasks'); const tabAfter = document.querySelector('.editor-tab.active')?.textContent ?? ''; const tabUnchanged = tabAfter === window.__tabBefore; return [cycle, editorEntry === 'workspace.editor|editor-title-input', tasksSeen, tabUnchanged].join('|'); })()",
-      "expect": "true|true|true|true"
+      "name": "cycle-editor-1",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
     },
-
     {
-      "name": "tab-button-focused",
+      "name": "cycle-editor-rec-1",
+      "probe": "(() => { window.__cycle = [document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-']; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-2",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-2",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-3",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-3",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-4",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-4",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-5",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-5",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-6",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-6",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-7",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-7",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-8",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "cycle-editor-rec-8",
+      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "cycle-editor-result",
+      "probe": "window.__cycle.join(\" > \")",
+      "expect": "workspace.toolbar > workspace.search > workspace.canvas > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+    },
+    {
+      "name": "cycle-editor-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "tab-unchanged-by-cycle",
+      "probe": "String(String(document.querySelector('.editor-tab.active')?.textContent ?? '') === window.__tabBefore)",
+      "expect": "true"
+    },
+    {
+      "name": "focus-title-field",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.editor\"]'); if (root === null) return 'no-panel'; const el = root.matches(\".editor-title-input\") ? root : root.querySelector(\".editor-title-input\"); if (el === null) { root.focus(); return 'root-fallback'; } el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-editor-frame",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-editor",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "enter-editor",
+      "key": "Enter"
+    },
+    {
+      "name": "editor-entry-is-title",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('editor-title-input') === true)].join('|'); })()",
+      "expect": "workspace.editor|true"
+    },
+    {
+      "name": "focus-second-editor-tab",
       "probe": "(() => { const tabs = [...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')]; const tab = tabs[1]; if (tab === undefined) return 'no-second-tab'; window.__tabButton = String(tab.textContent || '').trim(); tab.focus(); return document.activeElement === tab ? 'ok' : 'no-focus'; })()",
       "expect": "ok"
     },
-    { "name": "tab-open-by-enter", "key": "Enter" },
+    {
+      "name": "tab-open-by-enter",
+      "key": "Enter"
+    },
     {
       "name": "tab-opened-and-focus-in-pane",
       "timeout": 10000,
       "waitFor": "(() => { const active = document.querySelector('.editor-tab.active'); const pane = document.querySelector('.tab-pane-root > .tab-pane'); const focused = document.activeElement; return active !== null && String(active.textContent || '').trim() === window.__tabButton && pane !== null && focused !== null && pane.contains(focused) && focused.closest('.editor-tab') === null; })()"
     },
     {
-      "name": "focus-in-pane-detail",
-      "probe": "(() => { const focused = document.activeElement; const pane = document.querySelector('.tab-pane-root > .tab-pane'); const inside = pane !== null && focused !== null && pane.contains(focused); const onTab = focused?.closest?.('.editor-tab') !== null; return [inside, onTab, focused?.className ?? 'none'].join('|'); })()"
-    },
-    {
       "name": "focus-is-not-tab-button",
-      "probe": "(() => { const focused = document.activeElement; const pane = document.querySelector('.tab-pane-root > .tab-pane'); return pane !== null && focused !== null && pane.contains(focused) && focused.closest('.editor-tab') === null && focused === pane.firstElementChild ? 'pane-first-or-inside' : (pane !== null && focused !== null && pane.contains(focused) ? 'inside' : 'outside'); })()"
+      "probe": "(() => { const focused = document.activeElement; const pane = document.querySelector('.tab-pane-root > .tab-pane'); return pane !== null && focused !== null && pane.contains(focused) && focused.closest('.editor-tab') === null ? 'inside' : 'outside'; })()",
+      "expect": "inside"
     },
-
     {
-      "name": "group-header-focused",
-      "probe": "(() => { const header = document.querySelector('.tab-pane-root > .tab-pane .group > .group-header'); if (header === null) return 'no-header'; window.__groupHeader = header; header.focus(); return [document.activeElement === header, header.tabIndex].join('|'); })()",
+      "name": "focus-group-header",
+      "probe": "(() => { const header = document.querySelector('.tab-pane-root > .tab-pane .group > .group-header'); if (header === null) return 'no-header'; window.__groupHeader = header; header.focus(); return [String(document.activeElement === header), String(header.tabIndex)].join('|'); })()",
       "expect": "true|0"
     },
     {
@@ -127,72 +256,40 @@
       "probe": "(() => { const h = window.__groupHeader; const role = h.getAttribute('role'); const expanded = h.getAttribute('aria-expanded'); const controls = h.getAttribute('aria-controls'); const body = controls === null ? null : document.getElementById(controls); return [role, expanded, controls !== null && body !== null].join('|'); })()",
       "expect": "button|true|true"
     },
-    { "name": "group-collapse-space", "key": "Space" },
     {
-      "name": "group-collapsed",
-      "waitFor": "(() => { const header = window.__groupHeader; const group = header?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') === null; })()"
+      "name": "group-collapse-space",
+      "key": " "
     },
     {
-      "name": "group-body-leaves-tab",
-      "probe": "(() => { const group = window.__groupHeader?.closest?.('.group'); if (group === null || group === undefined) return 'no-group'; const body = group.querySelector('.group-body'); const hidden = body === null || !body.isConnected || body.hasAttribute('inert') || body.getAttribute('aria-hidden') === 'true'; return [hidden, document.activeElement === window.__groupHeader].join('|'); })()",
-      "expect": "true|true"
+      "name": "group-collapsed",
+      "waitFor": "(() => { const group = window.__groupHeader?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') === null; })()"
     },
     {
       "name": "group-aria-collapsed",
       "probe": "window.__groupHeader.getAttribute('aria-expanded')",
       "expect": "false"
     },
-    { "name": "group-expand-space", "key": "Space" },
+    {
+      "name": "group-expand-space",
+      "key": " "
+    },
     {
       "name": "group-expanded",
-      "waitFor": "(() => { const header = window.__groupHeader; const group = header?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') !== null; })()"
+      "waitFor": "(() => { const group = window.__groupHeader?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') !== null; })()"
     },
     {
       "name": "group-aria-expanded",
       "probe": "window.__groupHeader.getAttribute('aria-expanded')",
       "expect": "true"
     },
-
-    {
-      "name": "back-to-main-tab",
-      "probe": "(() => { const tab = document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-tab'); if (tab === null) return 'no-tab'; tab.click(); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
-      "name": "task-row-focused",
-      "probe": "(() => { const row = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]'); if (row === null) return 'no-row'; window.__taskRowKey = row.getAttribute('data-row-key'); row.focus(); return row === document.activeElement ? 'ok' : 'no-focus'; })()",
-      "expect": "ok"
-    },
-    { "name": "f6-away-from-tasks", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    {
-      "name": "away-from-tasks",
-      "probe": "(() => { const panel = document.activeElement?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; return panel === 'workspace.editor.tasks' ? 'still-tasks' : 'away'; })()",
-      "expect": "away"
-    },
-    {
-      "name": "shift-f6-back-to-tasks",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117, "modifiers": ["shift"] }
-    },
-    {
-      "name": "caret-row-restored",
-      "timeout": 10000,
-      "waitFor": "(() => { const el = document.activeElement; const panel = el?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'none'; const row = el?.closest?.('.ui-task-row[data-row-key]'); return panel === 'workspace.editor.tasks' && row !== null && row.getAttribute('data-row-key') === window.__taskRowKey; })()"
-    },
-    {
-      "name": "caret-blob-read",
-      "eval": "(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); window.__caretBlob = await window.etn.ui.getState('{{networkId}}', 'editor_caret_positions'); return 'read'; })()"
-    },
-    {
-      "name": "caret-persisted-in-l4",
-      "probe": "(() => { const raw = window.__caretBlob; if (raw === null || raw === undefined || raw === '') return 'no-blob'; const blob = JSON.parse(raw); const row = String(window.__taskRowKey); return Object.entries(blob).some(([key, value]) => key.startsWith('workspace.editor.tasks: ') && key.length > 'workspace.editor.tasks: '.length && typeof value === 'string' && value.endsWith(row)) ? 'ok' : JSON.stringify(blob); })()",
-      "expect": "ok"
-    },
-
     {
       "name": "resize",
       "probe": "(() => { window.resizeTo(1100, 760); return window.innerWidth + 'x' + window.innerHeight; })()"
     },
-    { "name": "resized", "waitFor": "window.innerHeight < 900" },
+    {
+      "name": "resized",
+      "waitFor": "window.innerHeight < 900"
+    },
     {
       "name": "editor-overflow",
       "timeout": 10000,
@@ -205,14 +302,128 @@
     },
     {
       "name": "overflow-is-listbox",
-      "probe": "(() => { const menu = document.querySelector('.menu'); return menu === null ? 'no-menu' : menu.getAttribute('role'); })()",
+      "probe": "document.querySelector('.menu')?.getAttribute('role') ?? 'no-menu'",
       "expect": "listbox"
     },
-    { "name": "overflow-f6", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    {
+      "name": "f6-from-overflow",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
     {
       "name": "overflow-menu-closed-by-f6",
       "timeout": 5000,
       "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "frame-after-overflow-f6",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "level-reset-after-overflow",
+      "key": "Escape"
+    },
+    {
+      "name": "back-to-main-tab",
+      "probe": "(() => { const tab = document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-tab'); if (tab === null) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tasks-rows-after-tab",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+    },
+    {
+      "name": "focus-task-row",
+      "probe": "(() => { const row = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]'); if (row === null) return 'no-row'; window.__taskRowKey = row.getAttribute('data-row-key'); row.focus(); return row === document.activeElement ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "task-row-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "settle-caret-persist",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "record-caret-row",
+      "probe": "(() => { const row = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-caret-frame.ui-task-row') ?? document.activeElement?.closest?.('.ui-task-row[data-row-key]'); window.__taskRowKey = row?.getAttribute('data-row-key') ?? null; return window.__taskRowKey === null ? 'no-key' : 'recorded'; })()",
+      "expect": "recorded"
+    },
+    {
+      "name": "f6-tasks-frame",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-tasks",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor.tasks"
+    },
+    {
+      "name": "enter-tasks",
+      "key": "Enter"
+    },
+    {
+      "name": "caret-row-restored",
+      "timeout": 10000,
+      "waitFor": "(() => { const el = document.activeElement; const row = el?.closest?.('.ui-task-row[data-row-key]'); return row !== null && row.getAttribute('data-row-key') === window.__taskRowKey; })()"
+    },
+    {
+      "name": "f6-away-from-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-to-status",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "shift-f6-back-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "enter-tasks-restored",
+      "key": "Enter"
+    },
+    {
+      "name": "row-restored-after-round",
+      "probe": "(() => { const row = document.activeElement?.closest?.('.ui-task-row[data-row-key]'); return row !== null && row.getAttribute('data-row-key') === window.__taskRowKey ? 'same-row' : 'other-row'; })()",
+      "expect": "same-row"
+    },
+    {
+      "name": "read-caret-blob",
+      "probe": "(async () => { await new Promise((resolve) => setTimeout(resolve, 2000)); window.__caretBlob = await window.etn.ui.getState('{{networkId}}', 'editor_caret_positions'); return 'read'; })()",
+      "expect": "read"
+    },
+    {
+      "name": "caret-persisted-in-l4",
+      "probe": "(() => { const raw = window.__caretBlob; if (raw === null || raw === undefined || raw === '') return 'no-blob'; const blob = JSON.parse(raw); const row = String(window.__taskRowKey); return Object.entries(blob).some(([key, value]) => key.startsWith('workspace.editor.tasks: ') && key.length > 'workspace.editor.tasks: '.length && typeof value === 'string' && value.endsWith(row)) ? 'ok' : JSON.stringify(blob); })()",
+      "expect": "ok"
     }
   ]
 }
