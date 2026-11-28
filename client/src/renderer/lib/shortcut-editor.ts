@@ -804,7 +804,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     expandAllButton.disabled = filtering || !anyCollapsedGroup();
   }
 
-  /** «Свернуть все»: свёрнутость всех групп; при поиске не действует. */
+  /**
+   * «Свернуть все»: свёрнутость всех групп; при поиске не действует.
+   * После действия фокус возвращается в поле поиска: нажатая кнопка становится
+   * disabled (сворачивать больше нечего), а сфокусированный disabled-элемент
+   * теряет фокус в BODY — следующая ↓ тогда не двигала бы текущую строку
+   * (замечание приёмки 2026-11-28). Поиск — вход клавиатурного маршрута списка.
+   */
   function collapseAllGroups(): void {
     if (query.trim() !== '' || lastGroups.length === 0) return;
     for (const group of lastGroups) collapsedGroups.add(group.key);
@@ -812,6 +818,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     syncVisibleEntries();
     const first = lastGroups[0];
     if (first !== undefined) nav.setCurrent(first);
+    searchInput.focus();
   }
 
   /** «Развернуть все»: снять свёрнутость всех групп; при поиске не действует. */
@@ -820,6 +827,8 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     collapsedGroups.clear();
     applyExpansion(lastGroups, false);
     syncVisibleEntries();
+    // Та же причина, что у «Свернуть все»: кнопка выключается — фокус в поиск.
+    searchInput.focus();
   }
 
   const entryNodeId = (entry: EditorNavEntry): string =>

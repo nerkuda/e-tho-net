@@ -14,9 +14,43 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 
+import { ShimElement } from './dom-shim.js';
+import { closeDialog } from '../src/renderer/lib/dialog.js';
+import { t } from '../src/renderer/lib/i18n.js';
 import { buildUserMenuItems } from '../src/renderer/screens/workspace-menus.js';
 import { store } from '../src/renderer/state.js';
 import type { CurrentUser } from '@etn/shared';
+
+/**
+ * Минимальный DOM-шим для проверки реального открытия диалога (как в
+ * `shortcut-editor.test.ts`): каркасу нужны `body`/`createElement`, компоненту
+ * списка — слушатели и `activeElement`.
+ */
+function installShim(): void {
+  const html = new ShimElement('html');
+  const bodyEl = new ShimElement('body');
+  (globalThis as unknown as { document: unknown }).document = {
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    documentElement: html,
+    body: bodyEl,
+    activeElement: bodyEl,
+    activeElementTracking: true,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
+  (globalThis as unknown as { window: unknown }).window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
+  (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = ShimElement;
+}
+
+function body(): ShimElement {
+  return (globalThis as unknown as { document: { body: ShimElement } }).document.body;
+}
 
 function me(isAdmin: boolean): CurrentUser {
   return {
@@ -28,6 +62,7 @@ function me(isAdmin: boolean): CurrentUser {
 }
 
 afterEach(() => {
+  closeDialog();
   store.update({ me: null });
 });
 
@@ -48,11 +83,24 @@ describe('меню пользователя — состав (a0cdd731, 0e623d4c
     );
   });
 
-  it('пункт «Сочетания клавиш» открывает редактор (ревизия 2026-11-28, п. 9)', () => {
+  it('пункт «Сочетания клавиш» РЕАЛЬНО открывает редактор (ревизия 2026-11-28, п. 9)', () => {
     store.update({ me: me(false) });
     const item = buildUserMenuItems().find((i) => i.label === 'Сочетания клавиш');
     assert.ok(item !== undefined, 'пункт есть в меню пользователя');
-    assert.equal(typeof item?.onClick, 'function', 'пункт открывает диалог редактора');
+    installShim();
+
+    item.onClick?.();
+
+    const backdrop = body().children.find((child) => child.classList.contains('dialog-backdrop'));
+    assert.ok(
+      backdrop !== undefined,
+      'пункт открыл диалог, а не остался пунктом «в никуда» (проверка вызова openShortcutEditor)',
+    );
+    assert.equal(
+      backdrop!.querySelector('.dialog-title')?.textContent,
+      t('shortcutEditor.title'),
+      'открыт именно редактор сочетаний клавиш',
+    );
   });
 
   it('админ: «Администрирование» и «Обновление сервера», разделитель, затем открытие/создание мыслесети и остальные пункты', () => {

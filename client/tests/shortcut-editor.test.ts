@@ -1031,6 +1031,16 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       headerOf(groups[0]!).id,
       'текущий переведён на первый заголовок',
     );
+    // Нажатая кнопка стала disabled; фокус не должен упасть в BODY (замечание
+    // приёмки 2026-11-28): иначе следующая ↓ не двигает текущую строку.
+    assert.equal(activeElement(), input, 'после «Свернуть все» фокус в поле поиска');
+    pressInSearch(input, 'ArrowDown');
+    assert.equal(
+      input.getAttribute('aria-activedescendant'),
+      navEntriesOf(backdrop)[1]!.id,
+      '↓ двигает текущую по заголовкам свёрнутых групп',
+    );
+    assert.equal(activeElement(), input, 'фокус остался в поле поиска');
 
     expandAll.click();
     assert.equal(
@@ -1039,6 +1049,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       'все группы развёрнуты',
     );
     assert.equal(rowsOf(backdrop).length, 38, 'строки вернулись');
+    assert.equal(activeElement(), input, 'после «Развернуть все» фокус в поле поиска');
 
     typeQuery(input, t('comment.cmd.bold'));
     assert.equal(collapseAll.disabled, true, 'при поиске «Свернуть все» недоступна');
