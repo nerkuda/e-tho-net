@@ -38,10 +38,12 @@
  *
  * **Поиск — по двум осям (требование `e3bfd7a2`, правка 2026-11-28).**
  * Подстрочный, без учёта регистра: слова запроса ищутся и в названии действия,
- * и в тексте действующих комбинаций (канонический вид диспетчера и подписи
- * обеих платформенных форм; `Ctrl`/`Meta`/`Cmd` — один токен). Все слова
- * обязательны, но каждое может найтись на любой оси. Это ТЕКСТОВЫЙ поиск, а не
- * режим записи сочетания.
+ * и в тексте действующих комбинаций — только тех, что видны в строке (основная
+ * и «также» по {@link platformChords}; `Ctrl`/`Meta`/`Cmd` — один токен, форма
+ * другой ОС тоже находится). Парные формы другой ОС и снятые двойники не
+ * индексируются: после замены основной запрос прежним текстом даёт пусто. Все
+ * слова обязательны, но каждое может найтись на любой оси. Это ТЕКСТОВЫЙ поиск,
+ * а не режим записи сочетания.
  *
  * **Группы.** Заголовки групп крупнее строк примерно на 50%, с собственным
  * фоном; тело группы сдвинуто вправо — визуальная вложенность (CSS
@@ -435,17 +437,44 @@ function normalizeSearchText(text: string): string {
 }
 
 /**
- * Тексты действующего набора для поиска: канонический вид диспетчера и подписи
- * обеих платформенных форм (`Ctrl` на Windows/Linux, `Cmd` на macOS; numpad и
- * знаки — как в строке диалога). Запрос «Ctrl+Shift» находит и `Meta+Shift…`.
+ * Порядок модификаторов в нормализованном каноническом тексте поиска. Не
+ * зависит от порядка записи в реестре: `Shift+Meta+P` даёт `ctrl+shift+p`, а не
+ * `shift+ctrl+p` — иначе запрос `Ctrl+P` находил бы его подстрокой.
  */
-function chordSearchForms(chords: readonly string[]): string[] {
+const SEARCH_MODIFIER_ORDER = ['ctrl', 'alt', 'shift'] as const;
+
+/** Нормализованный канонический текст сочетания диспетчера. */
+function canonicalSearchChord(chord: string): string {
+  const { mods, key } = splitChord(chord);
+  const present = new Set(mods.map((modifier) => normalizeSearchText(modifier)));
+  const ordered = SEARCH_MODIFIER_ORDER.filter((modifier) => present.has(modifier));
+  return [...ordered, key.toLocaleLowerCase()].join('+');
+}
+
+/**
+ * Тексты действующего набора для поиска: канонический текст и подпись ТОЛЬКО
+ * тех сочетаний, которые видны в строке на платформе клиента —
+ * {@link platformChords} отбрасывает парные формы другой ОС, сверяясь с полным
+ * набором умолчаний `baseline`. Индексировать видимый набор ДРУГОЙ платформы
+ * нельзя: её родные `Meta`-формы после нормализации снова дают `ctrl+…` и
+ * возвращают снятую основную. Поэтому набор одной платформы достаточен — форма
+ * другой ОС в запросе (`Cmd+Shift+P`, `Meta+Shift+P`) нормализуется в тот же
+ * токен. Сырые сочетания скрытых форм не индексируются: после частичной замены
+ * в наборе остаются `Meta`-двойники умолчаний, и запрос снятой основной
+ * («Ctrl+=» после `zoomIn → Ctrl+M`) находил бы действие через них. Требование
+ * `e3bfd7a2`.
+ */
+function chordSearchForms(
+  chords: readonly string[],
+  platform: ClientPlatform,
+  baseline: readonly string[],
+): string[] {
   const forms = new Set<string>();
-  for (const chord of chords) {
-    forms.add(normalizeSearchText(chord));
-    for (const platform of ['win32', 'darwin'] as const) {
-      forms.add(normalizeSearchText(formatChord(chord, platform)));
-    }
+  for (const chord of platformChords(chords, platform, baseline)) {
+    // Канонический текст диспетчера (`Ctrl+Shift+=`) и подпись строки
+    // (`Ctrl+Shift++`) — разные тексты одного сочетания; ищутся оба.
+    forms.add(canonicalSearchChord(chord));
+    forms.add(normalizeSearchText(formatChord(chord, platform)));
   }
   return [...forms];
 }
@@ -487,7 +516,10 @@ function rowModel(
     key: `action:${action.id}`,
     id: action.id,
     title,
-    searchText: [title.toLocaleLowerCase(), ...chordSearchForms(chords)].join(' '),
+    searchText: [
+      title.toLocaleLowerCase(),
+      ...chordSearchForms(chords, platform, action.defaultChords),
+    ].join(' '),
     main: main ?? '',
     also,
     custom: Object.prototype.hasOwnProperty.call(draft, action.id),

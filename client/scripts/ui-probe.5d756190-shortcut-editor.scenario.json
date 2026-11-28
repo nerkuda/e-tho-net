@@ -589,6 +589,108 @@
       "name": "settings-untouched-after-save",
       "probe": "(async () => Object.keys((await window.etn.me.getSettings()).keymap_overrides ?? {}).sort().join(','))()",
       "expect": "app.copyThought,comment.bold"
+    },
+    {
+      "name": "seed-zoom-override",
+      "api": {
+        "name": "seed-zoom-override",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": {
+          "value": {
+            "comment.bold": "Ctrl+Alt+B",
+            "app.copyThought": "Ctrl+Alt+C",
+            "canvas.zoomIn": "Ctrl+M"
+          }
+        },
+        "expression": "Object.keys(data.value).sort().join(',')"
+      },
+      "expect": "app.copyThought,canvas.zoomIn,comment.bold"
+    },
+    {
+      "name": "schedule-reload-zoom",
+      "probe": "(() => { window.__etnReloadZoom = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "reloaded-zoom",
+      "timeout": 90000,
+      "waitFor": "window.__etnReloadZoom === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "open-editor-zoom",
+      "timeout": 60000,
+      "eval": {
+        "name": "openZoom",
+        "expression": "(() => { if (document.querySelector('.cloud') === null) return false; location.hash = '#shortcut-editor'; return window.__openShortcutEditor(); })()"
+      }
+    },
+    {
+      "name": "editor-visible-zoom",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null && document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length > 0"
+    },
+    {
+      "name": "zoom-row-shows-override",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const also = row?.querySelector('[data-also]'); return { main: row?.querySelector('[data-chords]')?.textContent ?? null, also: also !== null && also !== undefined && also.hidden === false ? also.textContent : '' }; })()",
+      "expect": {
+        "main": "Ctrl+M",
+        "also": "{{text:alsoPrefix}} Ctrl+Shift++, Ctrl+Num +"
+      }
+    },
+    {
+      "name": "focus-search-zoom",
+      "click": ".dialog-backdrop input[role=\"combobox\"]"
+    },
+    {
+      "name": "type-stale-chord",
+      "text": "Ctrl+="
+    },
+    {
+      "name": "stale-chord-finds-nothing",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const keys = [...d.querySelectorAll('[data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')); return { count: keys.length, zoom: keys.includes('action:canvas.zoomIn'), stub: d.querySelector('.ui-empty__title') !== null }; })()",
+      "expect": {
+        "count": 0,
+        "zoom": false,
+        "stub": true
+      }
+    },
+    {
+      "name": "select-all-stale",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-stale-chord",
+      "key": "Backspace"
+    },
+    {
+      "name": "type-visible-chord",
+      "text": "Ctrl+Shift+="
+    },
+    {
+      "name": "visible-chord-finds-zoom",
+      "probe": "(() => { const keys = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')); return { count: keys.length, zoom: keys.includes('action:canvas.zoomIn') }; })()",
+      "expect": {
+        "count": 1,
+        "zoom": true
+      }
+    },
+    {
+      "name": "restore-overrides",
+      "api": {
+        "name": "restore-overrides",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": {
+          "value": {
+            "comment.bold": "Ctrl+Alt+B",
+            "app.copyThought": "Ctrl+Alt+C"
+          }
+        },
+        "expression": "Object.keys(data.value).sort().join(',')"
+      },
+      "expect": "app.copyThought,comment.bold"
     }
   ]
 }

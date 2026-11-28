@@ -589,6 +589,15 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
       ['action:panel.jump.plex'],
       'Cmd-форма находит ту же команду',
     );
+
+    // Подстрочный поиск не выдумывает комбинаций: «Ctrl+P» — не «Ctrl+Shift+P»
+    // и не Meta-двойник умолчаний (`Shift+Meta+P`), которого в строке нет.
+    typeQuery(input, 'Ctrl+P');
+    assert.equal(
+      rowsOf(backdrop).length,
+      0,
+      'Ctrl+P не является видимой комбинацией ни одной строки',
+    );
   });
 
   it('поиск по комбинации учитывает заменённую основную', () => {
@@ -609,6 +618,54 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
       rowsOf(backdrop).some((row) => row.getAttribute('data-key') === 'action:comment.bold'),
       false,
       'заменённая основная больше не находится по прежнему тексту',
+    );
+  });
+
+  it('снятая основная не находится через Meta-двойник умолчаний', () => {
+    // Блокер приёмки 49b5c9ef: после замены в наборе остаются `Meta`-двойники
+    // умолчаний, и запрос прежней Ctrl-формы находил действие через них.
+    keymap.setKeymapOverrides({ 'canvas.zoomIn': 'Ctrl+M', 'panel.jump.plex': 'Ctrl+Shift+M' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+
+    const zoomRow = rowOf(backdrop, 'canvas.zoomIn');
+    assert.equal(textOf('[data-chords]', zoomRow), 'Ctrl+M', 'в строке видна новая основная');
+    assert.equal(
+      (zoomRow.querySelector('[data-also]') as ShimElement).textContent,
+      `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
+      'Meta-двойники умолчаний в строке не показаны',
+    );
+    const jumpRow = rowOf(backdrop, 'panel.jump.plex');
+    assert.equal(textOf('[data-chords]', jumpRow), 'Ctrl+Shift+M', 'и у прыжка тоже');
+    const jumpAlso = jumpRow.querySelector('[data-also]') as ShimElement;
+    assert.equal(jumpAlso.hidden, true, 'двойник умолчания скрыт');
+
+    typeQuery(input, 'Ctrl+=');
+    assert.equal(
+      rowsOf(backdrop).length,
+      0,
+      'запрос снятой основной не находит масштаб через Meta+= умолчаний',
+    );
+    typeQuery(input, 'Ctrl+P');
+    assert.equal(
+      rowsOf(backdrop).length,
+      0,
+      'запрос Ctrl+P не находит прыжок через Shift+Meta+P умолчаний',
+    );
+
+    // Видимые варианты набора по-прежнему находятся.
+    typeQuery(input, 'Ctrl+Shift+=');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:canvas.zoomIn'],
+      'остаток «также» находится',
+    );
+    typeQuery(input, 'Ctrl+Shift+M');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:panel.jump.plex'],
+      'новая основная прыжка находится',
     );
   });
 

@@ -259,6 +259,16 @@
   font-weight: var(--font-weight-semibold);
 }
 
+/* Статический фон заголовка — `--surface-2`; наведение — существующий токен
+   `--bg-hover` (в светлой теме отличим от `--surface-2`). Отдельного уровня
+   поверхности (`--surface-3`) в дизайн-системе нет, новый токен не вводим
+   (правило заказчика 2026-11-28). В тёмной теме current `--bg-hover` совпадает
+   с `--surface-2` — там наведение по фону не отличимо; вопрос третьего уровня
+   поверхности открыт для дизайн-системы (ADR/заказчик). */
+.shortcut-editor-group > .group-header:hover {
+  background: var(--bg-hover);
+}
+
 .shortcut-editor-group-body {
   display: flex;
   flex-direction: column;
