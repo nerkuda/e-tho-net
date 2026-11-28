@@ -17,6 +17,13 @@
  * компонент связывает их с DOM. Свой обработчик стрелок в экране развёрнутого
  * списка не нужен и запрещён сторожем (`guard-list-nav`).
  *
+ * **Вложенный контрол строки — сам себе Enter.** Если событие пришло с
+ * интерактивного узла внутри строки (кнопка, ссылка, поле, раскрывашка), строка
+ * не активируется и событие не гасится: Enter/Space получает сам контрол
+ * (паттерн `nested-control.ts` — общий с облачком мысли и раскрывашками,
+ * требование 0d64d860). Навигационные клавиши при фокусе на контроле по-прежнему
+ * двигают список.
+ *
  * **Адаптер представления** отдаёт компоненту: видимую последовательность
  * сущностей ({@link ListNavAdapter.entries}), их стабильный ключ
  * ({@link ListNavAdapter.tokenOf}, переживает перерисовку), узел и применение
@@ -57,6 +64,7 @@ import {
   type NavBox,
   type NavKeyModifiers,
 } from './nav-core.js';
+import { isFromNestedControl } from './nested-control.js';
 
 /** Счётчик списков: у каждого свой контекст сочетаний (замыкание навигации). */
 let listContextSeq = 0;
@@ -177,7 +185,13 @@ export interface ListNavHandle<E> {
 /** Может ли узел принять программный фокус (иначе фокус ставится на корень). */
 function canReceiveFocus(el: HTMLElement): boolean {
   const tag = (el.tagName ?? '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a') {
+  if (
+    tag === 'input' ||
+    tag === 'textarea' ||
+    tag === 'select' ||
+    tag === 'button' ||
+    tag === 'a'
+  ) {
     return true;
   }
   const tabIndex = el.tabIndex;
@@ -275,8 +289,7 @@ export function createListNav<E>(
   };
 
   /** Пространственный режим включён и адаптер умеет отдавать прямоугольники. */
-  const spatial = (): boolean =>
-    adapter.boxOf !== undefined && adapter.useSpatialNav?.() === true;
+  const spatial = (): boolean => adapter.boxOf !== undefined && adapter.useSpatialNav?.() === true;
 
   /** Прямоугольник сущности (null — сущность не видна / нет геометрии). */
   const boxOfEntry = (entry: E): NavBox | null => adapter.boxOf?.(entry) ?? null;
@@ -408,9 +421,7 @@ export function createListNav<E>(
     const inGroup = entries.filter((entry) => groupOf(entry) === groupKey);
     const items = inGroup.filter((entry) => !isHead(entry));
     const target =
-      items.length === 0
-        ? (inGroup[0] ?? null)
-        : (last ? items[items.length - 1]! : items[0]!);
+      items.length === 0 ? (inGroup[0] ?? null) : last ? items[items.length - 1]! : items[0]!;
     if (target !== null) setCurrent(target, { reveal: true });
   };
 
@@ -432,6 +443,12 @@ export function createListNav<E>(
       ctrlKey: event.ctrlKey === true,
     });
     if (action === null) return false;
+    // Вложенный контрол строки владеет Enter сам (кнопка «Сбросить» в строке
+    // редактора сочетаний и подобные): строку не активируем и событие не
+    // гасим — иначе клавиатурное нажатие кнопки запускало бы активацию строки
+    // (паттерн `nested-control.ts`, требование 0d64d860). Навигационные клавиши
+    // при фокусе на контроле остаются списку.
+    if (action === 'activate' && isFromNestedControl(root, target)) return false;
     navActive = true;
     const useSpatial = spatial();
     switch (action) {

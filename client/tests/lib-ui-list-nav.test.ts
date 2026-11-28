@@ -29,7 +29,11 @@ import {
   resolveNavAction,
   shouldDrawCurrentFrame,
 } from '../src/renderer/lib/ui/nav-core.js';
-import { createListNav, type ListNavAdapter, type ListNavHandle } from '../src/renderer/lib/ui/list.js';
+import {
+  createListNav,
+  type ListNavAdapter,
+  type ListNavHandle,
+} from '../src/renderer/lib/ui/list.js';
 import { bindSearchNav, SEARCH_NAV_KEYS } from '../src/renderer/lib/ui/search-nav.js';
 
 // Клавиатура списка идёт через диспетчер контекстов: стек между тестами чист.
@@ -58,7 +62,11 @@ describe('nav-core: чистая математика навигации', () =>
     assert.equal(resolveNavAction('ArrowDown', { altKey: true }), 'moveDown');
     assert.equal(resolveNavAction('ArrowLeft', { ctrlKey: true }), 'left', 'Ctrl не меняет ←');
     assert.equal(resolveNavAction('ArrowUp', { ctrlKey: true, shiftKey: true }), 'collapse');
-    assert.equal(resolveNavAction('ArrowUp', { altKey: true, ctrlKey: true }), 'moveUp', 'Alt приоритетнее');
+    assert.equal(
+      resolveNavAction('ArrowUp', { altKey: true, ctrlKey: true }),
+      'moveUp',
+      'Alt приоритетнее',
+    );
   });
 
   it('nextNavIndex: стрелки, границы, Home/End, PgUp/PgDn, без текущей строки', () => {
@@ -234,7 +242,9 @@ describe('nav-core: пространственная навигация', () => 
 });
 
 /** Хелпер: список боксов для точечной проверки метрики. */
-function itemsWith(...boxes: Array<{ key: string; x: number; y: number; w: number; h: number }>): Array<{
+function itemsWith(
+  ...boxes: Array<{ key: string; x: number; y: number; w: number; h: number }>
+): Array<{
   key: string;
   x: number;
   y: number;
@@ -254,7 +264,9 @@ interface GroupedEntry {
 }
 
 /** Список из групп с элементами: DOM-контракт `.grp[data-group]` + `.it[data-item]`. */
-function buildList(spec: Array<{ group: string; items: string[]; collapsed?: boolean }>): ShimElement {
+function buildList(
+  spec: Array<{ group: string; items: string[]; collapsed?: boolean }>,
+): ShimElement {
   const root = new ShimElement('div', 'list-root');
   for (const group of spec) {
     const section = new ShimElement('div', 'grp');
@@ -297,7 +309,9 @@ function mount(root: ShimElement): { nav: ListNavHandle<GroupedEntry>; spy: NavS
       return (section?.querySelector('.grp-head') as unknown as HTMLElement) ?? null;
     }
     for (const section of sections()) {
-      const found = section.querySelectorAll('.it').find((n) => n.getAttribute('data-item') === entry.key);
+      const found = section
+        .querySelectorAll('.it')
+        .find((n) => n.getAttribute('data-item') === entry.key);
       if (found !== undefined) return found as unknown as HTMLElement;
     }
     return null;
@@ -351,12 +365,17 @@ function pressMods(root: ShimElement, key: string, mods: Record<string, boolean>
 
 function currentKey(root: ShimElement): string | null {
   const el = root.querySelectorAll('.current')[0];
-  return el === undefined ? null : (el.getAttribute('data-item') ?? el.parent?.getAttribute('data-group') ?? null);
+  return el === undefined
+    ? null
+    : (el.getAttribute('data-item') ?? el.parent?.getAttribute('data-group') ?? null);
 }
 
 describe('lib/ui/list: навигация компонента списка', () => {
   it('↓ идёт группа → её элементы → следующая группа; границы не заворачивают', () => {
-    const root = buildList([{ group: 'g1', items: ['a', 'b'] }, { group: 'g2', items: ['c'] }]);
+    const root = buildList([
+      { group: 'g1', items: ['a', 'b'] },
+      { group: 'g2', items: ['c'] },
+    ]);
     const { nav } = mount(root);
     press(root, 'ArrowDown');
     assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
@@ -383,12 +402,19 @@ describe('lib/ui/list: навигация компонента списка', ()
     press(root, 'ArrowDown');
     assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
     press(root, 'ArrowDown');
-    assert.deepEqual(nav.current(), { kind: 'group', key: 'g2' }, 'элементы свёрнутой группы пропущены');
+    assert.deepEqual(
+      nav.current(),
+      { kind: 'group', key: 'g2' },
+      'элементы свёрнутой группы пропущены',
+    );
     nav.destroy();
   });
 
   it('Home/End — к границам видимого списка', () => {
-    const root = buildList([{ group: 'g1', items: ['a'] }, { group: 'g2', items: ['b'] }]);
+    const root = buildList([
+      { group: 'g1', items: ['a'] },
+      { group: 'g2', items: ['b'] },
+    ]);
     const { nav } = mount(root);
     press(root, 'End');
     assert.deepEqual(nav.current(), { kind: 'item', key: 'b' });
@@ -438,8 +464,16 @@ describe('lib/ui/list: навигация компонента списка', ()
     assert.equal(spy.collapses.length, 2, '←/→ свёрнутость не меняют');
     // Лист (элемент группы) свёрнутости не имеет: Ctrl+↑ и Ctrl+↓ — не наши.
     press(root, 'ArrowDown'); // текущая — элемент a
-    assert.equal(nav.handleKey('ArrowUp', { ctrlKey: true }), false, 'Ctrl+↑ на листе не перехвачен');
-    assert.equal(nav.handleKey('ArrowDown', { ctrlKey: true }), false, 'Ctrl+↓ на листе не перехвачен');
+    assert.equal(
+      nav.handleKey('ArrowUp', { ctrlKey: true }),
+      false,
+      'Ctrl+↑ на листе не перехвачен',
+    );
+    assert.equal(
+      nav.handleKey('ArrowDown', { ctrlKey: true }),
+      false,
+      'Ctrl+↓ на листе не перехвачен',
+    );
     assert.equal(spy.collapses.length, 2, 'лист свёрнутость не меняет');
     nav.destroy();
   });
@@ -533,6 +567,29 @@ describe('lib/ui/list: навигация компонента списка', ()
     nav.destroy();
   });
 
+  it('Enter на вложенном контроле строки не активирует строку (nested-control)', () => {
+    // Кнопка внутри строки (кнопка «Сбросить» редактора сочетаний) владеет
+    // Enter сама: список не активирует строку и не гасит событие, чтобы клик
+    // кнопки сработал (круг доработки 5d756190, паттерн nested-control).
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    const root = buildList([{ group: 'g1', items: ['a'] }]);
+    const row = root
+      .querySelectorAll('.it')
+      .find((node) => node.getAttribute('data-item') === 'a')!;
+    const button = new ShimElement('button', 'row-action');
+    row.append(button);
+    const { nav, spy } = mount(root);
+    press(root, 'ArrowDown'); // текущая — группа
+    press(root, 'ArrowDown'); // текущая — строка a
+    press(root, 'Enter', button);
+    assert.deepEqual(spy.activations, [], 'Enter на кнопке строку не активирует');
+    // Enter на самой строке активирует её по-прежнему.
+    press(root, 'Enter');
+    assert.deepEqual(spy.activations, ['item:a'], 'строке без вложенного фокуса Enter принадлежит');
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+    nav.destroy();
+  });
+
   it('в поле ввода стрелки навигацию не двигают', () => {
     const root = buildList([{ group: 'g1', items: ['a'] }]);
     const { nav } = mount(root);
@@ -565,7 +622,9 @@ describe('lib/ui/list: навигация компонента списка', ()
     assert.equal(currentKey(root), 'a');
 
     // Полная перерисовка: узлы заменены новыми, выделения на них нет.
-    root.replaceChildren(buildList([{ group: 'g1', items: ['a', 'b'] }]).children[0] as ShimElement);
+    root.replaceChildren(
+      buildList([{ group: 'g1', items: ['a', 'b'] }]).children[0] as ShimElement,
+    );
     assert.equal(currentKey(root), null);
     nav.refresh();
     assert.equal(currentKey(root), 'a', 'выделение переприменено по ключу');
@@ -586,7 +645,8 @@ describe('lib/ui/list: навигация компонента списка', ()
 describe('lib/ui/search-nav: передача клавиш и модификаторов', () => {
   interface Forwarded {
     key: string;
-    modifiers: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean } | undefined;
+    modifiers:
+      { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean } | undefined;
   }
 
   function mountBridge(): { input: ShimElement; calls: Forwarded[]; unbind: () => void } {
@@ -630,7 +690,17 @@ describe('lib/ui/search-nav: передача клавиш и модификат
     assert.equal(dispatch(input, 'ArrowUp', { ctrlKey: true }), true);
     assert.deepEqual(
       calls.map((call) => call.key),
-      ['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', 'Enter', 'ArrowDown', 'ArrowUp'],
+      [
+        'ArrowDown',
+        'ArrowUp',
+        'Home',
+        'End',
+        'PageDown',
+        'PageUp',
+        'Enter',
+        'ArrowDown',
+        'ArrowUp',
+      ],
       'Ctrl+↑/↓ доходят той же клавишей, а не теряются',
     );
     assert.equal(calls[0]?.modifiers?.ctrlKey, false, 'обычная ↓ — без Ctrl');
@@ -655,6 +725,10 @@ describe('lib/ui/search-nav: передача клавиш и модификат
     assert.equal(dispatch(input, 'ArrowRight'), false, '→ полю, не списку');
     assert.equal(calls.length, 9, '←/→ до списка не дошли');
     unbind();
-    assert.equal(dispatch(input, 'ArrowDown'), false, 'после снятия моста клавиши не перехватываются');
+    assert.equal(
+      dispatch(input, 'ArrowDown'),
+      false,
+      'после снятия моста клавиши не перехватываются',
+    );
   });
 });
