@@ -963,19 +963,6 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   // Лента — фокусируемая область: клавиатурная навигация слушает keydown здесь
   // (требование 165323a7). Клик по карточке/заголовку тоже делает сущность текущей.
   feedWrap.tabIndex = 0;
-  // Центральная область «Дневника» — лента записей — экранная панель (задача
-  // d0b7f292, элемент af1b8485). Цель входа — сам хост ленты: он Tab-стоп и
-  // владелец клавиатурного курсора `feed-nav.ts`, поэтому Enter/F6 возвращают в
-  // ленту. Панель отбора и «Задачи и напоминания» в состав этой задачи не
-  // входят. На других экранах хост скрыт классом `.hidden` — панель выпадает
-  // из обхода (требование dbd411e1).
-  const screenPanel = declarePanel({
-    id: 'screen.chronicle',
-    labelKey: 'panel.chronicle',
-    root: feedWrap,
-    caretContainerId: null,
-    firstFocusable: () => feedWrap,
-  });
   feedNav = attachFeedNav(feedWrap, {
     onSetDayCollapsed: (day, collapsed) => setDayCollapsed(day, collapsed),
     onSetRecordCollapsed: (day, id, collapsed) => setRecordCollapsed(day, id, collapsed),
@@ -1022,7 +1009,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   });
   tasksSplitter.hidden = true;
   tasksPanel?.destroy();
-  tasksPanel = mountTasksPanel(tasksHost, {
+  const tasksHandle = mountTasksPanel(tasksHost, {
     getPeriod: () => currentFromTo(),
     openDay: (day) => void openChronicleDay(day),
     // «Открыть источник» строки: хроно-строка ведёт в свою запись (правка на
@@ -1052,6 +1039,54 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     onPanelCollapsed: (collapsed) => {
       tasksSplitter.hidden = collapsed;
     },
+  });
+  tasksPanel = tasksHandle;
+  // «Задачи и напоминания» — отдельная экранная панель «Дневника» (af1b8485
+  // п. 8, задача dadb0706): сворачиваемая, заголовок — штатная кнопка панели
+  // (`lib/ui/collapsible`), тело — список задач. Объявлена ДО ленты: порядок
+  // объявления — порядок F6, поэтому обход идёт «Задачи → лента». Свёрнутость
+  // читается у панели, запись в L4 делает её `setPanelCollapsed`; Enter на
+  // свёрнутой — разворот и вход (двухуровневая модель, требование 6d842f7c).
+  const tasksHeader = tasksHandle.panelHeader();
+  const tasksBody = tasksHandle.panelBody();
+  const tasksScreenPanel = declarePanel({
+    id: 'chronicle.tasks',
+    labelKey: 'tasks.panelTitle',
+    root: tasksHandle.panelRoot(),
+    ...(tasksHeader !== null ? { header: tasksHeader } : {}),
+    ...(tasksBody !== null ? { body: tasksBody } : {}),
+    collapsible: true,
+    // Вход Enter идёт в строку задач, а не в кнопку сворачивания: заголовок
+    // остаётся в полном Tab-обходе, но не перехватывает первый вход.
+    headerInteractive: false,
+    getCollapsed: () => tasksPanel?.panelCollapsed() ?? false,
+    setCollapsed: (collapsed) => {
+      tasksPanel?.setPanelCollapsed(collapsed);
+    },
+    caretContainerId: null,
+    // Цель входа — текущая строка списка (метка `.is-current` — память панели),
+    // иначе первая строка, иначе тело панели.
+    firstFocusable: () => {
+      const bodyEl = tasksPanel?.panelBody() ?? null;
+      return (
+        bodyEl?.querySelector<HTMLElement>('.is-current .ui-task-row-text') ??
+        bodyEl?.querySelector<HTMLElement>('.ui-task-row-text') ??
+        bodyEl ??
+        tasksHandle.panelRoot()
+      );
+    },
+  });
+  // Центральная область «Дневника» — лента записей — экранная панель (задача
+  // d0b7f292, элемент af1b8485). Цель входа — сам хост ленты: он Tab-стоп и
+  // владелец клавиатурного курсора `feed-nav.ts`, поэтому Enter/F6 возвращают в
+  // ленту. На других экранах хост скрыт классом `.hidden` — панель выпадает
+  // из обхода (требование dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.chronicle',
+    labelKey: 'panel.chronicle',
+    root: feedWrap,
+    caretContainerId: null,
+    firstFocusable: () => feedWrap,
   });
 
   main.append(addBar, tasksHost, tasksSplitter, feedWrap);
@@ -1137,6 +1172,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
 
   return () => {
     filtersPanel.remove();
+    tasksScreenPanel.remove();
     screenPanel.remove();
     unmountChronicleFilterPanel();
     unsubscribe();

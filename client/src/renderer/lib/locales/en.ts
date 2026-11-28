@@ -2546,6 +2546,7 @@ export const en = {
   'panel.structures': 'Structures',
   'panel.chronicle': 'Diary',
   'panel.publications': 'Publications',
+  'panel.publicationsReader': 'Publication reading',
   'panel.activity': 'Activity',
   'panel.filters': 'Filters',
 

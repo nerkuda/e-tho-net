@@ -486,6 +486,21 @@ export interface TaskPanelHandle {
   panelHeight(): number | null;
   /** Запомнить высоту панели (пишет `ui_state` и CSS-переменную). */
   setPanelHeight(height: number): void;
+  /**
+   * Корень панели — регион F6 у экрана, объявляющего её экранной панелью
+   * (af1b8485 п. 8, задача dadb0706).
+   */
+  panelRoot(): HTMLElement;
+  /** Заголовок-раскрывашка: кнопка сворачивания, цель входа свёрнутой панели. */
+  panelHeader(): HTMLElement | null;
+  /** Тело панели (список задач) — область входа развёрнутой панели. */
+  panelBody(): HTMLElement | null;
+  /**
+   * Свернуть/развернуть всю панель с записью в `ui_state` (панельный уровень:
+   * Space/Ctrl+↑↓, Enter на свёрнутой — разворот+вход). Штатная кнопка
+   * заголовка пишет состояние тем же путём.
+   */
+  setPanelCollapsed(collapsed: boolean): void;
   /** Ключи видимых строк в порядке обхода — адреса каретки (`kind:key`). */
   caretKeys(): string[];
   /** Узел строки по адресу каретки; `null` — строки нет или она скрыта. */
@@ -655,7 +670,14 @@ export function mountTaskPanel(
     root.classList.toggle(TASK_PANEL_COLLAPSED_CLASS, collapsed);
   }
 
-  if (panelSection !== null) syncPanelCollapsed(panelSection.collapsed());
+  if (panelSection !== null) {
+    syncPanelCollapsed(panelSection.collapsed());
+    // Заголовок панели — кнопка сворачивания: Tab-стоп и цель входа свёрнутой
+    // панели на панельном уровне (af1b8485 п. 8, задача dadb0706).
+    // Фокусируемость даёт потребитель — `lib/ui/collapsible` её не ставит;
+    // «Дневник» объявляет панель экранной.
+    panelSection.header.tabIndex = 0;
+  }
   if (headless) {
     root.classList.add('is-headless');
     root.append(body);
@@ -2034,6 +2056,26 @@ export function mountTaskPanel(
     setPanelHeight(height: number): void {
       actions.setPanelHeight?.(height);
       applyPanelHeight();
+      nav?.refresh();
+    },
+    panelRoot(): HTMLElement {
+      return root;
+    },
+    panelHeader(): HTMLElement | null {
+      return panelSection?.header ?? null;
+    },
+    panelBody(): HTMLElement | null {
+      return panelSection === null ? null : body;
+    },
+    setPanelCollapsed(collapsed: boolean): void {
+      if (panelSection === null) return;
+      if (panelSection.collapsed() === collapsed) return;
+      // `collapsible.setCollapsed` не зовёт `onToggle`, поэтому запись в
+      // `ui_state` и персист делаем здесь — тем же путём, что заголовок панели
+      // (требование 6d842f7c: свёрнутость переживает перезапуск).
+      panelSection.setCollapsed(collapsed);
+      actions.setCollapsed?.(TASK_PANEL_COLLAPSE_KEYS.panel, collapsed);
+      syncPanelCollapsed(collapsed);
       nav?.refresh();
     },
     caretKeys(): string[] {

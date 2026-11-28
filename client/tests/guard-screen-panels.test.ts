@@ -10,7 +10,13 @@
  *  2) панель снимается в teardown своего экрана (`screenPanel.remove()`), иначе
  *     после размонтирования регион остаётся в обходе F6;
  *  3) подпись есть во всех трёх словарях (ru/en/zh) — регион не остаётся без
- *     доступного имени.
+ *     доступного имени;
+ *  4) отдельные центральные панели одного экрана (af1b8485 п. 8, задача
+ *     dadb0706): «Задачи и напоминания» объявлена отдельно от ленты «Дневника»
+ *     (сворачиваемая: заголовок-кнопка, тело-список, состояние у панели),
+ *     чтение публикации `.pub-doc` — отдельно от библиотеки;
+ *  5) панели отборов объявлены с подписью `panel.filters` и `isHidden` по
+ *     `fp-hidden` каркаса.
  *
  * Детекторы проверяются синтетическими пробами: сторож обязан краснеть на
  * удалении объявления, снятия панели или подписи (мутационная проверка
@@ -53,7 +59,8 @@ const SCREEN_PANELS: readonly ScreenPanelExpectation[] = [
     file: 'screens/publications/publications.ts',
     id: 'screen.publications',
     labelKey: 'panel.publications',
-    root: 'hostEl',
+    // Библиотека — отдельная панель от чтения (af1b8485 п. 8, задача dadb0706).
+    root: 'libraryRoot',
   },
   {
     file: 'screens/activity/activity.ts',
@@ -93,6 +100,32 @@ const FILTER_PANELS = [
 ] as const;
 
 const FILTER_LABEL_KEY = 'panel.filters';
+
+/**
+ * Отдельные центральные панели, различающие области одного экрана (af1b8485
+ * п. 8, задача dadb0706): «Задачи и напоминания» — отдельно от ленты
+ * «Дневника», чтение публикации — отдельно от библиотеки. Сворачиваемая панель
+ * задач объявляет заголовок-кнопку, тело и состояние (`getCollapsed`/
+ * `setCollapsed`); скрывается из обхода она сама — по `.hidden` предка.
+ */
+const SPLIT_PANELS = [
+  {
+    file: 'screens/chronicle/chronicle.ts',
+    id: 'chronicle.tasks',
+    labelKey: 'tasks.panelTitle',
+    root: 'tasksHandle.panelRoot()',
+    collapsible: true,
+    removeCall: 'tasksScreenPanel.remove()',
+  },
+  {
+    file: 'screens/publications/publications.ts',
+    id: 'screen.publications.reader',
+    labelKey: 'panel.publicationsReader',
+    root: 'docRoot',
+    collapsible: false,
+    removeCall: 'readerPanel?.remove()',
+  },
+] as const;
 
 /** Экранирование строки для регулярного выражения. */
 function escapeRegExp(value: string): string {
@@ -319,6 +352,125 @@ describe('guard-screen-panels: панели отборов объявлены э
     assert.ok(
       filterPanelProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
       'отсутствующее снятие панели отборов обязано краснить',
+    );
+  });
+});
+
+describe('guard-screen-panels: отдельные центральные панели (задачи, чтение публикации)', () => {
+  function splitPanelProblems(
+    panels: ReadonlyArray<(typeof SPLIT_PANELS)[number] & { text: string }>,
+  ): string[] {
+    const problems: string[] = [];
+    for (const panel of panels) {
+      const index = panel.text.indexOf(`id: '${panel.id}'`);
+      if (index < 0) {
+        problems.push(`${panel.file}: нет declarePanel '${panel.id}'`);
+        continue;
+      }
+      const block = panel.text.slice(index, index + 1800);
+      if (!block.includes(`labelKey: '${panel.labelKey}'`)) {
+        problems.push(`${panel.file}: у панели '${panel.id}' нет подписи '${panel.labelKey}'`);
+      }
+      if (!new RegExp(`root:\\s*${escapeRegExp(panel.root)}`).test(block)) {
+        problems.push(`${panel.file}: корень панели '${panel.id}' должен быть ${panel.root}`);
+      }
+      if (panel.collapsible) {
+        if (!/collapsible:\s*true/.test(block)) {
+          problems.push(`${panel.file}: панель '${panel.id}' не объявлена сворачиваемой`);
+        }
+        if (!/getCollapsed:\s*\(\)\s*=>/.test(block) || !/setCollapsed:\s*\(/.test(block)) {
+          problems.push(
+            `${panel.file}: у панели '${panel.id}' нет состояния свёрнутости (getCollapsed/setCollapsed)`,
+          );
+        }
+        if (!/headerInteractive:\s*false/.test(block)) {
+          problems.push(
+            `${panel.file}: у панели '${panel.id}' вход Enter должен идти в строку, а не в кнопку сворачивания`,
+          );
+        }
+      }
+      if (!panel.text.includes(panel.removeCall)) {
+        problems.push(`${panel.file}: панель '${panel.id}' не снимается в teardown`);
+      }
+    }
+    return problems;
+  }
+
+  function readSplitPanels(): Array<(typeof SPLIT_PANELS)[number] & { text: string }> {
+    return SPLIT_PANELS.map((panel) => ({
+      ...panel,
+      text: fs.readFileSync(path.join(RENDERER, panel.file), 'utf8'),
+    }));
+  }
+
+  it('панели объявлены с подписью, корнем, состоянием свёртки и снятием', () => {
+    const problems = splitPanelProblems(readSplitPanels());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('подписи отдельных панелей есть во всех трёх словарях', () => {
+    const problems = labelProblems(SPLIT_PANELS, readLocales());
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('id панелей уникальны во всех списках', () => {
+    const ids = [...SCREEN_PANELS, ...FILTER_PANELS, ...SPLIT_PANELS].map((panel) => panel.id);
+    assert.equal(new Set(ids).size, ids.length, 'id панелей должны быть уникальны');
+  });
+
+  it('детектор краснеет без объявления, состояния свёртки, снятия и подписи', () => {
+    const good = readSplitPanels();
+    assert.deepEqual(splitPanelProblems(good), []);
+
+    const withoutDeclaration = good.map((panel) =>
+      panel.file === 'screens/chronicle/chronicle.ts'
+        ? { ...panel, text: panel.text.replace("id: 'chronicle.tasks',", '') }
+        : panel,
+    );
+    assert.ok(
+      splitPanelProblems(withoutDeclaration).some((problem) => problem.includes('chronicle.tasks')),
+      'удалённое объявление панели задач обязано краснить',
+    );
+
+    const withoutCollapse = good.map((panel) =>
+      panel.file === 'screens/chronicle/chronicle.ts'
+        ? {
+            ...panel,
+            text: panel.text.replace(
+              'getCollapsed: () => tasksPanel?.panelCollapsed() ?? false,',
+              '',
+            ),
+          }
+        : panel,
+    );
+    assert.ok(
+      splitPanelProblems(withoutCollapse).some((problem) => problem.includes('getCollapsed')),
+      'пропавшее состояние свёрнутости обязано краснить',
+    );
+
+    const withoutRemove = good.map((panel) =>
+      panel.file === 'screens/publications/publications.ts'
+        ? { ...panel, text: panel.text.replace('readerPanel?.remove();', '') }
+        : panel,
+    );
+    assert.ok(
+      splitPanelProblems(withoutRemove).some((problem) => problem.includes('не снимается')),
+      'отсутствующее снятие панели чтения обязано краснить',
+    );
+
+    const locales = new Map(readLocales());
+    locales.set(
+      'en.ts',
+      (locales.get('en.ts') ?? '').replace(
+        "  'panel.publicationsReader': 'Publication reading',\n",
+        '',
+      ),
+    );
+    assert.ok(
+      labelProblems(SPLIT_PANELS, locales).some((problem) =>
+        problem.includes("'panel.publicationsReader'"),
+      ),
+      'пропавшая подпись панели чтения обязана краснить',
     );
   });
 });

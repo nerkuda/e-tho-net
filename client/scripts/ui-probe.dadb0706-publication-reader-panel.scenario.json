@@ -1,0 +1,315 @@
+{
+  "name": "dadb0706-publication-reader-panel",
+  "description": "GUI-проба задачи dadb0706 (версия 0.17.1): чтение публикации — отдельная экранная панель от библиотеки. Сценарий сам создаёт публикацию в сети стенда (мысль-раздел, текст, свойство и публикация с рецептом заголовков), открывает библиотеку и входит в режим чтения двойным щелчком по карточке. Проверяет: в библиотеке панель чтения скрыта и пропущена в круге F6 (рамка после полосы переключателей — библиотека); в режиме чтения библиотека скрыта, панель чтения — регион с подписью, F6 ставит на неё рамку, Enter ведёт фокус в `.pub-doc`; выход из чтения возвращает библиотеку и убирает панель чтения из обхода. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.dadb0706-publication-reader-panel.scenario.json",
+  "timeout": 420000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "prepare-publication",
+      "timeout": 120000,
+      "expect": "ok",
+      "probe": "(async () => { const nid = '{{networkId}}'; const section = await window.etn.thoughts.create(nid, { title: 'Раздел dadb0706', comment: { body_md: 'Предисловие публикации dadb0706.' } }); const text = await window.etn.thoughts.create(nid, { title: 'Текст dadb0706', comment: { body_md: 'Текст публикации dadb0706.' } }); const prop = await window.etn.propertyRegistry.create(nid, { name: 'Связь текстов dadb0706', value_type: 'link', name_forward: 'содержит', name_reverse: 'входит в' }); await window.etn.properties.set(nid, 'thought', section.id, prop.name, text.id, 'source'); await window.etn.publications.create(nid, { title: 'Публикация dadb0706', summary_md: 'Резюме публикации dadb0706.', title_recipe: { keywords: 'Раздел dadb0706', keyword_scope: ['title'], sort: 'alpha', order: 'asc' }, text_sources: [prop.id] }); return 'ok'; })()"
+    },
+    {
+      "name": "switch-view-publications",
+      "expect": "ok",
+      "probe": {
+        "name": "switch-view-publicationsProbe",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[3]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "publications-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); const card = document.querySelector('.publications .pub-card'); return host !== null && !host.classList.contains('hidden') && card !== null; })()"
+    },
+    {
+      "name": "library-region",
+      "expect": "screen.publications|region|1|0",
+      "probe": {
+        "name": "libraryRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0'].join('|'); })()"
+      }
+    },
+    {
+      "name": "reader-hidden-in-library",
+      "expect": "hidden",
+      "probe": {
+        "name": "readerHiddenInLibrary",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null || getComputedStyle(root).display === 'none'; return hidden ? 'hidden' : 'shown'; })()"
+      }
+    },
+    {
+      "name": "escape-reset",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "f6-current",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-current-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameCurrentToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-library",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-library",
+      "expect": "screen.publications",
+      "probe": {
+        "name": "frameLibrary",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "escape-library",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "open-reading",
+      "expect": "ok",
+      "probe": "(() => { const card = document.querySelector('.publications .pub-card'); if (card === null) return 'no-card'; card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "reading-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const ws = document.querySelector('.pub-ws-host'); const lib = document.querySelector('[data-panel-id=\"screen.publications\"]'); const doc = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); return ws !== null && !ws.classList.contains('hidden') && lib?.closest('.hidden') !== null && doc !== null && doc.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "reading-panels",
+      "expect": "hidden|shown",
+      "probe": {
+        "name": "readingPanels",
+        "expression": "(() => { const lib = document.querySelector('[data-panel-id=\"screen.publications\"]'); const doc = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); return [lib?.closest('.hidden') !== null ? 'hidden' : 'shown', doc?.closest('.hidden') === null ? 'shown' : 'hidden'].join('|'); })()"
+      }
+    },
+    {
+      "name": "reader-region",
+      "expect": "screen.publications.reader|region|1|0",
+      "probe": {
+        "name": "readerRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0'].join('|'); })()"
+      }
+    },
+    {
+      "name": "escape-reading",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "f6-reading-toprow",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-reading-toprow",
+      "expect": "workspace.top-row",
+      "probe": {
+        "name": "frameReadingToprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-reading-toolbar",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-reading-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameReadingToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-reader",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-reader",
+      "expect": "screen.publications.reader",
+      "probe": {
+        "name": "frameReader",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "enter-reader",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "focus-in-document",
+      "expect": true,
+      "probe": {
+        "name": "focusInDocument",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); const active = document.activeElement; return root !== null && active !== null && root.contains(active); })()"
+      }
+    },
+    {
+      "name": "f6-from-reader",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-reader-back",
+      "expect": "screen.publications.reader",
+      "probe": {
+        "name": "frameReaderBack",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "escape-reader-level",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "close-reading",
+      "expect": "ok",
+      "probe": "(() => { const back = document.querySelector('.pub-ws-header button'); if (back === null) return 'no-back'; back.click(); return 'ok'; })()"
+    },
+    {
+      "name": "library-visible-again",
+      "timeout": 40000,
+      "waitFor": "(() => { const ws = document.querySelector('.pub-ws-host'); const lib = document.querySelector('[data-panel-id=\"screen.publications\"]'); return ws !== null && ws.classList.contains('hidden') && lib?.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "reader-hidden-after-close",
+      "expect": "hidden",
+      "probe": {
+        "name": "readerHiddenAfterClose",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null || getComputedStyle(root).display === 'none'; return hidden ? 'hidden' : 'shown'; })()"
+      }
+    },
+    {
+      "name": "f6-after-close-toprow",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-after-close-toprow",
+      "expect": "workspace.top-row",
+      "probe": {
+        "name": "frameAfterCloseToprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-after-close-toolbar",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-after-close-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameAfterCloseToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-library-after-close",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-library-after-close",
+      "expect": "screen.publications",
+      "probe": {
+        "name": "frameLibraryAfterClose",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    }
+  ]
+}

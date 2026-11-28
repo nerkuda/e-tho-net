@@ -280,6 +280,14 @@ export interface TaskListHandle {
   panelHeight(): number | null;
   /** Запомнить высоту панели (слайдер) и применить её сразу. */
   setPanelHeight(height: number): void;
+  /** Корень панели — регион F6 (задача dadb0706). */
+  panelRoot(): HTMLElement;
+  /** Заголовок-раскрывашка панели. */
+  panelHeader(): HTMLElement | null;
+  /** Тело панели (список задач). */
+  panelBody(): HTMLElement | null;
+  /** Свернуть/развернуть панель с записью в `ui_state`. */
+  setPanelCollapsed(collapsed: boolean): void;
   /** Ключи видимых строк в порядке обхода (адреса каретки `kind:key`). */
   caretKeys(): string[];
   /** Узел строки по адресу каретки; `null` — строки нет или она скрыта. */
@@ -2338,6 +2346,18 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     },
     setPanelHeight(height: number): void {
       panel.setPanelHeight(height);
+    },
+    panelRoot(): HTMLElement {
+      return panel.panelRoot();
+    },
+    panelHeader(): HTMLElement | null {
+      return panel.panelHeader();
+    },
+    panelBody(): HTMLElement | null {
+      return panel.panelBody();
+    },
+    setPanelCollapsed(collapsed: boolean): void {
+      panel.setPanelCollapsed(collapsed);
     },
     caretKeys(): string[] {
       return panel.caretKeys();

@@ -1,6 +1,6 @@
 {
   "name": "d0b7f292-publications-panel",
-  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «publications» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → screen.publications → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (корень библиотеки (полки/список) — он же корень клавиатурной навигации library-nav.ts); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-publications-panel.scenario.json",
+  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «publications» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → screen.publications → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (корень библиотеки (полки/список), он же корень клавиатурной навигации library-nav.ts; задача dadb0706 разделила его с панелью чтения); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-publications-panel.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -216,7 +216,7 @@
       "expect": true,
       "probe": {
         "name": "entryTarget",
-        "expression": "(() => { const target = document.querySelector('[data-panel-id=\"screen.publications\"] .publications'); return target !== null && document.activeElement === target; })()"
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications\"]'); return root !== null && document.activeElement === root; })()"
       }
     },
     {

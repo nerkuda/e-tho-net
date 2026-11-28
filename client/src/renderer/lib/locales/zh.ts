@@ -1360,6 +1360,7 @@ export const zh = {
   'panel.structures': '结构',
   'panel.chronicle': '日记',
   'panel.publications': '发布',
+  'panel.publicationsReader': '阅读发布',
   'panel.activity': '动态',
   'panel.filters': '筛选',
   'admin.key': '密钥',

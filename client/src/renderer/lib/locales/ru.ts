@@ -2595,6 +2595,7 @@ export const ru = {
   'panel.structures': 'Структуры',
   'panel.chronicle': 'Дневник',
   'panel.publications': 'Публикации',
+  'panel.publicationsReader': 'Чтение публикации',
   'panel.activity': 'Активность',
   'panel.filters': 'Отборы',
 

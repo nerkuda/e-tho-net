@@ -65,6 +65,14 @@ export interface TasksPanelHandle {
   panelHeight(): number | null;
   /** Запомнить высоту панели (слайдер) и применить её сразу. */
   setPanelHeight(height: number): void;
+  /** Корень панели — регион F6 (af1b8485 п. 8, задача dadb0706). */
+  panelRoot(): HTMLElement;
+  /** Заголовок-раскрывашка панели. */
+  panelHeader(): HTMLElement | null;
+  /** Тело панели (список задач). */
+  panelBody(): HTMLElement | null;
+  /** Свернуть/развернуть панель с записью в `ui_state` (панельный уровень). */
+  setPanelCollapsed(collapsed: boolean): void;
 }
 
 /** Границы высоты панели, px: ниже — нечитаемо, выше — не оставляет ленты. */
@@ -123,6 +131,10 @@ export function mountTasksPanel(host: HTMLElement, deps: TasksPanelDeps): TasksP
     panelCollapsed: () => list.panelCollapsed(),
     panelHeight: () => list.panelHeight(),
     setPanelHeight: (height) => list.setPanelHeight(height),
+    panelRoot: () => list.panelRoot(),
+    panelHeader: () => list.panelHeader(),
+    panelBody: () => list.panelBody(),
+    setPanelCollapsed: (collapsed) => list.setPanelCollapsed(collapsed),
   };
 }
 

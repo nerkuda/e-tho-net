@@ -264,25 +264,36 @@ export function mountPublications(hostEl: HTMLElement): () => void {
       persist();
     },
   });
-  // Центральная область экрана «Публикации» — библиотека (полки + список) и
-  // рабочая область открытой публикации — одна экранная панель (задача
-  // d0b7f292, элемент af1b8485): обе области по очереди занимают центр экрана
-  // и одновременно не видны. Цель входа — видимая область: корень библиотеки
-  // (клавиатурный курсор `library-nav.ts`) либо тело документа в режиме
-  // чтения (`.pub-doc`, `tabIndex=0`). На других экранах хост скрыт классом
-  // `.hidden` — панель выпадает из обхода (требование dbd411e1).
+  // Центральная область экрана «Публикации» — ДВЕ экранные панели (af1b8485
+  // п. 8, задача dadb0706): библиотека (полки + список) и чтение публикации
+  // (`.pub-doc`). Области взаимоисключающие: в режиме чтения библиотека скрыта
+  // классом `.hidden`, а тело документа видно; в библиотечном — наоборот,
+  // поэтому скрытая панель выпадает из обхода (требование dbd411e1).
+  const libraryRoot = ui.root;
   const screenPanel = declarePanel({
     id: 'screen.publications',
     labelKey: 'panel.publications',
-    root: hostEl,
+    root: libraryRoot,
     caretContainerId: null,
-    firstFocusable: () => {
-      const ws = wsHost;
-      const reading = ws !== null && !ws.classList.contains('hidden');
-      const doc = reading ? ws.querySelector<HTMLElement>('.pub-doc') : null;
-      return doc ?? ui?.root ?? null;
-    },
+    // Корень библиотеки — он же Tab-стоп и владелец клавиатурного курсора
+    // `library-nav.ts`: Enter/F6 возвращают в список, а не в поиск.
+    firstFocusable: () => libraryRoot,
   });
+  // Панель чтения: тело документа `.pub-doc` (`tabIndex=0`, владелец курсора
+  // `docNav` в `workspace.ts`). Узел существует с монтирования рабочей области,
+  // поэтому объявляется один раз; вне режима чтения скрыт предком `.hidden`
+  // (как и при пустом/незагруженном документе — сам класс ставит workspace).
+  const docRoot = wsHost.querySelector<HTMLElement>('.pub-doc');
+  const readerPanel =
+    docRoot === null
+      ? null
+      : declarePanel({
+          id: 'screen.publications.reader',
+          labelKey: 'panel.publicationsReader',
+          root: docRoot,
+          caretContainerId: null,
+          firstFocusable: () => docRoot,
+        });
   // Реактивность библиотеки — через слой данных (G4 тех.проекта 269016e2):
   // список и полки живут под ключами запросов, роутер/мутации их гасят, экран
   // перечитывает снимок. Локальные каналы (`lib/publication-events`) снесены.
@@ -316,6 +327,7 @@ export function mountPublications(hostEl: HTMLElement): () => void {
     if (generation !== instanceGeneration) return;
     instanceGeneration += 1;
     screenPanel.remove();
+    readerPanel?.remove();
     unsubStore?.();
     unsubStore = null;
     layerUnsub?.();

@@ -1,6 +1,6 @@
 {
   "name": "d0b7f292-chronicle-panel",
-  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «chronicle» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → панель отборов (screen.chronicle.filters) → screen.chronicle → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (хост ленты — он же Tab-стоп и владелец курсора feed-nav.ts); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-chronicle-panel.scenario.json",
+  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «chronicle» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → панель отборов (screen.chronicle.filters) → отдельная панель «Задачи и напоминания» (chronicle.tasks) → screen.chronicle → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (хост ленты — он же Tab-стоп и владелец курсора feed-nav.ts); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии (над лентой — панель задач); Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-chronicle-panel.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -124,6 +124,22 @@
       }
     },
     {
+      "name": "f6-to-tasks",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-tasks",
+      "expect": "chronicle.tasks",
+      "probe": {
+        "name": "frameTasks",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
       "name": "f6-to-screen",
       "key": {
         "key": "F6",
@@ -220,6 +236,22 @@
       }
     },
     {
+      "name": "f6-tasks-again",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "frame-tasks-again",
+      "expect": "chronicle.tasks",
+      "probe": {
+        "name": "frameTasksAgain",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
       "name": "f6-screen-again",
       "key": {
         "key": "F6",
@@ -284,10 +316,10 @@
       }
     },
     {
-      "name": "frame-neighbor-filters",
-      "expect": "screen.chronicle.filters",
+      "name": "frame-neighbor-tasks",
+      "expect": "chronicle.tasks",
       "probe": {
-        "name": "frameNeighborFilters",
+        "name": "frameNeighborTasks",
         "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
       }
     },
