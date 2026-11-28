@@ -814,6 +814,34 @@ export const en = {
   /** "Comment field" action scope name in the registry (palette, shortcut editor). */
   'comment.scope.field': 'Comment field',
 
+  // -- Редактор сочетаний клавиш (ТП 3, задача 5d756190) -------------------
+  /** Заголовок диалога редактора сочетаний клавиш. */
+  'shortcutEditor.title': 'Keyboard shortcuts editor',
+  /** Плейсхолдер и доступное имя поля поиска по названию действия. */
+  'shortcutEditor.search': 'Search by action name',
+  /** Доступное имя списка действий редактора. */
+  'shortcutEditor.list': 'Actions',
+  /** Класс глобального действия «навигационное». */
+  'shortcutEditor.class.navigation': 'navigation',
+  /** Класс глобального действия «текстовое». */
+  'shortcutEditor.class.text': 'text',
+  /** Пометка строки: действует сочетание по умолчанию. */
+  'shortcutEditor.chord.default': 'default',
+  /** Пометка строки: назначено пользовательское сочетание. */
+  'shortcutEditor.chord.custom': 'customized',
+  /** Заглушка отсутствующего сочетания. */
+  'shortcutEditor.chord.none': 'Not assigned',
+  /** Кнопка строки, начинающая запись сочетания. */
+  'shortcutEditor.record': 'Record',
+  /** Подсказка кнопки сброса сочетания строки. */
+  'shortcutEditor.resetRow': 'Reset to default',
+  /** Кнопка сброса всех переопределений в черновике. */
+  'shortcutEditor.resetAll': 'Reset all',
+  /** Заголовок пустого результата поиска. */
+  'shortcutEditor.emptyTitle': 'Nothing found',
+  /** Подсказка пустого результата поиска. */
+  'shortcutEditor.emptyHint': 'Change the query or clear the search field.',
+
   // -- Сплиттер ------------------------------------------------------------
   /** Подсказка горизонтального разделителя, меняющего высоту области. */
   'splitter.resizeHint': 'Drag to change the height',

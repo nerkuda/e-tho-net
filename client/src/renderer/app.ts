@@ -16,6 +16,7 @@ import type { Thought } from '@etn/shared';
 import type { TabDto } from '../main/ipc/contract.js';
 import { GLOBAL_ACTION_SCOPE, defineActions, type ActionDef } from './lib/action-registry.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
+import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
 import { etn } from './lib/etn.js';
@@ -1052,6 +1053,18 @@ export async function boot(): Promise<void> {
       mdRenderCacheInternals;
   }
   await initLang();
+  // Временная точка входа раннего визуального среза редактора сочетаний
+  // (задача 5d756190): глобальная функция открывает диалог, флаг —
+  // `?shortcut-editor=1` или `#shortcut-editor`; без флага вызов ничего не
+  // делает. Удаляется задачей публичного входа 23dc28a6.
+  (window as unknown as { __openShortcutEditor?: () => boolean }).__openShortcutEditor = () => {
+    const search = new URLSearchParams(window.location.search);
+    if (search.get('shortcut-editor') !== '1' && window.location.hash !== '#shortcut-editor') {
+      return false;
+    }
+    openShortcutEditor();
+    return true;
+  };
   // Layer colour indication (0.6.4 §2.2a): one store subscription writing
   // the --layer-* overrides (or clearing them) whenever the current layer,
   // its colours or the theme change.

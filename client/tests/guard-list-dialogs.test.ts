@@ -719,6 +719,10 @@ const DIALOG_FILES = new Set([
   // с кнопками «Готово»/«Отмена»; не список-диалог.
   'lib/filter-subquery.ts',
   'lib/saved-filter-bar.ts',
+  // Редактор сочетаний клавиш (ТП 3, задача 5d756190; элемент 2b84929e):
+  // диалог-список действий реестра с горячим поиском и раскладкой
+  // `.list-dialog-body` — входит и в {@link LIST_DIALOG_FILES}.
+  'lib/shortcut-editor.ts',
   // Диалог выбора свойства-связи при дропе мысли на облачко (задача d144ef71):
   // общая оболочка `showDialog` + готовое комбо link-properties; не список.
   'lib/thought-drop.ts',
@@ -761,6 +765,8 @@ const LIST_DIALOG_FILES = new Set([
   'editor/properties.ts',
   'lib/entity-picker.ts',
   'lib/saved-filter-bar.ts',
+  // Редактор сочетаний клавиш (задача 5d756190): список действий реестра.
+  'lib/shortcut-editor.ts',
   'screens/property-manager.ts',
   'screens/type-manager.ts',
   'trash.ts',
