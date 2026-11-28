@@ -61,7 +61,7 @@ import { choiceControl } from './choice-row.js';
 import { emptyState, type StateAction } from './empty-state.js';
 import { FOCUS_ANCHOR_ATTR } from './focus-anchor.js';
 import { reconcileKeyed } from './keyed-list.js';
-import type { NavKeyModifiers } from './nav-core.js';
+import { nextNavIndex, type NavKeyModifiers } from './nav-core.js';
 
 /** Счётчик деревьев: у каждого свой контекст сочетаний (замыкание навигации). */
 let treeContextSeq = 0;
@@ -972,6 +972,25 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
         scrollCurrentIntoView();
         notifyCurrent();
         return true;
+      case 'PageDown':
+      case 'PageUp': {
+        // Перелистывание по видимой последовательности — правило ядра
+        // `nextNavIndex` (то же, что у таблицы и списка); шаг страницы —
+        // умолчание ядра, границы не заворачиваются.
+        const action = keyEvent.key === 'PageUp' ? 'pageUp' : 'pageDown';
+        const target = nextNavIndex(
+          action,
+          currentId === null ? -1 : ids.indexOf(currentId),
+          ids.length,
+          { emptyTarget: 'direction' },
+        );
+        if (target < 0) return true;
+        currentId = ids[target] ?? currentId;
+        render();
+        scrollCurrentIntoView();
+        notifyCurrent();
+        return true;
+      }
       case 'ArrowRight': {
         if (currentId === null) return true;
         const item = byId.get(currentId);
@@ -1039,6 +1058,8 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
       { command: 'tree.down', chord: 'ArrowDown', run: handleTreeKey },
       { command: 'tree.home', chord: 'Home', run: handleTreeKey },
       { command: 'tree.end', chord: 'End', run: handleTreeKey },
+      { command: 'tree.pageUp', chord: 'PageUp', run: handleTreeKey },
+      { command: 'tree.pageDown', chord: 'PageDown', run: handleTreeKey },
       { command: 'tree.collapse', chord: 'ArrowLeft', run: handleTreeKey },
       { command: 'tree.expand', chord: 'ArrowRight', run: handleTreeKey },
       // Ctrl+↑/↓ — дублирующие сочетания сворачивания/разворачивания узла

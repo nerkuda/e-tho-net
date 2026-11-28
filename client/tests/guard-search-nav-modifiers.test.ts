@@ -102,6 +102,40 @@ export function findBridgeContractViolations(rootDir: string): string[] {
   return out.sort();
 }
 
+/**
+ * Обязательный набор моста: клавиши, доступные списку прямо из поля поиска
+ * (решение задачи 7d3e3818 — полный набор списка, не только стрелки).
+ */
+export const REQUIRED_SEARCH_NAV_KEYS = [
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'Enter',
+  'Ctrl+ArrowUp',
+  'Ctrl+ArrowDown',
+] as const;
+
+/**
+ * Дефекты набора моста: клавиша объявлена в `SEARCH_NAV_KEYS`, но у неё нет
+ * привязки контекста, либо наоборот. Мутация любой клавиши набора (в том числе
+ * PgUp/PgDn/Home/End) обязана краснеть: иначе клавиша молча перестанет
+ * доходить из поля поиска до списка, и заметит это только живой прогон.
+ */
+export function searchNavKeyDefects(source: string): string[] {
+  const decl = /export const SEARCH_NAV_KEYS\s*=\s*\[([\s\S]*?)\]\s*as const/.exec(source);
+  if (decl === null) return ['SEARCH_NAV_KEYS: объявление не найдено'];
+  const declared = new Set([...decl[1]!.matchAll(/'([^']+)'/g)].map((match) => match[1]));
+  const defects: string[] = [];
+  for (const key of REQUIRED_SEARCH_NAV_KEYS) {
+    if (!declared.has(key)) defects.push(`SEARCH_NAV_KEYS: нет ${key}`);
+    if (!source.includes(`chord: '${key}'`)) defects.push(`привязка: нет ${key}`);
+  }
+  return defects;
+}
+
 /** Файлы каталога, подключающие мост (для проверки охвата перечня). */
 export function bridgeConsumerFiles(rootDir: string): string[] {
   const out: string[] = [];
@@ -159,6 +193,30 @@ describe('guard: мост поиска передаёт модификаторы
       assert.deepEqual(findBridgeContractViolations(dir), ['fresh/old-form.ts:1']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('набор моста полный; мутации PgUp/PgDn/Home/End краснеют', () => {
+    const source = fs.readFileSync(path.join(RENDERER, BRIDGE_DECLARATION), 'utf8');
+    assert.deepEqual(searchNavKeyDefects(source), [], 'набор моста обязан быть полным');
+
+    for (const keyName of ['Home', 'End', 'PageUp', 'PageDown'] as const) {
+      // Мутация 1: клавиша выпала из объявленного набора SEARCH_NAV_KEYS.
+      const withoutDeclaration = source.replace(new RegExp(`\\n\\s*'${keyName}',`), '');
+      assert.notEqual(withoutDeclaration, source, `${keyName}: строка набора найдена`);
+      assert.ok(
+        searchNavKeyDefects(withoutDeclaration).includes(`SEARCH_NAV_KEYS: нет ${keyName}`),
+        `${keyName}: выпадение из SEARCH_NAV_KEYS обязано краснеть`,
+      );
+
+      // Мутация 2: у клавиши пропала привязка контекста (набор объявлен, но
+      // нажатие не перехватывается).
+      const withoutBinding = source.replace(`chord: '${keyName}'`, `chord: 'F24'`);
+      assert.notEqual(withoutBinding, source, `${keyName}: привязка найдена`);
+      assert.ok(
+        searchNavKeyDefects(withoutBinding).includes(`привязка: нет ${keyName}`),
+        `${keyName}: пропажа привязки обязана краснеть`,
+      );
     }
   });
 });

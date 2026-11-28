@@ -397,6 +397,30 @@ describe('lib/ui/list: навигация компонента списка', ()
     nav.destroy();
   });
 
+  it('PgUp/PgDn — перелистывание на страницу, границы не заворачиваются', () => {
+    // Шаг страницы — правило ядра (`nextNavIndex`, умолчание 10), как у таблицы.
+    const items = Array.from({ length: 25 }, (_, i) => `i${String(i + 1).padStart(2, '0')}`);
+    const root = buildList([{ group: 'g1', items }]);
+    const { nav } = mount(root);
+    // Без выделения PgDn встаёт на конец первой страницы (index 9: группа + 8).
+    assert.equal(nav.handleKey('PageDown'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i09' });
+    assert.equal(nav.handleKey('PageDown'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i19' });
+    assert.equal(nav.handleKey('PageUp'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i09' });
+    assert.equal(nav.handleKey('End'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i25' });
+    assert.equal(nav.handleKey('Home'), true);
+    assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
+    // Нажатие на самом списке идёт теми же привязками контекста.
+    press(root, 'End');
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i25' });
+    press(root, 'PageUp');
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i15' });
+    nav.destroy();
+  });
+
   it('Ctrl+↑/↓ сворачивают/разворачивают текущую группу; на листе — не перехватываются', () => {
     const root = buildList([{ group: 'g1', items: ['a'] }]);
     const { nav, spy } = mount(root);
@@ -593,26 +617,43 @@ describe('lib/ui/search-nav: передача клавиш и модификат
     return handled;
   }
 
-  it('↑/↓/Enter и Ctrl+↑/↓ уходят в handleKey; модификаторы не теряются', () => {
+  it('полный набор списка уходит в handleKey; модификаторы не теряются', () => {
     const { input, calls, unbind } = mountBridge();
     assert.equal(dispatch(input, 'ArrowDown'), true);
     assert.equal(dispatch(input, 'ArrowUp'), true);
+    assert.equal(dispatch(input, 'Home'), true);
+    assert.equal(dispatch(input, 'End'), true);
+    assert.equal(dispatch(input, 'PageDown'), true);
+    assert.equal(dispatch(input, 'PageUp'), true);
     assert.equal(dispatch(input, 'Enter'), true);
     assert.equal(dispatch(input, 'ArrowDown', { ctrlKey: true }), true);
     assert.equal(dispatch(input, 'ArrowUp', { ctrlKey: true }), true);
     assert.deepEqual(
       calls.map((call) => call.key),
-      ['ArrowDown', 'ArrowUp', 'Enter', 'ArrowDown', 'ArrowUp'],
+      ['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp', 'Enter', 'ArrowDown', 'ArrowUp'],
       'Ctrl+↑/↓ доходят той же клавишей, а не теряются',
     );
     assert.equal(calls[0]?.modifiers?.ctrlKey, false, 'обычная ↓ — без Ctrl');
-    assert.equal(calls[3]?.modifiers?.ctrlKey, true, 'Ctrl+↓ — с Ctrl (иначе фасад прочтёт как ↓)');
-    assert.equal(calls[4]?.modifiers?.ctrlKey, true, 'Ctrl+↑ — с Ctrl');
+    assert.equal(calls[7]?.modifiers?.ctrlKey, true, 'Ctrl+↓ — с Ctrl (иначе фасад прочтёт как ↓)');
+    assert.equal(calls[8]?.modifiers?.ctrlKey, true, 'Ctrl+↑ — с Ctrl');
     // ←/→ не входят в набор моста: в поле это клавиши каретки.
-    assert.deepEqual([...SEARCH_NAV_KEYS], ['ArrowDown', 'ArrowUp', 'Enter', 'Ctrl+ArrowDown', 'Ctrl+ArrowUp']);
+    assert.deepEqual(
+      [...SEARCH_NAV_KEYS],
+      [
+        'ArrowDown',
+        'ArrowUp',
+        'Home',
+        'End',
+        'PageDown',
+        'PageUp',
+        'Enter',
+        'Ctrl+ArrowDown',
+        'Ctrl+ArrowUp',
+      ],
+    );
     assert.equal(dispatch(input, 'ArrowLeft'), false, '← полю, не списку');
     assert.equal(dispatch(input, 'ArrowRight'), false, '→ полю, не списку');
-    assert.equal(calls.length, 5, '←/→ до списка не дошли');
+    assert.equal(calls.length, 9, '←/→ до списка не дошли');
     unbind();
     assert.equal(dispatch(input, 'ArrowDown'), false, 'после снятия моста клавиши не перехватываются');
   });

@@ -413,7 +413,7 @@ const LEGACY_CHORD_SITES: readonly LegacyChordSite[] = [
   },
   {
     file: 'lib/ui/list.ts',
-    literal: 15,
+    literal: 17,
     computed: 1,
     computedOrigins: ["modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta'])"],
     reason: 'Фасад списка: навигация и действия строк — волна перевода fd3d84f4.',
@@ -421,7 +421,7 @@ const LEGACY_CHORD_SITES: readonly LegacyChordSite[] = [
   },
   {
     file: 'lib/ui/search-nav.ts',
-    literal: 5,
+    literal: 9,
     computed: 0,
     computedOrigins: [],
     reason: 'Навигация по результатам живого поиска списка — волна перевода fd3d84f4.',
@@ -452,7 +452,7 @@ const LEGACY_CHORD_SITES: readonly LegacyChordSite[] = [
   },
   {
     file: 'lib/ui/tree.ts',
-    literal: 11,
+    literal: 13,
     computed: 1,
     computedOrigins: ["modifierChordVariants('Enter')"],
     reason: 'Фасад дерева: раскрытие, стрелки, Home/End — волна перевода fd3d84f4.',

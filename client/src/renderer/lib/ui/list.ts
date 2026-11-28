@@ -12,8 +12,8 @@
  * навешивает на неё ПОСЛЕДОВАТЕЛЬНОСТЬ и КЛАВИАТУРУ.
  *
  * **Ядро — `nav-core.ts`.** Все правила (какие клавиши, границы, Home/End,
- * переход по колонкам ←/→, сворачивание/разворачивание группы Ctrl+↑/↓,
- * активация, отсечка полей ввода) живут в ядре;
+ * PgUp/PgDn, переход по колонкам ←/→, сворачивание/разворачивание группы
+ * Ctrl+↑/↓, активация, отсечка полей ввода) живут в ядре;
  * компонент связывает их с DOM. Свой обработчик стрелок в экране развёрнутого
  * списка не нужен и запрещён сторожем (`guard-list-nav`).
  *
@@ -257,10 +257,16 @@ export function createListNav<E>(
     setCurrent(entries[target] as E, { reveal: true });
   };
 
-  /** Home/End — к первой/последней видимой сущности (расчёт края — в ядре). */
-  const moveToEdge = (last: boolean): void => {
+  /**
+   * Границы и перелистывание: Home/End — первая/последняя видимая сущность,
+   * PgUp/PgDn — на страницу (расчёт цели — в ядре `nextNavIndex`; шаг страницы
+   * тот же, что у таблицы, — умолчание ядра).
+   */
+  const moveByAction = (action: 'home' | 'end' | 'pageUp' | 'pageDown'): void => {
     const entries = list();
-    const target = nextNavIndex(last ? 'end' : 'home', indexOf(entries, current), entries.length);
+    const target = nextNavIndex(action, indexOf(entries, current), entries.length, {
+      emptyTarget: 'direction',
+    });
     if (target < 0) {
       setCurrent(null);
       return;
@@ -381,7 +387,7 @@ export function createListNav<E>(
       if (key !== null && !groups.includes(key)) groups.push(key);
     }
     if (groups.length === 0) {
-      moveToEdge(last);
+      moveByAction(last ? 'end' : 'home');
       return;
     }
     const currentGroup = current === null ? groups[0]! : groupOf(current);
@@ -448,11 +454,19 @@ export function createListNav<E>(
       }
       case 'home':
         if (useSpatial) moveGroupEdge(false, event.ctrlKey === true);
-        else moveToEdge(false);
+        else moveByAction('home');
         return true;
       case 'end':
         if (useSpatial) moveGroupEdge(true, event.ctrlKey === true);
-        else moveToEdge(true);
+        else moveByAction('end');
+        return true;
+      case 'pageUp':
+      case 'pageDown':
+        // Перелистывание идёт по видимой последовательности (группы считаются
+        // сущностями, свёрнутые — пропущены); шаг — правило ядра, как у
+        // таблицы. В 2D-режиме страница тоже последовательная: геометрии
+        // «на экран» компонент не знает.
+        moveByAction(action);
         return true;
       case 'collapse':
       case 'expand': {
@@ -469,7 +483,8 @@ export function createListNav<E>(
         }
         return false;
       default:
-        // PgUp/PgDn списком не используются.
+        // Alt+↑/↓ (перестановка строк) и прочие действия ядра вне списка —
+        // событие не перехватываем: им распоряжается владелец/адаптер.
         return false;
     }
   };
@@ -506,6 +521,8 @@ export function createListNav<E>(
       { command: 'list.expand', chord: 'Ctrl+ArrowDown', run: handleKeyDown },
       { command: 'list.home', chord: 'Home', run: handleKeyDown },
       { command: 'list.end', chord: 'End', run: handleKeyDown },
+      { command: 'list.pageUp', chord: 'PageUp', run: handleKeyDown },
+      { command: 'list.pageDown', chord: 'PageDown', run: handleKeyDown },
       { command: 'list.home.global', chord: 'Ctrl+Home', run: handleKeyDown },
       { command: 'list.end.global', chord: 'Ctrl+End', run: handleKeyDown },
       // Прежний обработчик активировал текущую сущность на Enter независимо от

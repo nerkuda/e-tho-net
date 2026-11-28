@@ -65,6 +65,7 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.ceae3f38-panel-jumps.scenario.json',
   'ui-probe.49c66a95-filters-panel.scenario.json',
   'ui-probe.5d756190-shortcut-editor.scenario.json',
+  'ui-probe.7d3e3818-search-nav-keys.scenario.json',
   'ui-probe.dadb0706-chronicle-tasks-panel.scenario.json',
   'ui-probe.dadb0706-publication-reader-panel.scenario.json',
   'ui-probe.80324150-wallpaper-tint.scenario.json',
