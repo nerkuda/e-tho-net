@@ -408,7 +408,16 @@ export function actionsForScope(scope: ActionScope): readonly RegisteredAction[]
  * зависит от порядка регистрации: записи отсортированы по сочетанию, действия
  * в записи — по идентификатору.
  */
-export function chordConflicts(scope: ActionScope): readonly ChordConflict[] {
+export function chordConflicts(
+  scope: ActionScope,
+  /**
+   * Действующие сочетания действия. По умолчанию — умолчания реестра; редактор
+   * сочетаний передаёт сюда `keymap.effectiveChords`/`chordsForAction`, чтобы
+   * занятость учитывала заменённую ОСНОВНУЮ комбинацию и оставшиеся варианты
+   * набора «также» (решение заказчика 2026-11-28, задача `5d756190`).
+   */
+  chordsOf: (action: RegisteredAction) => readonly string[] = (action) => action.defaultChords,
+): readonly ChordConflict[] {
   interface ChordGroup {
     chords: string[];
     actions: Set<string>;
@@ -416,7 +425,7 @@ export function chordConflicts(scope: ActionScope): readonly ChordConflict[] {
   const groups: ChordGroup[] = [];
   for (const action of actionsForScope(scope)) {
     if (action.gesture) continue;
-    for (const chord of action.defaultChords) {
+    for (const chord of chordsOf(action)) {
       const candidates = chordCandidates(chord);
       if (candidates.length === 0) continue;
       // Эквивалентные формы клавиши попадают в одну группу: `Ctrl+Shift+8` и

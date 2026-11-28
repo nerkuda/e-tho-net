@@ -3,56 +3,65 @@
  * сочетаний клавиш» `1efb393c`, ADR `2f920753`, элемент `2b84929e`, задача
  * `5d756190`, версия 0.17.1).
  *
- * **Роль.** Самостоятельный диалог настройки сочетаний для ВСЕХ действий
- * реестра (`lib/action-registry.ts`): группа «Глобальные» с подгруппами по
- * классам действий, затем группы контекстов; поиск по локализованному названию
- * и клавиатура списка. Своего перечня команд модуль не ведёт — единственный
- * источник данных реестр (ADR `be74c7f2`); значения сочетаний — слой настроек
- * (`getKeymapOverrides`) через диспетчер `lib/keymap.ts`.
+ * **Роль.** Самостоятельный диалог настройки сочетаний ТОЛЬКО переназначаемых
+ * действий реестра (`lib/action-registry.ts`): 38 действий в 7 предметных
+ * группах. Своего перечня команд модуль не ведёт — единственный источник данных
+ * реестр (ADR `be74c7f2`); таблица {@link EDITOR_GROUP_DEFS} задаёт ПОЛИТИКУ
+ * показа (какие действия переназначаемы и в какой группе), а не команды:
+ * id берутся из реестра, отсутствующая в реестре запись просто не показывается.
+ * Значения сочетаний — слой настроек (`getKeymapOverrides`) через диспетчер
+ * `lib/keymap.ts`.
  *
- * **Группы (визуальная проверка среза 2026-11-28).** Заголовки групп крупнее
- * строк и сворачиваемые; строятся общим компонентом `lib/ui/collapsible.ts`
- * (`collapsibleSection`): клик, Enter и Space на заголовке (WAI-ARIA
- * disclosure, требование `0f4d4571`), Ctrl+↑ на текущей строке — свёртка её
- * группы (стандарт `b6b2821d`). Подписи классов «навигационное»/«текстовое» в
- * строках убраны — это ПОДГРУППЫ «Глобальных», тоже сворачиваемые. При
- * непустом поиске группы раскрываются, иначе совпадение было бы спрятано в
- * свёрнутой группе; после очистки запроса прежняя свёрнутость возвращается.
+ * **Состав (решение заказчика 2026-11-28, второй визуальный срез).** Показаны
+ * только переназначаемые действия: «Навигация по панелям», «Масштаб карты»,
+ * три группы комментария (оформление; заголовки и блоки; строки и разделы),
+ * «Вкладки активной области» и «Документ публикации». Стандартные сочетания
+ * (буфер, F6 и панельный уровень, Ctrl+W/Tab сетей, конвенции полей, каркасы
+ * диалогов/меню/полос/подсказок) и жесты (`gesture`: лупа, предпросмотр) в
+ * диалог не выводятся — класса «стандартное» в модели нет, состав задаёт
+ * таблица групп.
  *
- * **Границы задачи-каркаса.** Здесь группы, поиск и клавиатура списка. Режим
- * записи сочетания, конфликты, затенения и сохранение полной карты — задачи
- * `665c4cca` и `74ebd295`; открытие из приложения — задача `23dc28a6`.
- * Поэтому кнопка назначения и «Сохранить» пока лишь проводят событие наружу
- * через {@link ShortcutEditorOptions} (без обработчика «Сохранить» закрывает
- * диалог), а сброс строки и «Сбросить все» меняют ТОЛЬКО черновик.
+ * **Строка.** Название действия и ОСНОВНАЯ комбинация; остальные варианты
+ * набора — подстрока «также: …» (без повтора основной). Платформенный
+ * модификатор — `Ctrl` на Windows/Linux, `Meta` на macOS (платформа приходит из
+ * `etn.system.appInfo().platform`, renderer своего API платформы не имеет);
+ * парная форма другого модификатора в «также» не дублируется. Цифровой блок и
+ * знаки показываются человекочитаемо: `Ctrl+Num +`, `Ctrl+Num −`, `Ctrl++`,
+ * `Ctrl+−`.
  *
- * **Черновик.** Начальное состояние — копия `getKeymapOverrides()`; правки
- * (сброс) живут в локальной карте и в слой настроек не пишутся. `null` в
- * карту не пишется: сброс — это удаление записи (ADR `c4ea4ea8`).
+ * **Замена — частичная.** Переопределение адресует ОСНОВНУЮ комбинацию (первую
+ * в `defaultChords`); остальные варианты набора продолжают работать
+ * (`keymap.chordsForAction`). Сброс строки удаляет запись и возвращает основную
+ * к умолчанию; `null` в карту не пишется (ADR `c4ea4ea8`).
+ *
+ * **Группы.** Заголовки групп крупнее строк и сворачиваемые; строятся общим
+ * компонентом `lib/ui/collapsible.ts` (`collapsibleSection`): клик, Enter и
+ * Space на заголовке (WAI-ARIA disclosure, требование `0f4d4571`), Ctrl+↑ на
+ * текущей строке — свёртка её группы (стандарт `b6b2821d`). При непустом поиске
+ * группы раскрываются, иначе совпадение было бы спрятано; после очистки запроса
+ * прежняя свёрнутость возвращается.
  *
  * **Клавиатура.** Собственных обработчиков `keydown` нет (сторож
  * `guard-keymap-single-point`): полный набор списка (↑/↓, Home/End, PgUp/PgDn,
  * Enter) из поля поиска передаёт мост `lib/ui/search-nav.ts`, правила движения
  * и активации — ядро `lib/ui/nav-core.ts` через компонент `lib/ui/list.ts`
- * (требование `54334971`, сторож `guard-list-nav`). Кнопка строки сама владеет
- * Enter/Space (общее правило вложенных контролов списка). Фокус остаётся в
- * поле поиска, текущая строка подсвечивается и объявляется
- * `aria-activedescendant`; после сброса строки фокус возвращается в поиск —
- * выключенная кнопка сброса иначе уронила бы его в `body`. Активация заголовка
- * группы фокус из раскрывашки не вытягивает: иначе повторный Enter уже не
- * переключил бы группу (WAI-ARIA disclosure). При непустом запросе поиска
- * `Ctrl+↑` группу не сворачивает — совпадения обязаны оставаться видимыми
- * (требование `c089b880`).
+ * (требование `54334971`, сторож `guard-list-nav`). После клика по строке фокус
+ * возвращается в поле поиска (кроме клика по заголовку группы: раскрывашка
+ * владеет фокусом, иначе повторный Enter не переключил бы группу); навигационная
+ * клавиша при фокусе вне поля тоже переводит фокус в поиск — маршрут набора
+ * запроса не обрывается после `Tab`/клика по кнопке строки. Кнопка строки сама
+ * владеет Enter/Space (общее правило вложенных контролов списка). После сброса
+ * строки фокус возвращается в поиск — выключенная кнопка сброса иначе уронила бы
+ * его в `body`.
  *
  * **A11y.** Поле поиска — `combobox` (`aria-expanded`, `aria-controls` на
- * список, `aria-autocomplete`), строки — `option` в `listbox`. Строка
- * содержит кнопки назначения и сброса — они достижимы `Tab`; заголовки групп —
+ * список, `aria-autocomplete`), строки — `option` в `listbox`. Строка содержит
+ * кнопки назначения и сброса — они достижимы `Tab`; заголовки групп —
  * фокусируемые раскрывашки (`aria-expanded`).
  *
- * **Локализация.** Названия действий, контекстов и подгрупп классов — по
- * i18n-ключам записи реестра/каталога (`titleKey`, `scopeTitleKey`,
- * `shortcutEditor.class.*`, требования `9fbc6041`, `238aa693`); строки диалога
- * — из словаря. Литеральных названий в модуле нет.
+ * **Локализация.** Названия действий — по i18n-ключам записи реестра
+ * (`titleKey`), групп и служебных строк — из словаря (требования `9fbc6041`,
+ * `238aa693`). Литеральных названий в модуле нет.
  *
  * **Ранний визуальный срез.** Компонента новая, члена коллекции «Эталонные
  * компоненты GUI» нет: до визуальной приёмки заказчиком решение не
@@ -61,16 +70,12 @@
  * задачей `23dc28a6`.
  */
 
-import {
-  GLOBAL_ACTION_SCOPE,
-  allActions,
-  type ActionClass,
-  type RegisteredAction,
-} from './action-registry.js';
+import { allActions, type RegisteredAction } from './action-registry.js';
 import { showDialog } from './dialog.js';
 import { div, span } from './dom.js';
+import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
-import { getKeymapOverrides, type KeymapOverrides } from './keymap.js';
+import { chordsForAction, getKeymapOverrides, type KeymapOverrides } from './keymap.js';
 import { uiButton, iconButton } from './ui/button.js';
 import { collapsibleSection, type CollapsibleSection } from './ui/collapsible.js';
 import { emptyState } from './ui/empty-state.js';
@@ -83,6 +88,9 @@ import { bindSearchNav } from './ui/search-nav.js';
 
 /** Черновик карты переопределений: ключ — id действия, значение — сочетание. */
 type DraftOverrides = Record<string, string | null>;
+
+/** Платформа клиента — `process.platform` из main (`'darwin'`, `'win32'`, …). */
+export type ClientPlatform = string;
 
 /** Публичные опции публичного входа редактора. */
 export interface ShortcutEditorOptions {
@@ -98,6 +106,103 @@ export interface ShortcutEditorOptions {
   onSave?: (draft: KeymapOverrides, close: () => void) => void;
 }
 
+/**
+ * Группа показа редактора: политика состава (решение заказчика 2026-11-28).
+ * `id` — ключ группы в `data-key` (`group:<id>`) и суффикс i18n-ключа названия;
+ * `actions` — id записей реестра в порядке показа.
+ */
+interface EditorGroupDef {
+  readonly id: string;
+  readonly titleKey: MessageKey;
+  readonly actions: readonly string[];
+}
+
+/**
+ * Переназначаемые действия по группам — ИТОГОВЫЙ состав из решения заказчика
+ * (2026-11-28): 38 действий, 7 групп. Порядок групп и строк — порядок показа.
+ * Стандартные сочетания и жесты сюда не входят и в диалоге не появляются;
+ * действие, отсутствующее в реестре (ранний экран, тестовая фикстура), строки
+ * не даёт.
+ */
+export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
+  Object.freeze({
+    id: 'panel-jumps',
+    titleKey: 'shortcutEditor.group.panelJumps',
+    actions: Object.freeze([
+      'panel.jump.editor',
+      'panel.jump.plex',
+      'panel.jump.feed',
+      'panel.jump.search',
+      'panel.jump.filters',
+    ]),
+  }),
+  Object.freeze({
+    id: 'canvas-zoom',
+    titleKey: 'shortcutEditor.group.canvasZoom',
+    actions: Object.freeze(['canvas.zoomIn', 'canvas.zoomOut', 'canvas.zoomReset']),
+  }),
+  Object.freeze({
+    id: 'comment-format',
+    titleKey: 'shortcutEditor.group.commentFormat',
+    actions: Object.freeze([
+      'comment.bold',
+      'comment.italic',
+      'comment.underline',
+      'comment.strike',
+      'comment.inlineCode',
+      'comment.highlight',
+    ]),
+  }),
+  Object.freeze({
+    id: 'comment-blocks',
+    titleKey: 'shortcutEditor.group.commentBlocks',
+    actions: Object.freeze([
+      'comment.h1',
+      'comment.h2',
+      'comment.h3',
+      'comment.bulletList',
+      'comment.orderedList',
+      'comment.taskList',
+      'comment.blockquote',
+      'comment.codeBlock',
+    ]),
+  }),
+  Object.freeze({
+    id: 'comment-lines',
+    titleKey: 'shortcutEditor.group.commentLines',
+    actions: Object.freeze([
+      'comment.moveLineUp',
+      'comment.moveLineDown',
+      'comment.fold',
+      'comment.unfold',
+    ]),
+  }),
+  Object.freeze({
+    id: 'tabs',
+    titleKey: 'shortcutEditor.group.tabs',
+    actions: Object.freeze([
+      'tabs.container.1',
+      'tabs.container.2',
+      'tabs.container.3',
+      'tabs.container.4',
+      'tabs.container.5',
+      'tabs.container.6',
+      'tabs.container.7',
+      'tabs.container.8',
+      'tabs.container.9',
+    ]),
+  }),
+  Object.freeze({
+    id: 'publication-document',
+    titleKey: 'shortcutEditor.group.publicationDocument',
+    actions: Object.freeze([
+      'publicationDocument.moveBlockUp',
+      'publicationDocument.moveBlockDown',
+      'publicationDocument.back',
+    ]),
+  }),
+]);
+
 /** Модель строки списка: действие реестра в текущем состоянии черновика. */
 interface RowModel {
   readonly kind: 'row';
@@ -105,33 +210,167 @@ interface RowModel {
   readonly key: string;
   readonly id: string;
   readonly title: string;
-  /** Действующие сочетания в виде для показа; пустая строка — «не назначено». */
-  readonly chords: string;
+  /** Основная действующая комбинация для показа; пустая строка — «не назначено». */
+  readonly main: string;
+  /** Остальные варианты набора («также») для показа — без основной. */
+  readonly also: readonly string[];
   /** У действия есть пользовательское переопределение в черновике. */
   readonly custom: boolean;
-  /** Группа строки (у «Глобальных» — подгруппа класса) — цель Ctrl+↑. */
+  /** Группа строки — цель Ctrl+↑. */
   readonly groupKey: string;
 }
 
-/** Группа или подгруппа действий; строки — у листа, подгруппы — у «Глобальных». */
+/** Группа действий (в редакторе все группы одного уровня). */
 interface GroupModel {
   readonly kind: 'group';
   readonly key: string;
   readonly title: string;
-  /** 1 — группа контекста/«Глобальные», 2 — подгруппа класса действий. */
-  readonly level: 1 | 2;
-  readonly groups: readonly GroupModel[];
   readonly rows: readonly RowModel[];
 }
-
-/** Порядок подгрупп класса у «Глобальных»: навигационные первыми. */
-const GLOBAL_CLASS_ORDER: readonly ActionClass[] = ['navigation', 'text'];
 
 /** Идентификатор списка в DOM — на него ссылается `aria-controls` поля. */
 const LIST_ID = 'shortcut-editor-list';
 
 /** Счётчик открытий: DOM-id строк уникальны между одновременно открытыми окнами. */
 let editorSeq = 0;
+
+/**
+ * Последняя известная платформа клиента. Нужна для первого кадра: `appInfo` —
+ * IPC, ответ приходит после открытия диалога; до ответа вид считается
+ * «не-macOS» (Ctrl), после — диалог перерисовывается. Своего API платформы у
+ * renderer нет (ошибка b0a80a89, решение 2026-11-28).
+ */
+let knownPlatform: ClientPlatform | null = null;
+
+/**
+ * Запросить платформу у main; отказ не ломает диалог (остаётся прежний вид).
+ * Мост может быть ещё не поднят (ранний экран, тестовая среда без preload):
+ * синхронный отказ прокси `window.etn` тоже уводит в «платформы нет».
+ */
+function loadPlatform(): Promise<ClientPlatform> {
+  let pending: Promise<{ platform?: string }>;
+  try {
+    pending = etn.system.appInfo();
+  } catch {
+    return Promise.resolve(knownPlatform ?? '');
+  }
+  return pending
+    .then((info) => {
+      knownPlatform = info.platform ?? '';
+      return knownPlatform;
+    })
+    .catch(() => knownPlatform ?? '');
+}
+
+/* ------------------------------------------------------------------ *
+ * Показ сочетаний: платформенный модификатор, человекочитаемые клавиши.
+ * ------------------------------------------------------------------ */
+
+/** Порядок модификаторов в подписи: платформенный первым, Shift — у клавиши. */
+const DISPLAY_MODIFIER_ORDER = ['Ctrl', 'Meta', 'Alt', 'Shift'] as const;
+
+/** Человекочитаемые имена клавиш (остальные — как в каноническом виде). */
+const KEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  '=': '+',
+  '-': '−',
+  Add: 'Num +',
+  Subtract: 'Num −',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+});
+
+/** Разобрать каноническое сочетание на модификаторы и клавишу. */
+function splitChord(chord: string): { mods: string[]; key: string } {
+  const parts = chord.split('+');
+  let key = parts.pop() ?? '';
+  // Клавиша «+» даёт пустой последний токен (`Ctrl++`) — восстанавливаем её.
+  if (key === '' && parts.length > 0) key = '+';
+  return { mods: parts.filter((part) => part !== ''), key };
+}
+
+/** Ключ сравнения парных форм: `Ctrl` и `Meta` считаются одним модификатором. */
+function neutralChord(chord: string): string {
+  const { mods, key } = splitChord(chord);
+  const neutral = mods
+    .map((modifier) => (modifier === 'Ctrl' || modifier === 'Meta' ? 'MOD' : modifier))
+    .sort()
+    .join('+');
+  return `${neutral}|${key}`;
+}
+
+/**
+ * Парная форма другого модификатора: на Windows/Linux двойник `Ctrl` для
+ * `Meta`-сочетания (и наоборот на macOS). Такие записи описывают ОДНО нажатие
+ * на разных ОС — в подписи остаётся платформенная, вторая не дублируется.
+ */
+function hasOtherPlatformTwin(
+  chord: string,
+  chords: readonly string[],
+  platform: ClientPlatform,
+): boolean {
+  const platformModifier = platform === 'darwin' ? 'Meta' : 'Ctrl';
+  const foreignModifier = platform === 'darwin' ? 'Ctrl' : 'Meta';
+  const { mods } = splitChord(chord);
+  if (!mods.includes(foreignModifier) || mods.includes(platformModifier)) return false;
+  const neutral = neutralChord(chord);
+  return chords.some(
+    (other) =>
+      other !== chord &&
+      neutralChord(other) === neutral &&
+      splitChord(other).mods.includes(platformModifier),
+  );
+}
+
+/**
+ * Канонические сочетания без парных форм другой ОС (порядок сохранён).
+ * `baseline` — полный набор действия: если переопределение заменило основную,
+ * парная форма всё равно опознаётся по умолчанию (иначе `Meta+=` без `Ctrl+=`
+ * в действующем наборе выглядел бы отдельной комбинацией).
+ */
+export function platformChords(
+  chords: readonly string[],
+  platform: ClientPlatform,
+  baseline: readonly string[] = chords,
+): readonly string[] {
+  return chords.filter((chord) => !hasOtherPlatformTwin(chord, baseline, platform));
+}
+
+/**
+ * Подпись одного сочетания: `Ctrl+Shift+=` → `Ctrl+Shift++`, `Ctrl+Add` →
+ * `Ctrl+Num +`. Платформенный модификатор: на macOS `Meta` показывается как
+ * `Cmd` (решение заказчика 2026-11-28 — модификатор по ОС клиента, не оба).
+ */
+export function formatChord(chord: string, platform: ClientPlatform): string {
+  const { mods, key } = splitChord(chord);
+  const prefix = DISPLAY_MODIFIER_ORDER.filter((modifier) => mods.includes(modifier))
+    .map((modifier) => (platform === 'darwin' && modifier === 'Meta' ? 'Cmd' : modifier))
+    .join('+');
+  const label = KEY_LABELS[key] ?? key;
+  return prefix === '' ? label : `${prefix}+${label}`;
+}
+
+/**
+ * Подписи действующего набора: первая — основная, дальше «также». Парные формы
+ * другой ОС (сверяются с полным набором умолчаний `baseline`) и повторы одной
+ * подписи убираются.
+ */
+export function displayChords(
+  chords: readonly string[],
+  platform: ClientPlatform,
+  baseline: readonly string[] = chords,
+): readonly string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const chord of platformChords(chords, platform, baseline)) {
+    const label = formatChord(chord, platform);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    out.push(label);
+  }
+  return out;
+}
 
 /** Копия карты переопределений в изменяемый черновик. */
 function copyOverrides(source: KeymapOverrides): DraftOverrides {
@@ -155,130 +394,74 @@ function searchWords(query: string): string[] {
 
 /** Совпадает ли название действия со всеми словами запроса. */
 function matchesTitle(title: string, words: readonly string[]): boolean {
-  const haystack = title.toLocaleLowerCase();
-  return words.every((word) => haystack.includes(word));
+  return words.every((word) => title.toLocaleLowerCase().includes(word));
 }
 
-/** Действующие сочетания действия по черновику (переопределение вытесняет умолчания). */
-function draftChords(action: RegisteredAction, draft: Readonly<DraftOverrides>): string[] {
-  if (Object.prototype.hasOwnProperty.call(draft, action.id)) {
-    const value = draft[action.id];
-    return value === null || value === undefined ? [] : [value];
-  }
-  return [...action.defaultChords];
+/** Действующие сочетания действия по черновику — та же семантика, что у диспетчера. */
+function draftChords(action: RegisteredAction, draft: Readonly<DraftOverrides>): readonly string[] {
+  return chordsForAction(action.id, draft);
 }
 
 /** Модель строки действия. */
 function rowModel(
   action: RegisteredAction,
   draft: Readonly<DraftOverrides>,
+  platform: ClientPlatform,
   groupKey: string,
 ): RowModel {
-  const chords = draftChords(action, draft);
+  const shown = displayChords(draftChords(action, draft), platform, action.defaultChords);
+  const [main, ...also] = shown;
   return {
     kind: 'row',
     key: `action:${action.id}`,
     id: action.id,
     title: t(action.titleKey as MessageKey),
-    chords: chords.length === 0 ? '' : chords.join(', '),
+    main: main ?? '',
+    also,
     custom: Object.prototype.hasOwnProperty.call(draft, action.id),
     groupKey,
   };
 }
 
-/** Подпись класса действия — она же название подгруппы «Глобальных». */
-function classTitle(actionClass: ActionClass): string {
-  return t(`shortcutEditor.class.${actionClass}` as MessageKey);
-}
-
 /**
- * Группы и строки списка: «Глобальные» первой (с подгруппами по классам
- * действий), дальше контексты в порядке появления в реестре; внутри группы —
- * порядок реестра. Фильтр не перегруппировывает строки, а пустые группы
- * убирает.
+ * Группы и строки списка по таблице {@link EDITOR_GROUP_DEFS}. Фильтр не
+ * перегруппировывает строки, а пустые группы убирает; действие, которого нет в
+ * реестре (тест/ранний экран), пропускается.
  */
 function buildModel(
   query: string,
   draft: Readonly<DraftOverrides>,
+  platform: ClientPlatform,
 ): { groups: GroupModel[]; rows: RowModel[] } {
   const words = searchWords(query);
-  const order: string[] = [];
-  const byScope = new Map<string, { titleKey: string; actions: RegisteredAction[] }>();
-  for (const action of allActions()) {
-    let group = byScope.get(action.scope);
-    if (group === undefined) {
-      group = { titleKey: action.scopeTitleKey, actions: [] };
-      byScope.set(action.scope, group);
-      order.push(action.scope);
-    }
-    group.actions.push(action);
-  }
-  const ordered = order.includes(GLOBAL_ACTION_SCOPE)
-    ? [GLOBAL_ACTION_SCOPE, ...order.filter((scope) => scope !== GLOBAL_ACTION_SCOPE)]
-    : order;
+  const registry = new Map(allActions().map((action) => [action.id, action]));
   const groups: GroupModel[] = [];
   const rows: RowModel[] = [];
-  for (const scope of ordered) {
-    const scopeGroup = byScope.get(scope);
-    if (scopeGroup === undefined) continue;
-    const title = t(scopeGroup.titleKey as MessageKey);
-    if (scope === GLOBAL_ACTION_SCOPE) {
-      const subgroups: GroupModel[] = [];
-      for (const actionClass of GLOBAL_CLASS_ORDER) {
-        const subgroupKey = `group:${scope}/${actionClass}`;
-        const classRows: RowModel[] = [];
-        for (const action of scopeGroup.actions) {
-          if (action.class !== actionClass) continue;
-          const row = rowModel(action, draft, subgroupKey);
-          if (!matchesTitle(row.title, words)) continue;
-          classRows.push(row);
-        }
-        if (classRows.length === 0) continue;
-        subgroups.push({
-          kind: 'group',
-          key: subgroupKey,
-          title: classTitle(actionClass),
-          level: 2,
-          groups: [],
-          rows: classRows,
-        });
-        rows.push(...classRows);
-      }
-      if (subgroups.length === 0) continue;
-      groups.push({
-        kind: 'group',
-        key: `group:${scope}`,
-        title,
-        level: 1,
-        groups: subgroups,
-        rows: [],
-      });
-      continue;
-    }
-    const scopeRows: RowModel[] = [];
-    for (const action of scopeGroup.actions) {
-      const row = rowModel(action, draft, `group:${scope}`);
+  for (const def of EDITOR_GROUP_DEFS) {
+    const groupKey = `group:${def.id}`;
+    const groupRows: RowModel[] = [];
+    for (const id of def.actions) {
+      const action = registry.get(id);
+      if (action === undefined) continue;
+      const row = rowModel(action, draft, platform, groupKey);
       if (!matchesTitle(row.title, words)) continue;
-      scopeRows.push(row);
+      groupRows.push(row);
     }
-    if (scopeRows.length === 0) continue;
+    if (groupRows.length === 0) continue;
     groups.push({
       kind: 'group',
-      key: `group:${scope}`,
-      title,
-      level: 1,
-      groups: [],
-      rows: scopeRows,
+      key: groupKey,
+      title: t(def.titleKey),
+      rows: groupRows,
     });
-    rows.push(...scopeRows);
+    rows.push(...groupRows);
   }
   return { groups, rows };
 }
 
 /**
- * Видимые строки для навигации: строки свёрнутых групп (и подгрупп) скрыты.
- * При непустом запросе группы раскрыты принудительно — показываем все
- * совпадения, а не только из раскрытых групп.
+ * Видимые строки для навигации: строки свёрнутых групп скрыты. При непустом
+ * запросе группы раскрыты принудительно — показываем все совпадения.
  */
 function visibleRowsOf(
   groups: readonly GroupModel[],
@@ -289,10 +472,6 @@ function visibleRowsOf(
   for (const group of groups) {
     if (!filtering && collapsed.has(group.key)) continue;
     out.push(...group.rows);
-    for (const subgroup of group.groups) {
-      if (!filtering && collapsed.has(subgroup.key)) continue;
-      out.push(...subgroup.rows);
-    }
   }
   return out;
 }
@@ -320,6 +499,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   const initial = copyOverrides(getKeymapOverrides());
   let draft: DraftOverrides = copyOverrides(initial);
   let query = '';
+  let platform: ClientPlatform = knownPlatform ?? '';
 
   // Строка ошибки панели кнопок — требование 397c5a56: её покажет запись
   // черновика (задача 665c4cca), каркас уже отводит ей место в футере.
@@ -362,7 +542,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   let lastGroups: readonly GroupModel[] = [];
   /** Строки по id — для `elementOf` и обработки клика. */
   const rowsById = new Map<string, RowModel>();
-  /** Свёрнутые группы/подгруппы (ключи `group:<scope>[/<class>]`). */
+  /** Свёрнутые группы (ключи `group:<id>`). */
   const collapsedGroups = new Set<string>();
   /** Записи групп: корень секции → компонент, тело и узел подписи. */
   const groupRecords = new WeakMap<HTMLElement, GroupRecord>();
@@ -386,15 +566,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
    * возвращается свёрнутость, выбранная пользователем.
    */
   const applyExpansion = (groups: readonly GroupModel[], filtering: boolean): void => {
-    const applyOne = (group: GroupModel): void => {
+    for (const group of groups) {
       const record = recordOf(group.key);
-      if (record === null) return;
+      if (record === null) continue;
       const wantCollapsed = !filtering && collapsedGroups.has(group.key);
       if (record.section.collapsed() !== wantCollapsed) record.section.setCollapsed(wantCollapsed);
-    };
-    for (const group of groups) {
-      applyOne(group);
-      for (const subgroup of group.groups) applyOne(subgroup);
     }
   };
 
@@ -440,6 +616,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       searchInput.focus();
     },
     onActivate: (row) => options.onRequestCapture?.(row.id),
+    onNavKey: () => {
+      // Навигационная клавиша обработана при фокусе вне поля (заголовок группы,
+      // кнопка строки): маршрут набора запроса продолжается в поиске.
+      searchInput.focus();
+    },
     onClick: (target) => {
       const node = target.closest<HTMLElement>('[data-key]');
       if (node === null) return;
@@ -447,6 +628,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       if (!key.startsWith('action:')) return;
       const row = rowsById.get(key.replace(/^action:/, ''));
       if (row !== undefined) nav.setCurrent(row);
+      // Фокус после клика по строке возвращается в поле поиска (решение
+      // 2026-11-28): div строки не фокусируем, иначе `focusout` снял бы контекст
+      // списка и стрелки умирали бы. Заголовок группы — фокусируемая
+      // раскрывашка, у неё фокус не отнимаем; вложенная кнопка (назначить,
+      // сбросить) владеет фокусом сама.
+      if (target.closest('.group-header') !== null) return;
+      if (target.closest('button') !== null) return;
+      searchInput.focus();
     },
     onCollapse: (row, collapsed) => {
       // Свёртка: текущая строка всегда в раскрытой группе, поэтому Ctrl+↑
@@ -494,10 +683,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
         syncVisibleRows();
       },
       classes: {
-        root:
-          group.level === 2
-            ? 'shortcut-editor-group shortcut-editor-subgroup'
-            : 'shortcut-editor-group',
+        root: 'shortcut-editor-group',
         header: 'group-header',
         title: 'group-title',
         caret: 'group-caret',
@@ -526,23 +712,10 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     node.setAttribute('aria-label', group.title);
   };
 
-  /** Наполнить тело группы: подгруппы (у «Глобальных») или строки действий. */
+  /** Наполнить тело группы строками действий. */
   const renderGroupBody = (group: GroupModel, node: HTMLElement): void => {
     const record = groupRecords.get(node);
     if (record === undefined) return;
-    if (group.groups.length > 0) {
-      reconcileKeyed<GroupModel>(record.body, group.groups, {
-        key: (subgroup) => subgroup.key,
-        build: (subgroup) => createGroupSection(subgroup),
-        update: (subgroupNode, subgroup) => updateGroupNode(subgroupNode, subgroup),
-        equals: () => false,
-      });
-      for (const subgroup of group.groups) {
-        const subgroupNode = record.body.querySelector<HTMLElement>(`[data-key="${subgroup.key}"]`);
-        if (subgroupNode !== null) renderGroupBody(subgroup, subgroupNode);
-      }
-      return;
-    }
     reconcileKeyed<RowModel>(record.body, group.rows, {
       key: (row) => row.key,
       build: (row) => renderRow(row),
@@ -565,8 +738,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     title.title = row.title;
     node.append(title);
 
-    const chords = span('', 'shortcut-editor-chord');
-    chords.dataset['chords'] = '';
+    // Колонка сочетаний: основная комбинация и подстрока «также: …».
+    const chords = div('shortcut-editor-chords');
+    const main = span('', 'shortcut-editor-chord');
+    main.dataset['chords'] = '';
+    const also = span('', 'shortcut-editor-also');
+    also.dataset['also'] = '';
+    chords.append(main, also);
     node.append(chords);
 
     const record = uiButton({
@@ -600,11 +778,25 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     return node;
   };
 
-  /** Текст сочетания: «не назначено» приглушено, пользовательское — жирным. */
+  /**
+   * Текст сочетаний: основная — «не назначено» приглушено, пользовательская
+   * жирным; остальные варианты набора — подстрокой «также: …».
+   */
   function updateChords(chords: HTMLElement, row: RowModel): void {
-    chords.textContent = row.chords === '' ? t('shortcutEditor.chord.none') : row.chords;
-    chords.classList.toggle('muted', row.chords === '');
-    chords.classList.toggle('shortcut-editor-chord--custom', row.custom);
+    const main = chords.querySelector<HTMLElement>('[data-chords]');
+    if (main !== null) {
+      main.textContent = row.main === '' ? t('shortcutEditor.chord.none') : row.main;
+      main.classList.toggle('muted', row.main === '');
+      main.classList.toggle('shortcut-editor-chord--custom', row.custom);
+    }
+    const also = chords.querySelector<HTMLElement>('[data-also]');
+    if (also !== null) {
+      const text =
+        row.also.length === 0 ? '' : `${t('shortcutEditor.also')} ${row.also.join(', ')}`;
+      also.textContent = text;
+      also.hidden = text === '';
+      also.title = text;
+    }
   }
 
   const updateRowNode = (node: HTMLElement, row: RowModel): void => {
@@ -614,7 +806,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       title.textContent = row.title;
       title.title = row.title;
     }
-    const chords = node.querySelector<HTMLElement>('[data-chords]');
+    const chords = node.querySelector<HTMLElement>('.shortcut-editor-chords');
     if (chords !== null) updateChords(chords, row);
     const record = node.querySelector<HTMLButtonElement>('[data-record]');
     if (record !== null) record.textContent = t('shortcutEditor.record');
@@ -633,7 +825,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   }
 
   function render(): void {
-    const model = buildModel(query, draft);
+    const model = buildModel(query, draft, platform);
     lastGroups = model.groups;
     reconcileKeyed<GroupModel>(list, model.groups, {
       key: (group) => group.key,
@@ -724,9 +916,19 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       render();
     },
     onClose: () => {
+      closed = true;
       unbindSearchNav();
       nav.destroy();
     },
+  });
+
+  // Платформа приходит из main уже после первого кадра: до ответа показываем
+  // Ctrl-форму, после — перерисовываем на платформенную (Meta на macOS).
+  let closed = false;
+  void loadPlatform().then((value) => {
+    if (closed || value === '' || value === platform) return;
+    platform = value;
+    render();
   });
 
   render();

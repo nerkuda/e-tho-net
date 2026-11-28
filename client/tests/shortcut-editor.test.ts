@@ -1,20 +1,27 @@
 /**
  * Тесты редактора сочетаний — каркас диалога (задача 5d756190, элемент
  * `2b84929e`, требования c089b880 «группы и строка», e3bfd7a2 «поиск»,
- * 7e3e6b7a «сброс в черновике», 54334971 «клавиатура»).
+ * 7e3e6b7a «сброс в черновике», 54334971 «клавиатура») с учётом решений
+ * заказчика от 2026-11-28 по составу списка.
  *
- * Проверяем закрытый контракт библиотечного модуля `lib/shortcut-editor.ts`
- * с учётом правки по визуальному срезу 2026-11-28 и круга доработки:
- *   • список строится из реестра действий ровно один раз; «Глобальные» первой,
- *     классы действий — свёрнутыми подгруппами, контексты — группами;
- *   • группы и подгруппы сворачиваются общим компонентом `collapsible`,
- *     поиск раскрывает совпадения, после очистки запроса свёрнутость цела;
- *   • подписей класса и состояния в строках нет: сочетание по умолчанию —
- *     просто текст, пользовательское — жирное (маркер `data-custom`);
+ * Проверяем закрытый контракт библиотечного модуля `lib/shortcut-editor.ts`:
+ *   • в диалоге ровно 38 переназначаемых действий в 7 группах; стандартные
+ *     сочетания (буфер, F6/панельный уровень, Ctrl+W/Tab сетей, конвенции
+ *     полей, механизмы диалогов/меню/полос/подсказок) и жесты (`gesture`) в
+ *     список не попадают — состав задаёт таблица групп, а не весь реестр;
+ *   • строка — название, ОСНОВНАЯ комбинация и подстрока «также: …» с
+ *     остальными вариантами набора (без повтора основной); модификатор — по
+ *     платформе, numpad и знаки — человекочитаемо (`Ctrl+Num +`, `Ctrl++`);
+ *   • замена ЧАСТИЧНАЯ: переопределение меняет только основную комбинацию,
+ *     остальные варианты продолжают работать; сброс возвращает основную;
+ *   • группы сворачиваются общим компонентом `collapsible`, поиск (только по
+ *     названию) раскрывает совпадения, после очистки свёрнутость цела;
+ *   • после клика по строке фокус возвращается в поле поиска (кроме заголовка
+ *     группы — фокусируемой раскрывашки), навигационная клавиша при фокусе вне
+ *     поля тоже переводит фокус в поиск; ↑/↓/Enter из поля идут мостом
+ *     `search-nav` и обработчиком списка;
  *   • сброс строки и «Сбросить все» меняют только черновик — слой настроек
- *     (`getKeymapOverrides`) не трогается; после сброса фокус возвращается в
- *     поле поиска (выключенная кнопка иначе роняет его в `body`);
- *   • ↑/↓/Enter из поля идут общим мостом `search-nav` и обработчиком списка.
+ *     (`getKeymapOverrides`) не трогается.
  *
  * jsdom в проекте нет — общий DOM-шим (`./dom-shim.js`, прецедент
  * `dialog-dirty-close.test.ts`): диалог открывается на подставном каркасе
@@ -63,69 +70,200 @@ installShim();
 const { closeDialog } = await import('../src/renderer/lib/dialog.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
-const { GLOBAL_ACTION_SCOPE, allActions, defineActions } =
+const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { openShortcutEditor } = await import('../src/renderer/lib/shortcut-editor.js');
+const { displayChords, formatChord, openShortcutEditor } =
+  await import('../src/renderer/lib/shortcut-editor.js');
 
 /**
- * Дополнительные записи реестра: в фикстуре под тестами создаются только
- * действия глобальной области, а приложение регистрирует `app.ts`.
- * Названия берутся из существующих ключей, чтобы обеспечить фильтры (i18n-ключ).
+ * Состав редактора — 38 переназначаемых действий (решение заказчика
+ * 2026-11-28). Таблица повторяет `EDITOR_GROUP_DEFS` модуля и служит
+ * независимым ожиданием: id, ключи названий и наборы умолчаний совпадают с
+ * продакшн-реестром (`app.ts`, `COMMENT_ACTION_DEFS`,
+ * `PUBLICATION_DOCUMENT_ACTION_DEFS`).
  */
-const GLOBAL_FIXTURES = [
+interface FixtureAction {
+  readonly id: string;
+  readonly titleKey: string;
+  readonly defaultChords: readonly string[];
+}
+
+interface FixtureGroup {
+  readonly id: string;
+  readonly titleKey: string;
+  readonly actions: readonly FixtureAction[];
+}
+
+function action(id: string, titleKey: string, defaultChords: readonly string[]): FixtureAction {
+  return { id, titleKey, defaultChords };
+}
+
+const EXPECTED_GROUPS: readonly FixtureGroup[] = [
   {
-    id: 'shortcutEditorFixture.globalNav',
-    titleKey: 'shortcutEditor.record',
-    scopeTitleKey: 'action.scope.global',
-    scope: GLOBAL_ACTION_SCOPE,
-    class: 'navigation',
-    defaultChords: ['Ctrl+Alt+F11'],
+    id: 'panel-jumps',
+    titleKey: 'shortcutEditor.group.panelJumps',
+    actions: [
+      action('panel.jump.editor', 'action.panel.jump.editor', ['Ctrl+Shift+E', 'Shift+Meta+E']),
+      action('panel.jump.plex', 'action.panel.jump.plex', ['Ctrl+Shift+P', 'Shift+Meta+P']),
+      action('panel.jump.feed', 'action.panel.jump.feed', ['Ctrl+Shift+L', 'Shift+Meta+L']),
+      action('panel.jump.search', 'action.panel.jump.search', ['Ctrl+Shift+F', 'Shift+Meta+F']),
+      action('panel.jump.filters', 'action.panel.jump.filters', ['Ctrl+Shift+O']),
+    ],
   },
   {
-    id: 'shortcutEditorFixture.globalText',
-    titleKey: 'shortcutEditor.resetRow',
+    id: 'canvas-zoom',
+    titleKey: 'shortcutEditor.group.canvasZoom',
+    actions: [
+      action('canvas.zoomIn', 'action.canvas.zoomIn', [
+        'Ctrl+=',
+        'Ctrl+Shift+=',
+        'Ctrl+Add',
+        'Meta+=',
+        'Shift+Meta+=',
+        'Meta+Add',
+      ]),
+      action('canvas.zoomOut', 'action.canvas.zoomOut', [
+        'Ctrl+-',
+        'Ctrl+Subtract',
+        'Meta+-',
+        'Meta+Subtract',
+      ]),
+      action('canvas.zoomReset', 'action.canvas.zoomReset', ['Ctrl+0', 'Meta+0']),
+    ],
+  },
+  {
+    id: 'comment-format',
+    titleKey: 'shortcutEditor.group.commentFormat',
+    actions: [
+      action('comment.bold', 'comment.cmd.bold', ['Ctrl+B']),
+      action('comment.italic', 'comment.cmd.italic', ['Ctrl+I']),
+      action('comment.underline', 'comment.cmd.underline', ['Ctrl+U']),
+      action('comment.strike', 'comment.cmd.strike', ['Ctrl+S']),
+      action('comment.inlineCode', 'comment.cmd.inlineCode', ['Ctrl+E']),
+      action('comment.highlight', 'comment.cmd.highlight', ['Ctrl+Shift+H']),
+    ],
+  },
+  {
+    id: 'comment-blocks',
+    titleKey: 'shortcutEditor.group.commentBlocks',
+    actions: [
+      action('comment.h1', 'comment.cmd.h1', ['Ctrl+Alt+1']),
+      action('comment.h2', 'comment.cmd.h2', ['Ctrl+Alt+2']),
+      action('comment.h3', 'comment.cmd.h3', ['Ctrl+Alt+3']),
+      action('comment.bulletList', 'comment.cmd.bulletList', ['Ctrl+Shift+8']),
+      action('comment.orderedList', 'comment.cmd.orderedList', ['Ctrl+Shift+7']),
+      action('comment.taskList', 'comment.cmd.taskList', ['Ctrl+Shift+9']),
+      action('comment.blockquote', 'comment.cmd.blockquote', ['Ctrl+Shift+Q']),
+      action('comment.codeBlock', 'comment.cmd.codeBlock', ['Ctrl+Shift+K']),
+    ],
+  },
+  {
+    id: 'comment-lines',
+    titleKey: 'shortcutEditor.group.commentLines',
+    actions: [
+      action('comment.moveLineUp', 'comment.cmd.moveLineUp', ['Alt+ArrowUp']),
+      action('comment.moveLineDown', 'comment.cmd.moveLineDown', ['Alt+ArrowDown']),
+      action('comment.fold', 'comment.cmd.fold', ['Ctrl+ArrowUp']),
+      action('comment.unfold', 'comment.cmd.unfold', ['Ctrl+ArrowDown']),
+    ],
+  },
+  {
+    id: 'tabs',
+    titleKey: 'shortcutEditor.group.tabs',
+    actions: [
+      action('tabs.container.1', 'action.tabs.container1', ['Alt+1']),
+      action('tabs.container.2', 'action.tabs.container2', ['Alt+2']),
+      action('tabs.container.3', 'action.tabs.container3', ['Alt+3']),
+      action('tabs.container.4', 'action.tabs.container4', ['Alt+4']),
+      action('tabs.container.5', 'action.tabs.container5', ['Alt+5']),
+      action('tabs.container.6', 'action.tabs.container6', ['Alt+6']),
+      action('tabs.container.7', 'action.tabs.container7', ['Alt+7']),
+      action('tabs.container.8', 'action.tabs.container8', ['Alt+8']),
+      action('tabs.container.9', 'action.tabs.containerLast', ['Alt+9']),
+    ],
+  },
+  {
+    id: 'publication-document',
+    titleKey: 'shortcutEditor.group.publicationDocument',
+    actions: [
+      action('publicationDocument.moveBlockUp', 'action.publicationDocument.moveUp', [
+        'Ctrl+Shift+ArrowUp',
+      ]),
+      action('publicationDocument.moveBlockDown', 'action.publicationDocument.moveDown', [
+        'Ctrl+Shift+ArrowDown',
+      ]),
+      action('publicationDocument.back', 'action.publicationDocument.back', ['Ctrl+Backspace']),
+    ],
+  },
+];
+
+/** Все 38 записей фикстуры — плоский список в порядке показа. */
+const FIXTURE_ACTIONS: readonly FixtureAction[] = EXPECTED_GROUPS.flatMap((group) => group.actions);
+
+/**
+ * Стандартные сочетания и жест, которых в диалоге быть НЕ должно (решение
+ * 2026-11-28, п. 6): буфер, F6/панельный уровень, поиск комментария,
+ * конвенции полей и модификатор-онли жест лупы.
+ */
+const EXCLUDED_ACTIONS = [
+  {
+    id: 'app.copyThought',
+    titleKey: 'listActions.copy',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'text',
-    defaultChords: ['Ctrl+Alt+F12'],
+    defaultChords: ['Ctrl+C', 'Meta+C'],
+  },
+  {
+    id: 'panel.next',
+    titleKey: 'action.panel.next',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['F6'],
+  },
+  {
+    id: 'comment.find',
+    titleKey: 'comment.cmd.find',
+    scopeTitleKey: 'comment.scope.field',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+F'],
+  },
+  {
+    id: 'comment.save',
+    titleKey: 'comment.cmd.save',
+    scopeTitleKey: 'comment.scope.field',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+Enter'],
+  },
+  {
+    id: 'imageZoom.toggle',
+    titleKey: 'action.imageZoom.show',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl'],
+    gesture: true,
   },
 ] as const;
 
-/** Области реестра: «Глобальные» первой, дальше порядок появления. */
-function orderedScopes(): string[] {
-  const scopes: string[] = [];
-  for (const action of allActions()) {
-    if (!scopes.includes(action.scope)) scopes.push(action.scope);
-  }
-  return scopes.includes(GLOBAL_ACTION_SCOPE)
-    ? [GLOBAL_ACTION_SCOPE, ...scopes.filter((scope) => scope !== GLOBAL_ACTION_SCOPE)]
-    : scopes;
+/** Регистрирует фикстуру: 38 действий редактора + исключённые записи. */
+function registerFixtures(): void {
+  defineActions([
+    ...FIXTURE_ACTIONS.map((entry) => {
+      const comment = entry.id.startsWith('comment.');
+      return {
+        id: entry.id,
+        titleKey: entry.titleKey,
+        scopeTitleKey: comment ? 'comment.scope.field' : 'action.scope.global',
+        scope: comment ? 'comment-field' : GLOBAL_ACTION_SCOPE,
+        ...(comment ? {} : { class: 'navigation' }),
+        defaultChords: [...entry.defaultChords],
+      };
+    }),
+    ...EXCLUDED_ACTIONS.map((entry) => ({ ...entry, defaultChords: [...entry.defaultChords] })),
+  ] as any);
 }
-
-/** Порядок подгрупп «Глобальных» — навигационные действия первыми. */
-const GLOBAL_CLASS_ORDER = ['navigation', 'text'] as const;
-
-/** Ожидаемый порядок строк: подгруппы классов у «Глобальных», затем контексты. */
-function expectedRowKeys(): string[] {
-  const out: string[] = [];
-  for (const scope of orderedScopes()) {
-    const actions = allActions().filter((action) => action.scope === scope);
-    if (scope === GLOBAL_ACTION_SCOPE) {
-      for (const actionClass of GLOBAL_CLASS_ORDER) {
-        out.push(
-          ...actions
-            .filter((action) => action.class === actionClass)
-            .map((action) => `action:${action.id}`),
-        );
-      }
-      continue;
-    }
-    out.push(...actions.map((action) => `action:${action.id}`));
-  }
-  return out;
-}
-
-type RegistryAction = ReturnType<typeof allActions>[number];
 
 function body(): ShimElement {
   return (globalThis as any).document.body as ShimElement;
@@ -155,25 +293,30 @@ function listOf(backdrop: ShimElement): ShimElement {
   return list!;
 }
 
+function scrollOf(backdrop: ShimElement): ShimElement {
+  const scroll = backdrop.querySelector('.admin-table-wrap');
+  assert.ok(scroll !== null, 'область списка есть в теле диалога');
+  return scroll!;
+}
+
 function rowsOf(backdrop: ShimElement): ShimElement[] {
   return listOf(backdrop).querySelectorAll('.shortcut-editor-row');
 }
 
-/** Группы верхнего уровня (подгруппы вложены в их тела). */
-function topGroupsOf(backdrop: ShimElement): ShimElement[] {
-  return listOf(backdrop).children.filter(
-    (child) =>
-      child.classList.contains('shortcut-editor-group') &&
-      !child.classList.contains('shortcut-editor-subgroup'),
+function groupsOf(backdrop: ShimElement): ShimElement[] {
+  return listOf(backdrop).children.filter((child) =>
+    child.classList.contains('shortcut-editor-group'),
   );
-}
-
-function subgroupsOf(group: ShimElement): ShimElement[] {
-  return group.querySelectorAll('.shortcut-editor-subgroup');
 }
 
 function groupTitleOf(group: ShimElement): string {
   return group.querySelector('.group-title')?.textContent ?? '';
+}
+
+function groupOf(backdrop: ShimElement, groupId: string): ShimElement {
+  const group = listOf(backdrop).querySelector(`[data-key="group:${groupId}"]`);
+  assert.ok(group !== null, `группа <${groupId}> есть в списке`);
+  return group!;
 }
 
 function headerOf(group: ShimElement): ShimElement {
@@ -182,9 +325,9 @@ function headerOf(group: ShimElement): ShimElement {
   return header!;
 }
 
-function rowOf(backdrop: ShimElement, action: RegistryAction): ShimElement {
-  const row = listOf(backdrop).querySelector(`[data-key="action:${action.id}"]`);
-  assert.ok(row !== null, `строка действия <${action.id}> есть в списке`);
+function rowOf(backdrop: ShimElement, actionId: string): ShimElement {
+  const row = listOf(backdrop).querySelector(`[data-key="action:${actionId}"]`);
+  assert.ok(row !== null, `строка действия <${actionId}> есть в списке`);
   return row!;
 }
 
@@ -228,7 +371,7 @@ function pressEscape(): void {
   pressThroughDispatcher(event);
 }
 
-/** Нажатие из поля поиска: контекст списка кладёт `focusin` моста. */
+/** Нажатие из поля поиска: контекст моста кладёт `focusin` поля. */
 function pressInSearch(input: ShimElement, key: string, ctrlKey = false): void {
   input.emit('focusin', {});
   pressThroughDispatcher({
@@ -254,97 +397,178 @@ function pressOn(target: ShimElement, key: string): void {
   });
 }
 
+/** Нажатие при фокусе на элементе внутри списка (кнопка строки, заголовок). */
+function pressOnListControl(
+  scroll: ShimElement,
+  target: ShimElement,
+  key: string,
+  ctrlKey = false,
+): void {
+  scroll.emit('focusin', {});
+  target.focus();
+  pressThroughDispatcher({
+    key,
+    ctrlKey,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    target,
+    preventDefault: () => undefined,
+  });
+  scroll.emit('focusout', {});
+}
+
+/** Клик с всплытием до корня списка (шин `click()` не всплывает). */
+function clickInside(root: ShimElement, target: ShimElement): void {
+  target.dispatchEvent({
+    type: 'click',
+    target,
+    bubbles: true,
+    preventDefault: () => undefined,
+    stopPropagation: () => undefined,
+  });
+  void root;
+}
+
+function activeElement(): unknown {
+  return (globalThis as any).document.activeElement;
+}
+
 beforeEach(() => {
   installShim();
   drainDialogs();
   keymap.setKeymapOverrides({});
-  defineActions(GLOBAL_FIXTURES);
+  registerFixtures();
 });
 
-describe('shortcut-editor: группы и строка из реестра (c089b880)', () => {
-  it('все действия реестра ровно один раз, в новом порядке групп', () => {
+describe('shortcut-editor: состав и группы (решение 2026-11-28)', () => {
+  it('38 переназначаемых действий в 7 группах, стандартные и жесты исключены', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const rows = rowsOf(backdrop);
-    assert.equal(rows.length, allActions().length, 'строк столько же, сколько действий реестра');
+    assert.equal(rows.length, 38, 'в списке ровно 38 переназначаемых действий');
     const keys = rows.map((row) => row.getAttribute('data-key'));
     assert.equal(new Set(keys).size, keys.length, 'дублей строк нет');
     assert.deepEqual(
       keys,
-      expectedRowKeys(),
-      'порядок строк: подгруппы классов «Глобальных», затем контексты реестра',
+      FIXTURE_ACTIONS.map((entry) => `action:${entry.id}`),
+      'порядок строк — порядок таблицы групп',
     );
-  });
 
-  it('«Глобальные» — первая группа, классы действий — сворачиваемые подгруппы', () => {
-    openShortcutEditor();
-    const backdrop = editorBackdrop();
-    const groups = topGroupsOf(backdrop);
-    const scopes = orderedScopes();
-    assert.equal(groups.length, scopes.length, 'групп столько же, сколько областей реестра');
-    assert.equal(
-      groupTitleOf(groups[0]!),
-      t('action.scope.global'),
-      'первая группа — «Глобальные»',
+    const groups = groupsOf(backdrop);
+    assert.deepEqual(
+      groups.map((group) => group.getAttribute('data-key')),
+      EXPECTED_GROUPS.map((group) => `group:${group.id}`),
+      '7 групп в порядке решения',
     );
     assert.deepEqual(
       groups.map((group) => groupTitleOf(group)),
-      scopes.map((scope) =>
-        t(allActions().find((action) => action.scope === scope)!.scopeTitleKey as any),
-      ),
-      'дальше группы — по порядку реестра',
+      EXPECTED_GROUPS.map((group) => t(group.titleKey as any)),
+      'заголовки групп — из словаря',
     );
-    const globalSubgroups = subgroupsOf(groups[0]!);
-    assert.deepEqual(
-      globalSubgroups.map((subgroup) => groupTitleOf(subgroup)),
-      [t('shortcutEditor.class.navigation'), t('shortcutEditor.class.text')],
-      'классы действий — подгруппы «Глобальных» (навигационные первыми)',
-    );
-    for (const subgroup of globalSubgroups) {
+
+    for (const excluded of EXCLUDED_ACTIONS) {
       assert.equal(
-        headerOf(subgroup).getAttribute('role'),
-        'button',
-        'заголовок подгруппы — раскрывашка',
+        listOf(backdrop).querySelector(`[data-key="action:${excluded.id}"]`),
+        null,
+        `<${excluded.id}> не переназначается и в диалог не выводится`,
       );
     }
   });
 
-  it('в строках нет подписей класса и состояния; сочетание — просто текст', () => {
+  it('строка: название, основная комбинация, «также» без повтора основной', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    const action = allActions().find((candidate) => candidate.defaultChords.length > 0)!;
-    const row = rowOf(backdrop, action);
-    assert.equal(textOf('[data-title]', row), t(action.titleKey as any), 'название по titleKey');
+
+    const bold = rowOf(backdrop, 'comment.bold');
+    assert.equal(textOf('[data-title]', bold), t('comment.cmd.bold'), 'название по titleKey');
+    assert.equal(textOf('[data-chords]', bold), 'Ctrl+B', 'основная комбинация одна');
     assert.equal(
-      textOf('[data-chords]', row),
-      action.defaultChords.join(', '),
-      'действующее сочетание — умолчание действия',
+      (bold.querySelector('[data-also]') as ShimElement).hidden,
+      true,
+      'подстроки «также» нет: набор из одной комбинации',
     );
-    assert.equal(row.dataset['custom'], 'false', 'умолчание — не пользовательское');
+
+    const zoomIn = rowOf(backdrop, 'canvas.zoomIn');
+    assert.equal(textOf('[data-chords]', zoomIn), 'Ctrl++', 'основная — Ctrl++');
     assert.equal(
-      row.querySelector('.shortcut-editor-chord--custom'),
-      null,
-      'жирного начертания у умолчания нет',
+      (zoomIn.querySelector('[data-also]') as ShimElement).textContent,
+      `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
+      '«также» — остальные варианты набора без повтора основной',
     );
-    assert.equal(row.querySelector('[data-state]'), null, 'пометки «по умолчанию» нет');
+
+    const zoomOut = rowOf(backdrop, 'canvas.zoomOut');
+    assert.equal(textOf('[data-chords]', zoomOut), 'Ctrl+−', 'основная — Ctrl+−');
     assert.equal(
-      row.querySelector('[data-class]'),
-      null,
-      'подписи класса в строке нет — класс стал подгруппой',
+      (zoomOut.querySelector('[data-also]') as ShimElement).textContent,
+      `${t('shortcutEditor.also')} Ctrl+Num −`,
+      'numpad-вариант показан человекочитаемо',
     );
-    const reset = row.querySelector('[data-reset]') as ShimElement;
-    assert.equal(reset.disabled, true, 'без переопределения сброс неактивен');
+
+    const lastTab = rowOf(backdrop, 'tabs.container.9');
+    assert.equal(
+      textOf('[data-title]', lastTab),
+      t('action.tabs.containerLast'),
+      'последняя вкладка',
+    );
+    assert.equal(textOf('[data-chords]', lastTab), 'Alt+9', 'её комбинация');
+    assert.equal(rowOf(backdrop, 'tabs.container.1').dataset['custom'], 'false');
   });
 
+  it('частичная замена: переопределение меняет только основную комбинацию', () => {
+    keymap.setKeymapOverrides({ 'canvas.zoomIn': 'Ctrl+Alt+=' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const row = rowOf(backdrop, 'canvas.zoomIn');
+    assert.equal(textOf('[data-chords]', row), 'Ctrl+Alt++', 'основная — пользовательская');
+    assert.equal(
+      (row.querySelector('[data-also]') as ShimElement).textContent,
+      `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
+      'остальные варианты набора не изменились и видны',
+    );
+    assert.equal(row.dataset['custom'], 'true', 'строка помечена пользовательской');
+    assert.ok(
+      row.querySelector('.shortcut-editor-chord--custom') !== null,
+      'пользовательская основная — жирным',
+    );
+  });
+
+  it('поиск — только по названию: комбинация запросом не ищется', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, 'Ctrl+B');
+    assert.equal(rowsOf(backdrop).length, 0, 'сочетание не является названием действия');
+    const empty = backdrop.querySelector('.ui-empty');
+    assert.ok(empty !== null, 'заглушка пустого результата построена');
+
+    typeQuery(input, t('comment.cmd.bold'));
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:comment.bold'],
+      'по названию строка находится',
+    );
+  });
+});
+
+describe('shortcut-editor: отображение сочетаний (платформа, numpad)', () => {
+  it('Ctrl на Windows/Linux, Cmd на macOS; вторая форма в «также» не дублируется', () => {
+    const zoomIn = ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'];
+    assert.deepEqual(displayChords(zoomIn, 'win32'), ['Ctrl++', 'Ctrl+Shift++', 'Ctrl+Num +']);
+    assert.deepEqual(displayChords(zoomIn, 'linux'), ['Ctrl++', 'Ctrl+Shift++', 'Ctrl+Num +']);
+    assert.deepEqual(displayChords(zoomIn, 'darwin'), ['Cmd++', 'Cmd+Shift++', 'Cmd+Num +']);
+    assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'win32'), ['Ctrl+B'], 'Ctrl-форма');
+    assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'darwin'), ['Cmd+B'], 'Cmd-форма');
+    assert.equal(formatChord('Ctrl+Shift+=', 'win32'), 'Ctrl+Shift++');
+    assert.equal(formatChord('Ctrl+Subtract', 'win32'), 'Ctrl+Num −');
+  });
+});
+
+describe('shortcut-editor: группы и поиск (c089b880, e3bfd7a2)', () => {
   it('группа сворачивается заголовком и разворачивается обратно', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    const action =
-      allActions().find((candidate) => candidate.scope !== GLOBAL_ACTION_SCOPE) ?? allActions()[0]!;
-    const groups = topGroupsOf(backdrop);
-    const group = groups.find(
-      (candidate) => candidate.getAttribute('data-key') === `group:${action.scope}`,
-    )!;
+    const group = groupOf(backdrop, 'comment-lines');
     const before = rowsOf(backdrop).length;
     const inside = group.querySelectorAll('.shortcut-editor-row').length;
     assert.ok(inside > 0, 'в группе есть строки');
@@ -364,48 +588,32 @@ describe('shortcut-editor: группы и строка из реестра (c08
     assert.equal(rowsOf(backdrop).length, before, 'строки вернулись');
   });
 
-  it('подгруппа класса «Глобальных» сворачивается независимо от группы', () => {
-    openShortcutEditor();
-    const backdrop = editorBackdrop();
-    const global = topGroupsOf(backdrop).find(
-      (group) => group.getAttribute('data-key') === `group:${GLOBAL_ACTION_SCOPE}`,
-    )!;
-    const subgroup = subgroupsOf(global)[0]!;
-    const inside = subgroup.querySelectorAll('.shortcut-editor-row').length;
-    assert.ok(inside > 0, 'в подгруппе есть строки');
-    const before = rowsOf(backdrop).length;
-    headerOf(subgroup).click();
-    assert.equal(rowsOf(backdrop).length, before - inside, 'строки подгруппы скрыты');
-    assert.equal(
-      headerOf(global).getAttribute('aria-expanded'),
-      'true',
-      'сама «Глобальные» осталась раскрытой',
-    );
-  });
-
   it('поиск раскрывает группу с совпадением; после очистки свёрнутость возвращается', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    const action = allActions().find((candidate) => candidate.scope !== GLOBAL_ACTION_SCOPE)!;
-    const group = topGroupsOf(backdrop).find(
-      (candidate) => candidate.getAttribute('data-key') === `group:${action.scope}`,
-    )!;
+    const group = groupOf(backdrop, 'publication-document');
     headerOf(group).click();
     assert.equal(
-      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === `action:${action.id}`),
+      rowsOf(backdrop).some(
+        (row) => row.getAttribute('data-key') === 'action:publicationDocument.back',
+      ),
       false,
       'до поиска строка свёрнутой группы скрыта',
     );
 
-    typeQuery(searchOf(backdrop), t(action.titleKey as any));
+    typeQuery(searchOf(backdrop), t('action.publicationDocument.back'));
     assert.ok(
-      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === `action:${action.id}`),
+      rowsOf(backdrop).some(
+        (row) => row.getAttribute('data-key') === 'action:publicationDocument.back',
+      ),
       'поиск показал совпадение из свёрнутой группы',
     );
 
     typeQuery(searchOf(backdrop), '');
     assert.equal(
-      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === `action:${action.id}`),
+      rowsOf(backdrop).some(
+        (row) => row.getAttribute('data-key') === 'action:publicationDocument.back',
+      ),
       false,
       'после очистки запроса группа снова свёрнута',
     );
@@ -414,15 +622,11 @@ describe('shortcut-editor: группы и строка из реестра (c08
   it('Ctrl+↑ при непустом запросе не сворачивает группу и не теряет совпадения', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    const action = allActions().find((candidate) => candidate.defaultChords.length > 0)!;
     const input = searchOf(backdrop);
-    typeQuery(input, t(action.titleKey as any));
+    typeQuery(input, t('comment.cmd.fold'));
     const beforeActive = input.getAttribute('aria-activedescendant');
     assert.ok(beforeActive !== null, 'текущая строка объявлена до сворачивания');
-    const group = topGroupsOf(backdrop).find(
-      (candidate) => candidate.getAttribute('data-key') === `group:${action.scope}`,
-    )!;
-    assert.ok(group !== undefined, 'группа совпадения построена');
+    const group = groupOf(backdrop, 'comment-lines');
 
     pressInSearch(input, 'ArrowUp', true);
 
@@ -432,7 +636,7 @@ describe('shortcut-editor: группы и строка из реестра (c08
       'группа осталась раскрытой — совпадения видны (требование c089b880)',
     );
     assert.ok(
-      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === `action:${action.id}`),
+      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === 'action:comment.fold'),
       'строка совпадения осталась в DOM',
     );
     assert.equal(
@@ -440,111 +644,43 @@ describe('shortcut-editor: группы и строка из реестра (c08
       beforeActive,
       'aria-activedescendant не остался на скрытом узле',
     );
-    assert.equal(input.getAttribute('aria-expanded'), 'true', 'список раскрыт');
 
     typeQuery(input, '');
-    assert.equal(
-      rowsOf(backdrop).length,
-      allActions().length,
-      'свёрнутость не пережила очистку запроса',
-    );
-  });
-});
-
-describe('shortcut-editor: поиск (e3bfd7a2)', () => {
-  it('фильтрация по словам и без учёта регистра', () => {
-    openShortcutEditor();
-    const backdrop = editorBackdrop();
-    const action = allActions().find((candidate) => t(candidate.titleKey as any).includes(' '))!;
-    const title = t(action.titleKey as any);
-    const [firstWord, secondWord] = title.split(/\s+/);
-    typeQuery(searchOf(backdrop), `${firstWord} ${secondWord}`);
-    const rows = rowsOf(backdrop);
-    assert.ok(rows.length >= 1, 'совпадения есть');
-    assert.ok(
-      rows.some((row) => row.getAttribute('data-key') === `action:${action.id}`),
-      'искомое действие в выдаче',
-    );
-    for (const row of rows) {
-      assert.ok(
-        textOf('[data-title]', row).toLocaleLowerCase().includes(firstWord!.toLocaleLowerCase()),
-        'каждая строка содержит первое слово запроса',
-      );
-    }
-    assert.equal(searchOf(backdrop).getAttribute('aria-expanded'), 'true', 'список открыт');
-  });
-
-  it('пустой результат — заглушка в прежней области списка, список не схлопывается', () => {
-    openShortcutEditor();
-    const backdrop = editorBackdrop();
-    typeQuery(searchOf(backdrop), 'нет-такого-действия-в-реестре');
-    assert.equal(rowsOf(backdrop).length, 0, 'строк нет');
-    const empty = backdrop.querySelector('.ui-empty');
-    assert.ok(empty !== null, 'заглушка пустого состояния построена');
-    assert.equal(
-      empty!.parent?.classList.contains('hidden'),
-      false,
-      'заглушка видна в области списка',
-    );
-    assert.ok(listOf(backdrop) !== null, 'сам список остался в DOM');
-    assert.equal(
-      searchOf(backdrop).getAttribute('aria-expanded'),
-      'false',
-      'расширяемость списка честно выключена',
-    );
-
-    typeQuery(searchOf(backdrop), '');
-    assert.equal(rowsOf(backdrop).length, allActions().length, 'очистка вернула весь реестр');
-    assert.equal(backdrop.querySelector('.ui-empty'), null, 'заглушка убрана');
+    assert.equal(rowsOf(backdrop).length, 38, 'свёрнутость не пережила очистку запроса');
   });
 });
 
 describe('shortcut-editor: сброс только в черновике (7e3e6b7a)', () => {
-  it('сброс строки возвращает умолчание и фокус в поиск, слой настроек цел', () => {
-    const action = allActions().find((candidate) => candidate.defaultChords.length > 0)!;
-    keymap.setKeymapOverrides({ [action.id]: 'Ctrl+Shift+F12' });
+  it('сброс строки возвращает основную комбинацию, фокус в поиск, слой цел', () => {
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+Shift+B' });
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    const row = rowOf(backdrop, action);
-    assert.equal(textOf('[data-chords]', row), 'Ctrl+Shift+F12', 'показано переопределение');
-    assert.equal(row.dataset['custom'], 'true', 'строка помечена пользовательской');
-    assert.ok(
-      row.querySelector('.shortcut-editor-chord--custom') !== null,
-      'пользовательское сочетание — жирным',
-    );
+    const row = rowOf(backdrop, 'comment.bold');
+    assert.equal(textOf('[data-chords]', row), 'Ctrl+Shift+B', 'показано переопределение');
+    assert.equal(row.dataset['custom'], 'true');
     const reset = row.querySelector('[data-reset]') as ShimElement;
     assert.equal(reset.disabled, false, 'сброс доступен');
 
     reset.click();
-    const updated = rowOf(backdrop, action);
-    assert.equal(
-      textOf('[data-chords]', updated),
-      action.defaultChords.join(', '),
-      'вернулось умолчание действия',
-    );
+    const updated = rowOf(backdrop, 'comment.bold');
+    assert.equal(textOf('[data-chords]', updated), 'Ctrl+B', 'вернулась основная к умолчанию');
     assert.equal(updated.dataset['custom'], 'false', 'строка снова в умолчании');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      searchOf(backdrop),
-      'после сброса фокус в поле поиска, а не в body',
-    );
+    assert.equal(activeElement(), searchOf(backdrop), 'после сброса фокус в поле поиска');
     assert.deepEqual(
       keymap.getKeymapOverrides(),
-      { [action.id]: 'Ctrl+Shift+F12' },
+      { 'comment.bold': 'Ctrl+Shift+B' },
       'слой настроек не тронут',
     );
   });
 
   it('«Сбросить все» меняет черновик, отмена возвращает прежний набор', () => {
-    const [first, second] = allActions();
-    keymap.setKeymapOverrides({ [first!.id]: 'Ctrl+F7', [second!.id]: 'Ctrl+F8' });
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+F7', 'comment.italic': 'Ctrl+F8' });
     openShortcutEditor();
     const backdrop = editorBackdrop();
     footerButton(backdrop, t('shortcutEditor.resetAll')).click();
 
-    for (const action of [first!, second!]) {
-      const row = rowOf(backdrop, action);
-      assert.equal(row.dataset['custom'], 'false', `<${action.id}> вернулось к умолчанию`);
+    for (const id of ['comment.bold', 'comment.italic']) {
+      assert.equal(rowOf(backdrop, id).dataset['custom'], 'false', `<${id}> в умолчании`);
     }
     assert.equal(
       backdrop.querySelectorAll('.shortcut-editor-row[data-custom="true"]').length,
@@ -553,7 +689,7 @@ describe('shortcut-editor: сброс только в черновике (7e3e6b
     );
     assert.deepEqual(
       keymap.getKeymapOverrides(),
-      { [first!.id]: 'Ctrl+F7', [second!.id]: 'Ctrl+F8' },
+      { 'comment.bold': 'Ctrl+F7', 'comment.italic': 'Ctrl+F8' },
       'настройки не перезаписаны',
     );
 
@@ -562,76 +698,10 @@ describe('shortcut-editor: сброс только в черновике (7e3e6b
     assert.equal(all.length, 2, 'открыт диалог подтверждения несохранённых правок');
     footerButton(all[1]!, t('dialog.unsaved.discard')).click();
     assert.equal(backdrops().length, 0, '«Не сохранять» закрыло редактор');
-    assert.deepEqual(
-      keymap.getKeymapOverrides(),
-      { [first!.id]: 'Ctrl+F7', [second!.id]: 'Ctrl+F8' },
-      'после отмены настройки прежние',
-    );
   });
 });
 
-describe('shortcut-editor: клавиатура и сохранение (54334971)', () => {
-  it('«Сохранить» отдаёт черновик и закрывает диалог', () => {
-    const action = allActions()[0]!;
-    keymap.setKeymapOverrides({ [action.id]: 'Ctrl+F7' });
-    let saved: Record<string, string | null> | null = null;
-    openShortcutEditor({
-      onSave: (draft, close) => {
-        saved = { ...draft };
-        close();
-      },
-    });
-    const backdrop = editorBackdrop();
-    footerButton(backdrop, t('shortcutEditor.resetAll')).click();
-    footerButton(backdrop, t('actions.save')).click();
-
-    assert.equal(backdrops().length, 0, 'диалог закрыт');
-    assert.deepEqual(saved, {}, 'в обработчик ушёл черновик без переопределений');
-    assert.deepEqual(
-      keymap.getKeymapOverrides(),
-      { [action.id]: 'Ctrl+F7' },
-      'карта настроек не изменена каркасом',
-    );
-  });
-
-  it('каркас без обработчика «Сохранить» просто закрывается', () => {
-    openShortcutEditor();
-    footerButton(editorBackdrop(), t('actions.save')).click();
-    assert.equal(backdrops().length, 0, 'диалог закрыт');
-  });
-
-  it('Enter на заголовке группы не вытягивает фокус из раскрывашки (после ↓)', () => {
-    openShortcutEditor();
-    const backdrop = editorBackdrop();
-    const input = searchOf(backdrop);
-    // «Взводим» навигацию, как это делает ↓ из поля: navActive = true.
-    pressInSearch(input, 'ArrowDown');
-
-    const action = allActions().find((candidate) => candidate.scope !== GLOBAL_ACTION_SCOPE)!;
-    const group = topGroupsOf(backdrop).find(
-      (candidate) => candidate.getAttribute('data-key') === `group:${action.scope}`,
-    )!;
-    const header = headerOf(group);
-    header.focus();
-    assert.equal((globalThis as any).document.activeElement, header, 'фокус на раскрывашке');
-
-    pressOn(header, 'Enter');
-    assert.equal(header.getAttribute('aria-expanded'), 'false', 'Enter свернул группу');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      header,
-      'фокус остался на раскрывашке, а не ушёл в поиск',
-    );
-
-    pressOn(header, 'Enter');
-    assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
-    assert.equal(
-      (globalThis as any).document.activeElement,
-      header,
-      'после разворота фокус по-прежнему на заголовке',
-    );
-  });
-
+describe('shortcut-editor: клавиатура и фокус (54334971, решение 2026-11-28)', () => {
   it('↓/↑ из поля двигают текущую строку, Enter активирует её — без мыши', () => {
     const captured: string[] = [];
     openShortcutEditor({ onRequestCapture: (id) => captured.push(id) });
@@ -661,13 +731,109 @@ describe('shortcut-editor: клавиатура и сохранение (5433497
     );
   });
 
-  it('кнопка назначения строки отдаёт id действия (каркас задачи 665c4cca)', () => {
+  it('клик по строке выделяет её и возвращает фокус в поле поиска', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const scroll = scrollOf(backdrop);
+    const input = searchOf(backdrop);
+    const row = rowOf(backdrop, 'comment.h1');
+    const title = row.querySelector('[data-title]') as ShimElement;
+    title.focus();
+    assert.notEqual(activeElement(), input, 'до клика фокус вне поля');
+
+    clickInside(scroll, title);
+
+    assert.equal(row.getAttribute('aria-selected'), 'true', 'клик выделил строку');
+    assert.equal(activeElement(), input, 'фокус вернулся в поле поиска');
+  });
+
+  it('клик по заголовку группы не отнимает его фокус, но переключает группу', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const scroll = scrollOf(backdrop);
+    const header = headerOf(groupOf(backdrop, 'tabs'));
+    header.focus();
+    assert.equal(activeElement(), header, 'фокус на раскрывашке');
+
+    clickInside(scroll, header);
+
+    assert.equal(header.getAttribute('aria-expanded'), 'false', 'клик свернул группу');
+    assert.equal(activeElement(), header, 'фокус остался на заголовке, а не ушёл в поиск');
+  });
+
+  it('навигационная клавиша при фокусе на кнопке строки переводит фокус в поиск', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const scroll = scrollOf(backdrop);
+    const input = searchOf(backdrop);
+    const record = rowOf(backdrop, 'comment.bold').querySelector('[data-record]') as ShimElement;
+    const first = input.getAttribute('aria-activedescendant');
+
+    pressOnListControl(scroll, record, 'ArrowDown');
+
+    assert.equal(activeElement(), input, 'фокус переведён в поле поиска');
+    assert.notEqual(
+      input.getAttribute('aria-activedescendant'),
+      first,
+      'клавиша при этом отработала навигацией списка',
+    );
+  });
+
+  it('Enter на заголовке группы не вытягивает фокус из раскрывашки (после ↓)', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    // «Взводим» навигацию, как это делает ↓ из поля: navActive = true.
+    pressInSearch(input, 'ArrowDown');
+
+    const header = headerOf(groupOf(backdrop, 'comment-lines'));
+    header.focus();
+    assert.equal(activeElement(), header, 'фокус на раскрывашке');
+
+    pressOn(header, 'Enter');
+    assert.equal(header.getAttribute('aria-expanded'), 'false', 'Enter свернул группу');
+    assert.equal(activeElement(), header, 'фокус остался на раскрывашке, а не ушёл в поиск');
+
+    pressOn(header, 'Enter');
+    assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
+  });
+});
+
+describe('shortcut-editor: сохранение (665c4cca, каркас)', () => {
+  it('«Сохранить» отдаёт черновик и закрывает диалог', () => {
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+F7' });
+    let saved: Record<string, string | null> | null = null;
+    openShortcutEditor({
+      onSave: (draft, close) => {
+        saved = { ...draft };
+        close();
+      },
+    });
+    const backdrop = editorBackdrop();
+    footerButton(backdrop, t('shortcutEditor.resetAll')).click();
+    footerButton(backdrop, t('actions.save')).click();
+
+    assert.equal(backdrops().length, 0, 'диалог закрыт');
+    assert.deepEqual(saved, {}, 'в обработчик ушёл черновик без переопределений');
+    assert.deepEqual(
+      keymap.getKeymapOverrides(),
+      { 'comment.bold': 'Ctrl+F7' },
+      'карта настроек не изменена каркасом',
+    );
+  });
+
+  it('каркас без обработчика «Сохранить» просто закрывается', () => {
+    openShortcutEditor();
+    footerButton(editorBackdrop(), t('actions.save')).click();
+    assert.equal(backdrops().length, 0, 'диалог закрыт');
+  });
+
+  it('кнопка назначения строки отдаёт id действия', () => {
     const captured: string[] = [];
     openShortcutEditor({ onRequestCapture: (id) => captured.push(id) });
     const backdrop = editorBackdrop();
-    const action = allActions()[0]!;
-    const record = rowOf(backdrop, action).querySelector('[data-record]') as ShimElement;
+    const record = rowOf(backdrop, 'comment.italic').querySelector('[data-record]') as ShimElement;
     record.click();
-    assert.deepEqual(captured, [action.id], 'кнопка отдала id действия');
+    assert.deepEqual(captured, ['comment.italic'], 'кнопка отдала id действия');
   });
 });

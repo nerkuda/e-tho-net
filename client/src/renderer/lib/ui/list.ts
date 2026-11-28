@@ -61,6 +61,7 @@ import {
   nextNavIndex,
   pickSpatialTarget,
   resolveNavAction,
+  type NavAction,
   type NavBox,
   type NavKeyModifiers,
 } from './nav-core.js';
@@ -116,6 +117,14 @@ export interface ListNavAdapter<E> {
    * Вернула `true` — клавиша обработана, базовые правила не применяются.
    */
   onKey?(key: string, event: ListNavKeyEvent): boolean;
+  /**
+   * Навигационная клавиша (↑/↓, Home/End, PgUp/PgDn, активация, свёртка)
+   * ОБРАБОТАНА списком. Адаптер может перевести фокус в своё поле ввода: после
+   * клика/`Tab` фокус бывает на кнопке строки или заголовке группы, а набор
+   * запроса и клавиатурный маршрут продолжаются в поле (решение заказчика
+   * 2026-11-28, редактор сочетаний `5d756190`). Не задано — поведение прежнее.
+   */
+  onNavKey?(): void;
   /** Клик внутри корня; адаптер сам решает, что сделать текущим. */
   onClick?(target: HTMLElement): void;
   /** Клик вне корня (навигация гаснет — перерисовка не тянет фокус назад). */
@@ -450,6 +459,13 @@ export function createListNav<E>(
     // при фокусе на контроле остаются списку.
     if (action === 'activate' && isFromNestedControl(root, target)) return false;
     navActive = true;
+    const handled = runNavAction(action, event);
+    if (handled) adapter.onNavKey?.();
+    return handled;
+  };
+
+  /** Базовые правила списка для одного навигационного действия. */
+  const runNavAction = (action: NavAction, event: KeyboardEvent): boolean => {
     const useSpatial = spatial();
     switch (action) {
       case 'up':

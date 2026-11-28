@@ -1,31 +1,51 @@
 {
   "name": "5d756190-shortcut-editor",
-  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задача 5d756190, элемент 2b84929e, версия 0.17.1): группы из реестра крупным шрифтом и сворачиваемые, подгруппы классов, поиск по названию, полный клавиатурный набор списка из поля поиска, сброс строки и «Сбросить все» ТОЛЬКО в черновике, Enter на вложенной кнопке строки не активирует строку. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en. Запись сочетаний/конфликты/сохранение карты — задачи 665c4cca/74ebd295: здесь проверяется, что каркас ничего не пишет на сервер.",
+  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задача 5d756190, элемент 2b84929e, версия 0.17.1): 38 переназначаемых действий в 7 группах по решению заказчика 2026-11-28 — только переназначаемые команды, без стандартных сочетаний и жестов; группа крупнее строк и сворачиваемая; строка — основная комбинация и подстрока «также: …»; поиск только по названию; полный клавиатурный набор списка из поля поиска; фокус после клика по строке возвращается в поиск, клик по заголовку группы его не отнимает; сброс строки и «Сбросить все» ТОЛЬКО в черновике. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en. Запись сочетаний/конфликты/сохранение карты — задачи 665c4cca/74ebd295: здесь проверяется, что каркас ничего не пишет на сервер.",
   "timeout": 240000,
   "texts": {
     "editorTitle": {
       "ru": "Редактор сочетаний клавиш",
       "en": "Keyboard shortcuts editor"
     },
-    "globalGroup": {
-      "ru": "Глобальные",
-      "en": "Global"
+    "groupPanelJumps": {
+      "ru": "Навигация по панелям",
+      "en": "Panel navigation"
     },
-    "subgroupNavigation": {
-      "ru": "Навигационные",
-      "en": "Navigation"
+    "groupCanvasZoom": {
+      "ru": "Масштаб карты",
+      "en": "Map zoom"
     },
-    "subgroupText": {
-      "ru": "Текстовые",
-      "en": "Text"
+    "groupCommentFormat": {
+      "ru": "Комментарий: оформление",
+      "en": "Comment: formatting"
+    },
+    "groupCommentBlocks": {
+      "ru": "Комментарий: заголовки и блоки",
+      "en": "Comment: headings and blocks"
+    },
+    "groupCommentLines": {
+      "ru": "Комментарий: строки и разделы",
+      "en": "Comment: lines and sections"
+    },
+    "groupTabs": {
+      "ru": "Вкладки активной области",
+      "en": "Active area tabs"
+    },
+    "groupPublicationDocument": {
+      "ru": "Документ публикации",
+      "en": "Publication document"
+    },
+    "alsoPrefix": {
+      "ru": "также:",
+      "en": "also:"
     },
     "recordLabel": {
       "ru": "Назначить",
       "en": "Assign"
     },
     "searchWord": {
-      "ru": "Копировать",
-      "en": "Copy"
+      "ru": "Заголовок",
+      "en": "Heading"
     },
     "emptyWord": {
       "ru": "нет-такого-действия",
@@ -141,18 +161,26 @@
       "expect": "{{text:editorTitle}}"
     },
     {
-      "name": "global-group-first",
-      "probe": "document.querySelector('.dialog-backdrop [data-key^=\"group:\"] .group-title')?.textContent ?? null",
-      "expect": "{{text:globalGroup}}"
+      "name": "first-group-panel-jumps",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:panel-jumps\"]'); return { title: g?.querySelector('.group-title')?.textContent ?? null, first: document.querySelector('.dialog-backdrop [data-key^=\"group:\"]') === g }; })()",
+      "expect": {
+        "title": "{{text:groupPanelJumps}}",
+        "first": true
+      }
     },
     {
-      "name": "subgroups-present",
-      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:global\"]'); if (!g) return null; const titles = [...g.querySelectorAll('.shortcut-editor-subgroup .group-title')].map((n) => n.textContent); const headers = [...g.querySelectorAll('.shortcut-editor-subgroup .group-header')]; return { navigation: titles.includes('{{text:subgroupNavigation}}'), text: titles.includes('{{text:subgroupText}}'), collapsible: headers.length > 0 && headers.every((h) => h.getAttribute('role') === 'button' && h.getAttribute('aria-expanded') === 'true') }; })()",
+      "name": "groups-order-and-collapsible",
+      "probe": "(() => { const groups = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]')]; const expected = ['{{text:groupPanelJumps}}', '{{text:groupCanvasZoom}}', '{{text:groupCommentFormat}}', '{{text:groupCommentBlocks}}', '{{text:groupCommentLines}}', '{{text:groupTabs}}', '{{text:groupPublicationDocument}}']; const titles = groups.map((g) => g.querySelector('.group-title')?.textContent ?? ''); const headers = groups.map((g) => g.querySelector('.group-header')); return { count: groups.length, sameOrder: JSON.stringify(titles) === JSON.stringify(expected), collapsible: headers.length > 0 && headers.every((h) => h?.getAttribute('role') === 'button' && h?.getAttribute('aria-expanded') === 'true') }; })()",
       "expect": {
-        "navigation": true,
-        "text": true,
+        "count": 7,
+        "sameOrder": true,
         "collapsible": true
       }
+    },
+    {
+      "name": "no-standard-or-gesture-rows",
+      "probe": "(() => ['app.copyThought', 'panel.next', 'comment.find', 'comment.save', 'imageZoom.toggle'].filter((id) => document.querySelector(`.dialog-backdrop [data-key=\"action:${id}\"]`) !== null))()",
+      "expect": []
     },
     {
       "name": "no-state-or-class-labels",
@@ -175,12 +203,12 @@
       "name": "group-collapse",
       "eval": {
         "name": "collapseGroup",
-        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
+        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
       }
     },
     {
       "name": "group-collapsed",
-      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"]'); return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, rows: g?.querySelectorAll('[role=\"option\"]').length ?? -1 }; })()",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"]'); return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, rows: g?.querySelectorAll('[role=\"option\"]').length ?? -1 }; })()",
       "expect": {
         "expanded": "false",
         "rows": 0
@@ -190,12 +218,12 @@
       "name": "group-expand",
       "eval": {
         "name": "expandGroup",
-        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
+        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
       }
     },
     {
       "name": "group-restored",
-      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-field\"]'); const rows = g?.querySelectorAll('[role=\"option\"]').length ?? 0; return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, hasRows: rows > 0 }; })()",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"]'); const rows = g?.querySelectorAll('[role=\"option\"]').length ?? 0; return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, hasRows: rows > 0 }; })()",
       "expect": {
         "expanded": "true",
         "hasRows": true
@@ -208,7 +236,16 @@
     },
     {
       "name": "rows-total",
-      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length"
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
+      "expect": 38
+    },
+    {
+      "name": "zoom-partial-main-and-also",
+      "probe": "(() => { const r = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); return { main: r?.querySelector('[data-chords]')?.textContent ?? null, also: r?.querySelector('[data-also]')?.textContent ?? null }; })()",
+      "expect": {
+        "main": "Ctrl++",
+        "also": "{{text:alsoPrefix}} Ctrl+Shift++, Ctrl+Num +"
+      }
     },
     {
       "name": "box-height",
@@ -322,6 +359,55 @@
       }
     },
     {
+      "name": "click-row-returns-focus-to-search",
+      "click": ".dialog-backdrop [data-key=\"action:panel.jump.plex\"] [data-title]"
+    },
+    {
+      "name": "row-click-focus-and-selection",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { focusInSearch: document.activeElement === d.querySelector('input[role=\"combobox\"]'), selected: d.querySelector('[data-key=\"action:panel.jump.plex\"]')?.getAttribute('aria-selected') ?? null }; })()",
+      "expect": {
+        "focusInSearch": true,
+        "selected": "true"
+      }
+    },
+    {
+      "name": "click-group-header",
+      "click": ".dialog-backdrop [data-key=\"group:panel-jumps\"] > .group-header"
+    },
+    {
+      "name": "header-focus-kept",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const h = d.querySelector('[data-key=\"group:panel-jumps\"] > .group-header'); return { focusOnHeader: document.activeElement === h, expanded: h?.getAttribute('aria-expanded') ?? null }; })()",
+      "expect": {
+        "focusOnHeader": true,
+        "expanded": "false"
+      }
+    },
+    {
+      "name": "expand-group-back",
+      "click": ".dialog-backdrop [data-key=\"group:panel-jumps\"] > .group-header"
+    },
+    {
+      "name": "group-expanded-back",
+      "probe": "document.querySelector('.dialog-backdrop [data-key=\"group:panel-jumps\"] > .group-header')?.getAttribute('aria-expanded') ?? null",
+      "expect": "true"
+    },
+    {
+      "name": "focus-record-button",
+      "click": ".dialog-backdrop [data-key=\"action:panel.jump.editor\"] [data-record]"
+    },
+    {
+      "name": "nav-key-from-button",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "nav-key-focuses-search",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const input = d.querySelector('input[role=\"combobox\"]'); return { focusInSearch: document.activeElement === input, hasCurrent: input?.getAttribute('aria-activedescendant') !== null }; })()",
+      "expect": {
+        "focusInSearch": true,
+        "hasCurrent": true
+      }
+    },
+    {
       "name": "focus-search",
       "click": ".dialog-backdrop input[role=\"combobox\"]"
     },
@@ -370,7 +456,7 @@
     },
     {
       "name": "search-filters",
-      "probe": "(() => { const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; return { allMatch: rows.length > 0 && rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), hasTarget: rows.some((r) => r.getAttribute('data-key') === 'action:app.copyThought'), groupsKept: document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]').length > 0 }; })()",
+      "probe": "(() => { const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; return { allMatch: rows.length > 0 && rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), hasTarget: rows.some((r) => r.getAttribute('data-key') === 'action:comment.h1'), groupsKept: document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]').length > 0 }; })()",
       "expect": {
         "allMatch": true,
         "hasTarget": true,

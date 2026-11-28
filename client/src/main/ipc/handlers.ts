@@ -2730,6 +2730,9 @@ async function appInfo(): Promise<AppInfo> {
     electron: process.versions.electron ?? '',
     chrome: process.versions.chrome ?? '',
     node: process.versions.node ?? '',
+    // Платформа окна для платформенного вида сочетаний в renderer (ревизия
+    // редактора сочетаний 2026-11-28): macOS получает Meta, остальные — Ctrl.
+    platform: process.platform,
   };
 }
 

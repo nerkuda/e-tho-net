@@ -409,6 +409,13 @@ export interface AppInfo {
   chrome: string;
   /** Node.js runtime version. */
   node: string;
+  /**
+   * ОС клиента — `process.platform` main-процесса (`'darwin'`, `'win32'`,
+   * `'linux'`, …). Renderer не имеет собственного API платформы, поэтому
+   * платформенный вид сочетаний (`Ctrl`/`Meta`) берётся отсюда (ошибка b0a80a89,
+   * ревизия редактора сочетаний 2026-11-28).
+   */
+  platform: string;
 }
 
 /**

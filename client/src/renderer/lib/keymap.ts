@@ -420,21 +420,48 @@ export function setGlobalBlockPredicate(predicate: (() => boolean) | null): void
 }
 
 /**
- * Эффективные сочетания команды: пользовательское переопределение либо
- * умолчания действия реестра (`defaultChords`), иначе — литеральное сочетание
- * привязки переходного периода. Пустой набор — команда без сочетаний.
+ * Эффективные сочетания команды: пользовательское переопределение —
+ * ЧАСТИЧНАЯ замена набора ({@link chordsForAction}), иначе — умолчания действия
+ * реестра (`defaultChords`), иначе — литеральное сочетание привязки переходного
+ * периода. Пустой набор — команда без сочетаний.
  */
 export function effectiveChords(command: string): readonly string[] {
+  if (getAction(command) !== undefined) return chordsForAction(command, overrides);
   const override = overrideChord(command);
   if (override !== undefined) return override === null ? [] : [override];
-  const action = getAction(command);
-  if (action !== undefined) return [...action.defaultChords];
   for (const context of contexts.values()) {
     for (const binding of context.bindings) {
       if (binding.command === command && binding.chord !== undefined) return [binding.chord];
     }
   }
   return [];
+}
+
+/**
+ * Сочетания действия реестра по карте переопределений — семантика ЧАСТИЧНОЙ
+ * замены (решение заказчика 2026-11-28, задача `5d756190`): пользователь
+ * заменяет только ОСНОВНУЮ комбинацию — первую в `defaultChords`; остальные
+ * варианты набора продолжают работать как есть. `null` (команда без основной)
+ * оставляет остальные варианты; отсутствие записи — весь набор умолчаний.
+ *
+ * Формат хранения карты не менялся (`id → одно сочетание`): запись адресует
+ * основную комбинацию, сброс строки удаляет запись и возвращает основную к
+ * умолчанию. Старые карты (`comment_hotkeys`, миграция `9230c527`) читаются
+ * этой же семантикой: прежнее «вытеснить всё» стало «заменить основную».
+ */
+export function chordsForAction(
+  actionId: string,
+  overridesMap: KeymapOverrides,
+): readonly string[] {
+  const action = getAction(actionId);
+  if (action === undefined) return [];
+  if (!Object.prototype.hasOwnProperty.call(overridesMap, actionId)) {
+    return [...action.defaultChords];
+  }
+  const rest = action.defaultChords.slice(1);
+  const value = overridesMap[actionId];
+  if (value === null || value === undefined || value === '') return rest;
+  return [value, ...rest];
 }
 
 /**
@@ -490,17 +517,16 @@ function bindingGesture(binding: KeyBindingDef): boolean {
 }
 
 /**
- * Эффективные сочетания конкретной привязки. У привязки из реестра —
- * умолчания действия, вытесняемые ОДНИМ переопределением (требование
- * 64b86346); у литеральной привязки переходного периода — её сочетание.
+ * Эффективные сочетания конкретной привязки. У привязки из реестра — набор
+ * действия реестра с ЧАСТИЧНОЙ заменой основной комбинации
+ * ({@link chordsForAction}, требование 64b86346 / решение 2026-11-28); у
+ * литеральной привязки переходного периода — её сочетание, вытесняемое
+ * переопределением целиком.
  */
 function bindingChords(binding: KeyBindingDef): readonly string[] {
+  if (binding.registry === true) return chordsForAction(binding.command, overrides);
   const override = overrideChord(binding.command);
   if (override !== undefined) return override === null ? [] : [override];
-  if (binding.registry === true) {
-    const action = getAction(binding.command);
-    return action === undefined ? [] : [...action.defaultChords];
-  }
   return [binding.chord];
 }
 

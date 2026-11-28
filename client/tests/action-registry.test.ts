@@ -425,6 +425,28 @@ describe('занятость сочетаний', () => {
     ]);
     assert.deepEqual(chordConflicts(GLOBAL_ACTION_SCOPE), []);
   });
+
+  it('резолвер сочетаний учитывает заменённую основную и варианты «также»', () => {
+    // Решение заказчика 2026-11-28: занятость считается по ДЕЙСТВУЮЩИМ
+    // сочетаниям — редактор передаёт резолвер с частичной заменой основной.
+    defineActions([
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+B', 'Meta+B'] }),
+      localDef({ id: 'comment.d', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.e', defaultChords: ['Ctrl+Alt+B'] }),
+    ]);
+    assert.deepEqual(chordConflicts('comment-field'), [
+      { chord: 'Ctrl+B', actions: ['comment.a', 'comment.d'] },
+    ]);
+
+    const resolved = chordConflicts('comment-field', (action) =>
+      action.id === 'comment.a' ? ['Ctrl+Alt+B', 'Meta+B'] : action.defaultChords,
+    );
+    assert.deepEqual(
+      resolved,
+      [{ chord: 'Ctrl+Alt+B', actions: ['comment.a', 'comment.e'] }],
+      'конфликт — по заменённой основной; прежнее умолчание больше не конфликтует',
+    );
+  });
 });
 
 describe('доступность по состоянию', () => {

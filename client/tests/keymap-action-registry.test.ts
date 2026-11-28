@@ -147,7 +147,7 @@ beforeEach(() => {
  * ------------------------------------------------------------------ */
 
 describe('привязки из реестра действий', () => {
-  it('работает по каждому умолчанию, переопределение вытесняет их все', () => {
+  it('работает по каждому умолчанию; переопределение заменяет только основную', () => {
     defineAction(actionDef({ id: 'app.multi', defaultChords: ['Ctrl+B', 'Meta+B'] }));
     const handler = runSpy();
     defineKeyContext({
@@ -161,19 +161,45 @@ describe('привязки из реестра действий', () => {
     assert.deepEqual(effectiveChords('app.multi'), ['Ctrl+B', 'Meta+B']);
     assert.equal(effectiveChord('app.multi'), 'Ctrl+B');
 
+    // Частичная замена (решение заказчика 2026-11-28): пользовательская
+    // комбинация адресует ОСНОВНУЮ, остальные варианты набора не меняются.
     setKeymapOverrides({ 'app.multi': 'Ctrl+Alt+B' });
     assert.equal(
       dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true })),
       false,
-      'вытесненное умолчание молчит',
+      'заменённая основная молчит',
     );
-    assert.equal(dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', metaKey: true })), false);
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', metaKey: true })),
+      true,
+      'остальной вариант набора продолжает работать',
+    );
     assert.equal(
       dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true, altKey: true })),
       true,
     );
-    assert.equal(handler.calls(), 3);
-    assert.deepEqual(effectiveChords('app.multi'), ['Ctrl+Alt+B']);
+    assert.equal(handler.calls(), 4);
+    assert.deepEqual(effectiveChords('app.multi'), ['Ctrl+Alt+B', 'Meta+B']);
+    assert.equal(effectiveChord('app.multi'), 'Ctrl+Alt+B');
+
+    // Сброс строки удаляет запись карты: основная возвращается к умолчанию.
+    setKeymapOverrides({});
+    assert.deepEqual(effectiveChords('app.multi'), ['Ctrl+B', 'Meta+B']);
+    assert.equal(dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true })), true);
+  });
+
+  it('null в карте снимает только основную — остальные варианты набора живы', () => {
+    defineAction(actionDef({ id: 'app.multiNull', defaultChords: ['Ctrl+B', 'Meta+B'] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.multiNull', handler.run)],
+    });
+    setKeymapOverrides({ 'app.multiNull': null });
+    assert.deepEqual(effectiveChords('app.multiNull'), ['Meta+B']);
+    assert.equal(dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true })), false);
+    assert.equal(dispatchKeyEvent(keyEvent({ key: 'b', code: 'KeyB', metaKey: true })), true);
+    assert.equal(handler.calls(), 1);
   });
 
   it('незарегистрированное действие в привязке не срабатывает и не падает', () => {
