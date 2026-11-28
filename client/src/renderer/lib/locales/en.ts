@@ -62,8 +62,6 @@ export const en = {
   'action.scope.panelLevel': 'Panel level',
   /** Action name "paste thought" (Ctrl+V on the map and in structures). */
   'action.app.pasteThought': 'Paste thought',
-  /** Action name "search the map" (Ctrl+Shift+F). */
-  'action.app.focusMapSearch': 'Search the map',
   /** Action name "zoom the canvas in". */
   'action.canvas.zoomIn': 'Zoom in',
   /** Action name "zoom the canvas out". */
@@ -74,8 +72,16 @@ export const en = {
   'action.panel.next': 'Next panel',
   /** Action name "previous panel" (Shift+F6 — panel tree of the workspace). */
   'action.panel.prev': 'Previous panel',
-  /** Action name "show/hide filter panels" (Ctrl+Shift+O on screens with a filter panel). */
-  'action.panel.toggleFilters': 'Show/hide filter panels',
+  /** Action name "jump to the editor" (Ctrl+Shift+E, F6+Enter equivalent). */
+  'action.panel.jump.editor': 'Go to the editor',
+  /** Action name "jump to the central area of the screen" (Ctrl+Shift+P). */
+  'action.panel.jump.plex': 'Go to the central area',
+  /** Action name "jump to the record feed" (Ctrl+Shift+L). */
+  'action.panel.jump.feed': 'Go to the record feed',
+  /** Action name "jump to the map search" (Ctrl+Shift+F). */
+  'action.panel.jump.search': 'Go to the map search',
+  /** Action name "jump to the filters" (Ctrl+Shift+O). */
+  'action.panel.jump.filters': 'Go to the filters',
   /** Action name "enter the highlighted panel" (Enter on the panel level). */
   'action.panel.enter': 'Enter panel',
   /** Action name "enter the panel from the start of its tab order" (Tab on the panel level). */

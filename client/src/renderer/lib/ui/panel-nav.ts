@@ -158,17 +158,24 @@ export interface PanelHandle {
 }
 
 /**
- * Канал «Показать/скрыть панели отборов» (требование `3c7e92e6`, сценарий
- * `ff4a72ba`): действие реестра общее для всех экранов, а исполнение живёт на
- * экране-потребителе (этап 5, задача 54035eff). Экран с панелью отбора
- * регистрирует здесь свою рукоятку; вне такого экрана действие недоступно по
- * предикату — сочетание не перехватывается и ничего не делает.
+ * Канал прыжка в панель отборов (Ctrl+Shift+O; требование 0c1e12f6, задача
+ * b2238b7c): действие реестра общее для всех экранов, исполнение живёт на
+ * экране-потребителе. Экран с панелью отбора регистрирует здесь свою рукоятку;
+ * вне такого экрана действие недоступно по предикату — сочетание не
+ * перехватывается и ничего не делает.
+ *
+ * Клавиша ПРЫГАЕТ в панель, а не переключает её: скрытую панель рукоятка
+ * показывает, дальше вход исполняет `jumpToPanel` (эквивалент F6+Enter).
+ * Toggle-свёртка с этой клавиши снята решением заказчика 2026-11-28 (свёртка —
+ * Space на панельном уровне или кнопка каркаса).
  */
-export interface FilterPanelsToggle {
+export interface FilterPanelsControl {
   /** Есть ли сейчас экран с панелью отбора. */
   isAvailable(): boolean;
-  /** Показать/скрыть панель; `true` — нажатие обработано. */
-  toggle(): boolean;
+  /** Показать панель отборов (снять скрытие каркаса); `false` — показать нельзя. */
+  show(): boolean;
+  /** Панель отбора экрана — цель программного входа. */
+  panelId(): PanelId;
 }
 
 /** Состояние объявленной панели. */
@@ -193,7 +200,8 @@ const focusTracked = new WeakSet<HTMLElement>();
 
 const panels = new Map<PanelId, PanelState>();
 let activeId: PanelId | null = null;
-let filterPanels: FilterPanelsToggle | null = null;
+/** Рукоятки панелей отборов смонтированных экранов (активен ровно один). */
+const filterPanelsControls: FilterPanelsControl[] = [];
 
 /* ------------------------------------------------------------------ *
  * Состояние панельного уровня (режима выбора панели).
@@ -952,6 +960,16 @@ export function jumpToPanel(id: PanelId, mode: PanelEntryMode = 'caret'): boolea
 }
 
 /**
+ * Доступен ли программный вход в панель — предикат `enabled` действий
+ * `panel.jump.*` (требование 0c1e12f6): панель объявлена и не скрыта. Побочных
+ * эффектов нет: реестр спрашивает доступность до исполнения.
+ */
+export function canJumpToPanel(id: PanelId): boolean {
+  const state = panels.get(id);
+  return state !== undefined && !isHidden(state);
+}
+
+/**
  * Повтор входа после разворота свёрнутой панели. `collapsible.apply` вставляет
  * пересобранное тело промисом: в момент `Enter` узлы ещё не в документе и
  * `focus()` молчит. Повтор идёт микрозадачей — после вставки тела; если уровень
@@ -1231,29 +1249,38 @@ export function resetPanelLevel(): void {
 }
 
 /* ------------------------------------------------------------------ *
- * Панели отборов (Ctrl+Shift+O): исполнение — на экране-потребителе.
+ * Прыжок в панель отборов (Ctrl+Shift+O): исполнение — на экране.
  * ------------------------------------------------------------------ */
 
 /**
- * Зарегистрировать рукоятку панелей отборов активного экрана (этап 5,
- * задача 54035eff). Возвращает отписку; отписка старого экрана не снимает
- * рукоятку нового (сравнение по ссылке).
+ * Зарегистрировать рукоятку панели отборов активного экрана (этап 5, задача
+ * 54035eff; прыжок — требование 0c1e12f6, задача b2238b7c). Возвращает
+ * отписку; отписка старого экрана не снимает рукоятку нового (сравнение по
+ * ссылке).
  */
-export function registerFilterPanelsToggle(control: FilterPanelsToggle): () => void {
-  filterPanels = control;
+export function registerFilterPanelsControl(control: FilterPanelsControl): () => void {
+  filterPanelsControls.push(control);
   return () => {
-    if (filterPanels === control) filterPanels = null;
+    const index = filterPanelsControls.indexOf(control);
+    if (index >= 0) filterPanelsControls.splice(index, 1);
   };
 }
 
-/** Доступно ли действие «Показать/скрыть панели отборов» на текущем экране. */
-export function filterPanelsToggleAvailable(): boolean {
-  return filterPanels?.isAvailable() === true;
+/** Доступен ли прыжок в панель отборов на текущем экране. */
+export function filterPanelsJumpAvailable(): boolean {
+  return filterPanelsControls.some((control) => control.isAvailable());
 }
 
-/** Показать/скрыть панели отборов; `false` — экрана с панелями нет. */
-export function toggleFilterPanels(): boolean {
-  return filterPanels?.toggle() === true;
+/**
+ * Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6): скрытую панель
+ * показать, затем войти в неё программно (эквивалент F6+Enter). `false` —
+ * активного экрана с панелью отбора нет или показать её нельзя.
+ */
+export function jumpToFilterPanels(): boolean {
+  const control = filterPanelsControls.find((candidate) => candidate.isAvailable());
+  if (control === undefined) return false;
+  if (!control.show()) return false;
+  return jumpToPanel(control.panelId());
 }
 
 /* ------------------------------------------------------------------ *
@@ -1271,7 +1298,7 @@ export const panelNavInternals = {
     panels.clear();
     bodyIds.clear();
     activeId = null;
-    filterPanels = null;
+    filterPanelsControls.length = 0;
     panelEnterListeners.clear();
     levelListeners.clear();
     pointerDoc = null;

@@ -1,0 +1,281 @@
+{
+  "name": "ceae3f38-panel-jumps",
+  "description": "GUI-сценарий требования 0c1e12f6 (задача b2238b7c): прямые прыжки на экранные панели эквивалентны F6+Enter. Из строки поиска карты Ctrl+Shift+E ставит каретку в редактор на сохранённую позицию, промежуточная рамка не появляется; Ctrl+Shift+F возвращает в поле поиска с прежним текстом; Ctrl+Shift+P уводит в центральную область (холст). На экране без зоны (карта) Ctrl+Shift+O молчит — фокус не меняется. В «Структурах» скрытая панель отборов по Ctrl+Shift+O разворачивается и получает фокус. В «Дневнике» Ctrl+Shift+L ставит каретку в ленту записей, на карте — молчит. Ассерты — по data-panel-id, DOM-фокусу и классу скрытия, без подписей интерфейса (ru/en).",
+  "timeout": 300000,
+  "texts": {
+    "filtersLabel": {
+      "ru": "Отборы",
+      "en": "Filters"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "timeout": 60000,
+      "probe": "(() => { const items = [...document.querySelectorAll('.network-item')]; const item = items.find((e) => (e.textContent || '').includes('{{networkName}}')) ?? items[0]; if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.tab-strip') !== null && document.querySelector('.view-switch .view-tab') !== null"
+    },
+    {
+      "name": "seeded-cloud",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": ".cloud[data-id=\"{{thoughtId}}\"]"
+    },
+    {
+      "name": "thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "search-focus-by-jump",
+      "key": "f",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "search-input-focused",
+      "timeout": 30000,
+      "waitFor": "document.activeElement?.classList?.contains('search-input') === true"
+    },
+    {
+      "name": "search-text-typed",
+      "text": "ceae3f38"
+    },
+    {
+      "name": "search-text-present",
+      "probe": "document.querySelector('.search-input')?.value === 'ceae3f38'",
+      "expect": true
+    },
+    {
+      "name": "jump-editor",
+      "key": "e",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "editor-focused",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "editor-caret-saved-position",
+      "probe": "document.activeElement?.classList?.contains('editor-title-input') === true || document.querySelector('[data-panel-id=\"workspace.editor\"]')?.contains(document.activeElement) === true",
+      "expect": true
+    },
+    {
+      "name": "no-panel-frame",
+      "probe": "document.querySelector('.ui-panel-current') === null",
+      "expect": true
+    },
+    {
+      "name": "jump-search-back",
+      "key": "f",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "search-input-focused-again",
+      "timeout": 30000,
+      "waitFor": "document.activeElement?.classList?.contains('search-input') === true"
+    },
+    {
+      "name": "search-text-preserved",
+      "probe": "document.querySelector('.search-input')?.value === 'ceae3f38'",
+      "expect": true
+    },
+    {
+      "name": "jump-plex-canvas",
+      "key": "p",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "canvas-panel-focused",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.canvas\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "remember-focus-before-silent-filters",
+      "probe": "(window.__focusBeforeFilters = document.activeElement, true)",
+      "expect": true
+    },
+    {
+      "name": "filters-silent-on-map",
+      "key": "o",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "focus-unchanged-by-silent-filters",
+      "probe": "document.activeElement === window.__focusBeforeFilters",
+      "expect": true
+    },
+    {
+      "name": "switch-structures",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "jump-plex-structures",
+      "key": "p",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "structures-panel-focused-by-plex",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.structures\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "filters-panel-hide",
+      "probe": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); if (toggle === null) return 'no-toggle'; if (toggle.getAttribute('aria-pressed') === 'true') toggle.click(); return document.querySelector('.structures.fp-hidden') !== null ? 'ok' : 'not-hidden'; })()",
+      "expect": "ok",
+      "timeout": 30000
+    },
+    {
+      "name": "filters-jump-expands",
+      "key": "o",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "filters-panel-shown-and-focused",
+      "timeout": 30000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); const panel = document.querySelector('[data-panel-id=\"screen.structures.filters\"]'); return host !== null && !host.classList.contains('fp-hidden') && panel !== null && panel.contains(document.activeElement); })()"
+    },
+    {
+      "name": "filters-panel-accessible-name",
+      "probe": "document.querySelector('[data-panel-id=\"screen.structures.filters\"]')?.getAttribute('aria-label') ?? null",
+      "expect": "{{text:filtersLabel}}"
+    },
+    {
+      "name": "jump-editor-from-structures",
+      "key": "e",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "editor-focused-from-structures",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "switch-chronicle",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "jump-feed",
+      "key": "l",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "feed-focused",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.chronicle\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "jump-editor-from-chronicle",
+      "key": "e",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "editor-focused-from-chronicle",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "jump-plex-chronicle",
+      "key": "p",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "chronicle-panel-focused-by-plex",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.chronicle\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "switch-publications",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[3]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "jump-plex-publications",
+      "key": "p",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "publications-panel-focused-by-plex",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.publications\"]')?.contains(document.activeElement) === true"
+    },
+    {
+      "name": "switch-map",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[0]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "map-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.canvas.view-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "remember-focus-before-silent-feed",
+      "probe": "(window.__focusBeforeFeed = document.activeElement, true)",
+      "expect": true
+    },
+    {
+      "name": "feed-silent-on-map",
+      "key": "l",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "focus-unchanged-by-silent-feed",
+      "probe": "document.activeElement === window.__focusBeforeFeed",
+      "expect": true
+    }
+  ]
+}

@@ -173,6 +173,25 @@ async function installApp() {
   };
 }
 
+/**
+ * Панель строки поиска карты (требование 0c1e12f6): прыжок `panel.jump.search`
+ * входит в зону и ставит фокус в поле — как F6+Enter в настоящем рабочем столе.
+ */
+async function declareSearchPanel(): Promise<ShimElement> {
+  const panels = await import('../src/renderer/lib/ui/panel-nav.js');
+  panels.panelNavInternals.reset();
+  const root = new ShimElement('div', 'search-row');
+  const input = new ShimElement('INPUT', 'search-input');
+  root.append(input);
+  panels.declarePanel({
+    id: 'workspace.search',
+    labelKey: 'action.scope.global',
+    root: root as unknown as HTMLElement,
+    caretContainerId: null,
+  });
+  return input;
+}
+
 /** Открывает НАСТОЯЩИЙ модальный диалог на кнопке футера (фокус — не в поле). */
 async function openModalOnButton(): Promise<() => void> {
   const { showDialog } = await import('../src/renderer/lib/dialog.js');
@@ -208,10 +227,26 @@ const EXPECTED = [
   { id: 'app.copyThought', actionClass: 'text', chords: ['Ctrl+C', 'Meta+C'] },
   { id: 'app.pasteThought', actionClass: 'text', chords: ['Ctrl+V', 'Meta+V'] },
   {
-    id: 'app.focusMapSearch',
+    id: 'panel.jump.editor',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Shift+E', 'Shift+Meta+E'],
+  },
+  {
+    id: 'panel.jump.plex',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Shift+P', 'Shift+Meta+P'],
+  },
+  {
+    id: 'panel.jump.feed',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Shift+L', 'Shift+Meta+L'],
+  },
+  {
+    id: 'panel.jump.search',
     actionClass: 'navigation',
     chords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
   },
+  { id: 'panel.jump.filters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
   {
     id: 'canvas.zoomIn',
     actionClass: 'navigation',
@@ -224,10 +259,10 @@ const EXPECTED = [
   },
   { id: 'canvas.zoomReset', actionClass: 'navigation', chords: ['Ctrl+0', 'Meta+0'] },
   // Панельное дерево рабочего стола (ТП 5, требование b69d1740, задача 59271539):
-  // F6/Shift+F6 и Ctrl+Shift+O — глобальные навигационные действия.
+  // F6/Shift+F6 — глобальные навигационные действия; прыжки panel.jump.* —
+  // требование 0c1e12f6, задача b2238b7c.
   { id: 'panel.next', actionClass: 'navigation', chords: ['F6'] },
   { id: 'panel.prev', actionClass: 'navigation', chords: ['Shift+F6'] },
-  { id: 'panel.toggleFilters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
   // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
   // Ctrl+W — глобальное действие с подтверждением в модальном диалоге.
   { id: 'tabs.closeCurrent', actionClass: 'navigation', chords: ['Ctrl+W', 'Meta+W'] },
@@ -271,13 +306,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('двадцать два глобальных действия с классом и наборами сочетаний', async () => {
+  it('двадцать пять глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно двадцать два глобальных действия',
+      'в реестре ровно двадцать пять глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
@@ -370,12 +405,13 @@ describe('глобальные действия из реестра молчат
     const { setCursor } = await import('../src/renderer/canvas/kbd-nav.js');
     store.update(liveMapState('cursor-1') as any);
     setCursor('cursor-1');
+    const input = await declareSearchPanel();
     const close = await openModalOnButton();
     close();
     try {
       assert.equal(dispatch(keyEvent(COPY)), true, 'Ctrl+C снова перехвачен');
       assert.equal(dispatch(keyEvent(MAP_SEARCH)), true, 'Ctrl+Shift+F снова перехвачен');
-      assert.equal(searchInput?.focused, true, 'фокус снова в строке поиска карты');
+      assert.equal(input.focused, true, 'прыжок снова ставит фокус в строку поиска карты');
     } finally {
       setCursor(null);
       store.update({ selection: [], focus: null } as any);
@@ -396,7 +432,7 @@ describe('условия состояния — в enabled записей, а н
     assert.equal(store.state.canvasZoom, 1, 'масштаб не изменился');
     assert.equal(runAction('app.copyThought'), false, 'копирование на Дневнике недоступно');
     assert.equal(runAction('app.pasteThought'), false, 'вставка на Дневнике недоступна');
-    assert.equal(runAction('app.focusMapSearch'), false, 'поиск карты вне карты недоступен');
+    assert.equal(runAction('panel.jump.search'), false, 'поиск карты вне карты недоступен');
     assert.equal(
       registry.isActionAvailable('canvas.zoomIn'),
       false,

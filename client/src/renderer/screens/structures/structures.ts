@@ -62,7 +62,7 @@ import {
 } from '../../lib/live/query-registry.js';
 import { preserveScroll } from '../../lib/ui/scroll-anchor.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
-import { declarePanel } from '../../lib/ui/panel-nav.js';
+import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { deepEqual } from '../../lib/ui/state.js';
 import { errText } from '../../lib/dom.js';
 import { getRtStatus, store } from '../../state.js';
@@ -809,6 +809,16 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     maxSize: FILTER_W_MAX,
     legacySize: () => getFilterState().panelWidth,
   });
+  // Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6, задача
+  // b2238b7c): каркас показывает скрытую панель, вход исполняет `jumpToPanel`.
+  const releaseFiltersControl = registerFilterPanelsControl({
+    isAvailable: () => store.state.activeView === 'structures',
+    show: () => {
+      structuresFrame?.setHidden(false);
+      return true;
+    },
+    panelId: () => 'screen.structures.filters',
+  });
   initStructuresKbdNav(results, {
     openThought: (id) => void openStructuresThought(id),
     toggleExpand: toggleExpandFor,
@@ -910,6 +920,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   bindStructuresQuery();
 
   return () => {
+    releaseFiltersControl();
     filtersPanel.remove();
     screenPanel.remove();
     setScreenThoughtSource('structures', null);

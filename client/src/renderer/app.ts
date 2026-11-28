@@ -39,12 +39,15 @@ import {
 } from './lib/keymap.js';
 import {
   PANEL_ACTION_DEFS,
-  filterPanelsToggleAvailable,
+  canJumpToPanel,
+  filterPanelsJumpAvailable,
   hasPanels,
+  jumpToFilterPanels,
+  jumpToPanel,
   nextPanel,
   prevPanel,
-  toggleFilterPanels,
 } from './lib/ui/panel-nav.js';
+import type { PanelId } from './lib/ui/panel-nav.js';
 import {
   TAB_CONTAINER_CONTEXT_ID,
   TAB_CONTAINER_SLOTS,
@@ -1228,15 +1231,64 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+V', 'Meta+V'],
     enabled: () => workspaceWithNetwork() && supportsThoughtCopy(),
   },
+  // Прямые прыжки на экранные панели (требование 0c1e12f6, задача b2238b7c):
+  // эквивалент F6 до панели + Enter, без промежуточной рамки; работают из любого
+  // места, включая поля ввода (класс `navigation`), экран не переключают.
+  // Клавиши зафиксированы решением заказчика 2026-11-28. Доступность — «панель
+  // объявлена и не скрыта»: зоны нет на экране — нажатие не перехватывается.
   {
-    id: 'app.focusMapSearch',
-    titleKey: 'action.app.focusMapSearch',
+    id: 'panel.jump.editor',
+    titleKey: 'action.panel.jump.editor',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+E', 'Shift+Meta+E'],
+    enabled: () => canJumpToPanel('workspace.editor'),
+  },
+  {
+    id: 'panel.jump.plex',
+    titleKey: 'action.panel.jump.plex',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+P', 'Shift+Meta+P'],
+    // «Плекс» — центральная область АКТИВНОГО экрана (своя панель у каждого).
+    enabled: () => plexPanelCandidates().some(canJumpToPanel),
+  },
+  {
+    id: 'panel.jump.feed',
+    titleKey: 'action.panel.jump.feed',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+L', 'Shift+Meta+L'],
+    // Лента записей — центральная панель «Дневника»; на других экранах молчит.
+    enabled: () => canJumpToPanel('screen.chronicle'),
+  },
+  {
+    id: 'panel.jump.search',
+    titleKey: 'action.panel.jump.search',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
     defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
-    // Строка поиска живёт только на «Карте» (§15.1).
-    enabled: () => store.state.screen === 'workspace' && store.state.activeView === 'map',
+    // Прежняя клавиша поиска, доработанная до прыжка: строка поиска живёт
+    // только на «Карте» (§15.1); скрытие зоны видит `canJumpToPanel`.
+    enabled: () =>
+      store.state.screen === 'workspace' &&
+      store.state.activeView === 'map' &&
+      canJumpToPanel('workspace.search'),
+  },
+  {
+    id: 'panel.jump.filters',
+    titleKey: 'action.panel.jump.filters',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+O'],
+    // Прежняя клавиша отборов: теперь ПРЫЖОК (скрытую панель показать и войти),
+    // toggle-свёртка снята решением заказчика 2026-11-28.
+    enabled: filterPanelsJumpAvailable,
   },
   {
     id: 'canvas.zoomIn',
@@ -1289,18 +1341,6 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     class: 'navigation',
     defaultChords: ['Shift+F6'],
     enabled: hasPanels,
-  },
-  // Панели отборов (требование 3c7e92e6, сценарий ff4a72ba): действие общее
-  // для всех экранов, исполнение — на экране-потребителе (этап 5, задача
-  // 54035eff). Вне экрана с панелью отбора недоступно по предикату.
-  {
-    id: 'panel.toggleFilters',
-    titleKey: 'action.panel.toggleFilters',
-    scopeTitleKey: 'action.scope.global',
-    scope: GLOBAL_ACTION_SCOPE,
-    class: 'navigation',
-    defaultChords: ['Ctrl+Shift+O'],
-    enabled: filterPanelsToggleAvailable,
   },
   // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
   // Ctrl+W — глобальное действие, всегда с подтверждением (модальный диалог,
@@ -1405,15 +1445,17 @@ function globalKeyBindings(): KeyBindingDef[] {
       void globalPaste(currentThoughtPasteTarget());
       return true;
     }),
-    // Глобальный поиск клиента перенесён на Ctrl+Shift+F (0.12.1, задача
-    // 045f98db, требование 778e13f4): Ctrl+F закреплён за поиском внутри
-    // текущего текстового поля (панель поиска комментария, ТП1). Как
-    // навигационное действие сочетание работает и при фокусе в поле
-    // (требование c00c0439); «только на Карте» — `enabled` записи.
-    binding('app.focusMapSearch', () => {
-      document.querySelector<HTMLInputElement>('.search-input')?.focus();
-      return true;
-    }),
+    // Прямые прыжки на экранные панели (требование 0c1e12f6, задача b2238b7c):
+    // вход — `jumpToPanel` тем же путём, что F6+Enter; `false` — панели нет
+    // (нажатие не съедено), доступность дублирует `enabled` записей.
+    binding('panel.jump.editor', () => jumpToPanel('workspace.editor')),
+    binding('panel.jump.plex', () => jumpToPlex()),
+    binding('panel.jump.feed', () => jumpToPanel('screen.chronicle')),
+    // Прежний Ctrl+Shift+F — теперь прыжок в строку поиска карты с фокусом в поле
+    // (текст сохраняется; закрытие — Esc/клик вне, как раньше).
+    binding('panel.jump.search', () => jumpToPanel('workspace.search')),
+    // Прежний Ctrl+Shift+O — прыжок в отборы: скрытую панель показать и войти.
+    binding('panel.jump.filters', () => jumpToFilterPanels()),
     // Canvas zoom (L9): '='/'+' (both main-row layouts), numpad 'Add';
     // '-'/'Subtract'; '0' resets. Доступность «холст реально виден» — в
     // `enabled` записей (`canvasVisible`, ошибка 63967c21).
@@ -1433,9 +1475,6 @@ function globalKeyBindings(): KeyBindingDef[] {
     // панелей нет, нажатие не обработано; предикат доступности — `enabled`.
     binding('panel.next', () => nextPanel()),
     binding('panel.prev', () => prevPanel()),
-    // Панели отборов (требование 3c7e92e6): исполнение — рукоятка активного
-    // экрана (этап 5, задача 54035eff); без неё действие недоступно.
-    binding('panel.toggleFilters', () => toggleFilterPanels()),
     // Ctrl+W — закрытие активной вкладки с подтверждением (требование 837badde).
     // `false` — вкладки нет, нажатие не обработано; доступность — в `enabled`.
     binding('tabs.closeCurrent', () => requestCloseActiveTab()),
@@ -1475,6 +1514,36 @@ function canvasVisible(): boolean {
   if (hasOpenDialog()) return false;
   const tabId = st.activeTabId;
   return !(tabId !== null && st.inaccessibleTabIds.has(tabId));
+}
+
+/**
+ * Кандидаты «плекса» — центральной области активного экрана (требование
+ * 0c1e12f6, задача b2238b7c). У каждого экрана своя панель, у «Публикаций»
+ * центральных областей две: открытый документ и библиотека под ним.
+ */
+function plexPanelCandidates(): readonly PanelId[] {
+  switch (store.state.activeView) {
+    case 'map':
+      return ['workspace.canvas'];
+    case 'structures':
+      return ['screen.structures'];
+    case 'chronicle':
+      return ['screen.chronicle'];
+    case 'activity':
+      return ['screen.activity'];
+    case 'publications':
+      return ['screen.publications.reader', 'screen.publications'];
+    default:
+      return [];
+  }
+}
+
+/** Прыжок в центральную область активного экрана; `false` — зоны на экране нет. */
+function jumpToPlex(): boolean {
+  for (const id of plexPanelCandidates()) {
+    if (jumpToPanel(id)) return true;
+  }
+  return false;
 }
 
 /** Цель Ctrl+C: на карте — курсор/фокус холста, в структурах — выделенная на

@@ -111,7 +111,7 @@ import { bindWikiCreateContext } from '../../lib/wiki-create-context.js';
 import { operationError } from '../../lib/ui/messages.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { splitterElement, wireSplitter, type SplitterPlan } from '../../lib/ui/splitter.js';
-import { declarePanel } from '../../lib/ui/panel-nav.js';
+import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { TABLE_ROW_KEY_ATTR } from '../../lib/ui/table.js';
 import { shouldLoadMore, type ZonePagingCounters } from '../../lib/zone-paging.js';
 import { store } from '../../state.js';
@@ -902,6 +902,16 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     caretContainerId: null,
     isHidden: () => frameHost.classList.contains('fp-hidden'),
   });
+  // Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6, задача
+  // b2238b7c): каркас показывает скрытую панель, вход исполняет `jumpToPanel`.
+  const releaseFiltersControl = registerFilterPanelsControl({
+    isAvailable: () => store.state.activeView === 'chronicle',
+    show: () => {
+      filterFrame.setHidden(false);
+      return true;
+    },
+    panelId: () => 'screen.chronicle.filters',
+  });
 
   // Строка поиска дневниковых записей — переиспользуемый компонент
   // (`lib/record-search.ts`): мини-синтаксис keywords, выпадающий список
@@ -1171,6 +1181,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   });
 
   return () => {
+    releaseFiltersControl();
     filtersPanel.remove();
     tasksScreenPanel.remove();
     screenPanel.remove();

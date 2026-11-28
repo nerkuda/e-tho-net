@@ -47,10 +47,12 @@ import {
   UI_PANEL_CURRENT_CLASS,
   UI_PANEL_HEADER_CLASS,
   activePanel,
+  canJumpToPanel,
   declarePanel,
-  filterPanelsToggleAvailable,
+  filterPanelsJumpAvailable,
   hasPanels,
   isPanelLevelActive,
+  jumpToFilterPanels,
   jumpToPanel,
   nextPanel,
   onPanelEnter,
@@ -58,9 +60,8 @@ import {
   panelNavInternals,
   panelOrder,
   prevPanel,
-  registerFilterPanelsToggle,
+  registerFilterPanelsControl,
   removePanel,
-  toggleFilterPanels,
   type PanelSpec,
 } from '../src/renderer/lib/ui/panel-nav.js';
 
@@ -1024,37 +1025,99 @@ describe('панельное дерево: регион и снятие', () => 
   });
 });
 
-describe('панельное дерево: панели отборов (Ctrl+Shift+O)', () => {
+describe('панельное дерево: прыжок в отборы (Ctrl+Shift+O, требование 0c1e12f6)', () => {
   it('вне экрана с панелью отбора действие недоступно и ничего не делает', () => {
-    assert.equal(filterPanelsToggleAvailable(), false);
-    assert.equal(toggleFilterPanels(), false);
+    assert.equal(filterPanelsJumpAvailable(), false);
+    assert.equal(jumpToFilterPanels(), false);
   });
 
-  it('рукоятка экрана включает действие и исполняет показ/скрытие', () => {
-    let toggled = 0;
-    const release = registerFilterPanelsToggle({
+  it('рукоятка экрана показывает скрытую панель и входит в неё (без toggle)', () => {
+    let shown = 0;
+    const panel = makePanel('filters');
+    const target = makeElement('button');
+    panel.body.append(target);
+    setDocument(null);
+    const release = registerFilterPanelsControl({
       isAvailable: () => true,
-      toggle: () => {
-        toggled += 1;
+      show: () => {
+        shown += 1;
         return true;
       },
+      panelId: () => 'filters',
     });
-    assert.equal(filterPanelsToggleAvailable(), true);
-    assert.equal(toggleFilterPanels(), true);
-    assert.equal(toggled, 1);
+    assert.equal(filterPanelsJumpAvailable(), true);
+    assert.equal(jumpToFilterPanels(), true);
+    assert.equal(shown, 1, 'прыжок показывает панель, а не переключает её');
+    assert.equal(isFocused(target), true, 'вход — тот же путь, что F6+Enter');
 
     release();
-    assert.equal(filterPanelsToggleAvailable(), false, 'экран размонтирован — действие молчит');
-    assert.equal(toggleFilterPanels(), false);
+    assert.equal(filterPanelsJumpAvailable(), false, 'экран размонтирован — действие молчит');
+    assert.equal(jumpToFilterPanels(), false);
+  });
+
+  it('показать нельзя — прыжок возвращает false и фокус не трогает', () => {
+    const panel = makePanel('filters');
+    const release = registerFilterPanelsControl({
+      isAvailable: () => true,
+      show: () => false,
+      panelId: () => 'filters',
+    });
+    assert.equal(jumpToFilterPanels(), false);
+    assert.equal(isFocused(panel.header), false);
+    release();
   });
 
   it('отписка старого экрана не снимает новую рукоятку', () => {
-    const releaseOld = registerFilterPanelsToggle({ isAvailable: () => true, toggle: () => true });
-    const releaseNew = registerFilterPanelsToggle({ isAvailable: () => true, toggle: () => true });
+    const releaseOld = registerFilterPanelsControl({
+      isAvailable: () => true,
+      show: () => true,
+      panelId: () => 'old',
+    });
+    const releaseNew = registerFilterPanelsControl({
+      isAvailable: () => true,
+      show: () => true,
+      panelId: () => 'new',
+    });
     releaseOld();
-    assert.equal(filterPanelsToggleAvailable(), true, 'действует рукоятка нового экрана');
+    assert.equal(filterPanelsJumpAvailable(), true, 'действует рукоятка нового экрана');
     releaseNew();
-    assert.equal(filterPanelsToggleAvailable(), false);
+    assert.equal(filterPanelsJumpAvailable(), false);
+  });
+});
+
+describe('панельное дерево: предикат и эквивалентность прыжка (требование 0c1e12f6)', () => {
+  it('canJumpToPanel молчит для необъявленной и скрытой панели', () => {
+    const visible = makePanel('visible');
+    const hiddenPanel = makePanel('hidden-panel');
+    hiddenPanel.root.hidden = true;
+    setDocument(null);
+
+    assert.equal(canJumpToPanel('visible'), true);
+    assert.equal(canJumpToPanel('hidden-panel'), false, 'панель скрыта корнем (hidden)');
+    assert.equal(canJumpToPanel('missing'), false, 'панели нет на экране');
+    visible.handle.remove();
+  });
+
+  it('прыжок и F6+Enter ставят каретку в одну и ту же цель', () => {
+    const panel = makePanel('editor', { collapsible: true });
+    const target = makeElement('button');
+    panel.body.append(target);
+    setDocument(makeElement('body'));
+
+    // F6 → рамка на панели, Enter → вход (свёрнутая разворачивается).
+    panel.handle.setCollapsed(true);
+    assert.equal(nextPanel(), true);
+    runAction('panel.enter');
+    const afterF6Enter = activeElement();
+    assert.equal(afterF6Enter, panel.header, 'F6+Enter: первая цель входа');
+
+    // Тот же вход программно: цель каретки совпадает, панельный уровень снят.
+    panel.handle.setCollapsed(true);
+    setDocument(makeElement('body'));
+    assert.equal(jumpToPanel('editor'), true);
+    assert.equal(activeElement(), afterF6Enter, 'прыжок эквивалентен F6+Enter');
+    assert.equal(isPanelLevelActive(), false, 'промежуточная рамка не включается');
+    assert.equal(hasLevelFrame(panel.root), false, 'рамка панельного уровня не рисуется');
   });
 });
 

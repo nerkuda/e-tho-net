@@ -164,6 +164,27 @@ async function installAppKeymap() {
   return { appInternals, store, dispatch: dispatchKeyEvent };
 }
 
+/**
+ * Объявляет панель строки поиска карты (требование 0c1e12f6): с задачи b2238b7c
+ * Ctrl+Shift+F — прыжок в панель, и без объявленной зоны действие недоступно.
+ * Панель ставит фокус в то же поле `.search-input`, что и раньше.
+ */
+async function declareSearchPanel(): Promise<ShimElement> {
+  const panels = await import('../src/renderer/lib/ui/panel-nav.js');
+  panels.panelNavInternals.reset();
+  const root = new ShimElement('div', 'search-row');
+  const input = new ShimElement('INPUT', 'search-input');
+  root.append(input);
+  panels.declarePanel({
+    id: 'workspace.search',
+    labelKey: 'action.scope.global',
+    root: root as unknown as HTMLElement,
+    caretContainerId: null,
+  });
+  searchInput = input;
+  return input;
+}
+
 /** Базовое состояние: рабочий стол, карта, сеть выбрана, курсор и фокус на
  *  мысли — без гейта команды гарантированно перехватывают нажатие. */
 function liveMapState(cursorId: string): Record<string, unknown> {
@@ -220,6 +241,7 @@ describe('глобальные команды карты молчат под м�
   beforeEach(async () => {
     shimDom();
     await installAppKeymap();
+    await declareSearchPanel();
   });
 
   it('фокус на кнопке диалога: Ctrl+C/Ctrl+V/Ctrl+Shift+F не перехвачены, после закрытия работают', async () => {
