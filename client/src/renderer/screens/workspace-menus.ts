@@ -67,7 +67,11 @@ export interface NetMenuCounts {
 /** Wires the toolbar network menu button (правый край строки меню мыслесети). */
 export function wireNetMenu(handles: WorkspaceHandles): void {
   handles.netMenuButton.addEventListener('click', (event) => {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    // Якорь — сама кнопка (ошибка b0a80a89): «правый край меню по правому краю
+    // кнопки» считает floating-ui, а не зашитая ширина `rect.right - 200`.
+    // Смещение от левого/нижнего края — только фолбэк без раскладки.
+    const button = event.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
     // Счётчики «Корзина (N)» и «Свойства мыслей (N)» (08-ui-spec.md §8.1) —
     // не в store: тянем оба одним параллельным запросом на открытие меню.
     void (async () => {
@@ -83,9 +87,10 @@ export function wireNetMenu(handles: WorkspaceHandles): void {
         if (registry !== null) propertyCount = countVisibleProperties(registry);
       }
       showMenuAt(
-        rect.right - 200,
-        rect.bottom + 4,
+        rect.left,
+        rect.bottom,
         buildNetMenuItems({ properties: propertyCount, trash: trashCount }),
+        { anchor: { element: button, align: 'end' } },
       );
     })();
   });
@@ -415,8 +420,14 @@ async function leaveNetwork(): Promise<void> {
 /** Wires the toolbar user menu button (H18 content; button lives in H1). */
 export function wireUserMenu(handles: WorkspaceHandles): void {
   handles.userMenuButton.addEventListener('click', (event) => {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    showMenuAt(rect.right - 200, rect.bottom + 4, buildUserMenuItems());
+    // Якорь — кнопка в шапке (ошибка b0a80a89): правый край меню по правому
+    // краю кнопки, зазор 4 px — из middleware `lib/menu.ts`, а не из литерала
+    // `rect.right - 200`, который выравнивал меню только при ширине 200 px.
+    const button = event.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
+    showMenuAt(rect.left, rect.bottom, buildUserMenuItems(), {
+      anchor: { element: button, align: 'end' },
+    });
   });
 }
 

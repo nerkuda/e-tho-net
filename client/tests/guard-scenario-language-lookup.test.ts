@@ -71,6 +71,7 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.80324150-wallpaper-tint.scenario.json',
   'ui-probe.626b29bd-properties-add.scenario.json',
   'ui-probe.92172035-property-lifecycle.scenario.json',
+  'ui-probe.b0a80a89-user-menu-anchor.scenario.json',
   'ui-probe.bfe1bc24-reload-window.scenario.json',
   'ui-probe.d720265c-properties-read-fail.scenario.json',
   'ui-probe.d9bc6012-bulk-reverse-side.scenario.json',

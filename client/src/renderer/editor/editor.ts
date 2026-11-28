@@ -2558,7 +2558,12 @@ async function openPositionMenu(): Promise<void> {
     onClick: () => void setEditorPosition(p.value),
   }));
   const rect = positionButton.getBoundingClientRect();
-  showMenuAt(rect.right - 140, rect.bottom + 4, items);
+  // Якорь — кнопка позиции (ошибка b0a80a89): правый край меню по правому краю
+  // кнопки, зазор 4 px задаёт middleware фабрики. Литерал `rect.right - 140`
+  // выравнивал меню только при его ширине 140 px.
+  showMenuAt(rect.left, rect.bottom, items, {
+    anchor: { element: positionButton, align: 'end' },
+  });
 }
 
 /** Sets the editor position and persists it (L4). */
