@@ -32,13 +32,24 @@
  * **Замена — частичная.** Переопределение адресует ОСНОВНУЮ комбинацию (первую
  * в `defaultChords`); остальные варианты набора продолжают работать
  * (`keymap.chordsForAction`). Сброс строки удаляет запись и возвращает основную
- * к умолчанию; `null` в карту не пишется (ADR `c4ea4ea8`).
+ * к умолчанию (сам редактор `null` не пишет); `null` в существующей карте
+ * читается как «основная снята, остальные работают» — решение третьего среза
+ * 2026-11-28.
  *
- * **Группы.** Заголовки групп крупнее строк и сворачиваемые; строятся общим
- * компонентом `lib/ui/collapsible.ts` (`collapsibleSection`): клик, Enter и
- * Space на заголовке (WAI-ARIA disclosure, требование `0f4d4571`), Ctrl+↑ на
- * текущей строке — свёртка её группы (стандарт `b6b2821d`). При непустом поиске
- * группы раскрываются, иначе совпадение было бы спрятано; после очистки запроса
+ * **Поиск — по двум осям (требование `e3bfd7a2`, правка 2026-11-28).**
+ * Подстрочный, без учёта регистра: слова запроса ищутся и в названии действия,
+ * и в тексте действующих комбинаций (канонический вид диспетчера и подписи
+ * обеих платформенных форм; `Ctrl`/`Meta`/`Cmd` — один токен). Все слова
+ * обязательны, но каждое может найтись на любой оси. Это ТЕКСТОВЫЙ поиск, а не
+ * режим записи сочетания.
+ *
+ * **Группы.** Заголовки групп крупнее строк примерно на 50%, с собственным
+ * фоном; тело группы сдвинуто вправо — визуальная вложенность (CSS
+ * `.shortcut-editor-group*`). Группы сворачиваемые; строятся общим компонентом
+ * `lib/ui/collapsible.ts` (`collapsibleSection`): клик, Enter и Space на
+ * заголовке (WAI-ARIA disclosure, требование `0f4d4571`), Ctrl+↑ на текущей
+ * строке — свёртка её группы (стандарт `b6b2821d`). При непустом поиске группы
+ * раскрываются, иначе совпадение было бы спрятано; после очистки запроса
  * прежняя свёрнутость возвращается.
  *
  * **Клавиатура.** Собственных обработчиков `keydown` нет (сторож
@@ -61,7 +72,10 @@
  *
  * **Локализация.** Названия действий — по i18n-ключам записи реестра
  * (`titleKey`), групп и служебных строк — из словаря (требования `9fbc6041`,
- * `238aa693`). Литеральных названий в модуле нет.
+ * `238aa693`). Исключение — вкладки: терминология РАЗДЕЛЕНА по потребителю
+ * (решение третьего среза 2026-11-28): реестр и палитра команд говорят
+ * «контейнер», редактор — «активная область» (`EditorGroupDef.titles`).
+ * Литеральных названий в модуле нет.
  *
  * **Ранний визуальный срез.** Компонента новая, члена коллекции «Эталонные
  * компоненты GUI» нет: до визуальной приёмки заказчиком решение не
@@ -109,12 +123,16 @@ export interface ShortcutEditorOptions {
 /**
  * Группа показа редактора: политика состава (решение заказчика 2026-11-28).
  * `id` — ключ группы в `data-key` (`group:<id>`) и суффикс i18n-ключа названия;
- * `actions` — id записей реестра в порядке показа.
+ * `actions` — id записей реестра в порядке показа; `titles` — собственные
+ * подписи строк, если терминология редактора отличается от терминологии
+ * реестра (решение третьего среза 2026-11-28: вкладки — «активная область»,
+ * а палитра команд и старый диалог остаются на «контейнере»).
  */
 interface EditorGroupDef {
   readonly id: string;
   readonly titleKey: MessageKey;
   readonly actions: readonly string[];
+  readonly titles?: Readonly<Record<string, MessageKey>>;
 }
 
 /**
@@ -191,6 +209,20 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
       'tabs.container.8',
       'tabs.container.9',
     ]),
+    // Терминология РАЗДЕЛЕНА по потребителю (решение третьего среза
+    // 2026-11-28): реестр и палитра команд говорят «контейнер», редактор —
+    // «активная область». Поэтому подписи строк заданы здесь, а не в реестре.
+    titles: Object.freeze({
+      'tabs.container.1': 'shortcutEditor.tab.1',
+      'tabs.container.2': 'shortcutEditor.tab.2',
+      'tabs.container.3': 'shortcutEditor.tab.3',
+      'tabs.container.4': 'shortcutEditor.tab.4',
+      'tabs.container.5': 'shortcutEditor.tab.5',
+      'tabs.container.6': 'shortcutEditor.tab.6',
+      'tabs.container.7': 'shortcutEditor.tab.7',
+      'tabs.container.8': 'shortcutEditor.tab.8',
+      'tabs.container.9': 'shortcutEditor.tab.last',
+    }),
   }),
   Object.freeze({
     id: 'publication-document',
@@ -210,6 +242,12 @@ interface RowModel {
   readonly key: string;
   readonly id: string;
   readonly title: string;
+  /**
+   * Готовый текст поиска: название и формы действующих комбинаций
+   * (нормализованные, без учёта регистра). Поиск идёт по обеим осям
+   * (требование `e3bfd7a2`, правка 2026-11-28).
+   */
+  readonly searchText: string;
   /** Основная действующая комбинация для показа; пустая строка — «не назначено». */
   readonly main: string;
   /** Остальные варианты набора («также») для показа — без основной. */
@@ -386,15 +424,45 @@ function sameDraft(a: Readonly<DraftOverrides>, b: Readonly<DraftOverrides>): bo
   return keys.every((key) => a[key] === b[key]);
 }
 
+/**
+ * Нормализация текста поиска: регистр и синонимы модификаторов. `Ctrl`, `Meta`,
+ * `Cmd` и `Command` сводятся к одному токену, поэтому запрос находит
+ * комбинацию в ОБЕИХ платформенных формах (решение заказчика 2026-11-28,
+ * требование `e3bfd7a2`).
+ */
+function normalizeSearchText(text: string): string {
+  return text.toLocaleLowerCase().replace(/command|control|cmd|meta/g, 'ctrl');
+}
+
+/**
+ * Тексты действующего набора для поиска: канонический вид диспетчера и подписи
+ * обеих платформенных форм (`Ctrl` на Windows/Linux, `Cmd` на macOS; numpad и
+ * знаки — как в строке диалога). Запрос «Ctrl+Shift» находит и `Meta+Shift…`.
+ */
+function chordSearchForms(chords: readonly string[]): string[] {
+  const forms = new Set<string>();
+  for (const chord of chords) {
+    forms.add(normalizeSearchText(chord));
+    for (const platform of ['win32', 'darwin'] as const) {
+      forms.add(normalizeSearchText(formatChord(chord, platform)));
+    }
+  }
+  return [...forms];
+}
+
 /** Слова запроса: подстрочный поиск без учёта регистра, все слова обязательны. */
 function searchWords(query: string): string[] {
   const trimmed = query.trim().toLocaleLowerCase();
-  return trimmed === '' ? [] : trimmed.split(/\s+/);
+  return trimmed === '' ? [] : trimmed.split(/\s+/).map(normalizeSearchText);
 }
 
-/** Совпадает ли название действия со всеми словами запроса. */
-function matchesTitle(title: string, words: readonly string[]): boolean {
-  return words.every((word) => title.toLocaleLowerCase().includes(word));
+/**
+ * Совпадает ли строка со всеми словами запроса. Строка поиска уже содержит
+ * название и формы комбинаций — слово может найтись на любой оси, но все слова
+ * обязательны («сохран enter» без такой пары даёт пусто).
+ */
+function matchesSearch(searchText: string, words: readonly string[]): boolean {
+  return words.every((word) => searchText.includes(word));
 }
 
 /** Действующие сочетания действия по черновику — та же семантика, что у диспетчера. */
@@ -408,14 +476,18 @@ function rowModel(
   draft: Readonly<DraftOverrides>,
   platform: ClientPlatform,
   groupKey: string,
+  titleKey: MessageKey,
 ): RowModel {
-  const shown = displayChords(draftChords(action, draft), platform, action.defaultChords);
+  const chords = draftChords(action, draft);
+  const shown = displayChords(chords, platform, action.defaultChords);
   const [main, ...also] = shown;
+  const title = t(titleKey);
   return {
     kind: 'row',
     key: `action:${action.id}`,
     id: action.id,
-    title: t(action.titleKey as MessageKey),
+    title,
+    searchText: [title.toLocaleLowerCase(), ...chordSearchForms(chords)].join(' '),
     main: main ?? '',
     also,
     custom: Object.prototype.hasOwnProperty.call(draft, action.id),
@@ -443,8 +515,9 @@ function buildModel(
     for (const id of def.actions) {
       const action = registry.get(id);
       if (action === undefined) continue;
-      const row = rowModel(action, draft, platform, groupKey);
-      if (!matchesTitle(row.title, words)) continue;
+      const titleKey = def.titles?.[id] ?? (action.titleKey as MessageKey);
+      const row = rowModel(action, draft, platform, groupKey, titleKey);
+      if (!matchesSearch(row.searchText, words)) continue;
       groupRows.push(row);
     }
     if (groupRows.length === 0) continue;

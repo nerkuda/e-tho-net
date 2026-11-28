@@ -508,8 +508,13 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     const lastTab = rowOf(backdrop, 'tabs.container.9');
     assert.equal(
       textOf('[data-title]', lastTab),
+      t('shortcutEditor.tab.last'),
+      'вкладка в редакторе — терминология «активная область»',
+    );
+    assert.notEqual(
+      t('shortcutEditor.tab.last'),
       t('action.tabs.containerLast'),
-      'последняя вкладка',
+      'реестр и палитра остаются на терминологии «контейнер»',
     );
     assert.equal(textOf('[data-chords]', lastTab), 'Alt+9', 'её комбинация');
     assert.equal(rowOf(backdrop, 'tabs.container.1').dataset['custom'], 'false');
@@ -533,14 +538,10 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     );
   });
 
-  it('поиск — только по названию: комбинация запросом не ищется', () => {
+  it('поиск по двум осям: название и текст действующей комбинации', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const input = searchOf(backdrop);
-    typeQuery(input, 'Ctrl+B');
-    assert.equal(rowsOf(backdrop).length, 0, 'сочетание не является названием действия');
-    const empty = backdrop.querySelector('.ui-empty');
-    assert.ok(empty !== null, 'заглушка пустого результата построена');
 
     typeQuery(input, t('comment.cmd.bold'));
     assert.deepEqual(
@@ -548,6 +549,85 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
       ['action:comment.bold'],
       'по названию строка находится',
     );
+
+    typeQuery(input, 'Ctrl+B');
+    const byChord = rowsOf(backdrop).map((row) => row.getAttribute('data-key'));
+    assert.ok(
+      byChord.includes('action:comment.bold'),
+      'текст комбинации находит команду (подстрочно, без учёта регистра)',
+    );
+    assert.equal(
+      byChord.includes('action:comment.italic'),
+      false,
+      'команда без Ctrl+B в наборе не попадает',
+    );
+
+    typeQuery(input, 'CTRL+SHIFT');
+    const chordMatches = rowsOf(backdrop).map((row) => row.getAttribute('data-key'));
+    assert.ok(chordMatches.includes('action:panel.jump.editor'), 'прыжок с Ctrl+Shift найден');
+    assert.ok(chordMatches.includes('action:comment.highlight'), 'оформление с Ctrl+Shift найдено');
+    assert.ok(
+      chordMatches.includes('action:publicationDocument.moveBlockUp'),
+      'перемещение блока с Ctrl+Shift найдено',
+    );
+    assert.equal(
+      chordMatches.includes('action:comment.bold'),
+      false,
+      'команда без Ctrl+Shift в наборе не попадает',
+    );
+
+    // Платформенные формы: Meta/Cmd и Ctrl — один токен сопоставления.
+    typeQuery(input, 'Meta+Shift+P');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:panel.jump.plex'],
+      'Meta-форма находит команду',
+    );
+    typeQuery(input, 'cmd+shift+p');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:panel.jump.plex'],
+      'Cmd-форма находит ту же команду',
+    );
+  });
+
+  it('поиск по комбинации учитывает заменённую основную', () => {
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+Alt+9' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+
+    typeQuery(input, 'Ctrl+Alt+9');
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:comment.bold'],
+      'новая основная комбинация находится',
+    );
+
+    typeQuery(input, 'Ctrl+B');
+    assert.equal(
+      rowsOf(backdrop).some((row) => row.getAttribute('data-key') === 'action:comment.bold'),
+      false,
+      'заменённая основная больше не находится по прежнему тексту',
+    );
+  });
+
+  it('несколько слов — пересечение осей: все слова обязательны', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    const zoomTitle = t('action.canvas.zoomIn');
+
+    typeQuery(input, `${zoomTitle} Ctrl+Shift`);
+    assert.deepEqual(
+      rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
+      ['action:canvas.zoomIn'],
+      'одно слово — из названия, другое — из комбинации',
+    );
+
+    typeQuery(input, `${zoomTitle} Enter`);
+    assert.equal(rowsOf(backdrop).length, 0, 'слово не найдено ни на одной оси — пусто');
+    assert.ok(backdrop.querySelector('.ui-empty') !== null, 'заглушка пустого результата');
   });
 });
 

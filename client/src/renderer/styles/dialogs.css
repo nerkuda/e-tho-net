@@ -232,11 +232,12 @@
 }
 
 /* --- Редактор сочетаний клавиш: группы и строки списка (задача 5d756190) ---
-   Заголовки групп крупнее строк действий и сворачиваемые (компонент
-   `lib/ui/collapsible`: общий `.group-header`/`.group-title`/`.group-caret`);
-   подгруппы классов «Глобальных» — уровнем ниже. Текущая строка — класс
-   `is-current` (общая конвенция списков), а не инлайн-стиль; жирным показано
-   пользовательское сочетание (решение визуального среза 2026-11-28). */
+   Заголовки групп крупнее строк действий примерно на 50%, с собственным фоном
+   (не только :hover) и сворачиваемые (компонент `lib/ui/collapsible`: общий
+   `.group-header`/`.group-title`/`.group-caret`); тело группы сдвинуто вправо —
+   визуальная вложенность (решение третьего среза 2026-11-28, п. 6 второго
+   среза). Текущая строка — класс `is-current` (общая конвенция списков), а не
+   инлайн-стиль; жирным показано пользовательское сочетание. */
 .shortcut-editor-group {
   margin-top: var(--space-3);
 }
@@ -247,25 +248,22 @@
 
 .shortcut-editor-group > .group-header {
   padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
 }
 
+/* Строка 13px (`--font-size-s`); заголовок 20px — примерно +50%, требование
+   e3bfd7a2/п. 6 второго среза (раньше было 14px, всего +8%). */
 .shortcut-editor-group > .group-header .group-title {
-  font-size: var(--font-size-m);
-}
-
-.shortcut-editor-subgroup {
-  margin-left: var(--space-6);
-}
-
-.shortcut-editor-subgroup > .group-header .group-title {
-  font-size: var(--font-size-m);
-  font-weight: var(--font-weight-medium);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
 }
 
 .shortcut-editor-group-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  padding-left: var(--space-5);
 }
 
 .shortcut-editor-row {
