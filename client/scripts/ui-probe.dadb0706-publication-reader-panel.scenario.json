@@ -150,6 +150,14 @@
       }
     },
     {
+      "name": "reader-accessible-name",
+      "expect": true,
+      "probe": {
+        "name": "readerAccessibleName",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications.reader\"]'); return root !== null && root.getAttribute('aria-label') === '{{text:readerPanel}}'; })()"
+      }
+    },
+    {
       "name": "escape-reading",
       "key": {
         "key": "Escape",
@@ -311,5 +319,11 @@
         "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
       }
     }
-  ]
+  ],
+  "texts": {
+    "readerPanel": {
+      "ru": "Чтение публикации",
+      "en": "Publication reading"
+    }
+  }
 }

@@ -73,6 +73,14 @@
       }
     },
     {
+      "name": "tasks-accessible-name",
+      "expect": true,
+      "probe": {
+        "name": "tasksAccessibleName",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); return root !== null && root.getAttribute('aria-label') === '{{text:tasksPanel}}'; })()"
+      }
+    },
+    {
       "name": "escape-reset",
       "key": {
         "key": "Escape",
@@ -166,9 +174,7 @@
         "key": "ArrowUp",
         "code": "ArrowUp",
         "keyCode": 38,
-        "modifiers": [
-          "ctrl"
-        ]
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -363,5 +369,11 @@
         "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); const header = root?.querySelector(':scope > .ui-task-panel-head'); const active = document.activeElement; return [header?.getAttribute('aria-expanded') ?? '-', String(active !== null && root !== null && root.contains(active))].join('|'); })()"
       }
     }
-  ]
+  ],
+  "texts": {
+    "tasksPanel": {
+      "ru": "Задачи и напоминания",
+      "en": "Tasks and reminders"
+    }
+  }
 }
