@@ -203,7 +203,8 @@ export type UiModeName = (typeof UI_MODES)[number];
  * server; access is `/api/v1/users/me/settings`.
  *
  * L3s keys: `comment_hotkeys` — JSON map «command → combination» of the user's
- * comment hotkeys (legacy, read-only since 0.17.1); `app_language` (ADR
+ * comment hotkeys (not written by 0.17.1+ clients; the server keeps the legacy
+ * rule); `app_language` (ADR
  * daab6ac4) — язык приложения; `keymap_overrides` (0.17.1, ADR c4ea4ea8) —
  * flat map «actionId → chord» of registry actions.
  */

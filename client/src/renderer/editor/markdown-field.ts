@@ -1762,8 +1762,7 @@ export function createMarkdownField(opts: {
     // редактирования комментария», задача 3d6f98cb) плюс «Вставить текст
     // шаблона из типа мысли» (08-ui-spec.md §6.4) и «Вставить ссылку на
     // публикацию…» (0.11.1, задача 3275fd8d, требование 7f583ef9). Раскладка
-    // команд повторяет тулбар; подменю настроек поля в меню нет (элемент
-    // 0562e0e3).
+    // команд повторяет тулбар, без служебных подменю (элемент 0562e0e3).
     editor.dom.addEventListener('contextmenu', (event) => {
       if (editor === null) return;
       const items: MenuItem[] = buildCommentMenuItems(commandHost);

@@ -204,7 +204,7 @@ export interface AssignmentPlan {
  * `actions` — id записей реестра в порядке показа; `titles` — собственные
  * подписи строк, если терминология редактора отличается от терминологии
  * реестра (решение третьего среза 2026-11-28: группа вкладок — «Переключение
- * вкладок», а палитра команд и старый диалог остаются на «контейнере»).
+ * вкладок», а палитра команд остаётся на «контейнере»).
  */
 interface EditorGroupDef {
   readonly id: string;
@@ -1401,8 +1401,8 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       key: (group) => group.key,
       build: (group) => createGroupSection(group),
       update: (node, group) => updateGroupNode(node, group),
-      // Подпись группы зависит от языка, строка — от черновика: структурного
-      // равенства недостаточно (прецедент старого диалога).
+      // Подпись группы зависит от языка, строка — от черновика: обновляем
+      // каждую группу, структурного равенства недостаточно.
       equals: () => false,
     });
     for (const group of model.groups) {
