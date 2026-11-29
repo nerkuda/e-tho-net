@@ -433,6 +433,14 @@ export const zh = {
   'shortcutEditor.also': '同时：',
   'shortcutEditor.chord.none': '未分配',
   'shortcutEditor.record': '分配',
+  'shortcutEditor.captureHint': '请按下快捷键… Esc 取消',
+  'shortcutEditor.conflict.title': '快捷键已被占用',
+  'shortcutEditor.conflict.message':
+    '快捷键 %1 已分配给此范围内的“%2”。是否覆盖？原使用者将恢复为默认快捷键。',
+  'shortcutEditor.conflict.overwrite': '覆盖',
+  'shortcutEditor.conflict.blocked':
+    '快捷键 %1 被“%2”的默认快捷键占用，无法覆盖。请选择其他快捷键。',
+  'shortcutEditor.saved': '快捷键已保存',
   'shortcutEditor.resetRow': '恢复默认',
   'shortcutEditor.resetAll': '全部重置',
   'shortcutEditor.collapseAll': '全部折叠',

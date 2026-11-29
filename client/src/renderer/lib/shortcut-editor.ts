@@ -90,6 +90,25 @@
  * «контейнер», редактор — «переключение вкладок» (`EditorGroupDef.titles`).
  * Литеральных названий в модуле нет.
  *
+ * **Запись, конфликт, сохранение (задача `665c4cca`).** «Назначить» переводит
+ * строку в режим «нажми сочетание»: на время режима ставится ОДИН временный
+ * capture-слушатель `keydown` на `window` (единственное законное исключение
+ * сторожа `guard-keymap-single-point`, обоснование — «временный
+ * capture-слушатель записи сочетания») и снимается при назначенном нажатии,
+ * отмене и закрытии диалога. Нажатие канонизируется `chordFromEvent` и
+ * `normalizeChord` по `event.code` — раскладка не влияет; одиночный модификатор
+ * и `keyup` не назначаются; `Tab`/`Shift+Tab` назначаемы (нажатие гасится до
+ * перевода фокуса); `Esc` обрабатывает каркас диалога — `DialogOptions.onEscape`
+ * отменяет запись и оставляет диалог открытым. Занятость — по реестру в
+ * пределах области: совпадение с другим действием даёт предупреждение с именем
+ * владельца и подтверждение перезаписи (`confirmDialog`); перезапись снимает
+ * переопределение прежнего владельца, а если сочетание осталось занятым его
+ * умолчанием — назначение отклоняется с объяснением. «Сохранить» пишет ПОЛНУЮ
+ * карту через `saveKeymapOverrides` (`lib/user-settings.ts`): модуль не
+ * формирует значение ключа, не делает PUT и не обращается к `localStorage`; при
+ * ошибке — строка в футере, черновик цел; набор применяется слоем после
+ * успешного PUT, поэтому новое сочетание действует сразу.
+ *
  * **Ранний визуальный срез.** Компонента новая, члена коллекции «Эталонные
  * компоненты GUI» нет: до визуальной приёмки заказчиком решение не
  * размножается. Временная точка входа для среза — `app.ts`
@@ -97,21 +116,30 @@
  * задачей `23dc28a6`.
  */
 
-import { allActions, type RegisteredAction } from './action-registry.js';
-import { showDialog } from './dialog.js';
+import { allActions, chordConflicts, getAction, type RegisteredAction } from './action-registry.js';
+import { confirmDialog, showDialog } from './dialog.js';
 import { div, span } from './dom.js';
 import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
-import { chordsForAction, getKeymapOverrides, type KeymapOverrides } from './keymap.js';
-import { uiButton, iconButton } from './ui/button.js';
+import {
+  chordCandidates,
+  chordFromEvent,
+  chordsForAction,
+  getKeymapOverrides,
+  normalizeChord,
+  type KeymapOverrides,
+} from './keymap.js';
+import { notice } from './notice.js';
+import { setButtonActive, uiButton, iconButton } from './ui/button.js';
 import { collapsibleSection, type CollapsibleSection } from './ui/collapsible.js';
 import { emptyState } from './ui/empty-state.js';
 import { fieldInput } from './ui/field.js';
 import { renderIcon } from './ui/icon.js';
 import { reconcileKeyed } from './ui/keyed-list.js';
 import { createListNav, type ListNavAdapter, type ListNavHandle } from './ui/list.js';
-import { footerErrorLine } from './ui/messages.js';
+import { operationErrorText, setStatusText } from './ui/messages.js';
 import { bindSearchNav } from './ui/search-nav.js';
+import { saveKeymapOverrides } from './user-settings.js';
 
 /** Черновик карты переопределений: ключ — id действия, значение — сочетание. */
 type DraftOverrides = Record<string, string | null>;
@@ -122,15 +150,32 @@ export type ClientPlatform = string;
 /** Публичные опции публичного входа редактора. */
 export interface ShortcutEditorOptions {
   /**
-   * Запрос назначения сочетания для действия (кнопка строки или Enter на
-   * текущей строке). Поведение записи подключает задача `665c4cca`.
+   * Перехват запроса назначения сочетания (кнопка строки или Enter на текущей
+   * строке). Не задан — редактор сам включает режим записи (штатное поведение);
+   * задан — вызывающий подменяет его (тесты, встраивание).
    */
   onRequestCapture?: (actionId: string) => void;
   /**
-   * Сохранение черновика. Поведение записи карты подключает задача
-   * `665c4cca`; не задано — диалог просто закрывается (каркас).
+   * Перехват сохранения черновика. Не задан — редактор пишет полную карту через
+   * `saveKeymapOverrides`; задан — вызывающий сам решает, что делать с картой
+   * (тесты, встраивание).
    */
   onSave?: (draft: KeymapOverrides, close: () => void) => void;
+}
+
+/**
+ * План назначения сочетания (задача `665c4cca`): кто занимает сочетание в
+ * области, что мешает перезаписи и каким станет черновик после неё.
+ * `next === null` — назначение невозможно (сочетание держится умолчанием
+ * владельца, а не его переопределением).
+ */
+export interface AssignmentPlan {
+  /** Действия той же области, у которых сочетание занято сейчас. */
+  readonly owners: readonly string[];
+  /** Владельцы, чьё умолчание оставит сочетание занятым даже после перезаписи. */
+  readonly blocking: readonly string[];
+  /** Черновик после назначения; `null` при `blocking`. */
+  readonly next: DraftOverrides | null;
 }
 
 /**
@@ -538,6 +583,84 @@ function draftChords(action: RegisteredAction, draft: Readonly<DraftOverrides>):
   return chordsForAction(action.id, draft);
 }
 
+/** Название действия для сообщений о конфликте (реестр — источник названий). */
+function actionTitleOf(actionId: string): string {
+  const action = getAction(actionId);
+  return action === undefined ? actionId : t(action.titleKey as MessageKey);
+}
+
+/** Эквивалентны ли сочетания как нажатия (`Ctrl+Shift+8` ≡ `Ctrl+Shift+Digit8`). */
+function sameChord(left: string, right: string): boolean {
+  const rightCandidates = new Set(chordCandidates(right));
+  return chordCandidates(left).some((candidate) => rightCandidates.has(candidate));
+}
+
+/**
+ * Черновик с назначенным сочетанием действия. Назначение сочетания, равного
+ * ОСНОВНОЙ комбинации по умолчанию, — сброс: запись хранит только отличие от
+ * умолчания (та же семантика, что у прежнего диалога).
+ */
+function withOverride(
+  draft: Readonly<DraftOverrides>,
+  action: RegisteredAction,
+  chord: string,
+): DraftOverrides {
+  const next = copyOverrides(draft);
+  if (action.defaultChords[0] === chord) delete next[action.id];
+  else next[action.id] = chord;
+  return next;
+}
+
+/**
+ * Действия ТОЙ ЖЕ области, которые займут сочетание вместе с целевым
+ * (требование `fcdb8447`): занятость считает реестр ({@link chordConflicts}) по
+ * ЧЕРНОВИКУ, поэтому учитываются и заменённая основная, и «также»-варианты.
+ * Целевое действие входит в расчёт: гипотетическое нажатие — тоже участник
+ * конфликта, иначе единственный владелец остался бы незамеченным.
+ */
+function occupiedOwners(
+  action: RegisteredAction,
+  chord: string,
+  draft: Readonly<DraftOverrides>,
+): readonly string[] {
+  const prospective = withOverride(draft, action, chord);
+  const conflicts = chordConflicts(action.scope, (entry) => chordsForAction(entry.id, prospective));
+  const owners = new Set<string>();
+  for (const conflict of conflicts) {
+    if (!conflict.actions.includes(action.id)) continue;
+    if (!sameChord(conflict.chord, chord)) continue;
+    for (const id of conflict.actions) if (id !== action.id) owners.add(id);
+  }
+  return [...owners];
+}
+
+/**
+ * План назначения сочетания: свободно — `owners` пуст, черновик готов;
+ * занято — владельцы и черновик после перезаписи; занято умолчанием владельца —
+ * `blocking` и `next === null` (назначение невозможно, перезапись не поможет).
+ * Перезапись снимает переопределения прежних владельцев — они возвращаются к
+ * своим умолчаниям (требование `8d138bf5`).
+ */
+export function planAssignment(
+  actionId: string,
+  chord: string,
+  draft: KeymapOverrides,
+): AssignmentPlan | null {
+  const action = getAction(actionId);
+  if (action === undefined || action.gesture) return null;
+  const canonical = normalizeChord(chord);
+  if (canonical === null) return null;
+  const owners = occupiedOwners(action, canonical, draft);
+  if (owners.length === 0) {
+    return { owners: [], blocking: [], next: withOverride(draft, action, canonical) };
+  }
+  const after = copyOverrides(draft);
+  for (const id of owners) delete after[id];
+  const blocking = occupiedOwners(action, canonical, after);
+  if (blocking.length > 0) return { owners, blocking, next: null };
+  return { owners, blocking: [], next: withOverride(after, action, canonical) };
+}
+
 /** Модель строки действия. */
 function rowModel(
   action: RegisteredAction,
@@ -653,10 +776,21 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   let draft: DraftOverrides = copyOverrides(initial);
   let query = '';
   let platform: ClientPlatform = knownPlatform ?? '';
+  let closed = false;
+  let saving = false;
+  /** Действие в режиме записи; `null` — режима нет. */
+  let capturing: string | null = null;
+  /** Снятие временного capture-слушателя (существует только в режиме записи). */
+  let releaseCapture: (() => void) | null = null;
 
-  // Строка ошибки панели кнопок — требование 397c5a56: её покажет запись
-  // черновика (задача 665c4cca), каркас уже отводит ей место в футере.
-  const errorLine = footerErrorLine();
+  // Строка футера — единое место сообщений диалога (требование 397c5a56):
+  // подсказка режима записи приглушена, ошибка записи — красной строкой.
+  const statusLine = span('', 'muted');
+  statusLine.dataset['status'] = '';
+  statusLine.setAttribute('aria-live', 'polite');
+  const showHint = (text: string): void => setStatusText(statusLine, text, false);
+  const showError = (text: string): void => setStatusText(statusLine, text, true);
+  const clearStatus = (): void => setStatusText(statusLine, '', false);
 
   const searchInput = fieldInput({
     placeholder: t('shortcutEditor.search'),
@@ -874,7 +1008,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
         toggleGroup(entry);
         return;
       }
-      options.onRequestCapture?.(entry.id);
+      (options.onRequestCapture ?? startCapture)(entry.id);
     },
     onNavKey: () => {
       // Навигационная клавиша обработана при фокусе вне поля (заголовок группы,
@@ -1030,9 +1164,10 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       label: t('shortcutEditor.record'),
       role: 'secondary',
       size: 's',
-      onClick: () => options.onRequestCapture?.(row.id),
+      onClick: () => (options.onRequestCapture ?? startCapture)(row.id),
     });
     record.dataset['record'] = row.id;
+    setButtonActive(record, capturing === row.id);
     const reset = iconButton({
       icon: renderIcon('rotate-ccw'),
       title: t('shortcutEditor.resetRow'),
@@ -1040,8 +1175,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       size: 's',
       disabled: !row.custom,
       onClick: () => {
+        if (saving) return;
+        if (capturing !== null) cancelCapture(false);
         if (!Object.prototype.hasOwnProperty.call(draft, row.id)) return;
         delete draft[row.id];
+        clearStatus();
         render();
         // Кнопка сброса после перерисовки выключена, а сфокусированный
         // disabled-элемент теряет фокус (он уходит в body). Возвращаем фокус в
@@ -1058,6 +1196,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     const also = span('', 'shortcut-editor-also');
     also.dataset['also'] = '';
     node.append(mainLine, also);
+    node.dataset['capturing'] = 'false';
 
     updateChords(node, row);
     return node;
@@ -1068,11 +1207,18 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
    * жирным; остальные варианты набора — отдельной подстрокой «также: …».
    */
   function updateChords(container: HTMLElement, row: RowModel): void {
+    const isCapturing = capturing === row.id;
     const main = container.querySelector<HTMLElement>('[data-chords]');
     if (main !== null) {
-      main.textContent = row.main === '' ? t('shortcutEditor.chord.none') : row.main;
-      main.classList.toggle('muted', row.main === '');
-      main.classList.toggle('shortcut-editor-chord--custom', row.custom);
+      // В режиме записи на месте комбинации — подсказка «нажмите сочетание»:
+      // состояние объявляется текстом, а не только цветом/рамкой (a11y).
+      main.textContent = isCapturing
+        ? t('shortcutEditor.captureHint')
+        : row.main === ''
+          ? t('shortcutEditor.chord.none')
+          : row.main;
+      main.classList.toggle('muted', isCapturing || row.main === '');
+      main.classList.toggle('shortcut-editor-chord--custom', !isCapturing && row.custom);
     }
     const also = container.querySelector<HTMLElement>('[data-also]');
     if (also !== null) {
@@ -1086,6 +1232,8 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
 
   const updateRowNode = (node: HTMLElement, row: RowModel): void => {
     node.dataset['custom'] = row.custom ? 'true' : 'false';
+    const isCapturing = capturing === row.id;
+    node.dataset['capturing'] = isCapturing ? 'true' : 'false';
     const title = node.querySelector<HTMLElement>('[data-title]');
     if (title !== null) {
       title.textContent = row.title;
@@ -1093,7 +1241,10 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     }
     updateChords(node, row);
     const record = node.querySelector<HTMLButtonElement>('[data-record]');
-    if (record !== null) record.textContent = t('shortcutEditor.record');
+    if (record !== null) {
+      record.textContent = t('shortcutEditor.record');
+      setButtonActive(record, isCapturing);
+    }
     const reset = node.querySelector<HTMLButtonElement>('[data-reset]');
     if (reset !== null) {
       reset.disabled = !row.custom;
@@ -1163,26 +1314,161 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     handleKey: (key, modifiers) => nav.handleKey(key, modifiers),
   });
 
-  const saveDraft = (close: () => void): void => {
-    if (options.onSave === undefined) {
-      close();
+  /** Снять временный capture-слушатель; вне режима записи делать нечего. */
+  const detachCapture = (): void => {
+    releaseCapture?.();
+    releaseCapture = null;
+  };
+
+  /**
+   * Завершить режим записи. `renderNow` — перерисовать строки сразу (отмена по
+   * Esc, сброс, сохранение); при назначенном нажатии перерисовку делает
+   * {@link assignChord} — она же выводит сообщение.
+   */
+  const cancelCapture = (renderNow: boolean): void => {
+    if (capturing === null) {
+      detachCapture();
       return;
     }
-    options.onSave({ ...draft }, close);
+    capturing = null;
+    detachCapture();
+    clearStatus();
+    if (renderNow) render();
   };
+
+  /**
+   * Перехват нажатия в режиме записи — единственный временный capture-слушатель
+   * клиента (ADR `858243b5`, исключение сторожа единственной точки перехвата).
+   * Слушатель живёт ТОЛЬКО в режиме записи: ставится в {@link startCapture} и
+   * снимается при нажатии, отмене и закрытии диалога.
+   *
+   * `Esc` не гасим: его обрабатывает каркас диалога — `onEscape` отменяет запись
+   * и оставляет диалог открытым. Остальные нажатия гасим в capture-фазе раньше
+   * обработчиков фокуса/вкладок: поэтому `Tab`/`Shift+Tab` назначаемы, а не
+   * переводят фокус. Одиночный модификатор (`chordFromEvent` → `null`) и
+   * `keyup` (слушателя нет) не назначаются.
+   */
+  function onCaptureKey(event: KeyboardEvent): void {
+    const actionId = capturing;
+    if (actionId === null || closed) return;
+    if (event.key === 'Escape') return;
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    const raw = chordFromEvent(event);
+    if (raw === null) return;
+    const chord = normalizeChord(raw);
+    if (chord === null) return;
+    cancelCapture(false);
+    void assignChord(actionId, chord);
+  }
+
+  /** Перевести строку в режим «нажми сочетание» (кнопка «Назначить», Enter). */
+  function startCapture(actionId: string): void {
+    if (closed || saving) return;
+    const action = getAction(actionId);
+    if (action === undefined || action.gesture) return;
+    cancelCapture(false);
+    capturing = actionId;
+    showHint(t('shortcutEditor.captureHint'));
+    window.addEventListener('keydown', onCaptureKey, true);
+    releaseCapture = () => window.removeEventListener('keydown', onCaptureKey, true);
+    render();
+  }
+
+  /**
+   * Применить назначенное сочетание к черновику. Свободно — сразу; занято
+   * переопределением другого действия — подтверждение перезаписи (прежний
+   * владелец теряет запись и возвращается к умолчанию); занято УМОЛЧАНИЕМ
+   * владельца — отказ с объяснением (перезапись не поможет, требование
+   * `8d138bf5`). Сами правила занятости — из реестра (`planAssignment`).
+   */
+  async function assignChord(actionId: string, chord: string): Promise<void> {
+    const plan = planAssignment(actionId, chord, draft);
+    if (plan === null) {
+      render();
+      return;
+    }
+    const label = formatChord(chord, platform);
+    if (plan.blocking.length > 0) {
+      const blocking = plan.blocking.map(actionTitleOf).join(', ');
+      showError(t('shortcutEditor.conflict.blocked', [label, blocking]));
+      render();
+      return;
+    }
+    if (plan.owners.length === 0) {
+      draft = plan.next ?? draft;
+      clearStatus();
+      render();
+      return;
+    }
+    clearStatus();
+    render();
+    const names = plan.owners.map(actionTitleOf).join(', ');
+    const confirmed = await confirmDialog(
+      t('shortcutEditor.conflict.title'),
+      t('shortcutEditor.conflict.message', [label, names]),
+      false,
+      t('shortcutEditor.conflict.overwrite'),
+    );
+    if (closed) return;
+    if (!confirmed) {
+      render();
+      return;
+    }
+    const confirmedPlan = planAssignment(actionId, chord, draft);
+    if (confirmedPlan === null || confirmedPlan.next === null) {
+      showError(t('shortcutEditor.conflict.blocked', [label, names]));
+      render();
+      return;
+    }
+    draft = confirmedPlan.next;
+    clearStatus();
+    render();
+  }
+
+  /**
+   * Сохранение черновика. Перехватчик вызывающего (тесты, встраивание) главнее;
+   * штатно — ПОЛНАЯ карта через общий слой `saveKeymapOverrides`: редактор не
+   * собирает значение ключа, не делает PUT и не обращается к `localStorage`
+   * (требование `941cc289`). При ошибке — строка в футере, черновик цел.
+   */
+  async function saveDraft(close: () => void): Promise<void> {
+    if (saving) return;
+    if (options.onSave !== undefined) {
+      options.onSave({ ...draft }, close);
+      return;
+    }
+    saving = true;
+    if (capturing !== null) cancelCapture(true);
+    clearStatus();
+    try {
+      await saveKeymapOverrides(draft);
+      notice(t('shortcutEditor.saved'), 'success');
+      close();
+    } catch (error) {
+      showError(operationErrorText(error));
+    } finally {
+      saving = false;
+    }
+  }
 
   showDialog({
     title: () => t('shortcutEditor.title'),
     size: 'l',
     fixedHeight: true,
     body,
-    footerError: errorLine,
+    footerError: statusLine,
     buttons: [
       {
         label: () => t('shortcutEditor.resetAll'),
         keepOpen: true,
         onClick: () => {
+          if (saving) return;
+          if (capturing !== null) cancelCapture(false);
           draft = {};
+          clearStatus();
           render();
         },
       },
@@ -1191,12 +1477,19 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
         label: () => t('actions.save'),
         primary: true,
         keepOpen: true,
-        onClick: (close) => saveDraft(close),
+        onClick: (close) => void saveDraft(close),
       },
     ],
     dirty: {
       isDirty: () => !sameDraft(draft, initial),
-      save: (close) => saveDraft(close),
+      save: (close) => void saveDraft(close),
+    },
+    // Esc в режиме записи отменяет ЗАПИСЬ, а не диалог (сценарий 86fd162f):
+    // каркас спрашивает этот слой раньше собственного закрытия.
+    onEscape: () => {
+      if (capturing === null) return false;
+      cancelCapture(true);
+      return true;
     },
     onLangChange: () => {
       searchInput.placeholder = t('shortcutEditor.search');
@@ -1205,10 +1498,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       // Массовые кнопки не пересоздаются отрисовкой — подписи обновляем здесь.
       collapseAllButton.textContent = t('shortcutEditor.collapseAll');
       expandAllButton.textContent = t('shortcutEditor.expandAll');
+      // Подсказка режима записи — тоже строка словаря.
+      if (capturing !== null) showHint(t('shortcutEditor.captureHint'));
       render();
     },
     onClose: () => {
       closed = true;
+      cancelCapture(false);
       unbindSearchNav();
       nav.destroy();
     },
@@ -1216,7 +1512,6 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
 
   // Платформа приходит из main уже после первого кадра: до ответа показываем
   // Ctrl-форму, после — перерисовываем на платформенную (Meta на macOS).
-  let closed = false;
   void loadPlatform().then((value) => {
     if (closed || value === '' || value === platform) return;
     platform = value;

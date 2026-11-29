@@ -851,6 +851,20 @@ export const en = {
   'shortcutEditor.chord.none': 'Not assigned',
   /** Кнопка строки, начинающая назначение сочетания. */
   'shortcutEditor.record': 'Assign',
+  /** Подсказка режима записи: следующее нажатие станет сочетанием. */
+  'shortcutEditor.captureHint': 'Press a shortcut… Esc to cancel',
+  /** Заголовок предупреждения о занятости сочетания. */
+  'shortcutEditor.conflict.title': 'Shortcut already in use',
+  /** Предупреждение: кто владелец сочетания и что даст перезапись. */
+  'shortcutEditor.conflict.message':
+    'Shortcut %1 is already assigned to “%2” in this scope. Overwrite? The previous owner will revert to its default shortcut.',
+  /** Кнопка подтверждения перезаписи сочетания. */
+  'shortcutEditor.conflict.overwrite': 'Overwrite',
+  /** Отказ: сочетание держится умолчанием владельца, перезапись не поможет. */
+  'shortcutEditor.conflict.blocked':
+    'Shortcut %1 is held by the default shortcut of “%2” — it cannot be overwritten. Choose another shortcut.',
+  /** Уведомление об успешной записи карты переопределений. */
+  'shortcutEditor.saved': 'Shortcuts saved',
   /** Подсказка кнопки сброса сочетания строки. */
   'shortcutEditor.resetRow': 'Reset to default',
   /** Кнопка сброса всех переопределений в черновике. */

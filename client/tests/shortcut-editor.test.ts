@@ -59,11 +59,35 @@ function installShim(): void {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   };
+  // Реестр оконных слушателей: режим записи ставит временный capture-слушатель
+  // `keydown` и обязан снимать его — тесты проверяют и нажатие, и время жизни.
+  const windowListeners: Array<{ type: string; fn: (event: unknown) => void; capture: boolean }> =
+    [];
+  (globalThis as any).__windowListeners = windowListeners;
   (globalThis as any).window = {
     innerWidth: 1200,
     innerHeight: 800,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+    addEventListener: (
+      type: string,
+      fn: (event: unknown) => void,
+      options?: boolean | { capture?: boolean },
+    ) => {
+      const capture =
+        options === true || (typeof options === 'object' && options?.capture === true);
+      windowListeners.push({ type, fn, capture });
+    },
+    removeEventListener: (
+      type: string,
+      fn: (event: unknown) => void,
+      options?: boolean | { capture?: boolean },
+    ) => {
+      const capture =
+        options === true || (typeof options === 'object' && options?.capture === true);
+      const index = windowListeners.findIndex(
+        (listener) => listener.type === type && listener.fn === fn && listener.capture === capture,
+      );
+      if (index >= 0) windowListeners.splice(index, 1);
+    },
   };
   // Клик по заголовку группы идёт через `collapsibleSection`, а он проверяет
   // `event.target instanceof HTMLElement` (шиму нужен свой конструктор).
@@ -77,7 +101,7 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { displayChords, formatChord, openShortcutEditor } =
+const { displayChords, formatChord, openShortcutEditor, planAssignment } =
   await import('../src/renderer/lib/shortcut-editor.js');
 
 /**
@@ -454,6 +478,94 @@ function clickInside(root: ShimElement, target: ShimElement): void {
 
 function activeElement(): unknown {
   return (globalThis as any).document.activeElement;
+}
+
+/** Оконные capture-слушатели `keydown` — временный перехват режима записи. */
+function windowCaptureCount(): number {
+  const listeners: Array<{ type: string; capture: boolean }> =
+    (globalThis as any).__windowListeners ?? [];
+  return listeners.filter((listener) => listener.type === 'keydown' && listener.capture).length;
+}
+
+/**
+ * Нажатие, которое видит временный capture-слушатель записи: событие клавиатуры
+ * приходит в capture-фазе на `window` (раскладка задаётся `key`+`code`).
+ */
+function pressCaptured(init: {
+  key: string;
+  code?: string;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+  metaKey?: boolean;
+  repeat?: boolean;
+}): { listeners: number; defaultPrevented: boolean; stopped: boolean } {
+  const listeners: Array<{ type: string; capture: boolean; fn: (event: unknown) => void }> = (
+    (globalThis as any).__windowListeners ?? []
+  ).filter((listener: { type: string; capture: boolean }) => {
+    return listener.type === 'keydown' && listener.capture;
+  });
+  const event = {
+    type: 'keydown',
+    key: init.key,
+    code: init.code ?? '',
+    target: activeElement(),
+    repeat: init.repeat ?? false,
+    ctrlKey: init.ctrlKey ?? false,
+    altKey: init.altKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    metaKey: init.metaKey ?? false,
+    defaultPrevented: false,
+    stopped: false,
+    preventDefault(): void {
+      event.defaultPrevented = true;
+    },
+    stopPropagation(): void {
+      event.stopped = true;
+    },
+  };
+  for (const listener of [...listeners]) listener.fn(event);
+  return {
+    listeners: listeners.length,
+    defaultPrevented: event.defaultPrevented,
+    stopped: event.stopped,
+  };
+}
+
+/** Текст строки футера диалога (подсказка режима записи или ошибка). */
+function statusOf(backdrop: ShimElement): string {
+  return backdrop.querySelector('[data-status]')?.textContent ?? '';
+}
+
+/** Основная комбинация строки действия в её текущем виде. */
+function mainChordOf(backdrop: ShimElement, actionId: string): string {
+  return textOf('[data-chords]', rowOf(backdrop, actionId));
+}
+
+/** Начать запись сочетания кнопкой строки (как пользователь). */
+function startRowCapture(backdrop: ShimElement, actionId: string): void {
+  const record = rowOf(backdrop, actionId).querySelector('[data-record]') as ShimElement;
+  record.click();
+}
+
+/** Дождаться микрозадач асинхронных ветвей (сохранение, подтверждение). */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+}
+
+/** Подменяет мост настроек: `ok` — запись проходит, `fail` — сервер отказал. */
+function stubSettings(behavior: 'ok' | 'fail'): Array<{ key: string; value: unknown }> {
+  const calls: Array<{ key: string; value: unknown }> = [];
+  (globalThis as any).window.etn = {
+    me: {
+      setSetting: async (key: string, value: unknown) => {
+        calls.push({ key, value });
+        if (behavior === 'fail') throw new Error('server down');
+      },
+      getSettings: async () => ({}),
+    },
+  };
+  return calls;
 }
 
 beforeEach(() => {
@@ -1133,8 +1245,171 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
   });
 });
 
-describe('shortcut-editor: сохранение (665c4cca, каркас)', () => {
-  it('«Сохранить» отдаёт черновик и закрывает диалог', () => {
+describe('shortcut-editor: запись сочетания (4a50cfcd, 858243b5)', () => {
+  it('нажатие канонизируется по event.code: русская раскладка даёт латинскую клавишу', async () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'panel.jump.filters');
+
+    assert.equal(windowCaptureCount(), 1, 'в режиме записи ровно один capture-слушатель');
+    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['capturing'], 'true');
+    assert.equal(
+      mainChordOf(backdrop, 'panel.jump.filters'),
+      t('shortcutEditor.captureHint'),
+      'подсказка режима записи — в строке',
+    );
+    assert.equal(statusOf(backdrop), t('shortcutEditor.captureHint'), 'и в футере');
+
+    const press = pressCaptured({ key: 'и', code: 'KeyB', ctrlKey: true });
+    assert.equal(press.defaultPrevented, true, 'нажатие режима записи погашено');
+    await settle();
+
+    assert.equal(windowCaptureCount(), 0, 'слушатель снят после назначения');
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+B');
+    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['custom'], 'true');
+    assert.equal(statusOf(backdrop), '', 'подсказка убрана');
+    assert.equal(backdrops().length, 1, 'диалог открыт');
+  });
+
+  it('одиночный модификатор не назначается, режим записи продолжается', async () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'panel.jump.filters');
+
+    pressCaptured({ key: 'Control', code: 'ControlLeft', ctrlKey: true });
+    await settle();
+    assert.equal(windowCaptureCount(), 1, 'слушатель на месте');
+    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['capturing'], 'true');
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), t('shortcutEditor.captureHint'));
+
+    pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true });
+    await settle();
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+B');
+    assert.equal(windowCaptureCount(), 0);
+  });
+
+  it('Esc отменяет запись, диалог остаётся открытым', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'panel.jump.filters');
+    assert.equal(windowCaptureCount(), 1);
+
+    pressEscape();
+
+    assert.equal(backdrops().length, 1, 'диалог открыт');
+    assert.equal(windowCaptureCount(), 0, 'слушатель снят');
+    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['capturing'], 'false');
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+Shift+O', 'черновик цел');
+    assert.equal(statusOf(backdrop), '');
+  });
+
+  it('Tab и Shift+Tab назначаемы (нажатие гасится до перевода фокуса)', async () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'panel.jump.filters');
+    const press = pressCaptured({ key: 'Tab', code: 'Tab' });
+    await settle();
+    assert.equal(press.stopped, true, 'нажатие не уходит обработчикам фокуса');
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Tab');
+
+    startRowCapture(backdrop, 'canvas.zoomReset');
+    pressCaptured({ key: 'Tab', code: 'Tab', shiftKey: true });
+    await settle();
+    assert.equal(mainChordOf(backdrop, 'canvas.zoomReset'), 'Shift+Tab');
+  });
+});
+
+describe('shortcut-editor: конфликт и перезапись (8d138bf5, fcdb8447)', () => {
+  it('план: свободное сочетание, возврат к умолчанию, перезапись, умолчание владельца', () => {
+    const free = planAssignment('comment.bold', 'Ctrl+Alt+B', {});
+    assert.deepEqual(free?.owners, []);
+    assert.deepEqual(free?.next, { 'comment.bold': 'Ctrl+Alt+B' });
+
+    const reset = planAssignment('comment.bold', 'Ctrl+B', { 'comment.bold': 'Ctrl+K' });
+    assert.deepEqual(reset?.next, {}, 'основная вернулась к умолчанию — запись удалена');
+
+    const overwrite = planAssignment('comment.bold', 'Ctrl+Alt+J', {
+      'comment.italic': 'Ctrl+Alt+J',
+    });
+    assert.deepEqual(overwrite?.owners, ['comment.italic']);
+    assert.deepEqual(overwrite?.blocking, []);
+    assert.deepEqual(overwrite?.next, { 'comment.bold': 'Ctrl+Alt+J' });
+
+    const blocked = planAssignment('comment.bold', 'Ctrl+I', {});
+    assert.deepEqual(blocked?.owners, ['comment.italic']);
+    assert.deepEqual(blocked?.blocking, ['comment.italic']);
+    assert.equal(blocked?.next, null, 'умолчание владельца перезаписью не снимается');
+  });
+
+  it('занято умолчанием другого действия — отказ с объяснением, без подтверждения', async () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'comment.bold');
+    pressCaptured({ key: 'i', code: 'KeyI', ctrlKey: true });
+    await settle();
+
+    assert.equal(backdrops().length, 1, 'второго диалога нет — сразу отказ');
+    const status = statusOf(backdrop);
+    assert.ok(status.includes('Ctrl+I'), `в отказе названо сочетание: ${status}`);
+    assert.ok(status.includes(t('comment.cmd.italic')), `в отказе назван владелец: ${status}`);
+    assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+B', 'черновик не изменён');
+    assert.equal(rowOf(backdrop, 'comment.bold').dataset['custom'], 'false');
+  });
+
+  it('подтверждённая перезапись снимает запись прежнего владельца', async () => {
+    keymap.setKeymapOverrides({ 'comment.italic': 'Ctrl+Alt+J' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'comment.bold');
+    pressCaptured({ key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true });
+    await settle();
+
+    assert.equal(backdrops().length, 2, 'показано предупреждение о занятости');
+    const warning = backdrops()[1]!;
+    const message = warning.querySelector('.dialog-text')?.textContent ?? '';
+    assert.ok(message.includes('Ctrl+Alt+J'), `предупреждение называет сочетание: ${message}`);
+    assert.ok(
+      message.includes(t('comment.cmd.italic')),
+      `предупреждение называет владельца: ${message}`,
+    );
+
+    footerButton(warning, t('shortcutEditor.conflict.overwrite')).click();
+    await settle();
+
+    assert.equal(backdrops().length, 1, 'предупреждение закрыто');
+    assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+Alt+J');
+    assert.equal(
+      mainChordOf(backdrop, 'comment.italic'),
+      'Ctrl+I',
+      'владелец вернулся к умолчанию',
+    );
+    assert.equal(
+      rowOf(backdrop, 'comment.italic').dataset['custom'],
+      'false',
+      'запись владельца снята',
+    );
+  });
+
+  it('отказ от подтверждения оставляет черновик прежним', async () => {
+    keymap.setKeymapOverrides({ 'comment.italic': 'Ctrl+Alt+J' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'comment.bold');
+    pressCaptured({ key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true });
+    await settle();
+    const warning = backdrops()[1]!;
+    footerButton(warning, t('actions.cancel')).click();
+    await settle();
+
+    assert.equal(backdrops().length, 1);
+    assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+B');
+    assert.equal(mainChordOf(backdrop, 'comment.italic'), 'Ctrl+Alt+J');
+    assert.equal(rowOf(backdrop, 'comment.italic').dataset['custom'], 'true');
+  });
+});
+
+describe('shortcut-editor: сохранение (665c4cca, 941cc289)', () => {
+  it('«Сохранить» отдаёт черновик перехватчику и закрывает диалог', () => {
     keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+F7' });
     let saved: Record<string, string | null> | null = null;
     openShortcutEditor({
@@ -1152,17 +1427,55 @@ describe('shortcut-editor: сохранение (665c4cca, каркас)', () =>
     assert.deepEqual(
       keymap.getKeymapOverrides(),
       { 'comment.bold': 'Ctrl+F7' },
-      'карта настроек не изменена каркасом',
+      'карта настроек не изменена перехватчиком',
     );
   });
 
-  it('каркас без обработчика «Сохранить» просто закрывается', () => {
+  it('пишет полную карту через общий слой и применяет набор сразу', async () => {
+    const calls = stubSettings('ok');
+    keymap.setKeymapOverrides({});
     openShortcutEditor();
-    footerButton(editorBackdrop(), t('actions.save')).click();
-    assert.equal(backdrops().length, 0, 'диалог закрыт');
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'comment.bold');
+    pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true, altKey: true });
+    await settle();
+    assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+Alt+B');
+
+    footerButton(backdrop, t('actions.save')).click();
+    await settle();
+
+    assert.equal(backdrops().length, 0, 'диалог закрыт после успешной записи');
+    assert.equal(calls.length, 1, 'одна операция записи');
+    assert.equal(calls[0]?.key, 'keymap_overrides');
+    assert.deepEqual(calls[0]?.value, { 'comment.bold': 'Ctrl+Alt+B' }, 'уехала полная карта');
+    assert.deepEqual(keymap.getKeymapOverrides(), { 'comment.bold': 'Ctrl+Alt+B' });
+    assert.deepEqual(
+      keymap.effectiveChords('comment.bold'),
+      ['Ctrl+Alt+B'],
+      'новое сочетание действует без перезапуска',
+    );
   });
 
-  it('кнопка назначения строки отдаёт id действия', () => {
+  it('ошибка PUT не применяет набор и оставляет черновик с сообщением в футере', async () => {
+    const calls = stubSettings('fail');
+    keymap.setKeymapOverrides({});
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'comment.bold');
+    pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true, altKey: true });
+    await settle();
+
+    footerButton(backdrop, t('actions.save')).click();
+    await settle();
+
+    assert.equal(backdrops().length, 1, 'диалог остаётся открытым');
+    assert.ok(statusOf(backdrop).includes('server down'), 'ошибка записи — в футере');
+    assert.deepEqual(keymap.getKeymapOverrides(), {}, 'набор не применён');
+    assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+Alt+B', 'черновик цел');
+    assert.equal(calls.length, 1);
+  });
+
+  it('кнопка назначения строки отдаёт id действия перехватчику', () => {
     const captured: string[] = [];
     openShortcutEditor({ onRequestCapture: (id) => captured.push(id) });
     const backdrop = editorBackdrop();
