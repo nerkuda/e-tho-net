@@ -364,6 +364,16 @@
       }
     },
     {
+      "name": "also-right-aligned",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const also = row?.querySelector('[data-also]'); const mainLine = row?.querySelector('.shortcut-editor-main'); if (!row || !also || !mainLine) return null; const rs = getComputedStyle(row); const r = row.getBoundingClientRect(); const a = also.getBoundingClientRect(); const m = mainLine.getBoundingClientRect(); const inset = (parseFloat(rs.paddingRight) || 0) + (parseFloat(rs.borderRightWidth) || 0); return { alignSelf: getComputedStyle(also).alignSelf, rightAligned: Math.abs(a.right - (r.right - inset)) <= 2, firstLineLeftAligned: Math.abs(m.left - (r.left + inset)) <= 2, alsoText: also.textContent }; })()",
+      "expect": {
+        "alignSelf": "flex-end",
+        "rightAligned": true,
+        "firstLineLeftAligned": true,
+        "alsoText": "{{text:alsoPrefix}} Ctrl+Shift++, Ctrl+Num +"
+      }
+    },
+    {
       "name": "box-height",
       "probe": "Math.round(document.querySelector('.dialog-backdrop .dialog-box')?.getBoundingClientRect().height ?? 0)"
     },
