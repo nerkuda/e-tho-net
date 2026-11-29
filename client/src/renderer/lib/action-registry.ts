@@ -613,10 +613,11 @@ export const COMMENT_ACTION_SCOPE = 'comment-field';
 export const COMMENT_SCOPE_TITLE_KEY = 'comment.scope.field';
 
 /**
- * Записи реестра команд поля комментария: 25 команд прежней таблицы плюс
- * `comment.save`/`comment.cancel`. Порядок — порядок прежней таблицы,
- * сохранение/отмена — в конце. Ключ названия каждой команды — существующий
- * `comment.cmd.<имя>`.
+ * Записи реестра команд поля комментария: 25 команд прежней таблицы,
+ * `comment.save`/`comment.cancel` и пять команд, живших вне реестра до задачи
+ * 70d8105d (создание мыслей из текста и буфер «как текст»). Порядок — порядок
+ * показа в прежней таблице, новые — перед сохранением/отменой. Ключ названия
+ * каждой команды — существующий `comment.cmd.<имя>`.
  */
 const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ['comment.bold', 'Ctrl+B'],
@@ -637,6 +638,14 @@ const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.f
   ['comment.moveLineDown', 'Alt+ArrowDown'],
   ['comment.fold', 'Ctrl+ArrowUp'],
   ['comment.unfold', 'Ctrl+ArrowDown'],
+  // Команды, жившие вне реестра до задачи 70d8105d (ярлыки `comment.cmd.*`
+  // уже были в словарях). Конвенций для них не существовало — умолчания
+  // предложены реализацией и согласованы оркестратором 2026-11-29.
+  ['comment.createFromSelection', 'Ctrl+Alt+Enter'],
+  ['comment.createFromSection', 'Ctrl+Alt+Shift+Enter'],
+  ['comment.copyAsText', 'Ctrl+Shift+C'],
+  ['comment.cutAsText', 'Ctrl+Shift+X'],
+  ['comment.pasteAsText', 'Ctrl+Shift+V'],
   ['comment.indentList', 'Tab'],
   ['comment.outdentList', 'Shift+Tab'],
   ['comment.find', 'Ctrl+F'],
@@ -661,6 +670,39 @@ export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
     }),
   ),
 );
+
+/**
+ * Стандартные команды буфера поля комментария (задача 70d8105d): `comment.copy`
+ * / `comment.cut` / `comment.paste` жили вне реестра. Умолчания — штатные
+ * сочетания платформы; пока пользователь не переназначил действие, нажатие
+ * отдаётся нативному пути: `copy`/`cut` браузера и `paste`-событие поля
+ * (вставка файлов-вложений и мыслей, `markdown-field.ts`). В редактор сочетаний
+ * строки НЕ выводятся: стандартные сочетания не переназначаются (решение
+ * заказчика 2026-11-28, элемент `2b84929e`; согласовано 2026-11-29).
+ */
+export const COMMENT_CLIPBOARD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'comment.copy',
+    titleKey: 'comment.cmd.copy',
+    scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
+    scope: COMMENT_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+C', 'Meta+C']),
+  }),
+  Object.freeze({
+    id: 'comment.cut',
+    titleKey: 'comment.cmd.cut',
+    scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
+    scope: COMMENT_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+X', 'Meta+X']),
+  }),
+  Object.freeze({
+    id: 'comment.paste',
+    titleKey: 'comment.cmd.paste',
+    scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
+    scope: COMMENT_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+V', 'Meta+V']),
+  }),
+]);
 
 /* ------------------------------------------------------------------ *
  * Записи «невидимых» обработок полей (задача cd8aac0d, версия 0.17.1).

@@ -123,6 +123,8 @@ import {
   scheduleStructuresRefresh,
 } from './screens/structures/structures.js';
 import { showScreen } from './screens/screens.js';
+import { setActiveView } from './screens/active-view.js';
+import { showSettingsDialog } from './screens/settings.js';
 import {
   applyPendingWorkspaceView,
   beginWorkspaceTransition,
@@ -1392,6 +1394,64 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     class: 'navigation',
     defaultChords: ['Ctrl+F2'],
   },
+  // Переходы по экранам рабочего стола и настройки (задача 70d8105d): умолчания
+  // пакета конвенций `ad2229fd` — виды workspace `Alt+Shift+1..5`, настройки
+  // `Ctrl+,`. Класс `navigation` — работают и при фокусе в поле ввода. Названия —
+  // существующие ключи закладок видов: подпись в редакторе совпадает с ярлыком.
+  {
+    id: 'screen.map',
+    titleKey: 'workspace.view.map',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+1'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.structures',
+    titleKey: 'workspace.view.structures',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+2'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.chronicle',
+    titleKey: 'workspace.view.chronicle',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+3'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.publications',
+    titleKey: 'workspace.view.publications',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+4'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.activity',
+    titleKey: 'workspace.view.activity',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+5'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'app.settings',
+    titleKey: 'userMenu.settings',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+,', 'Meta+,'],
+    enabled: () => store.state.networkId !== null,
+  },
 ];
 
 /**
@@ -1420,6 +1480,17 @@ const TAB_CONTAINER_ACTIONS: readonly ActionDef[] = Array.from(
 /** Есть ли что переключать: две и более вкладок сети на рабочем столе. */
 function networkTabsCyclingAvailable(): boolean {
   return store.state.screen === 'workspace' && store.state.tabs.length >= 2;
+}
+
+/**
+ * Переключение вида рабочего стола действием реестра (задача 70d8105d).
+ * `false` — не рабочий стол: нажатие остаётся свободным, как у закладок в
+ * недоступном экране.
+ */
+function switchWorkspaceView(view: WorkspaceView): boolean {
+  if (store.state.screen !== 'workspace') return false;
+  setActiveView(view);
+  return true;
 }
 
 /** Рабочий стол с открытой сетью — общая часть условий копирования/вставки. */
@@ -1503,6 +1574,20 @@ function globalKeyBindings(): KeyBindingDef[] {
     // `openShortcutEditor` — публичный вход модуля, здесь вызывается без id.
     binding('app.shortcutEditor', () => {
       openShortcutEditor();
+      return true;
+    }),
+    // Переходы по экранам (задача 70d8105d): тот же вход, что у закладок вида
+    // (`setActiveView`), `false` вне рабочего стола — нажатие не съедено.
+    binding('screen.map', () => switchWorkspaceView('map')),
+    binding('screen.structures', () => switchWorkspaceView('structures')),
+    binding('screen.chronicle', () => switchWorkspaceView('chronicle')),
+    binding('screen.publications', () => switchWorkspaceView('publications')),
+    binding('screen.activity', () => switchWorkspaceView('activity')),
+    // Ctrl+, — «Все настройки» (раздел «Пользователь»), тот же вход, что у меню
+    // пользователя; без открытой сети диалог бессмысленен (все разделы — сетевые).
+    binding('app.settings', () => {
+      if (store.state.networkId === null) return false;
+      showSettingsDialog('user');
       return true;
     }),
   ];

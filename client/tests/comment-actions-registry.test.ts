@@ -3,10 +3,13 @@
  * версия 0.17.1, требования f806ea75, 6b5ba293, 9fbc6041, 9564a82a).
  *
  * Контракт:
- *  - 27 записей области `comment-field`: 25 команд прежней таблицы
- *    `COMMENT_KEYMAP_DEFAULTS` плюс `comment.save` (`Ctrl+Enter`) и
- *    `comment.cancel` (`Esc`); сочетания канонические, занятость в области без
- *    дублей;
+ *  - 32 записи области `comment-field`: 25 команд прежней таблицы
+ *    `COMMENT_KEYMAP_DEFAULTS`, `comment.save` (`Ctrl+Enter`), `comment.cancel`
+ *    (`Esc`) и пять команд задачи 70d8105d (создание мыслей из текста и буфер
+ *    «как текст»); сочетания канонические, занятость в области без дублей;
+ *  - стандартные команды буфера (`comment.copy`/`cut`/`paste`) — тоже записи
+ *    реестра (`COMMENT_CLIPBOARD_ACTION_DEFS`), но в диалог не выводятся, а по
+ *    умолчанию отдают нажатие нативному пути (решение заказчика 2026-11-28);
  *  - контекст `comment-field` строится через `keymap.binding` — своих сочетаний
  *    модуль команд не объявляет;
  *  - пользовательское переопределение `comment.save` вытесняет умолчание:
@@ -24,6 +27,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
   COMMENT_ACTION_DEFS,
   COMMENT_ACTION_SCOPE,
+  COMMENT_CLIPBOARD_ACTION_DEFS,
   actionRegistryInternals,
   chordConflicts,
   getAction,
@@ -104,13 +108,17 @@ function enterFieldContext(): () => void {
 }
 
 describe('записи реестра команд поля комментария', () => {
-  it('27 записей области comment-field с каноническими сочетаниями без дублей', async () => {
+  it('32 записи области comment-field с каноническими сочетаниями без дублей', async () => {
     defineCommentKeyContext();
     const { ru } = await import('../src/renderer/lib/locales/ru.js');
     const { en } = await import('../src/renderer/lib/locales/en.js');
     const { zh } = await import('../src/renderer/lib/locales/zh.js');
     const locales = [ru, en, zh] as unknown as Array<Record<string, string>>;
-    assert.equal(COMMENT_ACTION_DEFS.length, 27, '25 команд таблицы + сохранение и отмена');
+    assert.equal(
+      COMMENT_ACTION_DEFS.length,
+      32,
+      '25 команд таблицы + сохранение/отмена + пять команд задачи 70d8105d',
+    );
     const ids = COMMENT_ACTION_DEFS.map((action) => action.id);
     assert.equal(new Set(ids).size, ids.length, 'id не повторяются');
     for (const action of COMMENT_ACTION_DEFS) {
@@ -156,6 +164,101 @@ describe('записи реестра команд поля комментари
   });
 });
 
+/**
+ * Хост, записывающий вызовы команд поля: `runFieldCommand` возвращает `true`,
+ * поэтому проверяется именно маршрут «сочетание → запись реестра → команда».
+ */
+function recordingHost(): {
+  commands: string[];
+  host: Parameters<typeof pushCommentCommandHost>[0];
+} {
+  const commands: string[] = [];
+  return {
+    commands,
+    host: {
+      getEditor: () => null,
+      root: {} as HTMLElement,
+      runFieldCommand: (command: string) => {
+        commands.push(command);
+        return true;
+      },
+    },
+  };
+}
+
+describe('перенесённые в реестр команды поля (задача 70d8105d)', () => {
+  it('три стандартные команды буфера зарегистрированы с нативными умолчаниями', () => {
+    defineCommentKeyContext();
+    assert.deepEqual(
+      COMMENT_CLIPBOARD_ACTION_DEFS.map((action) => action.id),
+      ['comment.copy', 'comment.cut', 'comment.paste'],
+    );
+    for (const action of COMMENT_CLIPBOARD_ACTION_DEFS) {
+      const registered = getAction(action.id);
+      assert.ok(registered !== undefined, `${action.id} зарегистрировано`);
+      assert.equal(registered?.scope, COMMENT_ACTION_SCOPE, `${action.id}: область поля`);
+      assert.deepEqual(registered?.defaultChords, action.defaultChords);
+    }
+    assert.deepEqual(getAction('comment.copy')?.defaultChords, ['Ctrl+C', 'Meta+C']);
+  });
+
+  it('нативные копирование/вырезание/вставка не перехватываются по умолчанию', () => {
+    const { commands, host } = recordingHost();
+    pushCommentCommandHost(host);
+    const release = enterFieldContext();
+    try {
+      const native = keyEvent({ key: 'c', code: 'KeyC', ctrlKey: true });
+      assert.equal(dispatchKeyEvent(native), false, 'Ctrl+C остаётся платформе');
+      assert.equal(native.defaultPrevented, false, 'нативное копирование не съедено');
+      assert.deepEqual(commands, [], 'команда реестра не запускалась');
+    } finally {
+      release();
+    }
+  });
+
+  it('переназначенное сочетание исполняет команду буфера', () => {
+    const { commands, host } = recordingHost();
+    pushCommentCommandHost(host);
+    const release = enterFieldContext();
+    try {
+      setKeymapOverrides({ 'comment.copy': 'Ctrl+Alt+C' });
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'c', code: 'KeyC', ctrlKey: true, altKey: true })),
+        true,
+        'переназначенное сочетание перехвачено',
+      );
+      assert.deepEqual(commands, ['comment.copy'], 'исполнена команда той же записи');
+    } finally {
+      release();
+    }
+  });
+
+  it('пять новых команд исполняют ту же команду поля, что и раньше', () => {
+    const { commands, host } = recordingHost();
+    pushCommentCommandHost(host);
+    const release = enterFieldContext();
+    try {
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'Enter', code: 'Enter', ctrlKey: true, altKey: true })),
+        true,
+        'Ctrl+Alt+Enter — «Создать мысль из выделенного»',
+      );
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'c', code: 'KeyC', ctrlKey: true, shiftKey: true })),
+        true,
+        'Ctrl+Shift+C — «Копировать как текст»',
+      );
+      assert.deepEqual(
+        commands,
+        ['comment.createFromSelection', 'comment.copyAsText'],
+        'действие реестра маршрутизирует в прежний реестр команд поля',
+      );
+    } finally {
+      release();
+    }
+  });
+});
+
 describe('контекст comment-field строится из реестра', () => {
   it('привязки ссылаются на действия и не несут литеральных сочетаний', () => {
     let handled: string | null = null;
@@ -171,7 +274,7 @@ describe('контекст comment-field строится из реестра', 
     const release = enterFieldContext();
     try {
       const snapshot = keymapInternals.bindingsOf(COMMENT_KEY_CONTEXT_ID);
-      assert.equal(snapshot.length, 27, 'по привязке на действие');
+      assert.equal(snapshot.length, 35, '32 привязки команд + 3 стандартные команды буфера');
       for (const binding of snapshot) {
         assert.equal(binding.registry, true, `${binding.command}: из реестра`);
         assert.equal(binding.chord, undefined, `${binding.command}: без литерального сочетания`);

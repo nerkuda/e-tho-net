@@ -31,6 +31,7 @@
 import {
   COMMENT_ACTION_DEFS,
   COMMENT_ACTION_SCOPE,
+  COMMENT_CLIPBOARD_ACTION_DEFS,
   defineActions,
 } from '../lib/action-registry.js';
 import { div } from '../lib/dom.js';
@@ -42,6 +43,7 @@ import {
   binding,
   defineKeyContext,
   effectiveChord,
+  getKeymapOverrides,
   pushKeyContext,
   type KeyBindingDef,
 } from '../lib/keymap.js';
@@ -839,6 +841,10 @@ export function createCommentModeActions(host: CommentCommandHost): CommentModeA
  */
 export function registerCommentActions(): void {
   defineActions(COMMENT_ACTION_DEFS);
+  // Стандартные команды буфера — тоже записи реестра (задача 70d8105d); в
+  // таблицу умолчаний `COMMENT_KEYMAP_DEFAULTS` они не входят: CM6-жесты поля
+  // их не перекрывают.
+  defineActions(COMMENT_CLIPBOARD_ACTION_DEFS);
 }
 
 // Реестр должен быть полон уже к первому открытию палитры/редактора сочетаний
@@ -858,15 +864,41 @@ export function commentEventMatches(command: string, event: KeyboardEvent): bool
 }
 
 /**
+ * Стандартные команды буфера остаются на нативном пути, пока пользователь не
+ * переназначил действие (задача 70d8105d): `copy`/`cut` делает браузер, вставку
+ * файлов-вложений и мыслей — `paste`-событие поля (`markdown-field.ts`).
+ * Перехват нативного умолчания сломал бы эти пути. После переназначения
+ * сочетание исполняет команду реестра.
+ */
+const NATIVE_CLIPBOARD_COMMANDS: ReadonlySet<string> = new Set([
+  'comment.copy',
+  'comment.cut',
+  'comment.paste',
+]);
+
+/** Привязка команды буфера: `false` — нажатие принадлежит платформе. */
+function runClipboardCommand(command: string): boolean {
+  if (NATIVE_CLIPBOARD_COMMANDS.has(command) && getKeymapOverrides()[command] === undefined) {
+    return false;
+  }
+  return runCommentCommand(command);
+}
+
+/**
  * Объявляет контекст `comment-field` записями реестра (`COMMENT_ACTION_DEFS`,
  * задача 631bf35d): контекст не повторяет умолчания, а ссылается на действия
- * через {@link binding} (требование f806ea75). Идемпотентно.
+ * через {@link binding} (требование f806ea75). Стандартные команды буфера —
+ * записи `COMMENT_CLIPBOARD_ACTION_DEFS` с нативным пропуском по умолчанию.
+ * Идемпотентно.
  */
 export function defineCommentKeyContext(): void {
   registerCommentActions();
-  const bindings: KeyBindingDef[] = COMMENT_ACTION_DEFS.map((action) =>
-    binding(action.id, () => runCommentCommand(action.id)),
-  );
+  const bindings: KeyBindingDef[] = [
+    ...COMMENT_ACTION_DEFS.map((action) => binding(action.id, () => runCommentCommand(action.id))),
+    ...COMMENT_CLIPBOARD_ACTION_DEFS.map((action) =>
+      binding(action.id, () => runClipboardCommand(action.id)),
+    ),
+  ];
   defineKeyContext({ id: COMMENT_KEY_CONTEXT_ID, bindings });
 }
 

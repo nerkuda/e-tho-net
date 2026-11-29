@@ -811,8 +811,14 @@ export const en = {
   'shortcutEditor.group.commentBlocks': 'Comment: headings and blocks',
   /** Группа «Комментарий: строки и разделы». */
   'shortcutEditor.group.commentLines': 'Comment: lines and sections',
+  /** Группа «Комментарий: мысли из текста» (задача 70d8105d). */
+  'shortcutEditor.group.commentThoughts': 'Comment: thoughts from text',
+  /** Группа «Комментарий: буфер как текст» (задача 70d8105d). */
+  'shortcutEditor.group.commentTextClipboard': 'Comment: clipboard as text',
   /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8). */
   'shortcutEditor.group.tabs': 'Switch tabs',
+  /** Группа «Экраны и настройки» (задача 70d8105d). */
+  'shortcutEditor.group.screens': 'Screens and settings',
   /** Группа «Текст публикации» (ревизия 2026-11-28, п. 4). */
   'shortcutEditor.group.publicationDocument': 'Publication text',
   /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */

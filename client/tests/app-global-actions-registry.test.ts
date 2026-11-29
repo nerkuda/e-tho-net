@@ -3,10 +3,11 @@
  * ТП «Реестр действий и исполнитель» f2c5bc5f, версия 0.17.1).
  *
  * Контракт:
- *  - шесть глобальных команд объявлены записями реестра: `scope: 'global'`,
- *    класс `text` у копирования/вставки мысли и `navigation` у поиска карты и
- *    масштаба; сочетания — прежние наборы, в привязках `globalKeyBindings()`
- *    литеральных сочетаний больше нет (требования f806ea75, c00c0439);
+ *  - глобальные команды объявлены записями реестра: `scope: 'global'`, класс
+ *    `text` у копирования/вставки мысли и `navigation` у поиска карты, масштаба,
+ *    переходов по экранам и настроек (задача 70d8105d); сочетания — прежние
+ *    наборы, в привязках `globalKeyBindings()` литеральных сочетаний больше нет
+ *    (требования f806ea75, c00c0439);
  *  - названия действий и контекста — i18n-ключи, существующие во всех трёх
  *    локалях: палитра и редактор сочетаний находят команды по названию
  *    (требования 9fbc6041, 238aa693);
@@ -274,6 +275,14 @@ const EXPECTED = [
   // Редактор сочетаний клавиш (требование e7ff92ad, задача 23dc28a6):
   // Ctrl+F2 — глобальное навигационное действие из пакета конвенций.
   { id: 'app.shortcutEditor', actionClass: 'navigation', chords: ['Ctrl+F2'] },
+  // Переходы по экранам и настройки (задача 70d8105d): умолчания пакета
+  // конвенций ad2229fd — виды рабочего стола Alt+Shift+1..5, настройки Ctrl+,.
+  { id: 'screen.map', actionClass: 'navigation', chords: ['Alt+Shift+1'] },
+  { id: 'screen.structures', actionClass: 'navigation', chords: ['Alt+Shift+2'] },
+  { id: 'screen.chronicle', actionClass: 'navigation', chords: ['Alt+Shift+3'] },
+  { id: 'screen.publications', actionClass: 'navigation', chords: ['Alt+Shift+4'] },
+  { id: 'screen.activity', actionClass: 'navigation', chords: ['Alt+Shift+5'] },
+  { id: 'app.settings', actionClass: 'navigation', chords: ['Ctrl+,', 'Meta+,'] },
 ] as const;
 
 /**
@@ -309,13 +318,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('двадцать семь глобальных действий с классом и наборами сочетаний', async () => {
+  it('тридцать три глобальных действия с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно двадцать семь глобальных действий',
+      'в реестре ровно тридцать три глобальных действия',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);

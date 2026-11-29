@@ -41,6 +41,7 @@ import ts from 'typescript';
 
 import {
   COMMENT_ACTION_DEFS,
+  COMMENT_CLIPBOARD_ACTION_DEFS,
   DIALOG_ACTION_DEFS,
   FIELD_ACTION_DEFS,
   HOVER_PREVIEW_ACTION_DEFS,
@@ -132,6 +133,7 @@ function registeredActionGroups(source: string, fileName: string): string[] {
 /** Группы записей реестра: имя набора — для сообщений сторожа. */
 const ACTION_GROUPS: ReadonlyArray<readonly [string, readonly ActionDef[]]> = [
   ['COMMENT_ACTION_DEFS', COMMENT_ACTION_DEFS],
+  ['COMMENT_CLIPBOARD_ACTION_DEFS', COMMENT_CLIPBOARD_ACTION_DEFS],
   ['FIELD_ACTION_DEFS', FIELD_ACTION_DEFS],
   ['DIALOG_ACTION_DEFS', DIALOG_ACTION_DEFS],
   ['MENU_ACTION_DEFS', MENU_ACTION_DEFS],

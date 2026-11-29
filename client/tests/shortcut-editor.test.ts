@@ -5,7 +5,7 @@
  * заказчика от 2026-11-28 по составу списка.
  *
  * Проверяем закрытый контракт библиотечного модуля `lib/shortcut-editor.ts`:
- *   • в диалоге ровно 38 переназначаемых действий в 7 группах; стандартные
+ *   • в диалоге 49 переназначаемых действий в 10 группах; стандартные
  *     сочетания (буфер, F6/панельный уровень, Ctrl+W/Tab сетей, конвенции
  *     полей, механизмы диалогов/меню/полос/подсказок) и жесты (`gesture`) в
  *     список не попадают — состав задаёт таблица групп, а не весь реестр;
@@ -106,8 +106,9 @@ const { displayChords, formatChord, openShortcutEditor, planAssignment } =
   await import('../src/renderer/lib/shortcut-editor.js');
 
 /**
- * Состав редактора — 38 переназначаемых действий (решение заказчика
- * 2026-11-28). Таблица повторяет `EDITOR_GROUP_DEFS` модуля и служит
+ * Состав редактора — 49 переназначаемых действий: 38 из решения заказчика
+ * 2026-11-28 плюс команды и переходы, перенесённые в реестр задачей 70d8105d.
+ * Таблица повторяет `EDITOR_GROUP_DEFS` модуля и служит
  * независимым ожиданием: id, ключи названий и наборы умолчаний совпадают с
  * продакшн-реестром (`app.ts`, `COMMENT_ACTION_DEFS`,
  * `PUBLICATION_DOCUMENT_ACTION_DEFS`).
@@ -197,6 +198,26 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
       action('comment.unfold', 'comment.cmd.unfold', ['Ctrl+ArrowDown']),
     ],
   },
+  // Задача 70d8105d: команды, жившие вне реестра.
+  {
+    id: 'comment-thoughts',
+    titleKey: 'shortcutEditor.group.commentThoughts',
+    actions: [
+      action('comment.createFromSection', 'comment.cmd.createFromSection', [
+        'Ctrl+Alt+Shift+Enter',
+      ]),
+      action('comment.createFromSelection', 'comment.cmd.createFromSelection', ['Ctrl+Alt+Enter']),
+    ],
+  },
+  {
+    id: 'comment-text-clipboard',
+    titleKey: 'shortcutEditor.group.commentTextClipboard',
+    actions: [
+      action('comment.copyAsText', 'comment.cmd.copyAsText', ['Ctrl+Shift+C']),
+      action('comment.cutAsText', 'comment.cmd.cutAsText', ['Ctrl+Shift+X']),
+      action('comment.pasteAsText', 'comment.cmd.pasteAsText', ['Ctrl+Shift+V']),
+    ],
+  },
   {
     id: 'tabs',
     titleKey: 'shortcutEditor.group.tabs',
@@ -210,6 +231,18 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
       action('tabs.container.7', 'action.tabs.container7', ['Alt+7']),
       action('tabs.container.8', 'action.tabs.container8', ['Alt+8']),
       action('tabs.container.9', 'action.tabs.containerLast', ['Alt+9']),
+    ],
+  },
+  {
+    id: 'screens',
+    titleKey: 'shortcutEditor.group.screens',
+    actions: [
+      action('screen.map', 'workspace.view.map', ['Alt+Shift+1']),
+      action('screen.structures', 'workspace.view.structures', ['Alt+Shift+2']),
+      action('screen.chronicle', 'workspace.view.chronicle', ['Alt+Shift+3']),
+      action('screen.publications', 'workspace.view.publications', ['Alt+Shift+4']),
+      action('screen.activity', 'workspace.view.activity', ['Alt+Shift+5']),
+      action('app.settings', 'userMenu.settings', ['Ctrl+,', 'Meta+,']),
     ],
   },
   {
@@ -227,7 +260,7 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
   },
 ];
 
-/** Все 38 записей фикстуры — плоский список в порядке показа. */
+/** Все 49 записей фикстуры — плоский список в порядке показа. */
 const FIXTURE_ACTIONS: readonly FixtureAction[] = EXPECTED_GROUPS.flatMap((group) => group.actions);
 
 /**
@@ -265,6 +298,30 @@ const EXCLUDED_ACTIONS = [
     scopeTitleKey: 'comment.scope.field',
     scope: 'comment-field',
     defaultChords: ['Ctrl+Enter'],
+  },
+  // Стандартные команды буфера (задача 70d8105d): записи реестра есть, в
+  // диалог не выводятся — стандартные сочетания не переназначаются
+  // (решение заказчика 2026-11-28, элемент 2b84929e, п. 1).
+  {
+    id: 'comment.copy',
+    titleKey: 'comment.cmd.copy',
+    scopeTitleKey: 'comment.scope.field',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+C', 'Meta+C'],
+  },
+  {
+    id: 'comment.cut',
+    titleKey: 'comment.cmd.cut',
+    scopeTitleKey: 'comment.scope.field',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+X', 'Meta+X'],
+  },
+  {
+    id: 'comment.paste',
+    titleKey: 'comment.cmd.paste',
+    scopeTitleKey: 'comment.scope.field',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+V', 'Meta+V'],
   },
   {
     id: 'imageZoom.toggle',
@@ -305,7 +362,7 @@ const EXCLUDED_ACTIONS = [
   },
 ] as const;
 
-/** Регистрирует фикстуру: 38 действий редактора + исключённые записи. */
+/** Регистрирует фикстуру: 49 действий редактора + исключённые записи. */
 function registerFixtures(): void {
   defineActions([
     ...FIXTURE_ACTIONS.map((entry) => {
@@ -634,11 +691,11 @@ beforeEach(() => {
 });
 
 describe('shortcut-editor: состав и группы (решение 2026-11-28)', () => {
-  it('38 переназначаемых действий в 7 группах, стандартные и жесты исключены', () => {
+  it('49 переназначаемых действий в 10 группах, стандартные и жесты исключены', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const rows = rowsOf(backdrop);
-    assert.equal(rows.length, 38, 'в списке ровно 38 переназначаемых действий');
+    assert.equal(rows.length, 49, 'в списке ровно 49 переназначаемых действий');
     const keys = rows.map((row) => row.getAttribute('data-key'));
     assert.equal(new Set(keys).size, keys.length, 'дублей строк нет');
     assert.deepEqual(
@@ -651,7 +708,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.deepEqual(
       groups.map((group) => group.getAttribute('data-key')),
       EXPECTED_GROUPS.map((group) => `group:${group.id}`),
-      '7 групп в порядке решения',
+      '10 групп в порядке решения',
     );
     assert.deepEqual(
       groups.map((group) => groupTitleOf(group)),
@@ -1039,7 +1096,7 @@ describe('shortcut-editor: группы и поиск (c089b880, e3bfd7a2)', () 
     );
 
     typeQuery(input, '');
-    assert.equal(rowsOf(backdrop).length, 38, 'свёрнутость не пережила очистку запроса');
+    assert.equal(rowsOf(backdrop).length, 49, 'свёрнутость не пережила очистку запроса');
   });
 });
 
@@ -1218,7 +1275,7 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       true,
       'все группы развёрнуты',
     );
-    assert.equal(rowsOf(backdrop).length, 38, 'строки вернулись');
+    assert.equal(rowsOf(backdrop).length, 49, 'строки вернулись');
     assert.equal(activeElement(), input, 'после «Развернуть все» фокус в поле поиска');
 
     typeQuery(input, t('comment.cmd.bold'));
@@ -1761,7 +1818,7 @@ describe('shortcut-editor: публичный вход с id действия (2
       'неизвестный id не ломает вход',
     );
     const backdrop = editorBackdrop();
-    assert.equal(rowsOf(backdrop).length, 38, 'список показан целиком');
+    assert.equal(rowsOf(backdrop).length, 49, 'список показан целиком');
     assert.equal(activeElement(), searchOf(backdrop), 'фокус в поиске, как при обычном входе');
   });
 

@@ -413,6 +413,13 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.moveLineDown': 'Alt+ArrowDown',
       'comment.fold': 'Ctrl+ArrowUp',
       'comment.unfold': 'Ctrl+ArrowDown',
+      // Задача 70d8105d: команды, жившие вне реестра (предложение реализации,
+      // конвенций не было).
+      'comment.createFromSelection': 'Ctrl+Alt+Enter',
+      'comment.createFromSection': 'Ctrl+Alt+Shift+Enter',
+      'comment.copyAsText': 'Ctrl+Shift+C',
+      'comment.cutAsText': 'Ctrl+Shift+X',
+      'comment.pasteAsText': 'Ctrl+Shift+V',
       'comment.indentList': 'Tab',
       'comment.outdentList': 'Shift+Tab',
       'comment.find': 'Ctrl+F',
@@ -432,7 +439,11 @@ describe('lib/keymap: умолчания команд комментария (р
       Object.fromEntries(COMMENT_ACTION_DEFS.map((action) => [action.id, action.defaultChords[0]])),
       'единственный источник умолчаний — COMMENT_ACTION_DEFS реестра',
     );
-    assert.equal(COMMENT_ACTION_DEFS.length, 27, '25 команд таблицы + сохранение и отмена');
+    assert.equal(
+      COMMENT_ACTION_DEFS.length,
+      32,
+      '25 команд таблицы + сохранение и отмена + пять команд задачи 70d8105d',
+    );
   });
 
   it('все умолчания разбираются в непустые сочетания', () => {
