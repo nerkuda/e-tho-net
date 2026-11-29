@@ -24,6 +24,7 @@ import {
   actionsForScope,
   allActions,
   chordConflicts,
+  chordShadowing,
   defineAction,
   defineActions,
   getAction,
@@ -446,6 +447,66 @@ describe('занятость сочетаний', () => {
       [{ chord: 'Ctrl+Alt+B', actions: ['comment.a', 'comment.e'] }],
       'конфликт — по заменённой основной; прежнее умолчание больше не конфликтует',
     );
+  });
+});
+
+describe('затенение между областями (552da9eb, e4e6f170)', () => {
+  it('локальное действие перекрывает глобальное с тем же нажатием', () => {
+    defineActions([
+      globalDef({ id: 'panel.jump.search', defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'] }),
+      localDef({
+        id: 'comment.globalSearch',
+        scopeTitleKey: 'comment.scope.field',
+        defaultChords: ['Ctrl+Shift+F'],
+      }),
+    ]);
+    assert.deepEqual(chordShadowing(), [
+      {
+        chord: 'Ctrl+Shift+F',
+        shadowedActionId: 'panel.jump.search',
+        byActionId: 'comment.globalSearch',
+        byScopeTitleKey: 'comment.scope.field',
+      },
+    ]);
+  });
+
+  it('привязки разных фаз и типов события не конкурируют', () => {
+    defineActions([
+      globalDef({ id: 'panel.enter', defaultChords: ['Enter'] }),
+      localDef({ id: 'dialog.confirm', defaultChords: ['Enter'], phase: 'capture' }),
+    ]);
+    assert.deepEqual(chordShadowing(), []);
+  });
+
+  it('жесты не участвуют, а действующие сочетания берутся из резолвера', () => {
+    defineActions([
+      globalDef({ id: 'app.find', defaultChords: ['Ctrl+F'] }),
+      localDef({ id: 'comment.find', defaultChords: ['Ctrl+G'] }),
+      localDef({ id: 'comment.gesture', defaultChords: ['Ctrl'], gesture: true }),
+    ]);
+    assert.deepEqual(chordShadowing(), [], 'умолчания не совпадают');
+    const pairs = chordShadowing((action) =>
+      action.id === 'comment.find' ? ['Ctrl+F'] : action.defaultChords,
+    );
+    assert.deepEqual(
+      pairs.map((pair) => [pair.shadowedActionId, pair.byActionId]),
+      [['app.find', 'comment.find']],
+      'частичная замена основной учитывается',
+    );
+  });
+
+  it('результат не зависит от порядка регистрации и заморожен', () => {
+    defineActions([
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+F'] }),
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+F'] }),
+      globalDef({ id: 'app.find', defaultChords: ['Ctrl+F'] }),
+    ]);
+    const pairs = chordShadowing();
+    assert.deepEqual(
+      pairs.map((pair) => pair.byActionId),
+      ['comment.a', 'comment.b'],
+    );
+    assert.ok(Object.isFrozen(pairs), 'выдача заморожена');
   });
 });
 

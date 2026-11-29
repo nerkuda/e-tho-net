@@ -119,7 +119,14 @@
  * задачей `23dc28a6`.
  */
 
-import { allActions, chordConflicts, getAction, type RegisteredAction } from './action-registry.js';
+import {
+  allActions,
+  chordConflicts,
+  chordShadowing,
+  getAction,
+  type ChordShadowing,
+  type RegisteredAction,
+} from './action-registry.js';
 import { confirmDialog, showDialog } from './dialog.js';
 import { div, el, span } from './dom.js';
 import { etn } from './etn.js';
@@ -314,6 +321,14 @@ interface RowModel {
   readonly main: string;
   /** Остальные варианты набора («также») для показа — без основной. */
   readonly also: readonly string[];
+  /**
+   * Пометки затенения (требование `e4e6f170`, задача `74ebd295`): готовые
+   * локализованные строки — «перекрыто контекстом …» у перекрытого глобального
+   * действия и «перекрывает глобальное действие …» у перекрывающего локального.
+   * Пусто — затенения нет. Текст, а не только цвет: так состояние читается
+   * экранным диктором и не зависит от цветового восприятия.
+   */
+  readonly shadowNotes: readonly string[];
   /** У действия есть пользовательское переопределение в черновике. */
   readonly custom: boolean;
   /** Группа строки — цель Ctrl+↑. */
@@ -592,6 +607,61 @@ function actionTitleOf(actionId: string): string {
   return action === undefined ? actionId : t(action.titleKey as MessageKey);
 }
 
+/**
+ * Затенения по черновику в двух направлениях: `shadowed` — перекрытое
+ * глобальное действие → перекрывающие локальные, `shadowing` — перекрывающее
+ * локальное → перекрытые глобальные. Пары считает реестр ({@link chordShadowing}),
+ * редактор приоритеты контекстов не разрешает (требование `e4e6f170`).
+ */
+interface ShadowModel {
+  readonly shadowed: ReadonlyMap<string, readonly ChordShadowing[]>;
+  readonly shadowing: ReadonlyMap<string, readonly ChordShadowing[]>;
+}
+
+/** Индекс затенений по действию: ключ — id, значение — пары с этим действием. */
+function pushShadow(
+  index: Map<string, ChordShadowing[]>,
+  actionId: string,
+  pair: ChordShadowing,
+): void {
+  const list = index.get(actionId);
+  if (list === undefined) index.set(actionId, [pair]);
+  else list.push(pair);
+}
+
+/** Затенения по действующим сочетаниям черновика (частичная замена учтена). */
+function buildShadowModel(draft: Readonly<DraftOverrides>): ShadowModel {
+  const shadowed = new Map<string, ChordShadowing[]>();
+  const shadowing = new Map<string, ChordShadowing[]>();
+  for (const pair of chordShadowing((action) => draftChords(action, draft))) {
+    pushShadow(shadowed, pair.shadowedActionId, pair);
+    pushShadow(shadowing, pair.byActionId, pair);
+  }
+  return { shadowed, shadowing };
+}
+
+/**
+ * Локализованные пометки затенения строки. Имя контекста — по `scopeTitleKey`
+ * записи реестра (требование `238aa693`), названия действий — из реестра;
+ * литеральных названий контекстов здесь нет. Повтор одной и той же пометки
+ * показывается один раз.
+ */
+function shadowNotesOf(action: RegisteredAction, model: ShadowModel): readonly string[] {
+  const notes: string[] = [];
+  for (const pair of model.shadowed.get(action.id) ?? []) {
+    notes.push(
+      t('shortcutEditor.shadow.shadowedBy', [
+        t(pair.byScopeTitleKey as MessageKey),
+        actionTitleOf(pair.byActionId),
+      ]),
+    );
+  }
+  for (const pair of model.shadowing.get(action.id) ?? []) {
+    notes.push(t('shortcutEditor.shadow.shadows', [actionTitleOf(pair.shadowedActionId)]));
+  }
+  return [...new Set(notes)];
+}
+
 /** Эквивалентны ли сочетания как нажатия (`Ctrl+Shift+8` ≡ `Ctrl+Shift+Digit8`). */
 function sameChord(left: string, right: string): boolean {
   const rightCandidates = new Set(chordCandidates(right));
@@ -668,6 +738,7 @@ export function planAssignment(
 function rowModel(
   action: RegisteredAction,
   draft: Readonly<DraftOverrides>,
+  shadows: ShadowModel,
   platform: ClientPlatform,
   groupKey: string,
   titleKey: MessageKey,
@@ -687,6 +758,7 @@ function rowModel(
     ].join(' '),
     main: main ?? '',
     also,
+    shadowNotes: shadowNotesOf(action, shadows),
     custom: Object.prototype.hasOwnProperty.call(draft, action.id),
     groupKey,
   };
@@ -704,6 +776,9 @@ function buildModel(
 ): { groups: GroupModel[]; rows: RowModel[] } {
   const words = searchWords(query);
   const registry = new Map(allActions().map((action) => [action.id, action]));
+  // Затенения пересчитываются вместе с моделью: сброс/назначение меняют
+  // действующие сочетания черновика, а значит и состав перекрытий.
+  const shadows = buildShadowModel(draft);
   const groups: GroupModel[] = [];
   const rows: RowModel[] = [];
   for (const def of EDITOR_GROUP_DEFS) {
@@ -713,7 +788,7 @@ function buildModel(
       const action = registry.get(id);
       if (action === undefined) continue;
       const titleKey = def.titles?.[id] ?? (action.titleKey as MessageKey);
-      const row = rowModel(action, draft, platform, groupKey, titleKey);
+      const row = rowModel(action, draft, shadows, platform, groupKey, titleKey);
       if (!matchesSearch(row.searchText, words)) continue;
       groupRows.push(row);
     }
@@ -1199,9 +1274,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     // подпись комбинации не склеивается с ней (п. 2: `Ctrl++` + `также`).
     const also = span('', 'shortcut-editor-also');
     also.dataset['also'] = '';
-    node.append(mainLine, also);
+    // Третья строка — пометки затенения (требование e4e6f170): отдельный узел
+    // под «также», чтобы перекрытие не смешивалось с набором сочетаний.
+    const shadow = div('shortcut-editor-shadow');
+    shadow.dataset['shadow'] = '';
+    node.append(mainLine, also, shadow);
 
     updateChords(node, row);
+    updateShadow(node, row);
     return node;
   };
 
@@ -1226,6 +1306,20 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     }
   }
 
+  /**
+   * Пометки затенения — отдельная строка мелким шрифтом (требование
+   * `e4e6f170`): текст, а не только цвет, поэтому состояние читается и без
+   * цветового восприятия. Нет затенений — узел скрыт.
+   */
+  function updateShadow(container: HTMLElement, row: RowModel): void {
+    const box = container.querySelector<HTMLElement>('[data-shadow]');
+    if (box === null) return;
+    box.replaceChildren(
+      ...row.shadowNotes.map((note) => span(note, 'shortcut-editor-shadow-line')),
+    );
+    box.hidden = row.shadowNotes.length === 0;
+  }
+
   const updateRowNode = (node: HTMLElement, row: RowModel): void => {
     node.dataset['custom'] = row.custom ? 'true' : 'false';
     const title = node.querySelector<HTMLElement>('[data-title]');
@@ -1234,6 +1328,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       title.title = row.title;
     }
     updateChords(node, row);
+    updateShadow(node, row);
     const record = node.querySelector<HTMLButtonElement>('[data-record]');
     if (record !== null) record.textContent = t('shortcutEditor.record');
     const reset = node.querySelector<HTMLButtonElement>('[data-reset]');

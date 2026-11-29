@@ -458,6 +458,96 @@ export function chordConflicts(
 }
 
 /**
+ * Затенение сочетаний между областями (требования 552da9eb, e4e6f170; задача
+ * 74ebd295): локальное действие контекста перекрывает глобальное с тем же
+ * нажатием. Совпадение сочетаний РАЗНЫХ областей — не конфликт занятости
+ * ({@link chordConflicts}), а затенение: сохранение оно не блокирует.
+ *
+ * Направление одно и задано диспетчером: локальный контекст выше глобального.
+ * Между двумя локальными областями приоритет решает живой стек контекстов
+ * (`keymap.shadowing`); статического направления у реестра нет, поэтому пар
+ * «локальное ↔ локальное» здесь нет.
+ *
+ * `chordsOf` — действующие сочетания действия: редактор передаёт набор по
+ * черновику (`keymap.chordsForAction`, частичная замена основной комбинации),
+ * по умолчанию — умолчания реестра. Эквивалентные формы клавиши сравниваются
+ * так же, как в занятости; жесты не участвуют; конкурируют только привязки
+ * одного типа события и фазы (задача acb882ac). Порядок результата не зависит
+ * от порядка регистрации.
+ */
+export interface ChordShadowing {
+  /** Сочетание, по которому перекрытие (первое из набора глобального действия). */
+  readonly chord: string;
+  /** Глобальное действие, которое перекрыто. */
+  readonly shadowedActionId: string;
+  /** Локальное действие, перекрывающее глобальное. */
+  readonly byActionId: string;
+  /** i18n-ключ названия области перекрывающего действия (требование 238aa693). */
+  readonly byScopeTitleKey: string;
+}
+
+/** Первое сочетание из `left`, эквивалентное какому-либо из `right`. */
+function firstSharedChord(left: readonly string[], right: readonly string[]): string | null {
+  for (const chord of left) {
+    const candidates = new Set(chordCandidates(chord));
+    if (
+      right.some((other) => chordCandidates(other).some((candidate) => candidates.has(candidate)))
+    ) {
+      return chord;
+    }
+  }
+  return null;
+}
+
+/**
+ * Пары затенения «локальное действие → глобальное действие» по действующим
+ * сочетаниям. Единственный источник — реестр и переданный набор сочетаний;
+ * собственных таблиц соответствий у потребителей нет (границы элемента
+ * 2b84929e).
+ */
+export function chordShadowing(
+  chordsOf: (action: RegisteredAction) => readonly string[] = (action) => action.defaultChords,
+): readonly ChordShadowing[] {
+  const globals: RegisteredAction[] = [];
+  const locals: RegisteredAction[] = [];
+  for (const action of registry.values()) {
+    if (action.gesture) continue;
+    if (action.scope === GLOBAL_ACTION_SCOPE) globals.push(action);
+    else locals.push(action);
+  }
+
+  const shadows: ChordShadowing[] = [];
+  for (const local of locals) {
+    const localChords = chordsOf(local);
+    if (localChords.length === 0) continue;
+    for (const global of globals) {
+      // Привязки разных событий/фаз не конкурируют за одно нажатие.
+      if (local.event !== global.event || local.phase !== global.phase) continue;
+      const chord = firstSharedChord(chordsOf(global), localChords);
+      if (chord === null) continue;
+      shadows.push(
+        Object.freeze({
+          chord,
+          shadowedActionId: global.id,
+          byActionId: local.id,
+          byScopeTitleKey: local.scopeTitleKey,
+        }),
+      );
+    }
+  }
+
+  shadows.sort((left, right) => {
+    if (left.chord !== right.chord) return left.chord < right.chord ? -1 : 1;
+    if (left.shadowedActionId !== right.shadowedActionId) {
+      return left.shadowedActionId < right.shadowedActionId ? -1 : 1;
+    }
+    if (left.byActionId === right.byActionId) return 0;
+    return left.byActionId < right.byActionId ? -1 : 1;
+  });
+  return Object.freeze(shadows);
+}
+
+/**
  * Доступность действия по состоянию (требование c066e494): `enabled` без
  * аргумента-события; нет предиката — действие доступно. Принимает запись или
  * id. Для незарегистрированного id ограничений нет (`true`): в переходный

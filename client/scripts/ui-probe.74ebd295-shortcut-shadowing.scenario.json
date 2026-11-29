@@ -1,0 +1,243 @@
+{
+  "name": "74ebd295-shortcut-shadowing",
+  "description": "Редактор сочетаний: затенения в обе стороны с локализованными именами контекстов (задача 74ebd295, требования e4e6f170/238aa693, элемент 2b84929e, версия 0.17.1). Глобальная строка «Перейти в поиск на карте» помечена перекрытой контекстом «Поле комментария» (действие «Глобальный поиск»), локальные «Свернуть/Развернуть панель» — перекрывающими глобальные; пометки текстовые. Назначение Ctrl+Shift+E «жирному» добавляет затенение паре «Перейти в редактор», сброс снимает; затенение не пишет ошибку конфликта в футер; после сохранения и повторного открытия пометки пересчитаны. Вход в редактор — временный хук app.ts (публичный вход — задача 23dc28a6). Сценарий языко-независимый (texts ru+en).",
+  "timeout": 180000,
+  "texts": {
+    "shadowedBySearch": {
+      "ru": "перекрыто контекстом «Поле комментария» (действие «Глобальный поиск»)",
+      "en": "shadowed by the “Comment field” context (action “Global search”)"
+    },
+    "shadowsCollapse": {
+      "ru": "перекрывает глобальное действие «Свернуть панель»",
+      "en": "shadows the global action “Collapse panel”"
+    },
+    "shadowsExpand": {
+      "ru": "перекрывает глобальное действие «Развернуть панель»",
+      "en": "shadows the global action “Expand panel”"
+    },
+    "shadowedByBoldEditor": {
+      "ru": "перекрыто контекстом «Поле комментария» (действие «Жирный»)",
+      "en": "shadowed by the “Comment field” context (action “Bold”)"
+    },
+    "shadowsEditor": {
+      "ru": "перекрывает глобальное действие «Перейти в редактор»",
+      "en": "shadows the global action “Go to the editor”"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.cloud') !== null"
+    },
+    {
+      "name": "open-editor",
+      "eval": {
+        "name": "open",
+        "expression": "(() => { location.hash = '#shortcut-editor'; return window.__openShortcutEditor(); })()"
+      }
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null && document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length > 0"
+    },
+    {
+      "name": "shadow-rows-default",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const notes = (id) => { const row = d?.querySelector('[data-key=\"action:' + id + '\"]'); const box = row?.querySelector('[data-shadow]'); return { notes: box ? [...box.querySelectorAll('.shortcut-editor-shadow-line')].map((n) => n.textContent) : null, hidden: box?.hidden ?? null }; }; return { search: notes('panel.jump.search'), fold: notes('comment.fold'), unfold: notes('comment.unfold'), bold: notes('comment.bold') }; })()",
+      "expect": {
+        "search": {
+          "notes": [
+            "{{text:shadowedBySearch}}"
+          ],
+          "hidden": false
+        },
+        "fold": {
+          "notes": [
+            "{{text:shadowsCollapse}}"
+          ],
+          "hidden": false
+        },
+        "unfold": {
+          "notes": [
+            "{{text:shadowsExpand}}"
+          ],
+          "hidden": false
+        },
+        "bold": {
+          "notes": [],
+          "hidden": true
+        }
+      }
+    },
+    {
+      "name": "shadow-not-a-conflict",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const footer = d?.querySelector('.dialog-footer-error'); return { footerError: footer?.textContent ?? null, conflictRows: document.querySelectorAll('[data-conflict]').length }; })()",
+      "expect": {
+        "footerError": "",
+        "conflictRows": 0
+      }
+    },
+    {
+      "name": "click-record-bold",
+      "eval": {
+        "name": "clickRecordBold",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "capture-dialog-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 2 && document.querySelector('[data-capture-chord]') !== null"
+    },
+    {
+      "name": "record-ctrl-shift-e",
+      "key": {
+        "key": "e",
+        "code": "KeyE",
+        "keyCode": 69,
+        "modifiers": [
+          "ctrl",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "capture-shows-chord",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+Shift+E"
+      }
+    },
+    {
+      "name": "apply-capture",
+      "eval": {
+        "name": "applyCapture",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "shadow-appears-after-override",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const notes = (id) => { const row = d?.querySelector('[data-key=\"action:' + id + '\"]'); const box = row?.querySelector('[data-shadow]'); return { notes: box ? [...box.querySelectorAll('.shortcut-editor-shadow-line')].map((n) => n.textContent) : null, hidden: box?.hidden ?? null }; }; return { dialogs: document.querySelectorAll('.dialog-backdrop').length, editor: notes('panel.jump.editor'), bold: notes('comment.bold'), footerError: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 1,
+        "editor": {
+          "notes": [
+            "{{text:shadowedByBoldEditor}}"
+          ],
+          "hidden": false
+        },
+        "bold": {
+          "notes": [
+            "{{text:shadowsEditor}}"
+          ],
+          "hidden": false
+        },
+        "footerError": ""
+      }
+    },
+    {
+      "name": "reset-bold",
+      "eval": {
+        "name": "resetBold",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-reset=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "shadow-cleared-after-reset",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const notes = (id) => { const row = d?.querySelector('[data-key=\"action:' + id + '\"]'); const box = row?.querySelector('[data-shadow]'); return { notes: box ? [...box.querySelectorAll('.shortcut-editor-shadow-line')].map((n) => n.textContent) : null, hidden: box?.hidden ?? null }; }; return { editor: notes('panel.jump.editor'), bold: notes('comment.bold') }; })()",
+      "expect": {
+        "editor": {
+          "notes": [],
+          "hidden": true
+        },
+        "bold": {
+          "notes": [],
+          "hidden": true
+        }
+      }
+    },
+    {
+      "name": "save-map",
+      "eval": {
+        "name": "saveMap",
+        "expression": "(() => { const d = document.querySelector('.dialog-backdrop'); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "closed-after-save",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "settings-empty-after-save",
+      "probe": "(async () => { const m = (await window.etn.me.getSettings()).keymap_overrides ?? {}; return Object.keys(m).sort().join(','); })()",
+      "expect": ""
+    },
+    {
+      "name": "reopen-editor",
+      "eval": {
+        "name": "reopen",
+        "expression": "window.__openShortcutEditor()"
+      }
+    },
+    {
+      "name": "reopened-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:panel.jump.search\"]') !== null"
+    },
+    {
+      "name": "shadow-recalculated-on-reopen",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const notes = (id) => { const row = d?.querySelector('[data-key=\"action:' + id + '\"]'); const box = row?.querySelector('[data-shadow]'); return { notes: box ? [...box.querySelectorAll('.shortcut-editor-shadow-line')].map((n) => n.textContent) : null, hidden: box?.hidden ?? null }; }; return { search: notes('panel.jump.search'), fold: notes('comment.fold') }; })()",
+      "expect": {
+        "search": {
+          "notes": [
+            "{{text:shadowedBySearch}}"
+          ],
+          "hidden": false
+        },
+        "fold": {
+          "notes": [
+            "{{text:shadowsCollapse}}"
+          ],
+          "hidden": false
+        }
+      }
+    }
+  ]
+}

@@ -885,6 +885,10 @@ export const en = {
   'shortcutEditor.emptyTitle': 'Nothing found',
   /** Подсказка пустого результата поиска. */
   'shortcutEditor.emptyHint': 'Change the query or clear the search field.',
+  /** Пометка перекрытого глобального действия: контекст и перекрывающее действие. */
+  'shortcutEditor.shadow.shadowedBy': 'shadowed by the “%1” context (action “%2”)',
+  /** Пометка локального действия, перекрывающего глобальное. */
+  'shortcutEditor.shadow.shadows': 'shadows the global action “%1”',
 
   // -- Сплиттер ------------------------------------------------------------
   /** Подсказка горизонтального разделителя, меняющего высоту области. */

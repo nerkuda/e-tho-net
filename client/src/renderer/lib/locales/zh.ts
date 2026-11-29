@@ -451,6 +451,8 @@ export const zh = {
   'shortcutEditor.expandAll': '全部展开',
   'shortcutEditor.emptyTitle': '未找到',
   'shortcutEditor.emptyHint': '修改查询或清空搜索框。',
+  'shortcutEditor.shadow.shadowedBy': '被“%1”上下文覆盖（动作“%2”）',
+  'shortcutEditor.shadow.shadows': '覆盖全局动作“%1”',
   'splitter.resizeHint': '拖动以更改高度',
   'splitter.resizeAriaVertical': '分隔条：用方向键或拖动更改高度，Enter — 应用，Esc — 取消',
   'splitter.resizeAriaHorizontal': '分隔条：用方向键或拖动更改宽度，Enter — 应用，Esc — 取消',

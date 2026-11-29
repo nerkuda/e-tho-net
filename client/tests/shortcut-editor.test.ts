@@ -274,6 +274,34 @@ const EXCLUDED_ACTIONS = [
     defaultChords: ['Ctrl'],
     gesture: true,
   },
+  // Глобальные умолчания, перекрываемые локальными действиями редактора
+  // (требование e4e6f170): в таблицу групп они не входят, но имя контекста и
+  // название для пометки берутся из реестра.
+  {
+    id: 'panel.collapse',
+    titleKey: 'action.panel.collapse',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+ArrowUp', 'Meta+ArrowUp'],
+  },
+  {
+    id: 'panel.expand',
+    titleKey: 'action.panel.expand',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+ArrowDown', 'Meta+ArrowDown'],
+  },
+  // Локальное действие, перекрывающее глобальный «Перейти в поиск на карте»
+  // тем же Ctrl+Shift+F: строка глобального действия получает пометку.
+  {
+    id: 'comment.globalSearch',
+    titleKey: 'comment.cmd.globalSearch',
+    scopeTitleKey: 'comment.scope.field',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+Shift+F'],
+  },
 ] as const;
 
 /** Регистрирует фикстуру: 38 действий редактора + исключённые записи. */
@@ -399,6 +427,13 @@ function typeQuery(input: ShimElement, value: string): void {
 
 function textOf(selector: string, row: ShimElement): string {
   return row.querySelector(selector)?.textContent ?? '';
+}
+
+/** Пометки затенения строки (по одной на строку) — текстом. */
+function shadowNotesOf(backdrop: ShimElement, actionId: string): string[] {
+  const box = rowOf(backdrop, actionId).querySelector('[data-shadow]');
+  if (box === null) return [];
+  return box.querySelectorAll('.shortcut-editor-shadow-line').map((line) => line.textContent ?? '');
 }
 
 function pressEscape(): void {
@@ -1585,5 +1620,79 @@ describe('shortcut-editor: сохранение (665c4cca, 941cc289)', () => {
     const record = rowOf(backdrop, 'comment.italic').querySelector('[data-record]') as ShimElement;
     record.click();
     assert.deepEqual(captured, ['comment.italic'], 'кнопка отдала id действия');
+  });
+});
+
+describe('shortcut-editor: затенения (e4e6f170, задача 74ebd295)', () => {
+  it('пометки обеих сторон — по реестру, с локализованными именами контекстов', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+
+    // Перекрытое глобальное действие: имя контекста — по scopeTitleKey записи
+    // реестра (требование 238aa693), название перекрывающего — из реестра.
+    const shadowedNote = t('shortcutEditor.shadow.shadowedBy', [
+      t('comment.scope.field'),
+      t('comment.cmd.globalSearch'),
+    ]);
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'panel.jump.search'),
+      [shadowedNote],
+      'глобальная строка говорит, какой контекст её перекрывает',
+    );
+    assert.ok(
+      shadowedNote.includes(t('comment.scope.field')),
+      'имя контекста выведено локализованной строкой',
+    );
+    assert.ok(!shadowedNote.includes('comment-field'), 'id контекста в текст не попадает');
+
+    // Перекрывающее локальное действие: название глобального — из реестра.
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'comment.fold'),
+      [t('shortcutEditor.shadow.shadows', [t('action.panel.collapse')])],
+      'локальная строка называет перекрытое глобальное действие',
+    );
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'comment.unfold'),
+      [t('shortcutEditor.shadow.shadows', [t('action.panel.expand')])],
+      'второе локальное действие перекрывает своё глобальное',
+    );
+
+    // Строка без пересечений пометок не имеет, узел затенений скрыт.
+    assert.deepEqual(shadowNotesOf(backdrop, 'comment.bold'), []);
+    const box = rowOf(backdrop, 'comment.bold').querySelector('[data-shadow]') as ShimElement;
+    assert.equal(box.hidden, true, 'пустая строка затенений скрыта');
+  });
+
+  it('сброс локального переопределения пересчитывает пометки обеих сторон', () => {
+    // Ctrl+Shift+E у локального «жирного» перекрывает глобальный прыжок в
+    // редактор: затенение создано переопределением и обязано исчезнуть сбросом.
+    keymap.setKeymapOverrides({ 'comment.bold': 'Ctrl+Shift+E' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'panel.jump.editor'),
+      [t('shortcutEditor.shadow.shadowedBy', [t('comment.scope.field'), t('comment.cmd.bold')])],
+      'переназначенное локальное действие перекрыло глобальное',
+    );
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'comment.bold'),
+      [t('shortcutEditor.shadow.shadows', [t('action.panel.jump.editor')])],
+      'локальная строка показывает перекрытие',
+    );
+
+    const reset = rowOf(backdrop, 'comment.bold').querySelector('[data-reset]') as ShimElement;
+    reset.click();
+
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'panel.jump.editor'),
+      [],
+      'после сброса пометка перекрытого действия снята',
+    );
+    assert.deepEqual(
+      shadowNotesOf(backdrop, 'comment.bold'),
+      [],
+      'перекрытие исчезло и со стороны локального действия',
+    );
   });
 });
