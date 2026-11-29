@@ -1053,18 +1053,6 @@ export async function boot(): Promise<void> {
       mdRenderCacheInternals;
   }
   await initLang();
-  // Временная точка входа раннего визуального среза редактора сочетаний
-  // (задача 5d756190): глобальная функция открывает диалог, флаг —
-  // `?shortcut-editor=1` или `#shortcut-editor`; без флага вызов ничего не
-  // делает. Удаляется задачей публичного входа 23dc28a6.
-  (window as unknown as { __openShortcutEditor?: () => boolean }).__openShortcutEditor = () => {
-    const search = new URLSearchParams(window.location.search);
-    if (search.get('shortcut-editor') !== '1' && window.location.hash !== '#shortcut-editor') {
-      return false;
-    }
-    openShortcutEditor();
-    return true;
-  };
   // Layer colour indication (0.6.4 §2.2a): one store subscription writing
   // the --layer-* overrides (or clearing them) whenever the current layer,
   // its colours or the theme change.
@@ -1391,6 +1379,19 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+Shift+Tab'],
     enabled: networkTabsCyclingAvailable,
   },
+  // Редактор сочетаний клавиш (требование e7ff92ad, задача 23dc28a6): умолчание
+  // `Ctrl+F2` из пакета конвенций (ТП ea469a22), класс `navigation` — работает и
+  // при фокусе в поле ввода. Доступно с любого экрана, поэтому `enabled` не
+  // задаётся; модальность (при открытом диалоге действие молчит) — правило
+  // диспетчера глобальной области (требование 4cf6e0b3).
+  {
+    id: 'app.shortcutEditor',
+    titleKey: 'action.app.shortcutEditor',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+F2'],
+  },
 ];
 
 /**
@@ -1497,6 +1498,13 @@ function globalKeyBindings(): KeyBindingDef[] {
     // диспетчер глобальной области).
     binding('tabs.network.next', () => cycleNetworkTab(1)),
     binding('tabs.network.prev', () => cycleNetworkTab(-1)),
+    // Ctrl+F2 — редактор сочетаний клавиш (требование e7ff92ad, задача
+    // 23dc28a6): единственный путь открытия по клавише — действие реестра.
+    // `openShortcutEditor` — публичный вход модуля, здесь вызывается без id.
+    binding('app.shortcutEditor', () => {
+      openShortcutEditor();
+      return true;
+    }),
   ];
 }
 

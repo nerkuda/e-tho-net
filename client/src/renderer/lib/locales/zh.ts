@@ -43,6 +43,7 @@ export const zh = {
   'action.scope.global': '全局',
   'action.scope.panelLevel': '面板层级',
   'action.app.pasteThought': '粘贴想法',
+  'action.app.shortcutEditor': '快捷键编辑器',
   'action.canvas.zoomIn': '放大',
   'action.canvas.zoomOut': '缩小',
   'action.canvas.zoomReset': '重置缩放',

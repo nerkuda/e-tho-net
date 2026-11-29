@@ -1712,3 +1712,78 @@ describe('shortcut-editor: затенения (e4e6f170, задача 74ebd295)'
     );
   });
 });
+
+describe('shortcut-editor: публичный вход с id действия (27dbcb55, задача 23dc28a6)', () => {
+  it('с id действия строка становится текущей, группа развёрнута, поиск очищен', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('shortcutEditor.tab.2'));
+    assert.equal(rowOfSafe(backdrop, 'tabs.container.1'), null, 'запрос отфильтровал строки');
+
+    openShortcutEditor({ actionId: 'comment.h1' });
+
+    assert.equal(backdrops().length, 1, 'повторный вход не создаёт второй диалог');
+    assert.ok(rowOfSafe(backdrop, 'comment.h1') !== null, 'запрос очищен — строка видна');
+    assert.equal(
+      input.getAttribute('aria-activedescendant'),
+      rowOf(backdrop, 'comment.h1').id,
+      'текущая строка — запрошенное действие',
+    );
+    assert.equal(activeElement(), input, 'набор запроса продолжается в поле поиска');
+  });
+
+  it('свёрнутая группа разворачивается при входе на её действие', () => {
+    const close = openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const header = headerOf(groupOf(backdrop, 'comment-blocks'));
+    header.click();
+    assert.equal(rowOfSafe(backdrop, 'comment.h1'), null, 'группа свёрнута');
+
+    openShortcutEditor({ actionId: 'comment.h1' });
+
+    assert.equal(
+      header.getAttribute('aria-expanded'),
+      'true',
+      'группа действия развёрнута перед подсветкой',
+    );
+    assert.equal(
+      searchOf(backdrop).getAttribute('aria-activedescendant'),
+      rowOf(backdrop, 'comment.h1').id,
+      'строка найдена после раскрытия группы',
+    );
+    close();
+  });
+
+  it('неизвестный id — обычное открытие без ошибки и без выделения строки', () => {
+    assert.doesNotThrow(
+      () => openShortcutEditor({ actionId: 'unknown.action' }),
+      'неизвестный id не ломает вход',
+    );
+    const backdrop = editorBackdrop();
+    assert.equal(rowsOf(backdrop).length, 38, 'список показан целиком');
+    assert.equal(activeElement(), searchOf(backdrop), 'фокус в поиске, как при обычном входе');
+  });
+
+  it('вход возвращает функцию закрытия; повторный вызов поднимает тот же диалог', () => {
+    const close = openShortcutEditor();
+    assert.equal(backdrops().length, 1, 'диалог открыт');
+
+    const closeAgain = openShortcutEditor({ actionId: 'canvas.zoomReset' });
+    assert.equal(backdrops().length, 1, 'второй экземпляр не создан');
+    assert.equal(
+      searchOf(editorBackdrop()).getAttribute('aria-activedescendant'),
+      rowOf(editorBackdrop(), 'canvas.zoomReset').id,
+      'поднятый диалог перевёл подсветку на новое действие',
+    );
+
+    closeAgain();
+    assert.equal(backdrops().length, 0, 'функция закрытия закрыла диалог');
+    close();
+    assert.equal(backdrops().length, 0, 'повторное закрытие идемпотентно');
+
+    const next = openShortcutEditor();
+    assert.equal(backdrops().length, 1, 'после закрытия новый вход открывает диалог заново');
+    next();
+  });
+});

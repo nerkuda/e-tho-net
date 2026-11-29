@@ -1,6 +1,6 @@
 {
   "name": "5d756190-shortcut-editor",
-  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1): 38 переназначаемых действий в 7 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике; футер — «Сбросить все»/«Отмена»/«Сохранить» рядом по правому краю. Запись сочетания (задача 665c4cca, ревизия 2026-11-29): МАЛЕНЬКИЙ ДИАЛОГ поверх редактора — подсказка, поле нажатых клавиш (`aria-live`), «Отменить»/«Применить» (Enter применяет, Esc отменяет только запись); временный capture-слушатель, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1): 38 переназначаемых действий в 7 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике; футер — «Сбросить все»/«Отмена»/«Сохранить» рядом по правому краю. Запись сочетания (задача 665c4cca, ревизия 2026-11-29): МАЛЕНЬКИЙ ДИАЛОГ поверх редактора — подсказка, поле нажатых клавиш (`aria-live`), «Отменить»/«Применить» (Enter применяет, Esc отменяет только запись); временный capture-слушатель, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — действием реестра app.shortcutEditor (Ctrl+F2, требование e7ff92ad, задача 23dc28a6). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "editorTitle": {
@@ -177,13 +177,15 @@
     {
       "name": "session-restored",
       "timeout": 60000,
-      "waitFor": "document.querySelector('.cloud') !== null && typeof window.__openShortcutEditor === 'function'"
+      "waitFor": "document.querySelector('.cloud') !== null"
     },
     {
       "name": "open-editor",
-      "eval": {
-        "name": "open",
-        "expression": "(() => { location.hash = '#shortcut-editor'; return window.__openShortcutEditor(); })()"
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113,
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -494,9 +496,11 @@
     },
     {
       "name": "reopen-editor",
-      "eval": {
-        "name": "reopen",
-        "expression": "window.__openShortcutEditor()"
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113,
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -833,9 +837,11 @@
     },
     {
       "name": "open-editor-record",
-      "eval": {
-        "name": "openRecord",
-        "expression": "window.__openShortcutEditor()"
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113,
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -1118,9 +1124,11 @@
     },
     {
       "name": "reopen-after-save",
-      "eval": {
-        "name": "reopenAfterSave",
-        "expression": "window.__openShortcutEditor()"
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113,
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -1142,9 +1150,11 @@
     },
     {
       "name": "open-editor-escape",
-      "eval": {
-        "name": "openEscape",
-        "expression": "window.__openShortcutEditor()"
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113,
+        "modifiers": ["ctrl"]
       }
     },
     {
@@ -1284,13 +1294,15 @@
     {
       "name": "reloaded-zoom",
       "timeout": 90000,
-      "waitFor": "window.__etnReloadZoom === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.cloud') !== null && typeof window.__openShortcutEditor === 'function' && document.querySelector('.dialog-backdrop') === null"
+      "waitFor": "window.__etnReloadZoom === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.cloud') !== null && document.querySelector('.dialog-backdrop') === null"
     },
     {
       "name": "open-editor-zoom",
-      "eval": {
-        "name": "openZoom",
-        "expression": "(() => { location.hash = '#shortcut-editor'; return window.__openShortcutEditor(); })()"
+      "key": {
+        "key": "F2",
+        "code": "F2",
+        "keyCode": 113,
+        "modifiers": ["ctrl"]
       }
     },
     {

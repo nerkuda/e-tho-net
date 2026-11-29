@@ -271,6 +271,9 @@ const EXPECTED = [
   // поле ввода; сети «главнее» вкладок локальных контейнеров.
   { id: 'tabs.network.next', actionClass: 'navigation', chords: ['Ctrl+Tab'] },
   { id: 'tabs.network.prev', actionClass: 'navigation', chords: ['Ctrl+Shift+Tab'] },
+  // Редактор сочетаний клавиш (требование e7ff92ad, задача 23dc28a6):
+  // Ctrl+F2 — глобальное навигационное действие из пакета конвенций.
+  { id: 'app.shortcutEditor', actionClass: 'navigation', chords: ['Ctrl+F2'] },
 ] as const;
 
 /**
@@ -306,13 +309,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('двадцать пять глобальных действий с классом и наборами сочетаний', async () => {
+  it('двадцать семь глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно двадцать пять глобальных действий',
+      'в реестре ровно двадцать семь глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
@@ -335,6 +338,15 @@ describe('глобальные команды app.ts — записи реест
         `${binding.command}: id из перечня глобальных действий`,
       );
     }
+  });
+
+  it('Ctrl+F2 редактора сочетаний не конфликтует с другими глобальными привязками', async () => {
+    const { registry } = await installApp();
+    assert.deepEqual(
+      registry.chordConflicts(registry.GLOBAL_ACTION_SCOPE),
+      [],
+      'занятость глобальной области без дублей: Ctrl+F2 принадлежит только app.shortcutEditor',
+    );
   });
 
   it('названия действий и контекста есть во всех трёх локалях (палитра находит по названию)', async () => {

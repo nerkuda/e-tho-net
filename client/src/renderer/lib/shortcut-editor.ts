@@ -112,11 +112,14 @@
  * ошибке — строка в футере, черновик цел; набор применяется слоем после
  * успешного PUT, поэтому новое сочетание действует сразу.
  *
- * **Ранний визуальный срез.** Компонента новая, члена коллекции «Эталонные
- * компоненты GUI» нет: до визуальной приёмки заказчиком решение не
- * размножается. Временная точка входа для среза — `app.ts`
- * (`?shortcut-editor=1`, глобальная `__openShortcutEditor`), удаляется
- * задачей `23dc28a6`.
+ * **Публичный вход.** Единственная экспортируемая функция модуля —
+ * {@link openShortcutEditor}: без аргументов открывает диалог, с `actionId`
+ * ставит фокус и подсветку на строку действия (группа разворачивается, поиск
+ * очищается); неизвестный id — обычное открытие без ошибки. Повторный вызов
+ * поднимает уже открытый диалог (`raiseOpenDialog`, ключ
+ * {@link EDITOR_DIALOG_KEY}), второй экземпляр не создаётся. Возвращённая
+ * функция закрывает диалог (ADR `ee42b3cf`). Открытие действием реестра
+ * `app.shortcutEditor` (`Ctrl+F2`) — в `app.ts`.
  */
 
 import {
@@ -127,7 +130,7 @@ import {
   type ChordShadowing,
   type RegisteredAction,
 } from './action-registry.js';
-import { confirmDialog, showDialog } from './dialog.js';
+import { confirmDialog, raiseOpenDialog, showDialog } from './dialog.js';
 import { div, el, span } from './dom.js';
 import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
@@ -159,6 +162,13 @@ export type ClientPlatform = string;
 
 /** Публичные опции публичного входа редактора. */
 export interface ShortcutEditorOptions {
+  /**
+   * Действие, на котором открыть редактор (публичный вход из палитры команд,
+   * требование `27dbcb55`): поиск очищается, группа разворачивается, строка
+   * получает фокус и подсветку. Неизвестный или чужой id — обычное открытие без
+   * ошибки. Не задан — обычный режим.
+   */
+  actionId?: string;
   /**
    * Перехват запроса назначения сочетания (кнопка строки или Enter на текущей
    * строке). Не задан — редактор сам включает режим записи (штатное поведение);
@@ -352,6 +362,24 @@ type EditorNavEntry = GroupModel | RowModel;
 
 /** Идентификатор списка в DOM — на него ссылается `aria-controls` поля. */
 const LIST_ID = 'shortcut-editor-list';
+
+/**
+ * Ключ дедупликации диалога (`DialogOptions.dedupeKey`): повторный вход —
+ * кнопкой меню, действием `Ctrl+F2` или из палитры — поднимает уже открытый
+ * редактор, второй экземпляр не создаётся (требование `27dbcb55`).
+ */
+const EDITOR_DIALOG_KEY = 'shortcut-editor';
+
+/** Управление открытым редактором для повторного входа с id действия. */
+interface EditorHandle {
+  /** Фокус и подсветка строки; `undefined`/неизвестный id — фокус в поиск. */
+  focusAction(actionId: string | undefined): void;
+  /** Программное закрытие диалога (возвращается публичным входом). */
+  close(): void;
+}
+
+/** Открытый редактор: один на приложение (диалог модальный, дедуплицирован). */
+let activeEditor: EditorHandle | null = null;
 
 /** Счётчик открытий: DOM-id строк уникальны между одновременно открытыми окнами. */
 let editorSeq = 0;
@@ -805,6 +833,19 @@ function buildModel(
 }
 
 /**
+ * Строка редактора для действия: id и ключ его группы. `undefined` — действия
+ * нет в реестре (исчезло) или оно не выводится в редакторе: по контракту это
+ * обычное открытие без ошибки (требование `27dbcb55`).
+ */
+function editorRowOf(actionId: string): { id: string; groupKey: string } | undefined {
+  if (getAction(actionId) === undefined) return undefined;
+  for (const def of EDITOR_GROUP_DEFS) {
+    if (def.actions.includes(actionId)) return { id: actionId, groupKey: `group:${def.id}` };
+  }
+  return undefined;
+}
+
+/**
  * Видимая последовательность навигации: заголовки групп — такие же строки
  * списка, как строки действий; строки свёрнутой группы скрыты, но её заголовок
  * остаётся достижимым стрелками. При непустом запросе группы раскрыты
@@ -843,10 +884,18 @@ interface GroupRecord {
 }
 
 /**
- * Открыть редактор сочетаний клавиш (публичный вход модуля). Диалог
- * модальный, роль L с фиксированной высотой (требование `13464c39`).
+ * Открыть редактор сочетаний клавиш (публичный вход модуля, ADR `ee42b3cf`).
+ * Диалог модальный, роль L с фиксированной высотой (требование `13464c39`).
+ * С `actionId` — фокус и подсветка на действии; повторный вызов поднимает
+ * открытый диалог; возвращённая функция закрывает диалог.
  */
-export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
+export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => void {
+  if (raiseOpenDialog(EDITOR_DIALOG_KEY)) {
+    activeEditor?.focusAction(options.actionId);
+    return () => {
+      activeEditor?.close();
+    };
+  }
   editorSeq += 1;
   const seq = editorSeq;
   const listId = `${LIST_ID}-${seq}`;
@@ -1396,6 +1445,28 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     updateBulkButtons(filtering);
   }
 
+  /**
+   * Фокус и подсветка строки действия (публичный вход с id, требование
+   * `27dbcb55`): поиск очищается, свёрнутая группа действия разворачивается.
+   * Неизвестный или чужой id (действия нет в реестре либо оно не выводится)
+   * трактуется как обычное открытие — фокус просто в поиске, ошибки нет.
+   */
+  function focusAction(actionId: string | undefined): void {
+    if (closed) return;
+    const target = actionId === undefined ? undefined : editorRowOf(actionId);
+    if (target === undefined) {
+      searchInput.focus();
+      return;
+    }
+    query = '';
+    searchInput.value = '';
+    collapsedGroups.delete(target.groupKey);
+    render();
+    const row = rowsById.get(target.id);
+    if (row !== undefined) nav.setCurrent(row);
+    searchInput.focus();
+  }
+
   const unbindSearchNav = bindSearchNav(searchInput, {
     handleKey: (key, modifiers) => nav.handleKey(key, modifiers),
   });
@@ -1631,10 +1702,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     }
   }
 
-  showDialog({
+  /** Управление открытым редактором; `close` заполняется после `showDialog`. */
+  const handle: EditorHandle = { focusAction, close: () => {} };
+  const closeSelf = showDialog({
     title: () => t('shortcutEditor.title'),
     size: 'l',
     fixedHeight: true,
+    // Повторный вход (действие, меню, палитра) поднимает открытый диалог:
+    // второй экземпляр не создаётся (требование 27dbcb55).
+    dedupeKey: EDITOR_DIALOG_KEY,
     body,
     footerError: errorLine,
     buttons: [
@@ -1671,11 +1747,18 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     },
     onClose: () => {
       closed = true;
+      if (activeEditor === handle) activeEditor = null;
       finishCapture();
       unbindSearchNav();
       nav.destroy();
     },
   });
+
+  /** Закрытие диалога, возвращаемое публичным входом; идемпотентно. */
+  handle.close = () => {
+    if (!closed) closeSelf();
+  };
+  activeEditor = handle;
 
   // Платформа приходит из main уже после первого кадра: до ответа показываем
   // Ctrl-форму, после — перерисовываем на платформенную (Meta на macOS).
@@ -1686,6 +1769,8 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   });
 
   render();
-  // Начальный фокус каркас ставит в первое текстовое поле — поиск.
-  searchInput.focus();
+  // Начальный фокус — в поиск; с id действия — на его строке (группа
+  // развёрнута, поиск очищен).
+  focusAction(options.actionId);
+  return handle.close;
 }

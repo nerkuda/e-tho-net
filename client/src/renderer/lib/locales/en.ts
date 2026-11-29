@@ -62,6 +62,8 @@ export const en = {
   'action.scope.panelLevel': 'Panel level',
   /** Action name "paste thought" (Ctrl+V on the map and in structures). */
   'action.app.pasteThought': 'Paste thought',
+  /** Action name "open the keyboard shortcuts editor" (Ctrl+F2). */
+  'action.app.shortcutEditor': 'Keyboard shortcuts editor',
   /** Action name "zoom the canvas in". */
   'action.canvas.zoomIn': 'Zoom in',
   /** Action name "zoom the canvas out". */
