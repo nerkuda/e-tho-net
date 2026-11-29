@@ -1320,18 +1320,47 @@ describe('shortcut-editor: запись сочетания (4a50cfcd, 858243b5, 
     assert.equal(windowCaptureCount(), 0);
   });
 
-  it('«Применить» без нажатой комбинации оставляет диалог записи открытым', async () => {
+  it('«Применить» выключена без нажатой комбинации и включается после нажатия', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'panel.jump.filters');
     const capture = captureDialogOf();
+    const apply = footerButton(capture, t('actions.apply'));
 
+    assert.equal(apply.disabled, true, 'без комбинации кнопка выключена');
+    assert.equal(apply.title, t('shortcutEditor.capture.applyHint'), 'подсказка в title');
+
+    pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true });
+    await settle();
+    assert.equal(apply.disabled, false, 'нажатая комбинация включает «Применить»');
+    assert.equal(apply.title, '', 'подсказка снята');
+
+    apply.click();
+    await settle();
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+B');
+    assert.equal(backdrops().length, 1);
+  });
+
+  it('отмена диалога записи очищает прежнюю ошибку конфликта в футере', async () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    // Ctrl+I держится умолчанием «Курсив»: назначение даёт отказ в футере.
+    startRowCapture(backdrop, 'comment.bold');
+    let capture = captureDialogOf();
+    pressCaptured({ key: 'i', code: 'KeyI', ctrlKey: true });
+    await settle();
     applyCapture(capture);
     await settle();
+    assert.ok(statusOf(backdrop).includes('Ctrl+I'), 'ошибка конфликта показана');
 
-    assert.equal(backdrops().length, 2, 'диалог записи не закрылся');
-    assert.equal(windowCaptureCount(), 1, 'перехват не снят');
-    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+Shift+O', 'черновик цел');
+    // Повторная запись того же действия и отмена: ошибка относится к прошлому
+    // нажатию и не должна висеть в футере (замечание верификатора).
+    startRowCapture(backdrop, 'comment.bold');
+    capture = captureDialogOf();
+    pressEscape();
+
+    assert.equal(backdrops().length, 1, 'закрыт только диалог записи');
+    assert.equal(statusOf(backdrop), '', 'футер редактора чист');
   });
 
   it('Esc отменяет запись и закрывает только диалог записи', () => {

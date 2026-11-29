@@ -120,6 +120,13 @@ export interface FooterErrorLine extends HTMLSpanElement {
 export function footerErrorLine(extraClass?: string): FooterErrorLine {
   const node = span('', ERROR_LINE_CLASS) as FooterErrorLine;
   node.classList.add(FOOTER_ERROR_CLASS);
+  // Ошибка диалога объявляется экранным диктором без переноса фокуса: футер
+  // виден на любой вкладке, а поле с ошибкой может быть далеко от текущей
+  // (требование 397c5a56). Раньше живую область объявлял сам редактор
+  // сочетаний; ревизия записи 2026-11-29 перевела его на общую строку — место
+  // объявления одно, здесь. Строки панелей/таблиц (`errorLine`) остаются без
+  // `aria-live`: их текст приходит вместе с панелью и не должен звучать дважды.
+  node.setAttribute('aria-live', 'polite');
   if (extraClass !== undefined && extraClass.trim() !== '') {
     for (const name of extraClass.trim().split(/\s+/)) node.classList.add(name);
   }

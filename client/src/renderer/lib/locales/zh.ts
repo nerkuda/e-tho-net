@@ -437,6 +437,7 @@ export const zh = {
   'shortcutEditor.capture.title': '分配快捷键',
   'shortcutEditor.capture.field': '已按下的按键',
   'shortcutEditor.capture.waiting': '请按下按键…',
+  'shortcutEditor.capture.applyHint': '请先按下快捷键',
   'shortcutEditor.conflict.title': '快捷键已被占用',
   'shortcutEditor.conflict.message':
     '快捷键 %1 已分配给此范围内的“%2”。是否覆盖？原使用者将恢复为默认快捷键。',

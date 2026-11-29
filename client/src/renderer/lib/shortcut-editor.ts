@@ -789,6 +789,8 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   let captureField: HTMLInputElement | null = null;
   /** Закрытие диалога записи (каркас возвращает его при показе). */
   let closeCaptureDialog: (() => void) | null = null;
+  /** Кнопка «Применить» диалога записи (disabled, пока комбинация не нажата). */
+  let applyButton: HTMLButtonElement | null = null;
   /** Снятие временного capture-слушателя (существует только при записи). */
   let releaseCapture: (() => void) | null = null;
 
@@ -1318,6 +1320,10 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     pendingChord = null;
     if (captureField !== null) captureField.value = '';
     captureField = null;
+    applyButton = null;
+    // Прежняя ошибка (конфликт/сохранение) относится к прошлой попытке: отмена
+    // записи и закрытие диалога оставляют футер чистым, как раньше `clearStatus`.
+    errorLine.clear();
     detachCapture();
     const close = closeCaptureDialog;
     closeCaptureDialog = null;
@@ -1367,6 +1373,19 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   const showPendingChord = (): void => {
     if (captureField === null) return;
     captureField.value = pendingChord === null ? '' : formatChord(pendingChord, platform);
+    updateApplyState();
+  };
+
+  /**
+   * «Применить» доступна только когда комбинация нажата: без неё кнопка
+   * выключена с подсказкой, а не молчит (замечание верификатора).
+   */
+  const updateApplyState = (): void => {
+    if (applyButton === null) return;
+    const empty = pendingChord === null;
+    applyButton.disabled = empty;
+    if (empty) applyButton.title = t('shortcutEditor.capture.applyHint');
+    else applyButton.title = '';
   };
 
   /** «Применить» (кнопка и Enter): назначить показанную комбинацию и закрыть. */
@@ -1420,6 +1439,10 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
           primary: true,
           confirm: true,
           keepOpen: true,
+          ref: (button) => {
+            applyButton = button;
+            updateApplyState();
+          },
           onClick: () => applyCapture(),
         },
       ],
@@ -1431,6 +1454,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
         text.textContent = t('shortcutEditor.captureHint');
         field.setAttribute('aria-label', t('shortcutEditor.capture.field'));
         field.placeholder = t('shortcutEditor.capture.waiting');
+        updateApplyState();
       },
     });
     field.focus();

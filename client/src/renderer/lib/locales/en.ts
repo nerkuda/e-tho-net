@@ -859,6 +859,8 @@ export const en = {
   'shortcutEditor.capture.field': 'Pressed keys',
   /** Заглушка поля, пока комбинация не нажата. */
   'shortcutEditor.capture.waiting': 'Press the keys…',
+  /** Подсказка выключенной кнопки «Применить»: комбинация ещё не нажата. */
+  'shortcutEditor.capture.applyHint': 'Press a shortcut first',
   /** Заголовок предупреждения о занятости сочетания. */
   'shortcutEditor.conflict.title': 'Shortcut already in use',
   /** Предупреждение: кто владелец сочетания и что даст перезапись. */

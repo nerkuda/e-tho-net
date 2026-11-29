@@ -95,6 +95,10 @@
       "ru": "Применить",
       "en": "Apply"
     },
+    "applyHint": {
+      "ru": "Сначала нажмите нужное сочетание",
+      "en": "Press a shortcut first"
+    },
     "overwrite": {
       "ru": "Перезаписать",
       "en": "Overwrite"
@@ -848,13 +852,15 @@
     },
     {
       "name": "capture-dialog-open",
-      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, hint: top?.querySelector('[data-capture-hint]')?.textContent ?? null, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, live: top?.querySelector('[data-capture-chord]')?.getAttribute('aria-live') ?? null, apply: top?.querySelector('.dialog-footer .ui-btn--primary')?.textContent ?? null }; })()",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const apply = top?.querySelector('.dialog-footer .ui-btn--primary'); return { dialogs: dialogs.length, hint: top?.querySelector('[data-capture-hint]')?.textContent ?? null, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, live: top?.querySelector('[data-capture-chord]')?.getAttribute('aria-live') ?? null, apply: apply?.textContent ?? null, applyDisabled: apply?.disabled ?? null, applyTitle: apply?.title ?? null }; })()",
       "expect": {
         "dialogs": 2,
         "hint": "{{text:captureHint}}",
         "chord": "",
         "live": "polite",
-        "apply": "{{text:apply}}"
+        "apply": "{{text:apply}}",
+        "applyDisabled": true,
+        "applyTitle": "{{text:applyHint}}"
       }
     },
     {
@@ -868,12 +874,14 @@
     },
     {
       "name": "capture-shows-chord",
-      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const d = dialogs[0]; const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null }; })()",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const d = dialogs[0]; const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const apply = top?.querySelector('.dialog-footer .ui-btn--primary'); return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, applyDisabled: apply?.disabled ?? null, applyTitle: apply?.title ?? null }; })()",
       "expect": {
         "dialogs": 2,
         "chord": "Ctrl+Alt+B",
         "chords": "Ctrl+B",
-        "custom": "false"
+        "custom": "false",
+        "applyDisabled": false,
+        "applyTitle": ""
       }
     },
     {
@@ -980,12 +988,32 @@
     },
     {
       "name": "blocked-by-italic-default",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const status = d?.querySelector('.dialog-footer-error')?.textContent ?? ''; return { dialogs: document.querySelectorAll('.dialog-backdrop').length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}') }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const line = d?.querySelector('.dialog-footer-error'); const status = line?.textContent ?? ''; return { dialogs: document.querySelectorAll('.dialog-backdrop').length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}'), errorAriaLive: line?.getAttribute('aria-live') ?? null }; })()",
       "expect": {
         "dialogs": 1,
         "chords": "Ctrl+Alt+B",
         "mentionsChord": true,
-        "mentionsOwner": true
+        "mentionsOwner": true,
+        "errorAriaLive": "polite"
+      }
+    },
+    {
+      "name": "click-record-stale-error",
+      "eval": {
+        "name": "clickRecordStaleError",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "cancel-stale-error-capture",
+      "key": "Escape"
+    },
+    {
+      "name": "stale-error-cleared-on-cancel",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { dialogs: document.querySelectorAll('.dialog-backdrop').length, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 1,
+        "status": ""
       }
     },
     {
