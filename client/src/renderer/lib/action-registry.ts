@@ -616,8 +616,9 @@ export const COMMENT_SCOPE_TITLE_KEY = 'comment.scope.field';
  * Записи реестра команд поля комментария: 25 команд прежней таблицы,
  * `comment.save`/`comment.cancel` и пять команд, живших вне реестра до задачи
  * 70d8105d (создание мыслей из текста и буфер «как текст»). Порядок — порядок
- * показа в прежней таблице, новые — перед сохранением/отменой. Ключ названия
- * каждой команды — существующий `comment.cmd.<имя>`.
+ * показа в прежней таблице; пять новых вставлены после `fold`/`unfold` (перед
+ * `indentList`/`find`), а `comment.save`/`comment.cancel` из пакета конвенций —
+ * в конце. Ключ названия каждой команды — существующий `comment.cmd.<имя>`.
  */
 const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.freeze([
   ['comment.bold', 'Ctrl+B'],
