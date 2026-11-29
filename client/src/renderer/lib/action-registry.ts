@@ -486,14 +486,37 @@ export interface ChordShadowing {
   readonly byScopeTitleKey: string;
 }
 
+/** Сочетание действия с набором эквивалентных форм нажатия. */
+interface ChordForms {
+  readonly chord: string;
+  readonly candidates: ReadonlySet<string>;
+}
+
+/**
+ * Формы набора сочетаний для сравнения: строки разбираются ОДИН раз на
+ * действие, а не на каждую пару «локальное ↔ глобальное» (редактор зовёт
+ * запрос на каждую перерисовку). Модификатор-онли сочетание форм не даёт.
+ */
+function chordFormsOf(chords: readonly string[]): ChordForms[] {
+  const forms: ChordForms[] = [];
+  for (const chord of chords) {
+    const candidates = chordCandidates(chord);
+    if (candidates.length === 0) continue;
+    forms.push({ chord, candidates: new Set(candidates) });
+  }
+  return forms;
+}
+
 /** Первое сочетание из `left`, эквивалентное какому-либо из `right`. */
-function firstSharedChord(left: readonly string[], right: readonly string[]): string | null {
+function firstSharedChord(
+  left: readonly ChordForms[],
+  right: readonly ChordForms[],
+): string | null {
   for (const chord of left) {
-    const candidates = new Set(chordCandidates(chord));
-    if (
-      right.some((other) => chordCandidates(other).some((candidate) => candidates.has(candidate)))
-    ) {
-      return chord;
+    for (const other of right) {
+      for (const candidate of chord.candidates) {
+        if (other.candidates.has(candidate)) return chord.chord;
+      }
     }
   }
   return null;
@@ -508,29 +531,36 @@ function firstSharedChord(left: readonly string[], right: readonly string[]): st
 export function chordShadowing(
   chordsOf: (action: RegisteredAction) => readonly string[] = (action) => action.defaultChords,
 ): readonly ChordShadowing[] {
-  const globals: RegisteredAction[] = [];
-  const locals: RegisteredAction[] = [];
+  /** Действие с заранее разобранными формами своих сочетаний. */
+  interface ShadowAction {
+    readonly action: RegisteredAction;
+    readonly forms: readonly ChordForms[];
+  }
+  const globals: ShadowAction[] = [];
+  const locals: ShadowAction[] = [];
   for (const action of registry.values()) {
     if (action.gesture) continue;
-    if (action.scope === GLOBAL_ACTION_SCOPE) globals.push(action);
-    else locals.push(action);
+    const entry: ShadowAction = { action, forms: chordFormsOf(chordsOf(action)) };
+    if (action.scope === GLOBAL_ACTION_SCOPE) globals.push(entry);
+    else locals.push(entry);
   }
 
   const shadows: ChordShadowing[] = [];
   for (const local of locals) {
-    const localChords = chordsOf(local);
-    if (localChords.length === 0) continue;
+    if (local.forms.length === 0) continue;
     for (const global of globals) {
+      if (global.forms.length === 0) continue;
       // Привязки разных событий/фаз не конкурируют за одно нажатие.
-      if (local.event !== global.event || local.phase !== global.phase) continue;
-      const chord = firstSharedChord(chordsOf(global), localChords);
+      if (local.action.event !== global.action.event) continue;
+      if (local.action.phase !== global.action.phase) continue;
+      const chord = firstSharedChord(global.forms, local.forms);
       if (chord === null) continue;
       shadows.push(
         Object.freeze({
           chord,
-          shadowedActionId: global.id,
-          byActionId: local.id,
-          byScopeTitleKey: local.scopeTitleKey,
+          shadowedActionId: global.action.id,
+          byActionId: local.action.id,
+          byScopeTitleKey: local.action.scopeTitleKey,
         }),
       );
     }
