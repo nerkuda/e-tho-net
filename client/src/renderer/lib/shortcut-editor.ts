@@ -90,18 +90,21 @@
  * «контейнер», редактор — «переключение вкладок» (`EditorGroupDef.titles`).
  * Литеральных названий в модуле нет.
  *
- * **Запись, конфликт, сохранение (задача `665c4cca`).** «Назначить» переводит
- * строку в режим «нажми сочетание»: на время режима ставится ОДИН временный
- * capture-слушатель `keydown` на `window` (единственное законное исключение
- * сторожа `guard-keymap-single-point`, обоснование — «временный
- * capture-слушатель записи сочетания») и снимается при назначенном нажатии,
- * отмене и закрытии диалога. Нажатие канонизируется `chordFromEvent` и
- * `normalizeChord` по `event.code` — раскладка не влияет; одиночный модификатор
- * и `keyup` не назначаются; `Tab`/`Shift+Tab` назначаемы (нажатие гасится до
- * перевода фокуса); `Esc` обрабатывает каркас диалога — `DialogOptions.onEscape`
- * отменяет запись и оставляет диалог открытым. Занятость — по реестру в
- * пределах области: совпадение с другим действием даёт предупреждение с именем
- * владельца и подтверждение перезаписи (`confirmDialog`); перезапись снимает
+ * **Запись, конфликт, сохранение (задача `665c4cca`; ревизия 2026-11-29).**
+ * «Назначить» открывает МАЛЕНЬКИЙ ДИАЛОГ записи поверх главного (как
+ * `confirmDialog` перезаписи): подсказка «Нажмите нужное вам сочетание клавиш.
+ * Esc для отмены», поле с нажатой комбинацией (обновляется по мере нажатия,
+ * `aria-live`) и кнопки «Отменить»/«Применить» (Enter применяет). Пока диалог
+ * открыт, на `window` стоит ОДИН временный capture-слушатель `keydown` —
+ * единственное законное исключение сторожа `guard-keymap-single-point`,
+ * обоснование «временный capture-слушатель записи сочетания»; он снимается при
+ * закрытии диалога записи и закрытии главного диалога. Нажатие канонизируется
+ * `chordFromEvent` и `normalizeChord` по `event.code` — раскладка не влияет;
+ * одиночный модификатор и `keyup` не назначаются; `Tab`/`Shift+Tab` назначаемы
+ * (нажатие гасится до перевода фокуса); `Esc` — LIFO-слой диалога записи,
+ * главный диалог остаётся открытым. Занятость — по реестру в пределах области:
+ * совпадение с другим действием даёт предупреждение с именем владельца и
+ * подтверждение перезаписи (`confirmDialog`); перезапись снимает
  * переопределение прежнего владельца, а если сочетание осталось занятым его
  * умолчанием — назначение отклоняется с объяснением. «Сохранить» пишет ПОЛНУЮ
  * карту через `saveKeymapOverrides` (`lib/user-settings.ts`): модуль не
@@ -118,7 +121,7 @@
 
 import { allActions, chordConflicts, getAction, type RegisteredAction } from './action-registry.js';
 import { confirmDialog, showDialog } from './dialog.js';
-import { div, span } from './dom.js';
+import { div, el, span } from './dom.js';
 import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
 import {
@@ -130,14 +133,14 @@ import {
   type KeymapOverrides,
 } from './keymap.js';
 import { notice } from './notice.js';
-import { setButtonActive, uiButton, iconButton } from './ui/button.js';
+import { uiButton, iconButton } from './ui/button.js';
 import { collapsibleSection, type CollapsibleSection } from './ui/collapsible.js';
 import { emptyState } from './ui/empty-state.js';
 import { fieldInput } from './ui/field.js';
 import { renderIcon } from './ui/icon.js';
 import { reconcileKeyed } from './ui/keyed-list.js';
 import { createListNav, type ListNavAdapter, type ListNavHandle } from './ui/list.js';
-import { operationErrorText, setStatusText } from './ui/messages.js';
+import { footerErrorLine, operationErrorText } from './ui/messages.js';
 import { bindSearchNav } from './ui/search-nav.js';
 import { saveKeymapOverrides } from './user-settings.js';
 
@@ -778,19 +781,20 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
   let platform: ClientPlatform = knownPlatform ?? '';
   let closed = false;
   let saving = false;
-  /** Действие в режиме записи; `null` — режима нет. */
+  /** Действие, для которого открыт диалог записи; `null` — записи нет. */
   let capturing: string | null = null;
-  /** Снятие временного capture-слушателя (существует только в режиме записи). */
+  /** Нажатая в диалоге записи комбинация (канонический вид); `null` — ещё нет. */
+  let pendingChord: string | null = null;
+  /** Поле диалога записи — показывает нажатую комбинацию (`aria-live`). */
+  let captureField: HTMLInputElement | null = null;
+  /** Закрытие диалога записи (каркас возвращает его при показе). */
+  let closeCaptureDialog: (() => void) | null = null;
+  /** Снятие временного capture-слушателя (существует только при записи). */
   let releaseCapture: (() => void) | null = null;
 
-  // Строка футера — единое место сообщений диалога (требование 397c5a56):
-  // подсказка режима записи приглушена, ошибка записи — красной строкой.
-  const statusLine = span('', 'muted');
-  statusLine.dataset['status'] = '';
-  statusLine.setAttribute('aria-live', 'polite');
-  const showHint = (text: string): void => setStatusText(statusLine, text, false);
-  const showError = (text: string): void => setStatusText(statusLine, text, true);
-  const clearStatus = (): void => setStatusText(statusLine, '', false);
+  // Строка ошибки панели кнопок — требование 397c5a56: ошибки конфликта и
+  // сохранения видны на любой вкладке; подсказка записи живёт в диалоге записи.
+  const errorLine = footerErrorLine();
 
   const searchInput = fieldInput({
     placeholder: t('shortcutEditor.search'),
@@ -1167,7 +1171,6 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       onClick: () => (options.onRequestCapture ?? startCapture)(row.id),
     });
     record.dataset['record'] = row.id;
-    setButtonActive(record, capturing === row.id);
     const reset = iconButton({
       icon: renderIcon('rotate-ccw'),
       title: t('shortcutEditor.resetRow'),
@@ -1176,10 +1179,9 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       disabled: !row.custom,
       onClick: () => {
         if (saving) return;
-        if (capturing !== null) cancelCapture(false);
         if (!Object.prototype.hasOwnProperty.call(draft, row.id)) return;
         delete draft[row.id];
-        clearStatus();
+        errorLine.clear();
         render();
         // Кнопка сброса после перерисовки выключена, а сфокусированный
         // disabled-элемент теряет фокус (он уходит в body). Возвращаем фокус в
@@ -1196,7 +1198,6 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     const also = span('', 'shortcut-editor-also');
     also.dataset['also'] = '';
     node.append(mainLine, also);
-    node.dataset['capturing'] = 'false';
 
     updateChords(node, row);
     return node;
@@ -1207,18 +1208,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
    * жирным; остальные варианты набора — отдельной подстрокой «также: …».
    */
   function updateChords(container: HTMLElement, row: RowModel): void {
-    const isCapturing = capturing === row.id;
     const main = container.querySelector<HTMLElement>('[data-chords]');
     if (main !== null) {
-      // В режиме записи на месте комбинации — подсказка «нажмите сочетание»:
-      // состояние объявляется текстом, а не только цветом/рамкой (a11y).
-      main.textContent = isCapturing
-        ? t('shortcutEditor.captureHint')
-        : row.main === ''
-          ? t('shortcutEditor.chord.none')
-          : row.main;
-      main.classList.toggle('muted', isCapturing || row.main === '');
-      main.classList.toggle('shortcut-editor-chord--custom', !isCapturing && row.custom);
+      main.textContent = row.main === '' ? t('shortcutEditor.chord.none') : row.main;
+      main.classList.toggle('muted', row.main === '');
+      main.classList.toggle('shortcut-editor-chord--custom', row.custom);
     }
     const also = container.querySelector<HTMLElement>('[data-also]');
     if (also !== null) {
@@ -1232,8 +1226,6 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
 
   const updateRowNode = (node: HTMLElement, row: RowModel): void => {
     node.dataset['custom'] = row.custom ? 'true' : 'false';
-    const isCapturing = capturing === row.id;
-    node.dataset['capturing'] = isCapturing ? 'true' : 'false';
     const title = node.querySelector<HTMLElement>('[data-title]');
     if (title !== null) {
       title.textContent = row.title;
@@ -1241,10 +1233,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     }
     updateChords(node, row);
     const record = node.querySelector<HTMLButtonElement>('[data-record]');
-    if (record !== null) {
-      record.textContent = t('shortcutEditor.record');
-      setButtonActive(record, isCapturing);
-    }
+    if (record !== null) record.textContent = t('shortcutEditor.record');
     const reset = node.querySelector<HTMLButtonElement>('[data-reset]');
     if (reset !== null) {
       reset.disabled = !row.custom;
@@ -1314,67 +1303,137 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     handleKey: (key, modifiers) => nav.handleKey(key, modifiers),
   });
 
-  /** Снять временный capture-слушатель; вне режима записи делать нечего. */
+  /** Снять временный capture-слушатель; вне диалога записи делать нечего. */
   const detachCapture = (): void => {
     releaseCapture?.();
     releaseCapture = null;
   };
 
   /**
-   * Завершить режим записи. `renderNow` — перерисовать строки сразу (отмена по
-   * Esc, сброс, сохранение); при назначенном нажатии перерисовку делает
-   * {@link assignChord} — она же выводит сообщение.
+   * Закрыть диалог записи и снять перехват — общая точка всех путей завершения:
+   * «Применить», «Отменить», Esc, закрытие главного диалога.
    */
-  const cancelCapture = (renderNow: boolean): void => {
-    if (capturing === null) {
-      detachCapture();
-      return;
-    }
+  const finishCapture = (): void => {
     capturing = null;
+    pendingChord = null;
+    if (captureField !== null) captureField.value = '';
+    captureField = null;
     detachCapture();
-    clearStatus();
-    if (renderNow) render();
+    const close = closeCaptureDialog;
+    closeCaptureDialog = null;
+    if (close !== null) close();
   };
 
   /**
-   * Перехват нажатия в режиме записи — единственный временный capture-слушатель
+   * Перехват нажатия в диалоге записи — единственный временный capture-слушатель
    * клиента (ADR `858243b5`, исключение сторожа единственной точки перехвата).
-   * Слушатель живёт ТОЛЬКО в режиме записи: ставится в {@link startCapture} и
-   * снимается при нажатии, отмене и закрытии диалога.
+   * Слушатель живёт ТОЛЬКО пока открыт диалог записи: ставится в
+   * {@link startCapture} и снимается в {@link finishCapture}.
    *
-   * `Esc` не гасим: его обрабатывает каркас диалога — `onEscape` отменяет запись
-   * и оставляет диалог открытым. Остальные нажатия гасим в capture-фазе раньше
-   * обработчиков фокуса/вкладок: поэтому `Tab`/`Shift+Tab` назначаемы, а не
-   * переводят фокус. Одиночный модификатор (`chordFromEvent` → `null`) и
-   * `keyup` (слушателя нет) не назначаются.
+   * `Esc` не гасим: его обрабатывает каркас диалога записи (LIFO) — нажатие
+   * закрывает именно диалог записи, главный диалог остаётся открытым. Остальные
+   * нажатия гасим в capture-фазе раньше обработчиков фокуса/вкладок: поэтому
+   * `Tab`/`Shift+Tab` назначаемы, а не переводят фокус. Одиночный модификатор
+   * (`chordFromEvent` → `null`) и `keyup` (слушателя нет) не назначаются.
+   * `Enter` без модификаторов — кнопка «Применить»; нажатие лишь заполняет поле,
+   * назначение делает {@link applyCapture}.
    */
   function onCaptureKey(event: KeyboardEvent): void {
-    const actionId = capturing;
-    if (actionId === null || closed) return;
+    if (capturing === null || closed) return;
     if (event.key === 'Escape') return;
     if (event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
+    if (
+      event.key === 'Enter' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      applyCapture();
+      return;
+    }
     const raw = chordFromEvent(event);
     if (raw === null) return;
     const chord = normalizeChord(raw);
     if (chord === null) return;
-    cancelCapture(false);
-    void assignChord(actionId, chord);
+    pendingChord = chord;
+    showPendingChord();
   }
 
-  /** Перевести строку в режим «нажми сочетание» (кнопка «Назначить», Enter). */
+  /** Показать нажатую комбинацию в поле диалога записи (`aria-live`). */
+  const showPendingChord = (): void => {
+    if (captureField === null) return;
+    captureField.value = pendingChord === null ? '' : formatChord(pendingChord, platform);
+  };
+
+  /** «Применить» (кнопка и Enter): назначить показанную комбинацию и закрыть. */
+  const applyCapture = (): void => {
+    const actionId = capturing;
+    const chord = pendingChord;
+    if (actionId === null || chord === null) return;
+    finishCapture();
+    void assignChord(actionId, chord);
+  };
+
+  /**
+   * Открыть диалог записи сочетания поверх главного (решение заказчика
+   * 2026-11-29, ревизия): подсказка, поле нажатых клавиш, «Отменить»/«Применить».
+   * Главный диалог остаётся под ним; Esc закрывает только верхний слой.
+   */
   function startCapture(actionId: string): void {
     if (closed || saving) return;
     const action = getAction(actionId);
     if (action === undefined || action.gesture) return;
-    cancelCapture(false);
+    if (capturing !== null) finishCapture();
     capturing = actionId;
-    showHint(t('shortcutEditor.captureHint'));
+    pendingChord = null;
+
+    const text = el('p', 'dialog-text', t('shortcutEditor.captureHint'));
+    text.dataset['captureHint'] = '';
+    const field = fieldInput({
+      readonly: true,
+      ariaLabel: t('shortcutEditor.capture.field'),
+      placeholder: t('shortcutEditor.capture.waiting'),
+      extraClass: 'shortcut-editor-capture-chord',
+    });
+    field.dataset['captureChord'] = '';
+    // Поле объявляет нажатую комбинацию: экранный диктор узнаёт её по ходу
+    // записи, как раньше узнавал строку футера.
+    field.setAttribute('aria-live', 'polite');
+    captureField = field;
+    const body = div('form-stack');
+    body.append(text, field);
+
     window.addEventListener('keydown', onCaptureKey, true);
     releaseCapture = () => window.removeEventListener('keydown', onCaptureKey, true);
-    render();
+    closeCaptureDialog = showDialog({
+      title: () => t('shortcutEditor.capture.title'),
+      size: 's',
+      body,
+      buttons: [
+        { label: () => t('actions.cancel'), onClick: () => finishCapture() },
+        {
+          label: () => t('actions.apply'),
+          primary: true,
+          confirm: true,
+          keepOpen: true,
+          onClick: () => applyCapture(),
+        },
+      ],
+      // Закрытие любым путём (Esc, ×) отменяет запись и снимает перехват.
+      onClose: () => {
+        if (capturing !== null) finishCapture();
+      },
+      onLangChange: () => {
+        text.textContent = t('shortcutEditor.captureHint');
+        field.setAttribute('aria-label', t('shortcutEditor.capture.field'));
+        field.placeholder = t('shortcutEditor.capture.waiting');
+      },
+    });
+    field.focus();
   }
 
   /**
@@ -1393,17 +1452,17 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     const label = formatChord(chord, platform);
     if (plan.blocking.length > 0) {
       const blocking = plan.blocking.map(actionTitleOf).join(', ');
-      showError(t('shortcutEditor.conflict.blocked', [label, blocking]));
+      errorLine.show(t('shortcutEditor.conflict.blocked', [label, blocking]));
       render();
       return;
     }
     if (plan.owners.length === 0) {
       draft = plan.next ?? draft;
-      clearStatus();
+      errorLine.clear();
       render();
       return;
     }
-    clearStatus();
+    errorLine.clear();
     render();
     const names = plan.owners.map(actionTitleOf).join(', ');
     const confirmed = await confirmDialog(
@@ -1419,12 +1478,12 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     }
     const confirmedPlan = planAssignment(actionId, chord, draft);
     if (confirmedPlan === null || confirmedPlan.next === null) {
-      showError(t('shortcutEditor.conflict.blocked', [label, names]));
+      errorLine.show(t('shortcutEditor.conflict.blocked', [label, names]));
       render();
       return;
     }
     draft = confirmedPlan.next;
-    clearStatus();
+    errorLine.clear();
     render();
   }
 
@@ -1441,14 +1500,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       return;
     }
     saving = true;
-    if (capturing !== null) cancelCapture(true);
-    clearStatus();
+    errorLine.clear();
     try {
       await saveKeymapOverrides(draft);
       notice(t('shortcutEditor.saved'), 'success');
       close();
     } catch (error) {
-      showError(operationErrorText(error));
+      errorLine.show(operationErrorText(error));
     } finally {
       saving = false;
     }
@@ -1459,16 +1517,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
     size: 'l',
     fixedHeight: true,
     body,
-    footerError: statusLine,
+    footerError: errorLine,
     buttons: [
       {
         label: () => t('shortcutEditor.resetAll'),
         keepOpen: true,
         onClick: () => {
           if (saving) return;
-          if (capturing !== null) cancelCapture(false);
           draft = {};
-          clearStatus();
+          errorLine.clear();
           render();
         },
       },
@@ -1484,13 +1541,6 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       isDirty: () => !sameDraft(draft, initial),
       save: (close) => void saveDraft(close),
     },
-    // Esc в режиме записи отменяет ЗАПИСЬ, а не диалог (сценарий 86fd162f):
-    // каркас спрашивает этот слой раньше собственного закрытия.
-    onEscape: () => {
-      if (capturing === null) return false;
-      cancelCapture(true);
-      return true;
-    },
     onLangChange: () => {
       searchInput.placeholder = t('shortcutEditor.search');
       searchInput.setAttribute('aria-label', t('shortcutEditor.search'));
@@ -1498,13 +1548,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): void {
       // Массовые кнопки не пересоздаются отрисовкой — подписи обновляем здесь.
       collapseAllButton.textContent = t('shortcutEditor.collapseAll');
       expandAllButton.textContent = t('shortcutEditor.expandAll');
-      // Подсказка режима записи — тоже строка словаря.
-      if (capturing !== null) showHint(t('shortcutEditor.captureHint'));
       render();
     },
     onClose: () => {
       closed = true;
-      cancelCapture(false);
+      finishCapture();
       unbindSearchNav();
       nav.destroy();
     },

@@ -1,6 +1,6 @@
 {
   "name": "5d756190-shortcut-editor",
-  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1): 38 переназначаемых действий в 7 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике. Запись сочетания (задача 665c4cca): режим «нажми сочетание» с временным capture-слушателем, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Esc отменяет запись, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1): 38 переназначаемых действий в 7 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике; футер — «Сбросить все»/«Отмена»/«Сохранить» рядом по правому краю. Запись сочетания (задача 665c4cca, ревизия 2026-11-29): МАЛЕНЬКИЙ ДИАЛОГ поверх редактора — подсказка, поле нажатых клавиш (`aria-live`), «Отменить»/«Применить» (Enter применяет, Esc отменяет только запись); временный capture-слушатель, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — ВРЕМЕННЫЙ хук app.ts (location.hash = '#shortcut-editor' + window.__openShortcutEditor), публичный вход Ctrl+F2 — задача 23dc28a6, ею же хук удаляется. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "editorTitle": {
@@ -88,8 +88,12 @@
       "en": "Cancel"
     },
     "captureHint": {
-      "ru": "Нажмите сочетание… Esc — отмена",
-      "en": "Press a shortcut… Esc to cancel"
+      "ru": "Нажмите нужное вам сочетание клавиш. Esc для отмены",
+      "en": "Press the shortcut you want. Esc to cancel"
+    },
+    "apply": {
+      "ru": "Применить",
+      "en": "Apply"
     },
     "overwrite": {
       "ru": "Перезаписать",
@@ -305,10 +309,7 @@
     },
     {
       "name": "pointer-away-from-header",
-      "hover": [
-        3,
-        3
-      ]
+      "hover": [3, 3]
     },
     {
       "name": "editor-tab-terminology",
@@ -585,7 +586,10 @@
     },
     {
       "name": "focus-record-button",
-      "click": ".dialog-backdrop [data-key=\"action:panel.jump.editor\"] [data-record]"
+      "eval": {
+        "name": "focusRecordButton",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-key=\"action:panel.jump.editor\"] [data-record]'); b?.focus(); return document.activeElement === b; })()"
+      }
     },
     {
       "name": "nav-key-from-button",
@@ -687,9 +691,7 @@
     {
       "name": "filter-ctrl-up",
       "key": "ArrowUp",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "filter-ctrl-up-keeps-matches",
@@ -706,9 +708,7 @@
     {
       "name": "select-all",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-search",
@@ -737,9 +737,7 @@
     {
       "name": "select-all-chord",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-chord-search",
@@ -757,16 +755,12 @@
     {
       "name": "reversed-chord-order-finds-plex",
       "probe": "(() => [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')))()",
-      "expect": [
-        "action:panel.jump.plex"
-      ]
+      "expect": ["action:panel.jump.plex"]
     },
     {
       "name": "select-all-reversed",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-reversed-chord",
@@ -799,9 +793,7 @@
     {
       "name": "select-all-again",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-search-again",
@@ -855,12 +847,14 @@
       }
     },
     {
-      "name": "capture-mode-on",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { capturing: row?.getAttribute('data-capturing') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, status: d?.querySelector('[data-status]')?.textContent ?? null }; })()",
+      "name": "capture-dialog-open",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, hint: top?.querySelector('[data-capture-hint]')?.textContent ?? null, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, live: top?.querySelector('[data-capture-chord]')?.getAttribute('aria-live') ?? null, apply: top?.querySelector('.dialog-footer .ui-btn--primary')?.textContent ?? null }; })()",
       "expect": {
-        "capturing": "true",
-        "chords": "{{text:captureHint}}",
-        "status": "{{text:captureHint}}"
+        "dialogs": 2,
+        "hint": "{{text:captureHint}}",
+        "chord": "",
+        "live": "polite",
+        "apply": "{{text:apply}}"
       }
     },
     {
@@ -869,19 +863,33 @@
         "key": "b",
         "code": "KeyB",
         "keyCode": 66,
-        "modifiers": [
-          "ctrl",
-          "alt"
-        ]
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "capture-shows-chord",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const d = dialogs[0]; const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+Alt+B",
+        "chords": "Ctrl+B",
+        "custom": "false"
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
       }
     },
     {
       "name": "bold-assigned",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, capturing: row?.getAttribute('data-capturing') ?? null, status: d?.querySelector('[data-status]')?.textContent ?? null }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { dialogs: document.querySelectorAll('.dialog-backdrop').length, custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
       "expect": {
+        "dialogs": 1,
         "custom": "true",
         "chords": "Ctrl+Alt+B",
-        "capturing": "false",
         "status": ""
       }
     },
@@ -898,10 +906,22 @@
         "key": "г",
         "code": "KeyU",
         "keyCode": 85,
-        "modifiers": [
-          "ctrl",
-          "alt"
-        ]
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "capture-shows-russian-layout",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+Alt+U"
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
       }
     },
     {
@@ -940,14 +960,27 @@
         "key": "i",
         "code": "KeyI",
         "keyCode": 73,
-        "modifiers": [
-          "ctrl"
-        ]
+        "modifiers": ["ctrl"]
+      }
+    },
+    {
+      "name": "capture-shows-blocked-chord",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+I"
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
       }
     },
     {
       "name": "blocked-by-italic-default",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const status = d?.querySelector('[data-status]')?.textContent ?? ''; return { dialogs: document.querySelectorAll('.dialog-backdrop').length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}') }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const status = d?.querySelector('.dialog-footer-error')?.textContent ?? ''; return { dialogs: document.querySelectorAll('.dialog-backdrop').length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}') }; })()",
       "expect": {
         "dialogs": 1,
         "chords": "Ctrl+Alt+B",
@@ -968,10 +1001,14 @@
         "key": "j",
         "code": "KeyJ",
         "keyCode": 74,
-        "modifiers": [
-          "ctrl",
-          "alt"
-        ]
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
       }
     },
     {
@@ -995,10 +1032,14 @@
         "key": "j",
         "code": "KeyJ",
         "keyCode": 74,
-        "modifiers": [
-          "ctrl",
-          "alt"
-        ]
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
       }
     },
     {
@@ -1091,8 +1132,11 @@
     },
     {
       "name": "capture-before-escape",
-      "probe": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]')?.getAttribute('data-capturing') ?? null",
-      "expect": "true"
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, hint: top?.querySelector('[data-capture-hint]')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "hint": "{{text:captureHint}}"
+      }
     },
     {
       "name": "press-escape-in-capture",
@@ -1100,11 +1144,11 @@
     },
     {
       "name": "escape-cancelled-capture",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { open: d !== null, capturing: row?.getAttribute('data-capturing') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, status: d?.querySelector('[data-status]')?.textContent ?? null }; })()",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const d = dialogs[0]; const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { dialogs: dialogs.length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
       "expect": {
-        "open": true,
-        "capturing": "false",
+        "dialogs": 1,
         "chords": "Ctrl+Alt+J",
+        "custom": "true",
         "status": ""
       }
     },
@@ -1125,15 +1169,19 @@
     },
     {
       "name": "modifier-only-ignored",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { capturing: row?.getAttribute('data-capturing') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null }; })()",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
       "expect": {
-        "capturing": "true",
-        "chords": "{{text:captureHint}}"
+        "dialogs": 2,
+        "chord": ""
       }
     },
     {
       "name": "cancel-capture-again",
       "key": "Escape"
+    },
+    {
+      "name": "capture-closed-after-escape",
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1"
     },
     {
       "name": "click-record-tab",
@@ -1147,12 +1195,24 @@
       "key": "Tab"
     },
     {
+      "name": "capture-shows-tab",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Tab"
+      }
+    },
+    {
+      "name": "apply-by-enter",
+      "key": "Enter"
+    },
+    {
       "name": "tab-assigned",
-      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:publicationDocument.back\"]'); return { chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, open: document.querySelector('.dialog-backdrop') !== null }; })()",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:publicationDocument.back\"]'); return { chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, dialogs: document.querySelectorAll('.dialog-backdrop').length }; })()",
       "expect": {
         "chords": "Tab",
         "custom": "true",
-        "open": true
+        "dialogs": 1
       }
     },
     {
@@ -1238,9 +1298,7 @@
     {
       "name": "select-all-stale",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-stale-chord",
@@ -1261,9 +1319,7 @@
     {
       "name": "select-all-visible",
       "key": "a",
-      "modifiers": [
-        "ctrl"
-      ]
+      "modifiers": ["ctrl"]
     },
     {
       "name": "clear-visible-chord",
@@ -1276,9 +1332,7 @@
     {
       "name": "reversed-chord-finds-plex-after-seed",
       "probe": "(() => [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')))()",
-      "expect": [
-        "action:panel.jump.plex"
-      ]
+      "expect": ["action:panel.jump.plex"]
     },
     {
       "name": "restore-overrides",
@@ -1331,6 +1385,24 @@
         "title": "{{text:editorTitle}}",
         "rows": 38
       }
+    },
+    {
+      "name": "footer-buttons-together-right",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const footer = d?.querySelector('.dialog-footer'); const btns = [...(footer?.querySelectorAll('.ui-btn') ?? [])]; const r = btns.map((b) => b.getBoundingClientRect()); const f = footer.getBoundingClientRect(); return { count: btns.length, rows: new Set(r.map((x) => Math.round(x.top))).size, gaps: r.slice(1).map((x, i) => Math.round(x.left - r[i].right)), rightGap: Math.round(f.right - r[r.length - 1].right) }; })()",
+      "expect": {
+        "count": 3,
+        "rows": 1,
+        "gaps": [8, 8],
+        "rightGap": 14
+      }
+    },
+    {
+      "name": "close-editor-after-footer-check",
+      "key": "Escape"
+    },
+    {
+      "name": "editor-closed-after-footer-check",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
     }
   ]
 }

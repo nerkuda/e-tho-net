@@ -851,8 +851,14 @@ export const en = {
   'shortcutEditor.chord.none': 'Not assigned',
   /** Кнопка строки, начинающая назначение сочетания. */
   'shortcutEditor.record': 'Assign',
-  /** Подсказка режима записи: следующее нажатие станет сочетанием. */
-  'shortcutEditor.captureHint': 'Press a shortcut… Esc to cancel',
+  /** Подсказка диалога записи: следующее нажатие станет сочетанием. */
+  'shortcutEditor.captureHint': 'Press the shortcut you want. Esc to cancel',
+  /** Заголовок диалога записи сочетания. */
+  'shortcutEditor.capture.title': 'Assign a shortcut',
+  /** Доступное имя поля с нажатой комбинацией. */
+  'shortcutEditor.capture.field': 'Pressed keys',
+  /** Заглушка поля, пока комбинация не нажата. */
+  'shortcutEditor.capture.waiting': 'Press the keys…',
   /** Заголовок предупреждения о занятости сочетания. */
   'shortcutEditor.conflict.title': 'Shortcut already in use',
   /** Предупреждение: кто владелец сочетания и что даст перезапись. */

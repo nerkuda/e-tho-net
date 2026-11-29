@@ -532,9 +532,31 @@ function pressCaptured(init: {
   };
 }
 
-/** Текст строки футера диалога (подсказка режима записи или ошибка). */
+/** Текст строки ошибки в футере диалога редактора (конфликт/запись). */
 function statusOf(backdrop: ShimElement): string {
-  return backdrop.querySelector('[data-status]')?.textContent ?? '';
+  return backdrop.querySelector('.dialog-footer-error')?.textContent ?? '';
+}
+
+/** Диалог записи сочетания — верхний в стеке, открыт поверх редактора. */
+function captureDialogOf(): ShimElement {
+  const all = backdrops();
+  assert.equal(all.length, 2, 'диалог записи открыт поверх редактора');
+  return all[1]!;
+}
+
+/** Поле диалога записи: показывает нажатую комбинацию (`aria-live`). */
+function captureChordOf(capture: ShimElement): string {
+  return (capture.querySelector('[data-capture-chord]') as ShimElement | null)?.value ?? '';
+}
+
+/** Подсказка диалога записи. */
+function captureHintOf(capture: ShimElement): string {
+  return capture.querySelector('[data-capture-hint]')?.textContent ?? '';
+}
+
+/** Клик «Применить» в диалоге записи (как пользователь). */
+function applyCapture(capture: ShimElement): void {
+  footerButton(capture, t('actions.apply')).click();
 }
 
 /** Основная комбинация строки действия в её текущем виде. */
@@ -1245,75 +1267,111 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
   });
 });
 
-describe('shortcut-editor: запись сочетания (4a50cfcd, 858243b5)', () => {
+describe('shortcut-editor: запись сочетания (4a50cfcd, 858243b5, ревизия 2026-11-29)', () => {
   it('нажатие канонизируется по event.code: русская раскладка даёт латинскую клавишу', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'panel.jump.filters');
+    const capture = captureDialogOf();
 
-    assert.equal(windowCaptureCount(), 1, 'в режиме записи ровно один capture-слушатель');
-    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['capturing'], 'true');
-    assert.equal(
-      mainChordOf(backdrop, 'panel.jump.filters'),
-      t('shortcutEditor.captureHint'),
-      'подсказка режима записи — в строке',
-    );
-    assert.equal(statusOf(backdrop), t('shortcutEditor.captureHint'), 'и в футере');
+    assert.equal(windowCaptureCount(), 1, 'в диалоге записи ровно один capture-слушатель');
+    assert.equal(captureHintOf(capture), t('shortcutEditor.captureHint'), 'подсказка — в диалоге');
+    assert.equal(captureChordOf(capture), '', 'поле пустое до нажатия');
+    assert.equal(statusOf(backdrop), '', 'футер редактора чист');
 
     const press = pressCaptured({ key: 'и', code: 'KeyB', ctrlKey: true });
-    assert.equal(press.defaultPrevented, true, 'нажатие режима записи погашено');
+    assert.equal(press.defaultPrevented, true, 'нажатие диалога записи погашено');
     await settle();
 
-    assert.equal(windowCaptureCount(), 0, 'слушатель снят после назначения');
+    assert.equal(windowCaptureCount(), 1, 'слушатель жив, пока комбинация не применена');
+    assert.equal(captureChordOf(capture), 'Ctrl+B', 'поле показывает нажатые клавиши');
+    assert.equal(
+      mainChordOf(backdrop, 'panel.jump.filters'),
+      'Ctrl+Shift+O',
+      'до «Применить» черновик не меняется',
+    );
+
+    applyCapture(capture);
+    await settle();
+
+    assert.equal(windowCaptureCount(), 0, 'слушатель снят после применения');
+    assert.equal(backdrops().length, 1, 'диалог записи закрыт, редактор открыт');
     assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+B');
     assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['custom'], 'true');
-    assert.equal(statusOf(backdrop), '', 'подсказка убрана');
-    assert.equal(backdrops().length, 1, 'диалог открыт');
   });
 
-  it('одиночный модификатор не назначается, режим записи продолжается', async () => {
+  it('одиночный модификатор не назначается, диалог записи продолжает ждать', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'panel.jump.filters');
+    const capture = captureDialogOf();
 
     pressCaptured({ key: 'Control', code: 'ControlLeft', ctrlKey: true });
     await settle();
     assert.equal(windowCaptureCount(), 1, 'слушатель на месте');
-    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['capturing'], 'true');
-    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), t('shortcutEditor.captureHint'));
+    assert.equal(captureChordOf(capture), '', 'модификатор-онли в поле не попадает');
 
     pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true });
+    await settle();
+    assert.equal(captureChordOf(capture), 'Ctrl+B');
+    applyCapture(capture);
     await settle();
     assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+B');
     assert.equal(windowCaptureCount(), 0);
   });
 
-  it('Esc отменяет запись, диалог остаётся открытым', () => {
+  it('«Применить» без нажатой комбинации оставляет диалог записи открытым', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'panel.jump.filters');
+    const capture = captureDialogOf();
+
+    applyCapture(capture);
+    await settle();
+
+    assert.equal(backdrops().length, 2, 'диалог записи не закрылся');
+    assert.equal(windowCaptureCount(), 1, 'перехват не снят');
+    assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+Shift+O', 'черновик цел');
+  });
+
+  it('Esc отменяет запись и закрывает только диалог записи', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'panel.jump.filters');
+    const capture = captureDialogOf();
+    pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true });
     assert.equal(windowCaptureCount(), 1);
 
     pressEscape();
 
-    assert.equal(backdrops().length, 1, 'диалог открыт');
+    assert.equal(backdrops().length, 1, 'редактор остался открытым');
     assert.equal(windowCaptureCount(), 0, 'слушатель снят');
-    assert.equal(rowOf(backdrop, 'panel.jump.filters').dataset['capturing'], 'false');
     assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Ctrl+Shift+O', 'черновик цел');
+    assert.equal(captureChordOf(capture), '', 'поле закрытого диалога пусто');
     assert.equal(statusOf(backdrop), '');
   });
 
-  it('Tab и Shift+Tab назначаемы (нажатие гасится до перевода фокуса)', async () => {
+  it('Tab и Shift+Tab назначаемы: нажатие гасится до перевода фокуса, Enter применяет', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'panel.jump.filters');
+    let capture = captureDialogOf();
     const press = pressCaptured({ key: 'Tab', code: 'Tab' });
     await settle();
     assert.equal(press.stopped, true, 'нажатие не уходит обработчикам фокуса');
+    assert.equal(captureChordOf(capture), 'Tab');
+    // Enter без модификаторов — «Применить»: диалог закрывается, сочетание назначено.
+    pressCaptured({ key: 'Enter', code: 'Enter' });
+    await settle();
     assert.equal(mainChordOf(backdrop, 'panel.jump.filters'), 'Tab');
+    assert.equal(backdrops().length, 1);
 
     startRowCapture(backdrop, 'canvas.zoomReset');
+    capture = captureDialogOf();
     pressCaptured({ key: 'Tab', code: 'Tab', shiftKey: true });
+    await settle();
+    assert.equal(captureChordOf(capture), 'Shift+Tab');
+    applyCapture(capture);
     await settle();
     assert.equal(mainChordOf(backdrop, 'canvas.zoomReset'), 'Shift+Tab');
   });
@@ -1345,7 +1403,10 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'comment.bold');
+    const capture = captureDialogOf();
     pressCaptured({ key: 'i', code: 'KeyI', ctrlKey: true });
+    await settle();
+    applyCapture(capture);
     await settle();
 
     assert.equal(backdrops().length, 1, 'второго диалога нет — сразу отказ');
@@ -1361,7 +1422,10 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'comment.bold');
+    const capture = captureDialogOf();
     pressCaptured({ key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true });
+    await settle();
+    applyCapture(capture);
     await settle();
 
     assert.equal(backdrops().length, 2, 'показано предупреждение о занятости');
@@ -1395,7 +1459,10 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'comment.bold');
+    const capture = captureDialogOf();
     pressCaptured({ key: 'j', code: 'KeyJ', ctrlKey: true, altKey: true });
+    await settle();
+    applyCapture(capture);
     await settle();
     const warning = backdrops()[1]!;
     footerButton(warning, t('actions.cancel')).click();
@@ -1437,7 +1504,11 @@ describe('shortcut-editor: сохранение (665c4cca, 941cc289)', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'comment.bold');
+    const capture = captureDialogOf();
     pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true, altKey: true });
+    await settle();
+    assert.equal(captureChordOf(capture), 'Ctrl+Alt+B');
+    applyCapture(capture);
     await settle();
     assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+Alt+B');
 
@@ -1462,7 +1533,10 @@ describe('shortcut-editor: сохранение (665c4cca, 941cc289)', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'comment.bold');
+    const capture = captureDialogOf();
     pressCaptured({ key: 'b', code: 'KeyB', ctrlKey: true, altKey: true });
+    await settle();
+    applyCapture(capture);
     await settle();
 
     footerButton(backdrop, t('actions.save')).click();
