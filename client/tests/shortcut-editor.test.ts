@@ -36,6 +36,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
@@ -1661,6 +1662,21 @@ describe('shortcut-editor: затенения (e4e6f170, задача 74ebd295)'
     assert.deepEqual(shadowNotesOf(backdrop, 'comment.bold'), []);
     const box = rowOf(backdrop, 'comment.bold').querySelector('[data-shadow]') as ShimElement;
     assert.equal(box.hidden, true, 'пустая строка затенений скрыта');
+  });
+
+  it('скрытая строка пометок не остаётся в раскладке: [hidden] перебивает display:flex', () => {
+    // Замечание приёмки к 74ebd295: атрибут `hidden` сам по себе не прячет
+    // узел, если авторское правило задаёт `display: flex`, — пустой flex-item
+    // добавлял по 2px к каждой строке без пометок. Вычисленный display
+    // проверяется на стенде (проба `shadow-rows-default`), здесь — правило
+    // стилей, которое его задаёт (jsdom нет, каскад в юните не посчитать).
+    const css = readFileSync(
+      new URL('../src/renderer/styles/dialogs.css', import.meta.url),
+      'utf8',
+    );
+    const rule = /\.shortcut-editor-shadow\[hidden\]\s*\{([^}]*)\}/.exec(css);
+    assert.ok(rule !== null, 'правило .shortcut-editor-shadow[hidden] есть');
+    assert.match(rule[1] ?? '', /display:\s*none/, 'скрытая строка убрана из раскладки');
   });
 
   it('сброс локального переопределения пересчитывает пометки обеих сторон', () => {

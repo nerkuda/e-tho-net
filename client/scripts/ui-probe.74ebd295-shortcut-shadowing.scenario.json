@@ -1,6 +1,6 @@
 {
   "name": "74ebd295-shortcut-shadowing",
-  "description": "Редактор сочетаний: затенения в обе стороны с локализованными именами контекстов (задача 74ebd295, требования e4e6f170/238aa693, элемент 2b84929e, версия 0.17.1). Глобальная строка «Перейти в поиск на карте» помечена перекрытой контекстом «Поле комментария» (действие «Глобальный поиск»), локальные «Свернуть/Развернуть панель» — перекрывающими глобальные; пометки текстовые. Назначение Ctrl+Shift+E «жирному» добавляет затенение паре «Перейти в редактор», сброс снимает; затенение не пишет ошибку конфликта в футер; после сохранения и повторного открытия пометки пересчитаны. Вход в редактор — временный хук app.ts (публичный вход — задача 23dc28a6). Сценарий языко-независимый (texts ru+en).",
+  "description": "Редактор сочетаний: затенения в обе стороны с локализованными именами контекстов (задача 74ebd295, требования e4e6f170/238aa693, элемент 2b84929e, версия 0.17.1). Глобальная строка «Перейти в поиск на карте» помечена перекрытой контекстом «Поле комментария» (действие «Глобальный поиск»), локальные «Свернуть/Развернуть панель» — перекрывающими глобальные; пометки текстовые; скрытая строка пометок не занимает места (computed display:none при [hidden], `laidOut: 0`). Назначение Ctrl+Shift+E «жирному» добавляет затенение паре «Перейти в редактор», сброс снимает; затенение не пишет ошибку конфликта в футер; после сохранения и повторного открытия пометки пересчитаны. Вход в редактор — временный хук app.ts (публичный вход — задача 23dc28a6). Сценарий языко-независимый (texts ru+en).",
   "timeout": 180000,
   "texts": {
     "shadowedBySearch": {
@@ -78,30 +78,35 @@
     },
     {
       "name": "shadow-rows-default",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const notes = (id) => { const row = d?.querySelector('[data-key=\"action:' + id + '\"]'); const box = row?.querySelector('[data-shadow]'); return { notes: box ? [...box.querySelectorAll('.shortcut-editor-shadow-line')].map((n) => n.textContent) : null, hidden: box?.hidden ?? null }; }; return { search: notes('panel.jump.search'), fold: notes('comment.fold'), unfold: notes('comment.unfold'), bold: notes('comment.bold') }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const notes = (id) => { const row = d?.querySelector('[data-key=\"action:' + id + '\"]'); const box = row?.querySelector('[data-shadow]'); return { notes: box ? [...box.querySelectorAll('.shortcut-editor-shadow-line')].map((n) => n.textContent) : null, hidden: box?.hidden ?? null, display: box ? getComputedStyle(box).display : null }; }; const laidOut = [...document.querySelectorAll('.shortcut-editor-row [data-shadow]')].filter((b) => b.hidden && getComputedStyle(b).display !== 'none').length; return { search: notes('panel.jump.search'), fold: notes('comment.fold'), unfold: notes('comment.unfold'), bold: notes('comment.bold'), laidOut }; })()",
       "expect": {
         "search": {
           "notes": [
             "{{text:shadowedBySearch}}"
           ],
-          "hidden": false
+          "hidden": false,
+          "display": "flex"
         },
         "fold": {
           "notes": [
             "{{text:shadowsCollapse}}"
           ],
-          "hidden": false
+          "hidden": false,
+          "display": "flex"
         },
         "unfold": {
           "notes": [
             "{{text:shadowsExpand}}"
           ],
-          "hidden": false
+          "hidden": false,
+          "display": "flex"
         },
         "bold": {
           "notes": [],
-          "hidden": true
-        }
+          "hidden": true,
+          "display": "none"
+        },
+        "laidOut": 0
       }
     },
     {
