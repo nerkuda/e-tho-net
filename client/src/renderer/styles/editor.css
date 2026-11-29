@@ -2037,10 +2037,6 @@ li.task-list-item.is-overdue .wiki-link-date {
   background: var(--surface);
 }
 
-.md-field-toolbar__spacer {
-  flex: 1 1 auto;
-}
-
 /* Значки кнопок тулбара — блочные, чтобы не добавляли строчный зазор. */
 .md-field-toolbar .icon {
   display: block;

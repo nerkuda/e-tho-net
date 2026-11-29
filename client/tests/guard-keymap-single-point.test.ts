@@ -97,12 +97,6 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     reason:
       'Shift+F10 на фокусируемой ячейке имени строки свойства открывает контекстное меню строки (требование 53701739): клавиатурный контракт WAI-ARIA самого элемента, событие приходит на ячейку с фокусом.',
   },
-  {
-    file: 'editor/comment-hotkeys-dialog.ts',
-    count: 1,
-    category: 'boundary',
-    reason: 'Capture-перехват нажатия для записи сочетания — задача исключает editor/**.',
-  },
 
   // --- mechanism: единственное разрешённое исключение ----------------------
   {

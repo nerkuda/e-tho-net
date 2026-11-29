@@ -420,8 +420,8 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
     showChordInMenu: true,
   },
   // Сворачивание/разворачивание раздела под кареткой в режиме правки (задача
-  // 558cac34). В тулбар/меню не выносятся — только команды и их настраиваемые
-  // сочетания (диалог сочетаний строится из `COMMENT_KEYMAP_DEFAULTS`).
+  // 558cac34). В тулбар/меню не выносятся — только команды и их сочетания
+  // реестра (`COMMENT_ACTION_DEFS`).
   'comment.fold': {
     id: 'comment.fold',
     labelKey: 'comment.cmd.fold',
@@ -447,11 +447,6 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
   },
   'comment.cancel': { id: 'comment.cancel', labelKey: 'comment.cmd.cancel', icon: 'x' },
   'comment.save': { id: 'comment.save', labelKey: 'comment.cmd.save', icon: 'save' },
-  'comment.hotkeysDialog': {
-    id: 'comment.hotkeysDialog',
-    labelKey: 'comment.cmd.hotkeys',
-    icon: 'settings',
-  },
   // Команды контекстного меню блока трансклюзии (ТП2, задача 955478e8;
   // элемент интерфейса `1e0fb0bd`). Тела команд живут в `editor/transclusion.ts`
   // (владелец блока), здесь — только пункты общего словаря. Прежних «Изменить
@@ -510,19 +505,9 @@ const BLOCK_MORE: CommentLayoutSubmenu = {
   ],
 };
 
-/** Подменю настроек поля — правый край тулбара (в контекстном меню нет). */
-export const SETTINGS_SUBMENU_ID = 'comment.submenu.settings';
-const SETTINGS_MORE: CommentLayoutSubmenu = {
-  kind: 'submenu',
-  id: SETTINGS_SUBMENU_ID,
-  labelKey: 'comment.tb.settings',
-  icon: 'settings',
-  items: [{ kind: 'command', id: 'comment.hotkeysDialog' }],
-};
-
 /**
  * Раскладка тулбара слева направо (элемент `1ab005ca`): три кнопки выделения,
- * подменю внутристрочных, кнопки списков, подменю блочных, справа — настройки.
+ * подменю внутристрочных, кнопки списков, подменю блочных.
  */
 export const COMMENT_TOOLBAR_LAYOUT: readonly CommentLayoutNode[] = Object.freeze([
   { kind: 'command', id: 'comment.bold' },
@@ -535,12 +520,11 @@ export const COMMENT_TOOLBAR_LAYOUT: readonly CommentLayoutNode[] = Object.freez
   { kind: 'command', id: 'comment.indentList' },
   { kind: 'command', id: 'comment.outdentList' },
   BLOCK_MORE,
-  SETTINGS_MORE,
 ]);
 
 /**
- * Раскладка контекстного меню (элемент `0562e0e3`): повторяет тулбар без
- * подменю настроек и добавляет команды уровня поля. Команды «как текст» (ТП2)
+ * Раскладка контекстного меню (элемент `0562e0e3`): повторяет команды тулбара
+ * и добавляет команды уровня поля. Команды «как текст» (ТП2)
  * и «разделение» (ТП3) присутствуют как точки расширения — их исполнение
  * регистрируют соответствующие под-проекты. «Переместить строку выше/ниже»
  * (Alt+↑/↓) — в меню, но не в тулбаре (решение пользователя по ошибке
@@ -754,9 +738,6 @@ export function buildCommentToolbar(host: CommentCommandHost): HTMLElement {
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', t('comment.toolbar.label'));
   for (const node of COMMENT_TOOLBAR_LAYOUT) {
-    if (node.kind === 'submenu' && node.id === SETTINGS_SUBMENU_ID) {
-      bar.append(div('md-field-toolbar__spacer'));
-    }
     if (node.kind === 'submenu') {
       bar.append(submenuButton(node, host));
     } else if (node.kind === 'command') {

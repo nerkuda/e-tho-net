@@ -318,7 +318,6 @@ export const zh = {
   'comment.toolbar.label': '评论格式命令',
   'comment.tb.inlineMore': '其他行内格式',
   'comment.tb.blockMore': '其他块级格式',
-  'comment.tb.settings': '字段设置',
   'comment.cmd.bold': '粗体',
   'comment.cmd.italic': '斜体',
   'comment.cmd.underline': '下划线',
@@ -355,7 +354,6 @@ export const zh = {
   'comment.create.noParent': '未确定父级',
   'comment.cmd.cancel': '取消',
   'comment.cmd.save': '保存',
-  'comment.cmd.hotkeys': '快捷键',
   'comment.cmd.replace': '替换',
   'comment.cmd.findNext': '下一个匹配',
   'comment.cmd.findPrevious': '上一个匹配',
@@ -399,15 +397,6 @@ export const zh = {
   'comment.search.replaceAll': '全部替换',
   'comment.search.count': '第 %1 个，共 %2 个',
   'comment.search.none': '没有匹配',
-  'comment.hotkeys.title': '评论快捷键',
-  'comment.hotkeys.hint':
-    '点击快捷键以指定新的组合。快捷键保存在服务器上，并在所有想法网络中生效。',
-  'comment.hotkeys.capture': '请按下快捷键…',
-  'comment.hotkeys.reset': '恢复默认',
-  'comment.hotkeys.resetAll': '全部重置',
-  'comment.hotkeys.conflict': '快捷键 %1 已分配给命令「%2」。请选择其他组合。',
-  'comment.hotkeys.saved': '快捷键已保存。',
-  'comment.hotkeys.none': '未分配',
   // 操作注册表中的「评论输入框」区域名称（命令面板、快捷键编辑器）。
   'comment.scope.field': '评论输入框',
 

@@ -352,11 +352,4 @@ describe('слой серверных пользовательских наст�
       'сброс глобального действия удаляет запись, а не хранит её как чужую',
     );
   });
-
-  it('saveCommentHotkeys: legacy-писатель шлёт ключ comment_hotkeys с непустой картой', async () => {
-    const written = stubServer({});
-    await settings.saveCommentHotkeys({ 'comment.italic': 'Ctrl+Alt+I', 'comment.bold': null });
-    assert.deepEqual(writtenMap(written), { 'comment.italic': 'Ctrl+Alt+I' });
-    assert.equal(written[0]!.key, 'comment_hotkeys');
-  });
 });

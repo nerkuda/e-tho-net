@@ -619,8 +619,6 @@ export const en = {
   'comment.tb.inlineMore': 'More inline',
   /** Подменю тулбара «прочие блочные» команды. */
   'comment.tb.blockMore': 'More block',
-  /** Подменю настроек поля на правом краю тулбара. */
-  'comment.tb.settings': 'Field settings',
   /** Команда «жирный». */
   'comment.cmd.bold': 'Bold',
   /** Команда «курсив». */
@@ -697,8 +695,6 @@ export const en = {
   'comment.cmd.cancel': 'Cancel',
   /** Команда «сохранить правку». */
   'comment.cmd.save': 'Save',
-  /** Команда подменю настроек «Сочетания клавиш». */
-  'comment.cmd.hotkeys': 'Keyboard shortcuts',
   /** Команда «замена в поле». */
   'comment.cmd.replace': 'Replace',
   /** Команда «следующее вхождение». */
@@ -795,24 +791,6 @@ export const en = {
   /** Счётчик при отсутствии вхождений. */
   'comment.search.none': 'No matches',
 
-  // -- Диалог настройки сочетаний клавиш (d534eb35) ------------------------
-  /** Заголовок диалога настройки сочетаний клавиш комментария. */
-  'comment.hotkeys.title': 'Comment keyboard shortcuts',
-  /** Подсказка в верхней части диалога настройки сочетаний. */
-  'comment.hotkeys.hint':
-    'Click a shortcut to assign a new one. Shortcuts are saved on the server and apply across all thought networks.',
-  /** Состояние перехвата: ждём нажатия сочетания. */
-  'comment.hotkeys.capture': 'Press a shortcut…',
-  /** Подсказка кнопки сброса сочетания команды. */
-  'comment.hotkeys.reset': 'Reset to default',
-  /** Кнопка «сбросить все сочетания». */
-  'comment.hotkeys.resetAll': 'Reset all',
-  /** Сообщение о конфликте: сочетание занято другой командой. */
-  'comment.hotkeys.conflict': 'Shortcut %1 is already assigned to “%2”. Choose another.',
-  /** Уведомление об успешном сохранении сочетаний. */
-  'comment.hotkeys.saved': 'Shortcuts saved.',
-  /** Заглушка отсутствующего сочетания. */
-  'comment.hotkeys.none': 'Not assigned',
   /** "Comment field" action scope name in the registry (palette, shortcut editor). */
   'comment.scope.field': 'Comment field',
 

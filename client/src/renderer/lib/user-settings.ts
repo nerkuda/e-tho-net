@@ -204,22 +204,3 @@ export async function saveKeymapOverrides(next: KeymapOverrides): Promise<void> 
   serverKeymapOverrides = payload;
   setKeymapOverrides(parseKeymapOverrides(payload));
 }
-
-/**
- * Сохраняет пользовательские сочетания комментария на сервере
- * (`PUT /users/me/settings/comment_hotkeys`). Пустые/нестроковые значения не
- * шлём — сервер принимает только карту «команда → непустая строка». Локально
- * набор применяет вызывающий (`setKeymapOverrides`), чтобы не расходиться с
- * тем, что реально уехало на сервер.
- *
- * Legacy-писатель: существует только для старого диалога сочетаний комментария,
- * который выводится из продукта задачей `de6044d4`; там же удаляется и эта
- * функция. Новый код сюда не пишет (решение пользователя 2026-11-25).
- */
-export async function saveCommentHotkeys(overrides: KeymapOverrides): Promise<void> {
-  const payload: Record<string, string> = {};
-  for (const [command, chord] of Object.entries(overrides)) {
-    if (typeof chord === 'string' && chord.trim() !== '') payload[command] = chord;
-  }
-  await etn.me.setSetting(USER_SETTING_KEY.COMMENT_HOTKEYS, payload);
-}
