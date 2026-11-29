@@ -1,0 +1,299 @@
+/**
+ * Сторож редактора сочетаний клавиш (задача bfa8de67, ТП 3 `1efb393c`;
+ * требования `238aa693` — локализация названий, `941cc289` — хранение
+ * переназначений, `54334971` — состав и группы).
+ *
+ * Правило: редактор — ТОЛЬКО представление реестра действий
+ * (`lib/action-registry.ts`), а не второй перечень команд. Сторож держит
+ * контракты модуля `lib/shortcut-editor.ts`:
+ *
+ * 1. Состав строк задан id записей реестра: каждое действие из
+ *    `EDITOR_GROUP_DEFS` существует в реестре; своих названий, сочетаний
+ *    литералом и русских строк в модуле нет — только ключи словаря.
+ * 2. Названия контекстов — ключи `scopeTitleKey` записей реестра, переведённые
+ *    в `ru`, `en`, `zh`; ни один потребитель (редактор, палитра) не пишет
+ *    название контекста литералом.
+ * 3. Запись — только через `saveKeymapOverrides` (`lib/user-settings.ts`):
+ *    в модуле нет `localStorage`, `fetch(` и маршрута настроек.
+ * 4. Второго диалога настройки сочетаний нет: `COMMENT_KEYMAP_DEFAULTS` читают
+ *    только подписи команд поля и CM6-перекрытие, список команд из неё не
+ *    строится.
+ * 5. Временный capture-слушатель записи сочетания существует РОВНО один, стоит
+ *    внутри `startCapture`, снимается тем же обработчиком и вне режима записи
+ *    инертен.
+ * 6. Временного хука `window.__openShortcutEditor` нет: публичный вход —
+ *    `openShortcutEditor` из `app.ts` (ADR `ee42b3cf`, задача `23dc28a6`).
+ *
+ * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { before, describe, it } from 'node:test';
+
+import { appInternals } from '../src/renderer/app.js';
+import {
+  COMMENT_ACTION_DEFS,
+  PUBLICATION_DOCUMENT_ACTION_DEFS,
+  actionRegistryInternals,
+  allActions,
+  defineActions,
+} from '../src/renderer/lib/action-registry.js';
+import { en } from '../src/renderer/lib/locales/en.js';
+import { ru } from '../src/renderer/lib/locales/ru.js';
+import { zh } from '../src/renderer/lib/locales/zh.js';
+import { EDITOR_GROUP_DEFS } from '../src/renderer/lib/shortcut-editor.js';
+
+const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
+const EDITOR_REL = 'lib/shortcut-editor.ts';
+
+/** Словари локалей: название контекста обязано быть переведено во всех трёх. */
+const LOCALES: ReadonlyArray<readonly [string, Readonly<Record<string, string>>]> = [
+  ['ru', ru as Readonly<Record<string, string>>],
+  ['en', en as Readonly<Record<string, string>>],
+  ['zh', zh as Readonly<Record<string, string>>],
+];
+
+/** Рекурсивно собирает `.ts`-файлы под каталогом (posix-пути от `renderer/`). */
+function collectTsFiles(dir: string, base = ''): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = base === '' ? entry.name : `${base}/${entry.name}`;
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectTsFiles(abs, rel));
+    else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(rel);
+  }
+  return out;
+}
+
+const SOURCES = new Map(
+  collectTsFiles(RENDERER_ROOT).map((rel) => [
+    rel,
+    fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8'),
+  ]),
+);
+
+const EDITOR_SOURCE = SOURCES.get(EDITOR_REL);
+assert.ok(EDITOR_SOURCE !== undefined, `есть ${EDITOR_REL}`);
+
+/** Исходник без комментариев: проверки литералов смотрят только код. */
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+/** Строковые литералы кода: одинарные, двойные и шаблонные без подстановок. */
+function stringLiterals(code: string): string[] {
+  const out: string[] = [];
+  for (const re of [/'([^'\\\n]*)'/g, /"([^"\\\n]*)"/g, /`([^`\\$\n]*)`/g]) {
+    for (const match of code.matchAll(re)) out.push(match[1]!);
+  }
+  return out;
+}
+
+/** Значения ключей названий контекстов во всех локалях. */
+function contextTitles(): string[] {
+  const titles = new Set<string>();
+  for (const [, dict] of LOCALES) {
+    for (const [key, value] of Object.entries(dict)) {
+      if (/(^|\.)scope\./.test(key) && value.trim() !== '') titles.add(value);
+    }
+  }
+  return [...titles];
+}
+
+/** Литералы названий контекстов в исходниках потребителей (не локали). */
+function contextLiteralOffenders(sources: ReadonlyMap<string, string>): string[] {
+  const titles = contextTitles();
+  const offenders: string[] = [];
+  for (const [rel, source] of sources) {
+    if (rel.startsWith('lib/locales/')) continue;
+    const code = stripComments(source);
+    for (const title of titles) {
+      if (code.includes(`'${title}'`) || code.includes(`"${title}"`)) {
+        offenders.push(`${rel}: название контекста «${title}» литералом`);
+      }
+    }
+  }
+  return offenders;
+}
+
+/** Действия, которые редактор выводит строками (в порядке групп). */
+function editorActionIds(): string[] {
+  return EDITOR_GROUP_DEFS.flatMap((def) => [...def.actions]);
+}
+
+describe('сторож: редактор сочетаний — представление реестра (bfa8de67)', () => {
+  before(() => {
+    actionRegistryInternals.reset();
+    defineActions(COMMENT_ACTION_DEFS);
+    defineActions(PUBLICATION_DOCUMENT_ACTION_DEFS);
+    appInternals.registerGlobalActions();
+  });
+
+  it('состав строк — id записей реестра, все резолвятся', () => {
+    const ids = editorActionIds();
+    assert.equal(new Set(ids).size, ids.length, 'id строк редактора не повторяются');
+    const registry = new Map(allActions().map((action) => [action.id, action]));
+    const missing = ids.filter((id) => !registry.has(id));
+    assert.deepEqual(
+      missing,
+      [],
+      'Действие редактора обязано существовать в реестре (иначе строка молча исчезает):\n' +
+        missing.join('\n'),
+    );
+  });
+
+  it('редактор не держит своих названий и сочетаний литералом', () => {
+    const code = stripComments(EDITOR_SOURCE!);
+    const literals = stringLiterals(code);
+    assert.deepEqual(
+      literals.filter((value) => /[А-Яа-яЁё]/.test(value)),
+      [],
+      'названия действий/групп — только ключи словаря (требование 238aa693)',
+    );
+    assert.deepEqual(
+      literals.filter((value) => /(?:Ctrl|Alt|Shift|Meta|Cmd)\+/.test(value)),
+      [],
+      'сочетания — из записей реестра, не литералом (требование f806ea75)',
+    );
+    assert.ok(code.includes('allActions()'), 'строки строятся по актуальному реестру');
+  });
+
+  it('у действия редактора есть перевод названия контекста в ru, en, zh', () => {
+    const registry = new Map(allActions().map((action) => [action.id, action]));
+    const problems: string[] = [];
+    for (const id of editorActionIds()) {
+      const action = registry.get(id);
+      if (action === undefined) continue; // отсутствие записи ловит тест выше
+      for (const [lang, dict] of LOCALES) {
+        const value = dict[action.scopeTitleKey];
+        if (typeof value !== 'string' || value.trim() === '') {
+          problems.push(`${id}: scopeTitleKey "${action.scopeTitleKey}" отсутствует в ${lang}`);
+        }
+      }
+    }
+    assert.deepEqual(
+      problems,
+      [],
+      'Контекст без перевода безымянен в пометках перекрытия:\n' + problems.join('\n'),
+    );
+  });
+
+  it('потребители не пишут названия контекстов литералом', () => {
+    const offenders = contextLiteralOffenders(SOURCES);
+    assert.deepEqual(
+      offenders,
+      [],
+      'Название контекста — перевод ключа scopeTitleKey, а не строка в коде:\n' +
+        offenders.join('\n'),
+    );
+  });
+
+  it('детектор литералов контекста краснеет на умышленном нарушении', () => {
+    const probe = new Map([
+      ['lib/probe.ts', "const title = 'Поле комментария';"],
+      ['lib/locales/ru.ts', "'Поле комментария': 'Поле комментария',"],
+    ]);
+    assert.deepEqual(contextLiteralOffenders(probe), [
+      'lib/probe.ts: название контекста «Поле комментария» литералом',
+    ]);
+  });
+
+  it('запись — только через saveKeymapOverrides, без обхода слоя настроек', () => {
+    const code = stripComments(EDITOR_SOURCE!);
+    assert.ok(
+      code.includes("import { saveKeymapOverrides } from './user-settings.js';"),
+      'сохранение идёт через общий слой пользовательских настроек',
+    );
+    assert.equal(
+      (code.match(/saveKeymapOverrides\s*\(/g) ?? []).length,
+      1,
+      'одна точка записи карты (требование 941cc289)',
+    );
+    for (const forbidden of [
+      'localStorage',
+      'sessionStorage',
+      'fetch(',
+      '/users/me/settings',
+      'setMySetting',
+    ]) {
+      assert.ok(
+        !code.includes(forbidden),
+        `редактор не обращается к хранилищу напрямую (${forbidden})`,
+      );
+    }
+  });
+
+  it('второго диалога настройки сочетаний нет', () => {
+    const consumers: string[] = [];
+    for (const [rel, source] of SOURCES) {
+      if (rel === 'lib/keymap.ts' || rel.startsWith('lib/locales/')) continue;
+      if (/\bCOMMENT_KEYMAP_DEFAULTS\b/.test(stripComments(source))) consumers.push(rel);
+    }
+    assert.deepEqual(
+      consumers.sort(),
+      ['editor/comment-commands.ts', 'editor/comment-format.ts'],
+      'карту умолчаний читают только подписи команд поля и CM6-перекрытие — ' +
+        'второй диалог настройки сочетаний не возвращается (задача de6044d4)',
+    );
+    const listBuilders = [...SOURCES]
+      .filter(([, source]) => /Object\.keys\(\s*COMMENT_KEYMAP_DEFAULTS\s*\)/.test(source))
+      .map(([rel]) => rel);
+    assert.deepEqual(listBuilders, [], 'список команд из карты умолчаний не строится');
+  });
+
+  it('временный capture-слушатель — один и только в диалоге записи', () => {
+    const code = stripComments(EDITOR_SOURCE!);
+    // Любая capture-установка keydown на window — не только именованным
+    // обработчиком: стрелка-заглушка так же обходит «одну точку перехвата».
+    const adds = [
+      ...code.matchAll(
+        /window\.addEventListener\('keydown',[^;]*?,\s*(?:true|\{\s*capture:\s*true\s*\})\)/g,
+      ),
+    ];
+    assert.equal(adds.length, 1, 'ровно один capture-перехват записи сочетания');
+    const add = adds[0]![0];
+    assert.match(add, /\bonCaptureKey\b/, 'перехват — обработчик диалога записи');
+    assert.ok(
+      code.includes("window.removeEventListener('keydown', onCaptureKey, true)"),
+      'слушатель снимается тем же обработчиком',
+    );
+    const addIndex = code.indexOf(add);
+    const startIndex = code.indexOf('function startCapture(');
+    const assignIndex = code.indexOf('async function assignChord(');
+    assert.ok(startIndex >= 0, 'есть startCapture');
+    assert.ok(
+      addIndex > startIndex && addIndex < assignIndex,
+      'слушатель ставится в startCapture, а не при загрузке модуля',
+    );
+    const handlerStart = code.indexOf('function onCaptureKey(');
+    const handlerEnd = code.indexOf('const showPendingChord', handlerStart);
+    assert.ok(handlerStart >= 0 && handlerEnd > handlerStart, 'есть тело onCaptureKey');
+    assert.match(
+      code.slice(handlerStart, handlerEnd),
+      /if \(capturing === null \|\| closed\) return;/,
+      'вне режима записи слушатель инертен',
+    );
+  });
+
+  it('временного хука window.__openShortcutEditor нет', () => {
+    const offenders = [...SOURCES]
+      .filter(([, source]) => source.includes('__openShortcutEditor'))
+      .map(([rel]) => rel);
+    assert.deepEqual(
+      offenders,
+      [],
+      'публичный вход редактора — openShortcutEditor; хук удалён задачей 23dc28a6:\n' +
+        offenders.join('\n'),
+    );
+    const app = SOURCES.get('app.ts');
+    assert.ok(app !== undefined, 'есть app.ts');
+    assert.ok(
+      app.includes("import { openShortcutEditor } from './lib/shortcut-editor.js';"),
+      'app.ts импортирует публичный вход модуля',
+    );
+    assert.ok(app.includes("id: 'app.shortcutEditor'"), 'действие app.shortcutEditor объявлено');
+    assert.ok(app.includes('openShortcutEditor()'), 'пункт/сочетание вызывает публичный вход');
+  });
+});

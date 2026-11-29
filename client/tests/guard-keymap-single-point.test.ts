@@ -65,6 +65,15 @@ interface LegacyKeyupSite {
 }
 
 /**
+ * Единственная разрешённая `mechanism`-запись (задача 665c4cca, ADR 858243b5):
+ * файл временного capture-слушателя записи сочетания и константа обоснования.
+ * Категория `mechanism` в любом другом файле — красный тест: расширять модель
+ * диспетчера, а не белый список.
+ */
+const CAPTURE_LISTENER_FILE = 'lib/shortcut-editor.ts';
+const CAPTURE_LISTENER_REASON = 'временный capture-слушатель записи сочетания';
+
+/**
  * Инвентарь легаси-мест на момент постановки задачи fd3d84f4. Белый список —
  * временный: каждое место переводится на диспетчер волнами задачи, после чего
  * удаляется отсюда. `lib/ui/splitter.ts` уже переведён (волна 1).
@@ -100,11 +109,10 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
 
   // --- mechanism: единственное разрешённое исключение ----------------------
   {
-    file: 'lib/shortcut-editor.ts',
+    file: CAPTURE_LISTENER_FILE,
     count: 1,
     category: 'mechanism',
-    reason:
-      'Временный capture-слушатель записи сочетания (ADR 858243b5, задача 665c4cca): существует только в режиме «нажми сочетание» и снимается при назначении, отмене и закрытии диалога; запись принимает любое нажатие, включая Tab, и не выражается списком привязок диспетчера.',
+    reason: `${CAPTURE_LISTENER_REASON} (ADR 858243b5, задача 665c4cca): существует только в режиме «нажми сочетание» и снимается при назначении, отмене и закрытии диалога; запись принимает любое нажатие, включая Tab, и не выражается списком привязок диспетчера.`,
   },
 
   // --- element: клавиатурный контракт самого виджета ------------------------
@@ -290,6 +298,36 @@ describe('сторож: единственная точка перехвата k
         `${site.file}: категория из набора`,
       );
     }
+  });
+
+  it('категория mechanism — только у временного capture-слушателя записи сочетания', () => {
+    // Ужесточение по вердикту 665c4cca: прежняя проверка видела лишь вхождение
+    // категории в набор, поэтому `boundary` → `mechanism` в чужом файле
+    // оставался зелёным. Теперь категория привязана к файлу и константе
+    // обоснования (ADR 858243b5, задача 665c4cca).
+    const mechanisms = LEGACY_KEYDOWN_SITES.filter((site) => site.category === 'mechanism');
+    assert.equal(mechanisms.length, 1, 'ровно одна mechanism-запись — запись сочетания');
+    const [capture] = mechanisms as [LegacyKeydownSite];
+    assert.equal(
+      capture.file,
+      CAPTURE_LISTENER_FILE,
+      `mechanism разрешена только ${CAPTURE_LISTENER_FILE}`,
+    );
+    assert.ok(
+      capture.reason.startsWith(CAPTURE_LISTENER_REASON),
+      `обоснование начинается с константы «${CAPTURE_LISTENER_REASON}»`,
+    );
+    const source = SOURCES.get(capture.file);
+    assert.ok(source !== undefined, `есть ${capture.file}`);
+    assert.equal(
+      countCaptureListeners(source, 'keydown'),
+      capture.count,
+      'установок capture-keydown ровно столько, сколько в инвентаре',
+    );
+    assert.ok(
+      source.includes("window.removeEventListener('keydown', onCaptureKey, true)"),
+      'слушатель снимается тем же обработчиком',
+    );
   });
 
   it('поля с действиями реестра не держат литеральных жестов (задача cd8aac0d)', () => {
