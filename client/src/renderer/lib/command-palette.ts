@@ -32,31 +32,49 @@
  * поле поиска. Снимок — вход чистой модели {@link buildPaletteEntries}, поэтому
  * ранжирование и пометки покрываются юнит-тестом без GUI.
  *
- * **Границы.** Настройка сочетания из палитры (`F2`, действие контекста
- * `command-palette`) — отдельная задача `b88c22dc`: контекст палитры и его
- * привязки вводятся там. Здесь палитра не хранит переназначения, не показывает
+ * **Настройка сочетания** (задача `b88c22dc`, карточка `b88c22dc`): `F2` —
+ * локальное действие контекста палитры `palette.configureShortcut` — открывает
+ * редактор сочетаний поверх палитры его публичным входом
+ * (`openShortcutEditor({ actionId })`) на текущей строке. Палитра остаётся
+ * смонтированной: запрос, текущая строка и прокрутка не пересоздаются, фокус
+ * по закрытии редактора возвращает каркас. Если переопределения записаны,
+ * строки пересобираются на том же снимке (новое действующее сочетание, пометки
+ * затенения, «изменено»), затенения считаются диспетчером против стека, в
+ * котором палитра открыта (`keymap.shadowing` со снимком стека).
+ *
+ * **Границы.** Палитра не хранит переназначения и не пишет их: запись делает
+ * общий слой редактора (`saveKeymapOverrides`). Своего диалога настройки внутри
+ * палитры нет — только вызов публичного входа редактора. Палитра не показывает
  * справку по всем сочетаниям и не исполняет команды в обход контекстов и
  * модальности.
  */
 
 import { etn } from './etn.js';
 import { div, span } from './dom.js';
-import { raiseOpenDialog, showDialog } from './dialog.js';
+import { openDialogCount, raiseOpenDialog, showDialog } from './dialog.js';
 import { getLang, t, type MessageKey } from './i18n.js';
 import {
   GLOBAL_CONTEXT_ID,
+  binding,
+  defineKeyContext,
   effectiveChords,
+  getKeymapOverrides,
   isEditableTarget,
   keyContextStack,
   normalizeChord,
+  pushKeyContext,
   runAction,
   shadowing,
+  undefineKeyContext,
+  type KeymapOverrides,
   type KeyShadowing,
 } from './keymap.js';
 import {
   allActions,
+  defineActions,
   getAction,
   isActionAvailable,
+  type ActionDef,
   type RegisteredAction,
 } from './action-registry.js';
 import { uiButton } from './ui/button.js';
@@ -65,7 +83,43 @@ import { fieldInput } from './ui/field.js';
 import { bindSearchNav } from './ui/search-nav.js';
 import { createListNav, type ListNavAdapter, type ListNavHandle } from './ui/list.js';
 import { reconcileKeyed } from './ui/keyed-list.js';
-import { displayChords, type ClientPlatform } from './shortcut-editor.js';
+import { displayChords, openShortcutEditor, type ClientPlatform } from './shortcut-editor.js';
+
+/* ------------------------------------------------------------------ *
+ * Действия самой палитры (контекст `command-palette`, задача b88c22dc).
+ * ------------------------------------------------------------------ */
+
+/**
+ * Область (контекст диспетчера) локальных действий палитры. Пока палитра
+ * открыта, контекст — верхний локальный слой; Esc и «Закрыть» остаются за
+ * каркасом диалога (`dialog.close`), собственного действия у них нет.
+ */
+export const PALETTE_ACTION_SCOPE = 'command-palette';
+
+/**
+ * Записи реестра действий палитры. `F2` («Настроить сочетание», карточка
+ * `b88c22dc`) открывает редактор сочетаний на текущей строке; умолчание `F2`
+ * свободно в реестре и в пакете конвенций не занято.
+ */
+export const PALETTE_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'palette.configureShortcut',
+    titleKey: 'action.palette.configureShortcut',
+    scopeTitleKey: 'action.scope.commandPalette',
+    scope: PALETTE_ACTION_SCOPE,
+    defaultChords: Object.freeze(['F2']),
+  }),
+]);
+
+/** Регистрирует записи палитры (идемпотентно). */
+export function registerPaletteActions(): void {
+  defineActions(PALETTE_ACTION_DEFS);
+}
+
+// Реестр обязан быть полон уже к первому открытию палитры (требование
+// 9564a82a): модуль загружается вместе с `app.ts`, поэтому строка «Настроить
+// сочетание» и её привязка есть с первого кадра.
+registerPaletteActions();
 
 /* ------------------------------------------------------------------ *
  * Модель: снимок состояния и чистые функции отбора/порядка.
@@ -85,18 +139,37 @@ export interface PaletteState {
   readonly editableFocus: boolean;
   /** Затенение действия по id (`keymap.shadowing`), снятое до открытия. */
   readonly shadows: ReadonlyMap<string, KeyShadowing | null>;
+  /** Переопределения сочетаний на момент снимка — пометка «изменено». */
+  readonly overrides: KeymapOverrides;
+}
+
+/**
+ * Затенения всех действий против стека: живой стек при открытии и снимок
+ * (`PaletteState.stack`) при пересчёте после записи сочетания. Собственные слои
+ * палитры в снимок не входят — пометки совпадают с состоянием «до палитры».
+ */
+function captureShadows(stack: readonly string[]): ReadonlyMap<string, KeyShadowing | null> {
+  const shadows = new Map<string, KeyShadowing | null>();
+  for (const action of allActions()) shadows.set(action.id, shadowing(action.id, stack));
+  return shadows;
 }
 
 /** Снять состояние диспетчера ДО показа диалога. */
 export function capturePaletteState(): PaletteState {
   const stack = [...keyContextStack()];
-  const shadows = new Map<string, KeyShadowing | null>();
-  for (const action of allActions()) shadows.set(action.id, shadowing(action.id));
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
-    shadows,
+    shadows: captureShadows(stack),
+    overrides: getKeymapOverrides(),
   };
+}
+
+/** Равны ли карты переопределений (порядок ключей не важен). */
+function sameOverrides(a: KeymapOverrides, b: KeymapOverrides): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => a[key] === b[key]);
 }
 
 /** Строка палитры: данные реестра, пометки и поисковый слепок. */
@@ -162,6 +235,9 @@ export function buildPaletteEntries(
 ): readonly PaletteEntry[] {
   const entries: PaletteEntry[] = [];
   for (const action of allActions()) {
+    // Действия самой палитры (F2 «Настроить сочетание») — команды её слоя, а не
+    // действия, исполняемые из списка: о сочетании говорит подсказка футера.
+    if (action.scope === PALETTE_ACTION_SCOPE) continue;
     const { available, note } = availabilityOf(action, state);
     const chords = action.gesture === true ? [] : effectiveChords(action.id);
     const labels =
@@ -178,6 +254,11 @@ export function buildPaletteEntries(
           byTitle === undefined ? shadow.byActionId : t(byTitle as MessageKey),
         ]),
       );
+    }
+    // Сочетание заменено пользователем (карточка b88c22dc): пометка текстом,
+    // чтобы отличать действующее значение от умолчания реестра.
+    if (Object.prototype.hasOwnProperty.call(state.overrides, action.id)) {
+      notes.push(t('commandPalette.changed'));
     }
     entries.push({
       id: action.id,
@@ -263,6 +344,12 @@ export interface CommandPaletteOptions {
    * путём, что и с клавиатуры (критерий приёмки, задача `968b24e4`).
    */
   readonly execute?: (actionId: string) => boolean;
+  /**
+   * Открытие редактора сочетаний на действии (F2). По умолчанию — публичный
+   * вход редактора `openShortcutEditor({ actionId })`; подменяется тестами и
+   * встраиванием, как {@link execute}.
+   */
+  readonly configure?: (actionId: string) => void;
   /** Платформа для подписи сочетаний (тесты и встраивание). */
   readonly platform?: ClientPlatform;
 }
@@ -314,13 +401,16 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   const listId = `${LIST_ID}-${seq}`;
   // Снимок состояния — ДО показа диалога: фокус ещё на прежнем элементе, стек
   // контекстов ещё прежний (модальный диалог переводит фокус в поле поиска).
-  const state = capturePaletteState();
+  let state = capturePaletteState();
   const execute = options.execute ?? runAction;
+  const configure = options.configure ?? ((actionId: string) => openShortcutEditor({ actionId }));
   let platform: ClientPlatform = options.platform ?? knownPlatform ?? '';
   let entries = buildPaletteEntries(platform, state);
   let query = '';
   let visible: readonly PaletteEntry[] = [];
   let closed = false;
+  /** Редактор сочетаний открыт поверх палитры (F2): повторный F2 не действует. */
+  let configuring = false;
 
   const searchInput = fieldInput({
     placeholder: t('commandPalette.search'),
@@ -354,8 +444,10 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
 
   // Футер: подсказки клавиш слева, «Закрыть» справа. Тексты — словарные,
   // подсказка заменяется причиной отказа при Enter на недоступной строке.
+  // Сочетание «Настроить» берётся действующее: F2 — действие реестра и может
+  // быть переназначено (карточка b88c22dc).
   const footer = div('dialog-footer dialog-footer-with-error');
-  const hint = span(t('commandPalette.footerHint'), 'muted');
+  const hint = span('', 'muted');
   hint.dataset['footerHint'] = '';
   const handle: PaletteHandle = { focus: () => searchInput.focus(), close: () => undefined };
   const closeButton = uiButton({
@@ -365,9 +457,20 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   });
   footer.append(hint, closeButton);
 
+  /** Подпись действующего сочетания «Настроить сочетание» для подсказки. */
+  const configureChordLabel = (): string => {
+    const action = getAction('palette.configureShortcut');
+    const shown = displayChords(
+      effectiveChords('palette.configureShortcut'),
+      platform,
+      action?.defaultChords ?? [],
+    );
+    return shown[0] ?? t('shortcutEditor.chord.none');
+  };
+
   /** Показывать подсказку футера по умолчанию (после отказа — снова она). */
   const resetHint = (): void => {
-    hint.textContent = t('commandPalette.footerHint');
+    hint.textContent = t('commandPalette.footerHint', [configureChordLabel()]);
   };
 
   const rowNodeId = (entry: PaletteEntry): string => `command-palette-row-${seq}-${entry.id}`;
@@ -479,6 +582,52 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     execute(entry.id);
   }
 
+  /**
+   * F2 — «Настроить сочетание» (карточка `b88c22dc`): редактор сочетаний
+   * открывается поверх палитры на текущей строке, даже если действие в этом
+   * контексте недоступно (требование `c2dde822`). Палитра остаётся
+   * смонтированной; повторный F2, пока редактор открыт, ничего не делает.
+   */
+  function configureCurrentShortcut(): boolean {
+    if (closed || configuring) return false;
+    const current = nav.current();
+    if (current === null) return false;
+    configuring = true;
+    configure(current.id);
+    return true;
+  }
+
+  /**
+   * Возврат из редактора: если переопределения записаны, строки пересобираются
+   * на том же снимке состояния — запрос, текущая строка и прокрутка не
+   * сбрасываются (требование `9086c92d`). Затенения пересчитываются диспетчером
+   * против стека, в котором палитра открыта: собственные слои палитры в расчёт
+   * не входят, поэтому пометки совпадают с состоянием «после закрытия палитры».
+   *
+   * Пока в стеке диалогов есть вложенный слой, фокус в поле палитры — не возврат
+   * из редактора: `focus-trap` при открытии на миг отдаёт фокус нижнему диалогу.
+   * Редактор закрыт, когда в стеке остался только сам диалог палитры.
+   */
+  function refreshAfterEditor(): void {
+    if (!configuring || openDialogCount() > 1) return;
+    configuring = false;
+    const next = getKeymapOverrides();
+    if (sameOverrides(next, state.overrides)) return;
+    state = {
+      stack: state.stack,
+      editableFocus: state.editableFocus,
+      shadows: captureShadows(state.stack),
+      overrides: next,
+    };
+    entries = buildPaletteEntries(platform, state);
+    render();
+  }
+
+  // Фокус возвращает каркас диалога после закрытия редактора: это же событие —
+  // точка пересчёта строк по факту записи (фокус снова в поле поиска).
+  const onSearchFocus = (): void => refreshAfterEditor();
+  searchInput.addEventListener('focus', onSearchFocus);
+
   function render(): void {
     visible = filterPaletteEntries(entries, query);
     const before = nav.current();
@@ -516,6 +665,18 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     handleKey: (key, modifiers) => nav.handleKey(key, modifiers),
   });
 
+  // Локальный контекст палитры (F2). Объявляется ДО `showDialog`: контекст
+  // диалога ложится выше (LIFO), поэтому Escape остаётся за каркасом, а F2
+  // достаётся палитре. Контекст уникален для экземпляра — замыкания у каждого
+  // свои; снимается и объявление, а не только стек (замечание верификатора к
+  // 103d39f5: иначе объявление живёт до конца сессии).
+  const contextId = `command-palette-${seq}`;
+  defineKeyContext({
+    id: contextId,
+    bindings: [binding('palette.configureShortcut', () => configureCurrentShortcut())],
+  });
+  const releaseKeys = pushKeyContext(contextId);
+
   const closeSelf = showDialog({
     title: () => t('commandPalette.title'),
     size: 'l',
@@ -537,6 +698,9 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     onClose: () => {
       closed = true;
       if (activePalette === handle) activePalette = null;
+      searchInput.removeEventListener('focus', onSearchFocus);
+      releaseKeys();
+      undefineKeyContext(contextId);
       unbindSearchNav();
       nav.destroy();
     },

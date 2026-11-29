@@ -77,10 +77,15 @@ installShim();
 const { closeDialog } = await import('../src/renderer/lib/dialog.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
-const { GLOBAL_ACTION_SCOPE, actionRegistryInternals, defineActions } =
+const { GLOBAL_ACTION_SCOPE, actionRegistryInternals, defineActions, registerMechanismActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { buildPaletteEntries, filterPaletteEntries, openCommandPalette, paletteQueryWords } =
-  await import('../src/renderer/lib/command-palette.js');
+const {
+  buildPaletteEntries,
+  filterPaletteEntries,
+  openCommandPalette,
+  paletteQueryWords,
+  registerPaletteActions,
+} = await import('../src/renderer/lib/command-palette.js');
 const { normalizeChord } = await import('../src/renderer/lib/keymap-chords.js');
 
 import type { PaletteEntry, PaletteState } from '../src/renderer/lib/command-palette.js';
@@ -91,6 +96,7 @@ function emptyState(): PaletteState {
     stack: ['global'],
     editableFocus: false,
     shadows: new Map(),
+    overrides: {},
   };
 }
 
@@ -228,6 +234,9 @@ beforeEach(() => {
   keymap.setKeymapOverrides({});
   keymap.keymapInternals.reset();
   actionRegistryInternals.reset();
+  // Действие самой палитры (F2) модуль регистрирует при загрузке; реестр
+  // сбрасывается между проверками, поэтому регистрируем его здесь повторно.
+  registerPaletteActions();
   registerFixtures();
 });
 
@@ -379,8 +388,8 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     );
     assert.equal(
       footerTextOf(backdrop),
-      t('commandPalette.footerHint'),
-      'подсказки клавиш в футере',
+      t('commandPalette.footerHint', ['F2']),
+      'подсказки клавиш в футере (F2 — действие реестра, подпись действующая)',
     );
   });
 
@@ -476,5 +485,170 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     openCommandPalette({ platform: '', execute: () => true });
     openCommandPalette({ platform: '', execute: () => true });
     assert.equal(backdrops().length, 1, 'повторный вход поднял открытую палитру');
+  });
+});
+
+describe('command-palette: настройка сочетания из строки (F2)', () => {
+  it('F2 открывает редактор на текущей строке и не закрывает палитру', () => {
+    const configured: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: () => true,
+      configure: (actionId) => configured.push(actionId),
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('userMenu.settings'));
+
+    pressInSearch(input, 'F2');
+
+    assert.deepEqual(configured, ['app.settings'], 'редактор открыт на текущем действии');
+    assert.equal(backdrops().length, 1, 'палитра остаётся открытой');
+  });
+
+  it('F2 на недоступном действии тоже открывает редактор (требование c2dde822)', () => {
+    const configured: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: () => true,
+      configure: (actionId) => configured.push(actionId),
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('comment.cmd.bold'));
+    assert.equal(
+      rowOf(backdrop, 'comment.bold')?.dataset['available'],
+      'false',
+      'действие недоступно в текущем контексте',
+    );
+
+    pressInSearch(input, 'F2');
+
+    assert.deepEqual(configured, ['comment.bold'], 'настройка доступна и недоступному');
+    assert.equal(backdrops().length, 1, 'палитра не закрыта');
+  });
+
+  it('после записи сочетания строка обновлена без сброса запроса и текущей строки', () => {
+    openCommandPalette({ platform: '', execute: () => true, configure: () => undefined });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('userMenu.settings'));
+    pressInSearch(input, 'F2');
+
+    // Редактор записал переопределение и вернул фокус в поле поиска.
+    keymap.setKeymapOverrides({ 'app.settings': 'Ctrl+Alt+F9' });
+    input.focus();
+
+    const row = rowOf(backdrop, 'app.settings');
+    assert.equal(
+      row?.querySelector('[data-chords]')?.textContent,
+      'Ctrl+Alt+F9',
+      'действующее сочетание — новое',
+    );
+    assert.deepEqual(
+      row?.querySelector('[data-notes]')?.textContent,
+      t('commandPalette.changed'),
+      'пометка «изменено» — текстовая',
+    );
+    assert.equal(input.value, t('userMenu.settings'), 'запрос сохранён');
+    assert.equal(row?.getAttribute('aria-selected'), 'true', 'текущая строка не сброшена');
+  });
+
+  it('закрытие редактора без записи не меняет строки', () => {
+    openCommandPalette({ platform: '', execute: () => true, configure: () => undefined });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('userMenu.settings'));
+    pressInSearch(input, 'F2');
+
+    input.focus(); // возврат фокуса без записи
+
+    const row = rowOf(backdrop, 'app.settings');
+    assert.equal(row?.querySelector('[data-chords]')?.textContent, 'Ctrl+,');
+    assert.equal(row?.querySelector('[data-notes]')?.textContent, '');
+    assert.equal(input.value, t('userMenu.settings'));
+    assert.equal(row?.getAttribute('aria-selected'), 'true');
+  });
+
+  it('после записи сочетания затенения пересчитываются против стека открытия', () => {
+    // Локальное действие поля с тем же сочетанием, что у глобального: пока
+    // контекст поля ниже палитры, глобальное перекрыто.
+    defineActions([
+      {
+        id: 'comment.jumpEditor',
+        titleKey: 'comment.cmd.italic',
+        scopeTitleKey: 'comment.scope.field',
+        scope: 'comment-field',
+        defaultChords: ['Ctrl+Shift+E'],
+      },
+    ]);
+    keymap.defineKeyContext({
+      id: keymap.GLOBAL_CONTEXT_ID,
+      bindings: [keymap.binding('panel.jump.editor', () => true)],
+    });
+    keymap.defineKeyContext({
+      id: 'comment-field',
+      bindings: [
+        keymap.binding('comment.bold', () => true),
+        keymap.binding('comment.jumpEditor', () => true),
+      ],
+    });
+    const release = keymap.pushKeyContext('comment-field');
+
+    openCommandPalette({ platform: '', execute: () => true, configure: () => undefined });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('action.panel.jump.editor'));
+    const notes = (): string =>
+      rowOf(backdrop, 'panel.jump.editor')?.querySelector('[data-notes]')?.textContent ?? '';
+    assert.equal(
+      notes(),
+      t('shortcutEditor.shadow.shadowedBy', [t('comment.scope.field'), t('comment.cmd.italic')]),
+      'затенение видно до записи',
+    );
+
+    pressInSearch(input, 'F2');
+    keymap.setKeymapOverrides({ 'panel.jump.editor': 'Ctrl+F1' });
+    input.focus();
+
+    assert.equal(
+      notes(),
+      t('commandPalette.changed'),
+      'затенение снято, осталась пометка «изменено»',
+    );
+    release();
+  });
+});
+
+describe('command-palette: полный состав реестра к первому открытию', () => {
+  it('наборы механизмов зарегистрированы при старте — палитра видит их без открытия меню', () => {
+    actionRegistryInternals.reset();
+    keymap.keymapInternals.reset();
+    registerMechanismActions();
+
+    const ids = new Set(buildPaletteEntries('', emptyState()).map((item) => item.id));
+    for (const id of [
+      'menu.close',
+      'menu.navigate',
+      'strip.left',
+      'dialog.close',
+      'suggest.close',
+      'imageZoom.show',
+      'hoverPreview.show',
+      'publicationDocument.back',
+      'thought.title.save',
+    ]) {
+      assert.ok(ids.has(id), `действие ${id} в реестре сразу после старта`);
+    }
+  });
+
+  it('повторная регистрация на месте использования не дублирует записи', () => {
+    actionRegistryInternals.reset();
+    keymap.keymapInternals.reset();
+    registerMechanismActions();
+    registerMechanismActions();
+
+    const ids = buildPaletteEntries('', emptyState()).map((item) => item.id);
+    assert.equal(ids.filter((id) => id === 'menu.close').length, 1, 'без дублей');
   });
 });

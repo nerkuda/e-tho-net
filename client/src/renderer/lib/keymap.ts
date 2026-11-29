@@ -536,14 +536,30 @@ function bindingMatches(binding: KeyBindingDef, candidates: ReadonlySet<string>)
   );
 }
 
-/** Контексты в порядке приоритета: вершина стека → дно → глобальный. */
-function resolutionOrder(): KeyContextDef[] {
+/**
+ * Порядок разрешения контекстов: от вершины стека к глобальному.
+ *
+ * `stackIds` — снимок стека для оценки «в состоянии на момент снимка» (палитра
+ * команд после записи сочетания пересчитывает затенения против стека, в котором
+ * она открыта, а не против собственных слоёв диалога). Не задан — живой стек.
+ */
+function resolutionOrder(stackIds?: readonly string[]): KeyContextDef[] {
   const order: KeyContextDef[] = [];
-  for (let i = stack.length - 1; i >= 0; i -= 1) {
-    const id = stack[i]?.id;
-    if (id === undefined) continue;
-    const context = contexts.get(id);
-    if (context !== undefined) order.push(context);
+  if (stackIds === undefined) {
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      const id = stack[i]?.id;
+      if (id === undefined) continue;
+      const context = contexts.get(id);
+      if (context !== undefined) order.push(context);
+    }
+  } else {
+    for (let i = stackIds.length - 1; i >= 0; i -= 1) {
+      const id = stackIds[i];
+      // Глобальный контекст — не слой стека: он добавляется последним.
+      if (id === undefined || id === GLOBAL_CONTEXT_ID) continue;
+      const context = contexts.get(id);
+      if (context !== undefined) order.push(context);
+    }
   }
   const global = contexts.get(GLOBAL_CONTEXT_ID);
   if (global !== undefined) order.push(global);
@@ -701,9 +717,15 @@ export function dispatchKeyEvent(event: KeyboardEvent, phase: KeyPhase = 'bubble
   return false;
 }
 
-/** Привязка действия и её контекст в текущем стеке (по приоритету контекстов). */
-function findBinding(actionId: string): { binding: KeyBindingDef; contextId: string } | undefined {
-  for (const context of resolutionOrder()) {
+/**
+ * Привязка действия и её контекст в текущем стеке (по приоритету контекстов).
+ * `stackIds` — снимок стека (см. {@link resolutionOrder}).
+ */
+function findBinding(
+  actionId: string,
+  stackIds?: readonly string[],
+): { binding: KeyBindingDef; contextId: string } | undefined {
+  for (const context of resolutionOrder(stackIds)) {
     for (const binding of context.bindings) {
       if (binding.command === actionId) return { binding, contextId: context.id };
     }
@@ -815,18 +837,23 @@ export interface KeyShadowing {
  * привязка с пересекающимся сочетанием, встреченная ДО привязки самого
  * действия, и есть перекрывающая. `null` — действие выше всех (или сочетаний у
  * него нет, или оно не объявлено в текущем стеке).
+ *
+ * `stackIds` — снимок стека для оценки в состоянии «на момент снимка» (палитра
+ * команд): её собственные слои (контекст палитры и контекст диалога) в расчёт
+ * не входят, поэтому пометки совпадают с тем, что увидит пользователь после
+ * закрытия палитры. Не задан — живой стек.
  */
-export function shadowing(actionId: string): KeyShadowing | null {
+export function shadowing(actionId: string, stackIds?: readonly string[]): KeyShadowing | null {
   const own = effectiveChords(actionId);
   if (own.length === 0) return null;
-  const ownBinding = findBinding(actionId)?.binding;
+  const ownBinding = findBinding(actionId, stackIds)?.binding;
   if (ownBinding === undefined) return null;
   // Жест не назначается и в занятости не участвует (требование fcdb8447).
   if (bindingGesture(ownBinding)) return null;
   const ownEvent = bindingEvent(ownBinding);
   const ownPhase = bindingPhase(ownBinding);
   const wanted = new Set(own.flatMap((chord) => chordCandidates(chord)));
-  for (const context of resolutionOrder()) {
+  for (const context of resolutionOrder(stackIds)) {
     for (const binding of context.bindings) {
       if (binding.command === actionId) return null;
       // Привязки разных фаз/типов события не конкурируют за одно нажатие

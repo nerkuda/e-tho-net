@@ -66,6 +66,8 @@ export const en = {
   'action.app.shortcutEditor': 'Keyboard shortcuts editor',
   /** Action name "open the command palette" (Ctrl+F1, project 1f6dd64f). */
   'action.app.commandPalette': 'Command palette',
+  /** Action name "configure the shortcut of the current action" (F2). */
+  'action.palette.configureShortcut': 'Configure shortcut',
   /** Action name "zoom the canvas in". */
   'action.canvas.zoomIn': 'Zoom in',
   /** Action name "zoom the canvas out". */
@@ -146,6 +148,8 @@ export const en = {
   'action.scope.hoverPreview': 'Preview',
   /** "Publication document" action scope name. */
   'action.scope.publicationDocument': 'Publication document',
+  /** "Command palette" action scope name (the palette's own F2 action). */
+  'action.scope.commandPalette': 'Command palette',
   /** Action name "close the dialog" (Esc). */
   'action.dialog.close': 'Close dialog',
   /** Action name "confirm the dialog" (Ctrl+Enter). */
@@ -883,12 +887,14 @@ export const en = {
   'commandPalette.list': 'Actions',
   /** Кнопка футера палитры. */
   'commandPalette.close': 'Close',
-  /** Подсказка клавиш в футере палитры. */
-  'commandPalette.footerHint': '↑↓ select · Enter run · Esc close',
+  /** Подсказка клавиш в футере палитры; `%1` — действующее сочетание «Настроить». */
+  'commandPalette.footerHint': '↑↓ select · Enter run · %1 configure shortcut · Esc close',
   /** Причина отказа: Enter на недоступном действии. */
   'commandPalette.enterUnavailable': 'The action is unavailable in the current context',
   /** Пометка недоступного локального действия: имя контекста. */
   'commandPalette.unavailable': 'unavailable in the “%1” context',
+  /** Пометка действия, сочетание которого заменено пользователем. */
+  'commandPalette.changed': 'changed',
   /** Заголовок заглушки пустого результата палитры. */
   'commandPalette.emptyTitle': 'Nothing found',
   /** Подсказка заглушки пустого результата палитры. */
