@@ -14,7 +14,12 @@
 import type { Thought } from '@etn/shared';
 
 import type { TabDto } from '../main/ipc/contract.js';
-import { GLOBAL_ACTION_SCOPE, defineActions, type ActionDef } from './lib/action-registry.js';
+import {
+  GLOBAL_ACTION_SCOPE,
+  defineActions,
+  registerMechanismActions,
+  type ActionDef,
+} from './lib/action-registry.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
@@ -1176,6 +1181,11 @@ export async function boot(): Promise<void> {
  *  слушателей регистрируют свои контексты (`defineKeyContext` +
  *  `pushKeyContext`). */
 export function initKeyboard(): void {
+  // Полный реестр — к первому кадру (замечание приёмки к b2425b36): наборы
+  // диалога/меню/полос/подсказок/жестов иначе регистрируются только при первом
+  // открытии своего механизма, и палитра команд показывает неполный состав.
+  // Повторные вызовы на местах использования остаются — регистрация идемпотентна.
+  registerMechanismActions();
   // Native text copies (the CM6 editor, inputs, text selections outside
   // editables) must supersede the internal thought clipboard — the same
   // "every copy displaces the previous one" rule as the system clipboard

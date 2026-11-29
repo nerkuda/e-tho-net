@@ -46,6 +46,77 @@
       "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const available = rows.map((row) => row.dataset.available === 'true'); const firstUnavailable = available.indexOf(false); const lastAvailable = available.lastIndexOf(true); return { registryAction: rows.some((row) => row.getAttribute('data-key') === 'action:app.settings'), ordered: firstUnavailable === -1 || lastAvailable < firstUnavailable }; })()",
       "expect": { "registryAction": true, "ordered": true }
     },
+    {
+      "name": "registry-at-start",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')).sort(); return { total: ids.length, ids }; })()"
+    },
+    {
+      "name": "mechanisms-at-start",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const present = (prefix) => ids.some((id) => id.startsWith(prefix)); return { menu: present('menu.'), strip: present('strip.'), dialog: present('dialog.'), suggest: present('suggest.'), imageZoom: present('imageZoom.'), hoverPreview: present('hoverPreview.'), publicationDocument: present('publicationDocument.'), field: present('thought.title.') }; })()",
+      "expect": {
+        "menu": true,
+        "strip": true,
+        "dialog": true,
+        "suggest": true,
+        "imageZoom": true,
+        "hoverPreview": true,
+        "publicationDocument": true,
+        "field": true
+      }
+    },
+    {
+      "name": "close-palette-for-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "palette-closed-for-menu",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    { "name": "open-user-menu", "click": ".top-right button" },
+    {
+      "name": "user-menu-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('body > .menu') !== null"
+    },
+    { "name": "close-user-menu", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "user-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('body > .menu') === null"
+    },
+    {
+      "name": "reopen-after-menu",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible-after-menu",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "registry-after-menu",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')).sort(); return { total: ids.length, ids }; })()",
+      "expectFrom": "registry-at-start"
+    },
+    {
+      "name": "close-palette-after-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "palette-closed-after-menu",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "reopen-for-search",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible-for-search",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
     { "name": "query-by-title", "click": ".command-palette-search" },
     { "name": "query-typed", "text": "{{text:settingsTitle}}" },
     {

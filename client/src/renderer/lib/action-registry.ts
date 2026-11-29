@@ -1134,6 +1134,25 @@ export function registerPublicationDocumentActions(): void {
   defineActions(PUBLICATION_DOCUMENT_ACTION_DEFS);
 }
 
+/**
+ * Регистрирует наборы записей механизмов целиком при загрузке клиента
+ * (замечание приёмки к задаче `b2425b36`): до этого `dialog.*`, `menu.*`,
+ * `strip.*`, `suggest.*` и жесты попадали в реестр только при первом открытии
+ * своего диалога/меню/полосы, и палитра команд показывала неполный состав.
+ * Места использования продолжают звать свои `register*Actions()` при открытии —
+ * повторная регистрация идемпотентна. Вызывается из `initKeyboard()` (`app.ts`).
+ */
+export function registerMechanismActions(): void {
+  registerFieldActions();
+  registerDialogActions();
+  registerMenuActions();
+  registerStripActions();
+  registerSuggestActions();
+  registerImageZoomActions();
+  registerHoverPreviewActions();
+  registerPublicationDocumentActions();
+}
+
 /** Тестовый слой: сброс реестра между проверками. */
 export const actionRegistryInternals = {
   reset(): void {
