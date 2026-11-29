@@ -283,6 +283,9 @@ const EXPECTED = [
   { id: 'screen.publications', actionClass: 'navigation', chords: ['Alt+Shift+4'] },
   { id: 'screen.activity', actionClass: 'navigation', chords: ['Alt+Shift+5'] },
   { id: 'app.settings', actionClass: 'navigation', chords: ['Ctrl+,', 'Meta+,'] },
+  // Палитра команд (ТП 1f6dd64f, задача b2425b36): Ctrl+F1 — глобальное
+  // навигационное действие из пакета конвенций ad2229fd, работает и в поле ввода.
+  { id: 'app.commandPalette', actionClass: 'navigation', chords: ['Ctrl+F1'] },
 ] as const;
 
 /**
@@ -324,7 +327,7 @@ describe('глобальные команды app.ts — записи реест
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно тридцать три глобальных действия',
+      'в реестре ровно тридцать четыре глобальных действия',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);

@@ -64,6 +64,8 @@ export const en = {
   'action.app.pasteThought': 'Paste thought',
   /** Action name "open the keyboard shortcuts editor" (Ctrl+F2). */
   'action.app.shortcutEditor': 'Keyboard shortcuts editor',
+  /** Action name "open the command palette" (Ctrl+F1, project 1f6dd64f). */
+  'action.app.commandPalette': 'Command palette',
   /** Action name "zoom the canvas in". */
   'action.canvas.zoomIn': 'Zoom in',
   /** Action name "zoom the canvas out". */
@@ -871,6 +873,26 @@ export const en = {
   'shortcutEditor.emptyTitle': 'Nothing found',
   /** Подсказка пустого результата поиска. */
   'shortcutEditor.emptyHint': 'Change the query or clear the search field.',
+
+  // -- Command palette (project 1f6dd64f, task b2425b36) -------------------
+  /** Заголовок диалога палитры команд. */
+  'commandPalette.title': 'Command palette',
+  /** Поле поиска палитры: ищет по названию и по сочетанию. */
+  'commandPalette.search': 'Find an action or shortcut',
+  /** Доступное имя списка действий палитры. */
+  'commandPalette.list': 'Actions',
+  /** Кнопка футера палитры. */
+  'commandPalette.close': 'Close',
+  /** Подсказка клавиш в футере палитры. */
+  'commandPalette.footerHint': '↑↓ select · Enter run · Esc close',
+  /** Причина отказа: Enter на недоступном действии. */
+  'commandPalette.enterUnavailable': 'The action is unavailable in the current context',
+  /** Пометка недоступного локального действия: имя контекста. */
+  'commandPalette.unavailable': 'unavailable in the “%1” context',
+  /** Заголовок заглушки пустого результата палитры. */
+  'commandPalette.emptyTitle': 'Nothing found',
+  /** Подсказка заглушки пустого результата палитры. */
+  'commandPalette.emptyHint': 'Try another name or shortcut.',
   /** Пометка перекрытого глобального действия: контекст и перекрывающее действие. */
   'shortcutEditor.shadow.shadowedBy': 'shadowed by the “%1” context (action “%2”)',
   /** Пометка локального действия, перекрывающего глобальное. */

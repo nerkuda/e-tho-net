@@ -123,6 +123,7 @@ import {
   scheduleStructuresRefresh,
 } from './screens/structures/structures.js';
 import { showScreen } from './screens/screens.js';
+import { openCommandPalette } from './lib/command-palette.js';
 import { setActiveView } from './screens/active-view.js';
 import { showSettingsDialog } from './screens/settings.js';
 import {
@@ -1452,6 +1453,18 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+,', 'Meta+,'],
     enabled: () => store.state.networkId !== null,
   },
+  // Палитра команд (ТП 1f6dd64f, задача b2425b36): умолчание пакета конвенций
+  // `ad2229fd`, класс `navigation` — работает и при фокусе в поле ввода
+  // (требование c00c0439); под модальным диалогом молчит по общему правилу
+  // диспетчера (требование 4cf6e0b3), своей проверки у действия нет.
+  {
+    id: 'app.commandPalette',
+    titleKey: 'action.app.commandPalette',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+F1'],
+  },
 ];
 
 /**
@@ -1588,6 +1601,12 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('app.settings', () => {
       if (store.state.networkId === null) return false;
       showSettingsDialog('user');
+      return true;
+    }),
+    // Ctrl+F1 — палитра команд (задача b2425b36): действие по id исполняет
+    // диспетчер (`runAction`), своего исполнения у палитры нет.
+    binding('app.commandPalette', () => {
+      openCommandPalette();
       return true;
     }),
   ];

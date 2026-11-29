@@ -1,0 +1,105 @@
+{
+  "name": "b2425b36-chord-aliases",
+  "description": "GUI-сценарий 40ff7391 (задача b2425b36, требование d9edc06e, ADR 1711a783): в поле поиска палитры «шифт+f» и «shift+f» дают ОДИН И ТОТ ЖЕ набор — Shift+F3 и Ctrl+Shift+F находятся по частям нормализованного сочетания; «ctrl+f1» находит действие самой палитры; нераспознанная строка («zzz») оставляет только поиск по названию и даёт заглушку. Сценарий языко-независим: сравнение идёт по id действий и сочетаниям, без локализованных литералов.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "open-palette",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "focus-search", "click": ".command-palette-search" },
+    { "name": "ru-alias-typed", "text": "шифт+f" },
+    {
+      "name": "alias-rows",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length > 0"
+    },
+    {
+      "name": "ru-set",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key')))()"
+    },
+    {
+      "name": "ru-finds-shift-f3",
+      "probe": "document.querySelector('[data-key=\"action:comment.findPrevious\"]') !== null",
+      "expect": true
+    },
+    {
+      "name": "ru-finds-global-search",
+      "probe": "document.querySelector('[data-key=\"action:comment.globalSearch\"]') !== null",
+      "expect": true
+    },
+    {
+      "name": "clear-query",
+      "eval": {
+        "expression": "(() => { const input = document.querySelector('.command-palette-search'); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); return input.value; })()"
+      }
+    },
+    {
+      "name": "latin-alias-typed",
+      "click": ".command-palette-search"
+    },
+    { "name": "latin-typed", "text": "shift+f" },
+    {
+      "name": "latin-rows",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length > 0"
+    },
+    {
+      "name": "latin-set",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key')))()",
+      "expectFrom": "ru-set"
+    },
+    {
+      "name": "clear-for-palette-chord",
+      "eval": {
+        "expression": "(() => { const input = document.querySelector('.command-palette-search'); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); return input.value; })()"
+      }
+    },
+    { "name": "palette-chord-focus", "click": ".command-palette-search" },
+    { "name": "palette-chord-typed", "text": "ctrl+f1" },
+    {
+      "name": "palette-action-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:app.commandPalette\"]') !== null"
+    },
+    {
+      "name": "clear-for-unknown",
+      "eval": {
+        "expression": "(() => { const input = document.querySelector('.command-palette-search'); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); return input.value; })()"
+      }
+    },
+    { "name": "unknown-focus", "click": ".command-palette-search" },
+    { "name": "unknown-typed", "text": "zzz" },
+    {
+      "name": "unknown-nothing",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 0 && document.querySelector('.ui-empty') !== null"
+    }
+  ]
+}

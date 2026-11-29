@@ -719,6 +719,10 @@ const DIALOG_FILES = new Set([
   // диалог-список действий реестра с горячим поиском и раскладкой
   // `.list-dialog-body` — входит и в {@link LIST_DIALOG_FILES}.
   'lib/shortcut-editor.ts',
+  // Палитра команд (ТП 4, задача b2425b36; элемент 659a4261): диалог-список
+  // действий реестра с полем поиска и раскладкой `.list-dialog-body` — входит
+  // и в {@link LIST_DIALOG_FILES}.
+  'lib/command-palette.ts',
   // Диалог выбора свойства-связи при дропе мысли на облачко (задача d144ef71):
   // общая оболочка `showDialog` + готовое комбо link-properties; не список.
   'lib/thought-drop.ts',
@@ -763,6 +767,9 @@ const LIST_DIALOG_FILES = new Set([
   'lib/saved-filter-bar.ts',
   // Редактор сочетаний клавиш (задача 5d756190): список действий реестра.
   'lib/shortcut-editor.ts',
+  // Палитра команд (задача b2425b36, ТП 1f6dd64f): список действий реестра с
+  // полем поиска и мостом `search-nav`; несущий `.list-dialog-body`.
+  'lib/command-palette.ts',
   'screens/property-manager.ts',
   'screens/type-manager.ts',
   'trash.ts',

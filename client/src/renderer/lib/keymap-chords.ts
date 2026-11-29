@@ -58,27 +58,39 @@ const MODIFIER_ORDER = KEY_MODIFIERS;
 const MODIFIER_ALIASES: Readonly<Record<string, string>> = {
   ctrl: 'Ctrl',
   control: 'Ctrl',
+  // Локализованные псевдонимы (ADR 1711a783): общая таблица разбора, одна на
+  // клиент, — поиск в палитре и ввод в редакторе сочетаний понимают русские
+  // слова так же, как латинские.
+  ктрл: 'Ctrl',
+  контрол: 'Ctrl',
   cmd: 'Meta',
   command: 'Meta',
   meta: 'Meta',
   win: 'Meta',
+  вин: 'Meta',
   super: 'Meta',
   alt: 'Alt',
   option: 'Alt',
+  альт: 'Alt',
   shift: 'Shift',
+  шифт: 'Shift',
 };
 
 const KEY_ALIASES: Readonly<Record<string, string>> = {
   ' ': 'Space',
   space: 'Space',
   spacebar: 'Space',
+  пробел: 'Space',
   up: 'ArrowUp',
   down: 'ArrowDown',
   left: 'ArrowLeft',
   right: 'ArrowRight',
   esc: 'Escape',
+  эск: 'Escape',
+  эскейп: 'Escape',
   del: 'Delete',
   return: 'Enter',
+  ввод: 'Enter',
 };
 
 /** Канонизирует имя модификатора; неизвестное — как есть. */

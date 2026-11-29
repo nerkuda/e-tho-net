@@ -1,0 +1,124 @@
+{
+  "name": "b2425b36-find-run",
+  "description": "GUI-сценарий 52fe30d7 (задача b2425b36, элемент 659a4261): Ctrl+F1 открывает палитру, поле поиска в фокусе; пустой запрос — все действия реестра в порядке «доступные первыми»; поиск по названию сужает список до одного действия; Enter закрывает палитру ДО исполнения и запускает действие тем же путём, что и с клавиатуры (открываются «Все настройки»); под модальным диалогом палитра молчит; Escape закрывает её без исполнения; пустой результат показывает заглушку в прежней области списка, не схлопывая её.",
+  "timeout": 240000,
+  "texts": {
+    "settingsTitle": { "ru": "Настройки", "en": "Settings" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "open-palette",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "search-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.classList?.contains('command-palette-search') === true"
+    },
+    {
+      "name": "empty-query-order",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const available = rows.map((row) => row.dataset.available === 'true'); const firstUnavailable = available.indexOf(false); const lastAvailable = available.lastIndexOf(true); return { registryAction: rows.some((row) => row.getAttribute('data-key') === 'action:app.settings'), ordered: firstUnavailable === -1 || lastAvailable < firstUnavailable }; })()",
+      "expect": { "registryAction": true, "ordered": true }
+    },
+    { "name": "query-by-title", "click": ".command-palette-search" },
+    { "name": "query-typed", "text": "{{text:settingsTitle}}" },
+    {
+      "name": "single-row",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 1"
+    },
+    {
+      "name": "found-settings",
+      "probe": "document.querySelector('.command-palette-row')?.getAttribute('data-key')",
+      "expect": "action:app.settings"
+    },
+    { "name": "run-found", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "settings-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav .settings-nav-item') !== null"
+    },
+    {
+      "name": "palette-closed-before-run",
+      "probe": "({ palettes: document.querySelectorAll('.command-palette-search').length, dialogs: document.querySelectorAll('.dialog-backdrop').length })",
+      "expect": { "palettes": 0, "dialogs": 1 }
+    },
+    {
+      "name": "palette-silent-under-modal",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "still-settings",
+      "probe": "({ palettes: document.querySelectorAll('.command-palette-search').length, dialogs: document.querySelectorAll('.dialog-backdrop').length })",
+      "expect": { "palettes": 0, "dialogs": 1 }
+    },
+    { "name": "close-settings", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "settings-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav') === null"
+    },
+    {
+      "name": "reopen-palette",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "close-palette", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "palette-closed-without-run",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.settings-nav') === null"
+    },
+    {
+      "name": "reopen-for-empty",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible-for-empty",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "focus-for-empty", "click": ".command-palette-search" },
+    { "name": "empty-query-typed", "text": "zzz" },
+    {
+      "name": "no-matches",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 0"
+    },
+    {
+      "name": "empty-state-in-place",
+      "probe": "(() => { const wrap = document.querySelector('.list-dialog-body .admin-table-wrap'); const height = wrap === null ? 0 : wrap.getBoundingClientRect().height; return { empty: document.querySelector('.ui-empty') !== null, tall: height > 100 }; })()",
+      "expect": { "empty": true, "tall": true }
+    }
+  ]
+}

@@ -94,6 +94,7 @@ const SEARCH_LIST_CONSUMERS = [
   'admin/admin.ts',
   'screens/type-manager.ts',
   'screens/property-manager.ts',
+  'lib/command-palette.ts',
 ] as const;
 
 /**
@@ -153,7 +154,11 @@ describe('guard: общее ядро навигации и компонент с
   const TABLE = read('lib', 'ui', 'table.ts');
 
   it('лента «Дневника» и библиотека «Публикаций» — адаптеры общего компонента списка', () => {
-    assert.match(FEED_NAV, /from '\.\.\/\.\.\/lib\/ui\/list\.js'/, 'лента использует компонент списка');
+    assert.match(
+      FEED_NAV,
+      /from '\.\.\/\.\.\/lib\/ui\/list\.js'/,
+      'лента использует компонент списка',
+    );
     assert.match(
       LIBRARY_NAV,
       /from '\.\.\/\.\.\/lib\/ui\/list\.js'/,
@@ -261,7 +266,11 @@ describe('guard: поле поиска списка ведёт навигаци�
   it('результаты «Найти существующее» — строки общего списка с навигацией (6452ea94)', () => {
     const source = read('editor', 'attachments.ts');
     assert.match(source, /createListNav</, 'результаты поиска — общий компонент списка');
-    assert.match(source, /searchRowEls\.set\(attachment\.id, item\)/, 'строка отдана навигации списка');
+    assert.match(
+      source,
+      /searchRowEls\.set\(attachment\.id, item\)/,
+      'строка отдана навигации списка',
+    );
     assert.match(
       source,
       /onActivate: \(attachment\) => void reuseAttachment\(attachment\)/,

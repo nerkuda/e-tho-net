@@ -1,0 +1,480 @@
+/**
+ * Тесты палитры команд — библиотечный модуль `lib/command-palette.ts`
+ * (ТП «Палитра команд» `1f6dd64f`, ADR `8eaeaa78`, элемент `659a4261`,
+ * задача `b2425b36`).
+ *
+ * Проверяем закрытый контракт модуля на двух уровнях:
+ *   • ЧИСТАЯ модель — {@link buildPaletteEntries} и {@link filterPaletteEntries}:
+ *     строки берутся только из реестра, порядок — доступные первыми и совпадение
+ *     с начала названия, поиск подстрочный по названию и по виду сочетания,
+ *     несколько слов — AND, локализованные псевдонимы сочетаний (`шифт+f` =
+ *     `Shift+F`, ADR `1711a783`), недоступное локальное действие несёт пометку
+ *     контекста;
+ *   • ДИАЛОГ на каркасе `lib/dialog.ts`: поле поиска — `combobox`, строки —
+ *     `option` с `aria-activedescendant` у поля, Enter на доступной строке
+ *     закрывает палитру ДО исполнения (`runAction`), Enter на недоступной не
+ *     исполняет и не закрывает, пустой результат — заглушка `emptyState` в той
+ *     же области списка, повторный вход поднимает открытую палитру.
+ *
+ * DOM — шим (`./dom-shim.js`), как у тестов диалогов-списков: каркас
+ * `lib/dialog.ts` в шиме не меняется.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+
+import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
+
+function installShim(): void {
+  const html = new ShimElement('html');
+  const bodyEl = new ShimElement('body');
+  (globalThis as any).document = {
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    documentElement: html,
+    body: bodyEl,
+    activeElement: bodyEl,
+    activeElementTracking: true,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  };
+  const windowListeners: Array<{ type: string; fn: (event: unknown) => void; capture: boolean }> =
+    [];
+  (globalThis as any).__windowListeners = windowListeners;
+  (globalThis as any).window = {
+    innerWidth: 1200,
+    innerHeight: 800,
+    addEventListener: (
+      type: string,
+      fn: (event: unknown) => void,
+      options?: boolean | { capture?: boolean },
+    ) => {
+      const capture =
+        options === true || (typeof options === 'object' && options?.capture === true);
+      windowListeners.push({ type, fn, capture });
+    },
+    removeEventListener: (
+      type: string,
+      fn: (event: unknown) => void,
+      options?: boolean | { capture?: boolean },
+    ) => {
+      const capture =
+        options === true || (typeof options === 'object' && options?.capture === true);
+      const index = windowListeners.findIndex(
+        (listener) => listener.type === type && listener.fn === fn && listener.capture === capture,
+      );
+      if (index >= 0) windowListeners.splice(index, 1);
+    },
+  };
+  (globalThis as any).HTMLElement = ShimElement;
+}
+
+installShim();
+
+const { closeDialog } = await import('../src/renderer/lib/dialog.js');
+const { t } = await import('../src/renderer/lib/i18n.js');
+const keymap = await import('../src/renderer/lib/keymap.js');
+const { GLOBAL_ACTION_SCOPE, actionRegistryInternals, defineActions } =
+  await import('../src/renderer/lib/action-registry.js');
+const { buildPaletteEntries, filterPaletteEntries, openCommandPalette, paletteQueryWords } =
+  await import('../src/renderer/lib/command-palette.js');
+const { normalizeChord } = await import('../src/renderer/lib/keymap-chords.js');
+
+import type { PaletteEntry, PaletteState } from '../src/renderer/lib/command-palette.js';
+
+/** Снимок диспетчера без затенений: стек — только глобальный контекст. */
+function emptyState(): PaletteState {
+  return {
+    stack: ['global'],
+    editableFocus: false,
+    shadows: new Map(),
+  };
+}
+
+/** Строка палитры — независимое ожидание: заполняем только читаемые поля. */
+function entry(
+  id: string,
+  title: string,
+  options: {
+    available?: boolean;
+    chord?: string;
+    chordForms?: string[];
+    notes?: string[];
+  } = {},
+): PaletteEntry {
+  return {
+    id,
+    title,
+    chord: options.chord ?? '',
+    notes: options.notes ?? [],
+    available: options.available ?? true,
+    chordForms: options.chordForms ?? [],
+  };
+}
+
+/** Действия фикстуры: глобальные, локальное в поле комментария и жест лупы. */
+function registerFixtures(): void {
+  defineActions([
+    {
+      id: 'panel.jump.editor',
+      titleKey: 'action.panel.jump.editor',
+      scopeTitleKey: 'action.scope.global',
+      scope: GLOBAL_ACTION_SCOPE,
+      class: 'navigation',
+      defaultChords: ['Ctrl+Shift+E'],
+    },
+    {
+      id: 'action.app.pasteThought',
+      titleKey: 'action.app.pasteThought',
+      scopeTitleKey: 'action.scope.global',
+      scope: GLOBAL_ACTION_SCOPE,
+      class: 'text',
+      defaultChords: ['Ctrl+V', 'Meta+V'],
+    },
+    {
+      id: 'app.settings',
+      titleKey: 'userMenu.settings',
+      scopeTitleKey: 'action.scope.global',
+      scope: GLOBAL_ACTION_SCOPE,
+      class: 'navigation',
+      defaultChords: ['Ctrl+,', 'Meta+,'],
+    },
+    {
+      id: 'comment.bold',
+      titleKey: 'comment.cmd.bold',
+      scopeTitleKey: 'comment.scope.field',
+      scope: 'comment-field',
+      defaultChords: ['Ctrl+B'],
+    },
+    {
+      id: 'imageZoom.toggle',
+      titleKey: 'action.imageZoom.show',
+      scopeTitleKey: 'action.scope.global',
+      scope: GLOBAL_ACTION_SCOPE,
+      class: 'navigation',
+      defaultChords: ['Ctrl'],
+      gesture: true,
+    },
+  ]);
+}
+
+function body(): ShimElement {
+  return (globalThis as any).document.body as ShimElement;
+}
+
+/** Все подложки диалогов: верхняя — последняя. */
+function backdrops(): ShimElement[] {
+  return body().children.filter((c) => c.classList.contains('dialog-backdrop'));
+}
+
+function paletteBackdrop(): ShimElement {
+  const all = backdrops();
+  assert.equal(all.length, 1, 'палитра открыта одна');
+  return all[0]!;
+}
+
+/** Поле поиска палитры — `combobox`, объявляющий текущую строку. */
+function searchOf(backdrop: ShimElement): ShimElement {
+  const input = backdrop
+    .querySelectorAll('input')
+    .find((node) => node.getAttribute('role') === 'combobox');
+  assert.ok(input !== undefined, 'поле поиска — combobox');
+  return input!;
+}
+
+/** Строки списка действий в порядке показа. */
+function rowsOf(backdrop: ShimElement): ShimElement[] {
+  return backdrop.querySelectorAll('.command-palette-row');
+}
+
+function rowOf(backdrop: ShimElement, actionId: string): ShimElement | null {
+  return (
+    rowsOf(backdrop).find((row) => row.getAttribute('data-key') === `action:${actionId}`) ?? null
+  );
+}
+
+/** Ввод запроса тем же событием, что у живого поля. */
+function typeQuery(input: ShimElement, value: string): void {
+  input.value = value;
+  input.emit('input', { target: input });
+}
+
+/** Нажатие из поля поиска: контекст моста кладёт `focusin` поля. */
+function pressInSearch(input: ShimElement, key: string): void {
+  input.emit('focusin', {});
+  pressThroughDispatcher({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    target: input,
+    preventDefault: () => undefined,
+  });
+  input.emit('focusout', {});
+}
+
+/** Подпись футера палитры: подсказка клавиш или причина отказа. */
+function footerTextOf(backdrop: ShimElement): string {
+  return backdrop.querySelector('[data-footer-hint]')?.textContent ?? '';
+}
+
+beforeEach(() => {
+  installShim();
+  for (let i = 0; i < 20; i += 1) closeDialog();
+  keymap.setKeymapOverrides({});
+  keymap.keymapInternals.reset();
+  actionRegistryInternals.reset();
+  registerFixtures();
+});
+
+describe('command-palette: модель строк и поиск', () => {
+  it('строки — только реестр: название, действующее сочетание, пометки состояния', () => {
+    const entries = buildPaletteEntries('', emptyState());
+    assert.deepEqual(
+      entries.map((item) => item.id),
+      [
+        'panel.jump.editor',
+        'action.app.pasteThought',
+        'app.settings',
+        'comment.bold',
+        'imageZoom.toggle',
+      ],
+      'порядок — порядок реестра, своего перечня команд нет',
+    );
+
+    const jump = entries[0]!;
+    assert.equal(jump.title, t('action.panel.jump.editor'), 'название — из словаря по titleKey');
+    assert.equal(jump.chord, 'Ctrl+Shift+E', 'подпись действующего сочетания');
+    assert.equal(jump.available, true, 'глобальное действие доступно');
+    assert.deepEqual(jump.notes, [], 'пометок нет');
+
+    // Локальное действие вне своего контекста: недоступно и с пометкой контекста.
+    const bold = entries[3]!;
+    assert.equal(bold.available, false, 'поле комментария не в стеке');
+    assert.deepEqual(
+      bold.notes,
+      [t('commandPalette.unavailable', [t('comment.scope.field')])],
+      'пометка называет контекст, в котором действие живёт',
+    );
+
+    // Жест не назначается и подписью сочетания не притворяется.
+    const gesture = entries[4]!;
+    assert.equal(gesture.chord, '', 'у жеста подписи сочетания нет');
+    assert.deepEqual(gesture.chordForms, [], 'жест не ищется по сочетанию');
+  });
+
+  it('слова запроса — нижний регистр, несколько слов без пустых', () => {
+    assert.deepEqual(paletteQueryWords('  Перейти   В  Редактор '), ['перейти', 'в', 'редактор']);
+    assert.deepEqual(paletteQueryWords('   '), []);
+  });
+
+  it('пустой запрос — полный список по доступности, доступные первыми', () => {
+    const entries = [
+      entry('b', 'Бета', { available: false }),
+      entry('a', 'Альфа'),
+      entry('c', 'Вега'),
+    ];
+    assert.deepEqual(
+      filterPaletteEntries(entries, '').map((item) => item.id),
+      ['a', 'c', 'b'],
+      'недоступное — после доступных',
+    );
+  });
+
+  it('совпадение с начала названия идёт раньше совпадения внутри', () => {
+    const entries = [entry('mid', 'Перейти в редактор'), entry('head', 'Редактор мысли')];
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'редактор').map((item) => item.id),
+      ['head', 'mid'],
+    );
+  });
+
+  it('несколько слов — все обязаны найтись (AND), регистр не важен', () => {
+    const entries = [entry('both', 'Вставить мысль'), entry('one', 'Вставить сочетание')];
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'ВСТАВИТЬ МЫСЛЬ').map((item) => item.id),
+      ['both'],
+      'второе слово отсекает лишнее',
+    );
+  });
+
+  it('поиск по сочетанию: псевдонимы модификаторов дают ту же форму', () => {
+    const entries = [
+      entry('fieldFind', 'Поиск', { chord: 'Ctrl+F', chordForms: ['ctrl+f'] }),
+      entry('nextMatch', 'Следующее вхождение', {
+        chord: 'F3',
+        chordForms: ['f3'],
+      }),
+      entry('prevMatch', 'Предыдущее вхождение', {
+        chord: 'Shift+F3',
+        chordForms: ['shift+f3'],
+      }),
+      entry('globalSearch', 'Глобальный поиск', {
+        chord: 'Ctrl+Shift+F',
+        chordForms: ['ctrl+shift+f'],
+      }),
+      entry('plain', 'Настройки', { chord: 'Ctrl+,', chordForms: ['ctrl+,'] }),
+    ];
+    assert.equal(normalizeChord('шифт+f'), 'Shift+F', 'псевдоним — общая таблица разбора');
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'шифт+f').map((item) => item.id),
+      ['globalSearch', 'prevMatch'],
+      '«шифт+f» находит Shift+F3 и Ctrl+Shift+F',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'shift+f').map((item) => item.id),
+      filterPaletteEntries(entries, 'шифт+f').map((item) => item.id),
+      '«shift+f» даёт тот же набор',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'ctrl+f').map((item) => item.id),
+      ['globalSearch', 'fieldFind'],
+      '«ctrl+f» находит и Ctrl+F, и Ctrl+Shift+F (каждая часть слова — в форме)',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'SHIFT+CTRL+f').map((item) => item.id),
+      ['globalSearch'],
+      'порядок модификаторов не важен',
+    );
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'ctrl+f').some((item) => item.id === 'nextMatch'),
+      false,
+      'частям слова обязаны найтись в одном сочетании, а не в разных',
+    );
+    assert.deepEqual(filterPaletteEntries(entries, 'zzz'), [], 'несовпадение — пустой список');
+  });
+
+  it('нераспознанная строка ищется только по названию', () => {
+    const entries = [
+      entry('named', 'Перейти в панель', { chord: 'Ctrl+Shift+P', chordForms: ['ctrl+shift+p'] }),
+    ];
+    assert.deepEqual(filterPaletteEntries(entries, 'zzz'), [], 'по сочетанию не нашлось');
+    assert.deepEqual(
+      filterPaletteEntries(entries, 'ПАНЕЛЬ').map((item) => item.id),
+      ['named'],
+      'по названию — подстрочно и без регистра',
+    );
+  });
+});
+
+describe('command-palette: диалог на каркасе lib/dialog', () => {
+  it('открывается списком всех действий, текущая строка объявлена полю', () => {
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const rows = rowsOf(backdrop);
+    assert.equal(rows.length, 5, 'строка на каждое действие реестра');
+
+    const input = searchOf(backdrop);
+    assert.equal(input.getAttribute('aria-expanded'), 'true', 'список раскрыт');
+    const current = rows.find((row) => row.getAttribute('aria-selected') === 'true');
+    assert.ok(current !== undefined, 'текущая строка выделена');
+    assert.equal(
+      input.getAttribute('aria-activedescendant'),
+      current?.id,
+      'фокус остаётся в поле, текущая строка — aria-activedescendant',
+    );
+    assert.equal(
+      footerTextOf(backdrop),
+      t('commandPalette.footerHint'),
+      'подсказки клавиш в футере',
+    );
+  });
+
+  it('поиск фильтрует список; пустой результат — заглушка в области списка', () => {
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+
+    typeQuery(input, t('comment.cmd.bold'));
+    assert.equal(rowsOf(backdrop).length, 1, 'нашлось только «Жирный»');
+    assert.ok(rowOf(backdrop, 'comment.bold') !== null);
+    assert.equal(
+      rowOf(backdrop, 'comment.bold')?.dataset['available'],
+      'false',
+      'недоступное действие остаётся в списке с пометкой',
+    );
+
+    typeQuery(input, 'zzz');
+    assert.equal(rowsOf(backdrop).length, 0, 'строк нет');
+    const empty = backdrop.querySelector('.ui-empty');
+    assert.ok(empty !== null, 'заглушка пустого результата — общий emptyState');
+    assert.ok(
+      (empty?.textContent ?? '').includes(t('commandPalette.emptyTitle')),
+      'заголовок заглушки — из словаря',
+    );
+  });
+
+  it('Enter исполняет доступное действие и закрывает палитру ДО исполнения', () => {
+    const executed: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: (actionId) => {
+        executed.push(actionId);
+        assert.equal(backdrops().length, 0, 'палитра уже закрыта — модальность снята');
+        return true;
+      },
+    });
+    const backdrop = paletteBackdrop();
+    typeQuery(searchOf(backdrop), t('userMenu.settings'));
+
+    pressInSearch(searchOf(backdrop), 'Enter');
+
+    assert.deepEqual(executed, ['app.settings'], 'исполнение — по id действия реестра');
+    assert.equal(backdrops().length, 0, 'палитра закрыта');
+  });
+
+  it('Enter на недоступном действии не исполняет и не закрывает палитру', () => {
+    const executed: string[] = [];
+    openCommandPalette({ platform: '', execute: (id) => (executed.push(id), true) });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('comment.cmd.bold'));
+
+    pressInSearch(input, 'Enter');
+
+    assert.deepEqual(executed, [], 'недоступное не исполняется');
+    assert.equal(backdrops().length, 1, 'палитра остаётся открытой');
+    assert.equal(
+      footerTextOf(backdrop),
+      t('commandPalette.enterUnavailable'),
+      'причина отказа — в футере',
+    );
+  });
+
+  it('навигация из поля поиска ведёт выделение списка', () => {
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    const rows = rowsOf(backdrop);
+    assert.equal(rows[0]?.getAttribute('aria-selected'), 'true', 'первая строка — текущая');
+
+    pressInSearch(input, 'ArrowDown');
+
+    assert.equal(rows[0]?.getAttribute('aria-selected'), 'false', 'выделение снято с первой');
+    assert.equal(rows[1]?.getAttribute('aria-selected'), 'true', 'текущая — вторая строка');
+  });
+
+  it('Escape закрывает палитру стеком диалогов, повторный вход не плодит экземпляры', () => {
+    openCommandPalette({ platform: '', execute: () => true });
+    pressThroughDispatcher({
+      key: 'Escape',
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: body(),
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    assert.equal(backdrops().length, 0, 'Escape закрыл палитру');
+
+    openCommandPalette({ platform: '', execute: () => true });
+    openCommandPalette({ platform: '', execute: () => true });
+    assert.equal(backdrops().length, 1, 'повторный вход поднял открытую палитру');
+  });
+});

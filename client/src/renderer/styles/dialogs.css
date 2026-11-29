@@ -373,6 +373,75 @@
   display: none;
 }
 
+/* ---------------------------------------------------------------- *
+ * Палитра команд (ТП «Палитра команд» 1f6dd64f, задача b2425b36).
+ * Строка повторяет ритм списков диалогов: название и действующее сочетание в
+ * одной строке, пометки состояния (недоступность контекста, затенение) — строкой
+ * ниже приглушённым текстом. Носитель состояния — ТЕКСТ, цвет лишь дополняет.
+ * Раскладка футера — существующий `.dialog-footer-with-error` («сообщение слева,
+ * кнопки справа»): подсказка клавиш и причина отказа стоят на его месте, второго
+ * класса под ту же роль нет.
+ * ---------------------------------------------------------------- */
+.command-palette-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.command-palette-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  font-size: var(--font-size-s);
+}
+
+.command-palette-row:hover {
+  background: var(--bg-hover);
+}
+
+.command-palette-row.is-current {
+  background: var(--bg-active);
+}
+
+/* Недоступное в текущем контексте действие остаётся читаемым, но очевидно
+   вторичным: пометка контекста в строке проговаривает причину. */
+.command-palette-row[data-available='false'] .command-palette-title {
+  color: var(--text-dim);
+}
+
+.command-palette-main {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.command-palette-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-chord {
+  white-space: nowrap;
+}
+
+.command-palette-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--font-size-2xs);
+}
+
+/* Пустая строка пометок не занимает места (см. грабли `.editor-tab[hidden]`). */
+.command-palette-notes[hidden] {
+  display: none;
+}
+
 /* Кнопки управления список — ниже обычной компактной кнопки (правило 12):
    ряд над списком не выглядит громоздко рядом с полем поиска. Правило общее
    для ВСЕХ рядов управления (не только внутри `.list-dialog-body`): таблицы
