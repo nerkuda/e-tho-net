@@ -495,6 +495,18 @@ describe('затенение между областями (552da9eb, e4e6f170)'
     );
   });
 
+  it('сравнивает эквивалентные формы клавиши (раскладка)', () => {
+    defineActions([
+      globalDef({ id: 'app.eighth', defaultChords: ['Ctrl+Shift+8'] }),
+      localDef({ id: 'comment.eighth', defaultChords: ['Ctrl+Shift+Digit8'] }),
+    ]);
+    assert.deepEqual(
+      chordShadowing().map((pair) => [pair.shadowedActionId, pair.byActionId]),
+      [['app.eighth', 'comment.eighth']],
+      'Ctrl+Shift+8 и Ctrl+Shift+Digit8 — одно нажатие',
+    );
+  });
+
   it('результат не зависит от порядка регистрации и заморожен', () => {
     defineActions([
       localDef({ id: 'comment.b', defaultChords: ['Ctrl+F'] }),
