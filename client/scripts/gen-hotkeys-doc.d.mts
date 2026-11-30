@@ -1,0 +1,59 @@
+/**
+ * Типы для `gen-hotkeys-doc.mjs` (генератор страницы «Горячие клавиши» из
+ * реестра действий, требование 812420d1, ADR 3748f368, задача 09708dad).
+ * Нужны юнит-тесту `tests/hotkeys-doc.test.ts`: скрипт — `.mjs`, поэтому без
+ * декларации TypeScript не выводит его экспорты.
+ */
+
+export declare const HOTKEYS_LANGS: readonly string[];
+
+/** Строка действия в модели страницы. */
+export interface HotkeysActionModel {
+  readonly id: string;
+  readonly title: string;
+  /** Подписи сочетаний (уже через `formatChord`); у жеста пусто. */
+  readonly chords: readonly string[];
+  readonly gesture: boolean;
+}
+
+/** Область: глобальная или локальный контекст диспетчера. */
+export interface HotkeysScopeModel {
+  readonly id: string;
+  readonly titleKey: string;
+  readonly title: string;
+  readonly isGlobal: boolean;
+  readonly actions: readonly HotkeysActionModel[];
+}
+
+/** Счётчики снимка покрытия. */
+export interface HotkeysCoverage {
+  readonly actions: number;
+  readonly scopes: number;
+  readonly global: number;
+  readonly local: number;
+  readonly gestures: number;
+  /** Действия без сочетаний, кроме жестов; обязано быть 0 (иначе генератор падает). */
+  readonly missing: number;
+}
+
+/** Готовая модель страницы выбранного языка. */
+export interface HotkeysModel {
+  readonly lang: string;
+  /** Статичные подписи страницы выбранного языка. */
+  readonly labels: Readonly<Record<string, string>>;
+  readonly scopes: readonly HotkeysScopeModel[];
+  readonly coverage: HotkeysCoverage;
+}
+
+export declare function buildHotkeysModel(lang?: string): HotkeysModel;
+export declare function renderHotkeysDoc(model: HotkeysModel): string;
+export declare function buildHotkeysDoc(lang?: string): string;
+
+export interface HotkeysCliOptions {
+  readonly lang: string;
+  readonly out: string | null;
+  readonly help: boolean;
+}
+
+export declare function parseArgs(argv: readonly string[]): HotkeysCliOptions;
+export declare function main(argv?: readonly string[]): number;

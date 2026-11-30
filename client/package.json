@@ -19,6 +19,9 @@
     "package:dir": "electron-vite build && electron-builder --dir",
     "prepackage": "npm run notices",
     "notices": "tsx scripts/generate-notices.ts",
+    "hotkeys:doc": "tsx scripts/gen-hotkeys-doc.mjs --lang ru",
+    "hotkeys:doc:en": "tsx scripts/gen-hotkeys-doc.mjs --lang en",
+    "hotkeys:doc:zh": "tsx scripts/gen-hotkeys-doc.mjs --lang zh",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "node --test --import tsx tests/**/*.test.ts",
     "rebuild:native": "node scripts/rebuild-native.mjs"
