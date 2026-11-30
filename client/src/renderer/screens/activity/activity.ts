@@ -1371,6 +1371,22 @@ function showSnapshotDialog(row: ActivityRow): void {
 // Maintenance commands — «Свернуть до даты…» / «Обрезать до даты…»
 // ---------------------------------------------------------------------------
 
+/**
+ * «Свернуть до даты…» из палитры команд на панели «События»: тот же путь, что
+ * у кнопки тулбара (задача `d08bb4b0`).
+ */
+export function rollupActivityJournal(): void {
+  void rollupDialog();
+}
+
+/**
+ * «Обрезать до даты…» из палитры команд: диалог подтверждения — прежний
+ * (деструктивное действие без подтверждения не выполняется).
+ */
+export function truncateActivityJournal(): void {
+  void truncateDialog();
+}
+
 /** Shows a date picker dialog and, after confirmation, sends the destructive
  *  request. Toasts the resulting `{ removed, kept }` counts. */
 async function rollupDialog(): Promise<void> {

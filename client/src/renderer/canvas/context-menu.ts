@@ -570,7 +570,7 @@ export function buildThoughtMenuItems(
             ),
           ]),
         ]),
-    menuAction(t('contextMenu.editActive'), () => void toggleActive(networkId, target.id)),
+    menuAction(t('contextMenu.editActive'), () => void toggleThoughtActive(networkId, target.id)),
     // Submenu is enabled only while the zone is sorted «ручной» (08-ui-spec.md
     // §2.7). Siblings never accept manual order (§6.2); for parents/children
     // each row self-gates on its own position condition so the user gets a
@@ -602,7 +602,7 @@ export function buildThoughtMenuItems(
       { disabled: !canReorder },
     ),
     menuAction(t('contextMenu.editType'), () => void pickTypeForThought(networkId, target.id)),
-    menuAction(t('contextMenu.editIcon'), () => void changeIcon(networkId, target.id)),
+    menuAction(t('contextMenu.editIcon'), () => void changeThoughtIcon(networkId, target.id)),
     // In the structures view (L15) both commands open the editor without
     // switching the canvas focus; on the canvas they focus the thought.
     // В редакторе мысль уже открыта — контекст ведёт на вкладку «Вложения».
@@ -628,16 +628,10 @@ export function buildThoughtMenuItems(
     // entity_id. Формулировка пункта — заказчика (ошибка 56ab2902):
     // «Смотреть события», строка только из словаря. Lazy import: active-view
     // уже тянет activity, обратный статический импорт замкнул бы цикл.
-    menuAction(t('thoughtMenu.activityForEntity'), () => {
-      void (async () => {
-        const { showActivityForEntity } = await import('../screens/activity/activity.js');
-        // Сначала отложенный фильтр, потом переключение вида: инициализация
-        // ленты иначе успела бы перезаписать его сохранённым снимком.
-        showActivityForEntity(target.id, target.title);
-        const { setActiveView } = await import('../screens/active-view.js');
-        setActiveView('activity');
-      })();
-    }),
+    menuAction(
+      t('thoughtMenu.activityForEntity'),
+      () => void showThoughtEvents(target.id, target.title),
+    ),
     menuAction(t('contextMenu.export'), () => void exportSingleThought(networkId, target.id)),
     menuAction(t('contextMenu.import'), () => void importToThought(networkId, target.id)),
     ...(opts.findOnMapHandler !== undefined
@@ -696,7 +690,7 @@ const CLEAR_TYPE_ID = '\u0000clear';
  * «Изменить тип»: одиночный выбор типа общим пикером (значки, цвета,
  * иерархия с раскрытием, живой поиск) плюс строка «Без типа» — снять тип.
  */
-async function pickTypeForThought(networkId: string, thoughtId: string): Promise<void> {
+export async function pickTypeForThought(networkId: string, thoughtId: string): Promise<void> {
   const picked = await pickEntitiesModal({
     networkId,
     kind: 'thought-types',
@@ -717,8 +711,8 @@ async function pickTypeForThought(networkId: string, thoughtId: string): Promise
   await changeType(networkId, thoughtId, id === CLEAR_TYPE_ID ? null : id);
 }
 
-/** Toggles the active flag. */
-async function toggleActive(networkId: string, id: string): Promise<void> {
+/** Toggles the active flag. Публичная команда: её же исполняет реестр (палитра). */
+export async function toggleThoughtActive(networkId: string, id: string): Promise<void> {
   try {
     const thought = await etn.thoughts.get(networkId, id);
     if (thought.is_protected && thought.is_root) {
@@ -755,8 +749,11 @@ async function changeType(networkId: string, id: string, typeId: string | null):
   }
 }
 
-/** Prompts for a new emoji icon. */
-async function changeIcon(networkId: string, id: string): Promise<void> {
+/**
+ * Prompts for a new emoji icon. Публичная команда: её же исполняет реестр
+ * действий (палитра команд).
+ */
+export async function changeThoughtIcon(networkId: string, id: string): Promise<void> {
   const current = await etn.thoughts.get(networkId, id).catch(() => null);
   const value = await promptDialog(t('contextMenu.editIcon'), t('contextMenu.emodzi'), current?.icon ?? '');
   if (value === null) return;
@@ -908,6 +905,20 @@ export async function deleteThought(
   target: { id: string; title: string },
 ): Promise<void> {
   await openThoughtDeleteDialog(networkId, target);
+}
+
+/**
+ * «Смотреть события»: переход в ленту «События» с отбором по сущности
+ * (сценарий 7a1a354b, шаг 3). Публичная команда — её же исполняет реестр
+ * действий (палитра команд).
+ */
+export async function showThoughtEvents(id: string, title: string): Promise<void> {
+  const { showActivityForEntity } = await import('../screens/activity/activity.js');
+  // Сначала отложенный фильтр, потом переключение вида: инициализация ленты
+  // иначе успела бы перезаписать его сохранённым снимком.
+  showActivityForEntity(id, title);
+  const { setActiveView } = await import('../screens/active-view.js');
+  setActiveView('activity');
 }
 
 /**

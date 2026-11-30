@@ -20,6 +20,7 @@ import {
   registerMechanismActions,
   type ActionDef,
 } from './lib/action-registry.js';
+import { initPanelCommands } from './lib/panel-commands.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
@@ -1186,6 +1187,9 @@ export function initKeyboard(): void {
   // открытии своего механизма, и палитра команд показывает неполный состав.
   // Повторные вызовы на местах использования остаются — регистрация идемпотентна.
   registerMechanismActions();
+  // Команды экранных панелей (задача d08bb4b0): записи реестра и контексты
+  // `panel-<вид>` в стеке — сочетания исполнимы, палитра видит состав панели.
+  initPanelCommands();
   // Native text copies (the CM6 editor, inputs, text selections outside
   // editables) must supersede the internal thought clipboard — the same
   // "every copy displaces the previous one" rule as the system clipboard
@@ -1616,7 +1620,10 @@ function globalKeyBindings(): KeyBindingDef[] {
     // Ctrl+F1 — палитра команд (задача b2425b36): действие по id исполняет
     // диспетчер (`runAction`), своего исполнения у палитры нет.
     binding('app.commandPalette', () => {
-      openCommandPalette();
+      // Состав списка — команды текущей экранной панели и глобальные (ревизия
+      // элемента 659a4261, п. 2): панель берётся из состояния вида в момент
+      // открытия, до показа диалога.
+      openCommandPalette({ panel: store.state.activeView });
       return true;
     }),
   ];

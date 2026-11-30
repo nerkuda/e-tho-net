@@ -1797,7 +1797,18 @@ async function commitShelfRename(shelf: Shelf, title: string): Promise<void> {
   if (isCurrentScreenPair(pair)) invalidatePublications();
 }
 
-async function createShelf(): Promise<void> {
+/** «Новая публикация»: мастер новой публикации (панель «Публикации»). */
+export function createPublication(): void {
+  openPublicationWizard({
+    shelves,
+    onCreated: (id) => {
+      invalidatePublications();
+      void openPublicationCard(id);
+    },
+  });
+}
+
+export async function createShelf(): Promise<void> {
   const pair = currentScreenPair();
   if (pair === null) return;
   // Контракт диалога СОЗДАНИЯ (ошибка 87ad669a): заголовок «Новая полка»,

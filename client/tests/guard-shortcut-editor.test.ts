@@ -44,6 +44,7 @@ import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
 import { EDITOR_GROUP_DEFS } from '../src/renderer/lib/shortcut-editor.js';
+import { PANEL_COMMAND_DEFS } from '../src/renderer/lib/panel-commands.js';
 
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const EDITOR_REL = 'lib/shortcut-editor.ts';
@@ -128,6 +129,7 @@ describe('сторож: редактор сочетаний — представ
     actionRegistryInternals.reset();
     defineActions(COMMENT_ACTION_DEFS);
     defineActions(PUBLICATION_DOCUMENT_ACTION_DEFS);
+    defineActions(PANEL_COMMAND_DEFS);
     appInternals.registerGlobalActions();
   });
 

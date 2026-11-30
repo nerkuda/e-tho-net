@@ -344,6 +344,50 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
       'publicationDocument.back',
     ]),
   }),
+  // Команды экранных панелей (задача d08bb4b0): появились в реестре вместе с
+  // регистрацией контекстного меню мысли и тулбаров панелей.
+  Object.freeze({
+    id: 'thought-create',
+    titleKey: 'shortcutEditor.group.thoughtCreate',
+    actions: Object.freeze(['thought.addParent', 'thought.addChild']),
+  }),
+  Object.freeze({
+    id: 'thought-edit',
+    titleKey: 'shortcutEditor.group.thoughtEdit',
+    actions: Object.freeze([
+      'thought.toggleActive',
+      'thought.changeType',
+      'thought.changeIcon',
+      'thought.addAttachment',
+      'thought.togglePinned',
+      'thought.delete',
+    ]),
+  }),
+  Object.freeze({
+    id: 'thought-view',
+    titleKey: 'shortcutEditor.group.thoughtView',
+    actions: Object.freeze(['thought.showEvents', 'thought.findOnMap']),
+  }),
+  Object.freeze({
+    id: 'map-views',
+    titleKey: 'shortcutEditor.group.mapViews',
+    actions: Object.freeze(['filter.newTyped', 'filter.newCustom']),
+  }),
+  Object.freeze({
+    id: 'publications-commands',
+    titleKey: 'shortcutEditor.group.publications',
+    actions: Object.freeze(['publication.create', 'publication.createShelf']),
+  }),
+  Object.freeze({
+    id: 'chronicle-commands',
+    titleKey: 'shortcutEditor.group.chronicle',
+    actions: Object.freeze(['chronicle.addRecord']),
+  }),
+  Object.freeze({
+    id: 'activity-commands',
+    titleKey: 'shortcutEditor.group.activity',
+    actions: Object.freeze(['activity.rollup', 'activity.truncate']),
+  }),
 ]);
 
 /** Модель строки списка: действие реестра в текущем состоянии черновика. */

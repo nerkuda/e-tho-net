@@ -62,6 +62,7 @@ import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
 import { appInternals } from '../src/renderer/app.js';
+import { PANEL_COMMAND_DEFS } from '../src/renderer/lib/panel-commands.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -549,6 +550,9 @@ describe('guard: записи реестра действий', () => {
   function registerAll(): void {
     actionRegistryInternals.reset();
     for (const [, defs] of ACTION_GROUPS) defineActions(defs);
+    // Команды экранных панелей объявлены вне модуля реестра (предикаты
+    // доступности читают состояние рабочего стола), но проходят ту же модель.
+    defineActions(PANEL_COMMAND_DEFS);
     appInternals.registerGlobalActions();
   }
 
@@ -713,6 +717,7 @@ describe('guard: названия действий во всех локалях'
   it('titleKey и scopeTitleKey каждой записи есть в ru, en, zh', () => {
     actionRegistryInternals.reset();
     for (const [, defs] of ACTION_GROUPS) defineActions(defs);
+    defineActions(PANEL_COMMAND_DEFS);
     appInternals.registerGlobalActions();
     const problems = missingLocaleKeys(
       allActions().map((action) => ({

@@ -738,73 +738,89 @@ function buildAddButton(): HTMLButtonElement {
     // изменений запрещена (задача d9b66617). Кнопку оставляем видимой, чтобы
     // пользователь видел, что функция существует, но сейчас недоступна.
     // Гейт стоит ДО меню/диалога (спека df84de22).
-    if (!isInBaseLayer()) {
-      notice(t('strip.addBaseLayerOnly'), 'info');
-      return;
-    }
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    const typeId = currentFocusTypeId;
-    if (typeId === null) {
+    const permitted = canCreateFocusView();
+    if (!permitted.ok) return;
+    if (permitted.typeId === null) {
       // Безтиповая мысль — добавлять можно только внетиповой отбор.
-      openCreateDialog('thought');
+      createFocusView('thought');
       return;
     }
     const rect = btn.getBoundingClientRect();
     showMenuAt(rect.left, rect.bottom, [
-      menuAction(t('strip.addTypeView'), () => openCreateDialog('type')),
-      menuAction(t('strip.addThoughtView'), () => openCreateDialog('thought')),
+      menuAction(t('strip.addTypeView'), () => createFocusView('type')),
+      menuAction(t('strip.addThoughtView'), () => createFocusView('thought')),
     ]);
   });
-
-  /** Открыть редактор нового отбора выбранного владельца. */
-  function openCreateDialog(owner: ThoughtViewScope): void {
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    const focusId = currentFocusId;
-    if (focusId === null) return;
-    const typeId = currentFocusTypeId;
-    const typeName = typeId === null
-      ? ''
-      : store.state.thoughtTypes.find((row) => row.id === typeId)?.name ?? '';
-    // Детерминированное переключение на новый отбор (ошибка 04da7519):
-    // после сохранения новый отбор сразу становится активным, выбор
-    // персистится, а канвасный render исполняет его через
-    // `runActiveViewIfNeeded`. Кнопку/имя дорисует realtime-событие
-    // `thought-type-view.created` / `thought-custom-view.created`.
-    const onSaved = (savedView: { id: string; name_key: string }): void => {
-      setMode(
-        {
-          kind: 'view',
-          viewId: savedView.id,
-          viewName: savedView.name_key,
-          scope: owner,
-          definedOn: owner === 'type' ? typeId ?? '' : focusId,
-        },
-        true,
-      );
-      persistForCurrentFocus();
-      notifyModeChange();
-    };
-    if (owner === 'type' && typeId !== null) {
-      openViewEditorDialog({
-        networkId,
-        thoughtTypeId: typeId,
-        typeName,
-        view: null,
-        onSaved,
-      });
-    } else {
-      openViewEditorDialog({
-        networkId,
-        ownerThoughtId: focusId,
-        thoughtName: currentFocusTitle,
-        view: null,
-        onSaved,
-      });
-    }
-  }
   return btn;
+}
+
+/**
+ * Можно ли сейчас создать отбор текущей мысли: базовый слой, сеть, текущая
+ * мысль. Уведомление о слое показывается здесь — и кнопке, и команде реестра.
+ */
+function canCreateFocusView(): { ok: boolean; typeId: string | null } {
+  if (!isInBaseLayer()) {
+    notice(t('strip.addBaseLayerOnly'), 'info');
+    return { ok: false, typeId: null };
+  }
+  if (store.state.networkId === null || currentFocusId === null) {
+    return { ok: false, typeId: currentFocusTypeId };
+  }
+  return { ok: true, typeId: currentFocusTypeId };
+}
+
+/**
+ * Открыть редактор нового отбора текущей мысли. Публичная команда: её же
+ * исполняет реестр действий (палитра команд); кнопка «+» использует тот же путь.
+ */
+export function createFocusView(owner: ThoughtViewScope): boolean {
+  const permitted = canCreateFocusView();
+  if (!permitted.ok) return false;
+  const networkId = store.state.networkId;
+  const focusId = currentFocusId;
+  if (networkId === null || focusId === null) return false;
+  if (owner === 'type' && permitted.typeId === null) return false;
+  const typeId = permitted.typeId;
+  const typeName = typeId === null
+    ? ''
+    : store.state.thoughtTypes.find((row) => row.id === typeId)?.name ?? '';
+  // Детерминированное переключение на новый отбор (ошибка 04da7519):
+  // после сохранения новый отбор сразу становится активным, выбор
+  // персистится, а канвасный render исполняет его через
+  // `runActiveViewIfNeeded`. Кнопку/имя дорисует realtime-событие
+  // `thought-type-view.created` / `thought-custom-view.created`.
+  const onSaved = (savedView: { id: string; name_key: string }): void => {
+    setMode(
+      {
+        kind: 'view',
+        viewId: savedView.id,
+        viewName: savedView.name_key,
+        scope: owner,
+        definedOn: owner === 'type' ? typeId ?? '' : focusId,
+      },
+      true,
+    );
+    persistForCurrentFocus();
+    notifyModeChange();
+  };
+  if (owner === 'type' && typeId !== null) {
+    openViewEditorDialog({
+      networkId,
+      thoughtTypeId: typeId,
+      typeName,
+      view: null,
+      onSaved,
+    });
+  } else {
+    openViewEditorDialog({
+      networkId,
+      ownerThoughtId: focusId,
+      thoughtName: currentFocusTitle,
+      view: null,
+      onSaved,
+    });
+  }
+  return true;
 }
 
 /** Кнопка-воронка фильтра типов связей на карте (0.8.1, задача «Фильтр

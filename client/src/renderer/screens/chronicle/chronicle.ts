@@ -1834,6 +1834,14 @@ async function insertCreatedRecord(row: ChronicleRow): Promise<void> {
  * единой правке с фокусом в заголовке (требование 26f0aa52, модель немедленного
  * создания). Пустые записи не чистятся автоматически.
  */
+/**
+ * «Добавить запись» из палитры команд на панели «Дневник»: тот же путь, что у
+ * кнопки `diary.addRecord` (задача `d08bb4b0`).
+ */
+export function createChronicleRecord(): void {
+  void addRecord();
+}
+
 async function addRecord(presetThoughtIds: string[] = []): Promise<void> {
   if (host === null) return;
   const period = chroniclePeriod();
