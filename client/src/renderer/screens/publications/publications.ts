@@ -538,14 +538,8 @@ function buildUi(root: HTMLElement): Ui {
   const newButton = uiButton({
     label: t('publications.new'),
     role: 'primary',
-    onClick: () =>
-      openPublicationWizard({
-        shelves,
-        onCreated: (id) => {
-          invalidatePublications();
-          void openPublicationCard(id);
-        },
-      }),
+    // Общий путь создания публикации (задача d08bb4b0): он же у команды панели.
+    onClick: () => createPublication(),
   });
   newButton.prepend(svgIcon('plus', 14));
   setTooltip(newButton, t('publications.newHint'));
@@ -887,14 +881,7 @@ function renderState(): void {
         hint: t('publications.emptyHint'),
         action: {
           label: t('publications.new'),
-          onClick: () =>
-            openPublicationWizard({
-              shelves,
-              onCreated: (id) => {
-                invalidatePublications();
-                void openPublicationCard(id);
-              },
-            }),
+          onClick: () => createPublication(),
         },
       }),
     );

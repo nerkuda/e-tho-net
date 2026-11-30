@@ -1,6 +1,6 @@
 {
   "name": "5d756190-shortcut-editor",
-  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1; состав расширен задачей 70d8105d): 49 переназначаемых действий в 10 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике; футер — «Сбросить все»/«Отмена»/«Сохранить» рядом по правому краю. Запись сочетания (задача 665c4cca, ревизия 2026-11-29): МАЛЕНЬКИЙ ДИАЛОГ поверх редактора — подсказка, поле нажатых клавиш (`aria-live`), «Отменить»/«Применить» (Enter применяет, Esc отменяет только запись); временный capture-слушатель, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — действием реестра app.shortcutEditor (Ctrl+F2, требование e7ff92ad, задача 23dc28a6). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1; состав расширен задачами 70d8105d и d08bb4b0): 66 переназначаемых действий в 17 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике; футер — «Сбросить все»/«Отмена»/«Сохранить» рядом по правому краю. Запись сочетания (задача 665c4cca, ревизия 2026-11-29): МАЛЕНЬКИЙ ДИАЛОГ поверх редактора — подсказка, поле нажатых клавиш (`aria-live`), «Отменить»/«Применить» (Enter применяет, Esc отменяет только запись); временный capture-слушатель, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — действием реестра app.shortcutEditor (Ctrl+F2, требование e7ff92ad, задача 23dc28a6). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "editorTitle": {
@@ -46,6 +46,34 @@
     "groupPublicationDocument": {
       "ru": "Текст публикации",
       "en": "Publication text"
+    },
+    "groupThoughtCreate": {
+      "ru": "Создание мыслей",
+      "en": "Creating thoughts"
+    },
+    "groupThoughtEdit": {
+      "ru": "Текущая мысль",
+      "en": "Current thought"
+    },
+    "groupThoughtView": {
+      "ru": "Обслуживание мысли",
+      "en": "Thought maintenance"
+    },
+    "groupMapViews": {
+      "ru": "Отборы карты",
+      "en": "Map views"
+    },
+    "groupPublications": {
+      "ru": "Публикации",
+      "en": "Publications"
+    },
+    "groupChronicle": {
+      "ru": "Дневник",
+      "en": "Diary"
+    },
+    "groupActivity": {
+      "ru": "События",
+      "en": "Events"
     },
     "editorLastTab": {
       "ru": "Последняя вкладка",
@@ -228,9 +256,9 @@
     },
     {
       "name": "groups-order-and-collapsible",
-      "probe": "(() => { const groups = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]')]; const expected = ['{{text:groupPanelJumps}}', '{{text:groupCanvasZoom}}', '{{text:groupCommentFormat}}', '{{text:groupCommentBlocks}}', '{{text:groupCommentLines}}', '{{text:groupCommentThoughts}}', '{{text:groupCommentTextClipboard}}', '{{text:groupTabs}}', '{{text:groupScreens}}', '{{text:groupPublicationDocument}}']; const titles = groups.map((g) => g.querySelector('.group-title')?.textContent ?? ''); const headers = groups.map((g) => g.querySelector('.group-header')); return { count: groups.length, sameOrder: JSON.stringify(titles) === JSON.stringify(expected), collapsible: headers.length > 0 && headers.every((h) => h?.getAttribute('role') === 'button' && h?.getAttribute('aria-expanded') === 'true') }; })()",
+      "probe": "(() => { const groups = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]')]; const expected = ['{{text:groupPanelJumps}}', '{{text:groupCanvasZoom}}', '{{text:groupCommentFormat}}', '{{text:groupCommentBlocks}}', '{{text:groupCommentLines}}', '{{text:groupCommentThoughts}}', '{{text:groupCommentTextClipboard}}', '{{text:groupTabs}}', '{{text:groupScreens}}', '{{text:groupPublicationDocument}}', '{{text:groupThoughtCreate}}', '{{text:groupThoughtEdit}}', '{{text:groupThoughtView}}', '{{text:groupMapViews}}', '{{text:groupPublications}}', '{{text:groupChronicle}}', '{{text:groupActivity}}']; const titles = groups.map((g) => g.querySelector('.group-title')?.textContent ?? ''); const headers = groups.map((g) => g.querySelector('.group-header')); return { count: groups.length, sameOrder: JSON.stringify(titles) === JSON.stringify(expected), collapsible: headers.length > 0 && headers.every((h) => h?.getAttribute('role') === 'button' && h?.getAttribute('aria-expanded') === 'true') }; })()",
       "expect": {
-        "count": 10,
+        "count": 17,
         "sameOrder": true,
         "collapsible": true
       }
@@ -377,7 +405,7 @@
     {
       "name": "rows-total",
       "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
-      "expect": 49
+      "expect": 66
     },
     {
       "name": "zoom-partial-main-and-also",
@@ -566,7 +594,7 @@
     },
     {
       "name": "all-groups-collapsed",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; const first = headers[0]; const input = d.querySelector('input[role=\"combobox\"]'); const active = input?.getAttribute('aria-activedescendant'); const collapseBtn = d.querySelector('[data-collapse-all]'); const expandBtn = d.querySelector('[data-expand-all]'); return { allCollapsed: headers.length === 10 && headers.every((h) => h.getAttribute('aria-expanded') === 'false'), rowsGone: d.querySelectorAll('[data-key^=\"action:\"]').length === 0, currentFirstHeader: first?.id === active, focusInSearch: document.activeElement === input, collapseLabel: collapseBtn?.textContent ?? null, expandLabel: expandBtn?.textContent ?? null, collapseDisabled: collapseBtn?.disabled === true, expandEnabled: expandBtn?.disabled === false }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; const first = headers[0]; const input = d.querySelector('input[role=\"combobox\"]'); const active = input?.getAttribute('aria-activedescendant'); const collapseBtn = d.querySelector('[data-collapse-all]'); const expandBtn = d.querySelector('[data-expand-all]'); return { allCollapsed: headers.length === 17 && headers.every((h) => h.getAttribute('aria-expanded') === 'false'), rowsGone: d.querySelectorAll('[data-key^=\"action:\"]').length === 0, currentFirstHeader: first?.id === active, focusInSearch: document.activeElement === input, collapseLabel: collapseBtn?.textContent ?? null, expandLabel: expandBtn?.textContent ?? null, collapseDisabled: collapseBtn?.disabled === true, expandEnabled: expandBtn?.disabled === false }; })()",
       "expect": {
         "allCollapsed": true,
         "rowsGone": true,
@@ -596,10 +624,10 @@
     },
     {
       "name": "all-groups-expanded",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; return { allExpanded: headers.length === 10 && headers.every((h) => h.getAttribute('aria-expanded') === 'true'), rows: d.querySelectorAll('[data-key^=\"action:\"]').length, expandDisabled: d.querySelector('[data-expand-all]')?.disabled === true, collapseEnabled: d.querySelector('[data-collapse-all]')?.disabled === false }; })()",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; return { allExpanded: headers.length === 17 && headers.every((h) => h.getAttribute('aria-expanded') === 'true'), rows: d.querySelectorAll('[data-key^=\"action:\"]').length, expandDisabled: d.querySelector('[data-expand-all]')?.disabled === true, collapseEnabled: d.querySelector('[data-collapse-all]')?.disabled === false }; })()",
       "expect": {
         "allExpanded": true,
-        "rows": 49,
+        "rows": 66,
         "expandDisabled": true,
         "collapseEnabled": true
       }
@@ -1435,7 +1463,7 @@
       "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { title: d?.querySelector('.dialog-title')?.textContent ?? document.title, rows: d?.querySelectorAll('[data-key^=\"action:\"]').length ?? 0 }; })()",
       "expect": {
         "title": "{{text:editorTitle}}",
-        "rows": 49
+        "rows": 66
       }
     },
     {

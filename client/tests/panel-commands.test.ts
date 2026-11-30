@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 
+import ts from 'typescript';
+
 import type { FocusResponse } from '@etn/shared';
 import { ACTION_PANELS, panelActionScope } from '../src/renderer/lib/action-registry.js';
 import { panelCommandInternals } from '../src/renderer/lib/panel-commands.js';
@@ -71,6 +73,67 @@ const THOUGHT_COMMANDS = [
 beforeEach(resetState);
 after(resetState);
 
+/** Гейты состояния и ленивая загрузка — не делегаты тела команды. */
+const GATE_CALLS = new Set(['currentThought', 'currentNetworkId', 'structuresThoughtId', 'import', 'then']);
+
+/** Ожидаемый делегат тела каждой записи: прежняя функция панели. */
+const DELEGATES: Readonly<Record<string, string>> = {
+  'thought.addParent': 'openAddDialog',
+  'thought.addChild': 'openAddDialog',
+  'thought.toggleActive': 'toggleThoughtActive',
+  'thought.changeType': 'pickTypeForThought',
+  'thought.changeIcon': 'changeThoughtIcon',
+  'thought.addAttachment': 'focusFromUi',
+  'thought.showEvents': 'showThoughtEvents',
+  'thought.togglePinned': 'togglePinned',
+  'thought.delete': 'deleteThought',
+  'filter.newTyped': 'createFocusView',
+  'filter.newCustom': 'createFocusView',
+  'thought.findOnMap': 'focusThoughtOnMap',
+  'publication.create': 'createPublication',
+  'publication.createShelf': 'createShelf',
+  'chronicle.addRecord': 'createChronicleRecord',
+  'activity.rollup': 'rollupActivityJournal',
+  'activity.truncate': 'truncateActivityJournal',
+};
+
+/** Объект тел `PANEL_COMMAND_HANDLERS` в AST (развёрнутый из `Object.freeze`). */
+function handlersObject(sf: ts.SourceFile): ts.ObjectLiteralExpression {
+  let found: ts.ObjectLiteralExpression | null = null;
+  const visit = (node: ts.Node): void => {
+    if (found !== null) return;
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'PANEL_COMMAND_HANDLERS'
+    ) {
+      let init = node.initializer;
+      if (init !== undefined && ts.isCallExpression(init) && init.arguments.length === 1) {
+        init = init.arguments[0];
+      }
+      if (init !== undefined && ts.isObjectLiteralExpression(init)) found = init;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  assert.ok(found !== null, 'объект тел PANEL_COMMAND_HANDLERS найден в исходнике');
+  return found;
+}
+
+/** Имена вызовов-делегатов внутри тела: гейты состояния отброшены. */
+function delegateCalls(node: ts.Node, sf: ts.SourceFile): string[] {
+  const out: string[] = [];
+  const visit = (current: ts.Node): void => {
+    if (ts.isCallExpression(current)) {
+      const callee = current.expression.getText(sf).split('.').pop() ?? '';
+      if (!GATE_CALLS.has(callee)) out.push(callee);
+    }
+    ts.forEachChild(current, visit);
+  };
+  visit(node);
+  return out.sort();
+}
+
 describe('panel-commands: состав записей', () => {
   it('у каждой записи есть тело, id не повторяются, панель — из словаря видов', () => {
     const ids = DEFS.map((def) => def.id);
@@ -98,23 +161,42 @@ describe('panel-commands: состав записей', () => {
   });
 
   it('тела вызывают прежние функции панелей, второго экземпляра логики нет', () => {
+    // Проверка по AST, не по тексту: делегат должен быть ВЫЗВАН внутри тела
+    // записи. Иначе удаление вызова (тело-заглушка) остаётся зелёным — импорт
+    // в шапке модуля даёт то же имя в тексте исходника.
     const source = fs.readFileSync(
       path.join(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'panel-commands.ts'),
       'utf8',
     );
-    for (const name of [
-      'openAddDialog',
-      'toggleThoughtActive',
-      'pickTypeForThought',
-      'changeThoughtIcon',
-      'showThoughtEvents',
-      'togglePinned',
-      'deleteThought',
-      'createFocusView',
-      'focusThoughtOnMap',
-      'focusFromUi',
-    ]) {
-      assert.ok(source.includes(name), `тело делегирует в ${name}`);
+    const sf = ts.createSourceFile(
+      'panel-commands.ts',
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    const handlers = new Map<string, string[]>();
+    for (const prop of handlersObject(sf).properties) {
+      if (!ts.isPropertyAssignment(prop)) continue;
+      const key = ts.isStringLiteral(prop.name) ? prop.name.text : prop.name.getText(sf);
+      handlers.set(key, delegateCalls(prop.initializer, sf));
+    }
+    assert.deepEqual(
+      [...handlers.keys()].sort(),
+      [...DEFS.map((def) => def.id)].sort(),
+      'у каждой записи есть тело, лишних тел нет',
+    );
+    assert.deepEqual(
+      [...Object.keys(DELEGATES)].sort(),
+      [...handlers.keys()].sort(),
+      'карта ожидаемых делегатов покрывает все тела',
+    );
+    for (const [id, expected] of Object.entries(DELEGATES)) {
+      assert.deepEqual(
+        handlers.get(id),
+        [expected],
+        `${id}: тело делегирует в ${expected} и не содержит своей логики`,
+      );
     }
   });
 });
