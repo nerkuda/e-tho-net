@@ -302,7 +302,10 @@ describe('buildLinkValueEditor — диалог «выбрать» получа�
       resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'value-editor.ts'),
       'utf8',
     );
-    const start = src.indexOf('const openPicker = (): void => {');
+    // Enter без подходящих вариантов (ошибка ff179cda) добавил параметр
+    // «набранный текст», поэтому сигнатура ищется без привязки к пустым
+    // скобкам; связка «тот же отбор в диалоге» проверяется ниже.
+    const start = src.search(/const openPicker = \([^)]*\): void => \{/);
     assert.ok(start > 0, 'openPicker не найден');
     const body = src.slice(start, src.indexOf('};', start));
     assert.ok(
