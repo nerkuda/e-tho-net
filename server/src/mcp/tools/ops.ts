@@ -109,7 +109,7 @@ import { listPendingMergeConflicts, mergeLayer, mergeLayerThought, resetLayerOve
 import type { MergeSelection } from '../../domain/merge-service.js';
 import { findPath } from '../../domain/graph-traversal.js';
 import { subgraphAsync, resolveThoughtRefsAsync } from '../../domain/heavy-read.js';
-import { getHomeThoughtId, getThoughtOrThrow, checkThoughtDeletion, deleteThought, updateThought } from '../../domain/thought-service.js';
+import { getHomeThoughtId, getThought, getThoughtOrThrow, checkThoughtDeletion, deleteThought, updateThought } from '../../domain/thought-service.js';
 import { getLink, updateLink } from '../../domain/link-service.js';
 import {
   removeLinkTargets,
@@ -126,6 +126,7 @@ import { clampReadMetricsParams, getColdReads, getTopReads } from '../../domain/
 import {
   clearThoughtRefUsages,
   crossResolvePropertyValue,
+  deletePropertyValue,
   getLinkPropertyByLinkTypeId,
   getNetworkProperty,
   removeLinkPropertyValue,
@@ -1809,13 +1810,80 @@ const HANDLERS: Record<string, OpHandler> = {
       requireWriteBudget(rt);
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      // Без `value` — удаление значения свойства ЦЕЛИКОМ (задача 82d13d13,
+      // ошибка 61bc6eb9): строка скалярного значения; у свойства-связи — все
+      // цели. Семантика — REST `DELETE …/properties/:key` (`deletePropertyValue`).
+      if (a.value === undefined) {
+        const removed = runWrite(ndb, fx, () => {
+          const result = deletePropertyValue(
+            ndb,
+            a.owner_type,
+            a.owner_id,
+            a.key,
+            rt.deps.auth.userId,
+          );
+          // Идемпотентный DELETE (REST cefb4db0): нечего снимать — без события
+          // и строки журнала, вызов не имел эффекта.
+          if (!result.deleted) return { result, events: [], activity: [] };
+          const ownerEntity =
+            a.owner_type === 'thought'
+              ? getThought(ndb, a.owner_id)
+              : getLink(ndb, a.owner_id);
+          const events: AnyWriteEvent[] = [
+            {
+              type: 'property-value.deleted',
+              data: {
+                owner_type: a.owner_type,
+                owner_id: a.owner_id,
+                property_id: result.property_id,
+              },
+            },
+            // Свойство-связь: умное удаление (ADR a967d865) — по каждому ребру
+            // физическое `link.deleted` или корзина `link.updated`.
+            ...(result.removals ?? []).flatMap<AnyWriteEvent>((removal) => {
+              if (removal.action === 'deleted') {
+                return [{ type: 'link.deleted' as const, data: { id: removal.link_id } }];
+              }
+              const link = getLink(ndb, removal.link_id);
+              return link === null
+                ? []
+                : [
+                    {
+                      type: 'link.updated' as const,
+                      data: {
+                        id: link.id,
+                        changes: { marked_for_deletion: true },
+                        version: link.version,
+                      },
+                    },
+                  ];
+            }),
+          ];
+          return {
+            result,
+            events,
+            activity:
+              ownerEntity === null
+                ? []
+                : [{ kind: 'owner' as const, entityType: a.owner_type, entity: ownerEntity }],
+          };
+        });
+        return {
+          property_id: removed.property_id,
+          deleted: removed.deleted,
+          request_id: String(extra.requestId),
+        };
+      }
+      // value задан: снятие одной цели свойства-связи. Сужаем тип явно —
+      // внутри замыкания runWrite TS не сохраняет проверку !== undefined.
+      const targetId = a.value;
       const res = runWrite(ndb, fx, () => {
         const result = removeLinkPropertyValue(
           ndb,
           a.owner_type,
           a.owner_id,
           a.key,
-          a.value,
+          targetId,
           rt.deps.auth.userId,
           a.side ?? null,
         );

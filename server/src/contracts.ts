@@ -1467,7 +1467,13 @@ export const PropertiesRemove = defineContract(
     owner_type: z.enum(PROPERTY_OWNER_TYPES),
     owner_id: z.string().min(1),
     key: z.string().min(1),
-    value: z.string().min(1),
+    /**
+     * Цель свойства-связи. Не задана — значение свойства удаляется ЦЕЛИКОМ
+     * (задача 82d13d13, ошибка 61bc6eb9): строка скалярного значения; у
+     * свойства-связи — все цели. Семантика совпадает с REST
+     * `DELETE …/properties/:key` (`deletePropertyValue`).
+     */
+    value: z.string().min(1).optional(),
     /**
      * Адрес стороны (0.14.1, правка по верификации Z1): нужен, когда одна и
      * та же цель соединена рёбрами обеих сторон симметричного типа связи.

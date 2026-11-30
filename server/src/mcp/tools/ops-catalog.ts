@@ -1068,13 +1068,16 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'properties.remove',
     tool: 'etn.properties.remove',
     group: 'properties',
-    when: 'remove one target from a link property: a live edge is deleted by the "base/layer" rule (422 when a live child-layer shadow holds it), an already marked one — no-op',
+    when: 'remove a property value: one target of a link property when `value` is given, or the whole value when `value` is omitted (a scalar row disappears; a link property loses all targets); idempotent no-op when nothing is stored',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'owner_type', required: true, desc: '`thought` | `link`' },
       { name: 'owner_id', required: true, desc: 'property owner id' },
-      { name: 'key', required: true, desc: 'link property key' },
-      { name: 'value', required: true, desc: 'target id' },
+      { name: 'key', required: true, desc: 'property key' },
+      {
+        name: 'value',
+        desc: 'target id of a link property; omit to delete the value as a whole (scalar row or every target of a link property)',
+      },
       {
         name: 'side',
         desc: '`source` | `target` — the side address when the same target is connected by edges of both sides of a symmetric name; without it the direction is set by the live edge to the target',
@@ -1083,9 +1086,9 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: false,
     readOnly: false,
     effects:
-      'Smart deletion (0.14.1, ADR a967d865): in the base and for an edge created in the current layer — a physical deletion (`link.deleted`); for an edge from the base/ancestor in a layer — a basket mark (`link.updated`, `marked_for_deletion: true`). Physical deletion of a layer row is refused while a live child-layer shadow holds it — 422 with `details.blocking.layers` (0.16.2, error 97b64a69). A live triple duplicated across layers (0.16.2, error 374c9776) is removed as a whole — the fresh layer row physically, the base/ancestor row to the layer basket — with one event per row. When the triple slot of the layer is held by a live row of this layer, only the holder itself can be removed; a request for another row of the triple is refused with 422 (bugs 374c9776, a9615f9b). An already marked edge — no-op without an event. Returns `{ link_id }` (idempotent).',
+      'Without `value`: the stored value is deleted as a whole — `property-value.deleted`; for a link property every target is removed by the same smart-deletion rule; nothing stored — idempotent no-op (`deleted: false`), no event. With `value` (link property only): smart deletion (0.14.1, ADR a967d865): in the base and for an edge created in the current layer — a physical deletion (`link.deleted`); for an edge from the base/ancestor in a layer — a basket mark (`link.updated`, `marked_for_deletion: true`). Physical deletion of a layer row is refused while a live child-layer shadow holds it — 422 with `details.blocking.layers` (0.16.2, error 97b64a69). A live triple duplicated across layers (0.16.2, error 374c9776) is removed as a whole — the fresh layer row physically, the base/ancestor row to the layer basket — with one event per row. When the triple slot of the layer is held by a live row of this layer, only the holder itself can be removed; a request for another row of the triple is refused with 422 (bugs 374c9776, a9615f9b). An already marked edge — no-op without an event. Returns `{ link_id }` (idempotent).',
     errors:
-      '`VALIDATION_ERROR` — unknown property, a property not of the `link` kind, the target connected by edges of both sides of the property — specify `side`; a physical deletion held by a live child-layer shadow (`details.blocking.layers`); a duplicate triple that cannot be collapsed inside one layer (`details.links`: the slot is held by a live row of this layer — delete the duplicate wholly or merge/discard the extra layer; or by a basket row — empty the basket of the layer). A missing edge to the target — an idempotent no-op (`link_id: null`, `action: null`).',
+      'Without `value`: `VALIDATION_ERROR` — unknown property for a thought owner, `side` with a non-link property. With `value`: `VALIDATION_ERROR` — unknown property, a property not of the `link` kind, the target connected by edges of both sides of the property — specify `side`; a physical deletion held by a live child-layer shadow (`details.blocking.layers`); a duplicate triple that cannot be collapsed inside one layer (`details.links`: the slot is held by a live row of this layer — delete the duplicate wholly or merge/discard the extra layer; or by a basket row — empty the basket of the layer). A missing edge to the target — an idempotent no-op (`link_id: null`, `action: null`).',
     paramsContract: PropertiesRemove,
   },
 

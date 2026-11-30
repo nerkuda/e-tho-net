@@ -2184,6 +2184,84 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('etn.ops properties.remove без value удаляет значение свойства целиком (задача 82d13d13)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const propId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
+           VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'Заметка', 'заметка', 'text', NULL, NULL, '2024', '2024')`,
+        )
+        .run(propId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const created = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Мысль со скалярным свойством',
+        });
+        const thoughtId = created.id;
+        await callWrite(handle.client, ctx.networkId, [
+          { thought_id: thoughtId, properties: { 'Заметка': 'черновик' } },
+        ]);
+        const countRows = (): number =>
+          (
+            ndb
+              .prepare(
+                'SELECT COUNT(*) AS c FROM property_values WHERE owner_id = ? AND property_id = ?',
+              )
+              .get(thoughtId, propId) as { c: number }
+          ).c;
+        assert.equal(countRows(), 1, 'значение записано');
+
+        // Запись null снимает значение, но строка остаётся (известная семантика).
+        await callWrite(handle.client, ctx.networkId, [
+          { thought_id: thoughtId, properties: { 'Заметка': null } },
+        ]);
+        assert.equal(countRows(), 1, 'null оставляет пустую строку');
+
+        const removed = toolJson<{ property_id: string; deleted: boolean }>(
+          await callOp(handle.client, 'properties.remove', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: thoughtId,
+            key: 'Заметка',
+          }),
+        );
+        assert.equal(removed.deleted, true);
+        assert.equal(removed.property_id, propId);
+        assert.equal(countRows(), 0, 'строка значения удалена целиком');
+
+        const card = toolJson<{ properties: Array<{ property_name?: string }> }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: thoughtId },
+          }),
+        );
+        assert.equal(
+          card.properties.some((p) => p.property_name === 'Заметка'),
+          false,
+          'в карточке свойства больше нет',
+        );
+
+        // Идемпотентность: повторный вызов — no-op без эффекта.
+        const again = toolJson<{ deleted: boolean }>(
+          await callOp(handle.client, 'properties.remove', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: thoughtId,
+            key: 'Заметка',
+          }),
+        );
+        assert.equal(again.deleted, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('etn.properties.set single form coerces stringified bool/number scalars, garbage still rejected (0.5.3)', async () => {
     const ctx = await buildMcpContext();
     try {
