@@ -609,6 +609,7 @@ export function createPublicationsRoutes(deps: RouteDeps): FastifyPluginAsync {
           {
             format: input.format,
             ...(input.with_assets !== undefined ? { with_assets: input.with_assets } : {}),
+            ...(input.archive !== undefined ? { archive: input.archive } : {}),
           },
           req.auth!.user.id,
           resolveUserName,

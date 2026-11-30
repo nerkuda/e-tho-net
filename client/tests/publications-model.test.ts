@@ -380,7 +380,8 @@ describe('публикации: единая навигация, свёрнут�
       'open',
       'delete',
       'read',
-      'exportMd',
+      'exportMdFile',
+      'exportMdArchive',
       'exportHtml',
       'exportPdf',
     ]);

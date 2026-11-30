@@ -1540,8 +1540,19 @@ function publicationMenuItems(publication: Publication): MenuItem[] {
           MENU_SEPARATOR,
         );
         break;
-      case 'exportMd':
-        exportItems.push(menuAction(t('publications.menu.exportMd'), () => void runExport(publication.id, 'md')));
+      case 'exportMdFile':
+        exportItems.push(
+          menuAction(t('publications.menu.exportMdFile'), () =>
+            void runExport(publication.id, 'md', false),
+          ),
+        );
+        break;
+      case 'exportMdArchive':
+        exportItems.push(
+          menuAction(t('publications.menu.exportMdArchive'), () =>
+            void runExport(publication.id, 'md', true),
+          ),
+        );
         break;
       case 'exportHtml':
         exportItems.push(menuAction(t('publications.menu.exportHtml'), () => void runExport(publication.id, 'html')));
@@ -1816,7 +1827,8 @@ export async function createShelf(): Promise<void> {
 /** Меню формата экспорта из рабочей области открытой публикации (2ebacd12). */
 function openWorkspaceExportMenu(publicationId: string, ev: MouseEvent): void {
   showMenuAt(ev.clientX, ev.clientY, [
-    menuAction(t('publications.menu.exportMd'), () => void runExport(publicationId, 'md')),
+    menuAction(t('publications.menu.exportMdFile'), () => void runExport(publicationId, 'md', false)),
+    menuAction(t('publications.menu.exportMdArchive'), () => void runExport(publicationId, 'md', true)),
     menuAction(t('publications.menu.exportHtml'), () => void runExport(publicationId, 'html')),
     menuAction(t('publications.menu.exportPdf'), () => void runPdfExport(publicationId)),
   ]);
@@ -1844,12 +1856,23 @@ async function runPdfExport(publicationId: string): Promise<void> {
   }
 }
 
-/** Экспорт документа публикации: старт джобы → ожидание → сохранение zip. */
-async function runExport(publicationId: string, format: 'md' | 'html'): Promise<void> {
+/**
+ * Экспорт документа публикации: старт джобы → ожидание → сохранение файла.
+ * Markdown — два режима (задача 3335ed37): `archive: false` — один читаемый
+ * .md без вложений, по умолчанию — zip с документом и `assets/`.
+ */
+async function runExport(
+  publicationId: string,
+  format: 'md' | 'html',
+  archive = true,
+): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;
   try {
-    const { job_id } = await etn.publications.export(networkId, publicationId, { format });
+    const { job_id } = await etn.publications.export(networkId, publicationId, {
+      format,
+      ...(archive ? {} : { archive: false }),
+    });
     let job = await etn.system.getJob(job_id);
     for (let attempt = 0; attempt < 60 && job.status !== 'done' && job.status !== 'failed'; attempt += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 250));
@@ -1861,7 +1884,7 @@ async function runExport(publicationId: string, format: 'md' | 'html'): Promise<
     }
     // Тишина после выбора места (задача 77cce0ba, п.4): сообщаем о результате —
     // успех с путём сохранения либо причина сбоя. Отмена диалога — не событие.
-    const name = job.filename ?? `publication.${format}.zip`;
+    const name = job.filename ?? (archive ? `publication.${format}.zip` : 'publication');
     const result = await etn.system.downloadExport(job_id, name);
     if (result.cancelled) return;
     if (result.error !== undefined && result.error !== '') {

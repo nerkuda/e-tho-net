@@ -440,6 +440,13 @@ export interface PublicationExportRequest {
   format: PublicationExportFormat;
   /** Копировать доступные серверу картинки-вложения в `assets/` (по умолчанию да). */
   with_assets?: boolean;
+  /**
+   * Режим markdown-экспорта (задача 3335ed37, ошибка 03705143). `true`
+   * (по умолчанию) — zip с документом и вложениями; `false` — один читаемый
+   * `<slug>.md` без вложений. Одиночный файл возможен только для `md`;
+   * `with_assets: true` вместе с `archive: false` — ошибка валидации.
+   */
+  archive?: boolean;
 }
 
 /** Тело `POST /networks/:networkId/publications/export-batch` (операция 074d7a97). */

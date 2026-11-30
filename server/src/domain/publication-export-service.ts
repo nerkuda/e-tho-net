@@ -7,9 +7,11 @@
  * `buildPublicationExportDocument`): одна сборка даёт и markdown-источники, и
  * HTML-фрагменты, поэтому превью и файл не расходятся ([[#9969e586]]).
  *
- * **Артефакт — всегда zip** (оба формата). Файлы создаются в temp-файле и
- * стримятся `archiver`'ом; инфраструктура джоб НЕ дублируется — готовый
- * файл регистрируется в общем сторе (`registerFinishedFileJob`).
+ * **Zip для HTML и markdown-архива; для markdown-режима «файл» — один
+ * `<slug>.md` без вложений** (задача 3335ed37, ошибка 03705143). Zip
+ * стримится `archiver`'ом, одиночный документ пишется как есть; инфраструктура
+ * джоб НЕ дублируется — готовый файл регистрируется в общем сторе
+ * (`registerFinishedFileJob`).
  *
  * **Детерминизм** ([[#a26135ad]], [[#06874c5d]]): фиксированные метки времени
  * zip-записей, детерминированные имена (slug + суффикс `-<shortid>` при
@@ -18,7 +20,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { createWriteStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Buffer } from 'node:buffer';
@@ -992,15 +994,22 @@ function tempZipPath(jobId: string): string {
   return path.join(os.tmpdir(), `etn-pub-export-${jobId}.zip`);
 }
 
+/** Temp path of a single-file export (same TTL sweep as zip jobs). */
+function tempExportPath(jobId: string, extension: string): string {
+  return path.join(os.tmpdir(), `etn-pub-export-${jobId}.${extension}`);
+}
+
 /**
- * Start a single-publication export job (operation 1f161c74). Result is a zip
- * containing `<slug>.<md|html>` and, with assets, an `assets/` directory.
- * The returned job exposes a TTL download URL and a report with warnings.
+ * Start a single-publication export job (operation 1f161c74). By default the
+ * result is a zip containing `<slug>.<md|html>` and, with assets, an
+ * `assets/` directory; `archive: false` (Markdown only, задача 3335ed37)
+ * yields a single `<slug>.md` with no attachments. The returned job exposes a
+ * TTL download URL and a report with warnings.
  */
 export async function startPublicationExportJob(
   ndb: NetworkDb,
   publicationId: string,
-  opts: { format: PublicationExportFormat; with_assets?: boolean },
+  opts: { format: PublicationExportFormat; with_assets?: boolean; archive?: boolean },
   userId: string,
   resolveUserName: (userId: string) => string | null,
   tokenContext?: AstTokenContext,
@@ -1011,6 +1020,23 @@ export async function startPublicationExportJob(
       entity: 'publication',
       id: publicationId,
     });
+  }
+  // Два режима markdown (задача 3335ed37): `archive: false` — один читаемый
+  // .md без вложений; вложения без архива невозможны, HTML — только архив.
+  const archive = opts.archive !== false;
+  if (!archive && opts.format !== 'md') {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      'A single-file export is supported for Markdown only.',
+      { field: 'format' },
+    );
+  }
+  if (!archive && opts.with_assets === true) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      'with_assets is supported only for archive exports.',
+      { field: 'with_assets' },
+    );
   }
   const document = buildPublicationExportDocument(
     ndb,
@@ -1024,18 +1050,29 @@ export async function startPublicationExportJob(
     ndb,
     document,
     opts.format,
-    opts.with_assets !== false,
+    archive && opts.with_assets !== false,
     '',
     slug,
   );
 
   const jobId = randomUUID();
-  const filePath = tempZipPath(jobId);
-  await writePublicationZip(filePath, artifact.entries);
   const report: PublicationExportReport = {
     publications: [artifact.entry],
     warnings: [],
   };
+  if (!archive) {
+    const main = artifact.entries[0]!;
+    const filePath = tempExportPath(jobId, 'md');
+    writeFileSync(filePath, main.data);
+    return registerFinishedFileJob({
+      filePath,
+      contentType: 'text/markdown; charset=utf-8',
+      filename: main.name,
+      report,
+    });
+  }
+  const filePath = tempZipPath(jobId);
+  await writePublicationZip(filePath, artifact.entries);
   return registerFinishedFileJob({
     filePath,
     contentType: 'application/zip',

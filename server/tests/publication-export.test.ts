@@ -23,6 +23,7 @@ import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
 import { createPublication } from '../src/domain/publication-service.js';
+import { publicationSlug } from '../src/domain/publication-export-service.js';
 import { createAttachmentFile } from '../src/domain/attachment-service.js';
 import type { NetworkDb } from '../src/db/network-db.js';
 import {
@@ -330,6 +331,83 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(md.includes(`](${asset})`), md);
     assert.ok(md.includes(`![gone](${missingUrl})`), md);
     assert.match(md, /Текст раздела/);
+  });
+
+  it('markdown-режим «файл»: один .md без архива и вложений (задача 3335ed37)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    // Доступная картинка-вложение: в режиме «файл» она не попадает в артефакт.
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9]));
+    seedComment(
+      ctx.ndb,
+      a,
+      '## Предисловие\n\nЧитаемый текст.\n\n![pic](' + etnimgUrl(imgPath) + ')',
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      { title: 'Файл', title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' } },
+      ctx.adminId,
+    );
+    const slug = publicationSlug('Файл');
+
+    const res = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/export`,
+      headers: authHeaders(ctx),
+      payload: { format: 'md', archive: false },
+    });
+    assert.equal(res.statusCode, 202);
+    const jobId = (res.json().data as { job_id: string }).job_id;
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    assert.equal(job.filename, `${slug}.md`);
+    assert.equal(job.report?.publications[0]?.status, 'ok');
+    assert.equal(job.report?.publications[0]?.slug, slug);
+    assert.deepEqual(
+      (job.report?.publications[0] as { files?: string[] }).files,
+      [`${slug}.md`],
+      'в режиме «файл» в отчёте только сам документ',
+    );
+
+    const body = await downloadJob(ctx, jobId);
+    assert.ok(
+      !(body[0] === 0x50 && body[1] === 0x4b),
+      'markdown-режим «файл» не должен отдавать zip-байты',
+    );
+    const md = body.toString('utf8');
+    assert.match(md, /^# Файл/);
+    assert.match(md, /## Раздел A/);
+    assert.match(md, /Читаемый текст\./);
+    assert.ok(!md.includes('assets/'), 'вложения в режим «файл» не копируются');
+
+    // Архивный режим на той же публикации — прежний zip с .md и assets/.
+    const archiveJobId = await startExport(ctx, pub.id, 'md');
+    const archiveJob = await getJob(ctx, archiveJobId);
+    assert.equal(archiveJob.filename, `${slug}.zip`);
+    const names = (await listZipEntries(await downloadJob(ctx, archiveJobId))).map((e) => e.fileName);
+    assert.ok(names.includes(`${slug}.md`), names.join(', '));
+    assert.ok(
+      names.some((n) => n.startsWith('assets/') && n.endsWith('.png')),
+      names.join(', '),
+    );
+
+    // Одиночный файл возможен только для markdown.
+    const bad = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/export`,
+      headers: authHeaders(ctx),
+      payload: { format: 'html', archive: false },
+    });
+    assert.equal(bad.statusCode, 422);
   });
 
   it('повторный экспорт без изменений в базе — байтово идентичный zip', async () => {

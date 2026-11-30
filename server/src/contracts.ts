@@ -5792,12 +5792,15 @@ export const RestPublicationExport = defineContract(
     publication_id: z.string().min(1),
     format: z.enum(PUBLICATION_EXPORT_FORMATS),
     with_assets: z.boolean().optional(),
+    /** false — один `<slug>.md` без вложений (только markdown); см. задачу 3335ed37. */
+    archive: z.boolean().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
     publication_id: { from: { kind: 'param', name: 'id' } },
     format: { from: { kind: 'body' }, msg: 'Invalid format (expected md|html).' },
     with_assets: { from: { kind: 'body' } },
+    archive: { from: { kind: 'body' } },
   },
 );
 
@@ -6123,10 +6126,14 @@ export const McpPublicationDeletionCheck = defineContract(
   RestPublicationDeletionCheck.rest,
 );
 
-/** MCP `etn.publications.export` = REST `POST /publications/{id}/export`. */
+/**
+ * MCP `etn.publications.export` = REST `POST /publications/{id}/export`.
+ * Режим «файл/архив» MCP не нужен: там `with_assets` уже выбирает между
+ * текстом документа (`content`) и zip-артефактом, поэтому `archive` снят.
+ */
 export const McpPublicationExport = defineContract(
   'etn.publications.export',
-  RestPublicationExport.schema,
+  RestPublicationExport.schema.omit({ archive: true }),
   RestPublicationExport.rest,
 );
 

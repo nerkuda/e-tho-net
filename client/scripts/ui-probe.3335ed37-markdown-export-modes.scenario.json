@@ -1,0 +1,93 @@
+{
+  "name": "3335ed37-markdown-export-modes",
+  "description": "GUI-проба задачи 3335ed37 (ошибка 03705143): экспорт публикации в Markdown имеет ДВА режима — «файл» (один читаемый .md без вложений) и «архив» (zip с документом и assets/), HTML и PDF прежние. Проверяет: подменю «Экспортировать» в контекстном меню карточки публикации содержит четыре пункта в порядке файл → архив → HTML → PDF; оба markdown-режима реально проходят через IPC клиента (старт джобы → опрос → сохранение в явный путь без диалога): файл-режим даёт `<slug>.md` с markdown-содержимым, архивный — `<slug>.zip`; отчёт архивной джобы содержит сам документ (assets/ появляется только при вложениях). Содержимое сохранённых файлов проверяется после прогона оболочкой (сценарий доказывает маршрут и имена). Требует фикстуры: client/scripts/ui-probe.3335ed37-export-modes-seed.mjs создаёт публикацию «ЭКСПОРТ-ПРОБА» с мыслью «Экспорт-проба» и передаёт её id как {{pubId}}. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.3335ed37-markdown-export-modes.scenario.json --scenario-seed client/scripts/ui-probe.3335ed37-export-modes-seed.mjs",
+  "timeout": 300000,
+  "texts": {
+    "export": { "ru": "Экспортировать", "en": "Export" },
+    "mdFile": { "ru": "Экспорт в Markdown (файл)", "en": "Export to Markdown (file)" },
+    "mdArchive": { "ru": "Экспорт в Markdown (архив)", "en": "Export to Markdown (archive)" },
+    "html": { "ru": "Экспорт в HTML", "en": "Export to HTML" },
+    "pdf": { "ru": "Экспорт в PDF", "en": "Export to PDF" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-view",
+      "expect": "ok",
+      "probe": {
+        "name": "switchView",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[3]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "screen-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "card-visible",
+      "timeout": 40000,
+      "waitFor": "(() => [...document.querySelectorAll('.pub-card .pub-card-title')].some((t) => (t.textContent ?? '') === 'ЭКСПОРТ-ПРОБА'))()"
+    },
+    {
+      "name": "open-menu",
+      "expect": "menu-open",
+      "probe": {
+        "name": "openMenu",
+        "expression": "(() => { const card = [...document.querySelectorAll('.pub-card')].find((c) => (c.querySelector('.pub-card-title')?.textContent ?? '') === 'ЭКСПОРТ-ПРОБА'); if (card === undefined) return 'no-card'; const r = card.getBoundingClientRect(); card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: Math.round(r.left + 12), clientY: Math.round(r.top + 12), button: 2 })); return document.querySelector('.menu') !== null ? 'menu-open' : 'no-menu'; })()"
+      }
+    },
+    {
+      "name": "export-submenu",
+      "expect": "{{text:mdFile}}|{{text:mdArchive}}|{{text:html}}|{{text:pdf}}",
+      "probe": {
+        "name": "exportSubmenu",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const parent = rows.find((r) => (r.querySelector('.menu-item-label')?.textContent ?? '') === '{{text:export}}'); if (parent === undefined) return 'no-parent'; parent.dispatchEvent(new MouseEvent('mouseenter')); const labels = [...document.querySelectorAll('.menu-sub .menu-item-label')].map((e) => e.textContent ?? ''); return labels.join('|'); })()"
+      }
+    },
+    { "name": "close-menu", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "menu-closed",
+      "expect": "closed",
+      "probe": {
+        "name": "menuClosed",
+        "expression": "document.querySelector('.menu') === null ? 'closed' : 'still-open'"
+      }
+    },
+    {
+      "name": "runtime-exports",
+      "expect": "file=ok|archive=ok",
+      "probe": {
+        "name": "runtimeExports",
+        "expression": "(async () => { const api = window.etn; const net = '{{networkId}}'; const pub = '{{pubId}}'; const pick = async (body, target) => { const started = await api.publications.export(net, pub, body); let job = await api.system.getJob(started.job_id); for (let i = 0; i < 80 && job.status !== 'done' && job.status !== 'failed'; i += 1) { await new Promise((r) => setTimeout(r, 250)); job = await api.system.getJob(started.job_id); } if (job.status !== 'done') return 'job-' + job.status; const saved = await api.system.downloadExport(started.job_id, job.filename ?? 'publication', target); if (saved.error !== undefined && saved.error !== '') return 'save-' + saved.error; if (saved.cancelled) return 'cancelled'; if (saved.saved_path !== target) return 'path-' + String(saved.saved_path); const expected = body.archive === false ? '.md' : '.zip'; if (!(job.filename ?? '').endsWith(expected)) return 'name-' + String(job.filename); return 'ok'; }; const file = await pick({ format: 'md', archive: false }, 'C:/R/ETN/.tmp/ui-3335-probe/file.md'); const archive = await pick({ format: 'md' }, 'C:/R/ETN/.tmp/ui-3335-probe/archive.zip'); return 'file=' + file + '|archive=' + archive; })()"
+      }
+    },
+    {
+      "name": "archive-report",
+      "expect": "doc=yes",
+      "probe": {
+        "name": "archiveReport",
+        "expression": "(async () => { const api = window.etn; const started = await api.publications.export('{{networkId}}', '{{pubId}}', { format: 'md' }); let job = await api.system.getJob(started.job_id); for (let i = 0; i < 80 && job.status !== 'done' && job.status !== 'failed'; i += 1) { await new Promise((r) => setTimeout(r, 250)); job = await api.system.getJob(started.job_id); } const files = (job.report?.publications?.[0]?.files ?? []); return files.some((f) => f.endsWith('.md')) ? 'doc=yes' : 'doc=no'; })()"
+      }
+    }
+  ]
+}

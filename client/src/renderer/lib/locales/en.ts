@@ -2169,7 +2169,8 @@ export const en = {
   'publications.page': '%1–%2 of %3',
   /** Контекстное меню публикации. */
   'publications.menu.export': 'Export',
-  'publications.menu.exportMd': 'Export to Markdown',
+  'publications.menu.exportMdFile': 'Export to Markdown (file)',
+  'publications.menu.exportMdArchive': 'Export to Markdown (archive)',
   'publications.menu.exportHtml': 'Export to HTML',
   'publications.menu.exportPdf': 'Export to PDF',
   // Тост-уведомления экспорта (задача 77cce0ba, п.4): успех с путём и сбой с
