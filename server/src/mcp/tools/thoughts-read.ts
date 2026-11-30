@@ -40,7 +40,6 @@ import {
   omitEmptyContainers,
   projectLinkRow,
   projectThoughtRows,
-  stripStructuralLinkProperties,
 } from '../../domain/response-projection.js';
 import { getThoughtType, resolveThoughtTypeIdByName } from '../../domain/thought-type-service.js';
 import { getEffectiveViewsForThought } from '../../domain/thought-type-views-service.js';
@@ -560,7 +559,8 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         'property values: out-of-type ones in the effective per-thought order, type ones in the order ' +
         'of the query (the order is set by the type bindings, see ' +
         '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
-        'chain, the card is not empty). Structural "Parents"/"Children" are not returned — their counts are in `meta`. ' +
+        'chain, the card is not empty). Structural "Parents"/"Children" stay in `properties` as counters ' +
+        'only (`count`, no targets); the same numbers are in `meta`. ' +
         '`meta.deletion_blocks` — deletion blocks. ' +
         '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
         '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +
@@ -622,10 +622,10 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         // вложенный тип карточки — `name` + `description`, без визуальных
         // полей. Полное определение — в `etn.types.list`.
         const type = toCardThoughtType(rawType);
-        // 0.8.3 (требование «Карточка отдаёт связи счётчиками»): структурные
-        // «Родители»/«Потомки» из `properties` не возвращаются — их числа уже
-        // в `meta.parents_count`/`children_count` и в `meta.link_stats`.
-        const cardProperties = stripStructuralLinkProperties({ properties }).properties;
+        // 0.17.1 (задача 2d48584f, ошибка 3e4acdc4): структурные «Родители»/
+        // «Потомки» остаются в `properties` счётчиками (`count`, без целей);
+        // агент видит их как обычные свойства. Числа дублируются в
+        // `meta.parents_count`/`children_count` и `meta.link_stats`.
         // Keep the response envelope identical between views — only the
         // thought-level fields differ. `type`, `properties` and `meta` were
         // never affected by the O12 projection change.
@@ -633,7 +633,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         return {
           ...projected,
           type,
-          properties: cardProperties,
+          properties,
           meta: deals === null ? meta : { ...meta, ...deals },
         };
       }),
@@ -653,7 +653,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         'collapsed) + `missing[]`. An unresolvable id (including a short prefix — ' +
         'not found or ambiguous) goes to `missing[]` instead of rejecting the whole batch. ' +
         'The card carries the thought, the embedded type (`name` + `description`), ' +
-        'properties (without structural "Parents"/"Children" — their counts are in `meta`), `meta.link_stats` ' +
+        'properties (structural "Parents"/"Children" — counters only: `count`, no targets), `meta.link_stats` ' +
         '(counters with link type names), ' +
         'the full-text `comment_preview` and `meta.views` — ' +
         'the effective view set for each thought (type + out-of-type with `scope`). ' +
@@ -684,14 +684,13 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         // 0.8.3: вложенный тип карточки — `name` + `description` без
         // визуальных полей (требование «Каталоги типов в ответах
         // read-инструментов»), поэтому иконку типа больше не санитайзим.
-        // Структурные «Родители»/«Потомки» из `properties` убираем: их числа
-        // уже в `meta` (требование «Карточка отдаёт связи счётчиками»).
-        const sanitizedItems = result.items.map((card) =>
-          stripStructuralLinkProperties({
-            ...withSanitizedIcon(card),
-            type: toCardThoughtType(card.type),
-          }),
-        );
+        // Структурные «Родители»/«Потомки» остаются в `properties` счётчиками
+        // (0.17.1, задача 2d48584f, ошибка 3e4acdc4): значения не перечисляются,
+        // числа дублируются в `meta`.
+        const sanitizedItems = result.items.map((card) => ({
+          ...withSanitizedIcon(card),
+          type: toCardThoughtType(card.type),
+        }));
         // `meta.views` (задача c1fa71d4) — собирается внутри `getThoughtMeta`,
         // которую зовёт `getThoughtsByIdsResolved` (домен, требование eaca1253).
         // Дополнительной обвязки здесь не требуется — `card.meta.views` уже

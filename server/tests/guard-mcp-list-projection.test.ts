@@ -12,8 +12,9 @@
  *   * дублей тела постоянного комментария (текст едет один раз).
  *
  * Сторож 0.8.3 (задача 8b8f8123, блок в конце файла) добавляет проверки
- * облегчённых карточек и справочников: структурные «Родители»/«Потомки» не
- * возвращаются в `properties` карточки, `meta.link_stats` несёт имена типов
+ * облегчённых карточек и справочников: структурные «Родители»/«Потомки» в
+ * `properties` карточки — только счётчики (`count`, без целей; 0.17.1,
+ * задача 2d48584f), `meta.link_stats` несёт имена типов
  * связей рядом с id (без отдельного справочника), справочники списков — только
  * `id`+`name`(+`icon`), а каталог `etn.types.list` — без повторов структурных
  * свойств и без сервисных полей привязок.
@@ -208,9 +209,16 @@ function insertLink(
 function seedFixture(ctx: McpTestContext): Fixture {
   const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
   const userId = ctx.adminId;
-  const versionTypeId = insertThoughtType(ndb, 'версия', userId);
-  const sectionTypeId = insertThoughtType(ndb, 'раздел', userId);
-  const instructionTypeId = insertThoughtType(ndb, 'инструкция', userId);
+  // Пользовательские типы наследуют свойства корневого типа (L21): так они
+  // получают и структурные «Родители»/«Потомки» — счётчики в карточке.
+  const rootTypeId = (
+    ndb.prepare('SELECT id FROM thought_types WHERE is_root = 1').get() as { id: string }
+  ).id;
+  const versionTypeId = insertThoughtType(ndb, 'версия', userId, { parentId: rootTypeId });
+  const sectionTypeId = insertThoughtType(ndb, 'раздел', userId, { parentId: rootTypeId });
+  const instructionTypeId = insertThoughtType(ndb, 'инструкция', userId, {
+    parentId: rootTypeId,
+  });
 
   // Отбор у типа «версия» — чтобы `etn.views.run` вернул непустую страницу.
   ndb
@@ -449,7 +457,8 @@ function responseBytes(result: ClientCallToolResult): number {
  * Против первой редакции 0.8.3 (resolve=3271, subgraph=5221,
  * networks.structure=1681, types.list=3856) ответы облегчены задачей 8b8f8123:
  * справочники типов в списках стали худыми (id+name+icon), из карточек ушли
- * структурные «Родители»/«Потомки», `link_stats` перешёл на единственный
+ * структурные «Родители»/«Потомки» (в 0.17.1 возвращены счётчиками — задача
+ * 2d48584f), `link_stats` перешёл на единственный
  * формат с именами типов, а `types.list` перестал повторять структурные
  * свойства в каждом типе. Ранее `networks.structure` уменьшился
  * (1704 → 1681): из разделов ушли
@@ -462,6 +471,10 @@ function responseBytes(result: ClientCallToolResult): number {
  * 0.15.4 (ошибка bb862b8d): `conventions` возвращаются всегда (спека
  * f13c1f0f) — на этой фикстуре networks.structure=1595 Б (было 1562).
  *
+ * 0.17.1 (задача 2d48584f): карточки get/resolve снова несут структурные
+ * «Родители»/«Потомки» счётчиками — на этой фикстуре resolve=5796 Б (2 карточки),
+ * порог поднят с 5000 до 8200 (факт × ~1,4).
+ *
  * Пороги — «факт × ~1,4», чтобы правка с ожидаемым ростом данных не краснила
  * зря, а утечка визуальных/сервисных полей или возврат пустых контейнеров
  * (рост на десятки процентов) роняла сторож. Ориентир критериев приёмки
@@ -470,7 +483,7 @@ function responseBytes(result: ClientCallToolResult): number {
 const RESPONSE_BUDGET_BYTES = {
   search: 800,
   viewsRun: 1400,
-  resolve: 5000,
+  resolve: 8200,
   neighbors: 1700,
   subgraph: 7500,
   instructions: 600,
@@ -790,7 +803,7 @@ describe('guard: худые перечни MCP — инструкции/structur
 // ===========================================================================
 
 describe('guard: карточки, справочники и каталог типов (задача 8b8f8123)', { skip: !nativeAvailable() }, () => {
-  it('карточка без structural-properties, link_stats с именами, справочники id+name(+icon), types.list без повторов', async () => {
+  it('карточка со счётчиками structural, link_stats с именами, справочники id+name(+icon), types.list без повторов', async () => {
     const ctx = await buildMcpContext();
     try {
       const fixture = seedFixture(ctx);
@@ -821,16 +834,21 @@ describe('guard: карточки, справочники и каталог ти
           thought_types: Record<string, Record<string, unknown>>;
         };
         const card = resolve.items[0]!;
-        // 1. Структурные «Родители»/«Потомки» из `properties` не возвращаются.
-        const cardProps = card.properties as Array<{ structural?: boolean }>;
+        // 1. Структурные «Родители»/«Потомки» — счётчики без значений (2d48584f).
+        const cardProps = card.properties as Array<{
+          structural?: boolean;
+          count?: number;
+          value?: unknown;
+          targets?: unknown;
+        }>;
         assert.ok(Array.isArray(cardProps), 'resolve: properties — массив');
         assert.ok(cardProps.length > 0, 'resolve: непустой набор свойств');
-        for (const p of cardProps) {
-          assert.notEqual(
-            p.structural,
-            true,
-            'resolve: структурное свойство-связь не должно возвращаться',
-          );
+        const cardStructural = cardProps.filter((p) => p.structural === true);
+        assert.ok(cardStructural.length >= 2, 'resolve: структурные счётчики присутствуют');
+        for (const p of cardStructural) {
+          assert.equal(typeof p.count, 'number', 'resolve: у структурного свойства есть count');
+          assert.equal('value' in p, false, 'resolve: структурное свойство без значений');
+          assert.equal('targets' in p, false, 'resolve: структурное свойство без целей');
         }
         // 2. `meta.link_stats` — единственный формат, у каждой записи имена.
         const stats = (
@@ -873,8 +891,11 @@ describe('guard: карточки, справочники и каталог ти
           network_id: ctx.networkId,
           thought_id: fixture.richId,
         })) as Record<string, unknown>;
-        for (const p of got.properties as Array<{ structural?: boolean }>) {
-          assert.notEqual(p.structural, true, 'get: структурное свойство-связь не должно возвращаться');
+        const gotStructural = (got.properties as Array<{ structural?: boolean; count?: number }>)
+          .filter((p) => p.structural === true);
+        assert.ok(gotStructural.length >= 2, 'get: структурные счётчики присутствуют');
+        for (const p of gotStructural) {
+          assert.equal(typeof p.count, 'number', 'get: у структурного свойства есть count');
         }
         const gotStats = (got.meta as { link_stats: { stats: Array<Record<string, unknown>> } })
           .link_stats.stats;

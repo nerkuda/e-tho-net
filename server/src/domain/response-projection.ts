@@ -206,6 +206,10 @@ export function omitEmptyContainers<T>(payload: T): T {
  * (в них те же числа), дубль в `properties` недопустим. Скалярные и
  * типизированные свойства-связи сохраняются — их агент не может получить
  * иначе.
+ *
+ * Карточки `etn.thoughts.get`/`resolve` с 0.17.1 (задача 2d48584f) этот
+ * стриппер НЕ применяют: там структурные «Родители»/«Потомки» отдаются
+ * счётчиками `count` (значения не перечисляются).
  */
 export function stripStructuralLinkProperties<T extends { properties?: unknown }>(row: T): T {
   const props = row.properties;
