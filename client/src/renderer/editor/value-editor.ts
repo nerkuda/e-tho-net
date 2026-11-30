@@ -1920,7 +1920,8 @@ export function buildLinkValueEditor(opts: {
    * определения свойства, а при отборе по типам цели тип новой мысли
    * предустановлен первым типом из списка (в диалоге его можно сменить).
    */
-  const openPicker = (): void => {
+  const openPicker = (prefill?: string): void => {
+    const typed = prefill?.trim() ?? '';
     void pickThoughtsDialog({
       networkId,
       allowCreate: true,
@@ -1928,6 +1929,9 @@ export function buildLinkValueEditor(opts: {
       searchTypeIds: filterIds,
       defaultNewThoughtTypeId: filterIds[0] ?? null,
       selectedIds: current,
+      // Enter без подходящих вариантов (ошибка ff179cda): набранное имя и
+      // известный по определению свойства тип уже заполнены в диалоге.
+      ...(typed === '' ? {} : { prefillText: typed }),
       title: t('valueEditor.title.selectCreateThought'),
       applyLabel: t('actions.select'),
     }).then(async (result) => {
@@ -2067,6 +2071,14 @@ export function buildLinkValueEditor(opts: {
     sources.push(linkSearchSource(networkId, filterIds));
     wireSuggest(addInput, {
       sources,
+      // Вариантов живого поиска нет, а имя набрано — открываем стандартный
+      // диалог добавления с предзаполненным именем (ошибка ff179cda). Поле
+      // очищаем до открытия: набранное ушло в диалог, а уход фокуса в него не
+      // должен озвучивать «не добавлено» под самим диалогом.
+      onEmptyEnter: (query: string) => {
+        addInput.value = '';
+        openPicker(query);
+      },
       onPick: (entry: { value: string }) => {
         const id = entry.value;
         addInput.value = '';

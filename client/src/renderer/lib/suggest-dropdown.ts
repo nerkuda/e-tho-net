@@ -196,6 +196,13 @@ export interface WireSuggestOptions {
    */
   pickFirstOnEnter?: boolean;
   /**
+   * Enter по непустому тексту, когда у списка НЕТ строк (подходящих вариантов
+   * нет): обработчик вызывающего открывает диалог добавления. Поле-мысль
+   * предзаполняет в нём набранное имя (ошибка ff179cda). Событие потребляется;
+   * без обработчика Enter остаётся свободным — прежнее поведение.
+   */
+  onEmptyEnter?: (query: string) => void;
+  /**
    * Нижняя граница ширины списка, px (по умолчанию нет — список не уже поля и
    * не шире 320px). Поле «Свойство связи» просит список заметно шире узкого
    * поля ввода, иначе имена сторон и пары связи не помещаются (ошибка
@@ -779,7 +786,27 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     close();
   };
   const onKey = (event: KeyboardEvent): void => {
-    if (list === null) return;
+    if (list === null) {
+      // Список закрыт: вариантов нет либо ответ пуст. Для поля-мысли Enter по
+      // набранному имени — повод открыть диалог добавления (ошибка ff179cda);
+      // без обработчика Enter остаётся свободным (прежнее поведение).
+      if (
+        event.key === 'Enter' &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        opts.onEmptyEnter !== undefined
+      ) {
+        const typed = input.value.trim();
+        // Токен отбора (`$…`) — значение поля, а не имя мысли: Enter оставляем
+        // обработчику поля, диалог добавления не открываем.
+        if (typed !== '' && !typed.startsWith('$')) {
+          event.preventDefault();
+          opts.onEmptyEnter(typed);
+        }
+      }
+      return;
+    }
     if (event.key === 'Tab') {
       // Tab — не клавиша списка: подсказка закрывается, а фокус уходит дальше
       // обычным порядком диалога. Нажатие НЕ гасим (`preventDefault` отменил бы
@@ -848,7 +875,16 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey) {
       // Enter (и Ctrl+Enter) выбирает выделенную строку — как и остальные
       // выпадашки клиента; без выделения побеждает первая выбираемая.
-      if (rowEntries.length === 0) return;
+      if (rowEntries.length === 0) {
+        // Вариантов нет: у поля-мысли это повод открыть диалог добавления с
+        // набранным именем (ошибка ff179cda), а не оставить ввод без реакции.
+        const typed = input.value.trim();
+        // Токен отбора (`$…`) диалог добавления не открывает (см. ветку выше).
+        if (typed === '' || typed.startsWith('$') || opts.onEmptyEnter === undefined) return;
+        event.preventDefault();
+        opts.onEmptyEnter(typed);
+        return;
+      }
       const index = cursor ?? (opts.pickFirstOnEnter === false ? null : firstSelectable());
       if (index === null) return;
       const entry = rowEntries[index];

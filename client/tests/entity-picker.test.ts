@@ -562,6 +562,127 @@ describe('entity-picker: встроенное комбо', () => {
   });
 });
 
+describe('entity-picker: Enter по имени без вариантов открывает диалог (ошибка ff179cda)', () => {
+  /** Событие клавиши для диспетчера сочетаний. */
+  function keyOf(key: string): any {
+    return {
+      key,
+      code: key,
+      shiftKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      repeat: false,
+      defaultPrevented: false,
+      preventDefault(): void {
+        this.defaultPrevented = true;
+      },
+    };
+  }
+
+  it('чип-поле-мысль: пикер получает набранное имя, его ответ становится значением', async () => {
+    installShim();
+    const calls: Array<{ managed: readonly string[]; prefill?: string }> = [];
+    const changes: string[][] = [];
+    const field = buildEntityChipField({
+      getValues: () => [],
+      onChange: (values) => changes.push([...values]),
+      loadOptions: () => [],
+      pickerOnEnter: true,
+      picker: {
+        label: 'Выбрать мысль',
+        open: async (managed, prefill) => {
+          calls.push({ managed, prefill });
+          return ['new-thought'];
+        },
+      },
+    });
+    const inner = findByClass(field.root as unknown as ShimElement, 'entity-chip-field-inner');
+    assert.ok(inner !== undefined, 'рамка чип-поля есть');
+    const input = findByClass(inner!, 'entity-chip-input');
+    assert.ok(input !== undefined, 'строка ввода чип-поля есть');
+    inner!.emit('focusin', {});
+    input!.value = '  Новая мысль  ';
+    assert.equal(
+      dispatchKeyEvent(keyOf('Enter') as KeyboardEvent),
+      true,
+      'Enter разобран контекстом поля',
+    );
+    await flush();
+    await flush();
+    assert.deepEqual(calls, [{ managed: [], prefill: 'Новая мысль' }], 'пикер открыт с именем');
+    assert.deepEqual(changes, [['new-thought']], 'ответ пикера лёг в значение поля');
+    inner!.emit('focusout', {});
+  });
+
+  it('чип-поле: токен отбора по Enter остаётся значением, пикер не открывается', async () => {
+    installShim();
+    const calls: string[] = [];
+    const changes: string[][] = [];
+    const field = buildEntityChipField({
+      getValues: () => [],
+      onChange: (values) => changes.push([...values]),
+      loadOptions: () => [],
+      pickerOnEnter: true,
+      picker: {
+        label: 'Выбрать мысль',
+        open: async (_managed, prefill) => {
+          calls.push(prefill ?? '');
+          return ['new-thought'];
+        },
+      },
+    });
+    const inner = findByClass(field.root as unknown as ShimElement, 'entity-chip-field-inner');
+    const input = findByClass(inner!, 'entity-chip-input');
+    inner!.emit('focusin', {});
+    input!.value = '$today';
+    assert.equal(dispatchKeyEvent(keyOf('Enter') as KeyboardEvent), true, 'Enter разобран контекстом поля');
+    await flush();
+    assert.deepEqual(calls, [], 'пикер для токена не открывается');
+    assert.deepEqual(changes, [['$today']], 'токен лёг в значение поля');
+    inner!.emit('focusout', {});
+  });
+
+  it('комбо-мысль: Enter без вариантов открывает пикер с набранным именем', async () => {
+    installShim();
+    const saved = (globalThis as any).window.etn;
+    (globalThis as any).window.etn = {
+      thoughts: { findDuplicates: async () => [], resolve: async () => [] },
+    };
+    try {
+      const calls: Array<{ managed: readonly string[]; prefill?: string }> = [];
+      const changes: Array<string | null> = [];
+      const combo = buildEntityCombo({
+        networkId: 'n',
+        kind: 'thoughts',
+        value: null,
+        picker: {
+          label: 'Выбрать мысль',
+          open: async (managed, prefill) => {
+            calls.push({ managed, prefill });
+            return ['new-thought'];
+          },
+        },
+        onChange: (id) => changes.push(id),
+      });
+      const { input } = parts(combo);
+      input.emit('focus');
+      await flush();
+      input.value = 'Новая мысль';
+      input.emit('input');
+      await flush();
+      input.emit('keydown', keyOf('Enter'));
+      await flush();
+      await flush();
+      assert.deepEqual(calls, [{ managed: [], prefill: 'Новая мысль' }], 'пикер открыт с именем');
+      assert.deepEqual(changes, ['new-thought'], 'единственное значение — id из диалога');
+      combo.dispose();
+    } finally {
+      (globalThis as any).window.etn = saved;
+    }
+  });
+});
+
 describe('entity-picker: поле одиночного выбора — заполнено = только просмотр (ba2f57d3)', () => {
   it('пустое значение: строка живого поиска и каретка видны, облачка нет', () => {
     installShim();

@@ -820,6 +820,53 @@ describe('suggest-dropdown: строка-мысль — облачко обще�
     assert.deepEqual(w.picked, [{ value: 'y', label: 'Доступно' }]);
   });
 
+  it('onEmptyEnter: Enter без вариантов отдаёт набранное имя диалогу (ошибка ff179cda)', async () => {
+    const { input } = installShim();
+    const picked: SuggestEntry[] = [];
+    const opened: string[] = [];
+    wireSuggest(input as unknown as HTMLInputElement, {
+      sources: [{ when: 'typed', load: () => [] }],
+      onEmptyEnter: (query) => opened.push(query),
+      onPick: (entry) => picked.push(entry),
+    });
+    input.value = '  Новая мысль  ';
+    await openBy(() => input.emit('input'));
+    const enter = key('Enter');
+    input.emit('keydown', enter);
+    assert.ok(enter.defaultPrevented, 'Enter потреблён полем-мыслью');
+    assert.deepEqual(opened, ['Новая мысль'], 'диалог получает набранное имя без пробелов');
+    assert.deepEqual(picked, [], 'сырой текст значением не становится');
+  });
+
+  it('onEmptyEnter не трогает токен отбора ($…): он остаётся значением поля', async () => {
+    const { input } = installShim();
+    const opened: string[] = [];
+    wireSuggest(input as unknown as HTMLInputElement, {
+      sources: [{ when: 'typed', load: () => [] }],
+      onEmptyEnter: (query) => opened.push(query),
+      onPick: () => undefined,
+    });
+    input.value = '$today';
+    await openBy(() => input.emit('input'));
+    const enter = key('Enter');
+    input.emit('keydown', enter);
+    assert.equal(enter.defaultPrevented, false, 'Enter токена не потреблён выпадашкой');
+    assert.deepEqual(opened, [], 'диалог добавления для токена не открывается');
+  });
+
+  it('onEmptyEnter не зовётся, когда подходящие варианты есть', async () => {
+    const { input } = installShim();
+    const opened: string[] = [];
+    wireSuggest(input as unknown as HTMLInputElement, {
+      sources: [{ when: 'always', load: () => [{ value: 'a', label: 'А' }] }],
+      onEmptyEnter: (query) => opened.push(query),
+      onPick: () => undefined,
+    });
+    await openBy(() => input.emit('focus'));
+    input.emit('keydown', key('Enter'));
+    assert.deepEqual(opened, [], 'строка выбрана из списка — диалог не нужен');
+  });
+
   it('pickFirstOnEnter=false: Enter по свободному тексту не выбирает', async () => {
     const { input, body } = installShim();
     const picked: SuggestEntry[] = [];

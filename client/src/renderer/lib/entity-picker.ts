@@ -1159,7 +1159,22 @@ export interface EntityChipFieldOptions {
    * подмножество, возвращает его замену (`null` — отмена); чипы-токены
    * сохраняются.
    */
-  picker?: { label: string; open(managed: readonly string[]): Promise<string[] | null> };
+  picker?: {
+    label: string;
+    /**
+     * Модальный пикер: получает управляемое подмножество и возвращает его
+     * замену (`null` — отмена). `prefill` — набранное имя для предзаполнения
+     * диалога добавления (Enter без вариантов, ошибка ff179cda).
+     */
+    open(managed: readonly string[], prefill?: string): Promise<string[] | null>;
+  };
+  /**
+   * Значения поля — сущности с пикером (`picker`): Enter по набранному имени,
+   * когда подходящий вариант не выбран, открывает пикер с предзаполненным
+   * именем (ошибка ff179cda), а не кладёт сырой текст в значение. Включают
+   * поля-МЫСЛИ (свойство-связь, значения отборов, корни поддеревьев).
+   */
+  pickerOnEnter?: boolean;
   /**
    * Приглашение непустого поля. Поле выбора сущностей едино с полем значения
    * свойства-связи в редакторе мысли (0.10.1, приёмка №2): пусто — `placeholder`
@@ -1433,6 +1448,30 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
     renderChips();
   };
 
+  /**
+   * Пикер с предзаполненным именем (ошибка ff179cda): Enter по набранному
+   * имени без выбранного варианта открывает диалог добавления мысли, а не
+   * кладёт сырой текст в значение. Возвращённый набор сливается с токенами
+   * поля — та же семантика замены управляемых значений, что у кнопки «…».
+   */
+  const pickWithPrefill = (query: string): void => {
+    const picker = opts.picker;
+    const typed = query.trim();
+    if (picker === undefined || typed === '' || disabled) return;
+    // Набранное имя ушло в диалог: поле очищаем до открытия, иначе уход
+    // фокуса в модальное окно озвучил бы «не добавлено» под открытым диалогом.
+    const managed = opts.getValues().filter((value) => !value.startsWith('$'));
+    input.value = '';
+    void picker
+      .open(managed, typed)
+      .then((next) => {
+        if (next === null) return;
+        const kept = opts.getValues().filter((value) => value.startsWith('$'));
+        opts.onChange([...kept, ...next]);
+        renderChips();
+      });
+  };
+
   const mapOptions = (options: EntityOption[]): SuggestEntry[] => {
     for (const opt of options) byId.set(opt.id, opt);
     // Множественный режим: чекбокс строки отражает текущий набор значений
@@ -1485,6 +1524,14 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
   const contextId = `entity-chip-field-${(chipFieldContextSeq += 1)}`;
   const handleCommitKey = (event: KeyboardEvent): boolean => {
     if (event.key !== 'Enter' || event.shiftKey) return false;
+    // Поле-мысль: набранное имя без выбранного варианта ведёт в диалог
+    // добавления (ошибка ff179cda), а не становится сырым значением. Токен
+    // отбора (`$…`) остаётся значением поля — пикер ему не нужен.
+    const typed = input.value.trim();
+    if (opts.pickerOnEnter === true && typed !== '' && !typed.startsWith('$')) {
+      pickWithPrefill(typed);
+      return true;
+    }
     commit(input.value);
     return true;
   };
@@ -2130,13 +2177,13 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
    * строки свойств-связей), поэтому запрещённые варианты в диалоге не
    * предлагаются.
    */
-  function openPicker(): void {
+  function openPicker(prefill?: string): void {
     if (disabled) return;
     // Свой пикер вызывающего (например, стандартный `pickThoughtsDialog`) —
     // сильнее встроенного `pickEntitiesModal` (блокер п.19): диалог выбора
     // единственного значения должен совпадать с чип-полем.
     if (opts.picker !== undefined) {
-      void opts.picker.open(current !== null ? [current] : []).then((ids) => {
+      void opts.picker.open(current !== null ? [current] : [], prefill).then((ids) => {
         if (ids === null) return;
         commitValue(ids[0] ?? null);
       });
@@ -2334,6 +2381,11 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
   handle = wireSuggest(input, {
     sources,
     minWidth: opts.dropdownMinWidth ?? 0,
+    // Мысль: Enter без подходящих вариантов открывает диалог добавления с
+    // набранным именем (ошибка ff179cda) — значение поля всегда id мысли.
+    ...(opts.kind === 'thoughts' && opts.picker !== undefined
+      ? { onEmptyEnter: (query: string) => openPicker(query) }
+      : {}),
     onPick: (entry) => {
       if (entry.value === CREATE_ROW_ID) {
         void runCreate(lastQuery);
