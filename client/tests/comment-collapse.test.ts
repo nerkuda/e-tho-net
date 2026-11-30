@@ -228,6 +228,23 @@ describe('сворачивание разделов комментария (edit
     );
     assert.equal(markerById(view, 'h2#1')?.parent, hostRail);
     assert.equal(markerById(view, 'n#1')?.parent, hostRail);
+    // Отступ индикатора — половина кегля якоря (ошибка bc213135): уровень
+    // заголовка задаёт класс, списки/цитаты остаются на базовом кегле.
+    assert.equal(
+      markerById(view, 'h2#1')?.classList.contains('md-collapse-toggle--h2'),
+      true,
+      'индикатор H2 получает отступ по кеглю заголовка',
+    );
+    assert.equal(
+      markerById(view, 'h3#1')?.classList.contains('md-collapse-toggle--h3'),
+      true,
+      'индикатор H3 получает свой отступ',
+    );
+    assert.equal(
+      markerById(view, 'n#1')?.classList.contains('md-collapse-toggle--h2'),
+      false,
+      'вложенный блок — базовый кегль, уровень заголовка ему не навязан',
+    );
     assert.equal(
       markerById(view, 'n#1')?.style.top,
       '40px',

@@ -282,6 +282,17 @@ function walkElements(
   step(root);
 }
 
+/**
+ * Уровень заголовка-якоря для отступа индикатора (ошибка bc213135): треугольник
+ * центрируется по первому слову, а кегль заголовка масштабирован от базового
+ * (h1 2em … h6 0.67em). Класс `md-collapse-toggle--h{1-6}` задаёт CSS
+ * отступ-половину этого кегля; вложенные списки и цитаты — базовый кегль.
+ */
+function addAnchorLevelClass(btn: HTMLElement, sectionId: string): void {
+  const level = /^h([1-6])#/.exec(sectionId);
+  if (level !== null) btn.classList.add(`md-collapse-toggle--h${level[1]}`);
+}
+
 /** id мысли-источника блока трансклюзии (`data-transclusion-source`), либо `null`. */
 function transclusionSourceId(node: HTMLElement): string | null {
   // Реальный DOM отдаёт camelCase-ключ `transclusionSource`; DOM-шим тестов
@@ -456,6 +467,7 @@ export function decorateCommentView(
       apply();
     });
     btn.dataset.collapseId = section.id;
+    addAnchorLevelClass(btn, section.id);
     // Ключ области сворачивания (путь вставки; пусто — своё поле): id разделов
     // позиционные и повторяются между блоками трансклюзий — различает их область.
     btn.dataset.collapseScope = scopeKey;
@@ -820,6 +832,7 @@ class CollapseGutterMarker extends GutterMarker {
       });
     });
     btn.dataset.collapseId = this.id;
+    addAnchorLevelClass(btn, this.id);
     return btn;
   }
 }

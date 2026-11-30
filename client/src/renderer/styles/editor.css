@@ -2781,6 +2781,45 @@ li.task-list-item.is-overdue .wiki-link-date {
      полосе. Специфичность правил `.ui-btn--*` выше — гасим padding точечно. */
   padding: 0 !important;
   color: var(--text-dim);
+  /* Ошибка bc213135: треугольник стоит не вплотную к верхнему краю строки-якоря,
+     а с отступом в половину кегля текста-якоря — строго посреди первого слова,
+     и на короткой строке, и на длинной с переносами. Кегль наследуется от текста
+     поля (просмотр — `comment-view`/`md-field-view`, правка — `--md-font-size`
+     редактора), поэтому `em` здесь — доля именно кегля текста. Заголовки
+     масштабированы от базы (h1 2em … h6 0.67em) — им отступ задают классы
+     `--h{1-6}` ниже; списки/цитаты остаются на базовом кегле. */
+  --collapse-offset: 0.5em;
+  margin-block-start: var(--collapse-offset);
+}
+
+/* Кегль индикатора — кегль текста, а не плотность иконочной кнопки: от него
+   считается `--collapse-offset`. */
+.md-collapse-toggle.ui-btn {
+  font-size: inherit;
+}
+
+.md-collapse-toggle--h1 {
+  --collapse-offset: 1em;
+}
+
+.md-collapse-toggle--h2 {
+  --collapse-offset: 0.75em;
+}
+
+.md-collapse-toggle--h3 {
+  --collapse-offset: 0.585em;
+}
+
+.md-collapse-toggle--h4 {
+  --collapse-offset: 0.5em;
+}
+
+.md-collapse-toggle--h5 {
+  --collapse-offset: 0.415em;
+}
+
+.md-collapse-toggle--h6 {
+  --collapse-offset: 0.335em;
 }
 
 .md-collapse-toggle .icon {
@@ -2810,7 +2849,9 @@ li.task-list-item.is-overdue .wiki-link-date {
 .md-collapse-rail .md-collapse-toggle {
   position: absolute;
   inset-inline-start: 0;
-  margin: 0;
+  /* Только горизонтальные поля: `margin: 0` сбросил бы верхний отступ
+     индикатора (половина кегля якоря, ошибка bc213135). */
+  margin-inline: 0;
   pointer-events: auto;
 }
 
