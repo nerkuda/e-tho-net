@@ -60,6 +60,23 @@ export const en = {
   'action.scope.global': 'Global',
   /** "Panel level" action scope name (panel selection keys after F6). */
   'action.scope.panelLevel': 'Panel level',
+  // Panel commands (task d08bb4b0): scope names in the command palette.
+  /** "Thought map" panel. */
+  'action.scope.panelMap': 'Thought map',
+  /** "Structures" panel. */
+  'action.scope.panelStructures': 'Structures',
+  /** "Diary" panel. */
+  'action.scope.panelChronicle': 'Diary',
+  /** "Publications" panel. */
+  'action.scope.panelPublications': 'Publications',
+  /** "Events" panel. */
+  'action.scope.panelActivity': 'Events',
+  /** Action name "add a parent thought" (palette, map). */
+  'action.thought.addParent': 'Add parent thought',
+  /** Action name "add a child thought" (palette, map). */
+  'action.thought.addChild': 'Add child thought',
+  /** Action name "pin or unpin the thought" (thought menu). */
+  'action.thought.togglePinned': 'Pin or unpin thought',
   /** Action name "paste thought" (Ctrl+V on the map and in structures). */
   'action.app.pasteThought': 'Paste thought',
   /** Action name "open the keyboard shortcuts editor" (Ctrl+F2). */
@@ -827,6 +844,20 @@ export const en = {
   'shortcutEditor.group.screens': 'Screens and settings',
   /** Группа «Текст публикации» (ревизия 2026-11-28, п. 4). */
   'shortcutEditor.group.publicationDocument': 'Publication text',
+  /** Группа «Создание мыслей» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtCreate': 'Creating thoughts',
+  /** Группа «Текущая мысль» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtEdit': 'Current thought',
+  /** Группа «Обслуживание мысли» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtView': 'Thought maintenance',
+  /** Группа «Отборы карты» (задача d08bb4b0). */
+  'shortcutEditor.group.mapViews': 'Map views',
+  /** Группа «Публикации» (задача d08bb4b0). */
+  'shortcutEditor.group.publications': 'Publications',
+  /** Diary group (task d08bb4b0). */
+  'shortcutEditor.group.chronicle': 'Diary',
+  /** Events group (task d08bb4b0). */
+  'shortcutEditor.group.activity': 'Events',
   /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
   'shortcutEditor.tab.1': 'Tab 1',
   'shortcutEditor.tab.2': 'Tab 2',
@@ -890,9 +921,16 @@ export const en = {
   /** Подсказка клавиш в футере палитры; `%1` — действующее сочетание «Настроить». */
   'commandPalette.footerHint': '↑↓ select · Enter run · %1 configure shortcut · Esc close',
   /** Причина отказа: Enter на недоступном действии. */
-  'commandPalette.enterUnavailable': 'The action is unavailable in the current context',
-  /** Пометка недоступного локального действия: имя контекста. */
-  'commandPalette.unavailable': 'unavailable in the “%1” context',
+  'commandPalette.enterUnavailable': 'The action is currently unavailable',
+  /**
+   * Positive note for a local action outside its place (revision 659a4261, p. 1).
+   * The word “context” is not shown to the user.
+   */
+  'commandPalette.availableOnly': 'Available only in the “%1” area',
+  /** Positive note for thought commands: a thought must be selected. */
+  'commandPalette.needsThought': 'Available with a selected thought',
+  /** Positive note for a typed filter: the selected thought needs a type. */
+  'commandPalette.needsThoughtType': 'Available with a thought that has a type',
   /** Пометка действия, сочетание которого заменено пользователем. */
   'commandPalette.changed': 'changed',
   /** Заголовок заглушки пустого результата палитры. */
@@ -900,7 +938,7 @@ export const en = {
   /** Подсказка заглушки пустого результата палитры. */
   'commandPalette.emptyHint': 'Try another name or shortcut.',
   /** Пометка перекрытого глобального действия: контекст и перекрывающее действие. */
-  'shortcutEditor.shadow.shadowedBy': 'shadowed by the “%1” context (action “%2”)',
+  'shortcutEditor.shadow.shadowedBy': 'shadowed by the “%1” area (action “%2”)',
   /** Пометка локального действия, перекрывающего глобальное. */
   'shortcutEditor.shadow.shadows': 'shadows the global action “%1”',
 

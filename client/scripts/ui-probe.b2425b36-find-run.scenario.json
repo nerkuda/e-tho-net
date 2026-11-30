@@ -52,16 +52,17 @@
     },
     {
       "name": "mechanisms-at-start",
-      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const present = (prefix) => ids.some((id) => id.startsWith(prefix)); return { menu: present('menu.'), strip: present('strip.'), dialog: present('dialog.'), suggest: present('suggest.'), imageZoom: present('imageZoom.'), hoverPreview: present('hoverPreview.'), publicationDocument: present('publicationDocument.'), field: present('thought.title.') }; })()",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const present = (prefix) => ids.some((id) => id.startsWith(prefix)); return { menu: present('menu.'), strip: present('strip.'), dialog: present('dialog.'), suggest: present('suggest.'), imageZoom: present('imageZoom.'), hoverPreview: present('hoverPreview.'), publicationDocument: present('publicationDocument.'), field: present('thought.title.'), mapCommands: present('thought.') && present('filter.') }; })()",
       "expect": {
-        "menu": true,
-        "strip": true,
-        "dialog": true,
-        "suggest": true,
-        "imageZoom": true,
-        "hoverPreview": true,
-        "publicationDocument": true,
-        "field": true
+        "menu": false,
+        "strip": false,
+        "dialog": false,
+        "suggest": false,
+        "imageZoom": false,
+        "hoverPreview": false,
+        "publicationDocument": false,
+        "field": true,
+        "mapCommands": true
       }
     },
     {

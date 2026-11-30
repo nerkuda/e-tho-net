@@ -91,12 +91,13 @@ const { normalizeChord } = await import('../src/renderer/lib/keymap-chords.js');
 import type { PaletteEntry, PaletteState } from '../src/renderer/lib/command-palette.js';
 
 /** Снимок диспетчера без затенений: стек — только глобальный контекст. */
-function emptyState(): PaletteState {
+function emptyState(panel: PaletteState['panel'] = 'map'): PaletteState {
   return {
     stack: ['global'],
     editableFocus: false,
     shadows: new Map(),
     overrides: {},
+    panel,
   };
 }
 
@@ -261,13 +262,14 @@ describe('command-palette: модель строк и поиск', () => {
     assert.equal(jump.available, true, 'глобальное действие доступно');
     assert.deepEqual(jump.notes, [], 'пометок нет');
 
-    // Локальное действие вне своего контекста: недоступно и с пометкой контекста.
+    // Локальное действие вне своего места: недоступно и с позитивной пометкой
+    // места (ревизия элемента 659a4261, п. 1) — без слова «контекст».
     const bold = entries[3]!;
     assert.equal(bold.available, false, 'поле комментария не в стеке');
     assert.deepEqual(
       bold.notes,
-      [t('commandPalette.unavailable', [t('comment.scope.field')])],
-      'пометка называет контекст, в котором действие живёт',
+      [t('commandPalette.availableOnly', [t('comment.scope.field')])],
+      'пометка называет место, где действие доступно',
     );
 
     // Жест не назначается и подписью сочетания не притворяется.
@@ -621,12 +623,16 @@ describe('command-palette: настройка сочетания из строк
 });
 
 describe('command-palette: полный состав реестра к первому открытию', () => {
-  it('наборы механизмов зарегистрированы при старте — палитра видит их без открытия меню', () => {
+  it('наборы механизмов зарегистрированы при старте; механизмы — не команды панели', () => {
     actionRegistryInternals.reset();
     keymap.keymapInternals.reset();
     registerMechanismActions();
 
     const ids = new Set(buildPaletteEntries('', emptyState()).map((item) => item.id));
+    // Поле карты — команда панели «Карта мыслей»: палитра её показывает.
+    assert.ok(ids.has('thought.title.save'), 'поле заголовка мысли — команда карты');
+    // Клавиатура механизмов в палитру не входит (ревизия элемента 659a4261, п. 2):
+    // это не команды экранной панели, а клавиши своего слоя.
     for (const id of [
       'menu.close',
       'menu.navigate',
@@ -636,9 +642,8 @@ describe('command-palette: полный состав реестра к перв�
       'imageZoom.show',
       'hoverPreview.show',
       'publicationDocument.back',
-      'thought.title.save',
     ]) {
-      assert.ok(ids.has(id), `действие ${id} в реестре сразу после старта`);
+      assert.ok(!ids.has(id), `механизм ${id} в палитре карты не показывается`);
     }
   });
 
@@ -649,6 +654,45 @@ describe('command-palette: полный состав реестра к перв�
     registerMechanismActions();
 
     const ids = buildPaletteEntries('', emptyState()).map((item) => item.id);
-    assert.equal(ids.filter((id) => id === 'menu.close').length, 1, 'без дублей');
+    assert.equal(ids.filter((id) => id === 'thought.title.save').length, 1, 'без дублей');
+  });
+
+  it('состав палитры — глобальные и команды ТЕКУЩЕЙ панели с позитивной пометкой', () => {
+    defineActions([
+      {
+        id: 'probe.mapCommand',
+        titleKey: 'action.thought.addParent',
+        scopeTitleKey: 'action.scope.panelMap',
+        scope: 'panel-map',
+        panels: ['map'],
+        defaultChords: ['Ctrl+Alt+Z'],
+        enabled: () => false,
+        unavailableHintKey: 'commandPalette.needsThought',
+      },
+      {
+        id: 'probe.publicationCommand',
+        titleKey: 'publications.new',
+        scopeTitleKey: 'action.scope.panelPublications',
+        scope: 'panel-publications',
+        panels: ['publications'],
+        defaultChords: ['Ctrl+Alt+Y'],
+      },
+    ]);
+
+    const mapEntries = buildPaletteEntries('', emptyState('map'));
+    const mapIds = mapEntries.map((item) => item.id);
+    assert.ok(mapIds.includes('probe.mapCommand'), 'команда карты в палитре карты');
+    assert.ok(!mapIds.includes('probe.publicationCommand'), 'чужая панель не показывается');
+
+    // Панельная команда не исчезает, когда недоступна: остаётся с позитивной
+    // подсказкой (ревизия 659a4261, п. 2).
+    const mapRow = mapEntries.find((item) => item.id === 'probe.mapCommand');
+    assert.equal(mapRow?.available, false, 'недоступная команда остаётся в списке');
+    assert.deepEqual(mapRow?.notes, [t('commandPalette.needsThought')], 'пометка позитивная');
+
+    const pubState = emptyState('publications');
+    const pubIds = buildPaletteEntries('', pubState).map((item) => item.id);
+    assert.ok(pubIds.includes('probe.publicationCommand'), 'своя панель показывает команду');
+    assert.ok(!pubIds.includes('probe.mapCommand'), 'команда карты на публикациях скрыта');
   });
 });

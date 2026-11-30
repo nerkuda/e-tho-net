@@ -75,6 +75,7 @@ import {
   getAction,
   isActionAvailable,
   type ActionDef,
+  type ActionPanel,
   type RegisteredAction,
 } from './action-registry.js';
 import { uiButton } from './ui/button.js';
@@ -141,6 +142,11 @@ export interface PaletteState {
   readonly shadows: ReadonlyMap<string, KeyShadowing | null>;
   /** Переопределения сочетаний на момент снимка — пометка «изменено». */
   readonly overrides: KeymapOverrides;
+  /**
+   * Текущая экранная панель (вид рабочего стола): состав списка — глобальные
+   * команды и команды только этой панели (решение заказчика 2026-11-30).
+   */
+  readonly panel: ActionPanel;
 }
 
 /**
@@ -155,13 +161,14 @@ function captureShadows(stack: readonly string[]): ReadonlyMap<string, KeyShadow
 }
 
 /** Снять состояние диспетчера ДО показа диалога. */
-export function capturePaletteState(): PaletteState {
+export function capturePaletteState(panel: ActionPanel): PaletteState {
   const stack = [...keyContextStack()];
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
     shadows: captureShadows(stack),
     overrides: getKeymapOverrides(),
+    panel,
   };
 }
 
@@ -196,7 +203,16 @@ function availabilityOf(
   action: RegisteredAction,
   state: PaletteState,
 ): { available: boolean; note: string | null } {
-  if (!isActionAvailable(action)) return { available: false, note: null };
+  if (!isActionAvailable(action)) {
+    // Положительная подсказка записи (ревизия элемента 659a4261, п. 1):
+    // «Доступно при выбранной мысли» вместо программистского «недоступно в
+    // контексте». Без своего ключа причина не формулируется — строка без пометки.
+    return {
+      available: false,
+      note:
+        action.unavailableHintKey === undefined ? null : t(action.unavailableHintKey as MessageKey),
+    };
+  }
   if (action.scope === GLOBAL_CONTEXT_ID) {
     // Класс `text` в поле ввода отдаётся нативной операции (требование c00c0439):
     // показывать такое действие доступным значило бы обещать исполнение, которого
@@ -207,10 +223,20 @@ function availabilityOf(
   if (!state.stack.includes(action.scope)) {
     return {
       available: false,
-      note: t('commandPalette.unavailable', [contextTitle(action.scopeTitleKey)]),
+      note: t('commandPalette.availableOnly', [contextTitle(action.scopeTitleKey)]),
     };
   }
   return { available: true, note: null };
+}
+
+/**
+ * Показывается ли действие в палитре текущей панели (решение заказчика
+ * 2026-11-30): глобальные — всегда, панельные — только на своих панелях,
+ * клавиатурные механизмы (без `panels`) — не показываются вовсе.
+ */
+function isPaletteActionVisible(action: RegisteredAction, panel: ActionPanel): boolean {
+  if (action.scope === GLOBAL_CONTEXT_ID) return true;
+  return action.panels?.includes(panel) === true;
 }
 
 /** Поисковые формы сочетания: канонические варианты клавиши, нижним регистром. */
@@ -225,9 +251,10 @@ function chordFormsOf(chords: readonly string[]): readonly string[] {
 }
 
 /**
- * Модель палитры: ВСЕ действия реестра с пометками состояния (требование
- * `308a6fc2`). Функция чистая относительно реестра и снимка — вход юнит-теста
- * ранжирования и пометок.
+ * Модель палитры: глобальные действия и команды текущей экранной панели с
+ * пометками состояния (требование `308a6fc2`, ревизия элемента `659a4261` п. 2).
+ * Функция чистая относительно реестра и снимка — вход юнит-теста ранжирования
+ * и пометок.
  */
 export function buildPaletteEntries(
   platform: ClientPlatform,
@@ -238,6 +265,7 @@ export function buildPaletteEntries(
     // Действия самой палитры (F2 «Настроить сочетание») — команды её слоя, а не
     // действия, исполняемые из списка: о сочетании говорит подсказка футера.
     if (action.scope === PALETTE_ACTION_SCOPE) continue;
+    if (!isPaletteActionVisible(action, state.panel)) continue;
     const { available, note } = availabilityOf(action, state);
     const chords = action.gesture === true ? [] : effectiveChords(action.id);
     const labels =
@@ -352,6 +380,11 @@ export interface CommandPaletteOptions {
   readonly configure?: (actionId: string) => void;
   /** Платформа для подписи сочетаний (тесты и встраивание). */
   readonly platform?: ClientPlatform;
+  /**
+   * Текущая экранная панель: состав списка — её команды и глобальные (решение
+   * заказчика 2026-11-30). По умолчанию — карта (`map`), как и стартовый вид.
+   */
+  readonly panel?: ActionPanel;
 }
 
 /** Управление открытой палитрой: поднятие и закрытие из повторного входа. */
@@ -401,7 +434,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   const listId = `${LIST_ID}-${seq}`;
   // Снимок состояния — ДО показа диалога: фокус ещё на прежнем элементе, стек
   // контекстов ещё прежний (модальный диалог переводит фокус в поле поиска).
-  let state = capturePaletteState();
+  let state = capturePaletteState(options.panel ?? 'map');
   const execute = options.execute ?? runAction;
   const configure = options.configure ?? ((actionId: string) => openShortcutEditor({ actionId }));
   let platform: ClientPlatform = options.platform ?? knownPlatform ?? '';
@@ -618,6 +651,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       editableFocus: state.editableFocus,
       shadows: captureShadows(state.stack),
       overrides: next,
+      panel: state.panel,
     };
     entries = buildPaletteEntries(platform, state);
     render();

@@ -84,6 +84,28 @@ export type ActionScope = string;
 /** Класс глобального действия: навигационное или текстовое (требование 4cf6e0b3). */
 export type ActionClass = 'navigation' | 'text';
 
+/**
+ * Экранная панель рабочего стола, к которой относится действие (решение
+ * заказчика 2026-11-30, ревизия элемента `659a4261`): палитра команд показывает
+ * глобальные команды и команды ТОЛЬКО текущей панели. Значения совпадают с
+ * видами рабочего стола (`WorkspaceView` в `state.ts`) — один словарь панелей.
+ */
+export type ActionPanel = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+
+/** Все экранные панели: порядок — порядок закладок видов (проверяется тестом). */
+export const ACTION_PANELS: readonly ActionPanel[] = Object.freeze([
+  'map',
+  'structures',
+  'chronicle',
+  'publications',
+  'activity',
+]);
+
+/** Идентификатор контекста диспетчера для команд панели (он же область записи). */
+export function panelActionScope(panel: ActionPanel): string {
+  return `panel-${panel}`;
+}
+
 /** Тип события клавиатуры, на который реагирует действие. */
 export type ActionEventType = 'keydown' | 'keyup';
 
@@ -106,6 +128,20 @@ export interface ActionDef {
   readonly scope: ActionScope;
   /** Класс глобального действия; у локального класса нет. */
   readonly class?: ActionClass;
+  /**
+   * Экранные панели, в палитре которых показывается действие (решение заказчика
+   * 2026-11-30). Не задано — действие не является командой панели: это
+   * клавиатурный механизм (диалог, меню, полоса, подсказки, лупа, предпросмотр)
+   * или собственное действие палитры, в списке палитры его нет. У глобального
+   * действия поле не задаётся — оно в палитре всегда.
+   */
+  readonly panels?: readonly ActionPanel[];
+  /**
+   * Ключ положительной подсказки, почему команда сейчас недоступна (`enabled`
+   * вернул `false`): «Доступно при выбранной мысли» и подобные. Без ключа
+   * палитра подсказывает место действия по названию области.
+   */
+  readonly unavailableHintKey?: string;
   /**
    * Сочетания по умолчанию в каноническом виде, в порядке показа. Непустой
    * набор: «действия без клавиш» в 0.17.1 не существует (требование 9564a82a).
@@ -267,6 +303,25 @@ function resolveAction(def: ActionDef): RegisteredAction {
   const gesture = def.gesture === true;
   const defaultChords = resolveChords(id, gesture, def.defaultChords);
 
+  const panels = def.panels ?? (isGlobal ? undefined : SCOPE_PANELS[scope]);
+  if (panels !== undefined) {
+    if (isGlobal) {
+      throw invalid(id, 'глобальное действие показывается в палитре всегда — panels не задаётся'); // i18n: technical — ошибка модели записи, не пользовательская строка
+    }
+    if (!Array.isArray(panels) || panels.length === 0) {
+      throw invalid(id, 'panels обязаны быть непустым списком панелей'); // i18n: technical — ошибка модели записи, не пользовательская строка
+    }
+    for (const panel of panels as readonly string[]) {
+      if (!(ACTION_PANELS as readonly string[]).includes(panel)) {
+        throw invalid(id, `неизвестная экранная панель "${panel}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+      }
+    }
+  }
+  const unavailableHintKey =
+    def.unavailableHintKey === undefined
+      ? undefined
+      : checkKey(id, 'unavailableHintKey', def.unavailableHintKey);
+
   const event = def.event ?? 'keydown';
   if (event !== 'keydown' && event !== 'keyup') {
     throw invalid(id, `неизвестный тип события "${String(event)}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
@@ -289,8 +344,24 @@ function resolveAction(def: ActionDef): RegisteredAction {
     gesture,
     event,
     phase,
+    ...(panels === undefined
+      ? {}
+      : { panels: Object.freeze([...(panels as readonly ActionPanel[])]) }),
+    ...(unavailableHintKey === undefined ? {} : { unavailableHintKey }),
     ...(def.enabled === undefined ? {} : { enabled: def.enabled }),
   });
+}
+
+/**
+ * Совпадают ли наборы экранных панелей записи. Порядок значим: он задаёт
+ * порядок показа в модели, а не множество.
+ */
+function samePanels(
+  left: readonly ActionPanel[] | undefined,
+  right: readonly ActionPanel[] | undefined,
+): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.length === right.length && left.every((panel, index) => panel === right[index]);
 }
 
 /**
@@ -308,6 +379,8 @@ function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
     left.gesture === right.gesture &&
     left.event === right.event &&
     left.phase === right.phase &&
+    left.unavailableHintKey === right.unavailableHintKey &&
+    samePanels(left.panels, right.panels) &&
     left.defaultChords.length === right.defaultChords.length &&
     left.defaultChords.every((chord, index) => chord === right.defaultChords[index])
   );
@@ -843,6 +916,25 @@ export const HOVER_PREVIEW_ACTION_SCOPE = 'hover-preview';
 
 /** Область клавиатуры документа публикации. */
 export const PUBLICATION_DOCUMENT_ACTION_SCOPE = 'publication-document';
+
+/**
+ * Где команда осмысленна в палитре: область действия → экранные панели (решение
+ * заказчика 2026-11-30, ревизия элемента `659a4261`). Заполняет `panels` записи,
+ * если сама запись набор не задала. Области, которых здесь нет (каркас диалога,
+ * меню, полосы, выпадашки, лупа, предпросмотр, контейнеры вкладок, сама палитра),
+ * — клавиатурные механизмы: в списке палитры их нет.
+ */
+const SCOPE_PANELS: Readonly<Record<string, readonly ActionPanel[]>> = Object.freeze({
+  // Поле комментария — общий компонент (markdown-field): живёт и в редакторе
+  // мысли на карте, и в документе публикации.
+  [COMMENT_ACTION_SCOPE]: Object.freeze(['map', 'publications'] as ActionPanel[]),
+  [THOUGHT_TITLE_ACTION_SCOPE]: Object.freeze(['map'] as ActionPanel[]),
+  [SYNONYMS_ACTION_SCOPE]: Object.freeze(['map'] as ActionPanel[]),
+  // Строка задачи живёт и в редакторе мыслей (карта), и в панели задач Дневника.
+  [TASK_ROW_ACTION_SCOPE]: Object.freeze(['map', 'chronicle'] as ActionPanel[]),
+  [PUBLICATION_TITLE_ACTION_SCOPE]: Object.freeze(['publications'] as ActionPanel[]),
+  [PUBLICATION_DOCUMENT_ACTION_SCOPE]: Object.freeze(['publications'] as ActionPanel[]),
+});
 
 /** Область клавиатуры горизонтальной полосы кнопок (строка меню экрана). */
 export const STRIP_ACTION_SCOPE = 'strip';
