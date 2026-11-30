@@ -134,9 +134,11 @@ import {
   type RegisteredAction,
 } from './action-registry.js';
 import { confirmDialog, raiseOpenDialog, showDialog } from './dialog.js';
+import { formatChord } from './chord-label.js';
 import { div, el, span } from './dom.js';
 import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
+import { chordInternals } from './keymap-chords.js';
 import {
   chordCandidates,
   chordFromEvent,
@@ -489,41 +491,30 @@ function loadPlatform(): Promise<ClientPlatform> {
 }
 
 /* ------------------------------------------------------------------ *
- * Показ сочетаний: платформенный модификатор, человекочитаемые клавиши.
+ * Показ сочетаний: наборы и снятие платформенного двойника. Сам вид строки
+ * собирает единственный форматтер `formatChord` из `lib/chord-label.ts`.
  * ------------------------------------------------------------------ */
 
-/** Порядок модификаторов в подписи: платформенный первым, Shift — у клавиши. */
-const DISPLAY_MODIFIER_ORDER = ['Ctrl', 'Meta', 'Alt', 'Shift'] as const;
-
-/** Человекочитаемые имена клавиш (остальные — как в каноническом виде). */
-const KEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  '=': '+',
-  '-': '−',
-  Add: 'Num +',
-  Subtract: 'Num −',
-  ArrowUp: '↑',
-  ArrowDown: '↓',
-  ArrowLeft: '←',
-  ArrowRight: '→',
-});
-
-/** Разобрать каноническое сочетание на модификаторы и клавишу. */
-function splitChord(chord: string): { mods: string[]; key: string } {
-  const parts = chord.split('+');
-  let key = parts.pop() ?? '';
-  // Клавиша «+» даёт пустой последний токен (`Ctrl++`) — восстанавливаем её.
-  if (key === '' && parts.length > 0) key = '+';
-  return { mods: parts.filter((part) => part !== ''), key };
+/** Пара «модификаторы (Ctrl/Meta сведены в MOD) + клавиша» для сравнения форм. */
+function neutralParts(chord: string): { mods: readonly string[]; key: string } {
+  const { mods, key } = chordInternals.parseChord(chord);
+  return {
+    mods: [...mods]
+      .map((modifier) => (modifier === 'Ctrl' || modifier === 'Meta' ? 'MOD' : modifier))
+      .sort(),
+    key,
+  };
 }
 
-/** Ключ сравнения парных форм: `Ctrl` и `Meta` считаются одним модификатором. */
-function neutralChord(chord: string): string {
-  const { mods, key } = splitChord(chord);
-  const neutral = mods
-    .map((modifier) => (modifier === 'Ctrl' || modifier === 'Meta' ? 'MOD' : modifier))
-    .sort()
-    .join('+');
-  return `${neutral}|${key}`;
+/** Одна ли это комбинация с точностью до платформенного модификатора. */
+function sameNeutralChord(a: string, b: string): boolean {
+  const left = neutralParts(a);
+  const right = neutralParts(b);
+  return (
+    left.key === right.key &&
+    left.mods.length === right.mods.length &&
+    left.mods.every((modifier, index) => modifier === right.mods[index])
+  );
 }
 
 /**
@@ -538,14 +529,13 @@ function hasOtherPlatformTwin(
 ): boolean {
   const platformModifier = platform === 'darwin' ? 'Meta' : 'Ctrl';
   const foreignModifier = platform === 'darwin' ? 'Ctrl' : 'Meta';
-  const { mods } = splitChord(chord);
-  if (!mods.includes(foreignModifier) || mods.includes(platformModifier)) return false;
-  const neutral = neutralChord(chord);
+  const { mods } = chordInternals.parseChord(chord);
+  if (!mods.has(foreignModifier) || mods.has(platformModifier)) return false;
   return chords.some(
     (other) =>
       other !== chord &&
-      neutralChord(other) === neutral &&
-      splitChord(other).mods.includes(platformModifier),
+      sameNeutralChord(other, chord) &&
+      chordInternals.parseChord(other).mods.has(platformModifier),
   );
 }
 
@@ -564,23 +554,9 @@ export function platformChords(
 }
 
 /**
- * Подпись одного сочетания: `Ctrl+Shift+=` → `Ctrl+Shift++`, `Ctrl+Add` →
- * `Ctrl+Num +`. Платформенный модификатор: на macOS `Meta` показывается как
- * `Cmd` (решение заказчика 2026-11-28 — модификатор по ОС клиента, не оба).
- */
-export function formatChord(chord: string, platform: ClientPlatform): string {
-  const { mods, key } = splitChord(chord);
-  const prefix = DISPLAY_MODIFIER_ORDER.filter((modifier) => mods.includes(modifier))
-    .map((modifier) => (platform === 'darwin' && modifier === 'Meta' ? 'Cmd' : modifier))
-    .join('+');
-  const label = KEY_LABELS[key] ?? key;
-  return prefix === '' ? label : `${prefix}+${label}`;
-}
-
-/**
  * Подписи действующего набора: первая — основная, дальше «также». Парные формы
  * другой ОС (сверяются с полным набором умолчаний `baseline`) и повторы одной
- * подписи убираются.
+ * подписи убираются. Вид каждой подписи — общий `formatChord` (`lib/chord-label.ts`).
  */
 export function displayChords(
   chords: readonly string[],
@@ -636,10 +612,14 @@ const CHORD_MODIFIERS: ReadonlySet<string> = new Set(SEARCH_MODIFIER_ORDER);
 
 /** Нормализованный канонический текст сочетания диспетчера. */
 function canonicalSearchChord(chord: string): string {
-  const { mods, key } = splitChord(chord);
-  const present = new Set(mods.map((modifier) => normalizeSearchText(modifier)));
-  const ordered = SEARCH_MODIFIER_ORDER.filter((modifier) => present.has(modifier));
-  return [...ordered, key.toLocaleLowerCase()].join('+');
+  const { mods, key } = chordInternals.parseChord(chord);
+  const present = new Set([...mods].map((modifier) => normalizeSearchText(modifier)));
+  const canonical = new Set<string>();
+  for (const modifier of SEARCH_MODIFIER_ORDER) {
+    if (!present.has(modifier)) continue;
+    canonical.add(modifier === 'ctrl' ? 'Ctrl' : modifier === 'alt' ? 'Alt' : 'Shift');
+  }
+  return chordInternals.composeChord(canonical, key.toLocaleLowerCase()).toLocaleLowerCase();
 }
 
 /**
@@ -679,9 +659,10 @@ function chordSearchForms(
  * названиям не меняется.
  */
 function normalizeQueryWord(word: string): string {
-  const { mods } = splitChord(word);
+  const { mods } = chordInternals.parseChord(word);
   const isChord =
-    mods.length > 0 && mods.every((modifier) => CHORD_MODIFIERS.has(normalizeSearchText(modifier)));
+    mods.size > 0 &&
+    [...mods].every((modifier) => CHORD_MODIFIERS.has(normalizeSearchText(modifier)));
   return isChord ? canonicalSearchChord(word) : normalizeSearchText(word);
 }
 

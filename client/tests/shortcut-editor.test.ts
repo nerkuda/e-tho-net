@@ -102,8 +102,9 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { displayChords, formatChord, openShortcutEditor, planAssignment } =
+const { displayChords, openShortcutEditor, planAssignment } =
   await import('../src/renderer/lib/shortcut-editor.js');
+const { formatChord } = await import('../src/renderer/lib/chord-label.js');
 
 /**
  * Состав редактора — 49 переназначаемых действий: 38 из решения заказчика
@@ -1006,7 +1007,7 @@ describe('shortcut-editor: отображение сочетаний (платф
     const zoomIn = ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'];
     assert.deepEqual(displayChords(zoomIn, 'win32'), ['Ctrl++', 'Ctrl+Shift++', 'Ctrl+Num +']);
     assert.deepEqual(displayChords(zoomIn, 'linux'), ['Ctrl++', 'Ctrl+Shift++', 'Ctrl+Num +']);
-    assert.deepEqual(displayChords(zoomIn, 'darwin'), ['Cmd++', 'Cmd+Shift++', 'Cmd+Num +']);
+    assert.deepEqual(displayChords(zoomIn, 'darwin'), ['Cmd++', 'Shift+Cmd++', 'Cmd+Num +']);
     assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'win32'), ['Ctrl+B'], 'Ctrl-форма');
     assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'darwin'), ['Cmd+B'], 'Cmd-форма');
     assert.equal(formatChord('Ctrl+Shift+=', 'win32'), 'Ctrl+Shift++');

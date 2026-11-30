@@ -6,13 +6,15 @@
  * ADR «Отображение сочетаний — отдельный модуль lib/chord-label.ts; разбор
  * остаётся в lib/keymap.ts», задача ddaec9b0).
  *
- * **Что здесь.** `formatChord(chord)` — порядок модификаторов `Ctrl` → `Alt` →
- * `Shift` → `Meta`, разделитель `+`, клавиша последней. Именованные клавиши и
- * названия модификаторов берутся из словаря (`keymap.key.*`, `keymap.mod.*` в
- * `ru`/`en`/`zh`, задача eb15ec4d); подпись печатной клавиши — из раскладки
- * пользователя (`navigator.keyboard.getLayoutMap()` по `event.code`), читаемой
- * лениво и ОДИН раз за сессию. Раскладки нет (или кода в ней нет) — подпись по
- * каноническому en-имени: без ошибки и без пустой строки.
+ * **Что здесь.** `formatChord(chord, platform)` — порядок модификаторов `Ctrl` →
+ * `Alt` → `Shift` → `Meta`, разделитель `+`, клавиша последней. Именованные
+ * клавиши и названия модификаторов берутся из словаря (`keymap.key.*`,
+ * `keymap.mod.*` в `ru`/`en`/`zh`, задача eb15ec4d); подпись печатной клавиши —
+ * из раскладки пользователя (`navigator.keyboard.getLayoutMap()` по `event.code`),
+ * читаемой лениво и ОДИН раз за сессию. Раскладки нет (или кода в ней нет) —
+ * подпись по каноническому en-имени: без ошибки и без пустой строки. Знаки и
+ * numpad показываются человекочитаемо (`Ctrl++`, `Ctrl+−`, `Ctrl+Num +`), а на
+ * macOS модификатор `Meta` — как `Cmd` (решение заказчика 2026-11-28/30).
  *
  * **Чего здесь нет.** Разбора пользовательского ввода: строка приводится
  * `normalizeChord` из `lib/keymap.ts`, собственной таблицы псевдонимов модуль не
@@ -139,8 +141,18 @@ function dictionaryLabel(i18nKey: MessageKey): string | null {
   return text === i18nKey || text === '' ? null : text;
 }
 
+/** Человекочитаемая подпись знаков и numpad: как на клавише, а не служебным именем. */
+const FIXED_KEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  '=': '+',
+  '-': '−',
+  Add: 'Num +',
+  Subtract: 'Num −',
+});
+
 /** Подпись одной клавиши: словарь → раскладка → каноническое en-имя. */
 function keyLabel(key: string): string {
+  const fixed = FIXED_KEY_LABELS[key];
+  if (fixed !== undefined) return fixed;
   const named = NAMED_KEY_KEYS[key];
   if (named !== undefined) {
     const text = dictionaryLabel(named);
@@ -167,16 +179,20 @@ function modifierLabel(modifier: string): string {
 
 /**
  * Готовая для показа строка сочетания: `Ctrl+Shift+O`, `Alt+Пробел`,
- * `Ctrl+Z` на AZERTY. Пустая строка — жестовое/пустое сочетание: показывать
- * нечего (требование 79c56a46).
+ * `Ctrl+Z` на AZERTY. `platform` — ОС клиента (`darwin`/`win32`/`linux`): на
+ * macOS `Meta` показывается как `Cmd`, вторая платформенная форма в строку не
+ * попадает (её отбор — `platformChords` редактора). Пустая строка — жестовое/
+ * пустое сочетание: показывать нечего (требование 79c56a46).
  */
-export function formatChord(chord: string): string {
+export function formatChord(chord: string, platform = ''): string {
   const canonical = normalizeChord(chord);
   if (canonical === null) return '';
   requestLayoutOnce();
   const { mods, key } = chordInternals.parseChord(canonical);
   const prefix = KEY_MODIFIERS.filter((modifier) => mods.has(modifier))
-    .map((modifier) => modifierLabel(modifier))
+    .map((modifier) =>
+      platform === 'darwin' && modifier === 'Meta' ? 'Cmd' : modifierLabel(modifier),
+    )
     .join('+');
   const label = keyLabel(key);
   return prefix === '' ? label : `${prefix}+${label}`;

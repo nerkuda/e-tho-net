@@ -34,13 +34,14 @@ const PARSE_MODULES = new Set(['lib/keymap.ts', 'lib/keymap-chords.ts']);
 
 /**
  * Известные места вне точки отображения с точным числом совпадений (по
- * файлам): сокращать при переводе, новое — не добавлять.
+ * файлам): сокращать при переводе, новое — не добавлять. Второй форматтер
+ * `lib/shortcut-editor.ts` переведён на `formatChord` (задача ddaec9b0) и из
+ * списка удалён — его там быть не должно.
  */
 const KNOWN_SITES: Readonly<Record<string, number>> = {
   'editor/comment-format.ts': 1, // CM6-жесты поля: разбор «Ctrl+…» для перехвата
   'lib/action-registry.ts': 2, // сравнение канонических форм (занятость/затенение)
   'lib/command-palette.ts': 1, // нормализация поискового запроса
-  'lib/shortcut-editor.ts': 6, // второй форматтер и его таблица подписей — долг требования 6f4c3220
 };
 
 /** Признаки склейки/отображения сочетаний в исходнике. */
@@ -127,6 +128,15 @@ describe('guard: отображение сочетания — одна точк
     assert.deepEqual(chordDisplaySites("const parts = chord.split('+');"), ["split('+')"]);
     assert.deepEqual(chordDisplaySites("parts.filter(Boolean).join('+')"), ["join('+')"]);
     assert.deepEqual(chordDisplaySites('const x = 1 + 2;'), []);
+  });
+
+  it('возврат второго форматтера в редактор краснит (долг 6f4c3220 закрыт)', () => {
+    const source = fs.readFileSync(path.join(RENDERER_ROOT, 'lib', 'shortcut-editor.ts'), 'utf8');
+    const mutated =
+      source + '\nexport function formatChord(chord: string): string { return chord; }\n';
+    const problems = offenders([['lib/shortcut-editor.ts', mutated]]);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0]!, /определение formatChord/);
   });
 
   it('детектор краснит новый файл вне списка', () => {

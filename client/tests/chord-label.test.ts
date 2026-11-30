@@ -38,12 +38,22 @@ describe('formatChord: порядок, разделитель, клавиша п
   it('разделитель «+», клавиша последней', () => {
     assert.equal(formatChord('Ctrl+Shift+O'), 'Ctrl+Shift+O');
     assert.equal(formatChord('alt+1'), 'Alt+1');
-    assert.equal(formatChord('ctrl+='), 'Ctrl+=');
+    assert.equal(formatChord('ctrl+='), 'Ctrl++');
   });
 
-  it('символьные клавиши показываются как есть', () => {
+  it('знаки показываются человекочитаемо', () => {
     assert.equal(formatChord('Shift+8'), 'Shift+8');
-    assert.equal(formatChord('Ctrl+-'), 'Ctrl+-');
+    assert.equal(formatChord('Ctrl+-'), 'Ctrl+−');
+  });
+
+  it('numpad и платформенный модификатор — из решения заказчика', () => {
+    chordLabelInternals.setLayoutMap(null);
+    assert.equal(formatChord('Ctrl+Add'), 'Ctrl+Num +');
+    assert.equal(formatChord('Ctrl+Subtract'), 'Ctrl+Num −');
+    // macOS: Meta — это Cmd; вторая форма в строку не попадает.
+    assert.equal(formatChord('Meta+B', 'darwin'), 'Cmd+B');
+    assert.equal(formatChord('Meta+B', 'win32'), 'Meta+B');
+    assert.equal(formatChord('Ctrl+Shift+=', 'darwin'), 'Ctrl+Shift++');
   });
 });
 
