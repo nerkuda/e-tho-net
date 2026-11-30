@@ -220,4 +220,8 @@ export const chordLabelInternals = {
     layoutMap = null;
     layoutRequested = false;
   },
+  /** Число действующих подписок: тесты проверяют отписку диалогов. */
+  layoutListenerCount(): number {
+    return layoutListeners.size;
+  },
 };

@@ -582,6 +582,22 @@ describe('command-palette: настройка сочетания из строк
     }
   });
 
+  it('закрытие палитры снимает подписку на готовность раскладки (задача ddaec9b0)', () => {
+    const baseline = chordLabelInternals.layoutListenerCount();
+    const close = openCommandPalette({ platform: '', execute: () => true });
+    assert.equal(
+      chordLabelInternals.layoutListenerCount(),
+      baseline + 1,
+      'пока палитра открыта, подписка держится',
+    );
+    close();
+    assert.equal(
+      chordLabelInternals.layoutListenerCount(),
+      baseline,
+      'после закрытия подписок не остаётся',
+    );
+  });
+
   it('закрытие редактора без записи не меняет строки', () => {
     openCommandPalette({ platform: '', execute: () => true, configure: () => undefined });
     const backdrop = paletteBackdrop();

@@ -1,6 +1,6 @@
 {
   "name": "ddaec9b0-late-layout-editor",
-  "description": "Регресс вердикта по задаче ddaec9b0: редактор сочетаний открывается ДО готовности раскладки (поздний ответ Keyboard API, 1500 мс). AZERTY: физическая KeyQ даёт «a». Пока раскладки нет строка показывает Ctrl+Shift+Q, после ответа — Ctrl+Shift+A без переоткрытия диалога (подписка onChordLabelLayoutReady). Сценарий языко-независим: строки адресуются data-key.",
+  "description": "Регресс вердикта по задаче ddaec9b0: редактор сочетаний открывается ДО готовности раскладки, ответ Keyboard API удерживается промисом до шага release-layout (детерминированный порядок «до/после»). AZERTY: физическая KeyQ даёт «a». Пока раскладки нет строка показывает Ctrl+Shift+Q, после освобождения промиса — Ctrl+Shift+A без переоткрытия диалога (подписка onChordLabelLayoutReady). Сценарий языко-независим: строки адресуются data-key.",
   "timeout": 240000,
   "steps": [
     {
@@ -10,7 +10,7 @@
     },
     {
       "name": "slow-layout-stub",
-      "eval": "(() => { window.__layoutDone = false; Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => new Promise((resolve) => { setTimeout(() => { resolve(new Map([['KeyQ', 'a']])); window.__layoutDone = true; }, 1500); }) } }); return true; })()"
+      "eval": "(() => { window.__layoutDone = false; let resolveLayout = null; const map = new Map([['KeyQ', 'a']]); window.__releaseLayout = () => { window.__layoutDone = true; if (resolveLayout !== null) resolveLayout(map); }; Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => new Promise((resolve) => { resolveLayout = resolve; if (window.__layoutDone) resolve(map); }) } }); return true; })()"
     },
     { "name": "fill-server-url", "click": "input[placeholder^='http']" },
     { "name": "server-url-typed", "text": "{{serverUrl}}" },
@@ -41,6 +41,10 @@
       "name": "chord-before-layout",
       "probe": "document.querySelector('[data-key=\"action:comment.blockquote\"] [data-chords]')?.textContent ?? null",
       "expect": "Ctrl+Shift+Q"
+    },
+    {
+      "name": "release-layout",
+      "eval": "(() => { window.__releaseLayout(); return window.__layoutDone; })()"
     },
     {
       "name": "layout-done",

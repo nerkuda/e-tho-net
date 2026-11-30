@@ -1764,9 +1764,12 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
 
   // Поздний ответ Keyboard API: подписи строк уточняются на месте (задача
   // ddaec9b0). Модель пересобирается из того же черновика и запроса, фокус и
-  // раскрытие групп не сбрасываются.
+  // раскрытие групп не сбрасываются; поле открытого диалога записи получает
+  // ту же подпись, что и строка под ним.
   const unbindLayoutReady = onChordLabelLayoutReady(() => {
-    if (!closed) render();
+    if (closed) return;
+    render();
+    showPendingChord();
   });
 
   const closeSelf = showDialog({

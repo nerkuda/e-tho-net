@@ -1014,6 +1014,43 @@ describe('shortcut-editor: отображение сочетаний (платф
     assert.equal(formatChord('Ctrl+Subtract', 'win32'), 'Ctrl+Num −');
   });
 
+  it('закрытие редактора снимает подписку на готовность раскладки (задача ddaec9b0)', () => {
+    const baseline = chordLabelInternals.layoutListenerCount();
+    const close = openShortcutEditor();
+    assert.equal(
+      chordLabelInternals.layoutListenerCount(),
+      baseline + 1,
+      'пока диалог открыт, подписка держится',
+    );
+    close();
+    assert.equal(
+      chordLabelInternals.layoutListenerCount(),
+      baseline,
+      'после закрытия подписок не остаётся',
+    );
+  });
+
+  it('поздний ответ раскладки обновляет поле открытого диалога записи (задача ddaec9b0)', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    startRowCapture(backdrop, 'panel.jump.filters');
+    const capture = captureDialogOf();
+    pressCaptured({ key: 'q', code: 'KeyQ', ctrlKey: true });
+    assert.equal(captureChordOf(capture), 'Ctrl+Q', 'поле записи показывает en-имя');
+    try {
+      // Ответ раскладки пришёл, пока диалог записи открыт.
+      chordLabelInternals.setLayoutMap(new Map([['KeyQ', 'a']]));
+      assert.equal(captureChordOf(capture), 'Ctrl+A', 'поле записи уточнено событием');
+      assert.equal(
+        mainChordOf(backdrop, 'panel.jump.filters'),
+        'Ctrl+Shift+O',
+        'строка под диалогом показывает черновик, а не нажатую комбинацию',
+      );
+    } finally {
+      chordLabelInternals.resetLayout();
+    }
+  });
+
   it('поздний ответ раскладки перестраивает подписи открытого редактора (задача ddaec9b0)', () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
