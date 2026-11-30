@@ -427,7 +427,8 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.findNext': 'F3',
       'comment.findPrevious': 'Shift+F3',
       'comment.globalSearch': 'Ctrl+Shift+F',
-      // Пакет конвенций ad2229fd (задача 631bf35d): раньше жили в keymap CM6.
+      // Пакет конвенций ad2229fd (задачи 631bf35d, c2a0a7c4): раньше жили в keymap CM6.
+      'comment.edit': 'F2',
       'comment.save': 'Ctrl+Enter',
       'comment.cancel': 'Escape',
     });
@@ -441,8 +442,8 @@ describe('lib/keymap: умолчания команд комментария (р
     );
     assert.equal(
       COMMENT_ACTION_DEFS.length,
-      32,
-      '25 команд таблицы + сохранение и отмена + пять команд задачи 70d8105d',
+      33,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d',
     );
   });
 
