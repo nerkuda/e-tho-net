@@ -1,8 +1,8 @@
 /**
  * Тест генератора страницы «Горячие клавиши» (требование 812420d1, ADR
  * 3748f368, задача 09708dad): полнота покрытия реестра (каждое действие, каждая
- * область, каждый контекст), идемпотентность вывода, язык как параметр и
- * разбор аргументов CLI.
+ * область, каждый контекст), слияние OS-двойников, точный снимок покрытия,
+ * идемпотентность вывода, паритет словарей и разбор аргументов CLI.
  *
  * Генератор регистрирует полный набор действий клиента (как `initKeyboard`):
  * импорт `app.ts` + `registerMechanismActions` + `registerPaletteActions`.
@@ -12,12 +12,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const { HOTKEYS_LANGS, buildHotkeysDoc, buildHotkeysModel, parseArgs } =
+const { HOTKEYS_LANGS, assertTranslations, buildHotkeysDoc, buildHotkeysModel, parseArgs } =
   await import('../scripts/gen-hotkeys-doc.mjs');
 const { allActions } = await import('../src/renderer/lib/action-registry.js');
 const { getLang, setLang, t } = await import('../src/renderer/lib/i18n.js');
 
 import type { MessageKey } from '../src/renderer/lib/i18n.js';
+
+/** OS-двойники 0.17.1: отдельные `.meta`-записи с базовой парой (блокер приёмки). */
+const EXPECTED_TWINS = [
+  'canvas.reorderNext.meta',
+  'canvas.reorderPrev.meta',
+  'structures.children.meta',
+  'structures.parents.meta',
+  'table.copy.meta',
+  'tree.copy.meta',
+];
 
 /** Выполнить проверку на выбранном языке словаря и вернуть прежний язык. */
 function withLang<T>(lang: string, run: () => T): T {
@@ -44,26 +54,42 @@ function rowsById(
   return rows;
 }
 
+/** Группа модели — пара «область диспетчера + scopeTitleKey». */
+function groupKeyOf(action: { scope: string; scopeTitleKey: string }): string {
+  return `${action.scope}\u0000${action.scopeTitleKey}`;
+}
+
+/** OS-двойники реестра — независимое от генератора ожидание. */
+function twinIdsOf(actions: readonly { id: string }[]): string[] {
+  const ids = new Set(actions.map((action) => action.id));
+  return actions
+    .filter((action) => action.id.endsWith('.meta') && ids.has(action.id.slice(0, -'.meta'.length)))
+    .map((action) => action.id)
+    .sort();
+}
+
 describe('hotkeys-doc: полнота реестра', () => {
-  it('модель покрывает каждое действие и каждую область ровно один раз', () => {
+  it('модель покрывает каждое действие и каждую область, OS-двойники слиты', () => {
     const model = buildHotkeysModel('ru');
     const actions = allActions();
+    const twins = twinIdsOf(actions);
+    assert.deepEqual(twins, EXPECTED_TWINS, 'OS-двойники реестра — ровно шесть записей');
+    const visible = actions.filter((action) => !twins.includes(action.id));
     const rows = rowsById(model);
-    assert.equal(rows.size, actions.length, 'все действия реестра в модели, дублей нет');
-    // Группа — пара «область диспетчера + scopeTitleKey»: у `global` два
-    // названия («Глобальные» и «Панельный уровень»), это две таблицы.
-    const groupKey = (action: { scope: string; scopeTitleKey: string }): string =>
-      `${action.scope}\u0000${action.scopeTitleKey}`;
+    assert.equal(rows.size, visible.length, 'в таблицах все действия, кроме OS-двойников');
+    for (const id of EXPECTED_TWINS) {
+      assert.ok(!rows.has(id), `Meta-строка ${id} не печатается отдельно`);
+    }
     assert.equal(
       model.scopes.length,
-      new Set(actions.map((action) => groupKey(action))).size,
+      new Set(visible.map((action) => groupKeyOf(action))).size,
       'групп ровно столько, сколько пар область+scopeTitleKey в реестре',
     );
     const scopes = new Map(
       model.scopes.map((scope) => [`${scope.id}\u0000${scope.titleKey}`, scope]),
     );
     withLang('ru', () => {
-      for (const action of actions) {
+      for (const action of visible) {
         const row = rows.get(action.id);
         assert.ok(row !== undefined, `действие ${action.id} попало в вывод`);
         assert.equal(
@@ -72,7 +98,7 @@ describe('hotkeys-doc: полнота реестра', () => {
           `название ${action.id} — из словаря`,
         );
         assert.equal(
-          scopes.get(groupKey(action))?.title,
+          scopes.get(groupKeyOf(action))?.title,
           t(action.scopeTitleKey as MessageKey),
           `группа ${action.scope} — по scopeTitleKey`,
         );
@@ -83,11 +109,35 @@ describe('hotkeys-doc: полнота реестра', () => {
     }
   });
 
-  it('не-жестовое действие несёт сочетания, жест — заглушку без клавиш', () => {
+  it('снимок покрытия считает все глобальные группы и весь реестр', () => {
     const model = buildHotkeysModel('en');
     const actions = allActions();
+    const twins = twinIdsOf(actions);
+    const visible = actions.filter((action) => !twins.includes(action.id));
+    const global = actions.filter((action) => action.scope === 'global').length;
+    // Обе глобальные группы (`global` с двумя scopeTitleKey) входят в счётчик.
+    assert.ok(model.scopes.filter((scope) => scope.isGlobal).length >= 2, 'глобальных групп две');
+    assert.deepEqual(model.coverage, {
+      actions: actions.length,
+      rows: visible.length,
+      merged: twins.length,
+      scopes: new Set(visible.map((action) => groupKeyOf(action))).size,
+      global,
+      local: actions.length - global,
+      gestures: actions.filter((action) => action.gesture === true).length,
+      missing: 0,
+    });
+    // Явные числа 0.17.1 (260/254/6/46/34/226/4/0) — страховка от регресса формул.
+    assert.equal(model.coverage.actions, 260);
+    assert.equal(model.coverage.rows, 254);
+    assert.equal(model.coverage.merged, 6);
+    assert.equal(model.coverage.scopes, 46);
+    assert.equal(model.coverage.global, 34);
+    assert.equal(model.coverage.local, 226);
+    assert.equal(model.coverage.gestures, 4);
+
     const rows = rowsById(model);
-    for (const action of actions) {
+    for (const action of visible) {
       const row = rows.get(action.id);
       assert.ok(row !== undefined);
       if (action.gesture) {
@@ -100,10 +150,6 @@ describe('hotkeys-doc: полнота реестра', () => {
         `пустых подписей у ${action.id} нет`,
       );
     }
-    assert.equal(model.coverage.actions, actions.length);
-    assert.equal(model.coverage.gestures, actions.filter((action) => action.gesture).length);
-    assert.equal(model.coverage.missing, 0, 'действий без сочетаний нет');
-    assert.equal(model.coverage.global + model.coverage.local, actions.length);
   });
 
   it('вывод содержит каждую область, её id и каждое действие на всех языках', () => {
@@ -113,11 +159,30 @@ describe('hotkeys-doc: полнота реестра', () => {
       for (const scope of model.scopes) {
         assert.ok(text.includes(scope.title), `${lang}: область «${scope.id}»`);
         assert.ok(text.includes(`\`${scope.id}\``), `${lang}: id области «${scope.id}»`);
+        assert.ok(text.includes(`\`${scope.titleKey}\``), `${lang}: ключ области «${scope.id}»`);
         for (const action of scope.actions) {
           assert.ok(text.includes(action.title), `${lang}: действие «${action.id}»`);
         }
       }
+      // Число строк действий в таблицах совпадает со снимком: пропуск действия
+      // (мутация «не добавлять») обязан краснить и эту проверку.
+      const actionRows = text
+        .split('\n')
+        .filter((line) => line.startsWith('| `') || line.startsWith('| —')).length;
+      assert.equal(actionRows, model.coverage.rows, `${lang}: строк действий в таблицах`);
     }
+  });
+
+  it('паритет словарей: ключ без перевода в любом языке — падение генератора', () => {
+    assert.throws(
+      () => assertTranslations(['no.such.hotkeys.key']),
+      /нет перевода «no\.such\.hotkeys\.key» в словаре языка «ru»/,
+      'ru-fallback не скрывает пропуск в en/zh: проверка идёт по словарям',
+    );
+    const keys = [
+      ...new Set(allActions().flatMap((action) => [action.titleKey, action.scopeTitleKey])),
+    ];
+    assert.doesNotThrow(() => assertTranslations(keys), 'все ключи реестра есть во всех языках');
   });
 });
 

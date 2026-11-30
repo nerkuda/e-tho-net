@@ -12,9 +12,16 @@
  *
  * Сочетания — только через общий `formatChord` (внутри `displayChords` из
  * `lib/shortcut-editor.ts`): парные формы другой ОС не дублируются, подписи
- * знаков и numpad человекочитаемые. Раскладка в Node недоступна — подписи
- * канонические (en), как и в офлайн-документе; в клиенте на macOS `Meta`
- * показывается как `Cmd`.
+ * знаков и numpad человекочитаемые. Записи-двойники `.meta` (`canvas.reorderPrev.meta`
+ * и т.п.) — одно нажатие на другой ОС: они сливаются с базовой строкой, а в
+ * снимке покрытия считаются отдельно (это записи реестра). Раскладка в Node
+ * недоступна — подписи канонические (en), как и в офлайн-документе; в клиенте
+ * на macOS `Meta` показывается как `Cmd`.
+ *
+ * Переводы. Названия действий и областей берутся из словарей `lib/locales`; ключ
+ * обязан быть во ВСЕХ языках вывода (`ru`, `en`, `zh`) — проверка идёт по
+ * словарям, а не через `t`, потому что у `t` есть ru-fallback, который скрыл бы
+ * пропуск в en/zh. Отсутствие перевода — ошибка генератора.
  *
  * Запуск (TypeScript-импорты, поэтому через tsx):
  *   npm -w @etn/client run hotkeys:doc        # ru, stdout
@@ -35,9 +42,18 @@ import { allActions, registerMechanismActions } from '../src/renderer/lib/action
 import { registerPaletteActions } from '../src/renderer/lib/command-palette.ts';
 import { displayChords } from '../src/renderer/lib/shortcut-editor.ts';
 import { getLang, setLang, t } from '../src/renderer/lib/i18n.ts';
+import { en } from '../src/renderer/lib/locales/en.ts';
+import { ru } from '../src/renderer/lib/locales/ru.ts';
+import { zh } from '../src/renderer/lib/locales/zh.ts';
 
 /** Языки вывода: словари клиента (`lib/locales`), паритет проверяет guard-i18n. */
 export const HOTKEYS_LANGS = Object.freeze(['ru', 'en', 'zh']);
+
+/** Словари языков: паритет проверяется по ним, а не по `t` (у `t` есть ru-fallback). */
+const CATALOGS = Object.freeze({ ru, en, zh });
+
+/** Суффикс OS-двойника: отдельная запись реестра с тем же названием, что и базовая. */
+const TWIN_SUFFIX = '.meta';
 
 /** Платформа подписи в документе: Ctrl-форма (macOS в клиенте покажет Cmd). */
 const PLATFORM = 'win32';
@@ -58,6 +74,8 @@ const TEXT = Object.freeze({
     gesture: 'жест',
     coverage: 'Снимок покрытия',
     actionsTotal: 'Действий в реестре',
+    rowsTotal: 'Строк в таблицах (OS-двойники слиты)',
+    mergedTotal: 'OS-двойников слито с базовыми строками',
     scopesTotal: 'Областей: глобальная и локальные контексты',
     globalTotal: 'Глобальных действий',
     localTotal: 'Локальных действий',
@@ -66,10 +84,10 @@ const TEXT = Object.freeze({
     scopeColumn: 'Область',
     idColumn: 'id',
     titleKeyColumn: 'Ключ области',
-    actionsColumn: 'Действий',
-    gesturesColumn: 'Жестов',
+    actionsColumn: 'Действий в реестре',
+    gesturesColumn: 'Жестов в реестре',
     platformNote:
-      'Подписи сочетаний — канонические (en) и без парных форм другой ОС; в клиенте на macOS `Meta` показывается как `Cmd`.',
+      'Подписи сочетаний — канонические (en) и без парных форм другой ОС: записи-двойники `.meta` сведены с базовыми строками; в клиенте на macOS `Meta` показывается как `Cmd`.',
     langNote: 'Язык вывода: ru. Другие языки — `--lang en|zh`.',
   }),
   en: Object.freeze({
@@ -83,6 +101,8 @@ const TEXT = Object.freeze({
     gesture: 'gesture',
     coverage: 'Coverage snapshot',
     actionsTotal: 'Actions in the registry',
+    rowsTotal: 'Rows in the tables (OS twins merged)',
+    mergedTotal: 'OS twins merged into base rows',
     scopesTotal: 'Scopes: global and local contexts',
     globalTotal: 'Global actions',
     localTotal: 'Local actions',
@@ -91,10 +111,10 @@ const TEXT = Object.freeze({
     scopeColumn: 'Scope',
     idColumn: 'id',
     titleKeyColumn: 'Scope key',
-    actionsColumn: 'Actions',
-    gesturesColumn: 'Gestures',
+    actionsColumn: 'Actions in registry',
+    gesturesColumn: 'Gestures in registry',
     platformNote:
-      'Shortcut labels are canonical (en) and omit the twin form of the other OS; in the client macOS shows `Meta` as `Cmd`.',
+      'Shortcut labels are canonical (en) and omit the twin form of the other OS: `.meta` twin entries are merged into their base rows; in the client macOS shows `Meta` as `Cmd`.',
     langNote: 'Output language: en. Other languages — `--lang ru|zh`.',
   }),
   zh: Object.freeze({
@@ -108,6 +128,8 @@ const TEXT = Object.freeze({
     gesture: '手势',
     coverage: '覆盖快照',
     actionsTotal: '注册表中的动作数',
+    rowsTotal: '表格行数（已合并操作系统等价项）',
+    mergedTotal: '已合并到基础行的操作系统等价项数',
     scopesTotal: '作用域数：全局与局部上下文',
     globalTotal: '全局动作',
     localTotal: '局部动作',
@@ -116,10 +138,10 @@ const TEXT = Object.freeze({
     scopeColumn: '作用域',
     idColumn: 'id',
     titleKeyColumn: '作用域键',
-    actionsColumn: '动作数',
-    gesturesColumn: '手势数',
+    actionsColumn: '注册表动作数',
+    gesturesColumn: '注册表手势数',
     platformNote:
-      '快捷键标注为规范形式（en），不重复另一操作系统的等价形式；客户端在 macOS 上把 `Meta` 显示为 `Cmd`。',
+      '快捷键标注为规范形式（en），不重复另一操作系统的等价形式：`.meta` 等价项已合并到基础行；客户端在 macOS 上把 `Meta` 显示为 `Cmd`。',
     langNote: '输出语言：zh。其他语言 — `--lang ru|en`。',
   }),
 });
@@ -145,7 +167,25 @@ function registerAllActions() {
   registerPaletteActions();
 }
 
-/** Перевод ключа; отсутствие ключа в словаре — явная ошибка, а не сырой ключ в docs. */
+/**
+ * Паритет словарей: ключ обязан быть во ВСЕХ языках вывода. Проверка идёт по
+ * самим словарям, потому что `t` отдаёт ru-fallback и скрыл бы пропуск в en/zh.
+ */
+export function assertTranslations(keys) {
+  for (const lang of HOTKEYS_LANGS) {
+    const catalog = CATALOGS[lang];
+    for (const key of keys) {
+      const value = catalog[key];
+      if (typeof value !== 'string' || value === '') {
+        throw new Error(
+          `нет перевода «${key}» в словаре языка «${lang}»`, // i18n: technical — ошибка данных реестра/словаря
+        );
+      }
+    }
+  }
+}
+
+/** Перевод ключа текущего языка; паритет уже проверен `assertTranslations`. */
 function translated(key, lang) {
   const value = t(key);
   if (value === key || value === '') {
@@ -154,6 +194,21 @@ function translated(key, lang) {
     );
   }
   return value;
+}
+
+/**
+ * OS-двойники: действия с суффиксом `.meta`, у которых есть базовая запись
+ * (например, `canvas.reorderPrev.meta` + `canvas.reorderPrev`). Это ОДНО
+ * нажатие на разных ОС, в документе — одна Ctrl-строка, без второй Meta-строки
+ * с тем же названием (примечание страницы «без парных форм другой ОС»).
+ */
+function twinIdsOf(actions) {
+  const ids = new Set(actions.map((action) => action.id));
+  return new Set(
+    actions
+      .map((action) => action.id)
+      .filter((id) => id.endsWith(TWIN_SUFFIX) && ids.has(id.slice(0, -TWIN_SUFFIX.length))),
+  );
 }
 
 /**
@@ -166,23 +221,43 @@ export function buildHotkeysModel(lang = 'ru') {
   const previous = getLang();
   setLang(lang);
   try {
-    const scopes = new Map();
     const actions = allActions();
-    let missing = 0;
+    const twinIds = twinIdsOf(actions);
+    const visible = actions.filter((action) => !twinIds.has(action.id));
+    const groupKeyOf = (action) => `${action.scope}\u0000${action.scopeTitleKey}`;
+    // Паритет словарей по всем ключам реестра (ru/en/zh), а не только текущего.
+    assertTranslations([
+      ...new Set(actions.flatMap((action) => [action.titleKey, action.scopeTitleKey])),
+    ]);
+    // Счётчики областей — по РЕЕСТРУ (OS-двойники входят: это записи реестра),
+    // строки таблиц — без двойников: одно нажатие показывается Ctrl-строкой.
+    const registryGroups = new Map();
     for (const action of actions) {
+      const key = groupKeyOf(action);
+      const entry = registryGroups.get(key) ?? { total: 0, gestures: 0 };
+      entry.total += 1;
+      if (action.gesture === true) entry.gestures += 1;
+      registryGroups.set(key, entry);
+    }
+    const scopes = new Map();
+    let missing = 0;
+    for (const action of visible) {
       const gestures = action.gesture === true;
       const chords = gestures ? [] : displayChords(action.defaultChords, PLATFORM);
       if (!gestures && chords.length === 0) missing += 1;
       // Группа — пара (область диспетчера, ключ названия): у `global` два
       // названия («Глобальные» и «Панельный уровень»), их таблицы раздельны.
-      const groupKey = `${action.scope}\u0000${action.scopeTitleKey}`;
+      const groupKey = groupKeyOf(action);
       let scope = scopes.get(groupKey);
       if (scope === undefined) {
+        const registry = registryGroups.get(groupKey) ?? { total: 0, gestures: 0 };
         scope = {
           id: action.scope,
           titleKey: action.scopeTitleKey,
           title: translated(action.scopeTitleKey, lang),
           isGlobal: action.scope === 'global',
+          registryActions: registry.total,
+          registryGestures: registry.gestures,
           actions: [],
         };
         scopes.set(groupKey, scope);
@@ -203,19 +278,22 @@ export function buildHotkeysModel(lang = 'ru') {
       if (a.isGlobal !== b.isGlobal) return a.isGlobal ? -1 : 1;
       return a.title.localeCompare(b.title, lang) || a.id.localeCompare(b.id);
     });
-    const globalScope = ordered.find((scope) => scope.isGlobal);
-    if (globalScope === undefined) {
+    const globalGroups = ordered.filter((scope) => scope.isGlobal);
+    if (globalGroups.length === 0) {
       throw new Error('в реестре нет глобальной области'); // i18n: technical — ошибка модели реестра
     }
+    const globalCount = actions.filter((action) => action.scope === 'global').length;
     return {
       lang,
       labels,
       scopes: ordered,
       coverage: {
         actions: actions.length,
+        rows: visible.length,
+        merged: twinIds.size,
         scopes: ordered.length,
-        global: globalScope.actions.length,
-        local: actions.length - globalScope.actions.length,
+        global: globalCount,
+        local: actions.length - globalCount,
         gestures: actions.filter((action) => action.gesture === true).length,
         missing,
       },
@@ -254,6 +332,8 @@ export function renderHotkeysDoc(model) {
   }
   lines.push(`## ${labels.coverage}`, '');
   lines.push(`- ${labels.actionsTotal}: **${model.coverage.actions}**`);
+  lines.push(`- ${labels.rowsTotal}: **${model.coverage.rows}**`);
+  lines.push(`- ${labels.mergedTotal}: **${model.coverage.merged}**`);
   lines.push(`- ${labels.scopesTotal}: **${model.coverage.scopes}**`);
   lines.push(`- ${labels.globalTotal}: **${model.coverage.global}**`);
   lines.push(`- ${labels.localTotal}: **${model.coverage.local}**`);
@@ -265,9 +345,8 @@ export function renderHotkeysDoc(model) {
     '| --- | --- | --- | --- | --- |',
   );
   for (const scope of scopes) {
-    const gestures = scope.actions.filter((action) => action.gesture).length;
     lines.push(
-      `| ${scope.title} | \`${scope.id}\` | \`${scope.titleKey}\` | ${scope.actions.length} | ${gestures} |`,
+      `| ${scope.title} | \`${scope.id}\` | \`${scope.titleKey}\` | ${scope.registryActions} | ${scope.registryGestures} |`,
     );
   }
   lines.push('', labels.platformNote, '', labels.langNote);

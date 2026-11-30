@@ -23,11 +23,19 @@ export interface HotkeysScopeModel {
   readonly title: string;
   readonly isGlobal: boolean;
   readonly actions: readonly HotkeysActionModel[];
+  /** Действий реестра в группе, включая слитые OS-двойники (счётчик снимка). */
+  readonly registryActions: number;
+  /** Жестов реестра в группе (снимок). */
+  readonly registryGestures: number;
 }
 
 /** Счётчики снимка покрытия. */
 export interface HotkeysCoverage {
   readonly actions: number;
+  /** Строк в таблицах: действия реестра без слитых OS-двойников. */
+  readonly rows: number;
+  /** Сколько OS-двойников слито с базовыми строками. */
+  readonly merged: number;
   readonly scopes: number;
   readonly global: number;
   readonly local: number;
@@ -45,6 +53,7 @@ export interface HotkeysModel {
   readonly coverage: HotkeysCoverage;
 }
 
+export declare function assertTranslations(keys: readonly string[]): void;
 export declare function buildHotkeysModel(lang?: string): HotkeysModel;
 export declare function renderHotkeysDoc(model: HotkeysModel): string;
 export declare function buildHotkeysDoc(lang?: string): string;
