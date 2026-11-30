@@ -50,6 +50,7 @@
  */
 
 import { etn } from './etn.js';
+import { onChordLabelLayoutReady } from './chord-label.js';
 import { div, span } from './dom.js';
 import { openDialogCount, raiseOpenDialog, showDialog } from './dialog.js';
 import { getLang, t, type MessageKey } from './i18n.js';
@@ -699,6 +700,15 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     handleKey: (key, modifiers) => nav.handleKey(key, modifiers),
   });
 
+  // Поздний ответ Keyboard API: подписи уже показанных строк уточняются на
+  // месте (задача ddaec9b0). Модель пересобирается на том же снимке состояния,
+  // запрос и текущая строка остаются.
+  const unbindLayoutReady = onChordLabelLayoutReady(() => {
+    if (closed) return;
+    entries = buildPaletteEntries(platform, state);
+    render();
+  });
+
   // Локальный контекст палитры (F2). Объявляется ДО `showDialog`: контекст
   // диалога ложится выше (LIFO), поэтому Escape остаётся за каркасом, а F2
   // достаётся палитре. Контекст уникален для экземпляра — замыкания у каждого
@@ -735,6 +745,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       searchInput.removeEventListener('focus', onSearchFocus);
       releaseKeys();
       undefineKeyContext(contextId);
+      unbindLayoutReady();
       unbindSearchNav();
       nav.destroy();
     },

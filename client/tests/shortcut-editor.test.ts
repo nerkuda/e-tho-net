@@ -104,7 +104,7 @@ const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
 const { displayChords, openShortcutEditor, planAssignment } =
   await import('../src/renderer/lib/shortcut-editor.js');
-const { formatChord } = await import('../src/renderer/lib/chord-label.js');
+const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
 /**
  * Состав редактора — 49 переназначаемых действий: 38 из решения заказчика
@@ -1012,6 +1012,19 @@ describe('shortcut-editor: отображение сочетаний (платф
     assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'darwin'), ['Cmd+B'], 'Cmd-форма');
     assert.equal(formatChord('Ctrl+Shift+=', 'win32'), 'Ctrl+Shift++');
     assert.equal(formatChord('Ctrl+Subtract', 'win32'), 'Ctrl+Num −');
+  });
+
+  it('поздний ответ раскладки перестраивает подписи открытого редактора (задача ddaec9b0)', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    assert.equal(mainChordOf(backdrop, 'panel.jump.editor'), 'Ctrl+Shift+E', 'до раскладки');
+    try {
+      // Keyboard API ответил уже после открытия диалога.
+      chordLabelInternals.setLayoutMap(new Map([['KeyE', 'y']]));
+      assert.equal(mainChordOf(backdrop, 'panel.jump.editor'), 'Ctrl+Shift+Y');
+    } finally {
+      chordLabelInternals.resetLayout();
+    }
   });
 });
 

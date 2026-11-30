@@ -92,6 +92,7 @@ const {
   registerPaletteActions,
 } = await import('../src/renderer/lib/command-palette.js');
 const { normalizeChord } = await import('../src/renderer/lib/keymap-chords.js');
+const { chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
 import type { PaletteEntry, PaletteState } from '../src/renderer/lib/command-palette.js';
 
@@ -562,6 +563,23 @@ describe('command-palette: настройка сочетания из строк
     );
     assert.equal(input.value, t('userMenu.settings'), 'запрос сохранён');
     assert.equal(row?.getAttribute('aria-selected'), 'true', 'текущая строка не сброшена');
+  });
+
+  it('поздний ответ раскладки перестраивает подписи открытой палитры (задача ddaec9b0)', () => {
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const chordOf = (id: string): string =>
+      rowOf(backdrop, id)?.querySelector('[data-chords]')?.textContent ?? '';
+
+    assert.equal(chordOf('panel.jump.editor'), 'Ctrl+Shift+E', 'до раскладки — en-имя');
+    try {
+      // Keyboard API ответил уже после открытия палитры: подписи уточняются
+      // событием готовности, без переоткрытия диалога.
+      chordLabelInternals.setLayoutMap(new Map([['KeyE', 'y']]));
+      assert.equal(chordOf('panel.jump.editor'), 'Ctrl+Shift+Y', 'строка перестроена');
+    } finally {
+      chordLabelInternals.resetLayout();
+    }
   });
 
   it('закрытие редактора без записи не меняет строки', () => {

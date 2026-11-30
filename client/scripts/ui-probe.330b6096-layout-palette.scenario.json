@@ -1,0 +1,70 @@
+{
+  "name": "330b6096-layout-palette",
+  "description": "Регресс сценария 330b6096 (задача ddaec9b0): AZERTY-раскладка подменена до первого форматирования (KeyW → Z, KeyQ → A). Палитра показывает Ctrl+Z вместо Ctrl+W (Ctrl+W не встречается ни в одной строке), редактор сочетаний показывает Ctrl+Shift+A у блочной цитаты. Сценарий языко-независим: строки адресуются data-key, ожидания — сочетаниями.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "inject-azerty",
+      "eval": "(() => { try { const map = new Map([['KeyW', 'z'], ['KeyQ', 'a'], ['KeyC', 'c'], ['Digit8', '*']]); Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => Promise.resolve(map) } }); return true; } catch (error) { return 'inject-failed: ' + String(error); } })()"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "open-palette",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length > 0"
+    },
+    {
+      "name": "palette-chords",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const closeTab = rows.find((row) => row.getAttribute('data-key') === 'action:tabs.closeCurrent')?.querySelector('[data-chords]')?.textContent ?? null; const anyCtrlW = rows.map((row) => row.querySelector('[data-chords]')?.textContent ?? '').filter((text) => text.includes('Ctrl+W')); return { closeTab, anyCtrlW }; })()",
+      "expect": { "closeTab": "Ctrl+Z", "anyCtrlW": [] }
+    },
+    { "name": "palette-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "palette-closed",
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "open-editor",
+      "key": { "key": "F2", "code": "F2", "keyCode": 113, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('input[role=\"combobox\"]') !== null"
+    },
+    {
+      "name": "editor-layout-chord",
+      "probe": "document.querySelector('[data-key=\"action:comment.blockquote\"] [data-chords]')?.textContent ?? null",
+      "expect": "Ctrl+Shift+A"
+    },
+    { "name": "editor-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "editor-closed",
+      "waitFor": "document.querySelector('input[role=\"combobox\"]') === null"
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "name": "ddaec9b0-late-layout-palette",
+  "description": "Регресс вердикта по задаче ddaec9b0 (сценарий 330b6096): холодный старт на AZERTY-раскладке с ПОЗДНИМ ответом Keyboard API (1500 мс). Палитра открывается до готовности раскладки и показывает en-имя (Ctrl+W); после ответа подпись обязана уточниться событием onChordLabelLayoutReady до Ctrl+Z без переоткрытия диалога. Сценарий языко-независим: строки адресуются data-key, ожидания — сочетаниями.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "slow-layout-stub",
+      "eval": "(() => { window.__layoutDone = false; Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => new Promise((resolve) => { setTimeout(() => { resolve(new Map([['KeyW', 'z']])); window.__layoutDone = true; }, 1500); }) } }); return true; })()"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "layout-not-done",
+      "probe": "(() => ({ layoutDone: window.__layoutDone }))()",
+      "expect": { "layoutDone": false }
+    },
+    {
+      "name": "open-palette",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "label-immediate",
+      "probe": "(() => ({ chord: document.querySelector('[data-key=\"action:tabs.closeCurrent\"] [data-chords]')?.textContent ?? null, layoutDone: window.__layoutDone }))()",
+      "expect": { "chord": "Ctrl+W", "layoutDone": false }
+    },
+    {
+      "name": "layout-done",
+      "timeout": 30000,
+      "waitFor": "window.__layoutDone === true"
+    },
+    {
+      "name": "label-after-layout",
+      "probe": "document.querySelector('[data-key=\"action:tabs.closeCurrent\"] [data-chords]')?.textContent ?? null",
+      "expect": "Ctrl+Z"
+    },
+    { "name": "palette-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "palette-closed",
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    }
+  ]
+}

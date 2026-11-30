@@ -134,7 +134,7 @@ import {
   type RegisteredAction,
 } from './action-registry.js';
 import { confirmDialog, raiseOpenDialog, showDialog } from './dialog.js';
-import { formatChord } from './chord-label.js';
+import { formatChord, onChordLabelLayoutReady } from './chord-label.js';
 import { div, el, span } from './dom.js';
 import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
@@ -1761,6 +1761,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
 
   /** Управление открытым редактором; `close` заполняется после `showDialog`. */
   const handle: EditorHandle = { focusAction, close: () => {} };
+
+  // Поздний ответ Keyboard API: подписи строк уточняются на месте (задача
+  // ddaec9b0). Модель пересобирается из того же черновика и запроса, фокус и
+  // раскрытие групп не сбрасываются.
+  const unbindLayoutReady = onChordLabelLayoutReady(() => {
+    if (!closed) render();
+  });
+
   const closeSelf = showDialog({
     title: () => t('shortcutEditor.title'),
     size: 'l',
@@ -1806,6 +1814,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       closed = true;
       if (activeEditor === handle) activeEditor = null;
       finishCapture();
+      unbindLayoutReady();
       unbindSearchNav();
       nav.destroy();
     },

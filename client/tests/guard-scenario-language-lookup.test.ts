@@ -49,6 +49,7 @@ const REQUIRED_LANGS = ['ru', 'en'];
  * адресуются устойчивым признаком или словарём `texts`.
  */
 const LANGUAGE_CLEAN_SCENARIOS = [
+  'ui-probe.330b6096-layout-palette.scenario.json',
   'ui-probe.21b9d23b-type-change.scenario.json',
   'ui-probe.27b63955-network-tab-cycle.scenario.json',
   'ui-probe.2e87285b-property-order.scenario.json',
@@ -77,6 +78,8 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.d720265c-properties-read-fail.scenario.json',
   'ui-probe.d9bc6012-bulk-reverse-side.scenario.json',
   'ui-probe.da7bbb53-clear-row.scenario.json',
+  'ui-probe.ddaec9b0-late-layout-editor.scenario.json',
+  'ui-probe.ddaec9b0-late-layout-palette.scenario.json',
   'ui-probe.f803afb6-definitions-read-fail.scenario.json',
   'ui-probe.f8f8fa49-link-target-type-restriction.scenario.json',
   'ui-probe.ffc173c9-links-sibling.scenario.json',
