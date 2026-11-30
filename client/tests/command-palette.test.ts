@@ -77,8 +77,13 @@ installShim();
 const { closeDialog } = await import('../src/renderer/lib/dialog.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
-const { GLOBAL_ACTION_SCOPE, actionRegistryInternals, defineActions, registerMechanismActions } =
-  await import('../src/renderer/lib/action-registry.js');
+const {
+  GLOBAL_ACTION_SCOPE,
+  actionRegistryInternals,
+  defineActions,
+  registerMechanismActions,
+  registerUiKeymapActions,
+} = await import('../src/renderer/lib/action-registry.js');
 const {
   buildPaletteEntries,
   filterPaletteEntries,
@@ -238,6 +243,9 @@ beforeEach(() => {
   // Действие самой палитры (F2) модуль регистрирует при загрузке; реестр
   // сбрасывается между проверками, поэтому регистрируем его здесь повторно.
   registerPaletteActions();
+  // Клавиатура интерфейсных модулей (мост поиска, список, диалог) — тоже
+  // регистрируется при загрузке; после сброса возвращаем её на место.
+  registerUiKeymapActions();
   registerFixtures();
 });
 

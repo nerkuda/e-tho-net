@@ -172,6 +172,10 @@ describe('контекст сочетаний панели поиска (editor/
     installShim();
     keymap = (await import('../src/renderer/lib/keymap.js')) as Keymap;
     keymap.keymapInternals.reset();
+    const registry = await import('../src/renderer/lib/action-registry.js');
+    // Контекст панели ссылается на записи реестра (`binding(...)`), а не на
+    // литеральные сочетания: без их регистрации панель осталась бы без клавиш.
+    registry.defineActions(registry.COMMENT_ACTION_DEFS);
     commentSearch = (await import('../src/renderer/editor/comment-search.js')) as CommentSearch;
   });
 

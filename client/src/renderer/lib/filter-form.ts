@@ -48,8 +48,8 @@ import {
 } from './filter-value.js';
 import { etn } from './etn.js';
 import { resolveThoughtRefs } from './thought-ref-batch.js';
-import { modifierChordVariants } from './keymap-chords.js';
-import { defineKeyContext, pushKeyContext } from './keymap.js';
+import {  } from './keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 import { collapsibleSection } from './ui/collapsible.js';
 import { DPD_DEFAULT_TIME, openDatePeriodDialog } from './date-period-dialog.js';
 import {
@@ -262,11 +262,7 @@ export function buildKeywordsSection(ctx: FilterFormContext, opts: KeywordsSecti
     const contextId = `filter-keywords-${(keywordsContextSeq += 1)}`;
     defineKeyContext({
       id: contextId,
-      bindings: modifierChordVariants('Enter').map((chord) => ({
-        command: 'filterKeywords.enter',
-        chord,
-        run: () => opts.onEnter!(),
-      })),
+      bindings: [binding('filterKeywords.enter', () => opts.onEnter!())],
     });
     let releaseContext: (() => void) | null = null;
     const onFocusIn = (): void => {

@@ -94,8 +94,7 @@
 
 import { div, span } from '../dom.js';
 import { t } from '../i18n.js';
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
-import { modifierChordVariants } from '../keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
 import { emptyState, type EmptyStateOptions, type StateAction } from './empty-state.js';
 import { FOCUS_ANCHOR_ATTR } from './focus-anchor.js';
@@ -842,27 +841,23 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'table.copy', chord: 'Ctrl+C', run: handleTableKey },
-      { command: 'table.copy.meta', chord: 'Meta+C', run: handleTableKey },
-      { command: 'table.left', chord: 'ArrowLeft', run: handleTableKey },
-      { command: 'table.right', chord: 'ArrowRight', run: handleTableKey },
-      { command: 'table.up', chord: 'ArrowUp', run: handleTableKey },
-      { command: 'table.down', chord: 'ArrowDown', run: handleTableKey },
-      { command: 'table.home', chord: 'Home', run: handleTableKey },
-      { command: 'table.end', chord: 'End', run: handleTableKey },
-      { command: 'table.pageUp', chord: 'PageUp', run: handleTableKey },
-      { command: 'table.pageDown', chord: 'PageDown', run: handleTableKey },
+      binding('table.copy', handleTableKey),
+      binding('table.copy.meta', handleTableKey),
+      binding('table.left', handleTableKey),
+      binding('table.right', handleTableKey),
+      binding('table.up', handleTableKey),
+      binding('table.down', handleTableKey),
+      binding('table.home', handleTableKey),
+      binding('table.end', handleTableKey),
+      binding('table.pageUp', handleTableKey),
+      binding('table.pageDown', handleTableKey),
       // Прежний обработчик активировал строку/ячейку на Enter без Ctrl/Meta
       // (Ctrl/Meta-сочетания, кроме Ctrl+C, уходили глобальным обработчикам
       // ранним `return`); Shift/Alt-варианты выражены привязками
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter', ['Shift', 'Alt']).map((chord) => ({
-        command: 'table.activate',
-        chord,
-        run: handleTableKey,
-      })),
-      { command: 'table.tab', chord: 'Tab', run: handleTableKey },
-      { command: 'table.toggle', chord: 'Space', run: handleTableKey },
+      binding('table.activate', handleTableKey),
+      binding('table.tab', handleTableKey),
+      binding('table.toggle', handleTableKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

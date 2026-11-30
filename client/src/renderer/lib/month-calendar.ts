@@ -53,13 +53,7 @@
 import { div, el, span } from './dom.js';
 import { CALENDAR_MARKER_ORDER, type CalendarMarkerKind } from '@etn/shared';
 import { buildMonthWeeks, firstOfMonth, todayLocal, type CalendarWeek } from './dates.js';
-import {
-  defineKeyContext,
-  pushKeyContext,
-  pushKeyOverlay,
-  type KeyOverlayHandle,
-} from './keymap.js';
-import { modifierChordVariants } from './keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext, pushKeyOverlay, type KeyOverlayHandle } from './keymap.js';
 import { uiButton } from './ui/button.js';
 import { fieldInput } from './ui/field.js';
 import { openPopover, type PopoverHandle } from './ui/popover.js';
@@ -615,12 +609,8 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
       // Прежний обработчик применял год на `event.key === 'Enter'` НЕЗАВИСИМО
       // от модификаторов — нажатие выражено привязкой на каждое подмножество
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'calendar.year.commit',
-        chord,
-        run: handleYearKey,
-      })),
-      { command: 'calendar.year.cancel', chord: 'Escape', run: handleYearKey },
+      binding('calendar.year.commit', handleYearKey),
+      binding('calendar.year.cancel', handleYearKey),
     ],
   });
   let releaseYearContext: (() => void) | null = null;

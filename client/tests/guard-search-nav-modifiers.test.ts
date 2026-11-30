@@ -120,9 +120,12 @@ export const REQUIRED_SEARCH_NAV_KEYS = [
 
 /**
  * Дефекты набора моста: клавиша объявлена в `SEARCH_NAV_KEYS`, но у неё нет
- * привязки контекста, либо наоборот. Мутация любой клавиши набора (в том числе
- * PgUp/PgDn/Home/End) обязана краснеть: иначе клавиша молча перестанет
- * доходить из поля поиска до списка, и заметит это только живой прогон.
+ * привязки контекста к записи реестра, либо наоборот. Сочетания живут в
+ * умолчаниях записей `listSearch.*` (задача 7a262f49), поэтому полнота
+ * умолчаний проверяется отдельно по реестру. Мутация любой клавиши набора
+ * (в том числе PgUp/PgDn/Home/End) обязана краснеть: иначе клавиша молча
+ * перестанет доходить из поля поиска до списка, и заметит это только живой
+ * прогон.
  */
 export function searchNavKeyDefects(source: string): string[] {
   const decl = /export const SEARCH_NAV_KEYS\s*=\s*\[([\s\S]*?)\]\s*as const/.exec(source);
@@ -131,10 +134,26 @@ export function searchNavKeyDefects(source: string): string[] {
   const defects: string[] = [];
   for (const key of REQUIRED_SEARCH_NAV_KEYS) {
     if (!declared.has(key)) defects.push(`SEARCH_NAV_KEYS: нет ${key}`);
-    if (!source.includes(`chord: '${key}'`)) defects.push(`привязка: нет ${key}`);
+    const command = SEARCH_NAV_COMMANDS[key];
+    if (!source.includes(`binding('listSearch.${command}'`)) {
+      defects.push(`привязка: нет ${key}`);
+    }
   }
   return defects;
 }
+
+/** Клавиша моста → id записи реестра контекста `listSearch.*`. */
+const SEARCH_NAV_COMMANDS: Readonly<Record<(typeof REQUIRED_SEARCH_NAV_KEYS)[number], string>> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  Home: 'home',
+  End: 'end',
+  PageUp: 'pageUp',
+  PageDown: 'pageDown',
+  Enter: 'enter',
+  'Ctrl+ArrowUp': 'collapse',
+  'Ctrl+ArrowDown': 'expand',
+};
 
 /** Файлы каталога, подключающие мост (для проверки охвата перечня). */
 export function bridgeConsumerFiles(rootDir: string): string[] {
@@ -196,9 +215,21 @@ describe('guard: мост поиска передаёт модификаторы
     }
   });
 
-  it('набор моста полный; мутации PgUp/PgDn/Home/End краснеют', () => {
+  it('набор моста полный; умолчания реестра и мутации PgUp/PgDn/Home/End краснеют', async () => {
     const source = fs.readFileSync(path.join(RENDERER, BRIDGE_DECLARATION), 'utf8');
     assert.deepEqual(searchNavKeyDefects(source), [], 'набор моста обязан быть полным');
+
+    // Полнота сочетаний — в умолчаниях записей реестра, а не в литералах моста.
+    const { UI_KEYMAP_ACTION_DEFS } = await import('../src/renderer/lib/action-registry.js');
+    const defaults = new Map(
+      UI_KEYMAP_ACTION_DEFS.map((action) => [action.id, action.defaultChords]),
+    );
+    for (const key of REQUIRED_SEARCH_NAV_KEYS) {
+      const command = SEARCH_NAV_COMMANDS[key];
+      const chords = defaults.get(`listSearch.${command}`);
+      assert.ok(chords !== undefined, `listSearch.${command}: запись реестра не найдена`);
+      assert.ok(chords.includes(key), `listSearch.${command}: умолчание содержит ${key}`);
+    }
 
     for (const keyName of ['Home', 'End', 'PageUp', 'PageDown'] as const) {
       // Мутация 1: клавиша выпала из объявленного набора SEARCH_NAV_KEYS.
@@ -211,7 +242,11 @@ describe('guard: мост поиска передаёт модификаторы
 
       // Мутация 2: у клавиши пропала привязка контекста (набор объявлен, но
       // нажатие не перехватывается).
-      const withoutBinding = source.replace(`chord: '${keyName}'`, `chord: 'F24'`);
+      const command = SEARCH_NAV_COMMANDS[keyName];
+      const withoutBinding = source.replace(
+        `binding('listSearch.${command}'`,
+        `binding('listSearch.${command}.gone'`,
+      );
       assert.notEqual(withoutBinding, source, `${keyName}: привязка найдена`);
       assert.ok(
         searchNavKeyDefects(withoutBinding).includes(`привязка: нет ${keyName}`),

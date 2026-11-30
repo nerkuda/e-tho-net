@@ -53,8 +53,7 @@
  * ({@link ListNavAdapter.onCollapse}), в том числе в последовательном режиме.
  */
 
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
-import { modifierChordVariants } from '../keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import {
   isEditingTarget as coreIsEditingTarget,
   listTargetIndex,
@@ -543,38 +542,34 @@ export function createListNav<E>(
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'list.up', chord: 'ArrowUp', run: handleKeyDown },
-      { command: 'list.down', chord: 'ArrowDown', run: handleKeyDown },
-      { command: 'list.left', chord: 'ArrowLeft', run: handleKeyDown },
-      { command: 'list.right', chord: 'ArrowRight', run: handleKeyDown },
+      binding('list.up', handleKeyDown),
+      binding('list.down', handleKeyDown),
+      binding('list.left', handleKeyDown),
+      binding('list.right', handleKeyDown),
       // Ctrl+↑/↓ — свернуть/развернуть текущий узел (группу, полку, тело
       // записи): прежняя роль ←/→ перешла сюда (решение пользователя
       // 2026-10-25, стандарт b6b2821d, задача 15236418).
-      { command: 'list.collapse', chord: 'Ctrl+ArrowUp', run: handleKeyDown },
-      { command: 'list.expand', chord: 'Ctrl+ArrowDown', run: handleKeyDown },
-      { command: 'list.home', chord: 'Home', run: handleKeyDown },
-      { command: 'list.end', chord: 'End', run: handleKeyDown },
-      { command: 'list.pageUp', chord: 'PageUp', run: handleKeyDown },
-      { command: 'list.pageDown', chord: 'PageDown', run: handleKeyDown },
-      { command: 'list.home.global', chord: 'Ctrl+Home', run: handleKeyDown },
-      { command: 'list.end.global', chord: 'Ctrl+End', run: handleKeyDown },
+      binding('list.collapse', handleKeyDown),
+      binding('list.expand', handleKeyDown),
+      binding('list.home', handleKeyDown),
+      binding('list.end', handleKeyDown),
+      binding('list.pageUp', handleKeyDown),
+      binding('list.pageDown', handleKeyDown),
+      binding('list.home.global', handleKeyDown),
+      binding('list.end.global', handleKeyDown),
       // Прежний обработчик активировал текущую сущность на Enter независимо от
       // модификаторов, КРОМЕ Alt (`resolveNavAction(key, { altKey })` при Alt даёт
       // null) — набор выражен привязками (`lib/keymap-chords.ts`). Ctrl+Enter
       // по-прежнему сперва отдаётся адаптеру (`adapter.onKey`).
-      ...modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta']).map((chord) => ({
-        command: 'list.activate',
-        chord,
-        run: handleKeyDown,
-      })),
+      binding('list.activate', handleKeyDown),
       // Tab/Shift+Tab/Escape — расширение ядра (`adapter.onKey`, режим полей
       // «Дневника» и Ctrl+Enter-Ctrl-расширения потребителей).
-      { command: 'list.tab', chord: 'Tab', run: handleKeyDown },
-      { command: 'list.tab.prev', chord: 'Shift+Tab', run: handleKeyDown },
-      { command: 'list.escape', chord: 'Escape', run: handleKeyDown },
+      binding('list.tab', handleKeyDown),
+      binding('list.tab.prev', handleKeyDown),
+      binding('list.escape', handleKeyDown),
       // Alt+↑/↓ — сдвиг порядка (разбор в адаптере/ядре); гасим без обработки.
-      { command: 'list.moveUp', chord: 'Alt+ArrowUp', run: handleKeyDown },
-      { command: 'list.moveDown', chord: 'Alt+ArrowDown', run: handleKeyDown },
+      binding('list.moveUp', handleKeyDown),
+      binding('list.moveDown', handleKeyDown),
     ],
   });
   let releaseContext: (() => void) | null = null;

@@ -50,6 +50,7 @@ import {
   PUBLICATION_DOCUMENT_ACTION_DEFS,
   STRIP_ACTION_DEFS,
   SUGGEST_ACTION_DEFS,
+  UI_KEYMAP_ACTION_DEFS,
   GLOBAL_ACTION_SCOPE,
   actionRegistryInternals,
   allActions,
@@ -143,6 +144,7 @@ const ACTION_GROUPS: ReadonlyArray<readonly [string, readonly ActionDef[]]> = [
   ['IMAGE_ZOOM_ACTION_DEFS', IMAGE_ZOOM_ACTION_DEFS],
   ['HOVER_PREVIEW_ACTION_DEFS', HOVER_PREVIEW_ACTION_DEFS],
   ['PUBLICATION_DOCUMENT_ACTION_DEFS', PUBLICATION_DOCUMENT_ACTION_DEFS],
+  ['UI_KEYMAP_ACTION_DEFS', UI_KEYMAP_ACTION_DEFS],
 ];
 
 /** Каталоги локалей, в которых обязан быть каждый ключ названия. */
@@ -299,228 +301,10 @@ interface LegacyChordSite {
  * убирается, когда сочетаний в файле не осталось.
  */
 const LEGACY_CHORD_SITES: readonly LegacyChordSite[] = [
-  {
-    file: 'canvas/add-dialog.ts',
-    literal: 4,
-    computed: 2,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason:
-      'Диалог добавления на холсте: клавиатура поля и списка кандидатов — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter и его модификаторные варианты (modifierChordVariants) применяют выбранного кандидата — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'canvas/drag-cloud.ts',
-    literal: 1,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Escape перетаскивания облачка на холсте — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'canvas/kbd-nav.ts',
-    literal: 13,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Навигация по холсту (§15.1): жесты экрана ещё не оформлены записями реестра.',
-    computedReason:
-      'Enter с модификаторами открывает узел или ставит фокус курсора — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'editor/attachment-picker.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Escape списка вложений редактора — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами завершает переименование вложения — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'editor/attachments.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Escape панели вложений — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами завершает переименование вложения — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'editor/chrono-tab.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Escape строки хроники — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами завершает правку заголовка записи — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'editor/comment-search.ts',
-    literal: 7,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Панель поиска комментария: жесты Ctrl+F/Ctrl+H/F3 — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/entity-picker.ts',
-    literal: 2,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter', ['Ctrl', 'Alt', 'Meta'])"],
-    reason: 'Shift+F10/ContextMenu на чипе выбора сущности — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с Ctrl/Alt/Meta подтверждает выбор сущности на чипе — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/filter-form.ts',
-    literal: 0,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Строка отбора: Enter с модификаторами подтверждает ввод — волна перевода fd3d84f4.',
-    computedReason: 'Enter с модификаторами подтверждает строку отбора — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/filter-tree.ts',
-    literal: 4,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Alt+стрелки списка редактора отбора — element-scoped контракт виджета.',
-  },
-  {
-    file: 'lib/month-calendar.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Escape правки года календаря — волна перевода fd3d84f4.',
-    computedReason:
-      'Поле года применяло любой Enter независимо от модификаторов — привязка заведена на каждое подмножество; волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/record-search.ts',
-    literal: 6,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Поле живого поиска записи (стрелки/Ctrl+стрелки/Escape) — волна перевода fd3d84f4.',
-    computedReason: 'Enter с модификаторами выбирает найденную запись — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/drag-list.ts',
-    literal: 3,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Фасад списка с перетаскиванием: Alt+стрелки и Escape — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/drag-tree.ts',
-    literal: 1,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Escape перетаскивания дерева — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/list.ts',
-    literal: 17,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta'])"],
-    reason: 'Фасад списка: навигация и действия строк — волна перевода fd3d84f4.',
-    computedReason: 'Enter с Ctrl/Shift/Meta активирует строку списка — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/search-nav.ts',
-    literal: 9,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Навигация по результатам живого поиска списка — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/splitter.ts',
-    literal: 7,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Фасад разделителя: стрелки/Home/End/Escape — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами завершает перетаскивание разделителя — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/table.ts',
-    literal: 12,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter', ['Shift', 'Alt'])"],
-    reason: 'Фасад таблицы: клавиатурная навигация по ячейкам — волна перевода fd3d84f4.',
-    computedReason: 'Enter с Shift/Alt активирует ячейку таблицы — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/tabs.ts',
-    literal: 4,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Фасад вкладок: стрелки/Tab — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'lib/ui/tree.ts',
-    literal: 13,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Фасад дерева: раскрытие, стрелки, Home/End — волна перевода fd3d84f4.',
-    computedReason: 'Enter с модификаторами активирует узел дерева — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'screens/chronicle/filter-panel.ts',
-    literal: 1,
-    computed: 0,
-    computedOrigins: [],
-    reason: 'Ctrl+Enter панели отбора Дневника — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'screens/chronicle/record-title.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Escape правки заголовка записи — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами завершает правку заголовка записи — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'screens/layers.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Space на строке сравнения слоёв — волна перевода fd3d84f4.',
-    computedReason: 'Enter с модификаторами открывает сравнение слоёв — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'screens/publications/publications.ts',
-    literal: 1,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Escape отмены переименования полки публикаций — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами завершает переименование полки — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'screens/structures/kbd-nav.ts',
-    literal: 13,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Навигация по дереву структур: жесты экрана ещё не оформлены записями реестра.',
-    computedReason:
-      'Enter с модификаторами открывает узел дерева структур — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'screens/thought-type/views-tab.ts',
-    literal: 2,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason: 'Стрелки списка представлений типа мысли — волна перевода fd3d84f4.',
-    computedReason:
-      'Enter с модификаторами применяет представление типа мысли — волна перевода fd3d84f4.',
-  },
-  {
-    file: 'search/search.ts',
-    literal: 8,
-    computed: 1,
-    computedOrigins: ["modifierChordVariants('Enter')"],
-    reason:
-      'Строка глобального поиска: стрелки/Ctrl+стрелки/Escape/Shift+F10 — волна перевода fd3d84f4.',
-    computedReason: 'Enter с модификаторами открывает найденную мысль — волна перевода fd3d84f4.',
-  },
+  // Волна перевода fd3d84f4 закрыта задачей 7a262f49: все контексты объявляют
+  // привязки через `binding(...)`, сочетания живут только в реестре действий.
+  // Новое литеральное сочетание в контексте краснит тест — в список его не
+  // возвращать.
 ];
 
 /** Рекурсивно собирает `.ts`-файлы под каталогом (posix-пути от `renderer/`). */

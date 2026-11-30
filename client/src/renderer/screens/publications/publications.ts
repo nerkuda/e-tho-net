@@ -40,8 +40,7 @@ import { etn } from '../../lib/etn.js';
 import { notice } from '../../lib/notice.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { errorDialog, promptDialog } from '../../lib/dialog.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
-import { modifierChordVariants } from '../../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
 import { registerTabContainer } from '../../lib/tab-containers.js';
 import { openEntityDeleteDialog } from '../../lib/delete-dialog.js';
 import {
@@ -1771,12 +1770,8 @@ function startShelfRename(
     bindings: [
       // Прежний обработчик сохранял имя на Enter НЕЗАВИСИМО от модификаторов —
       // набор выражен привязками (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'publications.shelf.rename.commit',
-        chord,
-        run: (ev: KeyboardEvent) => (ev.key === 'Enter' ? finish(true) : false),
-      })),
-      { command: 'publications.shelf.rename.cancel', chord: 'Escape', run: (ev) => (ev.key === 'Escape' ? finish(false) : false) },
+      binding('publications.shelf.rename.commit', (ev: KeyboardEvent) => (ev.key === 'Enter' ? finish(true) : false)),
+      binding('publications.shelf.rename.cancel', (ev) => (ev.key === 'Escape' ? finish(false) : false)),
     ],
   });
   releaseRenameContext = pushKeyContext(contextId);

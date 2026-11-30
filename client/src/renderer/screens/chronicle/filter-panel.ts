@@ -44,7 +44,7 @@ import { loadRecentValues, recordRecentValue } from '../../editor/recent-values.
 import { resolveFirstDayOfWeek } from '../../lib/dates.js';
 import { div, fmtDate } from '../../lib/dom.js';
 import { etn } from '../../lib/etn.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
 import {
   buildKeywordsSection,
   type FilterFormContext,
@@ -1282,10 +1282,7 @@ export function wireChronicleApplyShortcut(
   defineKeyContext({
     id: contextId,
     bindings: [
-      {
-        command: 'chronicle.apply',
-        chord: 'Ctrl+Enter',
-        run: (event) => {
+      binding('chronicle.apply', (event) => {
           if (event.defaultPrevented) return false;
           // Редактор комментария (в том числе поле правки строки задачи) сам
           // владеет `Ctrl+Enter` (0.16.1, задача cfb8cb72, пункт 1): глобальное
@@ -1293,8 +1290,7 @@ export function wireChronicleApplyShortcut(
           if (isFeedRecordEditorTarget(event.target as HTMLElement | null)) return false;
           onApply();
           return true;
-        },
-      },
+        }),
     ],
   });
   let releaseContext: (() => void) | null = null;

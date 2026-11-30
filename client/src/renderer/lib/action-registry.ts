@@ -1192,6 +1192,190 @@ export const PUBLICATION_DOCUMENT_ACTION_DEFS: readonly ActionDef[] = Object.fre
   }),
 ]);
 
+/* ------------------------------------------------------------------ *
+ * Клавиатура интерфейсных модулей — записи реестра (волна fd3d84f4,
+ * задача 7a262f49). Контексты диспетчера объявляют действие, обработчик и
+ * условия события, но не сочетание: умолчание живёт только здесь
+ * (требование f806ea75). Группы намеренно не выводятся в палитру: у записей
+ * не задано panels — это клавиатурные механизмы виджетов, а не команды
+ * экранных панелей (решение заказчика 2026-11-30).
+ * ------------------------------------------------------------------ */
+
+/** Записи клавиатуры интерфейсных модулей: id, область, умолчания. */
+const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string[]]> =
+  Object.freeze([
+    ['addDialog.input.down', 'add-dialog-input', ['ArrowDown']],
+    ['addDialog.input.enter', 'add-dialog-input', modifierChordVariants('Enter')],
+    ['addDialog.row.enter', 'add-dialog-row', modifierChordVariants('Enter')],
+    ['addDialog.row.down', 'add-dialog-row', ['ArrowDown']],
+    ['addDialog.row.up', 'add-dialog-row', ['ArrowUp']],
+    ['addDialog.row.escape', 'add-dialog-row', ['Escape']],
+    ['canvas.drag.cancel', 'canvas-drag', ['Escape']],
+    ['canvas.tab', 'canvas-nav', ['Tab']],
+    ['canvas.tab.prev', 'canvas-nav', ['Shift+Tab']],
+    [
+      'canvas.focusCursor',
+      'canvas-nav',
+      modifierChordVariants('Enter').filter((c) => c.includes('Ctrl+') || c.includes('Meta+')),
+    ],
+    [
+      'canvas.open',
+      'canvas-nav',
+      modifierChordVariants('Enter').filter((c) => !(c.includes('Ctrl+') || c.includes('Meta+'))),
+    ],
+    ['canvas.reorderPrev', 'canvas-nav', ['Ctrl+Shift+ArrowLeft']],
+    ['canvas.reorderPrev.meta', 'canvas-nav', ['Shift+Meta+ArrowLeft']],
+    ['canvas.reorderNext', 'canvas-nav', ['Ctrl+Shift+ArrowRight']],
+    ['canvas.reorderNext.meta', 'canvas-nav', ['Shift+Meta+ArrowRight']],
+    ['canvas.up', 'canvas-nav', ['ArrowUp']],
+    ['canvas.down', 'canvas-nav', ['ArrowDown']],
+    ['canvas.left', 'canvas-nav', ['ArrowLeft']],
+    ['canvas.right', 'canvas-nav', ['ArrowRight']],
+    ['canvas.home', 'canvas-nav', ['Home']],
+    ['canvas.end', 'canvas-nav', ['End']],
+    ['canvas.escape', 'canvas-nav', ['Escape']],
+    ['att.pick.rename.commit', 'attachment-picker', modifierChordVariants('Enter')],
+    ['att.pick.rename.cancel', 'attachment-picker', ['Escape']],
+    ['attachment.rename.commit', 'attachments', modifierChordVariants('Enter')],
+    ['attachment.rename.cancel', 'attachments', ['Escape']],
+    ['chronoTitle.enter', 'chrono-title', modifierChordVariants('Enter')],
+    ['chronoTitle.cancel', 'chrono-title', ['Escape']],
+    ['comment.searchNext', 'comment-search', ['Enter']],
+    ['comment.searchPrevious', 'comment-search', ['Shift+Enter']],
+    ['comment.searchClose', 'comment-search', ['Escape']],
+    ['thoughtChip.menu', 'entity-chip', ['Shift+F10', 'ContextMenu']],
+    ['entityChip.commit', 'entity-chip', modifierChordVariants('Enter', ['Ctrl', 'Alt', 'Meta'])],
+    ['filterKeywords.enter', 'filter-form', modifierChordVariants('Enter')],
+    ['filterTree.moveUp', 'filter-tree', ['Alt+ArrowUp']],
+    ['filterTree.moveDown', 'filter-tree', ['Alt+ArrowDown']],
+    ['filterTree.outdent', 'filter-tree', ['Alt+ArrowLeft']],
+    ['filterTree.intoGroup', 'filter-tree', ['Alt+ArrowRight']],
+    ['calendar.year.commit', 'month-calendar', modifierChordVariants('Enter')],
+    ['calendar.year.cancel', 'month-calendar', ['Escape']],
+    ['recordSearch.enter', 'record-search', modifierChordVariants('Enter')],
+    ['recordSearch.escape', 'record-search', ['Escape']],
+    ['recordSearch.first', 'record-search', ['Ctrl+ArrowUp']],
+    ['recordSearch.last', 'record-search', ['Ctrl+ArrowDown']],
+    ['recordSearch.up', 'record-search', ['ArrowUp']],
+    ['recordSearch.down', 'record-search', ['ArrowDown']],
+    ['recordSearch.panel.escape', 'record-search-panel', ['Escape']],
+    ['dragList.moveUp', 'drag-list', ['Alt+ArrowUp']],
+    ['dragList.moveDown', 'drag-list', ['Alt+ArrowDown']],
+    ['dragList.cancel', 'drag-list', ['Escape']],
+    ['dragTree.cancel', 'drag-tree', ['Escape']],
+    ['list.up', 'ui-list', ['ArrowUp']],
+    ['list.down', 'ui-list', ['ArrowDown']],
+    ['list.left', 'ui-list', ['ArrowLeft']],
+    ['list.right', 'ui-list', ['ArrowRight']],
+    ['list.collapse', 'ui-list', ['Ctrl+ArrowUp']],
+    ['list.expand', 'ui-list', ['Ctrl+ArrowDown']],
+    ['list.home', 'ui-list', ['Home']],
+    ['list.end', 'ui-list', ['End']],
+    ['list.pageUp', 'ui-list', ['PageUp']],
+    ['list.pageDown', 'ui-list', ['PageDown']],
+    ['list.home.global', 'ui-list', ['Ctrl+Home']],
+    ['list.end.global', 'ui-list', ['Ctrl+End']],
+    ['list.activate', 'ui-list', modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta'])],
+    ['list.tab', 'ui-list', ['Tab']],
+    ['list.tab.prev', 'ui-list', ['Shift+Tab']],
+    ['list.escape', 'ui-list', ['Escape']],
+    ['list.moveUp', 'ui-list', ['Alt+ArrowUp']],
+    ['list.moveDown', 'ui-list', ['Alt+ArrowDown']],
+    ['listSearch.down', 'search-nav', ['ArrowDown']],
+    ['listSearch.up', 'search-nav', ['ArrowUp']],
+    ['listSearch.home', 'search-nav', ['Home']],
+    ['listSearch.end', 'search-nav', ['End']],
+    ['listSearch.pageDown', 'search-nav', ['PageDown']],
+    ['listSearch.pageUp', 'search-nav', ['PageUp']],
+    ['listSearch.enter', 'search-nav', ['Enter']],
+    ['listSearch.collapse', 'search-nav', ['Ctrl+ArrowUp']],
+    ['listSearch.expand', 'search-nav', ['Ctrl+ArrowDown']],
+    ['splitter.commit', 'splitter', modifierChordVariants('Enter')],
+    ['splitter.cancel', 'splitter', ['Escape']],
+    ['splitter.left', 'splitter', ['ArrowLeft']],
+    ['splitter.right', 'splitter', ['ArrowRight']],
+    ['splitter.up', 'splitter', ['ArrowUp']],
+    ['splitter.down', 'splitter', ['ArrowDown']],
+    ['splitter.home', 'splitter', ['Home']],
+    ['splitter.end', 'splitter', ['End']],
+    ['table.copy', 'ui-table', ['Ctrl+C']],
+    ['table.copy.meta', 'ui-table', ['Meta+C']],
+    ['table.left', 'ui-table', ['ArrowLeft']],
+    ['table.right', 'ui-table', ['ArrowRight']],
+    ['table.up', 'ui-table', ['ArrowUp']],
+    ['table.down', 'ui-table', ['ArrowDown']],
+    ['table.home', 'ui-table', ['Home']],
+    ['table.end', 'ui-table', ['End']],
+    ['table.pageUp', 'ui-table', ['PageUp']],
+    ['table.pageDown', 'ui-table', ['PageDown']],
+    ['table.activate', 'ui-table', modifierChordVariants('Enter', ['Shift', 'Alt'])],
+    ['table.tab', 'ui-table', ['Tab']],
+    ['table.toggle', 'ui-table', ['Space']],
+    ['tabs.next', 'ui-tabs', ['ArrowRight']],
+    ['tabs.prev', 'ui-tabs', ['ArrowLeft']],
+    ['tabs.first', 'ui-tabs', ['Home']],
+    ['tabs.last', 'ui-tabs', ['End']],
+    ['tree.copy', 'ui-tree', ['Ctrl+C']],
+    ['tree.copy.meta', 'ui-tree', ['Meta+C']],
+    ['tree.up', 'ui-tree', ['ArrowUp']],
+    ['tree.down', 'ui-tree', ['ArrowDown']],
+    ['tree.home', 'ui-tree', ['Home']],
+    ['tree.end', 'ui-tree', ['End']],
+    ['tree.pageUp', 'ui-tree', ['PageUp']],
+    ['tree.pageDown', 'ui-tree', ['PageDown']],
+    ['tree.collapse', 'ui-tree', ['ArrowLeft']],
+    ['tree.expand', 'ui-tree', ['ArrowRight']],
+    ['tree.collapse.ctrl', 'ui-tree', ['Ctrl+ArrowUp']],
+    ['tree.expand.ctrl', 'ui-tree', ['Ctrl+ArrowDown']],
+    ['tree.toggle', 'ui-tree', ['Space']],
+    ['tree.activate', 'ui-tree', modifierChordVariants('Enter')],
+    ['chronicle.apply', 'chronicle-filter', ['Ctrl+Enter']],
+    ['recordTitle.commit', 'record-title', modifierChordVariants('Enter')],
+    ['recordTitle.cancel', 'record-title', ['Escape']],
+    ['layers.diff.open', 'layers-diff', modifierChordVariants('Enter')],
+    ['layers.diff.open.space', 'layers-diff', ['Space']],
+    ['publications.shelf.rename.commit', 'publications', modifierChordVariants('Enter')],
+    ['publications.shelf.rename.cancel', 'publications', ['Escape']],
+    ['structures.tab', 'structures-nav', ['Tab']],
+    ['structures.tab.prev', 'structures-nav', ['Shift+Tab']],
+    ['structures.parents', 'structures-nav', ['Ctrl+ArrowUp']],
+    ['structures.parents.meta', 'structures-nav', ['Meta+ArrowUp']],
+    ['structures.children', 'structures-nav', ['Ctrl+ArrowDown']],
+    ['structures.children.meta', 'structures-nav', ['Meta+ArrowDown']],
+    ['structures.up', 'structures-nav', ['ArrowUp']],
+    ['structures.down', 'structures-nav', ['ArrowDown']],
+    ['structures.right', 'structures-nav', ['ArrowRight']],
+    ['structures.left', 'structures-nav', ['ArrowLeft']],
+    ['structures.home', 'structures-nav', ['Home']],
+    ['structures.end', 'structures-nav', ['End']],
+    ['structures.open', 'structures-nav', modifierChordVariants('Enter')],
+    ['structures.escape', 'structures-nav', ['Escape']],
+    ['viewsTab.down', 'views-tab', ['ArrowDown']],
+    ['viewsTab.up', 'views-tab', ['ArrowUp']],
+    ['viewsTab.open', 'views-tab', modifierChordVariants('Enter')],
+    ['search.enter', 'global-search', modifierChordVariants('Enter')],
+    ['search.first', 'global-search', ['Ctrl+ArrowUp']],
+    ['search.last', 'global-search', ['Ctrl+ArrowDown']],
+    ['search.up', 'global-search', ['ArrowUp']],
+    ['search.down', 'global-search', ['ArrowDown']],
+    ['search.escape', 'global-search', ['Escape']],
+    ['search.cloud.menu', 'global-search', ['Shift+F10', 'ContextMenu']],
+    ['search.panel.escape', 'search-panel', ['Escape']],
+  ]);
+
+/** Записи реестра для контекстов интерфейсных модулей (порядок — показ в редакторе). */
+export const UI_KEYMAP_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
+  UI_KEYMAP_ACTIONS.map(([id, scope, chords]) =>
+    Object.freeze({
+      id,
+      titleKey: `action.${id}`,
+      scopeTitleKey: `action.scope.${scope}`,
+      scope,
+      defaultChords: Object.freeze([...chords]),
+    }),
+  ),
+);
+
 /** Регистрирует записи клавиатуры каркаса диалога (идемпотентно). */
 export function registerDialogActions(): void {
   defineActions(DIALOG_ACTION_DEFS);
@@ -1227,6 +1411,15 @@ export function registerPublicationDocumentActions(): void {
   defineActions(PUBLICATION_DOCUMENT_ACTION_DEFS);
 }
 
+/** Регистрирует записи клавиатуры интерфейсных модулей (идемпотентно). */
+export function registerUiKeymapActions(): void {
+  defineActions(UI_KEYMAP_ACTION_DEFS);
+}
+
+// Записи клавиатуры интерфейсных модулей доступны с первого кадра: контексты
+// виджетов объявляются при монтировании, а не после инициализации клавиатуры.
+defineActions(UI_KEYMAP_ACTION_DEFS);
+
 /**
  * Регистрирует наборы записей механизмов целиком при загрузке клиента
  * (замечание приёмки к задаче `b2425b36`): до этого `dialog.*`, `menu.*`,
@@ -1244,6 +1437,7 @@ export function registerMechanismActions(): void {
   registerImageZoomActions();
   registerHoverPreviewActions();
   registerPublicationDocumentActions();
+  registerUiKeymapActions();
 }
 
 /** Тестовый слой: сброс реестра между проверками. */

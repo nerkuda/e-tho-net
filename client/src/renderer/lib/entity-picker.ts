@@ -70,8 +70,7 @@ import { div, el, setTooltip, span } from './dom.js';
 import { etn } from './etn.js';
 import { notice } from './notice.js';
 import { markThoughtCommentPreview } from './hover-preview.js';
-import { defineKeyContext, pushKeyContext, type KeyBindingDef } from './keymap.js';
-import { modifierChordVariants } from './keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext, type KeyBindingDef } from './keymap.js';
 import { svgIcon, type IconName } from './ui/icon.js';
 import {
   buildLinkEndIcon,
@@ -1359,11 +1358,7 @@ function isThoughtValue(id: string): boolean {
  * нечего (у чипа в фокусе нет меню) — событие уходит по стеку контекстов ниже.
  */
 function thoughtMenuBindings(openFocusedChipMenu: () => boolean): KeyBindingDef[] {
-  const command = 'thoughtChip.menu';
-  return [
-    { command, chord: 'Shift+F10', run: openFocusedChipMenu },
-    { command, chord: 'ContextMenu', run: openFocusedChipMenu },
-  ];
+  return [binding('thoughtChip.menu', openFocusedChipMenu)];
 }
 
 /**
@@ -1555,11 +1550,7 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
   defineKeyContext({
     id: contextId,
     bindings: [
-      ...modifierChordVariants('Enter', ['Ctrl', 'Alt', 'Meta']).map((chord) => ({
-        command: 'entityChip.commit',
-        chord,
-        run: handleCommitKey,
-      })),
+      binding('entityChip.commit', handleCommitKey),
       // Меню чипа-мысли — тот же контекст поля, что и Enter: `Shift+F10` и
       // клавиша `ContextMenu` открывают меню чипа в фокусе.
       ...thoughtMenuBindings(openFocusedChipMenu),

@@ -43,7 +43,7 @@
  * общего механизма списков, его наличие проверяет сторож `guard-list-nav`.
  */
 
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import type { NavKeyModifiers } from './nav-core.js';
 
 /** Идентификатор контекста моста — один на клиент. */
@@ -98,24 +98,24 @@ function ensureContext(): void {
   defineKeyContext({
     id: SEARCH_NAV_CONTEXT_ID,
     bindings: [
-      { command: 'listSearch.down', chord: 'ArrowDown', run: handleSearchNav },
-      { command: 'listSearch.up', chord: 'ArrowUp', run: handleSearchNav },
+      binding('listSearch.down', handleSearchNav),
+      binding('listSearch.up', handleSearchNav),
       // Границы и перелистывание списка — из поля поиска теми же правилами
       // ядра, что и при фокусе на списке (задача 7d3e3818): `Home`/`End` —
       // первый/последний элемент, `PageDown`/`PageUp` — страница видимого
       // списка. В однострочном поле эти клавиши текст запроса не правят.
-      { command: 'listSearch.home', chord: 'Home', run: handleSearchNav },
-      { command: 'listSearch.end', chord: 'End', run: handleSearchNav },
-      { command: 'listSearch.pageDown', chord: 'PageDown', run: handleSearchNav },
-      { command: 'listSearch.pageUp', chord: 'PageUp', run: handleSearchNav },
+      binding('listSearch.home', handleSearchNav),
+      binding('listSearch.end', handleSearchNav),
+      binding('listSearch.pageDown', handleSearchNav),
+      binding('listSearch.pageUp', handleSearchNav),
       // Только «голый» Enter: Ctrl/Alt/Meta/Shift+Enter остаются каркасу
       // диалога и полю (подтверждение, вставка) — модификаторные привязки
       // здесь не размножаем (`lib/keymap-chords.ts`).
-      { command: 'listSearch.enter', chord: 'Enter', run: handleSearchNav },
+      binding('listSearch.enter', handleSearchNav),
       // Свёрнутость узла/полки доступна прямо из поиска (задача 15236418):
       // Ctrl-стрелки в поле не управляют кареткой.
-      { command: 'listSearch.collapse', chord: 'Ctrl+ArrowUp', run: handleSearchNav },
-      { command: 'listSearch.expand', chord: 'Ctrl+ArrowDown', run: handleSearchNav },
+      binding('listSearch.collapse', handleSearchNav),
+      binding('listSearch.expand', handleSearchNav),
     ],
   });
 }

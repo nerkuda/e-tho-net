@@ -29,7 +29,7 @@
  * ниже — следующая позиция, пустой список — `empty` с индексом `0`.
  */
 
-import { defineKeyContext, pushKeyContext, undefineKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, pushKeyContext, undefineKeyContext } from '../keymap.js';
 
 import {
   AUTO_SCROLL_EDGE,
@@ -301,15 +301,11 @@ export function createDragTree(
   defineKeyContext({
     id: contextId,
     bindings: [
-      {
-        command: 'dragTree.cancel',
-        chord: 'Escape',
-        run: () => {
+      binding('dragTree.cancel', () => {
           if (active === null) return false;
           active.cancel();
           return true;
-        },
-      },
+        }),
     ],
   });
 

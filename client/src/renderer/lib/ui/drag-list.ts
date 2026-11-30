@@ -30,7 +30,7 @@
  */
 
 import { span } from '../dom.js';
-import { defineKeyContext, pushKeyContext, undefineKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, pushKeyContext, undefineKeyContext } from '../keymap.js';
 
 import { isReorderAction, resolveNavAction } from './nav-core.js';
 
@@ -467,22 +467,18 @@ export function createDragList<E>(
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'dragList.moveUp', chord: 'Alt+ArrowUp', run: handleKeydown },
-      { command: 'dragList.moveDown', chord: 'Alt+ArrowDown', run: handleKeydown },
+      binding('dragList.moveUp', handleKeydown),
+      binding('dragList.moveDown', handleKeydown),
     ],
   });
   if (cancelOnEscape) {
     defineKeyContext({
       id: cancelContextId,
       bindings: [
-        {
-          command: 'dragList.cancel',
-          chord: 'Escape',
-          run: () => {
+        binding('dragList.cancel', () => {
             cancelActiveDrag?.();
             return true;
-          },
-        },
+          }),
       ],
     });
   }

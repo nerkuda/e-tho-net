@@ -25,13 +25,7 @@
 
 import { div, span } from '../lib/dom.js';
 import { t } from '../lib/i18n.js';
-import {
-  defineKeyContext,
-  pushKeyContext,
-  pushKeyOverlay,
-  type KeyBindingDef,
-  type KeyOverlayHandle,
-} from '../lib/keymap.js';
+import { binding, defineKeyContext, pushKeyContext, pushKeyOverlay, type KeyBindingDef, type KeyOverlayHandle } from '../lib/keymap.js';
 import { iconButton, uiButton } from '../lib/ui/button.js';
 import { fieldInput } from '../lib/ui/field.js';
 import { renderIcon } from '../lib/ui/icon.js';
@@ -282,13 +276,13 @@ function searchKeyBindings(): KeyBindingDef[] {
     return true;
   };
   return [
-    { command: 'comment.find', chord: 'Ctrl+F', run: route((api) => api.focusFind()) },
-    { command: 'comment.replace', chord: 'Ctrl+H', run: route((api) => api.openReplace()) },
-    { command: 'comment.findNext', chord: 'F3', run: route((api) => api.next()) },
-    { command: 'comment.findPrevious', chord: 'Shift+F3', run: route((api) => api.previous()) },
-    { command: 'comment.searchNext', chord: 'Enter', run: route((api) => api.next()) },
-    { command: 'comment.searchPrevious', chord: 'Shift+Enter', run: route((api) => api.previous()) },
-    { command: 'comment.searchClose', chord: 'Escape', run: route((api) => api.close()) },
+    binding('comment.find', route((api) => api.focusFind())),
+    binding('comment.replace', route((api) => api.openReplace())),
+    binding('comment.findNext', route((api) => api.next())),
+    binding('comment.findPrevious', route((api) => api.previous())),
+    binding('comment.searchNext', route((api) => api.next())),
+    binding('comment.searchPrevious', route((api) => api.previous())),
+    binding('comment.searchClose', route((api) => api.close())),
   ];
 }
 

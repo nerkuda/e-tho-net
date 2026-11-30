@@ -24,8 +24,7 @@
 import { focusFromUi } from '../app.js';
 import { openThoughtInEditor } from '../editor/editor.js';
 import { currentThoughtId } from '../history.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { pickSpatialTarget, shouldDrawCurrentFrame } from '../lib/ui/nav-core.js';
 import { onPanelLevelChange } from '../lib/ui/panel-nav.js';
@@ -158,28 +157,24 @@ export function initKbdNav(host: HTMLElement): void {
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'canvas.tab', chord: 'Tab', run: handleHostKey },
-      { command: 'canvas.tab.prev', chord: 'Shift+Tab', run: handleHostKey },
+      binding('canvas.tab', handleHostKey),
+      binding('canvas.tab.prev', handleHostKey),
       // Enter: прежний обработчик на Ctrl/Meta+Enter фокусировал курсор, на любом
       // прочем Enter (в т.ч. Shift/Alt) — открывал мысль. Набор модификаторов
-      // выражен привязками, различение — в handleHostKey (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command:
-          chord.includes('Ctrl+') || chord.includes('Meta+') ? 'canvas.focusCursor' : 'canvas.open',
-        chord,
-        run: handleHostKey,
-      })),
-      { command: 'canvas.reorderPrev', chord: 'Ctrl+Shift+ArrowLeft', run: handleHostKey },
-      { command: 'canvas.reorderPrev.meta', chord: 'Meta+Shift+ArrowLeft', run: handleHostKey },
-      { command: 'canvas.reorderNext', chord: 'Ctrl+Shift+ArrowRight', run: handleHostKey },
-      { command: 'canvas.reorderNext.meta', chord: 'Meta+Shift+ArrowRight', run: handleHostKey },
-      { command: 'canvas.up', chord: 'ArrowUp', run: handleHostKey },
-      { command: 'canvas.down', chord: 'ArrowDown', run: handleHostKey },
-      { command: 'canvas.left', chord: 'ArrowLeft', run: handleHostKey },
-      { command: 'canvas.right', chord: 'ArrowRight', run: handleHostKey },
-      { command: 'canvas.home', chord: 'Home', run: handleHostKey },
-      { command: 'canvas.end', chord: 'End', run: handleHostKey },
-      { command: 'canvas.escape', chord: 'Escape', run: handleHostKey },
+      // выражен умолчаниями записей реестра, различение — в handleHostKey.
+      binding('canvas.focusCursor', handleHostKey),
+      binding('canvas.open', handleHostKey),
+      binding('canvas.reorderPrev', handleHostKey),
+      binding('canvas.reorderPrev.meta', handleHostKey),
+      binding('canvas.reorderNext', handleHostKey),
+      binding('canvas.reorderNext.meta', handleHostKey),
+      binding('canvas.up', handleHostKey),
+      binding('canvas.down', handleHostKey),
+      binding('canvas.left', handleHostKey),
+      binding('canvas.right', handleHostKey),
+      binding('canvas.home', handleHostKey),
+      binding('canvas.end', handleHostKey),
+      binding('canvas.escape', handleHostKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

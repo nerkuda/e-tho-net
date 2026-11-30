@@ -77,8 +77,7 @@ import { div, el, errText, renderHtml, span } from '../lib/dom.js';
 import { operationError } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { isInsideDialog } from '../lib/dialog.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { isInsidePopover } from '../lib/ui/popover.js';
 import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
@@ -395,16 +394,12 @@ export function mountSearch(next: SearchChrome): () => void {
       // (комментарий старого кода: «Enter — with or without Ctrl — activates the
       // selected row above») — нажатие выражено привязкой на каждое подмножество
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'search.enter',
-        chord,
-        run: handleFieldKey,
-      })),
-      { command: 'search.first', chord: 'Ctrl+ArrowUp', run: handleFieldKey },
-      { command: 'search.last', chord: 'Ctrl+ArrowDown', run: handleFieldKey },
-      { command: 'search.up', chord: 'ArrowUp', run: handleFieldKey },
-      { command: 'search.down', chord: 'ArrowDown', run: handleFieldKey },
-      { command: 'search.escape', chord: 'Escape', run: handleFieldKey },
+      binding('search.enter', handleFieldKey),
+      binding('search.first', handleFieldKey),
+      binding('search.last', handleFieldKey),
+      binding('search.up', handleFieldKey),
+      binding('search.down', handleFieldKey),
+      binding('search.escape', handleFieldKey),
     ],
   });
   const onFieldFocusIn = (): void => {
@@ -491,33 +486,20 @@ export function mountSearch(next: SearchChrome): () => void {
   defineKeyContext({
     id: panelContextId,
     bindings: [
-      {
-        command: 'search.panel.escape',
-        chord: 'Escape',
-        run: (event) => {
+      binding('search.panel.escape', (event) => {
           if (event.key === 'Escape' && !host.classList.contains('hidden')) {
             if (searchTimer !== null) window.clearTimeout(searchTimer);
             hidePanel();
           }
           return true;
-        },
-      },
+        }),
       // Меню мысли с клавиатуры (спецификация «Контекстное меню мысли»,
       // ошибка ffc173c9): `Shift+F10` и клавиша `ContextMenu` на облачке
       // результата открывают то же общее меню, что и правый клик. Локального
       // `keydown` у панели нет — только привязки общего диспетчера
       // (`lib/keymap.ts`, ADR b420b08c). Фокус не на облачке — `false`, событие
       // уходит по стеку контекстов ниже.
-      {
-        command: 'search.cloud.menu',
-        chord: 'Shift+F10',
-        run: openFocusedResultCloudMenu,
-      },
-      {
-        command: 'search.cloud.menu',
-        chord: 'ContextMenu',
-        run: openFocusedResultCloudMenu,
-      },
+      binding('search.cloud.menu', openFocusedResultCloudMenu),
     ],
   });
 

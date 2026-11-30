@@ -63,7 +63,7 @@ import {
 } from '@etn/shared';
 
 import { clear, div, el, setTooltip, span } from './dom.js';
-import { defineKeyContext, pushKeyContext, undefineKeyContext } from './keymap.js';
+import { binding, defineKeyContext, pushKeyContext, undefineKeyContext } from './keymap.js';
 import { registerThoughtDropField } from './thought-drop.js';
 import type { ThoughtDropPayload } from './thought-drop-pure.js';
 import {
@@ -1389,26 +1389,10 @@ function defineFilterTreeKeyContext(contextId: string): void {
   defineKeyContext({
     id: contextId,
     bindings: [
-      {
-        command: 'filterTree.moveUp',
-        chord: 'Alt+ArrowUp',
-        run: (event) => runFilterTreeKey('filterTree.moveUp', event),
-      },
-      {
-        command: 'filterTree.moveDown',
-        chord: 'Alt+ArrowDown',
-        run: (event) => runFilterTreeKey('filterTree.moveDown', event),
-      },
-      {
-        command: 'filterTree.outdent',
-        chord: 'Alt+ArrowLeft',
-        run: (event) => runFilterTreeKey('filterTree.outdent', event),
-      },
-      {
-        command: 'filterTree.intoGroup',
-        chord: 'Alt+ArrowRight',
-        run: (event) => runFilterTreeKey('filterTree.intoGroup', event),
-      },
+      binding('filterTree.moveUp', (event) => runFilterTreeKey('filterTree.moveUp', event)),
+      binding('filterTree.moveDown', (event) => runFilterTreeKey('filterTree.moveDown', event)),
+      binding('filterTree.outdent', (event) => runFilterTreeKey('filterTree.outdent', event)),
+      binding('filterTree.intoGroup', (event) => runFilterTreeKey('filterTree.intoGroup', event)),
     ],
   });
 }

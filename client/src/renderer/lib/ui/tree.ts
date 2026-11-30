@@ -54,8 +54,7 @@
 import { div, el, span } from '../dom.js';
 import { t } from '../i18n.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
-import { modifierChordVariants } from '../keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import { badge } from './badge.js';
 import { choiceControl } from './choice-row.js';
 import { emptyState, type StateAction } from './empty-state.js';
@@ -1052,28 +1051,24 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'tree.copy', chord: 'Ctrl+C', run: handleTreeKey },
-      { command: 'tree.copy.meta', chord: 'Meta+C', run: handleTreeKey },
-      { command: 'tree.up', chord: 'ArrowUp', run: handleTreeKey },
-      { command: 'tree.down', chord: 'ArrowDown', run: handleTreeKey },
-      { command: 'tree.home', chord: 'Home', run: handleTreeKey },
-      { command: 'tree.end', chord: 'End', run: handleTreeKey },
-      { command: 'tree.pageUp', chord: 'PageUp', run: handleTreeKey },
-      { command: 'tree.pageDown', chord: 'PageDown', run: handleTreeKey },
-      { command: 'tree.collapse', chord: 'ArrowLeft', run: handleTreeKey },
-      { command: 'tree.expand', chord: 'ArrowRight', run: handleTreeKey },
+      binding('tree.copy', handleTreeKey),
+      binding('tree.copy.meta', handleTreeKey),
+      binding('tree.up', handleTreeKey),
+      binding('tree.down', handleTreeKey),
+      binding('tree.home', handleTreeKey),
+      binding('tree.end', handleTreeKey),
+      binding('tree.pageUp', handleTreeKey),
+      binding('tree.pageDown', handleTreeKey),
+      binding('tree.collapse', handleTreeKey),
+      binding('tree.expand', handleTreeKey),
       // Ctrl+↑/↓ — дублирующие сочетания сворачивания/разворачивания узла
       // (стандарт b6b2821d, задача 15236418); ←/→ остаются древовидными.
-      { command: 'tree.collapse.ctrl', chord: 'Ctrl+ArrowUp', run: handleTreeKey },
-      { command: 'tree.expand.ctrl', chord: 'Ctrl+ArrowDown', run: handleTreeKey },
-      { command: 'tree.toggle', chord: 'Space', run: handleTreeKey },
+      binding('tree.collapse.ctrl', handleTreeKey),
+      binding('tree.expand.ctrl', handleTreeKey),
+      binding('tree.toggle', handleTreeKey),
       // Прежний обработчик активировал строку на Enter НЕЗАВИСИМО от
       // модификаторов — набор выражен привязками (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'tree.activate',
-        chord,
-        run: handleTreeKey,
-      })),
+      binding('tree.activate', handleTreeKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

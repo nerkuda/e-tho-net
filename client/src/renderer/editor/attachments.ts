@@ -43,8 +43,7 @@ import { etn } from '../lib/etn.js';
 import { ICON_MAX_BYTES, dataUrlBytes, makeIconPreview } from '../lib/image-preview.js';
 import { menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { requireNetworkId } from '../app.js';
 import { onReconnected } from '../state.js';
 import { firstPickedThoughtId, pickThoughtsDialog, pickedThoughtIds } from '../canvas/add-dialog.js';
@@ -660,24 +659,16 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     defineKeyContext({
       id: contextId,
       bindings: [
-        ...modifierChordVariants('Enter').map((chord) => ({
-          command: 'attachment.rename.commit',
-          chord,
-          run: (event: KeyboardEvent) => {
+        binding('attachment.rename.commit', (event: KeyboardEvent) => {
             if (event.key !== 'Enter') return false;
             void commit();
             return true;
-          },
-        })),
-        {
-          command: 'attachment.rename.cancel',
-          chord: 'Escape',
-          run: (event: KeyboardEvent) => {
+          }),
+        binding('attachment.rename.cancel', (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return false;
             restore();
             return true;
-          },
-        },
+          }),
       ],
     });
     releaseRenameContext = pushKeyContext(contextId);

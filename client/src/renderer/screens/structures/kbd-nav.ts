@@ -23,8 +23,7 @@
  */
 
 import { currentThoughtId } from '../../history.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
-import { modifierChordVariants } from '../../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
 import { shouldDrawCurrentFrame } from '../../lib/ui/nav-core.js';
 import { store } from '../../state.js';
 
@@ -137,28 +136,24 @@ export function initStructuresKbdNav(host: HTMLElement, cb: StructuresKbdNavCall
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'structures.tab', chord: 'Tab', run: handleHostKey },
-      { command: 'structures.tab.prev', chord: 'Shift+Tab', run: handleHostKey },
-      { command: 'structures.parents', chord: 'Ctrl+ArrowUp', run: handleHostKey },
-      { command: 'structures.parents.meta', chord: 'Meta+ArrowUp', run: handleHostKey },
-      { command: 'structures.children', chord: 'Ctrl+ArrowDown', run: handleHostKey },
-      { command: 'structures.children.meta', chord: 'Meta+ArrowDown', run: handleHostKey },
-      { command: 'structures.up', chord: 'ArrowUp', run: handleHostKey },
-      { command: 'structures.down', chord: 'ArrowDown', run: handleHostKey },
-      { command: 'structures.right', chord: 'ArrowRight', run: handleHostKey },
-      { command: 'structures.left', chord: 'ArrowLeft', run: handleHostKey },
-      { command: 'structures.home', chord: 'Home', run: handleHostKey },
-      { command: 'structures.end', chord: 'End', run: handleHostKey },
+      binding('structures.tab', handleHostKey),
+      binding('structures.tab.prev', handleHostKey),
+      binding('structures.parents', handleHostKey),
+      binding('structures.parents.meta', handleHostKey),
+      binding('structures.children', handleHostKey),
+      binding('structures.children.meta', handleHostKey),
+      binding('structures.up', handleHostKey),
+      binding('structures.down', handleHostKey),
+      binding('structures.right', handleHostKey),
+      binding('structures.left', handleHostKey),
+      binding('structures.home', handleHostKey),
+      binding('structures.end', handleHostKey),
       // Прежний обработчик открывал мысль на любом Enter без Ctrl/Meta (в т.ч.
       // Shift/Alt); с Ctrl/Meta Enter уходил глобальным обработчикам. Набор
       // модификаторов выражен привязками, различение — в handleHostKey
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'structures.open',
-        chord,
-        run: handleHostKey,
-      })),
-      { command: 'structures.escape', chord: 'Escape', run: handleHostKey },
+      binding('structures.open', handleHostKey),
+      binding('structures.escape', handleHostKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

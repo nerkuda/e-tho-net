@@ -42,8 +42,7 @@ import { invalidateQueries, queryKeys, signalOwnerActivity } from '../lib/live/i
 import { onReconnected, store } from '../state.js';
 import { confirmDialog } from '../lib/dialog.js';
 import { div, el, errText, isConnectionLostError } from '../lib/dom.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { MENU_SEPARATOR, menuAction, type MenuItem } from '../lib/menu.js';
 import { operationError } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
@@ -454,16 +453,8 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
         defineKeyContext({
           id: contextId,
           bindings: [
-            ...modifierChordVariants('Enter').map((chord) => ({
-              command: 'chronoTitle.enter',
-              chord,
-              run: (event: KeyboardEvent) => (event.key === 'Enter' ? onTitleEnter(event) : false),
-            })),
-            {
-              command: 'chronoTitle.cancel',
-              chord: 'Escape',
-              run: (event) => (event.key === 'Escape' ? (cancelEdit(), true) : false),
-            },
+            binding('chronoTitle.enter', (event: KeyboardEvent) => (event.key === 'Enter' ? onTitleEnter(event) : false)),
+            binding('chronoTitle.cancel', (event) => (event.key === 'Escape' ? (cancelEdit(), true) : false)),
           ],
         });
         releaseTitleKeys = pushKeyContext(contextId);
