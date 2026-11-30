@@ -55,6 +55,41 @@ export const ru = {
   /** Программный вызов действия класса «текстовое» при фокусе в поле ввода: действие не исполняется. */
   'keymap.actionUnavailableInField': 'Действие недоступно в поле ввода.',
 
+  // -- Подписи клавиш и модификаторов сочетаний (задача eb15ec4d) ---------
+  /** Модификаторы в человекочитаемом виде (`lib/chord-label.ts`). */
+  'keymap.mod.ctrl': 'Ctrl',
+  'keymap.mod.alt': 'Alt',
+  'keymap.mod.shift': 'Shift',
+  'keymap.mod.meta': 'Meta',
+  /** Именованные клавиши: подпись по словарю; печатные — по раскладке или канону. */
+  'keymap.key.enter': 'Enter',
+  'keymap.key.escape': 'Esc',
+  'keymap.key.tab': 'Tab',
+  'keymap.key.space': 'Пробел',
+  'keymap.key.backspace': 'Backspace',
+  'keymap.key.delete': 'Delete',
+  'keymap.key.insert': 'Insert',
+  'keymap.key.home': 'Home',
+  'keymap.key.end': 'End',
+  'keymap.key.pageUp': 'PgUp',
+  'keymap.key.pageDown': 'PgDn',
+  'keymap.key.arrowUp': '↑',
+  'keymap.key.arrowDown': '↓',
+  'keymap.key.arrowLeft': '←',
+  'keymap.key.arrowRight': '→',
+  'keymap.key.f1': 'F1',
+  'keymap.key.f2': 'F2',
+  'keymap.key.f3': 'F3',
+  'keymap.key.f4': 'F4',
+  'keymap.key.f5': 'F5',
+  'keymap.key.f6': 'F6',
+  'keymap.key.f7': 'F7',
+  'keymap.key.f8': 'F8',
+  'keymap.key.f9': 'F9',
+  'keymap.key.f10': 'F10',
+  'keymap.key.f11': 'F11',
+  'keymap.key.f12': 'F12',
+
   // -- Реестр действий: глобальные команды (задача 95424d9c) ---------------
   /** Название контекста «Глобальные» в реестре действий (редактор сочетаний, палитра). */
   'action.scope.global': 'Глобальные',
