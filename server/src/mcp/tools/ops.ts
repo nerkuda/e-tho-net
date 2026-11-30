@@ -1813,6 +1813,9 @@ const HANDLERS: Record<string, OpHandler> = {
       // Без `value` — удаление значения свойства ЦЕЛИКОМ (задача 82d13d13,
       // ошибка 61bc6eb9): строка скалярного значения; у свойства-связи — все
       // цели. Семантика — REST `DELETE …/properties/:key` (`deletePropertyValue`).
+      // `side` передаётся всегда (микро-круг по приёмке, хроно 410727be): без
+      // него путь молча игнорировал сторону — скаляр удалялся вместо 422, а у
+      // симметричного имени цели снимались с обеих сторон.
       if (a.value === undefined) {
         const removed = runWrite(ndb, fx, () => {
           const result = deletePropertyValue(
@@ -1821,6 +1824,7 @@ const HANDLERS: Record<string, OpHandler> = {
             a.owner_id,
             a.key,
             rt.deps.auth.userId,
+            a.side ?? null,
           );
           // Идемпотентный DELETE (REST cefb4db0): нечего снимать — без события
           // и строки журнала, вызов не имел эффекта.

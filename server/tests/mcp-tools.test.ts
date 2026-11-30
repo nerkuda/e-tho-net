@@ -21,6 +21,7 @@ import { createLinkType } from '../src/domain/link-type-service.js';
 import {
   createNetworkProperty,
   createTypeProperty,
+  getLinkPropertyValues,
   setTypePropertyDefaultOverride,
   setTypePropertyDescriptionOverride,
 } from '../src/domain/property-service.js';
@@ -2254,6 +2255,120 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           }),
         );
         assert.equal(again.deleted, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.ops properties.remove без value: side на скаляре — 422, у связи с симметричным именем side адресует цель (микро-круг 82d13d13)', async () => {
+    // Блокер верификатора (хроно 410727be): без `value` параметр `side` молча
+    // игнорировался — контракт (ops-catalog.ts) и REST обещают 422 для скаляра,
+    // а у симметричного имени сторона не адресовалась (удалялись все цели).
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const propId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
+           VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'Заметка side', 'заметка side', 'text', NULL, NULL, '2024', '2024')`,
+        )
+        .run(propId);
+      const parent = createThoughtType(ndb, { name: 'TEST 82d13d13 родитель' }, USER);
+      const child = createThoughtType(
+        ndb,
+        { name: 'TEST 82d13d13 потомок', parent_id: parent.id },
+        USER,
+      );
+      const linkType = createLinkType(
+        ndb,
+        { name_forward: 'TEST 82d13d13 связано', name_reverse: 'TEST 82d13d13 связано' },
+        USER,
+      );
+      // Привязка source у родителя + материализованное target-зеркало у потомка
+      // дают ДВЕ записи эффективного набора с одним ключом: сторону различает
+      // только `side`, без него удаление по имени неоднозначно.
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        parent.id,
+        {
+          key: 'TEST 82d13d13 связано',
+          value_type: 'link',
+          side: 'source',
+          config: { link_type_id: linkType.id, allowed_target_type_ids: [child.id] },
+        },
+        USER,
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const peer = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'TEST 82d13d13 цель',
+          type_id: child.id,
+        });
+        const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'TEST 82d13d13 владелец',
+          type_id: child.id,
+          link: { direction: 'child', target_thought_id: peer.id, type_id: linkType.id },
+        });
+        await callWrite(handle.client, ctx.networkId, [
+          { thought_id: owner.id, properties: { 'Заметка side': 'черновик' } },
+        ]);
+        const countRows = (): number =>
+          (
+            ndb
+              .prepare(
+                'SELECT COUNT(*) AS c FROM property_values WHERE owner_id = ? AND property_id = ?',
+              )
+              .get(owner.id, propId) as { c: number }
+          ).c;
+        assert.equal(countRows(), 1, 'скалярное значение записано');
+
+        // side на скалярном свойстве — 422, как у REST `DELETE ?side=source`;
+        // до правки параметр отбрасывался и значение удалялось.
+        const scalar = await callOp(handle.client, 'properties.remove', {
+          network_id: ctx.networkId,
+          owner_type: 'thought',
+          owner_id: owner.id,
+          key: 'Заметка side',
+          side: 'source',
+        });
+        assert.equal(countRows(), 1, 'значение скаляра осталось на месте');
+        assert.equal(scalar.isError, true, 'side на скаляре — отказ');
+        assert.match(toolText(scalar), /side is set only for link properties/);
+
+        const outTargets = (): string[] =>
+          getLinkPropertyValues(ndb, 'thought', owner.id, linkType.id, 'out').map(
+            (v) => v.target_id,
+          );
+        assert.deepEqual(outTargets(), [peer.id], 'ребро owner→peer на месте');
+
+        // Известная сторона противоположна живому ребру — 422 сверки стороны.
+        const wrongSide = await callOp(handle.client, 'properties.remove', {
+          network_id: ctx.networkId,
+          owner_type: 'thought',
+          owner_id: owner.id,
+          key: 'TEST 82d13d13 связано',
+          side: 'target',
+        });
+        assert.equal(wrongSide.isError, true, 'несовпавшая сторона — отказ');
+        assert.deepEqual(outTargets(), [peer.id], 'ребро не тронуто отказом');
+
+        // side "source" адресует цель ребра и удаляет значение целиком.
+        const removed = toolJson<{ property_id: string; deleted: boolean }>(
+          await callOp(handle.client, 'properties.remove', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: owner.id,
+            key: 'TEST 82d13d13 связано',
+            side: 'source',
+          }),
+        );
+        assert.equal(removed.deleted, true, 'значение свойства-связи удалено');
+        assert.deepEqual(outTargets(), [], 'цель ребра снята');
       } finally {
         await handle.close();
       }
