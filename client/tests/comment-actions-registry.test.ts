@@ -3,10 +3,11 @@
  * версия 0.17.1, требования f806ea75, 6b5ba293, 9fbc6041, 9564a82a).
  *
  * Контракт:
- *  - 32 записи области `comment-field`: 25 команд прежней таблицы
- *    `COMMENT_KEYMAP_DEFAULTS`, `comment.save` (`Ctrl+Enter`), `comment.cancel`
- *    (`Esc`) и пять команд задачи 70d8105d (создание мыслей из текста и буфер
- *    «как текст»); сочетания канонические, занятость в области без дублей;
+ *  - 33 записи области `comment-field`: 25 команд прежней таблицы
+ *    `COMMENT_KEYMAP_DEFAULTS`, `comment.edit` (`F2`), `comment.save`
+ *    (`Ctrl+Enter`), `comment.cancel` (`Esc`) и пять команд задачи 70d8105d
+ *    (создание мыслей из текста и буфер «как текст»); сочетания канонические,
+ *    занятость в области без дублей;
  *  - стандартные команды буфера (`comment.copy`/`cut`/`paste`) — тоже записи
  *    реестра (`COMMENT_CLIPBOARD_ACTION_DEFS`), но в диалог не выводятся, а по
  *    умолчанию отдают нажатие нативному пути (решение заказчика 2026-11-28);
@@ -108,7 +109,7 @@ function enterFieldContext(): () => void {
 }
 
 describe('записи реестра команд поля комментария', () => {
-  it('32 записи области comment-field с каноническими сочетаниями без дублей', async () => {
+  it('33 записи области comment-field с каноническими сочетаниями без дублей', async () => {
     defineCommentKeyContext();
     const { ru } = await import('../src/renderer/lib/locales/ru.js');
     const { en } = await import('../src/renderer/lib/locales/en.js');
@@ -116,8 +117,8 @@ describe('записи реестра команд поля комментари
     const locales = [ru, en, zh] as unknown as Array<Record<string, string>>;
     assert.equal(
       COMMENT_ACTION_DEFS.length,
-      32,
-      '25 команд таблицы + сохранение/отмена + пять команд задачи 70d8105d',
+      33,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d',
     );
     const ids = COMMENT_ACTION_DEFS.map((action) => action.id);
     assert.equal(new Set(ids).size, ids.length, 'id не повторяются');
@@ -143,6 +144,7 @@ describe('записи реестра команд поля комментари
       assert.equal(normalizeChord(chord), chord, `${action.id}: сочетание каноническое`);
     }
     assert.deepEqual(chordConflicts(COMMENT_ACTION_SCOPE), [], 'занятость в области без дублей');
+    assert.equal(getAction('comment.edit')?.defaultChords[0], 'F2');
     assert.equal(getAction('comment.save')?.defaultChords[0], 'Ctrl+Enter');
     assert.equal(getAction('comment.cancel')?.defaultChords[0], 'Escape');
   });
@@ -274,7 +276,7 @@ describe('контекст comment-field строится из реестра', 
     const release = enterFieldContext();
     try {
       const snapshot = keymapInternals.bindingsOf(COMMENT_KEY_CONTEXT_ID);
-      assert.equal(snapshot.length, 35, '32 привязки команд + 3 стандартные команды буфера');
+      assert.equal(snapshot.length, 36, '33 привязки команд + 3 стандартные команды буфера');
       for (const binding of snapshot) {
         assert.equal(binding.registry, true, `${binding.command}: из реестра`);
         assert.equal(binding.chord, undefined, `${binding.command}: без литерального сочетания`);

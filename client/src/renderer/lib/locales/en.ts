@@ -749,6 +749,8 @@ export const en = {
   'comment.create.error': 'Failed to create thought',
   /** Не найден родитель для новой мысли (ТП3, задача 5f854e7a). */
   'comment.create.noParent': 'parent is not defined',
+  /** "Edit current comment" command (F2 — conventions package ad2229fd). */
+  'comment.cmd.edit': 'Edit',
   /** Команда «отмена правки». */
   'comment.cmd.cancel': 'Cancel',
   /** Команда «сохранить правку». */

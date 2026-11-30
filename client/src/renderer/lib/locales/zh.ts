@@ -399,6 +399,7 @@ export const zh = {
   'comment.cmd.insertImage': '插入图片…',
   'comment.create.error': '无法创建想法',
   'comment.create.noParent': '未确定父级',
+  'comment.cmd.edit': '编辑',
   'comment.cmd.cancel': '取消',
   'comment.cmd.save': '保存',
   'comment.cmd.replace': '替换',
