@@ -1178,6 +1178,15 @@ export const en = {
   /** `INTERNAL` и сырые сетевые ошибки (fetch/ECONN/ETIMEDOUT). */
   'errors.serverUnavailable': 'server is unavailable, try again later',
   /**
+   * Canonical `INTERNAL` with `request_id`: the server answered but failed the
+   * request (defect df6ce440). "Unavailable" would be a lie — the code is for
+   * support.
+   */
+  'errors.serverInternal':
+    'internal server error (code %1) — try again; if it repeats, report the code to the developers',
+  /** HTTP 413 (body/file cap) from the server or a proxy (defect df6ce440). */
+  'errors.payloadTooLarge': 'the file exceeds the size allowed by the server',
+  /**
    * `503 SERVER_UPDATING` (задача 479e37ed): сервер штатно обновляется — это НЕ
    * «недоступен». `%1` — рекомендованная пауза `retry_after`, целые секунды.
    */

@@ -102,6 +102,12 @@ interface ErrorLike {
   details?: unknown;
   message?: unknown;
   name?: unknown;
+  /**
+   * `request_id` канонического конверта ошибки (живёт в `EtnError.requestId`,
+   * IPC-конверт переносит его полем `request_id`). Наличие id — признак того,
+   * что ответил САМ сервер, а не прокси/транспорт (ошибка df6ce440).
+   */
+  requestId?: unknown;
 }
 
 function asErrorLike(err: unknown): ErrorLike | null {
@@ -199,7 +205,17 @@ export function errText(err: unknown): string {
   if (isConnectionLostError(err)) return t('errors.connectionLost');
   const like = asErrorLike(err);
   if (like?.name === 'AbortError') return t('errors.actionCancelled');
-  if (like?.code === 'INTERNAL') return t('errors.serverUnavailable');
+  // `INTERNAL` с `request_id` — канонический отказ САМОГО сервера: он ответил,
+  // но не смог выполнить запрос. Это не «сервер недоступен» и не повод
+  // советовать «попробуйте позже» без кода: пользователь видит точную
+  // формулировку и `request_id` для поддержки (ошибка df6ce440 — загрузка
+  // вложения 3,5 МБ получала 500, а показывалось «сервер недоступен»).
+  // Без `request_id` (транспортный сбой, голый 5xx прокси) — прежний текст.
+  if (like?.code === 'INTERNAL') {
+    return typeof like.requestId === 'string' && like.requestId !== ''
+      ? t('errors.serverInternal', like.requestId)
+      : t('errors.serverUnavailable');
+  }
   if (like?.code === 'SERVER_UPDATING') return serverUpdatingText(like.details);
   const message = err instanceof Error ? err.message : String(err);
   if (ABORT_ERROR_RE.test(message)) return t('errors.actionCancelled');
@@ -260,7 +276,36 @@ function serverErrorText(like: ErrorLike | null): string | null {
   if (code === null) return null;
   const details = like?.details;
   if (typeof details === 'object' && details !== null) {
-    const record = details as { reason?: unknown; issue?: unknown; role?: unknown };
+    const record = details as {
+      reason?: unknown;
+      issue?: unknown;
+      role?: unknown;
+      status?: unknown;
+      field?: unknown;
+      limit?: unknown;
+    };
+    // Потолок тела/файла (HTTP 413 от прокси или сервера) — это не «сервер
+    // недоступен»: неканонический отказ по размеру получает собственный текст
+    // (ошибка df6ce440).
+    if (code === 'VALIDATION_ERROR' && record.status === 413) {
+      return t('errors.payloadTooLarge');
+    }
+    // Доменный отказ загрузки вложения несёт машинный лимит
+    // (`details.field = "data_base64"`, `details.limit`) — показываем
+    // фактический предел сервера вместо общего «проверьте введённые данные»
+    // (ошибка df6ce440: 422 о превышении размера теряло причину).
+    if (
+      code === 'VALIDATION_ERROR' &&
+      record.field === 'data_base64' &&
+      typeof record.limit === 'number' &&
+      Number.isFinite(record.limit) &&
+      record.limit > 0
+    ) {
+      return t(
+        'attachments.fileGreaterMbLimitAttachments',
+        Math.floor(record.limit / (1024 * 1024)),
+      );
+    }
     // Ошибка d4802371: отказ по роли сети (`details.role`) получает адресный
     // текст — общий «проверьте введённые данные» не объясняет, что тип занят
     // ролью и её надо снять в настройках сети. Остальные VALIDATION_ERROR

@@ -458,6 +458,20 @@ describe('RestClient — error handling', () => {
     );
   });
 
+  it('maps a non-canonical 413 to VALIDATION_ERROR with the HTTP status in details', async () => {
+    const { fetch } = makeFetch([{ status: 413, body: 'Request Entity Too Large' }]);
+    const client = makeClient(fetch);
+    await assert.rejects(
+      () => client.createThought('net1', { title: 'x' }),
+      (err: unknown) => {
+        assert.ok(err instanceof EtnError);
+        assert.equal((err as EtnError).code, 'VALIDATION_ERROR');
+        assert.deepEqual((err as EtnError).details, { status: 413 });
+        return true;
+      },
+    );
+  });
+
   it('does NOT retry on 4xx', async () => {
     const { fetch, calls } = makeFetch([
       { status: 409, body: { error: { code: 'DUPLICATE', message: 'dup' } } },

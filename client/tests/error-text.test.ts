@@ -61,6 +61,35 @@ describe('errText: дружелюбные сообщения', () => {
     assertFriendly(text);
   });
 
+  it('канонический INTERNAL с request_id — отказ сервера, а не «недоступен» (df6ce440)', () => {
+    const text = errText(new EtnError('INTERNAL', 'Internal server error', undefined, 'req-9'));
+    assert.equal(text, t('errors.serverInternal', 'req-9'));
+    assert.notEqual(text, SERVER_UNAVAILABLE, 'сервер ответил — «недоступен» лгал бы');
+    assert.match(text, /req-9/);
+    assertFriendly(text);
+  });
+
+  it('HTTP 413 от сервера/прокси — текст про размер, а не про связь (df6ce440)', () => {
+    const text = errText(
+      new EtnError('VALIDATION_ERROR', 'HTTP 413: Payload Too Large', { status: 413 }),
+    );
+    assert.equal(text, t('errors.payloadTooLarge'));
+    assert.notEqual(text, SERVER_UNAVAILABLE);
+    assertFriendly(text);
+  });
+
+  it('доменный лимит вложения (details.limit) — фактический предел сервера (df6ce440)', () => {
+    const limit = 10 * 1024 * 1024;
+    const text = errText(
+      new EtnError('VALIDATION_ERROR', `file exceeds the ${limit} byte limit`, {
+        field: 'data_base64',
+        limit,
+      }),
+    );
+    assert.equal(text, t('attachments.fileGreaterMbLimitAttachments', 10));
+    assertFriendly(text);
+  });
+
   it('сырые сетевые ошибки не показывают технический текст', () => {
     for (const message of [
       'fetch failed',

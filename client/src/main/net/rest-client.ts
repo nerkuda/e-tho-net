@@ -930,7 +930,11 @@ export class RestClient {
       // как данные.
       const code = mapHttpStatus(res.status);
       this.notifyVersionRejection(code, undefined);
-      throw new EtnError(code, `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
+      // `status` едет в `details`: по нему `errText` отличает потолок размера
+      // (413) от прочих отказов, не разбирая текст ответа (ошибка df6ce440).
+      throw new EtnError(code, `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`, {
+        status: res.status,
+      });
     }
 
     if (empty) {
@@ -4795,6 +4799,10 @@ function mapHttpStatus(status: number): EtnErrorCode {
   if (status === 404) return 'NOT_FOUND';
   if (status === 409) return 'DUPLICATE';
   if (status === 422) return 'VALIDATION_ERROR';
+  // Тело/файл больше потолка прокси или сервера. Это клиентский по смыслу
+  // отказ, а не «сервер недоступен» (ошибка df6ce440); `errText` отличает его
+  // по `details.status`.
+  if (status === 413) return 'VALIDATION_ERROR';
   // Изменяющий запрос desktop-клиента отклонён по версии (задача c3f33e6a).
   if (status === 426) return 'CLIENT_VERSION_UNSUPPORTED';
   if (status === 429) return 'RATE_LIMITED';

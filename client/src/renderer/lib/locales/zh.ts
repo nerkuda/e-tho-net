@@ -700,6 +700,10 @@ export const zh = {
   'errors.prefix': '错误',
   'errors.connectionLost': '未连接到服务器',
   'errors.serverUnavailable': '服务器不可用，请稍后重试',
+  /** 带 request_id 的规范 INTERNAL：服务器已响应但请求失败（错误 df6ce440）。 */
+  'errors.serverInternal': '服务器内部错误（代码 %1）——请重试；如果再次出现，请将代码告知开发者',
+  /** HTTP 413：请求体或文件超过服务器允许的大小（错误 df6ce440）。 */
+  'errors.payloadTooLarge': '文件超过服务器允许的大小',
   'errors.serverUpdating': '服务器正在更新，请在约 %1 秒后重试',
   'errors.serverUpdatingNoRetry': '服务器正在更新，请稍后重试',
   'errors.actionCancelled': '操作已取消',
