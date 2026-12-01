@@ -1,0 +1,209 @@
+{
+  "name": "58fa0d00-41ff1b1c-diary-keyboard",
+  "description": "Дневник без мыши (детальный сценарий 41ff1b1c): прыжок в ленту Ctrl+Shift+L, каретка по группе дня и записям, Ctrl+↑/↓ сворачивает/разворачивает тело записи, Enter — вход в поля записи (Esc — выход), Shift+F10 — контекст-меню записи (пункты как у правого клика), прыжок в панель отбора Ctrl+Shift+O и независимость её видимости от «Структур». Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.58fa0d00-41ff1b1c-diary-keyboard.scenario.json --scenario-seed client/scripts/ui-probe.58fa0d00-screens-seed.mjs",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-diary",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "diary-visible",
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false && document.querySelectorAll('.chronicle .diary-record').length >= 2"
+    },
+    {
+      "name": "jump-feed",
+      "key": "L",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "feed-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.chronicle\"]') !== null"
+    },
+    {
+      "name": "feed-fact",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, days: document.querySelectorAll('.chronicle .diary-day').length, records: document.querySelectorAll('.chronicle .diary-record').length }))()",
+      "expect": {
+        "panel": "screen.chronicle",
+        "days": 1,
+        "records": 2
+      }
+    },
+    {
+      "name": "down-to-day",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "day-current",
+      "probe": "(() => { const el = document.querySelector('.chronicle .diary-nav-current'); return el !== null && el.classList.contains('diary-day-head'); })()",
+      "expect": true
+    },
+    {
+      "name": "down-to-record",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "record-current",
+      "probe": "(() => { const el = document.querySelector('.chronicle .diary-nav-current'); return el !== null && el.classList.contains('diary-record'); })()",
+      "expect": true
+    },
+    {
+      "name": "record-menu",
+      "key": {
+        "key": "F10",
+        "code": "F10",
+        "keyCode": 121,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "record-menu-open",
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length > 0"
+    },
+    {
+      "name": "record-menu-items",
+      "probe": "document.querySelectorAll('.menu > .menu-item').length >= 2",
+      "expect": true
+    },
+    {
+      "name": "menu-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "enter-fields",
+      "key": "Enter"
+    },
+    {
+      "name": "fields-mode",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.chronicle .diary-nav-el').length > 0"
+    },
+    {
+      "name": "escape-fields",
+      "key": "Escape"
+    },
+    {
+      "name": "fields-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.chronicle .diary-nav-el').length === 0"
+    },
+    {
+      "name": "collapse-record",
+      "key": "ArrowUp",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "record-collapsed",
+      "probe": "document.querySelector('.chronicle .diary-nav-current')?.classList.contains('is-collapsed') ?? null",
+      "expect": true
+    },
+    {
+      "name": "expand-record",
+      "key": "ArrowDown",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "record-expanded",
+      "probe": "document.querySelector('.chronicle .diary-nav-current')?.classList.contains('is-collapsed') ?? null",
+      "expect": false
+    },
+    {
+      "name": "jump-filters",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "filters-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.chronicle.filters\"]') !== null"
+    },
+    {
+      "name": "filters-state",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, visible: document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === false }))()",
+      "expect": {
+        "panel": "screen.chronicle.filters",
+        "visible": true
+      }
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible",
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "hide-structures-panel",
+      "eval": "(() => { const b = document.querySelector('.structures .fp-toggle'); if (b === null) return 'no-toggle'; b.focus(); return 'focused'; })()"
+    },
+    {
+      "name": "hide-panel-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "structures-hidden",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "back-to-diary",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "diary-visible-again",
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "diary-panel-independent",
+      "probe": "(() => ({ diary_hidden: document.querySelector('.chron-frame')?.classList.contains('fp-hidden') ?? null, structures_hidden: document.querySelector('.structures')?.classList.contains('fp-hidden') ?? null }))()",
+      "expect": {
+        "diary_hidden": false,
+        "structures_hidden": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,155 @@
+{
+  "name": "58fa0d00-a057ef0e-menu-mouse",
+  "description": "Меню, открытое мышью, тоже управляется клавиатурой (детальный сценарий a057ef0e): правый клик по облачку на карте открывает контекстное меню с подсвеченным первым пунктом, ↓/↑ ходят по пунктам, → открывает подменю, ← возвращает, Esc закрывает только подменю, повторный Esc закрывает меню и возвращает фокус на облачко. Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.58fa0d00-a057ef0e-menu-mouse.scenario.json --scenario-seed client/scripts/ui-probe.58fa0d00-screens-seed.mjs",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "cloud-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "mouse-open-menu",
+      "probe": "(() => { const el = document.querySelector('.canvas .cloud[data-id=\"{{homeId}}\"]'); el.focus?.(); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 })); return document.querySelectorAll('.menu > .menu-item').length > 0; })()",
+      "expect": true
+    },
+    {
+      "name": "menu-first-selected",
+      "probe": "[...document.querySelectorAll('.menu > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true')",
+      "expect": 0
+    },
+    {
+      "name": "menu-rows-role",
+      "probe": "document.querySelector('.menu')?.getAttribute('role') ?? null",
+      "expect": "listbox"
+    },
+    {
+      "name": "menu-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "menu-moved",
+      "probe": "[...document.querySelectorAll('.menu > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true')",
+      "expect": 1
+    },
+    {
+      "name": "menu-up",
+      "key": "ArrowUp"
+    },
+    {
+      "name": "menu-back-first",
+      "probe": "[...document.querySelectorAll('.menu > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true')",
+      "expect": 0
+    },
+    {
+      "name": "submenu-open",
+      "key": "ArrowRight"
+    },
+    {
+      "name": "submenu-visible",
+      "probe": "document.querySelectorAll('.menu > .menu-sub').length",
+      "expect": 1
+    },
+    {
+      "name": "submenu-first-selected",
+      "probe": "[...document.querySelectorAll('.menu > .menu-sub > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true')",
+      "expect": 0
+    },
+    {
+      "name": "submenu-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "submenu-moved",
+      "probe": "[...document.querySelectorAll('.menu > .menu-sub > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true')",
+      "expect": 1
+    },
+    {
+      "name": "submenu-back",
+      "key": "ArrowLeft"
+    },
+    {
+      "name": "submenu-closed-parent-selected",
+      "probe": "(() => ({ subs: document.querySelectorAll('.menu > .menu-sub').length, parent: [...document.querySelectorAll('.menu > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true') }))()",
+      "expect": {
+        "subs": 0,
+        "parent": 0
+      }
+    },
+    {
+      "name": "escape-closes-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "focus-returned-to-cloud",
+      "probe": "(() => { const active = document.activeElement; return active !== null && (active.closest?.('.cloud') !== null || active.getAttribute?.('data-id') === '{{homeId}}'); })()",
+      "expect": true
+    },
+    {
+      "name": "mouse-open-again",
+      "probe": "(() => { const el = document.querySelector('.canvas .cloud[data-id=\"{{homeId}}\"]'); el.focus?.(); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 })); return document.querySelectorAll('.menu > .menu-item').length > 0; })()",
+      "expect": true
+    },
+    {
+      "name": "submenu-open-again",
+      "key": "ArrowRight"
+    },
+    {
+      "name": "submenu-open-again-wait",
+      "waitFor": "document.querySelectorAll('.menu > .menu-sub').length === 1"
+    },
+    {
+      "name": "escape-lifo",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-lifo-fact",
+      "probe": "(() => ({ subs: document.querySelectorAll('.menu > .menu-sub').length, menus: document.querySelectorAll('.menu').length }))()",
+      "expect": {
+        "subs": 0,
+        "menus": 1
+      }
+    }
+  ]
+}

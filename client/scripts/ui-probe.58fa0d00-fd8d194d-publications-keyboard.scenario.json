@@ -1,0 +1,362 @@
+{
+  "name": "58fa0d00-fd8d194d-publications-keyboard",
+  "description": "Публикации без мыши (детальный сценарий fd8d194d): прыжок в библиотеку Ctrl+Shift+P, каретка по полкам и карточкам, Ctrl+↑/↓ сворачивает/разворачивает полку, Shift+F10 — меню карточки, Tab до кнопки сортировки и Enter — меню сортировки (4 критерия), первый пункт меню открывает карточку в панели редактора, третий — просмотр документа, возврат Ctrl+Backspace. Панели отбора на экране нет (только «Структуры»/«Дневник»/«Активность», требование 3c7e92e6) — Ctrl+Shift+O панель не открывает. Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json --scenario-seed client/scripts/ui-probe.58fa0d00-screens-seed.mjs",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-publications",
+      "key": "4",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "publications-visible",
+      "waitFor": "document.querySelector('.publications-host')?.classList.contains('hidden') === false && document.querySelectorAll('.publications-host [data-pub-key]').length >= 3"
+    },
+    {
+      "name": "jump-plex",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "library-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.publications\"]') !== null"
+    },
+    {
+      "name": "library-fact",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, shelves: document.querySelectorAll('.publications-host .pub-group').length, cards: document.querySelectorAll('.publications-host [data-pub-key]').length }))()",
+      "expect": {
+        "panel": "screen.publications",
+        "shelves": 3,
+        "cards": 3
+      }
+    },
+    {
+      "name": "down-shelf-default",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "shelf-default-current",
+      "probe": "(() => { const el = document.querySelector('.publications-host .pub-current'); return el !== null && el.classList.contains('pub-group-head'); })()",
+      "expect": true
+    },
+    {
+      "name": "down-shelf-a",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "shelf-a-current",
+      "probe": "(document.querySelector('.publications-host .pub-current .pub-group-title')?.textContent ?? document.querySelector('.publications-host .pub-current')?.textContent ?? '').includes('Полка пробы А')",
+      "expect": true
+    },
+    {
+      "name": "collapse-shelf",
+      "key": "ArrowUp",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "shelf-collapsed",
+      "probe": "(() => { const groups = [...document.querySelectorAll('.publications-host .pub-group')]; return groups.some((g) => g.classList.contains('pub-group-collapsed')); })()",
+      "expect": true
+    },
+    {
+      "name": "expand-shelf",
+      "key": "ArrowDown",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "shelf-expanded",
+      "probe": "(() => { const groups = [...document.querySelectorAll('.publications-host .pub-group')]; return groups.some((g) => g.classList.contains('pub-group-collapsed')); })()",
+      "expect": false
+    },
+    {
+      "name": "down-card-1",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "card-current",
+      "probe": "(() => { const el = document.querySelector('.publications-host .pub-current'); return el !== null && el.hasAttribute('data-pub-key'); })()",
+      "expect": true
+    },
+    {
+      "name": "card-menu",
+      "key": {
+        "key": "F10",
+        "code": "F10",
+        "keyCode": 121,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "card-menu-open",
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length > 0"
+    },
+    {
+      "name": "card-menu-items",
+      "probe": "document.querySelectorAll('.menu > .menu-item').length >= 2",
+      "expect": true
+    },
+    {
+      "name": "menu-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "focus-back",
+      "probe": "(() => { const el = document.activeElement; return el !== null && el.closest('[data-panel-id=\"screen.publications\"]') !== null; })()",
+      "expect": true
+    },
+    {
+      "name": "sort-jump-library",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "sort-library-focused",
+      "eval": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications\"]'); root?.focus(); return root === null ? 'no-root' : 'focused'; })()"
+    },
+    {
+      "name": "sort-root-focused",
+      "waitFor": "document.activeElement?.getAttribute('data-panel-id') === 'screen.publications'"
+    },
+    {
+      "name": "sort-tab-1",
+      "key": "Tab"
+    },
+    {
+      "name": "sort-tab-1-state",
+      "probe": "document.activeElement?.getAttribute('class')?.includes('pub-search') ?? false",
+      "expect": true
+    },
+    {
+      "name": "sort-tab-2",
+      "key": "Tab"
+    },
+    {
+      "name": "sort-tab-3",
+      "key": "Tab"
+    },
+    {
+      "name": "sort-tab-4",
+      "key": "Tab"
+    },
+    {
+      "name": "sort-button-focused",
+      "probe": "document.activeElement?.getAttribute('title')?.startsWith('Sort publications') ?? false",
+      "expect": true
+    },
+    {
+      "name": "cards-before-sort",
+      "eval": "(() => { window.__sortLabelBefore = document.querySelector('.publications-host .pub-btn-label')?.textContent ?? ''; return window.__sortLabelBefore; })()"
+    },
+    {
+      "name": "sort-open",
+      "key": "Enter"
+    },
+    {
+      "name": "sort-menu-open",
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length > 0"
+    },
+    {
+      "name": "sort-menu-criteria",
+      "probe": "document.querySelectorAll('.menu > .menu-item').length",
+      "expect": 4
+    },
+    {
+      "name": "sort-menu-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "sort-apply",
+      "key": "Enter"
+    },
+    {
+      "name": "sort-menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "cards-after-sort",
+      "timeout": 15000,
+      "waitFor": "(() => { const now = document.querySelector('.publications-host .pub-btn-label')?.textContent ?? ''; return window.__sortLabelBefore !== '' && now !== window.__sortLabelBefore; })()"
+    },
+    {
+      "name": "back-to-library",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "library-focused-2",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.publications\"]') !== null"
+    },
+    {
+      "name": "reader-jump",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "reader-jump-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.publications\"]') !== null"
+    },
+    {
+      "name": "reader-jump-state",
+      "probe": "(() => ({ active: document.activeElement?.getAttribute('data-panel-id') ?? document.activeElement?.className ?? null, cur: document.querySelector('.publications-host .pub-current')?.className ?? null }))()"
+    },
+    {
+      "name": "down-to-card",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "down-to-card-2",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "down-to-card-3",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "open-card-current",
+      "probe": "(() => { const el = document.querySelector('.publications-host .pub-current'); return el !== null && el.hasAttribute('data-pub-key'); })()",
+      "expect": true
+    },
+    {
+      "name": "card-open-menu",
+      "key": {
+        "key": "F10",
+        "code": "F10",
+        "keyCode": 121,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "card-open-menu-wait",
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length >= 2"
+    },
+    {
+      "name": "card-open-menu-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "card-open-menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "card-in-editor",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.pub-card-editor') !== null"
+    },
+    {
+      "name": "card-in-editor-fact",
+      "probe": "document.querySelector('.pub-card-editor') !== null",
+      "expect": true
+    },
+    {
+      "name": "reader-library-root",
+      "eval": "(() => { const root = document.querySelector('[data-panel-id=\"screen.publications\"]'); root?.focus(); return root === null ? 'no-root' : 'focused'; })()"
+    },
+    {
+      "name": "reader-library-root-focused",
+      "waitFor": "document.activeElement?.getAttribute('data-panel-id') === 'screen.publications'"
+    },
+    {
+      "name": "reader-menu",
+      "key": {
+        "key": "F10",
+        "code": "F10",
+        "keyCode": 121,
+        "modifiers": ["shift"]
+      }
+    },
+    {
+      "name": "reader-menu-wait",
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length >= 2"
+    },
+    {
+      "name": "reader-menu-down-1",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "reader-menu-down-2",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "reader-menu-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "reader-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.pub-ws-host')?.classList.contains('hidden') === false && document.querySelector('.pub-doc') !== null"
+    },
+    {
+      "name": "reader-panel-fact",
+      "probe": "(() => ({ reader_visible: document.querySelector('.pub-ws-host')?.classList.contains('hidden') === false, library_hidden: document.querySelector('[data-panel-id=\"screen.publications\"]')?.classList.contains('hidden') ?? null }))()",
+      "expect": {
+        "reader_visible": true,
+        "library_hidden": true
+      }
+    },
+    {
+      "name": "reader-back",
+      "key": "Backspace",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "library-visible-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.pub-ws-host')?.classList.contains('hidden') === true && document.querySelector('[data-panel-id=\"screen.publications\"]')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "no-filter-panel-jump",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "no-filter-panel-fact",
+      "probe": "(() => ({ publications_filter_panel: document.querySelectorAll('[data-panel-id=\"screen.publications.filters\"]').length }))()",
+      "expect": {
+        "publications_filter_panel": 0
+      }
+    }
+  ]
+}
