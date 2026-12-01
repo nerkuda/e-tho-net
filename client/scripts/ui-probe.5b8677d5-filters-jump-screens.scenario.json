@@ -1,0 +1,180 @@
+{
+  "name": "5b8677d5-filters-jump-screens",
+  "description": "Приёмка сценария 67140c39 (задача 5b8677d5): Ctrl+Shift+O показывает панель отборов и переводит в неё фокус на экранах «Структуры», «Дневник», «События»; на «Публикациях» панель отборов есть (кнопка), но клавиатурного прыжка у неё нет — проба фиксирует факт расхождения с текстом карточки a6bde505.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "structures-panel-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.structures.filters\"]') !== null && document.querySelectorAll('[data-panel-id=\"screen.structures\"]').length > 0"
+    },
+    {
+      "name": "structures-filters",
+      "key": {
+        "key": "O",
+        "code": "KeyO",
+        "keyCode": 79,
+        "modifiers": ["ctrl", "shift"]
+      }
+    },
+    {
+      "name": "structures-filters-focused",
+      "timeout": 30000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null"
+    },
+    {
+      "name": "structures-filters-fact",
+      "probe": "document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.structures.filters"
+    },
+    {
+      "name": "to-chronicle",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "screen.chronicle.filters-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.chronicle.filters\"]') !== null"
+    },
+    {
+      "name": "chronicle-filters",
+      "key": {
+        "key": "O",
+        "code": "KeyO",
+        "keyCode": 79,
+        "modifiers": ["ctrl", "shift"]
+      }
+    },
+    {
+      "name": "chronicle-filters-focused",
+      "timeout": 30000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.chronicle.filters\"]') !== null"
+    },
+    {
+      "name": "chronicle-filters-fact",
+      "probe": "document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.chronicle.filters"
+    },
+    {
+      "name": "to-activity",
+      "key": "5",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "activity-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "screen.activity.filters-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"screen.activity.filters\"]') !== null"
+    },
+    {
+      "name": "activity-filters",
+      "key": {
+        "key": "O",
+        "code": "KeyO",
+        "keyCode": 79,
+        "modifiers": ["ctrl", "shift"]
+      }
+    },
+    {
+      "name": "activity-filters-focused",
+      "timeout": 30000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.activity.filters\"]') !== null"
+    },
+    {
+      "name": "activity-filters-fact",
+      "probe": "document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.activity.filters"
+    },
+    {
+      "name": "to-publications",
+      "key": "4",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.publications-host')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "publications-panel-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.pub-filters') !== null"
+    },
+    {
+      "name": "publications-filters-before",
+      "probe": "(() => ({ panels: document.querySelectorAll('[data-panel-id^=\"screen.publications\"]').length, filtersHidden: document.querySelector('.pub-filters')?.classList.contains('hidden') ?? null }))()"
+    },
+    {
+      "name": "publications-filters-key",
+      "key": {
+        "key": "O",
+        "code": "KeyO",
+        "keyCode": 79,
+        "modifiers": ["ctrl", "shift"]
+      }
+    },
+    {
+      "name": "publications-filters-after",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, filtersHidden: document.querySelector('.pub-filters')?.classList.contains('hidden') ?? null }))()"
+    }
+  ]
+}
