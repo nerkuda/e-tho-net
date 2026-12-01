@@ -797,6 +797,22 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
   // Клавиатура грида — через общеклиентский диспетчер: пока фокус на обёртке,
   // её контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleTableKey = (key: KeyboardEvent): boolean => {
+    // Shift+F10/клавиша ContextMenu — контекст-меню текущей строки
+    // (требование 07ab244c): состав пунктов даёт та же `rowMenu`, что и правый
+    // клик; меню встаёт у нижней кромки таблицы.
+    if (key.key === 'ContextMenu' || (key.key === 'F10' && key.shiftKey === true)) {
+      if (spec.rowMenu === undefined) return false;
+      const data = ordered();
+      const index = nav === 'cell' ? cellCursor.row : currentIndexOf(data);
+      const row = data[index];
+      if (row === undefined) return false;
+      applyCurrent(index, true);
+      const items = spec.rowMenu(row, index) ?? [];
+      if (items.length === 0) return false;
+      const rect = wrapper.getBoundingClientRect();
+      showMenuAt(rect.left, rect.bottom + 2, items);
+      return true;
+    }
     if (key.ctrlKey || key.metaKey) {
       if (key.key === 'c' || key.key === 'C') {
         copy();
@@ -858,6 +874,8 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
       binding('table.activate', handleTableKey),
       binding('table.tab', handleTableKey),
       binding('table.toggle', handleTableKey),
+      // Shift+F10/ContextMenu - меню текущей строки (07ab244c).
+      binding('table.menu', handleTableKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

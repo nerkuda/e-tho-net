@@ -79,6 +79,12 @@ export interface FeedNavOptions {
   onEditDates?: (recordId: string, card: HTMLElement) => void;
   /** Открыть выбор мысли для привязки (Enter на поле «мысли»). */
   onAddThought?: (recordId: string, card: HTMLElement) => void;
+  /**
+   * Shift+F10/клавиша ContextMenu на записи или дне — контекст-меню текущей
+   * сущности (требование 07ab244c, сценарий 41ff1b1c). Состав пунктов даёт
+   * поверхность: он тот же, что по правому клику. `false` — меню не открыто.
+   */
+  onMenu?: (entity: FeedEntity, card: HTMLElement) => boolean;
 }
 
 /** Публичный дескриптор контроллера. */
@@ -429,6 +435,15 @@ export function attachFeedNav(root: HTMLElement, opts: FeedNavOptions): FeedNavH
       if (!ctrlArrowsToggleRecord(field)) return false;
       toggleRecordCollapsed(collapsed);
       return true;
+    },
+    onMenu: (entry) => {
+      if (opts.onMenu === undefined) return false;
+      const el = findEntityEl(
+        entry.entity,
+        entry.entity.kind === 'record' ? entry.day : null,
+      );
+      if (el === null) return false;
+      return opts.onMenu(entry.entity, el) === true;
     },
     onActivate: (entry) => {
       if (entry.entity.kind === 'day') {

@@ -245,6 +245,22 @@ export function mountPublications(hostEl: HTMLElement): () => void {
     },
   });
   libraryNav = attachLibraryNav(ui.root, {
+    // Shift+F10/клавиша ContextMenu на текущей полке/публикации (требование
+    // 07ab244c): меню открывается тем же построителем, что у правого клика.
+    onMenu: (entity, el) => {
+      const rect = el?.getBoundingClientRect() ?? { left: 0, bottom: 0 };
+      const at = { clientX: rect.left, clientY: rect.bottom } as MouseEvent;
+      if (entity.kind === 'shelf') {
+        const shelf = shelves.find((item) => item.id === entity.key);
+        if (shelf === undefined) return false;
+        openShelfMenu(at, shelf);
+        return true;
+      }
+      const publication = publications.find((item) => item.id === entity.key);
+      if (publication === undefined) return false;
+      openPublicationMenu(at, publication);
+      return true;
+    },
     onToggleShelf: (shelfId, collapsed) => setShelfCollapsed(shelfId, collapsed),
     onEditShelf: (shelfId) => beginShelfRenameById(shelfId),
     onOpenPublication: (id) => void openPublicationCard(id),

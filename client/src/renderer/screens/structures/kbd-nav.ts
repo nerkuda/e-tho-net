@@ -24,6 +24,7 @@
 
 import { currentThoughtId } from '../../history.js';
 import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
+import { openCloudContextMenu } from '../../lib/thought-cloud.js';
 import { shouldDrawCurrentFrame } from '../../lib/ui/nav-core.js';
 import { store } from '../../state.js';
 
@@ -63,6 +64,13 @@ interface NavRow {
 /** Клавиатурная команда дерева; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
   if (store.state.activeView !== 'structures') return false;
+  // Shift+F10/клавиша ContextMenu — контекст-меню текущего узла дерева
+  // (требование 07ab244c, сценарий b628914f): меню открывает общий путь
+  // облачка — состав пунктов тот же, что у правого клика по узлу.
+  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey === true)) {
+    const row = cursorKey === null ? null : navRowOf(cursorKey);
+    return row === null ? false : openCloudContextMenu(row.cloud);
+  }
   if (event.key === 'Tab') {
     step(event.shiftKey ? -1 : 1);
     return true;
@@ -154,6 +162,7 @@ export function initStructuresKbdNav(host: HTMLElement, cb: StructuresKbdNavCall
       // (`lib/keymap-chords.ts`).
       binding('structures.open', handleHostKey),
       binding('structures.escape', handleHostKey),
+      binding('structures.menu', handleHostKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

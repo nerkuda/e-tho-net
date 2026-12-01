@@ -224,6 +224,7 @@ export const en = {
   'action.strip.right': 'Next strip button',
   /** Action name "open the strip button menu" (↓). */
   'action.strip.openMenu': 'Open the button menu',
+  'action.strip.menu': 'Context menu of the current button',
   /** Action name "open the current strip item" (Enter/Space). */
   'action.strip.activate': 'Open the current strip item',
   /** Action name "close the strip item" (Delete/Backspace, tab strip). */
@@ -286,6 +287,7 @@ export const en = {
   'action.canvas.home': 'Start',
   'action.canvas.end': 'End',
   'action.canvas.escape': 'Leave',
+  'action.canvas.menu': 'Context menu of the current cloud',
   'action.att.pick.rename.commit': 'Confirm',
   'action.att.pick.rename.cancel': 'Cancel',
   'action.attachment.rename.commit': 'Confirm',
@@ -296,6 +298,7 @@ export const en = {
   'action.comment.searchPrevious': 'Previous match',
   'action.comment.searchClose': 'Close search',
   'action.thoughtChip.menu': 'Context menu',
+  'action.cloud.menu': 'Context menu of the current cloud',
   'action.entityChip.commit': 'Confirm',
   'action.filterKeywords.enter': 'Confirm',
   'action.filterTree.moveUp': 'Move up',
@@ -333,6 +336,7 @@ export const en = {
   'action.list.escape': 'Leave',
   'action.list.moveUp': 'Move up',
   'action.list.moveDown': 'Move down',
+  'action.list.menu': 'Context menu of the current item',
   'action.listSearch.down': 'Down',
   'action.listSearch.up': 'Up',
   'action.listSearch.home': 'Start',
@@ -363,6 +367,7 @@ export const en = {
   'action.table.activate': 'Select',
   'action.table.tab': 'Next element',
   'action.table.toggle': 'Toggle',
+  'action.table.menu': 'Context menu of the current row',
   'action.tabs.next': 'Next',
   'action.tabs.prev': 'Previous',
   'action.tabs.first': 'First',
@@ -402,6 +407,7 @@ export const en = {
   'action.structures.end': 'End',
   'action.structures.open': 'Open',
   'action.structures.escape': 'Leave',
+  'action.structures.menu': 'Context menu of the current node',
   'action.viewsTab.down': 'Down',
   'action.viewsTab.up': 'Up',
   'action.viewsTab.open': 'Open',

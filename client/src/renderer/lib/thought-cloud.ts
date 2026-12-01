@@ -48,6 +48,7 @@ import { contrastText } from './pure.js';
 import { resolveThoughtTypeVisual } from './type-tree.js';
 import { logUiEvent } from './ui-log.js';
 import { t } from './i18n.js';
+import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 
 // ---------------------------------------------------------------------------
 // Канон стиля и значка (перенесён из canvas/canvas.ts)
@@ -299,6 +300,51 @@ export interface ThoughtCloudActions {
  */
 export const CLOUD_KEYS_ATTR = 'data-cloud-keys';
 
+/* ------------------------------------------------------------------ *
+ * Shift+F10/ContextMenu — контекст-меню текущего облачка (требование
+ * 07ab244c, конвенция ea469a22). Клавишу ловит контекст реестра действий
+ * `cloud-chip-menu` (единый для всех облачков): он находит обработчик
+ * облачка, на котором стоит фокус, и открывает ЕГО меню — то же, что правый
+ * клик. Своих keydown-обработчиков F10 облачка не заводят.
+ * ------------------------------------------------------------------ */
+
+/** Обработчики меню облачков: элемент → открыть меню (то же, что правый клик). */
+const cloudMenuHandlers = new WeakMap<HTMLElement, () => void>();
+/** Однократная регистрация контекста (модуль живёт всё время работы окна). */
+let cloudMenuContextRegistered = false;
+
+/** Ближайшее облачко с меню (фокус может стоять на вложенной кнопке). */
+function cloudMenuHandlerOf(node: Element | null): (() => void) | null {
+  let cursor: Element | null = node;
+  while (cursor !== null) {
+    const handler = cloudMenuHandlers.get(cursor as HTMLElement);
+    if (handler !== undefined) return handler;
+    cursor = cursor.parentElement;
+  }
+  return null;
+}
+
+/** `Shift+F10`/`ContextMenu` в контексте облачка: `false` — меню не открыто. */
+function handleCloudMenuKey(): boolean {
+  const doc = (globalThis as { document?: Document }).document;
+  const handler = cloudMenuHandlerOf(doc?.activeElement ?? null);
+  if (handler === null) return false;
+  handler();
+  return true;
+}
+
+/**
+ * Открыть контекст-меню облачка программно (клавиатура поверхностей, у которых
+ * фокус стоит на хосте, а не на облачке: карта, «Структуры»). `false` — у
+ * облачка меню нет.
+ */
+export function openCloudContextMenu(root: HTMLElement): boolean {
+  const handler = cloudMenuHandlers.get(root);
+  if (handler === undefined) return false;
+  handler();
+  return true;
+}
+
 /**
  * Монтирует единые жесты облачка на готовый элемент: одиночный клик
  * (отложенный — двойной клик успевает отменить его), двойной клик
@@ -357,6 +403,38 @@ export function wireCloudGestures(
     event.preventDefault();
     actions.onContextMenu(event, id);
   });
+  if (actions.onContextMenu !== undefined) {
+    // Меню по клавише открывается тем же путём, что правый клик: обработчик
+    // поверхности получает событие с координатами нижней кромки облачка.
+    cloudMenuHandlers.set(root, () => {
+      const rect = root.getBoundingClientRect();
+      const coords = { clientX: rect.left, clientY: rect.bottom };
+      const MouseEventCtor = typeof MouseEvent === 'function' ? MouseEvent : null;
+      const event =
+        MouseEventCtor === null
+          ? (Object.assign(coords, {
+              preventDefault: () => undefined,
+              stopPropagation: () => undefined,
+            }) as unknown as MouseEvent)
+          : new MouseEventCtor('contextmenu', { ...coords, bubbles: false, cancelable: true });
+      actions.onContextMenu?.(event, id);
+    });
+    if (!cloudMenuContextRegistered) {
+      cloudMenuContextRegistered = true;
+      defineKeyContext({
+        id: 'cloud-chip-menu',
+        bindings: [binding('cloud.menu', handleCloudMenuKey)],
+      });
+    }
+    let releaseCloudContext: (() => void) | null = null;
+    root.addEventListener('focusin', () => {
+      releaseCloudContext ??= pushKeyContext('cloud-chip-menu');
+    });
+    root.addEventListener('focusout', () => {
+      releaseCloudContext?.();
+      releaseCloudContext = null;
+    });
+  }
   if (options.keyboard !== false) {
     // Клавиатурные жесты компонента (требование 0d64d860): Enter/Space — как
     // одиночный клик, Ctrl/Cmd+Enter — как двойной. `stopImmediatePropagation`

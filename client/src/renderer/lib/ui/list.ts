@@ -112,6 +112,13 @@ export interface ListNavAdapter<E> {
   /** Enter — активация текущей сущности. */
   onActivate?(entry: E): void;
   /**
+   * Shift+F10/клавиша ContextMenu — контекст-меню ТЕКУЩЕЙ сущности
+   * (требование 07ab244c). Поверхность только отдаёт вызов своего меню; клавишу
+   * ловит ядро списка, своего обработчика в экране нет. `false` — у сущности
+   * меню нет, клавиша не перехватывается.
+   */
+  onMenu?(entry: E): boolean;
+  /**
    * Расширение ядра: обработка клавиши ДО базовых правил (режим полей ленты).
    * Вернула `true` — клавиша обработана, базовые правила не применяются.
    */
@@ -437,6 +444,14 @@ export function createListNav<E>(
   const handleKeyDown = (event: KeyboardEvent): boolean => {
     const key = event.key ?? '';
     const target = (event.target ?? null) as HTMLElement | null;
+    // Shift+F10/клавиша ContextMenu — контекст-меню текущей сущности
+    // (требование 07ab244c, конвенция ea469a22): перехватывает ядро списка,
+    // экран лишь передаёт вызов меню через `onMenu`.
+    if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey === true)) {
+      if (current === null || adapter.onMenu === undefined) return false;
+      navActive = true;
+      return adapter.onMenu(current) === true;
+    }
     // Расширение ядра (режим полей «Дневника»): Tab/Escape и правка текста.
     if (adapter.onKey?.(key, event as unknown as ListNavKeyEvent) === true) {
       navActive = true;
@@ -570,6 +585,8 @@ export function createListNav<E>(
       // Alt+↑/↓ — сдвиг порядка (разбор в адаптере/ядре); гасим без обработки.
       binding('list.moveUp', handleKeyDown),
       binding('list.moveDown', handleKeyDown),
+      // Shift+F10/ContextMenu - контекст-меню текущей сущности (07ab244c).
+      binding('list.menu', handleKeyDown),
     ],
   });
   let releaseContext: (() => void) | null = null;

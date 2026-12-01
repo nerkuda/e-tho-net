@@ -226,6 +226,7 @@ export const ru = {
   'action.strip.right': 'Кнопка полосы справа',
   /** Название действия «открыть меню кнопки полосы» (↓). */
   'action.strip.openMenu': 'Открыть меню кнопки',
+  'action.strip.menu': 'Контекстное меню текущей кнопки',
   /** Название действия «открыть текущий элемент полосы» (Enter/Space). */
   'action.strip.activate': 'Открыть текущий элемент полосы',
   /** Название действия «закрыть элемент полосы» (Delete/Backspace, полоса табов). */
@@ -288,6 +289,7 @@ export const ru = {
   'action.canvas.home': 'В начало',
   'action.canvas.end': 'В конец',
   'action.canvas.escape': 'Выйти',
+  'action.canvas.menu': 'Контекстное меню текущего облачка',
   'action.att.pick.rename.commit': 'Подтвердить',
   'action.att.pick.rename.cancel': 'Отмена',
   'action.attachment.rename.commit': 'Подтвердить',
@@ -298,6 +300,7 @@ export const ru = {
   'action.comment.searchPrevious': 'Предыдущее совпадение',
   'action.comment.searchClose': 'Закрыть поиск',
   'action.thoughtChip.menu': 'Контекстное меню',
+  'action.cloud.menu': 'Контекстное меню текущего облачка',
   'action.entityChip.commit': 'Подтвердить',
   'action.filterKeywords.enter': 'Подтвердить',
   'action.filterTree.moveUp': 'Переместить вверх',
@@ -335,6 +338,7 @@ export const ru = {
   'action.list.escape': 'Выйти',
   'action.list.moveUp': 'Переместить вверх',
   'action.list.moveDown': 'Переместить вниз',
+  'action.list.menu': 'Контекстное меню текущего элемента',
   'action.listSearch.down': 'Вниз',
   'action.listSearch.up': 'Вверх',
   'action.listSearch.home': 'В начало',
@@ -365,6 +369,7 @@ export const ru = {
   'action.table.activate': 'Выбрать',
   'action.table.tab': 'Следующий элемент',
   'action.table.toggle': 'Переключить',
+  'action.table.menu': 'Контекстное меню текущей строки',
   'action.tabs.next': 'Следующий',
   'action.tabs.prev': 'Предыдущий',
   'action.tabs.first': 'Первый',
@@ -404,6 +409,7 @@ export const ru = {
   'action.structures.end': 'В конец',
   'action.structures.open': 'Открыть',
   'action.structures.escape': 'Выйти',
+  'action.structures.menu': 'Контекстное меню текущего узла',
   'action.viewsTab.down': 'Вниз',
   'action.viewsTab.up': 'Вверх',
   'action.viewsTab.open': 'Открыть',

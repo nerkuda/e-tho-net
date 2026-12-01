@@ -983,6 +983,20 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
       if (editor !== undefined) void editRecordDates(editor.row);
     },
     onAddThought: (id) => void pickAndAttach(id),
+    // Shift+F10/клавиша ContextMenu на текущей записи/дне (требование
+    // 07ab244c, сценарий 41ff1b1c): состав пунктов — тот же, что у правого
+    // клика (пункты записи/дня), меню встаёт у нижней кромки элемента.
+    onMenu: (entity, card) => {
+      const rect = card.getBoundingClientRect();
+      if (entity.kind === 'day') {
+        showMenuAt(rect.left, rect.bottom + 2, dayMenuItems(entity.key));
+        return true;
+      }
+      const row = cardEditors.get(card)?.row ?? rows.find((item) => item.id === entity.key);
+      if (row === undefined) return false;
+      showMenuAt(rect.left, rect.bottom + 2, recordMenuItems(row));
+      return true;
+    },
   });
 
   // Панель «Задачи и напоминания» — НАД лентой, вне блоков дней; при любом
@@ -1939,6 +1953,14 @@ function setAllDaysCollapsed(collapsed: boolean): void {
  * Секция дня ленты: заголовок-кнопка сворачивания + пустой список записей.
  * Список наполняется отдельным (внутренним) keyed-проходом `renderFeed`.
  */
+/** Пункты контекст-меню дня — единый состав для правого клика и Shift+F10. */
+function dayMenuItems(day: string): MenuItem[] {
+  return [
+    menuAction(t('diary.collapseDayRecords'), () => setDayRecordsCollapsed(day, true)),
+    menuAction(t('diary.expandDayRecords'), () => setDayRecordsCollapsed(day, false)),
+  ];
+}
+
 function buildDaySection(day: string): HTMLElement {
   const section = div('diary-day');
   section.dataset['day'] = day;
@@ -1955,10 +1977,7 @@ function buildDaySection(day: string): HTMLElement {
   // Контекстное меню группы дня: обе команды записей дня доступны всегда.
   head.addEventListener('contextmenu', (event: MouseEvent) => {
     event.preventDefault();
-    showMenuAt(event.clientX, event.clientY, [
-      menuAction(t('diary.collapseDayRecords'), () => setDayRecordsCollapsed(day, true)),
-      menuAction(t('diary.expandDayRecords'), () => setDayRecordsCollapsed(day, false)),
-    ]);
+    showMenuAt(event.clientX, event.clientY, dayMenuItems(day));
   });
   head.prepend(svgIcon('chevron-down', 18));
   const list = div('diary-day-list');

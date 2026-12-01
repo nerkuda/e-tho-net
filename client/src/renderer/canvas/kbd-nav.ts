@@ -31,6 +31,7 @@ import { onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { store } from '../state.js';
 import { reorderZone } from './drag-cloud.js';
 import { t } from '../lib/i18n.js';
+import { openCloudContextMenu } from '../lib/thought-cloud.js';
 
 /** Frame class applied to the cloud under the keyboard cursor. */
 const CURSOR_CLS = 'kbd-cursor';
@@ -86,6 +87,15 @@ function handleHostKey(event: KeyboardEvent): boolean {
   if (event.key === 'Tab') {
     void step(event.shiftKey ? -1 : 1, 0, true);
     return true;
+  }
+  // Shift+F10/клавиша ContextMenu — контекст-меню текущего облачка карты
+  // (требование 07ab244c): фокус стоит на хосте, поэтому меню открывает общий
+  // путь облачка — тот же, что у правого клика. Текущее — облачко каретки, без
+  // каретки — мысль в фокусе.
+  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey === true)) {
+    const id = cursorId ?? currentThoughtId();
+    const el = id === null ? null : cloudEl(id);
+    return el === null ? false : openCloudContextMenu(el);
   }
   if (event.ctrlKey || event.metaKey) {
     if (event.key === 'Enter') {

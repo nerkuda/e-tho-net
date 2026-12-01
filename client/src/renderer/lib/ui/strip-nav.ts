@@ -146,6 +146,20 @@ export function bindStripNav(spec: StripNavSpec): () => void {
     if (isMenuOpen()) return false;
     // Сочетания полосы — голые стрелки (реестр действий): модифицированные
     // варианты до неё не доходят и ролей других действий не отнимают.
+    // Shift+F10/клавиша ContextMenu — меню текущей кнопки (требование
+    // 07ab244c): открывается тот же состав, что кликом/↓, но только у кнопки
+    // с меню (`opensMenu`). Облачка полосы несут собственный контекст
+    // (`lib/thought-cloud`) и обрабатывают клавишу сами.
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey === true)) {
+      const items = usable();
+      const index = indexOfFocus(items);
+      const item = index < 0 ? null : items[index];
+      if (item === null || item === undefined) return false;
+      if (item.hasAttribute('data-cloud-keys')) return false;
+      if (spec.opensMenu?.(item) !== true) return false;
+      item.click();
+      return true;
+    }
     const action = resolveNavAction(event.key);
     if (action === 'left' || action === 'right') return moveFocus(action === 'left' ? -1 : 1);
     if (action === 'down') return openMenuOfFocus();
@@ -168,6 +182,7 @@ export function bindStripNav(spec: StripNavSpec): () => void {
       binding('strip.left', handleKey),
       binding('strip.right', handleKey),
       binding('strip.openMenu', handleKey),
+      binding('strip.menu', handleKey),
       binding('strip.activate', activateFocus),
       binding('strip.close', closeFocus),
     ],

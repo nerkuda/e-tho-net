@@ -389,6 +389,15 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
       for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
     },
     onActivate: (attachment) => selectAttachment(attachment),
+    // Shift+F10/клавиша ContextMenu на текущей строке (требование 07ab244c):
+    // тот же состав пунктов, что у правого клика, меню встаёт у строки.
+    onMenu: (attachment) => {
+      const row = rowById.get(attachment.id);
+      if (row === undefined) return false;
+      const rect = row.getBoundingClientRect();
+      showAttachmentMenu(attachment, { clientX: rect.left, clientY: rect.bottom });
+      return true;
+    },
     onClick: (target) => {
       const row = target.closest?.('.attachment-item') as HTMLElement | null;
       const attachment = attachments.find((candidate) => rowById.get(candidate.id) === row);
@@ -1014,7 +1023,10 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   }
 
   /** Builds the attachment context menu at the cursor position (L1, L7). */
-  function showAttachmentMenu(attachment: Attachment, event: MouseEvent): void {
+  function showAttachmentMenu(
+    attachment: Attachment,
+    event: { clientX: number; clientY: number },
+  ): void {
     const items: MenuItem[] = [];
     const hasTarget =
       (attachment.kind === 'file' && attachment.file_path !== null) ||

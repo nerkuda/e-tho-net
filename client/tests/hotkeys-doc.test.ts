@@ -128,12 +128,13 @@ describe('hotkeys-doc: полнота реестра', () => {
       missing: 0,
     });
     // Явные числа 0.17.1 (260/254/6/46/34/226/4/0) — страховка от регресса формул.
-    assert.equal(model.coverage.actions, 260);
-    assert.equal(model.coverage.rows, 254);
+    // +6 действий контекст-меню поверхностей (задача 62032bf9).
+    assert.equal(model.coverage.actions, 266);
+    assert.equal(model.coverage.rows, 260);
     assert.equal(model.coverage.merged, 6);
     assert.equal(model.coverage.scopes, 46);
     assert.equal(model.coverage.global, 34);
-    assert.equal(model.coverage.local, 226);
+    assert.equal(model.coverage.local, 232);
     assert.equal(model.coverage.gestures, 4);
 
     const rows = rowsById(model);
