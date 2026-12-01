@@ -1,0 +1,569 @@
+{
+  "name": "8572ef40-editor-commands-zoom",
+  "description": "GUI-проба задачи 8572ef40 (требования 37e4e6ab, 8866647b): команды редактора мысли и локальный зум в реестре. Карта без открытого редактора — команд `editor.*` в палитре нет; редактор открыт и фокус в нём — команды видны и доступны, Ctrl+=/Ctrl+0 масштабируют только канвас графа и объявляют значение в статусной строке; из палитры команда редактора исполняется тем же путём диспетчера (предпросмотр без элемента — причина в строке сообщений).",
+  "timeout": 300000,
+  "texts": {
+    "graphLabel": {
+      "ru": "Граф связей: масштаб с клавиатуры",
+      "en": "Link graph: keyboard zoom"
+    },
+    "previewNone": {
+      "ru": "Нечего предпросматривать: каретка не на элементе с содержимым.",
+      "en": "Nothing to preview: the caret is not on an element with content."
+    },
+    "zoom120": {
+      "ru": "Масштаб: 120 %",
+      "en": "Zoom: 120 %"
+    },
+    "zoom100": {
+      "ru": "Масштаб: 100 %",
+      "en": "Zoom: 100 %"
+    },
+    "zoom110": {
+      "ru": "Масштаб: 110 %",
+      "en": "Zoom: 110 %"
+    },
+    "editorScopeNote": {
+      "ru": "Доступно только в области «Редактор мысли»",
+      "en": "Available only in the “Thought editor” area"
+    },
+    "homeRefusal": {
+      "ru": "HOME-мысль нельзя деактивировать.",
+      "en": "The HOME thought cannot be deactivated."
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "hide-editor-panel",
+      "eval": "(() => { const editor = document.querySelector('.editor'); if (editor === null) throw new Error('нет панели редактора'); editor.classList.add('hidden'); return true; })()"
+    },
+    {
+      "name": "open-palette-map",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-map",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "map-no-editor-commands",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')).filter((id) => id.startsWith('editor.') || id.startsWith('editorGraph.')))()",
+      "expect": []
+    },
+    {
+      "name": "close-palette-map",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "palette-map-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "restore-editor-panel",
+      "eval": "(() => { const editor = document.querySelector('.editor'); if (editor === null) throw new Error('нет панели редактора'); editor.classList.remove('hidden'); const cloud = document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "editor-header-row",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.editor .editor-header-row') !== null"
+    },
+    {
+      "name": "open-palette-offfocus",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-offfocus",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "editor-commands-unavailable-offfocus",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:editor.toggleActive\"]'); if (row === null) return { present: false }; return { present: true, available: row.dataset.available ?? null, note: (row.querySelector('.command-palette-notes')?.textContent ?? '').trim() }; })()",
+      "expect": {
+        "present": true,
+        "available": "false",
+        "note": "{{text:editorScopeNote}}"
+      }
+    },
+    {
+      "name": "close-palette-offfocus",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "palette-offfocus-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "open-graph-tab",
+      "eval": "(() => { /* Вкладки мысли идут в фиксированном порядке TABS_THOUGHT (editor.ts): 0 — комментарий, 1 — свойства, 2 — вложения, 3 — упоминания, 4 — дневник, 5 — граф, 6 — метаданные. Подписи локализованы (ADR daab6ac4), поэтому вкладка ищется по позиции, а не по тексту. */ const tab = document.querySelectorAll('.editor-tab')[5]; if (tab === undefined) throw new Error('нет вкладки графа'); tab.click(); return true; })()"
+    },
+    {
+      "name": "mini-graph-canvas",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.mini-graph-canvas') !== null"
+    },
+    {
+      "name": "canvas-focusable",
+      "probe": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) return { canvas: false }; return { canvas: true, tabindex: svg.getAttribute('tabindex'), role: svg.getAttribute('role'), label: svg.getAttribute('aria-label') }; })()",
+      "expect": {
+        "canvas": true,
+        "tabindex": "0",
+        "role": "application",
+        "label": "{{text:graphLabel}}"
+      }
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) throw new Error('нет канваса'); svg.focus(); if (document.activeElement !== svg) throw new Error('канвас не получил фокус'); return true; })()"
+    },
+    {
+      "name": "zoom-in-key",
+      "key": {
+        "key": "=",
+        "code": "Equal",
+        "keyCode": 187,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "graph-zoom-in-applied",
+      "probe": "(() => { const svg = document.querySelector('.mini-graph-canvas'); const zoom = svg === null ? null : svg.__zoom; return { scale: zoom === null || zoom === undefined ? null : Math.round(zoom.k * 100), status: document.querySelector('.sb-message')?.textContent ?? null }; })()",
+      "expect": {
+        "scale": 120,
+        "status": "{{text:zoom120}}"
+      }
+    },
+    {
+      "name": "zoom-reset-key",
+      "key": {
+        "key": "0",
+        "code": "Digit0",
+        "keyCode": 48,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "graph-zoom-reset-applied",
+      "probe": "(() => { const svg = document.querySelector('.mini-graph-canvas'); const zoom = svg === null ? null : svg.__zoom; return { scale: zoom === null || zoom === undefined ? null : Math.round(zoom.k * 100), status: document.querySelector('.sb-message')?.textContent ?? null }; })()",
+      "expect": {
+        "scale": 100,
+        "status": "{{text:zoom100}}"
+      }
+    },
+    {
+      "name": "open-palette-editor",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-editor",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "editor-commands-available",
+      "probe": "(() => { const ids = ['editor.focus', 'editor.toggleTrash', 'editor.toggleActive', 'editor.reminder', 'editor.link', 'editor.preview', 'editorGraph.zoomIn', 'editorGraph.zoomOut', 'editorGraph.zoomReset', 'markdownZoom.zoomIn']; return ids.map((id) => { const row = document.querySelector(`[data-key=\"action:${id}\"]`); return { id, present: row !== null, available: row?.dataset.available ?? null }; }); })()",
+      "expect": [
+        {
+          "id": "editor.focus",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editor.toggleTrash",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editor.toggleActive",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editor.reminder",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editor.link",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editor.preview",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editorGraph.zoomIn",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editorGraph.zoomOut",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "editorGraph.zoomReset",
+          "present": true,
+          "available": "true"
+        },
+        {
+          "id": "markdownZoom.zoomIn",
+          "present": false,
+          "available": null
+        }
+      ]
+    },
+    {
+      "name": "search-preview-command",
+      "text": "Ctrl+Alt+Shift+V"
+    },
+    {
+      "name": "preview-row-single",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')))()",
+      "expect": [
+        "editor.preview"
+      ]
+    },
+    {
+      "name": "run-preview-command",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "preview-command-ran",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && (document.querySelector('.sb-message')?.textContent ?? '').length > 0"
+    },
+    {
+      "name": "preview-status-text",
+      "probe": "document.querySelector('.sb-message')?.textContent ?? null",
+      "expect": "{{text:previewNone}}"
+    },
+    {
+      "name": "open-comment-tab",
+      "eval": "(() => { /* Вкладки мысли идут в фиксированном порядке TABS_THOUGHT (editor.ts): 0 — комментарий, 1 — свойства, 2 — вложения, 3 — упоминания, 4 — дневник, 5 — граф, 6 — метаданные. Подписи локализованы (ADR daab6ac4), поэтому вкладка ищется по позиции, а не по тексту. */ const tab = document.querySelectorAll('.editor-tab')[0]; if (tab === undefined) throw new Error('нет вкладки «Основное»'); tab.click(); return true; })()"
+    },
+    {
+      "name": "comment-field-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null || document.querySelector('.md-field--editing') !== null"
+    },
+    {
+      "name": "md-zoom-in-key",
+      "key": {
+        "key": "=",
+        "code": "Equal",
+        "keyCode": 187,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "md-zoom-in-applied",
+      "probe": "({ font: document.documentElement.style.getPropertyValue('--md-font-size').trim(), status: document.querySelector('.sb-message')?.textContent ?? null })",
+      "expect": {
+        "font": "14px",
+        "status": "{{text:zoom110}}"
+      }
+    },
+    {
+      "name": "md-zoom-reset-key",
+      "key": {
+        "key": "0",
+        "code": "Digit0",
+        "keyCode": 48,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "md-zoom-reset-applied",
+      "probe": "({ font: document.documentElement.style.getPropertyValue('--md-font-size').trim(), status: document.querySelector('.sb-message')?.textContent ?? null })",
+      "expect": {
+        "font": "13px",
+        "status": "{{text:zoom100}}"
+      }
+    },
+    {
+      "name": "switch-to-graph-tab",
+      "eval": "(() => { /* Вкладки мысли идут в фиксированном порядке TABS_THOUGHT (editor.ts): 0 — комментарий, 1 — свойства, 2 — вложения, 3 — упоминания, 4 — дневник, 5 — граф, 6 — метаданные. Подписи локализованы (ADR daab6ac4), поэтому вкладка ищется по позиции, а не по тексту. */ const tab = document.querySelectorAll('.editor-tab')[5]; if (tab === undefined) throw new Error('нет вкладки графа'); tab.click(); return true; })()"
+    },
+    {
+      "name": "remember-active-state",
+      "eval": "(() => { const box = document.querySelector('.editor input[type=checkbox]'); if (box === null) throw new Error('нет отметки «Актуально»'); window.__etnProbeActive = box.checked; return box.checked; })()"
+    },
+    {
+      "name": "refocus-canvas-link",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) throw new Error('нет канваса'); svg.focus(); return document.activeElement === svg; })()"
+    },
+    {
+      "name": "link-command-key",
+      "key": {
+        "key": "L",
+        "code": "KeyL",
+        "keyCode": 76,
+        "modifiers": [
+          "ctrl",
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "link-picker-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .st-f-picker') !== null"
+    },
+    {
+      "name": "close-link-picker",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "link-picker-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.st-f-picker') === null"
+    },
+    {
+      "name": "refocus-canvas-reminder",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) throw new Error('нет канваса'); svg.focus(); return document.activeElement === svg; })()"
+    },
+    {
+      "name": "reminder-command-key",
+      "key": {
+        "key": "R",
+        "code": "KeyR",
+        "keyCode": 82,
+        "modifiers": [
+          "ctrl",
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "reminder-dialog-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "close-reminder-dialog",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "reminder-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "refocus-canvas-trash",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) throw new Error('нет канваса'); svg.focus(); return document.activeElement === svg; })()"
+    },
+    {
+      "name": "trash-command-key",
+      "key": {
+        "key": "D",
+        "code": "KeyD",
+        "keyCode": 68,
+        "modifiers": [
+          "ctrl",
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "trash-dialog-open",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "close-trash-dialog",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "trash-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "refocus-canvas-toggle-home",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) throw new Error('нет канваса'); svg.focus(); return document.activeElement === svg; })()"
+    },
+    {
+      "name": "toggle-home-key",
+      "key": {
+        "key": "A",
+        "code": "KeyA",
+        "keyCode": 65,
+        "modifiers": [
+          "ctrl",
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "home-refusal-shown",
+      "timeout": 20000,
+      "waitFor": "(document.querySelector('.sb-message')?.textContent ?? '').length > 0"
+    },
+    {
+      "name": "home-refusal-text",
+      "probe": "document.querySelector('.sb-message')?.textContent ?? null",
+      "expect": "{{text:homeRefusal}}"
+    },
+    {
+      "name": "remember-editor-thought",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка мысли'); window.__etnTitleBefore = input.value ?? ''; return window.__etnTitleBefore; })()"
+    },
+    {
+      "name": "select-seed-thought",
+      "eval": "(() => { const cloud = [...document.querySelectorAll('.canvas .cloud')].find((node) => !node.classList.contains('focus-cloud')); if (cloud === undefined) throw new Error('нет обычной мысли на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "seed-thought-opened",
+      "timeout": 40000,
+      "waitFor": "(() => { const input = document.querySelector('.editor .editor-title-input'); const box = document.querySelector('.editor input[type=checkbox]'); return input !== null && box !== null && (input.value ?? '') !== window.__etnTitleBefore; })()"
+    },
+    {
+      "name": "remember-active-state-2",
+      "eval": "(() => { const box = document.querySelector('.editor input[type=checkbox]'); if (box === null) throw new Error('нет отметки «Актуально»'); window.__etnProbeActive2 = box.checked; return { title: document.querySelector('.editor-title')?.textContent ?? null, active: box.checked }; })()"
+    },
+    {
+      "name": "open-graph-tab-2",
+      "eval": "(() => { /* Вкладки мысли идут в фиксированном порядке TABS_THOUGHT (editor.ts): 0 — комментарий, 1 — свойства, 2 — вложения, 3 — упоминания, 4 — дневник, 5 — граф, 6 — метаданные. Подписи локализованы (ADR daab6ac4), поэтому вкладка ищется по позиции, а не по тексту. */ const tab = document.querySelectorAll('.editor-tab')[5]; if (tab === undefined) throw new Error('нет вкладки графа'); tab.click(); return true; })()"
+    },
+    {
+      "name": "mini-graph-canvas-2",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.mini-graph-canvas') !== null"
+    },
+    {
+      "name": "refocus-canvas-toggle-seed",
+      "eval": "(() => { const svg = document.querySelector('.mini-graph-canvas'); if (svg === null) throw new Error('нет канваса'); svg.focus(); return document.activeElement === svg; })()"
+    },
+    {
+      "name": "toggle-active-key",
+      "key": {
+        "key": "A",
+        "code": "KeyA",
+        "keyCode": 65,
+        "modifiers": [
+          "ctrl",
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "active-toggled",
+      "probe": "(() => { const box = document.querySelector('.editor input[type=checkbox]'); return { toggled: box !== null && box.checked === !window.__etnProbeActive2 }; })()",
+      "expect": {
+        "toggled": true
+      }
+    }
+  ]
+}

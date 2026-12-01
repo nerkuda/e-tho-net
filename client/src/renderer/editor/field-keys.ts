@@ -58,6 +58,45 @@ export function holdFieldActionContext(
 }
 
 /**
+ * Держит контекст `contextId`, пока фокус находится ВНУТРИ корня `root`:
+ * `focusin` кладёт контекст, `focusout` за пределы корня — снимает. Нужен
+ * поверхностям-контейнерам (панель редактора, канвас мини-графа, markdown-поле),
+ * где фокус переезжает между внутренними элементами и контекст не должен
+ * мигать: уход каретки за пределы возвращает сочетания слоям ниже
+ * (требование 552da9eb, задача 8572ef40).
+ */
+export function bindFocusKeyContext(
+  contextId: string,
+  root: Element,
+  actions: readonly FieldKeyAction[],
+): () => void {
+  defineFieldContext(contextId, actions);
+  let release: (() => void) | null = null;
+  const enter = (): void => {
+    if (release !== null) return;
+    release = pushKeyContext(contextId);
+  };
+  const drop = (): void => {
+    release?.();
+    release = null;
+  };
+  const leave = (event: FocusEvent): void => {
+    const next = event.relatedTarget as Node | null;
+    if (next !== null && root.contains(next)) return;
+    drop();
+  };
+  // `focusin`/`focusout` типизированы на `HTMLElement`, а корнем бывает и
+  // SVG-канвас мини-графа: слушатели — обычные EventListener, поведение то же.
+  root.addEventListener('focusin', enter as EventListener);
+  root.addEventListener('focusout', leave as EventListener);
+  return () => {
+    root.removeEventListener('focusin', enter as EventListener);
+    root.removeEventListener('focusout', leave as EventListener);
+    drop();
+  };
+}
+
+/**
  * Активирует контекст `contextId` на время фокуса поля и снимает по уходу
  * фокуса. Возвращает снятие (снимает слушатели и контекст, если он активен).
  */

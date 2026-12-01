@@ -44,6 +44,8 @@ function installShim(): void {
     // Область комментария для палитры: атрибут ставит
     // `editor/comment-source.ts`, режим правки — класс `md-field--editing`.
     querySelectorAll: (selector: string) => {
+      if (selector === '.editor') return ((globalThis as any).__editorHosts as ShimElement[]) ?? [];
+      if (selector === '.md-field') return ((globalThis as any).__mdFields as ShimElement[]) ?? [];
       if (selector !== '[data-etn-comment-field]') return [];
       const mode = (globalThis as any).__commentFieldMode as string;
       if (mode === 'none') return [];
@@ -120,6 +122,9 @@ function emptyState(panel: PaletteState['panel'] = 'map'): PaletteState {
     // (редактор открыт), но правка не идёт; точечные кейсы меняют это.
     commentArea: true,
     commentEditing: false,
+    // Поверхности команд редактора и markdown-зума: по умолчанию закрыты.
+    editor: false,
+    markdownArea: false,
   };
 }
 
@@ -715,6 +720,54 @@ describe('command-palette: полный состав реестра к перв�
     assert.equal(ids.filter((id) => id === 'thought.title.save').length, 1, 'без дублей');
   });
 
+  it('команды редактора и локального зума видны на открытых поверхностях', () => {
+    actionRegistryInternals.reset();
+    keymap.keymapInternals.reset();
+    registerMechanismActions();
+
+    const closed = new Set(buildPaletteEntries('', emptyState()).map((item) => item.id));
+    assert.ok(!closed.has('editor.toggleActive'), 'закрытый редактор — команд нет');
+
+    const open = new Set(
+      buildPaletteEntries('', { ...emptyState(), editor: true }).map((item) => item.id),
+    );
+    for (const id of [
+      'editor.focus',
+      'editor.toggleTrash',
+      'editor.toggleActive',
+      'editor.reminder',
+      'editor.link',
+      'editor.preview',
+      'editorGraph.zoomIn',
+      'editorGraph.zoomOut',
+      'editorGraph.zoomReset',
+    ]) {
+      assert.ok(open.has(id), `${id} видна при открытом редакторе`);
+    }
+    assert.ok(!open.has('markdownZoom.zoomIn'), 'markdown-поля нет — зум текста скрыт');
+
+    const md = new Set(
+      buildPaletteEntries('', { ...emptyState(), markdownArea: true }).map((item) => item.id),
+    );
+    assert.ok(md.has('markdownZoom.zoomReset'), 'markdown-поле показано — зум текста виден');
+
+    const inEditor = buildPaletteEntries('', {
+      ...emptyState(),
+      editor: true,
+      stack: ['editor', 'global'],
+    }).find((item) => item.id === 'editor.toggleActive');
+    assert.equal(inEditor?.available, true, 'контекст редактора в стеке — команда доступна');
+
+    const outside = buildPaletteEntries('', { ...emptyState(), editor: true }).find(
+      (item) => item.id === 'editor.toggleActive',
+    );
+    assert.equal(outside?.available, false, 'без контекста — недоступна');
+    assert.ok(
+      outside?.notes.some((note) => note.includes(t('action.scope.editor'))),
+      'причина — контекст «Редактор мысли»',
+    );
+  });
+
   it('состав палитры — глобальные и команды ТЕКУЩЕЙ панели с позитивной пометкой', () => {
     defineActions([
       {
@@ -789,5 +842,27 @@ describe('command-palette: область комментария по повер
     assert.ok(bold !== undefined);
     assert.equal(bold.available, true, 'в правке команда доступна');
     assert.deepEqual(bold.notes, [], 'пометок нет');
+  });
+});
+
+describe('command-palette: поверхность команд редактора мысли (задача 8572ef40)', () => {
+  it('команды видны только в редакторе МЫСЛИ и только пока панель показана', () => {
+    const host = new ShimElement('div', 'editor');
+    host.append(new ShimElement('div', 'editor-header-row'));
+    body().append(host);
+    (globalThis as any).__editorHosts = [host];
+
+    host.dataset['editorOwner'] = 'thought';
+    assert.equal(capturePaletteState('map').editor, true, 'редактор мысли — поверхность есть');
+
+    host.dataset['editorOwner'] = 'link';
+    assert.equal(capturePaletteState('map').editor, false, 'редактор связи — команд мысли нет');
+
+    host.dataset['editorOwner'] = 'thought';
+    host.classList.add('hidden');
+    assert.equal(capturePaletteState('map').editor, false, 'скрытая панель — поверхности нет');
+
+    host.classList.remove('hidden');
+    (globalThis as any).__editorHosts = [];
   });
 });

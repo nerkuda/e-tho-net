@@ -347,6 +347,37 @@ export const zh = {
   'action.search.escape': '退出',
   'action.search.cloud.menu': '上下文菜单',
   'action.search.panel.escape': '取消',
+  // -- 想法编辑器命令与本地缩放（任务 8572ef40） ----------------------------
+  /** 上下文名称「想法编辑器」（编辑器中已打开想法的命令）。 */
+  'action.scope.editor': '想法编辑器',
+  /** 上下文名称「编辑器图表」（「图表」标签页迷你图的缩放）。 */
+  'action.scope.editorGraph': '编辑器图表',
+  /** 上下文名称「Markdown 字段」（Markdown 文本缩放）。 */
+  'action.scope.markdownZoom': 'Markdown 字段',
+  /** 命令名称「将想法置于焦点」。 */
+  'action.editor.focus': '将想法置于焦点',
+  /** 命令名称「删除标记」（切换）。 */
+  'action.editor.toggleTrash': '删除标记',
+  /** 命令名称「有效性标记」（切换）。 */
+  'action.editor.toggleActive': '有效性标记',
+  /** 命令名称「提醒」（创建或编辑计划）。 */
+  'action.editor.reminder': '提醒',
+  /** 命令名称「链接到…」（想法与链接类型选择器）。 */
+  'action.editor.link': '链接到…',
+  /** 命令名称「预览当前元素内容」。 */
+  'action.editor.preview': '预览当前元素',
+  /** 命令名称「放大图表」。 */
+  'action.editorGraph.zoomIn': '放大图表',
+  /** 命令名称「缩小图表」。 */
+  'action.editorGraph.zoomOut': '缩小图表',
+  /** 命令名称「重置图表缩放」（100 %）。 */
+  'action.editorGraph.zoomReset': '重置图表缩放',
+  /** 命令名称「放大文本」。 */
+  'action.markdownZoom.zoomIn': '放大文本',
+  /** 命令名称「缩小文本」。 */
+  'action.markdownZoom.zoomOut': '缩小文本',
+  /** 命令名称「重置文本缩放」（100 %）。 */
+  'action.markdownZoom.zoomReset': '重置文本缩放',
   'action.tabs.networkNext': '下一个网络标签页',
   'action.tabs.networkPrev': '上一个网络标签页',
   'action.tabs.container1': '容器标签页 1',
@@ -1595,6 +1626,22 @@ export const zh = {
   'search.unresolvedTokens': '部分视图条件无法解析：',
   'search.hitOpenFailed': '无法打开链接：%1',
   'editor.focusOnMapFailed': '无法打开想法地图：%1',
+  /** 对话框标题「链接到…」（想法选择器）。 */
+  'editor.command.linkTitle': '链接到…',
+  /** 「链接到…」第二步标题——新链接的类型。 */
+  'editor.command.linkTypeTitle': '链接类型',
+  /** 链接类型选择器中的「无类型」行。 */
+  'editor.command.linkNoType': '无类型',
+  /** 已创建链接的确认。 */
+  'editor.command.linkCreated': '链接已创建。',
+  /** 「链接到…」命令创建链接失败。 */
+  'editor.command.linkFailed': '无法创建链接：%1',
+  /** 拒绝：想法不能链接到自身。 */
+  'editor.command.linkSelf': '想法不能链接到自身。',
+  /** 预览拒绝：光标下没有带内容的元素。 */
+  'editor.command.previewNone': '没有可预览的内容：光标不在带内容的元素上。',
+  /** 消息行中的缩放值（图表与 Markdown 文本缩放）。 */
+  'editor.command.zoomValue': '缩放：%1 %',
   'usagePanel.title': '使用情况',
   'usagePanel.close': '关闭使用情况面板',
   'usagePanel.noNetwork': '网络未打开。',
@@ -1969,6 +2016,8 @@ export const zh = {
   'graphTab.graphUnavailableThoughtMoreZagruzhaetsya': '图谱不可用——想法仍在加载。',
   'graphTab.notSucceededLoadGraph': '无法加载图谱：%1',
   'graphTab.uThoughtNoPryamyhLinks': '该想法没有直接链接。',
+  /** 迷你图画布的屏幕阅读器标签（可聚焦的缩放点）。 */
+  'graphTab.zoomCanvasLabel': '链接图表：键盘缩放',
   'iconDialog.title.icon': '图标',
   'iconDialog.placeholder.urlIzobrazheniya': '图片 URL',
   'iconDialog.previewHint.preview': '预览',

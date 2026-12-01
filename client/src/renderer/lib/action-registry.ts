@@ -1202,6 +1202,139 @@ export const PUBLICATION_DOCUMENT_ACTION_DEFS: readonly ActionDef[] = Object.fre
 ]);
 
 /* ------------------------------------------------------------------ *
+ * Команды редактора мысли и локальный зум (требования 37e4e6ab, 8866647b,
+ * задача 8572ef40, версия 0.17.1).
+ *
+ * Поверхность редактора — не экранная панель, поэтому команды живут в своей
+ * области `editor`: контекст кладёт и снимает сам редактор по фокусу внутри
+ * панели. В палитре команды видны, пока редактор открыт (признак поверхности
+ * считает `capturePaletteState`, как для области комментария); исполняет их
+ * диспетчер (`runAction` палитры идёт тем же путём), собственных слушателей у
+ * редактора нет.
+ *
+ * Умолчания выбраны по образцу панельных команд мысли (`Ctrl+Alt+<буква>`) с
+ * обязательным `Shift`: без него сочетания заняты командами панелей, и
+ * палитра помечала бы каждую команду редактора затенённой. Локальный зум
+ * намеренно повторяет сочетания глобального зума холста (`Ctrl+=`/`Ctrl+-`/
+ * `Ctrl+0`): внутри своего контейнера локальная область затеняет глобальную
+ * (требование 552da9eb), а уход каретки возвращает жест холсту.
+ * ------------------------------------------------------------------ */
+
+/** Область команд открытой в редакторе мысли (контекст кладёт редактор). */
+export const EDITOR_ACTION_SCOPE = 'editor';
+
+/** Область зума мини-графа вкладки «Граф». */
+export const EDITOR_GRAPH_ZOOM_SCOPE = 'editor-graph';
+
+/** Область масштаба markdown-поля. */
+export const MARKDOWN_ZOOM_SCOPE = 'markdown-zoom';
+
+/** Команды редактора мысли: id, подпись, умолчание. */
+export const EDITOR_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'editor.focus',
+    titleKey: 'action.editor.focus',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Alt+Shift+F']),
+  }),
+  Object.freeze({
+    id: 'editor.toggleTrash',
+    titleKey: 'action.editor.toggleTrash',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Alt+Shift+D']),
+  }),
+  Object.freeze({
+    id: 'editor.toggleActive',
+    titleKey: 'action.editor.toggleActive',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Alt+Shift+A']),
+  }),
+  Object.freeze({
+    id: 'editor.reminder',
+    titleKey: 'action.editor.reminder',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Alt+Shift+R']),
+  }),
+  Object.freeze({
+    id: 'editor.link',
+    titleKey: 'action.editor.link',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Alt+Shift+L']),
+  }),
+  Object.freeze({
+    id: 'editor.preview',
+    titleKey: 'action.editor.preview',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+Alt+Shift+V']),
+  }),
+]);
+
+/**
+ * Записи локального зума: шаг и сброс для мини-графа и markdown-поля.
+ * Сочетания — те же, что у глобального зума холста; различие даёт область.
+ */
+export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
+  Object.freeze({
+    id: 'editorGraph.zoomIn',
+    titleKey: 'action.editorGraph.zoomIn',
+    scopeTitleKey: 'action.scope.editorGraph',
+    scope: EDITOR_GRAPH_ZOOM_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Meta+Add']),
+  }),
+  Object.freeze({
+    id: 'editorGraph.zoomOut',
+    titleKey: 'action.editorGraph.zoomOut',
+    scopeTitleKey: 'action.scope.editorGraph',
+    scope: EDITOR_GRAPH_ZOOM_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract']),
+  }),
+  Object.freeze({
+    id: 'editorGraph.zoomReset',
+    titleKey: 'action.editorGraph.zoomReset',
+    scopeTitleKey: 'action.scope.editorGraph',
+    scope: EDITOR_GRAPH_ZOOM_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+0', 'Meta+0']),
+  }),
+  Object.freeze({
+    id: 'markdownZoom.zoomIn',
+    titleKey: 'action.markdownZoom.zoomIn',
+    scopeTitleKey: 'action.scope.markdownZoom',
+    scope: MARKDOWN_ZOOM_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Meta+Add']),
+  }),
+  Object.freeze({
+    id: 'markdownZoom.zoomOut',
+    titleKey: 'action.markdownZoom.zoomOut',
+    scopeTitleKey: 'action.scope.markdownZoom',
+    scope: MARKDOWN_ZOOM_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract']),
+  }),
+  Object.freeze({
+    id: 'markdownZoom.zoomReset',
+    titleKey: 'action.markdownZoom.zoomReset',
+    scopeTitleKey: 'action.scope.markdownZoom',
+    scope: MARKDOWN_ZOOM_SCOPE,
+    defaultChords: Object.freeze(['Ctrl+0', 'Meta+0']),
+  }),
+]);
+
+/** Регистрирует команды редактора мысли (идемпотентно). */
+export function registerEditorActions(): void {
+  defineActions(EDITOR_ACTION_DEFS);
+}
+
+/** Регистрирует локальный зум редактора и markdown-поля (идемпотентно). */
+export function registerEditorZoomActions(): void {
+  defineActions(EDITOR_ZOOM_ACTION_DEFS);
+}
+
+/* ------------------------------------------------------------------ *
  * Клавиатура интерфейсных модулей — записи реестра (волна fd3d84f4,
  * задача 7a262f49). Контексты диспетчера объявляют действие, обработчик и
  * условия события, но не сочетание: умолчание живёт только здесь
@@ -1465,6 +1598,11 @@ defineActions(UI_KEYMAP_ACTION_DEFS);
  */
 export function registerMechanismActions(): void {
   registerFieldActions();
+  // Команды редактора мысли и локальный зум (задача 8572ef40): записи нужны
+  // палитре и редактору сочетаний ещё до открытия редактора, а обработчики
+  // объявляет контекст редактора при монтировании.
+  registerEditorActions();
+  registerEditorZoomActions();
   registerDialogActions();
   registerMenuActions();
   registerStripActions();

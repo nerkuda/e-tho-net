@@ -76,11 +76,11 @@ import {
   withDraftFieldWrite,
 } from '../drafts.js';
 import { clear, div, el, errText, setTooltip, span } from '../lib/dom.js';
-import { buildEntityCombo } from '../lib/entity-picker.js';
+import { buildEntityCombo, pickEntitiesModal } from '../lib/entity-picker.js';
 import { etn } from '../lib/etn.js';
 import { svgIcon } from '../lib/ui/icon.js';
 import { menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
-import { createReminderFlag } from './reminder-flag.js';
+import { createReminderFlag, type ReminderFlagHandle } from './reminder-flag.js';
 import { notice } from '../lib/notice.js';
 import { logUiEvent } from '../lib/ui-log.js';
 import { resolveLinkTypeVisual, typeChainOf } from '../lib/type-tree.js';
@@ -153,7 +153,10 @@ import {
   type MdSourceSelection,
 } from './markdown-field.js';
 import { commentFocusStep } from './comment-focus.js';
-import { bindFieldActionKeys } from './field-keys.js';
+import { bindFieldActionKeys, bindFocusKeyContext } from './field-keys.js';
+import { EDITOR_ACTION_SCOPE, registerEditorActions } from '../lib/action-registry.js';
+import { openHoverPreviewFor } from '../lib/hover-preview.js';
+import { ensureLink, throwOnFailures } from '../lib/link-ops.js';
 import { SYNONYMS_ACTION_SCOPE, THOUGHT_TITLE_ACTION_SCOPE } from '../lib/action-registry.js';
 import { showLinkStyleDialog, showThoughtStyleDialog } from './style-dialog.js';
 import { showThoughtTypeEditor } from '../screens/type-manager.js';
@@ -1045,6 +1048,9 @@ export function refreshTabCount(id: EditorTabId): void {
 /** Mounts the editor into the workspace editor host. */
 export function mountEditor(editorHost: HTMLElement): void {
   host = editorHost;
+  // Адресат команды «Напоминание» — флаг шапки текущей панели: перемонтирование
+  // оставляет прежний флаг в оторванном DOM (задача 8572ef40).
+  headerReminderFlag = null;
   host.replaceChildren();
   // Alt+цифры: вкладки редактора — контейнер вкладок (требование 31980c9d,
   // задача 7cf99a14). Перерегистрация на каждое монтирование: корень — новый
@@ -1071,6 +1077,12 @@ export function mountEditor(editorHost: HTMLElement): void {
   // Carries the saved list max-heights as --clamp-* variables (ee745368).
   setClampRoot(scrollBox);
   host.append(header, scrollBox);
+  // Команды открытой в редакторе мысли (задача 8572ef40, требование 37e4e6ab):
+  // область `editor` активна, пока фокус внутри панели; уход каретки за её
+  // пределы возвращает сочетания глобальным действиям (552da9eb). Корень
+  // перемонтирования — новый host, поэтому прежняя привязка снимается.
+  releaseEditorCommands?.();
+  releaseEditorCommands = bindEditorCommands(host);
 
   // `mountEditor` re-runs on every network open (`showScreen` rebuilds the
   // whole workspace) and replaces `scrollBox` with a brand-new element every
@@ -1252,6 +1264,208 @@ export function mountEditor(editorHost: HTMLElement): void {
   });
   void render();
 }
+
+/* ------------------------------------------------------------------ *
+ * Команды редактора мысли в реестре действий (задача 8572ef40, требования
+ * 37e4e6ab «команды редактора исполняются через реестр» и 8866647b «локальный
+ * зум»). Собственных слушателей у редактора нет: контекст `editor` объявлен
+ * привязками записей реестра, а действия исполняет диспетчер (`lib/keymap.ts`)
+ * — и с клавиатуры, и из палитры (`runAction` идёт тем же путём).
+ * ------------------------------------------------------------------ */
+
+/** Снятие контекста команд с прежнего корня (перемонтирование редактора). */
+let releaseEditorCommands: (() => void) | null = null;
+
+/** Флаг напоминаний открытой шапки — адресат команды «Напоминание». */
+let headerReminderFlag: ReminderFlagHandle | null = null;
+
+/** Последний элемент редактора, получавший фокус — «текущий элемент» команд. */
+let lastEditorFocus: HTMLElement | null = null;
+
+/** Текущая мысль-адресат команд редактора; `null` — адресовать нечего. */
+function editorCommandTarget(): { networkId: string; thought: Thought } | null {
+  const networkId = store.state.networkId;
+  const ctx = currentEditorContext();
+  if (networkId === null || ctx === null || ctx.ownerType !== 'thought') return null;
+  if (ctx.thought === null) return null;
+  return { networkId, thought: ctx.thought };
+}
+
+/**
+ * «В фокус»: мысль редактора становится фокусом холста и показывается карта
+ * (тот же путь, что у пункта меню «Действия ▾» — `focusOnMapFromMenu`).
+ */
+function editorCommandFocus(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  void import('../screens/active-view.js')
+    .then(({ focusThoughtOnMap }) => focusOnMapFromMenu(focusThoughtOnMap, target.thought.id))
+    .catch((error: unknown) => {
+      // Тот же отказ, что у меню: штатный отказ показывает помощник, сбой
+      // загрузки экрана — этот обработчик (ошибка 53d21e82).
+      console.error('[editor] не удалось открыть карту мыслей', error); // i18n: technical — диагностика для разработчика
+      notice(t('editor.focusOnMapFailed', errText(error)), 'error');
+    });
+  return true;
+}
+
+/**
+ * «Пометка удаления»: двухфазный диалог пометки/восстановления — тот же, что у
+ * пункта меню мысли (S13). Диалог грузится лениво: `trash.ts` уже импортирует
+ * этот модуль (`reflectThoughtUpdate`), статический импорт замкнул бы цикл.
+ */
+function editorCommandTrash(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  if (!canSave()) {
+    offlineNotice();
+    return true;
+  }
+  void import('../trash.js').then(({ openThoughtDeleteDialog }) =>
+    openThoughtDeleteDialog(target.networkId, {
+      id: target.thought.id,
+      title: target.thought.title,
+    }),
+  );
+  return true;
+}
+
+/**
+ * «Пометка актуальности»: тот же путь сохранения, что у отметки «Актуально» в
+ * шапке (`saveThought`), поэтому состояние видно сразу и версия сверяется.
+ */
+function editorCommandActive(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  if (target.thought.is_protected && target.thought.is_root) {
+    notice(t('contextMenu.homeThoughtCannotDeaktivirovat'));
+    return true;
+  }
+  void saveThought({ active: !target.thought.active });
+  return true;
+}
+
+/** «Напоминание»: редактор существующего расписания или создание первого. */
+function editorCommandReminder(): boolean {
+  // Адресат — флаг шапки ОТКРЫТОЙ мысли: без контекста мысли команде нечего
+  // открывать (связь и пустая панель напоминаний не имеют).
+  const flag = editorCommandTarget() === null ? null : headerReminderFlag;
+  if (flag === null) return false;
+  flag.openEditor();
+  return true;
+}
+
+/** Sentinel «без типа» второго шага «связать с…» (не совпадает с UUID типа). */
+const LINK_NO_TYPE_ID = '\u0000no-link-type';
+
+/**
+ * «Связать с…»: общий пикер сущностей выбирает мысль, затем тип связи (со
+ * строкой «Без типа»); ребро source→target создаётся пакетной операцией
+ * `link_parents` без drag (сценарий 379fe3e6, шаг 6).
+ */
+async function linkWithPicker(target: { networkId: string; thought: Thought }): Promise<void> {
+  const picked = await pickEntitiesModal({
+    networkId: target.networkId,
+    kind: 'thoughts',
+    title: t('editor.command.linkTitle'),
+    single: true,
+    allowEmpty: false,
+  });
+  const targetId = picked?.[0];
+  if (targetId === undefined) return;
+  if (targetId === target.thought.id) {
+    notice(t('editor.command.linkSelf'));
+    return;
+  }
+  const types = await pickEntitiesModal({
+    networkId: target.networkId,
+    kind: 'link-types',
+    title: t('editor.command.linkTypeTitle'),
+    single: true,
+    allowEmpty: true,
+    extraOptions: [{ id: LINK_NO_TYPE_ID, title: t('editor.command.linkNoType') }],
+  });
+  if (types === null) return;
+  const typeId = types[0] === LINK_NO_TYPE_ID ? null : (types[0] ?? null);
+  try {
+    throwOnFailures(await ensureLink(target.networkId, target.thought.id, targetId, typeId));
+    notice(t('editor.command.linkCreated'), 'success');
+    // Своё realtime-эхо приходит асинхронно (B1): состав связей, граф и
+    // счётчики вкладки обновляем сразу.
+    scheduleRefresh();
+    invalidateGraphTab();
+  } catch (err) {
+    notice(t('editor.command.linkFailed', errText(err)), 'error');
+  }
+}
+
+/** Обработчик «Связать с…»: запускает пикер и сразу освобождает клавиатуру. */
+function editorCommandLink(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  void linkWithPicker(target);
+  return true;
+}
+
+/**
+ * «Предпросмотр текущего элемента»: попап содержимого элемента с фокусом
+ * (Tab-стопы комментария и списков — облачка, ссылки, date-чипы, упоминания).
+ * Где показывать нечего — строка сообщений с причиной (требование 37e4e6ab).
+ */
+function editorCommandPreview(): boolean {
+  const active = document.activeElement;
+  // Сначала фокус, затем последний элемент, державший фокус в панели: команду
+  // исполняют и из палитры, где фокус уже в её поле поиска.
+  const candidates: Array<Element | null> = [
+    active instanceof Element && host !== null && host.contains(active) ? active : null,
+    lastEditorFocus,
+  ];
+  for (const candidate of candidates) {
+    const trigger = candidate?.closest<HTMLElement>('[data-hp-kind]') ?? null;
+    if (trigger === null) continue;
+    void openHoverPreviewFor(trigger);
+    return true;
+  }
+  notice(t('editor.command.previewNone'));
+  return true;
+}
+
+/** Тела команд редактора: id записи реестра → исполнение. */
+const EDITOR_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.freeze({
+  'editor.focus': editorCommandFocus,
+  'editor.toggleTrash': editorCommandTrash,
+  'editor.toggleActive': editorCommandActive,
+  'editor.reminder': editorCommandReminder,
+  'editor.link': editorCommandLink,
+  'editor.preview': editorCommandPreview,
+});
+
+/**
+ * Объявляет контекст `editor` и держит его, пока фокус внутри панели. Записи
+ * реестра нужны палитре и редактору сочетаний ещё до входа в панель, поэтому
+ * регистрация идёт здесь же (идемпотентно).
+ */
+function bindEditorCommands(root: HTMLElement): () => void {
+  registerEditorActions();
+  root.addEventListener('focusin', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLElement) lastEditorFocus = target;
+  });
+  return bindFocusKeyContext(
+    EDITOR_ACTION_SCOPE,
+    root,
+    Object.entries(EDITOR_COMMAND_HANDLERS).map(([actionId, run]) => ({ actionId, run })),
+  );
+}
+
+/**
+ * Тестовый шов команд редактора (задача 8572ef40): карта «id записи → тело» и
+ * привязка контекста, без монтирования всей панели.
+ */
+export const editorCommandInternals = {
+  handlers: EDITOR_COMMAND_HANDLERS,
+  bind: bindEditorCommands,
+};
 
 /**
  * Builds one tab's pane content against the CURRENT `renderCtx` (not a
@@ -1771,6 +1985,11 @@ function buildTrashTitleMark(thought: Thought): HTMLElement {
 /** Updates the panel title text + trash marker for the current context. */
 function updateTitleEl(ctx: EditorContext | null): void {
   if (titleEl === null) return;
+  // Владелец панели для правил видимости палитры (задача 8572ef40): команды
+  // редактора мысли не должны попадать в палитру редактора связи — там другой
+  // набор вкладок и этих команд нет. Признак ставится в единственной точке, где
+  // известен контекст панели.
+  if (host !== null) host.dataset['editorOwner'] = ctx === null ? '' : ctx.ownerType;
   clear(titleEl);
   if (ctx !== null && ctx.ownerType === 'thought' && ctx.thought?.marked_for_deletion === true) {
     titleEl.append(buildTrashTitleMark(ctx.thought));
@@ -3105,6 +3324,9 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
     thoughtId: thought.id,
     thoughtTitle: thought.title,
   });
+  // Адресат команды реестра «Напоминание» (задача 8572ef40): команда открывает
+  // тот же редактор, что и меню флага, — второго пути создания нет.
+  headerReminderFlag = reminderFlag;
 
   row.append(typeCombo.root, activeLabel, reminderFlag.root, actionsBtn);
   box.append(row);
@@ -3372,6 +3594,9 @@ function buildLinkHeaderLoading(linkId: string): HTMLElement {
 
 /** Builds the link header form (type + active). */
 function buildLinkHeader(initial: Link): HTMLElement {
+  // Команда «Напоминание» адресует флаг шапки мысли: в редакторе связи его
+  // нет, и прежний адресат не должен пережить смену сущности (задача 8572ef40).
+  headerReminderFlag = null;
   // Same in-place retarget contract as the thought header (task 90b2256e):
   // handlers read the current `link`, `applyLink` mutates values only.
   let link = initial;

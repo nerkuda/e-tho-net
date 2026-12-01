@@ -32,6 +32,22 @@ export function zoomByWheel(zoom: number, deltaY: number): number {
   return clampMdZoom(deltaY < 0 ? zoom * MD_ZOOM_STEP : zoom / MD_ZOOM_STEP);
 }
 
+/**
+ * Один шаг КЛАВИАТУРНОГО масштаба (требование 8866647b, задача 8572ef40):
+ * `in`/`out` — шаг {@link MD_ZOOM_STEP}, `reset` — 100 %. Применяет значение и
+ * возвращает его — вызывающий объявляет и сохраняет результат.
+ */
+export function applyMdZoomAction(action: 'in' | 'out' | 'reset'): number {
+  const next =
+    action === 'reset'
+      ? 1
+      : clampMdZoom(
+          action === 'in' ? currentMdZoom() * MD_ZOOM_STEP : currentMdZoom() / MD_ZOOM_STEP,
+        );
+  applyMdZoom(next);
+  return next;
+}
+
 /** Применяет масштаб к глобальной переменной (все поля сразу). */
 export function applyMdZoom(zoom: number): void {
   const clamped = clampMdZoom(zoom);

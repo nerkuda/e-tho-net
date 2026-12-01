@@ -52,7 +52,11 @@ import {
   MENU_SEPARATOR,
   type MenuItem,
 } from '../lib/menu.js';
-import { actionEventMatches, pushKeyOverlay, type KeyOverlayHandle } from '../lib/keymap.js';
+import {
+  actionEventMatches,
+  pushKeyOverlay,
+  type KeyOverlayHandle,
+} from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { isInsidePopover, watchOutsideTap } from '../lib/ui/popover.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
@@ -111,7 +115,9 @@ import {
   systemClipboardMatchesText,
 } from '../canvas/clipboard.js';
 import { store } from '../state.js';
-import { wireMdZoomWheel } from './md-zoom.js';
+import { applyMdZoomAction, persistMdZoom, wireMdZoomWheel } from './md-zoom.js';
+import { bindFocusKeyContext } from './field-keys.js';
+import { MARKDOWN_ZOOM_SCOPE } from '../lib/action-registry.js';
 
 /** Owner entity for pasted-image attachments ('thought' | 'link' | 'publication'). */
 export interface AttachmentsOwner {
@@ -1216,6 +1222,26 @@ export function createMarkdownField(opts: {
   // Жест — общий помощник (`wireMdZoomWheel`), тот же у статичных просмотров.
   const networkId = requireNetworkId();
   wireMdZoomWheel(root, networkId);
+
+  // Клавиатурный масштаб текста (требование 8866647b, задача 8572ef40):
+  // Ctrl+=/Ctrl+-/Ctrl+0 меняют масштаб ТОЛЬКО пока каретка внутри поля —
+  // область `markdown-zoom` затеняет глобальный зум холста (552da9eb), уход
+  // каретки возвращает жест холсту. Значение объявляется в строке сообщений и
+  // сохраняется тем же помощником, что у Ctrl+колеса.
+
+  /** Один шаг клавиатурного масштаба: значение объявлено и сохранено. */
+  const mdZoomTo = (action: 'in' | 'out' | 'reset'): boolean => {
+    const next = applyMdZoomAction(action);
+    persistMdZoom(networkId, next);
+    notice(t('editor.command.zoomValue', [String(Math.round(next * 100))]));
+    return true;
+  };
+
+  bindFocusKeyContext(MARKDOWN_ZOOM_SCOPE, root, [
+    { actionId: 'markdownZoom.zoomIn', run: () => mdZoomTo('in') },
+    { actionId: 'markdownZoom.zoomOut', run: () => mdZoomTo('out') },
+    { actionId: 'markdownZoom.zoomReset', run: () => mdZoomTo('reset') },
+  ]);
 
   const excludeThoughtId = (): string | undefined =>
     resolveMentionsExcludeThoughtId(

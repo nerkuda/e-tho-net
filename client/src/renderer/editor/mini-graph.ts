@@ -58,7 +58,13 @@ import {
   type SimulationNodeDatum,
 } from 'd3-force';
 import { select } from 'd3-selection';
-import { zoom, zoomIdentity, zoomTransform, type D3ZoomEvent } from 'd3-zoom';
+import {
+  zoom,
+  zoomIdentity,
+  zoomTransform,
+  type D3ZoomEvent,
+  type ZoomBehavior,
+} from 'd3-zoom';
 
 import { div, el, setTooltip, span } from '../lib/dom.js';
 import { svgIcon } from '../lib/ui/icon.js';
@@ -86,6 +92,9 @@ import {
   type EdgeVisual,
 } from './mini-graph-model.js';
 import { t } from '../lib/i18n.js';
+import { notice } from '../lib/notice.js';
+import { EDITOR_GRAPH_ZOOM_SCOPE, registerEditorZoomActions } from '../lib/action-registry.js';
+import { bindFocusKeyContext } from './field-keys.js';
 
 /** Геометрия пилюли-облачка: высота и границы ширины, px (мир графа). */
 const CLOUD_H = 24;
@@ -698,6 +707,15 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     );
   }
 
+  // --- Локальный зум с клавиатуры (требование 8866647b, задача 8572ef40) ----
+  // Канвас — точка остановки Tab: пока фокус в нём, действует область
+  // `editor-graph`; её сочетания Ctrl+=/Ctrl+-/Ctrl+0 затеняют глобальный зум
+  // холста (требование 552da9eb), а уход каретки возвращает жест холсту.
+  svg.setAttribute('tabindex', '0');
+  svg.setAttribute('role', 'application');
+  svg.setAttribute('aria-label', t('graphTab.zoomCanvasLabel'));
+  bindGraphZoomKeys(svg, zoomBehavior);
+
   // --- Drag узлов ------------------------------------------------------------
   for (const entry of byId.values()) {
     const { node, g, cloud } = entry;
@@ -794,6 +812,36 @@ async function openLinkRefInEditor(id: string): Promise<void> {
  * «Удалить» контекстного меню связи. Ленивый импорт: статический замкнул бы
  * цикл editor/mini-graph → trash → editor/editor.
  */
+/** Множитель зума на одно нажатие клавиши. */
+const KEY_ZOOM_STEP = 1.2;
+
+/**
+ * Клавиатурный зум канваса мини-графа (требование 8866647b, задача 8572ef40):
+ * контекст `editor-graph` живёт, пока фокус внутри свг. Значение объявляется в
+ * строке сообщений; сам масштаб переживает пересборку панели снимком вида
+ * (`readMiniGraphView`).
+ */
+function bindGraphZoomKeys(
+  svg: SVGSVGElement,
+  zoomBehavior: ZoomBehavior<SVGSVGElement, unknown>,
+): void {
+  const zoomTo = (factor: number | 'reset'): boolean => {
+    // Панель могли пересобрать, пока контекст держал фокус: мёртвый канвас
+    // ничего не масштабирует, нажатие остаётся слоям ниже.
+    if (svg.isConnected !== true) return false;
+    if (factor === 'reset') zoomBehavior.transform(select(svg), zoomIdentity);
+    else zoomBehavior.scaleBy(select(svg), factor);
+    notice(t('editor.command.zoomValue', [String(Math.round(zoomTransform(svg).k * 100))]));
+    return true;
+  };
+  registerEditorZoomActions();
+  bindFocusKeyContext(EDITOR_GRAPH_ZOOM_SCOPE, svg, [
+    { actionId: 'editorGraph.zoomIn', run: () => zoomTo(KEY_ZOOM_STEP) },
+    { actionId: 'editorGraph.zoomOut', run: () => zoomTo(1 / KEY_ZOOM_STEP) },
+    { actionId: 'editorGraph.zoomReset', run: () => zoomTo('reset') },
+  ]);
+}
+
 async function openTrashedLinkDialog(linkId: string): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;

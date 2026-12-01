@@ -433,6 +433,37 @@ export const en = {
   'action.search.escape': 'Leave',
   'action.search.cloud.menu': 'Context menu',
   'action.search.panel.escape': 'Cancel',
+  // -- Editor thought commands and local zoom (task 8572ef40) ----------------
+  /** Context title «Thought editor» (commands of the thought open in the editor). */
+  'action.scope.editor': 'Thought editor',
+  /** Context title «Editor graph» (zoom of the mini-graph on the «Graph» tab). */
+  'action.scope.editorGraph': 'Editor graph',
+  /** Context title «Markdown field» (markdown text scale). */
+  'action.scope.markdownZoom': 'Markdown field',
+  /** Command title «focus the thought» (activate the thought). */
+  'action.editor.focus': 'Focus the thought',
+  /** Command title «deletion mark» (toggle). */
+  'action.editor.toggleTrash': 'Deletion mark',
+  /** Command title «actuality mark» (toggle). */
+  'action.editor.toggleActive': 'Actuality mark',
+  /** Command title «reminder» (create or edit the schedule). */
+  'action.editor.reminder': 'Reminder',
+  /** Command title «link with…» (thought and link type picker). */
+  'action.editor.link': 'Link with…',
+  /** Command title «preview the current element's content». */
+  'action.editor.preview': 'Preview current element',
+  /** Command title «zoom the graph in». */
+  'action.editorGraph.zoomIn': 'Zoom graph in',
+  /** Command title «zoom the graph out». */
+  'action.editorGraph.zoomOut': 'Zoom graph out',
+  /** Command title «reset the graph zoom» (100 %). */
+  'action.editorGraph.zoomReset': 'Reset graph zoom',
+  /** Command title «zoom the text in». */
+  'action.markdownZoom.zoomIn': 'Zoom text in',
+  /** Command title «zoom the text out». */
+  'action.markdownZoom.zoomOut': 'Zoom text out',
+  /** Command title «reset the text zoom» (100 %). */
+  'action.markdownZoom.zoomReset': 'Reset text zoom',
   /** Action name "next network tab" (Ctrl+Tab). */
   'action.tabs.networkNext': 'Next network tab',
   /** Action name "previous network tab" (Ctrl+Shift+Tab). */
@@ -2753,6 +2784,22 @@ export const en = {
    * помощник, поэтому второй тост здесь не появляется.
    */
   'editor.focusOnMapFailed': 'Failed to open the thought map: %1',
+  /** Dialog title «link with…» (thought picker). */
+  'editor.command.linkTitle': 'Link with…',
+  /** Second step title of «link with…» — the type of the new link. */
+  'editor.command.linkTypeTitle': 'Link type',
+  /** «No type» row in the link type picker. */
+  'editor.command.linkNoType': 'No type',
+  /** Confirmation of the created link. */
+  'editor.command.linkCreated': 'Link created.',
+  /** Link creation failure of the «link with…» command. */
+  'editor.command.linkFailed': 'Failed to create the link: %1',
+  /** Refusal: a thought cannot be linked to itself. */
+  'editor.command.linkSelf': 'A thought cannot be linked to itself.',
+  /** Preview refusal: no element with content under the caret. */
+  'editor.command.previewNone': 'Nothing to preview: the caret is not on an element with content.',
+  /** Zoom value in the message line (graph and markdown text zoom). */
+  'editor.command.zoomValue': 'Zoom: %1 %',
 
   // -- Панель использования (спека f7623077, ошибка aca92904) ---------------
   /** Заголовок панели. */
@@ -3280,6 +3327,8 @@ export const en = {
     'The graph is unavailable — the thought is still loading.',
   'graphTab.notSucceededLoadGraph': 'Failed to load the graph: %1',
   'graphTab.uThoughtNoPryamyhLinks': 'The thought has no direct links.',
+  /** Screen-reader label of the mini-graph canvas (focusable zoom stop). */
+  'graphTab.zoomCanvasLabel': 'Link graph: keyboard zoom',
 
   // -- iconDialog --------------------------------------------------------
   'iconDialog.title.icon': 'Icon',

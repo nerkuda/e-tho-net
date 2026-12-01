@@ -72,6 +72,9 @@ import {
 } from './keymap.js';
 import {
   COMMENT_ACTION_SCOPE,
+  EDITOR_ACTION_SCOPE,
+  EDITOR_GRAPH_ZOOM_SCOPE,
+  MARKDOWN_ZOOM_SCOPE,
   allActions,
   defineActions,
   getAction,
@@ -157,6 +160,19 @@ export interface PaletteState {
   readonly commentArea: boolean;
   /** Область комментария сейчас в режиме правки (`md-field--editing`). */
   readonly commentEditing: boolean;
+  /**
+   * Панель редактора открыта на сущности (в видимой части интерфейса есть
+   * `.editor` с шапкой). Команды редактора (`editor.*`) — не экранная панель,
+   * как и область комментария: они видны в палитре только там, где редактор
+   * реально показан (задача 8572ef40).
+   */
+  readonly editor: boolean;
+  /**
+   * На поверхности есть видимое markdown-поле: масштаб текста
+   * (`markdownZoom.*`) меняет его с клавиатуры, поэтому команды видны, пока
+   * поле показано (требование 8866647b).
+   */
+  readonly markdownArea: boolean;
 }
 
 /**
@@ -194,10 +210,50 @@ function detectCommentSurface(): { area: boolean; editing: boolean } {
   return { area: false, editing: false };
 }
 
+/**
+ * Признаки поверхностей команд редактора: показанный редактор МЫСЛИ (панель с
+ * шапкой сущности и владельцем `data-editor-owner="thought"`) и видимое
+ * markdown-поле. Проверяются по DOM, как область комментария: реестр о
+ * раскладке экранов не знает. Редактор связи команды мысли не показывает —
+ * признак владельца ставит сама панель (`updateTitleEl`).
+ */
+function detectEditorSurfaces(): { editor: boolean; markdownArea: boolean } {
+  const doc = (
+    globalThis as { document?: { querySelectorAll?: (selector: string) => ArrayLike<Element> } }
+  ).document;
+  const hidden = (node: Element): boolean =>
+    node.closest?.('.hidden, [hidden]') !== null &&
+    node.closest?.('.hidden, [hidden]') !== undefined;
+  let editor = false;
+  const hosts = doc?.querySelectorAll?.('.editor');
+  if (hosts !== undefined) {
+    for (let index = 0; index < hosts.length; index += 1) {
+      const host = hosts[index] as HTMLElement | undefined;
+      if (host === undefined || hidden(host)) continue;
+      if (host.querySelector?.('.editor-header-row') === null) continue;
+      if (host.dataset['editorOwner'] !== 'thought') continue;
+      editor = true;
+      break;
+    }
+  }
+  let markdownArea = false;
+  const fields = doc?.querySelectorAll?.('.md-field');
+  if (fields !== undefined) {
+    for (let index = 0; index < fields.length; index += 1) {
+      const field = fields[index] as HTMLElement | undefined;
+      if (field === undefined || hidden(field)) continue;
+      markdownArea = true;
+      break;
+    }
+  }
+  return { editor, markdownArea };
+}
+
 /** Снять состояние диспетчера ДО показа диалога. */
 export function capturePaletteState(panel: ActionPanel): PaletteState {
   const stack = [...keyContextStack()];
   const comment = detectCommentSurface();
+  const surfaces = detectEditorSurfaces();
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
@@ -206,6 +262,8 @@ export function capturePaletteState(panel: ActionPanel): PaletteState {
     panel,
     commentArea: comment.area,
     commentEditing: comment.editing,
+    editor: surfaces.editor,
+    markdownArea: surfaces.markdownArea,
   };
 }
 
@@ -284,6 +342,13 @@ function isPaletteActionVisible(action: RegisteredAction, state: PaletteState): 
   // Область комментария — не экранная панель, а элемент поверхности: она есть
   // только там, где поле реально отрисовано (ошибка a0086529).
   if (action.scope === COMMENT_ACTION_SCOPE) return state.commentArea;
+  // Команды редактора и зума его контейнеров — тоже поверхность, а не панель
+  // экрана: видны там, где редактор/markdown-поле реально отрисованы (задача
+  // 8572ef40).
+  if (action.scope === EDITOR_ACTION_SCOPE || action.scope === EDITOR_GRAPH_ZOOM_SCOPE) {
+    return state.editor;
+  }
+  if (action.scope === MARKDOWN_ZOOM_SCOPE) return state.markdownArea;
   return action.panels?.includes(state.panel) === true;
 }
 
@@ -702,6 +767,8 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       panel: state.panel,
       commentArea: state.commentArea,
       commentEditing: state.commentEditing,
+      editor: state.editor,
+      markdownArea: state.markdownArea,
     };
     entries = buildPaletteEntries(platform, state);
     render();

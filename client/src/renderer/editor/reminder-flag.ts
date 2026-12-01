@@ -80,6 +80,8 @@ export interface ReminderFlagOptions {
 /** Рукоятка флага: перечитать после смены мысли в том же редакторе. */
 export interface ReminderFlagHandle {
   root: HTMLButtonElement;
+  /** Открыть редактор напоминания: ближайшее живое расписание или создание. */
+  openEditor: () => void;
   /** Перечитать напоминания субъекта и обновить подпись. */
   refresh: () => Promise<void>;
   /** Перевести флаг на другую мысль (шапка редактора живёт при смене сущности). */
@@ -147,7 +149,7 @@ export function createReminderFlag(options: ReminderFlagOptions): ReminderFlagHa
   // текстовая команда рядом с отметкой «Актуально», своего контрола нет.
   const root = uiButton({ role: 'ghost', size: 's', class: REMINDER_FLAG_CLASS });
   root.hidden = true;
-  const openEditor = options.openEditor ?? openReminderEditor;
+  const openReminderEditorDialog = options.openEditor ?? openReminderEditor;
   let subjectId = options.thoughtId;
   let subjectTitle = options.thoughtTitle;
   let reminders: Reminder[] = [];
@@ -261,7 +263,7 @@ export function createReminderFlag(options: ReminderFlagOptions): ReminderFlagHa
     const hasOccurrence = occurrence !== null;
     return menuSubmenu(label, [
       menuAction(t('reminder.editSchedule'), () => {
-        void openEditor({
+        void openReminderEditorDialog({
           subjectType: 'thought',
           subjectId: subjectId,
           reminder,
@@ -293,7 +295,7 @@ export function createReminderFlag(options: ReminderFlagOptions): ReminderFlagHa
     const rect = root.getBoundingClientRect();
     const items = [
       menuAction(t('reminder.create'), () => {
-        void openEditor({
+        void openReminderEditorDialog({
           subjectType: 'thought',
           subjectId: subjectId,
           subjectTitle: subjectTitle,
@@ -314,7 +316,7 @@ export function createReminderFlag(options: ReminderFlagOptions): ReminderFlagHa
     event.stopPropagation();
     if (reminders.length === 0) {
       // Напоминаний нет — сразу редактор: меню из одного пункта бессмысленно.
-      void openEditor({
+      void openReminderEditorDialog({
         subjectType: 'thought',
         subjectId: subjectId,
         subjectTitle: subjectTitle,
@@ -335,6 +337,18 @@ export function createReminderFlag(options: ReminderFlagOptions): ReminderFlagHa
 
   return {
     root,
+    /** Команда реестра «Напоминание» (задача 8572ef40): тот же редактор, что у меню флага. */
+    openEditor: () => {
+      const existing = reminders[0];
+      void openReminderEditorDialog({
+        subjectType: 'thought',
+        subjectId,
+        subjectTitle,
+        ...(existing === undefined ? {} : { reminder: existing }),
+        onSaved: afterEdit,
+        onRemoved: afterEdit,
+      });
+    },
     refresh,
     setTarget: (thoughtId, thoughtTitle) => {
       subjectId = thoughtId;

@@ -1046,6 +1046,16 @@ function tryScheduleOpen(candidate: HTMLElement): void {
   openScheduler.schedule(candidate);
 }
 
+/**
+ * Показать предпросмотр содержимого триггера ПО КОМАНДЕ (задача 8572ef40,
+ * требование 37e4e6ab): тот же движок и та же цепочка, что у Ctrl+наведения,
+ * но без задержки — команда уже является намерением пользователя. Триггер без
+ * резолвера или без содержимого попап не открывает (общее правило движка).
+ */
+export function openHoverPreviewFor(trigger: HTMLElement): Promise<void> {
+  return doOpen(trigger, depthFor(trigger));
+}
+
 let initialized = false;
 
 /** Контекст клавиатуры движка предпросмотра (записи реестра `hoverPreview.*`). */
