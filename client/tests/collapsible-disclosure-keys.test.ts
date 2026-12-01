@@ -102,6 +102,33 @@ describe('disclosure-клавиатура заголовка: вложенные
     assert.equal(section.collapsed(), false);
   });
 
+  it('клик по SVG-иконке в кнопке зоны действий секцию не переключает (f3fc6756)', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const button = new ShimElement('button') as unknown as El;
+    const section = collapsibleSection({ title: 'Задачи', actions: [button] });
+    // SVGElement не наследует HTMLElement, но у него есть `closest` — ровно
+    // так клик приходит от иконки icon-only кнопки «⋮».
+    const icon = {
+      closest: (selector: string): Element | null =>
+        selector === '.ui-collapsible-actions' ? (button as unknown as Element) : null,
+    };
+    (section.header as unknown as ShimElement).dispatchEvent({
+      type: 'click',
+      target: icon,
+      bubbles: true,
+    });
+    assert.equal(section.collapsed(), false, 'клик по иконке кнопки не сворачивает секцию');
+
+    // Клик по самому заголовку по-прежнему переключает состояние.
+    (section.header as unknown as ShimElement).dispatchEvent({
+      type: 'click',
+      target: section.header,
+      bubbles: true,
+    });
+    assert.equal(section.collapsed(), true, 'клик вне зоны действий сворачивает секцию');
+  });
+
   it('повторное подключение клавиатуры к тому же заголовку — no-op', async () => {
     shimDom();
     const { wireDisclosureKeys } = await import('../src/renderer/lib/ui/collapsible.js');

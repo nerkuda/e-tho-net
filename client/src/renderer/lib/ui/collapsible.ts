@@ -328,9 +328,14 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
   if (spec.collapsible !== false) {
     header.addEventListener('click', (event) => {
       const actionsClass = classes.actions[0]!;
+      // Клик из зоны действий обрабатывает сама кнопка (ошибка f3fc6756):
+      // цель — не только HTMLElement, но и SVGElement иконки icon-only кнопки,
+      // поэтому проверяем `closest` на любом Element, а не на HTMLElement.
+      const target = event.target as { closest?: (selector: string) => Element | null } | null;
       if (
-        event.target instanceof HTMLElement &&
-        event.target.closest(`.${actionsClass}`) !== null
+        target !== null &&
+        typeof target.closest === 'function' &&
+        target.closest(`.${actionsClass}`) !== null
       ) {
         return;
       }
