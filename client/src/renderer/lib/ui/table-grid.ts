@@ -26,6 +26,8 @@
  * `sort-changed` используется лишь как сигнал «кликнули заголовок».
  */
 
+import { uiButton } from './button.js';
+
 /** Точка вьюпорта для контекстного меню и кликов. */
 export interface GridPoint {
   x: number;
@@ -98,8 +100,7 @@ interface VaadinGridElement extends HTMLElement {
    * (ошибка 4f27f85c: подсветка всех строк).
    */
   cellPartNameGenerator:
-    | ((column: unknown, model: { item: unknown; index: number }) => string | null)
-    | null;
+    ((column: unknown, model: { item: unknown; index: number }) => string | null) | null;
   clearCache(): void;
   /**
    * Перегенерирует `part`-имена ТОЛЬКО у отрисованных (видимых) ячеек — без
@@ -119,22 +120,76 @@ interface VaadinGridColumnElement extends HTMLElement {
   width: string | null;
   flexGrow: number;
   direction: string | null;
+  /** Свой рендер шапки: даёт кнопку в `th` сортируемой колонки (fd6aa128). */
+  headerRenderer?: ((root: HTMLElement, column: unknown, model: unknown) => void) | null;
   renderer:
-    | ((root: HTMLElement, column: unknown, model: { item: unknown; index: number }) => void)
-    | null;
+    ((root: HTMLElement, column: unknown, model: { item: unknown; index: number }) => void) | null;
 }
 
-/** Строит колонку-`vaadin-grid-column` (сортируемую — `-sort-column`). */
-function buildColumn(spec: GridColumnSpec): VaadinGridColumnElement {
-  const tag = spec.sortable ? 'vaadin-grid-sort-column' : 'vaadin-grid-column';
-  const column = document.createElement(tag) as unknown as VaadinGridColumnElement;
-  column.header = spec.header;
+/** Подпись направления сортировки для скринридера (ARIA-значение `aria-sort`). */
+function ariaSortOf(dir: 'asc' | 'desc' | null): 'ascending' | 'descending' | 'none' {
+  if (dir === 'asc') return 'ascending';
+  if (dir === 'desc') return 'descending';
+  return 'none';
+}
+
+/**
+ * Ячейка шапки (`th`) для узла рендера. Вендорский Grid отдаёт рендеру
+ * `vaadin-grid-cell-content` в СВОЁМ светлом DOM с `slot`-именем; сама `th` —
+ * в теневом корне сетки. Находим её по слоту, чтобы объявить `aria-sort` на
+ * `columnheader`, а не на кнопке (семантика ARIA).
+ */
+function headerCellOf(root: HTMLElement): HTMLElement | null {
+  const direct = root.closest?.('th') ?? null;
+  if (direct !== null) return direct;
+  const slot = root.getAttribute?.('slot') ?? '';
+  const grid = root.closest?.('vaadin-grid') as
+    (HTMLElement & { shadowRoot?: ShadowRoot | null }) | null;
+  const shadow = grid?.shadowRoot ?? null;
+  if (slot === '' || shadow === null) return null;
+  const marker = shadow.querySelector(`slot[name="${slot}"]`);
+  return (marker?.closest('th') as HTMLElement | null) ?? null;
+}
+
+/**
+ * Колонка сетки. Сортируемая колонка получает НАСТОЯЩУЮ кнопку в шапке
+ * (требование fc1bf2ce, задача fd6aa128): Tab до заголовка, Enter/Space
+ * переключают сортировку тем же циклом, что клик, направление объявлено
+ * `aria-sort`. Своего обработчика клавиатуры нет — кнопка нативная, клик
+ * уходит в фасад через {@link vaadinGridAdapter.onSortRequest}.
+ */
+function buildColumn(spec: GridColumnSpec, onSort: (key: string) => void): VaadinGridColumnElement {
+  const column = document.createElement('vaadin-grid-column') as unknown as VaadinGridColumnElement;
   column.path = spec.key;
   if (spec.width !== undefined) {
     column.width = spec.width;
     column.flexGrow = 0;
   }
-  if (spec.sortable) column.direction = spec.sortDir;
+  column.headerRenderer = (root: HTMLElement): void => {
+    root.textContent = '';
+    if (!spec.sortable) {
+      root.textContent = spec.header;
+      return;
+    }
+    // Кнопка — эталонный член дизайн-системы (ghost): фокус, Enter/Space и
+    // рамка — существующие состояния lib/ui, своих обработчиков нет.
+    const button = uiButton({
+      label: spec.header,
+      role: 'ghost',
+      size: 's',
+      title: spec.header,
+      class: 'ui-table-sort',
+      onClick: () => onSort(spec.key),
+    });
+    button.dataset['sortKey'] = spec.key;
+    const sortAttr = ariaSortOf(spec.sortDir);
+    button.dataset['sortDir'] = spec.sortDir ?? '';
+    // Текущее направление объявляем на ячейке шапки (role=columnheader), если
+    // до неё можно дотянуться; иначе — на самой кнопке.
+    const cell = headerCellOf(root);
+    (cell ?? button).setAttribute('aria-sort', sortAttr);
+    root.append(button);
+  };
   column.renderer = (root, _column, model): void => {
     root.textContent = '';
     root.append(spec.render(model.item, model.index));
@@ -231,10 +286,36 @@ export function vaadinGridAdapter(): GridTableAdapter {
     ctxCb?.(index, { x: event.clientX, y: event.clientY });
   });
 
+  /**
+   * Вернуть фокус кнопке шапки после пересборки колонок: Enter на заголовке
+   * переключает сортировку, кнопка пересоздаётся, и без возврата фокуса
+   * повторное нажатие уходило бы мимо сетки (сценарий 8d6bb310). Заголовок
+   * рендерит вендор, поэтому пробуем в ближайших кадрах, пока кнопка не найдена.
+   */
+  const restoreSortFocus = (key: string, attempt = 0): void => {
+    const button = grid.querySelector<HTMLElement>(`button.ui-table-sort[data-sort-key="${key}"]`);
+    if (button !== null) {
+      button.focus();
+      return;
+    }
+    if (attempt >= 5) return;
+    const raf =
+      (globalThis as { requestAnimationFrame?: (cb: () => void) => unknown })
+        .requestAnimationFrame ?? ((cb: () => void) => setTimeout(cb, 0));
+    raf(() => restoreSortFocus(key, attempt + 1));
+  };
+
   return {
     element: grid,
     setColumns(columns: readonly GridColumnSpec[]): void {
-      grid.replaceChildren(...columns.map(buildColumn));
+      // Сортировку считает фасад: кнопка шапки просит её тем же путём, что
+      // прежний клик по заголовку (sort-changed).
+      const root = grid.getRootNode?.() as Document | ShadowRoot | undefined;
+      const active = root?.activeElement as HTMLElement | null | undefined;
+      const sortKey = active?.dataset?.['sortKey'] ?? null;
+      grid.replaceChildren(...columns.map((column) => buildColumn(column, (key) => sortCb?.(key))));
+      if (sortKey === null || sortKey === '') return;
+      restoreSortFocus(sortKey);
     },
     setItems(rows: readonly unknown[]): void {
       grid.items = [...rows];
@@ -281,3 +362,6 @@ export function vaadinGridAdapter(): GridTableAdapter {
     },
   };
 }
+
+/** Тестовый шов: сборка колонки без вендорской сетки (требование fc1bf2ce). */
+export const tableGridInternals = { buildColumn, ariaSortOf };

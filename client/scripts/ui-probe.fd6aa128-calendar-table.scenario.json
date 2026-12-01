@@ -1,0 +1,253 @@
+{
+  "name": "fd6aa128-calendar-table",
+  "description": "GUI-проба задачи fd6aa128: календарь месяца — одна точка Tab, стрелки по дням, PgUp/PgDn — месяцы, Alt+T — сегодня; сортируемая шапка таблицы «События» — настоящая кнопка, Enter переключает сортировку (asc → desc → нет), направление объявлено aria-sort, фокус не теряется при пересборке шапки. Экраны переключаются действиями реестра (Alt+Shift+3/5), мышь не используется.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "to-chronicle",
+      "key": {
+        "key": "3",
+        "code": "Digit3",
+        "keyCode": 51,
+        "modifiers": [
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "calendar-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.cal .cal-grid .cal-day').length >= 28"
+    },
+    {
+      "name": "settle-calendar",
+      "waitFor": {
+        "frames": 40
+      }
+    },
+    {
+      "name": "single-tab-stop",
+      "probe": "(() => { const days = Array.from(document.querySelectorAll('.cal-day')); const stops = days.filter((b) => b.tabIndex === 0); return { single: days.length >= 28 && stops.length === 1 && typeof stops[0]?.title === 'string' }; })()",
+      "expect": {
+        "single": true
+      }
+    },
+    {
+      "name": "focus-caret-day",
+      "eval": "(() => { const day = document.querySelector('.cal-day[tabindex=\"0\"]'); if (!day) throw new Error('нет Tab-стопа в сетке'); day.focus(); window.__fd6Day = day.title; return day.title; })()"
+    },
+    {
+      "name": "focus-lands-on-day",
+      "probe": "(() => { const active = document.activeElement; return { ok: active?.classList?.contains('cal-day') === true && typeof active?.title === 'string' }; })()",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "arrow-right-moves-day",
+      "key": {
+        "key": "ArrowRight",
+        "code": "ArrowRight",
+        "keyCode": 39
+      }
+    },
+    {
+      "name": "arrow-right-result",
+      "probe": "(() => { const from = window.__fd6Day; const d = new Date(from + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); const expected = d.toISOString().slice(0, 10); const active = document.activeElement; const stops = Array.from(document.querySelectorAll('.cal-day')).filter((b) => b.tabIndex === 0); return { ok: active?.classList?.contains('cal-day') === true && active?.title === expected && stops.length === 1 && stops[0].title === expected }; })()",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "remember-arrow-day",
+      "eval": "(() => { const day = document.querySelector('.cal-day[tabindex=\"0\"]'); window.__fd6Day = day?.title ?? window.__fd6Day; return window.__fd6Day; })()"
+    },
+    {
+      "name": "page-down-moves-month",
+      "key": {
+        "key": "PageDown",
+        "code": "PageDown",
+        "keyCode": 34
+      }
+    },
+    {
+      "name": "settle-page-down",
+      "waitFor": {
+        "frames": 10
+      }
+    },
+    {
+      "name": "page-down-result",
+      "probe": "(() => { const focused = document.querySelector('.cal-day[tabindex=\"0\"]')?.title ?? null; const d = new Date(window.__fd6Day + 'T00:00:00Z'); const y = d.getUTCFullYear(); const m = d.getUTCMonth() + 2; const day = d.getUTCDate(); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); const expected = new Date(Date.UTC(y, m - 1, Math.min(day, last))).toISOString().slice(0, 10); const active = document.activeElement; return { ok: focused === expected && active?.title === expected }; })()",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "today-shortcut",
+      "key": {
+        "key": "t",
+        "code": "KeyT",
+        "keyCode": 84,
+        "modifiers": [
+          "alt"
+        ]
+      }
+    },
+    {
+      "name": "settle-today",
+      "waitFor": {
+        "frames": 10
+      }
+    },
+    {
+      "name": "today-result",
+      "probe": "(() => { const now = new Date(); const pad = (n) => String(n).padStart(2, '0'); const today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()); const active = document.activeElement; const stop = document.querySelector('.cal-day[tabindex=\"0\"]'); return { ok: active?.title === today && stop?.title === today }; })()",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "to-events",
+      "key": {
+        "key": "5",
+        "code": "Digit5",
+        "keyCode": 53,
+        "modifiers": [
+          "alt",
+          "shift"
+        ]
+      }
+    },
+    {
+      "name": "settle-events",
+      "waitFor": {
+        "frames": 30
+      }
+    },
+    {
+      "name": "sortable-header-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('vaadin-grid button.ui-table-sort') !== null"
+    },
+    {
+      "name": "header-is-button",
+      "probe": "(() => { const grid = document.querySelector('vaadin-grid'); const buttons = grid ? Array.from(grid.querySelectorAll('button.ui-table-sort')) : []; const first = buttons[0] ?? null; return { ok: buttons.length >= 1 && first?.classList?.contains('ui-btn') === true && first?.tagName === 'BUTTON' }; })()",
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "name": "focus-sort-header",
+      "eval": "(() => { const grid = document.querySelector('vaadin-grid'); const button = grid?.querySelector('button.ui-table-sort'); if (!button) throw new Error('нет кнопки сортировки'); button.focus(); return document.activeElement === button; })()"
+    },
+    {
+      "name": "sort-first-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "settle-sort-1",
+      "waitFor": {
+        "frames": 6
+      }
+    },
+    {
+      "name": "sort-first-result",
+      "probe": "(() => { const grid = document.querySelector('vaadin-grid'); const button = grid?.querySelector('button.ui-table-sort'); const cell = button?.closest('vaadin-grid-cell-content'); const slot = cell?.getAttribute('slot') ?? ''; const th = slot === '' ? null : grid?.shadowRoot?.querySelector(`slot[name=\"${slot}\"]`)?.closest('th') ?? null; return { dir: button?.dataset.sortDir ?? null, ariaSort: th?.getAttribute('aria-sort') ?? null, focused: document.activeElement === button }; })()",
+      "expect": {
+        "dir": "asc",
+        "ariaSort": "ascending",
+        "focused": true
+      }
+    },
+    {
+      "name": "sort-second-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "settle-sort-2",
+      "waitFor": {
+        "frames": 6
+      }
+    },
+    {
+      "name": "sort-second-result",
+      "probe": "(() => { const grid = document.querySelector('vaadin-grid'); const button = grid?.querySelector('button.ui-table-sort'); const cell = button?.closest('vaadin-grid-cell-content'); const slot = cell?.getAttribute('slot') ?? ''; const th = slot === '' ? null : grid?.shadowRoot?.querySelector(`slot[name=\"${slot}\"]`)?.closest('th') ?? null; return { dir: button?.dataset.sortDir ?? null, ariaSort: th?.getAttribute('aria-sort') ?? null, focused: document.activeElement === button }; })()",
+      "expect": {
+        "dir": "desc",
+        "ariaSort": "descending",
+        "focused": true
+      }
+    },
+    {
+      "name": "sort-third-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "settle-sort-3",
+      "waitFor": {
+        "frames": 6
+      }
+    },
+    {
+      "name": "sort-third-result",
+      "probe": "(() => { const grid = document.querySelector('vaadin-grid'); const button = grid?.querySelector('button.ui-table-sort'); const cell = button?.closest('vaadin-grid-cell-content'); const slot = cell?.getAttribute('slot') ?? ''; const th = slot === '' ? null : grid?.shadowRoot?.querySelector(`slot[name=\"${slot}\"]`)?.closest('th') ?? null; return { dir: button?.dataset.sortDir ?? null, ariaSort: th?.getAttribute('aria-sort') ?? null }; })()",
+      "expect": {
+        "dir": "",
+        "ariaSort": "none"
+      }
+    }
+  ]
+}

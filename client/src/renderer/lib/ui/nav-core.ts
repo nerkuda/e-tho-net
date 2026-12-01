@@ -27,6 +27,8 @@
  * безопасного чтения свойств узла в {@link isEditingTarget}).
  */
 
+import { addDays, addMonths, weekStartOffset } from '../dates.js';
+
 /** Действие навигации, в которое раскладывается клавиша. */
 export type NavAction =
   | 'up'
@@ -171,6 +173,51 @@ export function nextNavIndex(
       // Перестановка порядка, свёрнутость и переход по колонкам не двигают
       // строку — ими распоряжается потребитель/адаптер.
       return current;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Навигация КАЛЕНДАРНОЙ сетки (требование 6423f147, задача fd6aa128).
+//
+// Правила движения каретки по дням живут здесь, а не в разметке календаря
+// (запрет требования: «собственный обработчик стрелок календаря вне ядра
+// навигации»). Семантика — умолчания пакета конвенций (ТП ea469a22): стрелки
+// ходят по дням, Home/End — к краям недели сети, PgUp/PgDn — месяцы с
+// прижатием числа (31 → последний день короткого месяца). Арифметика — общая
+// «голая дата» из `lib/dates.ts`, без DOM и поясов.
+// ---------------------------------------------------------------------------
+
+/** Движение каретки по календарной сетке: день, неделя или месяц. */
+export type CalendarNavAction =
+  'left' | 'right' | 'up' | 'down' | 'home' | 'end' | 'monthPrev' | 'monthNext';
+
+/**
+ * Новый день календарной сетки после движения каретки. `firstDayOfWeek` —
+ * настройка сети (ISO 1 = пн … 7 = вс): Home/End идут к краям ИМЕННО её
+ * недели, как строки сетки (`buildMonthWeeks`).
+ */
+export function nextCalendarDay(
+  day: string,
+  action: CalendarNavAction,
+  firstDayOfWeek = 1,
+): string {
+  switch (action) {
+    case 'left':
+      return addDays(day, -1);
+    case 'right':
+      return addDays(day, 1);
+    case 'up':
+      return addDays(day, -7);
+    case 'down':
+      return addDays(day, 7);
+    case 'home':
+      return addDays(day, -weekStartOffset(day, firstDayOfWeek));
+    case 'end':
+      return addDays(day, 6 - weekStartOffset(day, firstDayOfWeek));
+    case 'monthPrev':
+      return addMonths(day, -1);
+    case 'monthNext':
+      return addMonths(day, 1);
   }
 }
 

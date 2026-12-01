@@ -129,12 +129,13 @@ describe('hotkeys-doc: полнота реестра', () => {
     });
     // Явные числа 0.17.1 (260/254/6/46/34/226/4/0) — страховка от регресса формул.
     // +6 действий контекст-меню поверхностей (задача 62032bf9).
-    assert.equal(model.coverage.actions, 266);
-    assert.equal(model.coverage.rows, 260);
+    // +14 действий клавиатуры календаря (требование 6423f147, задача fd6aa128).
+    assert.equal(model.coverage.actions, 280);
+    assert.equal(model.coverage.rows, 274);
     assert.equal(model.coverage.merged, 6);
     assert.equal(model.coverage.scopes, 46);
     assert.equal(model.coverage.global, 34);
-    assert.equal(model.coverage.local, 232);
+    assert.equal(model.coverage.local, 246);
     assert.equal(model.coverage.gestures, 4);
 
     const rows = rowsById(model);

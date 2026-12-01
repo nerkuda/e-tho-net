@@ -1263,6 +1263,27 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['filterTree.intoGroup', 'filter-tree', ['Alt+ArrowRight']],
     ['calendar.year.commit', 'month-calendar', modifierChordVariants('Enter')],
     ['calendar.year.cancel', 'month-calendar', ['Escape']],
+    // Каретка сетки дней (требование 6423f147, задача fd6aa128): умолчания
+    // пакета конвенций (ТП ea469a22) — стрелки по дням, Home/End — края
+    // недели сети, PgUp/PgDn — месяцы. Shift+стрелки расширяют период,
+    // Enter выбирает день, «Сегодня» — отдельное действие. Область локальная:
+    // сочетания действуют, пока фокус в сетке, и не занимают глобальных.
+    ['calendar.day.left', 'month-calendar', ['ArrowLeft']],
+    ['calendar.day.right', 'month-calendar', ['ArrowRight']],
+    ['calendar.day.up', 'month-calendar', ['ArrowUp']],
+    ['calendar.day.down', 'month-calendar', ['ArrowDown']],
+    ['calendar.day.home', 'month-calendar', ['Home']],
+    ['calendar.day.end', 'month-calendar', ['End']],
+    ['calendar.month.prev', 'month-calendar', ['PageUp']],
+    ['calendar.month.next', 'month-calendar', ['PageDown']],
+    ['calendar.day.extendLeft', 'month-calendar', ['Shift+ArrowLeft']],
+    ['calendar.day.extendRight', 'month-calendar', ['Shift+ArrowRight']],
+    ['calendar.day.extendUp', 'month-calendar', ['Shift+ArrowUp']],
+    ['calendar.day.extendDown', 'month-calendar', ['Shift+ArrowDown']],
+    ['calendar.day.select', 'month-calendar', ['Enter']],
+    // «Сегодня» конвенцией не назначено: действие локальное, буква T — не
+    // глобальный Alt+буква меню (пакет ea469a22) и не конфликтует с ОС.
+    ['calendar.today', 'month-calendar', ['Alt+T']],
     ['recordSearch.enter', 'record-search', modifierChordVariants('Enter')],
     ['recordSearch.escape', 'record-search', ['Escape']],
     ['recordSearch.first', 'record-search', ['Ctrl+ArrowUp']],

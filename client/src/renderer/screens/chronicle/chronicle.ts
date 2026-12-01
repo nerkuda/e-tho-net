@@ -1206,6 +1206,9 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     feedNav = null;
     tasksPanel?.destroy();
     tasksPanel = null;
+    // Календарь снимает каретку сетки дней и её регистрацию (fd6aa128).
+    calendar?.destroy();
+    calendar = null;
     host = null;
   };
 }
