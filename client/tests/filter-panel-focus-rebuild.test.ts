@@ -15,6 +15,8 @@
  *      контейнера — чужой фокус пересборка не перетягивает;
  *   3. структура после пересборки другая — запасная цель сама панель
  *      (`tabindex=-1`), каретка не оказывается в `body`.
+ *   4. панель отбора «Дневника» (`mountChronicleFilterPanel`, свой
+ *      `renderPanel`) — тот же поздний ответ реестра не отбирает каретку.
  *
  * Запуск: обычный прогон `npm -w @etn/client test` (DOM-шим, без jsdom).
  */
@@ -94,6 +96,14 @@ win.etn = {
   },
   thoughts: { resolve: async () => [], findDuplicates: async () => [] },
   history: { list: async () => [] },
+  // Панель «Дневника» перечитывает СВОИ сохранённые отборы при монтировании.
+  chronicleFilters: {
+    list: async () => [],
+    create: async () => ({}),
+    update: async () => ({}),
+    remove: async () => undefined,
+  },
+  chronicle: { query: async () => ({ rows: [], total: 0, warnings: null }) },
 };
 (globalThis as Dict).ResizeObserver = class {
   observe(): void {
@@ -111,6 +121,7 @@ win.etn = {
 
 const stateMod = await import('../src/renderer/state.js');
 const panelMod = await import('../src/renderer/screens/structures/filter-panel.js');
+const chroniclePanelMod = await import('../src/renderer/screens/chronicle/filter-panel.js');
 const structuresMod = await import('../src/renderer/screens/structures/structures.js');
 const catalogueMod = await import('../src/renderer/lib/property-catalogue.js');
 const navMod = await import('../src/renderer/lib/ui/panel-nav.js');
@@ -156,6 +167,7 @@ afterEach(() => {
     mountedStructures = null;
   }
   panelMod.unmountFilterPanel();
+  chroniclePanelMod.unmountChronicleFilterPanel();
   navMod.panelNavInternals.reset();
   catalogueMod.resetPropertyCatalogue();
 });
@@ -247,5 +259,41 @@ describe('каретка в панели отборов при поздней п
 
     assert.equal(activeElement(), root as unknown as HTMLElement, 'каретка встала в панель');
     assert.equal(root.tabIndex, -1, 'панель фокусируема программно');
+  });
+
+  it('4. панель отбора «Дневника»: поздний ответ реестра не отбирает каретку', async () => {
+    stateMod.store.update({
+      networkId: NET,
+      network: null,
+      activeView: 'chronicle',
+      screen: 'workspace',
+      tabs: [{ tab_id: 'tab-A', network_id: NET }] as any,
+      activeTabId: 'tab-A',
+      rtStatusByNetwork: { [NET]: 'connected' },
+    } as any);
+
+    // У «Дневника» свой renderPanel (screens/chronicle/filter-panel.ts): поздний
+    // loadPropertyDefs тоже пересобирает содержимое целиком.
+    const host = make('div');
+    chroniclePanelMod.mountChronicleFilterPanel(host as unknown as HTMLElement, {
+      apply: () => undefined,
+    });
+    await flush();
+    assert.ok(registryCalls > 0, 'чтение реестра запущено');
+
+    const control = host.findAll((node) => node.tagName.toLowerCase() === 'button')[0];
+    assert.ok(control, 'в панели «Дневника» есть кнопка для каретки');
+    (control as unknown as HTMLElement).focus();
+    assert.equal(
+      activeElement(),
+      control as unknown as HTMLElement,
+      'каретка стоит в панели «Дневника»',
+    );
+
+    await releaseRegistry();
+
+    const after = activeElement();
+    assert.ok(after !== null, 'каретка не ушла в body');
+    assert.ok(host.contains(after as unknown as ShimElement), 'поздняя пересборка не выбросила каретку из панели «Дневника»');
   });
 });
