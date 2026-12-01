@@ -1,0 +1,205 @@
+{
+  "name": "3da99e98-canvas-zone-reorder",
+  "description": "Ошибка 6c93e893 / требование b6d8edc7: перестановка мысли в зоне карты — Ctrl+Shift+↑/↓, а не ←/→. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, Ctrl+Shift+↑ меняет порядок, Ctrl+Shift+← порядок НЕ меняет, после перезапуска клиента порядок сохранён (focus_order).",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "focus-home",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.cloud.focus-cloud')?.querySelector('.cloud-title')?.textContent === 'HOME'"
+    },
+    {
+      "name": "seed-child-a",
+      "api": {
+        "name": "seed-child-a",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts",
+        "body": {
+          "title": "Перестановка A",
+          "parent_id": "{{homeId}}"
+        },
+        "expression": "data.title"
+      },
+      "expect": "Перестановка A"
+    },
+    {
+      "name": "seed-child-b",
+      "api": {
+        "name": "seed-child-b",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts",
+        "body": {
+          "title": "Перестановка B",
+          "parent_id": "{{homeId}}"
+        },
+        "expression": "data.title"
+      },
+      "expect": "Перестановка B"
+    },
+    {
+      "name": "manual-children",
+      "api": {
+        "name": "manual-children",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/focus-preferences",
+        "body": {
+          "dir": "children",
+          "sort": "manual",
+          "order": "asc"
+        },
+        "expression": "data.sort"
+      },
+      "expect": "manual"
+    },
+    {
+      "name": "reload-after-manual",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "open-network-again",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "children-three",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud').length === 3"
+    },
+    {
+      "name": "positions-ready",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.zone[data-dir=\"children\"] .cloud-pos')].length === 3 && [...document.querySelectorAll('.zone[data-dir=\"children\"] .cloud-pos')].every((b) => !b.hidden)"
+    },
+    {
+      "name": "order-before",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); localStorage.setItem('probe.before', JSON.stringify(ids)); return { count: ids.length }; })()",
+      "expect": {
+        "count": 3
+      }
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const host = document.querySelector('.canvas'); if (host === null) return false; host.focus({ preventScroll: true }); return true; })()"
+    },
+    {
+      "name": "canvas-focused",
+      "timeout": 5000,
+      "waitFor": "document.activeElement === document.querySelector('.canvas')"
+    },
+    {
+      "name": "cursor-to-last",
+      "key": "End"
+    },
+    {
+      "name": "cursor-in-children",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.zone[data-dir=\"children\"] .zone-grid .cloud.kbd-cursor') !== null"
+    },
+    {
+      "name": "cursor-is-last",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const cur = document.querySelector('.zone[data-dir=\"children\"] .zone-grid .cloud.kbd-cursor')?.dataset.id ?? null; return { in_children: cur !== null, is_last: cur === ids[ids.length - 1] }; })()",
+      "expect": {
+        "in_children": true,
+        "is_last": true
+      }
+    },
+    {
+      "name": "reorder-up",
+      "key": "ArrowUp",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "order-changed",
+      "timeout": 20000,
+      "waitFor": "JSON.stringify((() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))()) !== localStorage.getItem('probe.before')"
+    },
+    {
+      "name": "order-after-up",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const expected = before.slice(); const n = expected.length; [expected[n - 1], expected[n - 2]] = [expected[n - 2], expected[n - 1]]; localStorage.setItem('probe.after', JSON.stringify(ids)); return { swapped_last_two: JSON.stringify(ids) === JSON.stringify(expected), same_length: ids.length === before.length, cursor_moved_with_cloud: document.querySelector('.zone[data-dir=\"children\"] .cloud.kbd-cursor')?.dataset.id === before[before.length - 1] }; })()",
+      "expect": {
+        "swapped_last_two": true,
+        "same_length": true,
+        "cursor_moved_with_cloud": true
+      }
+    },
+    {
+      "name": "reorder-left-noop",
+      "key": "ArrowLeft",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "order-after-left",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after') }; })()",
+      "expect": {
+        "unchanged": true
+      }
+    },
+    {
+      "name": "reload-persist",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-persist",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "open-network-persist",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "children-three-after",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud').length === 3"
+    },
+    {
+      "name": "order-persisted",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const after = JSON.parse(localStorage.getItem('probe.after') ?? '[]'); const badges = [...document.querySelectorAll('.zone[data-dir=\"children\"] .cloud-pos')].map((c) => c.hidden ? null : c.textContent); return { same_order: JSON.stringify(ids) === JSON.stringify(after), badges }; })()",
+      "expect": {
+        "same_order": true,
+        "badges": ["1", "2", "3"]
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import {
   pageZoneCandidates,
   type CloudBox,
 } from '../src/renderer/canvas/kbd-nav.js';
+import { UI_KEYMAP_ACTION_DEFS } from '../src/renderer/lib/action-registry.js';
 
 function box(id: string, x: number, y: number, w = 100, h = 60): CloudBox {
   return { id, x, y, w, h };
@@ -70,5 +71,29 @@ describe('pageZoneCandidates (PgUp/PgDn карты, требование 1008cd8
     // Фокусное облачко вне зон — тот же край.
     assert.deepEqual(pageZoneCandidates('focus', 1), ['parents', 'siblings', 'children']);
     assert.deepEqual(pageZoneCandidates('focus', -1), ['children', 'siblings', 'parents']);
+  });
+});
+
+describe('перестановка мысли в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка 6c93e893)', () => {
+  /** Умолчания записей перестановки: id → сочетания. */
+  const reorderChords = new Map(
+    UI_KEYMAP_ACTION_DEFS.filter((def) => def.id.startsWith('canvas.reorder')).map((def) => [
+      def.id,
+      [...(def.defaultChords ?? [])],
+    ]),
+  );
+
+  it('перестановка объявлена только на Ctrl+Shift+↑/↓ и meta-двойниках', () => {
+    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Ctrl+Shift+ArrowUp']);
+    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Ctrl+Shift+ArrowDown']);
+    assert.deepEqual(reorderChords.get('canvas.reorderPrev.meta'), ['Shift+Meta+ArrowUp']);
+    assert.deepEqual(reorderChords.get('canvas.reorderNext.meta'), ['Shift+Meta+ArrowDown']);
+  });
+
+  it('Ctrl+Shift+←/→ перестановкой не заняты', () => {
+    const offenders = [...reorderChords]
+      .flatMap(([id, chords]) => chords.map((chord) => ({ id, chord })))
+      .filter(({ chord }) => /Arrow(Left|Right)/.test(chord));
+    assert.deepEqual(offenders, [], 'горизонтальные стрелки порядка не меняют');
   });
 });

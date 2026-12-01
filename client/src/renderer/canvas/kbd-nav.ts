@@ -109,8 +109,10 @@ function handleHostKey(event: KeyboardEvent): boolean {
       focusCursor();
       return true;
     }
-    if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      void reorderCursor(event.key === 'ArrowLeft' ? -1 : 1);
+    // Перестановка в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка
+    // 6c93e893): Ctrl+Shift+←/→ остаются свободными и порядка не меняют.
+    if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      void reorderCursor(event.key === 'ArrowUp' ? -1 : 1);
       return true;
     }
     return false; // other Ctrl-combos (zoom, search) keep their global handlers
