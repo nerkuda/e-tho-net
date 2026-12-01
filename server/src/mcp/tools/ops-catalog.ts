@@ -593,7 +593,8 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     readOnly: true,
     effects:
       'read-only: the layer rows that would make the merge reject entirely (§8.1), ' +
-      'with the "was in the base / became in the layer" difference (§8.5). No writes; a trial merge is not needed.',
+      'with the "was in the base / became in the layer" difference (§8.5). No writes; a trial merge is not needed. ' +
+      'The same report is served by REST `GET /networks/{networkId}/layers/{layerId}/conflicts` (both paths read one domain).',
     errors: '`VALIDATION_ERROR` (base/service layer), `NOT_FOUND`.',
     paramsContract: LayersConflicts,
   },

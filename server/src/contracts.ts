@@ -873,12 +873,14 @@ export const LayersDiscard = defineContract(
 );
 
 /**
- * MCP `etn.layers.conflicts` (задача 7cc34cf4, 13-layers.md §8.5).
+ * `etn.layers.conflicts` (задача 7cc34cf4, 13-layers.md §8.5) — MCP-действие и
+ * REST `GET /networks/:networkId/layers/:layerId/conflicts` (задача aef43f72).
  *
  * Read-only предпросмотр будущего отказа слияния: строки слоя, чей
  * `base_version` отстал от текущей версии той же строки в предке. Пробное
  * слияние для этой проверки не годится — слой без конфликтов слился бы рано.
- * MCP-only: REST-маршрута нет.
+ * Оба пути читают один домен (`listPendingMergeConflicts`) и отвечают одним
+ * отчётом `LayerPendingConflictsReport`; побочных записей нет.
  */
 export const LayersConflicts = defineContract(
   'etn.layers.conflicts',
@@ -886,7 +888,10 @@ export const LayersConflicts = defineContract(
     network_id: NetworkId,
     layer_id: LayerId,
   }),
-  {},
+  {
+    network_id: { from: { kind: 'param', name: 'networkId' } },
+    layer_id: { from: { kind: 'param', name: 'layerId' } },
+  },
 );
 
 /**
