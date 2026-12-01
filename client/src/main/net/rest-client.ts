@@ -3395,6 +3395,22 @@ export class RestClient {
   }
 
   /**
+   * `GET /networks/{nid}/layers/{id}/conflicts` — read-only предпросмотр
+   * настоящих конфликтов слияния (задача aef43f72, 13-layers.md §8.5): питает
+   * индикатор `sb-conflict` статус-бара. Слой-основа — 422, неизвестный
+   * слой — 404; побочных записей и событий нет.
+   */
+  public async getLayerPendingConflicts(
+    networkId: string,
+    layerId: string,
+  ): Promise<import('@etn/shared').LayerPendingConflictsReport> {
+    return this.request(
+      'GET',
+      `/networks/${encodeURIComponent(networkId)}/layers/${encodeURIComponent(layerId)}/conflicts`,
+    );
+  }
+
+  /**
    * `GET /networks/{nid}/thoughts/duplicates` — live duplicate lookup powering
    * the add-thought dialog (H14, docs/03-server-api.md §6.3, 08-ui-spec.md §4.4)
    * and the link-property pickers (`type_ids` filter).

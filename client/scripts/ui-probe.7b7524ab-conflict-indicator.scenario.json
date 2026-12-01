@@ -1,0 +1,259 @@
+{
+  "name": "7b7524ab-conflict-indicator",
+  "description": "Ошибка 53ef54c7 / требование 6f8b4f00: кнопка «Показать» индикатора конфликтов статус-бара не мёртвая — достижима Tab, активируется Enter и Space, открывает существующий диалог «Отличия слоя» без запуска слияния; Esc возвращает фокус на кнопку. Индикатор питается НАСТОЯЩИМИ конфликтами слоя (LayerPendingConflictsReport.conflicts), а не перекрытиями overridden: слой с правкой мысли без конфликта (overridden=1, conflicts=[]) индикатор не показывает; после правки основы (base_version отстал) — показывает; после отказа от изменений мысли — гаснет.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seed-layer-edit",
+      "probe": "(async () => { try { const net = '{{networkId}}'; const id = '{{thoughtId}}'; const layer = await window.etn.layers.create(net, { title: 'Конфликтная проба' }); localStorage.setItem('probe.layerId', layer.id); await window.etn.layers.select(net, layer.id); const inLayer = await window.etn.thoughts.get(net, id); await window.etn.thoughts.update(net, id, { title: 'Проба конфликта (слой)' }, inLayer.version); const r = await window.etn.layers.conflicts(net, layer.id); return { conflicts: r.conflicts.length, overridden: r.overridden }; } catch (e) { return { error: String((e && e.message) || e) }; } })()",
+      "expect": {
+        "conflicts": 0,
+        "overridden": 1
+      }
+    },
+    {
+      "name": "reload-after-seed",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-workspace",
+      "eval": "(() => { if (document.querySelector('.canvas') !== null) return 'already'; const item = document.querySelector('.networks-list .network-item'); if (item !== null) item.click(); return 'clicked'; })()"
+    },
+    {
+      "name": "workspace-ready-after-reload",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelector('.sb-conflict') !== null"
+    },
+    {
+      "name": "open-layer-menu",
+      "eval": "(() => { const button = document.querySelectorAll('.toolbar > button')[0]; if (button === undefined) return false; button.click(); return true; })()"
+    },
+    {
+      "name": "layer-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 2"
+    },
+    {
+      "name": "choose-layer",
+      "probe": "(async () => { const list = await window.etn.layers.list('{{networkId}}'); const layer = list.find((l) => l.id === localStorage.getItem('probe.layerId')); localStorage.setItem('probe.layerTitle', layer?.title ?? ''); const items = document.querySelectorAll('.menu .menu-item'); const target = items[1]; if (target === undefined) return 'no-item'; target.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "layer-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.toolbar > button')[0]?.title === localStorage.getItem('probe.layerTitle')"
+    },
+    {
+      "name": "overrides-without-conflicts-hide",
+      "probe": "(async () => { const r = await window.etn.layers.conflicts('{{networkId}}', localStorage.getItem('probe.layerId')); return { hidden: document.querySelector('.sb-conflict')?.classList.contains('hidden') === true, conflicts: r.conflicts.length, overridden: r.overridden }; })()",
+      "expect": {
+        "hidden": true,
+        "conflicts": 0,
+        "overridden": 1
+      }
+    },
+    {
+      "name": "seed-base-edit",
+      "probe": "(async () => { try { const net = '{{networkId}}'; const id = '{{thoughtId}}'; const base = (await window.etn.layers.list(net)).find((l) => l.is_base); await window.etn.layers.select(net, base.id); const inBase = await window.etn.thoughts.get(net, id); await window.etn.thoughts.update(net, id, { title: 'Проба конфликта (основа)' }, inBase.version); await window.etn.layers.select(net, localStorage.getItem('probe.layerId')); const r = await window.etn.layers.conflicts(net, localStorage.getItem('probe.layerId')); return { conflicts: r.conflicts.length, overridden: r.overridden }; } catch (e) { return { error: String((e && e.message) || e) }; } })()",
+      "expect": {
+        "conflicts": 1,
+        "overridden": 1
+      }
+    },
+    {
+      "name": "open-layer-menu-base",
+      "eval": "(() => { const button = document.querySelectorAll('.toolbar > button')[0]; if (button === undefined) return false; button.click(); return true; })()"
+    },
+    {
+      "name": "layer-menu-open-base",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 2"
+    },
+    {
+      "name": "choose-base",
+      "probe": "(async () => { const list = await window.etn.layers.list('{{networkId}}'); const base = list.find((l) => l.is_base); localStorage.setItem('probe.baseTitle', base?.title ?? ''); const items = document.querySelectorAll('.menu .menu-item'); const target = items[0]; if (target === undefined) return 'no-item'; target.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "base-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.toolbar > button')[0]?.title === localStorage.getItem('probe.baseTitle')"
+    },
+    {
+      "name": "base-has-no-indicator",
+      "probe": "(() => ({ hidden: document.querySelector('.sb-conflict')?.classList.contains('hidden') === true }))()",
+      "expect": {
+        "hidden": true
+      }
+    },
+    {
+      "name": "open-layer-menu-back",
+      "eval": "(() => { const button = document.querySelectorAll('.toolbar > button')[0]; if (button === undefined) return false; button.click(); return true; })()"
+    },
+    {
+      "name": "layer-menu-open-back",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 2"
+    },
+    {
+      "name": "choose-layer-back",
+      "probe": "(() => { const items = document.querySelectorAll('.menu .menu-item'); const target = items[1]; if (target === undefined) return 'no-item'; target.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "indicator-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.sb-conflict:not(.hidden)') !== null"
+    },
+    {
+      "name": "button-reachable",
+      "probe": "(() => { const host = document.querySelector('.sb-conflict'); const button = host?.querySelector('button'); if (button === null || button === undefined) return { present: false }; return { present: true, visible: button.offsetParent !== null, tab_index: button.tabIndex, disabled: button.disabled }; })()",
+      "expect": {
+        "present": true,
+        "visible": true,
+        "tab_index": 0,
+        "disabled": false
+      }
+    },
+    {
+      "name": "prev-tabbable",
+      "probe": "(() => { const button = document.querySelector('.sb-conflict button'); const all = [...document.querySelectorAll('button, [href], input, select, textarea, [tabindex]')].filter((n) => n.tabIndex >= 0 && n.offsetParent !== null && !n.disabled); const index = all.indexOf(button); if (index <= 0) return { has_prev: false }; all[index - 1].focus(); return { has_prev: true }; })()",
+      "expect": {
+        "has_prev": true
+      }
+    },
+    {
+      "name": "press-tab",
+      "key": "Tab"
+    },
+    {
+      "name": "tab-reaches-button",
+      "timeout": 5000,
+      "waitFor": "document.activeElement === document.querySelector('.sb-conflict button')"
+    },
+    {
+      "name": "press-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "diff-dialog-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .diff-body') !== null"
+    },
+    {
+      "name": "diff-dialog-title",
+      "probe": "(() => { const title = document.querySelector('.dialog-backdrop .dialog-title'); return { has_title: title !== null && (title.textContent ?? '').trim() !== '' }; })()",
+      "expect": {
+        "has_title": true
+      }
+    },
+    {
+      "name": "press-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "focus-returned",
+      "probe": "(() => ({ on_button: document.activeElement === document.querySelector('.sb-conflict button') }))()",
+      "expect": {
+        "on_button": true
+      }
+    },
+    {
+      "name": "view-did-not-merge",
+      "probe": "(async () => { const r = await window.etn.layers.conflicts('{{networkId}}', localStorage.getItem('probe.layerId')); return { conflicts: r.conflicts.length }; })()",
+      "expect": {
+        "conflicts": 1
+      }
+    },
+    {
+      "name": "focus-button-space",
+      "eval": "(() => { const button = document.querySelector('.sb-conflict button'); if (button === null) return false; button.focus(); return true; })()"
+    },
+    {
+      "name": "press-space",
+      "key": " "
+    },
+    {
+      "name": "diff-dialog-open-space",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .diff-body') !== null"
+    },
+    {
+      "name": "close-space-dialog",
+      "key": "Escape"
+    },
+    {
+      "name": "dialog-closed-space",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "discard-layer-change",
+      "probe": "(async () => { try { const net = '{{networkId}}'; const layerId = localStorage.getItem('probe.layerId'); await window.etn.layers.discardThought(net, layerId, '{{thoughtId}}'); const r = await window.etn.layers.conflicts(net, layerId); return { conflicts: r.conflicts.length, overridden: r.overridden }; } catch (e) { return { error: String((e && e.message) || e) }; } })()",
+      "expect": {
+        "conflicts": 0,
+        "overridden": 0
+      }
+    },
+    {
+      "name": "indicator-hidden",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.sb-conflict')?.classList.contains('hidden') === true"
+    },
+    {
+      "name": "button-not-visible",
+      "probe": "(() => { const button = document.querySelector('.sb-conflict button'); if (button === null) return { present: false }; return { present: true, visible: button.offsetParent !== null }; })()",
+      "expect": {
+        "present": true,
+        "visible": false
+      }
+    }
+  ]
+}

@@ -187,6 +187,7 @@ import type {
   LayerEcho,
   LayerDiscardReport,
   LayerMergeReport,
+  LayerPendingConflictsReport,
   ActivityListResult,
   ActivityRollupResult,
   ActivityTruncateResult,
@@ -1949,6 +1950,11 @@ export interface EtnApi {
      * 52c776f1) — the source of the per-thought line diff dialog.
      */
     thoughtDiff(networkId: string, layerId: string, thoughtId: string): Promise<LayerThoughtDiff>;
+    /**
+     * Read-only предпросмотр настоящих конфликтов слияния (§8.5, задача
+     * aef43f72): питает индикатор `sb-conflict`. Слой-основа — 422.
+     */
+    conflicts(networkId: string, layerId: string): Promise<LayerPendingConflictsReport>;
   };
   system: {
     /**

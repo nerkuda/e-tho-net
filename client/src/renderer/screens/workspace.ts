@@ -23,6 +23,8 @@
  * user-меню; подменю работы с мыслесетью переехало в toolbar видов (Q3-bugfix).
  */
 
+import { BASE_LAYER_ID } from '@etn/shared';
+
 import { div, el, setTooltip, span } from '../lib/dom.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
@@ -42,7 +44,13 @@ import {
 } from '../state.js';
 import type { ServerMaintenanceDto } from '../../main/ipc/contract.js';
 import { wireNetMenu, wireUserMenu } from './workspace-menus.js';
-import { initLayerOverridesTracking, wireLayerMenu } from './layers.js';
+import {
+  LAYER_ROW_EVENTS,
+  initLayerOverridesTracking,
+  openDiffDialog,
+  wireLayerMenu,
+} from './layers.js';
+import { onRoutedRealtimeEvent } from '../lib/live/event-router.js';
 import { mountCanvas } from '../canvas/canvas.js';
 import { mountHistoryBar } from './history-bar.js';
 import { editorPanelEntryTarget, mountEditor } from '../editor/editor.js';
@@ -683,10 +691,85 @@ export function buildWorkspace(): HTMLElement {
     for (const id of panelIds) removePanel(id);
   });
 
+  // --- настоящие конфликты слоя (задача 7b7524ab, требование 6f8b4f00) ------
+  // Индикатор `sb-conflict` виден при непустом перечне конфликтов слияния
+  // (`LayerPendingConflictsReport.conflicts` — теневые строки с отставшим
+  // `base_version`), а НЕ при перекрытиях `overridden`: перекрытия включают
+  // собственные правки слоя и уже питают бейдж полотна. Кнопка «Показать»
+  // открывает существующий диалог «Отличия слоя» — просмотр без слияния.
+  let conflictsSeq = 0;
+  let conflictsLayerKey = '';
+  let conflictsTimer: number | null = null;
+
+  const setConflictCount = (count: number): void => {
+    conflictHost.classList.toggle('hidden', count === 0);
+  };
+
+  async function refreshConflicts(): Promise<void> {
+    const networkId = store.state.networkId;
+    const layer = store.state.currentLayer;
+    // Слой-основа конфликтов не имеет — маршрут не вызывается (422 — не ошибка).
+    if (networkId === null || layer === null || layer.id === BASE_LAYER_ID) {
+      conflictsSeq += 1;
+      setConflictCount(0);
+      return;
+    }
+    const seq = (conflictsSeq += 1);
+    try {
+      const report = await etn.layers.conflicts(networkId, layer.id);
+      if (seq !== conflictsSeq || store.state.currentLayer?.id !== layer.id) return;
+      setConflictCount(report.conflicts.length);
+    } catch {
+      // Удалённый слой (404) и недоступная сеть — «мёртвую» кнопку не держим:
+      // следующий перезапрос перепроверит.
+      if (seq === conflictsSeq) setConflictCount(0);
+    }
+  }
+
+  /** Перезапрос по прецеденту `refreshLayerOverrides`: дебаунс на волну событий. */
+  function scheduleConflictsRefresh(): void {
+    if (conflictsTimer !== null) window.clearTimeout(conflictsTimer);
+    conflictsTimer = window.setTimeout(() => {
+      conflictsTimer = null;
+      void refreshConflicts();
+    }, 300);
+  }
+
+  showConflictButton.addEventListener('click', () => {
+    const networkId = store.state.networkId;
+    const layer = store.state.currentLayer;
+    if (networkId === null || layer === null) return;
+    void openDiffDialog(networkId, layer.id);
+  });
+
+  const offSelfMutated = etn.realtime.onSelfMutated((payload) => {
+    if (payload.networkId === store.state.networkId) scheduleConflictsRefresh();
+  });
+  const offRoutedEvents = onRoutedRealtimeEvent((evt) => {
+    if (evt.network_id !== store.state.networkId) return;
+    if (evt.type === 'layer.merged' || LAYER_ROW_EVENTS.has(evt.type)) {
+      scheduleConflictsRefresh();
+    }
+  });
+  onWorkspaceTeardown(() => {
+    offSelfMutated();
+    offRoutedEvents();
+    if (conflictsTimer !== null) {
+      window.clearTimeout(conflictsTimer);
+      conflictsTimer = null;
+    }
+  });
+
   /** Re-renders store-driven chrome (labels, indicator, editor position). */
   let lastMapActive = true;
   function refresh(): void {
     const st = store.state;
+    // Смена сети/слоя — новый источник конфликтов: перезапрашиваем перечень.
+    const conflictsKey = `${st.networkId ?? ''}|${st.currentLayer?.id ?? ''}`;
+    if (conflictsKey !== conflictsLayerKey) {
+      conflictsLayerKey = conflictsKey;
+      scheduleConflictsRefresh();
+    }
     const user = st.me?.display_name ?? st.me?.username ?? '—';
     userMenuLabel.textContent = user;
     // The layer menu label is the current layer indicator (S11, §10.3): capped

@@ -571,6 +571,7 @@ function buildApi(): EtnBridgeApi {
         invoke('layers.diffPage', networkId, layerId, options),
       thoughtDiff: (networkId, layerId, thoughtId) =>
         invoke('layers.thoughtDiff', networkId, layerId, thoughtId),
+      conflicts: (networkId, layerId) => invoke('layers.conflicts', networkId, layerId),
     },
     system: {
       appInfo: () => invoke('system.appInfo'),

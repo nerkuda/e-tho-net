@@ -267,8 +267,11 @@ export function scheduleLayerOverridesRefresh(): void {
   }, OVERRIDES_REFRESH_MS);
 }
 
-/** Event types whose application can create/drop layer shadow rows. */
-const OVERRIDE_RELEVANT_EVENTS = new Set([
+/**
+ * Event types whose application can create/drop layer shadow rows. Общая точка
+ * для переопределений полотна и перечня настоящих конфликтов (задача 7b7524ab).
+ */
+export const LAYER_ROW_EVENTS: ReadonlySet<string> = new Set([
   'thought.created',
   'thought.updated',
   'thought.reordered',
@@ -304,7 +307,7 @@ export function initLayerOverridesTracking(): void {
   // (переопределения объектов текущим слоем) не выражается ключом запроса.
   onRoutedRealtimeEvent((evt) => {
     if (evt.network_id !== store.state.networkId) return;
-    if (OVERRIDE_RELEVANT_EVENTS.has(evt.type)) scheduleLayerOverridesRefresh();
+    if (LAYER_ROW_EVENTS.has(evt.type)) scheduleLayerOverridesRefresh();
   });
 }
 

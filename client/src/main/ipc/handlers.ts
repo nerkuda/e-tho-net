@@ -1171,6 +1171,12 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
       requireRest(deps).getLayerThoughtDiff(networkId, layerId, thoughtId),
     ),
   );
+  handlers.set(
+    'layers.conflicts',
+    bind((networkId: string, layerId: string) =>
+      requireRest(deps).getLayerPendingConflicts(networkId, layerId),
+    ),
+  );
 
   // --- types ----------------------------------------------------------------
   handlers.set(
