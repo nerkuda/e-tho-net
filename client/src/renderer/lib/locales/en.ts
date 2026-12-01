@@ -1151,6 +1151,7 @@ export const en = {
    * The word “context” is not shown to the user.
    */
   'commandPalette.availableOnly': 'Available only in the “%1” area',
+  'commandPalette.commentEditOnly': 'Available only while editing the comment',
   /** Positive note for thought commands: a thought must be selected. */
   'commandPalette.needsThought': 'Available with a selected thought',
   /** Positive note for a typed filter: the selected thought needs a type. */

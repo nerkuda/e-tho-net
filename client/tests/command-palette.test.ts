@@ -30,6 +30,7 @@ import { pressThroughDispatcher } from './key-press.js';
 
 function installShim(): void {
   const html = new ShimElement('html');
+  const commentField = new ShimElement('div', 'md-field');
   const bodyEl = new ShimElement('body');
   (globalThis as any).document = {
     createElement: (tag: string) => new ShimElement(tag),
@@ -40,7 +41,17 @@ function installShim(): void {
     activeElementTracking: true,
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
+    // Область комментария для палитры: атрибут ставит
+    // `editor/comment-source.ts`, режим правки — класс `md-field--editing`.
+    querySelectorAll: (selector: string) => {
+      if (selector !== '[data-etn-comment-field]') return [];
+      const mode = (globalThis as any).__commentFieldMode as string;
+      if (mode === 'none') return [];
+      commentField.classList.toggle('md-field--editing', mode === 'edit');
+      return [commentField];
+    },
   };
+  (globalThis as any).__commentFieldMode = 'view';
   const windowListeners: Array<{ type: string; fn: (event: unknown) => void; capture: boolean }> =
     [];
   (globalThis as any).__windowListeners = windowListeners;
@@ -86,6 +97,7 @@ const {
 } = await import('../src/renderer/lib/action-registry.js');
 const {
   buildPaletteEntries,
+  capturePaletteState,
   filterPaletteEntries,
   openCommandPalette,
   paletteQueryWords,
@@ -104,6 +116,10 @@ function emptyState(panel: PaletteState['panel'] = 'map'): PaletteState {
     shadows: new Map(),
     overrides: {},
     panel,
+    // По умолчанию модель считает, что область комментария на поверхности есть
+    // (редактор открыт), но правка не идёт; точечные кейсы меняют это.
+    commentArea: true,
+    commentEditing: false,
   };
 }
 
@@ -277,7 +293,7 @@ describe('command-palette: модель строк и поиск', () => {
     assert.equal(bold.available, false, 'поле комментария не в стеке');
     assert.deepEqual(
       bold.notes,
-      [t('commandPalette.availableOnly', [t('comment.scope.field')])],
+      [t('commandPalette.commentEditOnly')],
       'пометка называет место, где действие доступно',
     );
 
@@ -736,5 +752,42 @@ describe('command-palette: полный состав реестра к перв�
     const pubIds = buildPaletteEntries('', pubState).map((item) => item.id);
     assert.ok(pubIds.includes('probe.publicationCommand'), 'своя панель показывает команду');
     assert.ok(!pubIds.includes('probe.mapCommand'), 'команда карты на публикациях скрыта');
+  });
+});
+
+describe('command-palette: область комментария по поверхности и режиму (ошибка a0086529)', () => {
+  it('без области комментария команды области скрыты полностью', () => {
+    (globalThis as any).__commentFieldMode = 'none';
+    for (const panel of ['map', 'publications'] as const) {
+      const ids = buildPaletteEntries('', capturePaletteState(panel)).map((item) => item.id);
+      assert.ok(
+        !ids.includes('comment.bold'),
+        `${panel}: команда области комментария не должна показываться без области`,
+      );
+    }
+  });
+
+  it('вне правки команда видна недоступной с подписью про редактирование', () => {
+    (globalThis as any).__commentFieldMode = 'view';
+    const bold = buildPaletteEntries('', capturePaletteState('map')).find(
+      (item) => item.id === 'comment.bold',
+    );
+    assert.ok(bold !== undefined, 'команда области видна при наличии области комментария');
+    assert.equal(bold.available, false, 'вне правки команда недоступна');
+    assert.deepEqual(
+      bold.notes,
+      [t('commandPalette.commentEditOnly')],
+      'позитивная подпись «доступно только при редактировании комментария»',
+    );
+  });
+
+  it('в правке команда доступна', () => {
+    (globalThis as any).__commentFieldMode = 'edit';
+    const bold = buildPaletteEntries('', capturePaletteState('map')).find(
+      (item) => item.id === 'comment.bold',
+    );
+    assert.ok(bold !== undefined);
+    assert.equal(bold.available, true, 'в правке команда доступна');
+    assert.deepEqual(bold.notes, [], 'пометок нет');
   });
 });

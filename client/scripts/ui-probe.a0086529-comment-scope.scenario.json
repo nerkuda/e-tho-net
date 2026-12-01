@@ -1,0 +1,170 @@
+{
+  "name": "a0086529-comment-scope",
+  "description": "GUI-проба ошибки a0086529: команды области комментария в палитре (Ctrl+F1) по поверхности и режиму. Плекс/карта без области — команд нет; редактор, комментарий в просмотре — команда видна недоступной с подписью «доступно только при редактировании комментария»; в правке — доступна.",
+  "timeout": 240000,
+  "texts": {
+    "commentEditOnly": {
+      "ru": "Доступно только при редактировании комментария",
+      "en": "Available only while editing the comment"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "hide-editor-plexus",
+      "eval": "(() => { const editor = document.querySelector('.editor'); if (editor === null) throw new Error('нет панели редактора'); editor.classList.add('hidden'); return true; })()"
+    },
+    {
+      "name": "open-palette-plexus",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-plexus",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "plexus-no-comment-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); return ids.filter((id) => id.startsWith('comment.')); })()",
+      "expect": []
+    },
+    {
+      "name": "close-plexus-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "plexus-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "restore-editor",
+      "eval": "(() => { const editor = document.querySelector('.editor'); editor?.classList.remove('hidden'); const cloud = document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "comment-field-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "open-palette-view",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-view",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "view-comment-row-unavailable",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.bold\"]'); if (row === null) return { present: false }; return { present: true, available: row.dataset.available ?? null, note: row.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "expect": {
+        "present": true,
+        "available": "false",
+        "note": "{{text:commentEditOnly}}"
+      }
+    },
+    {
+      "name": "close-view-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "view-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "enter-comment-edit-by-dblclick",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null"
+    },
+    {
+      "name": "open-palette-edit",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-edit",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "edit-comment-row-available",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.bold\"]'); return { present: row !== null, available: row?.dataset.available ?? null }; })()",
+      "expect": {
+        "present": true,
+        "available": "true"
+      }
+    }
+  ]
+}

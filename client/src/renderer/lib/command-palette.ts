@@ -71,6 +71,7 @@ import {
   type KeyShadowing,
 } from './keymap.js';
 import {
+  COMMENT_ACTION_SCOPE,
   allActions,
   defineActions,
   getAction,
@@ -148,6 +149,14 @@ export interface PaletteState {
    * команды и команды только этой панели (решение заказчика 2026-11-30).
    */
   readonly panel: ActionPanel;
+  /**
+   * На текущей поверхности есть область комментария (поле с атрибутом
+   * `data-etn-comment-field` в видимой части интерфейса). На плексе/карте без
+   * открытого редактора её нет — команды области в палитре не показываются.
+   */
+  readonly commentArea: boolean;
+  /** Область комментария сейчас в режиме правки (`md-field--editing`). */
+  readonly commentEditing: boolean;
 }
 
 /**
@@ -161,15 +170,42 @@ function captureShadows(stack: readonly string[]): ReadonlyMap<string, KeyShadow
   return shadows;
 }
 
+/**
+ * Область комментария на текущей поверхности и её режим. Признак области —
+ * атрибут `data-etn-comment-field` (`editor/comment-source.ts`); режим правки —
+ * класс `md-field--editing` на самом поле (`editor/markdown-field.ts`).
+ * Скрытое поле (редактор свёрнут/скрыт) областью не считается.
+ */
+function detectCommentSurface(): { area: boolean; editing: boolean } {
+  const doc = (
+    globalThis as {
+      document?: { querySelectorAll?: (selector: string) => ArrayLike<Element> };
+    }
+  ).document;
+  const nodes = doc?.querySelectorAll?.('[data-etn-comment-field]');
+  if (nodes === undefined) return { area: false, editing: false };
+  for (let index = 0; index < nodes.length; index += 1) {
+    const field = nodes[index] as HTMLElement | undefined;
+    if (field === undefined) continue;
+    const hidden = field.closest?.('.hidden, [hidden]');
+    if (hidden !== null && hidden !== undefined) continue;
+    return { area: true, editing: field.classList?.contains('md-field--editing') === true };
+  }
+  return { area: false, editing: false };
+}
+
 /** Снять состояние диспетчера ДО показа диалога. */
 export function capturePaletteState(panel: ActionPanel): PaletteState {
   const stack = [...keyContextStack()];
+  const comment = detectCommentSurface();
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
     shadows: captureShadows(stack),
     overrides: getKeymapOverrides(),
     panel,
+    commentArea: comment.area,
+    commentEditing: comment.editing,
   };
 }
 
@@ -221,6 +257,14 @@ function availabilityOf(
     const blockedInField = action.class === 'text' && state.editableFocus;
     return { available: !blockedInField, note: null };
   }
+  // Команды области комментария (ошибка a0086529): на поверхности с областью
+  // они видны, но исполняются только в правке; вне правки — недоступны с
+  // позитивной подписью про редактирование.
+  if (action.scope === COMMENT_ACTION_SCOPE) {
+    return state.commentEditing
+      ? { available: true, note: null }
+      : { available: false, note: t('commandPalette.commentEditOnly') };
+  }
   if (!state.stack.includes(action.scope)) {
     return {
       available: false,
@@ -235,9 +279,12 @@ function availabilityOf(
  * 2026-11-30): глобальные — всегда, панельные — только на своих панелях,
  * клавиатурные механизмы (без `panels`) — не показываются вовсе.
  */
-function isPaletteActionVisible(action: RegisteredAction, panel: ActionPanel): boolean {
+function isPaletteActionVisible(action: RegisteredAction, state: PaletteState): boolean {
   if (action.scope === GLOBAL_CONTEXT_ID) return true;
-  return action.panels?.includes(panel) === true;
+  // Область комментария — не экранная панель, а элемент поверхности: она есть
+  // только там, где поле реально отрисовано (ошибка a0086529).
+  if (action.scope === COMMENT_ACTION_SCOPE) return state.commentArea;
+  return action.panels?.includes(state.panel) === true;
 }
 
 /** Поисковые формы сочетания: канонические варианты клавиши, нижним регистром. */
@@ -266,7 +313,7 @@ export function buildPaletteEntries(
     // Действия самой палитры (F2 «Настроить сочетание») — команды её слоя, а не
     // действия, исполняемые из списка: о сочетании говорит подсказка футера.
     if (action.scope === PALETTE_ACTION_SCOPE) continue;
-    if (!isPaletteActionVisible(action, state.panel)) continue;
+    if (!isPaletteActionVisible(action, state)) continue;
     const { available, note } = availabilityOf(action, state);
     const chords = action.gesture === true ? [] : effectiveChords(action.id);
     const labels =
@@ -653,6 +700,8 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       shadows: captureShadows(state.stack),
       overrides: next,
       panel: state.panel,
+      commentArea: state.commentArea,
+      commentEditing: state.commentEditing,
     };
     entries = buildPaletteEntries(platform, state);
     render();

@@ -926,9 +926,9 @@ export const PUBLICATION_DOCUMENT_ACTION_SCOPE = 'publication-document';
  * — клавиатурные механизмы: в списке палитры их нет.
  */
 const SCOPE_PANELS: Readonly<Record<string, readonly ActionPanel[]>> = Object.freeze({
-  // Поле комментария — общий компонент (markdown-field): живёт и в редакторе
-  // мысли на карте, и в документе публикации.
-  [COMMENT_ACTION_SCOPE]: Object.freeze(['map', 'publications'] as ActionPanel[]),
+  // Поле комментария (COMMENT_ACTION_SCOPE) списка панелей не имеет: его
+  // наличие зависит от отрисованного поля на поверхности — это проверяет
+  // палитра в рантайме (ошибка a0086529).
   [THOUGHT_TITLE_ACTION_SCOPE]: Object.freeze(['map'] as ActionPanel[]),
   [SYNONYMS_ACTION_SCOPE]: Object.freeze(['map'] as ActionPanel[]),
   // Строка задачи живёт и в редакторе мыслей (карта), и в панели задач Дневника.
