@@ -1,0 +1,390 @@
+{
+  "name": "58fa0d00-keyboard-acceptance",
+  "description": "Приёмка 58fa0d00: эталонный маршрут по всем экранам только клавиатурой (карта, структуры, дневник, публикации, события, редактор), F6-обход панелей, каретка карты, прыжок в панель отборов Ctrl+Shift+O на каждом экране, скрытие панелей отбора плавающей кнопкой с клавиатуры, независимость состояния по экранам и его сохранение после перезапуска клиента (сценарий 4a0a8a28, требование 3c7e92e6).",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-results') !== null"
+    },
+    {
+      "name": "to-map",
+      "key": "1",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "map-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const host = document.querySelector('.canvas'); if (host === null) return false; host.focus({ preventScroll: true }); return true; })()"
+    },
+    {
+      "name": "canvas-focused",
+      "timeout": 5000,
+      "waitFor": "document.activeElement === document.querySelector('.canvas')"
+    },
+    {
+      "name": "canvas-end",
+      "key": "End"
+    },
+    {
+      "name": "canvas-caret",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.canvas .cloud.kbd-cursor') !== null"
+    },
+    {
+      "name": "f6-map",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-frames-panel",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ui-panel-current') !== null"
+    },
+    {
+      "name": "f6-first-frame",
+      "probe": "(() => { const framed = document.querySelector('.ui-panel-current'); return { framed: framed !== null, in_canvas: framed?.closest('.canvas') !== null && framed?.closest('.canvas') !== undefined }; })()",
+      "expect": {
+        "framed": true,
+        "in_canvas": true
+      }
+    },
+    {
+      "name": "f6-next",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "f6-frame-moved",
+      "probe": "(() => { const framed = document.querySelector('.ui-panel-current'); return { framed: framed !== null, in_editor: framed?.closest('.editor') !== null && framed?.closest('.editor') !== undefined }; })()",
+      "expect": {
+        "framed": true,
+        "in_editor": true
+      }
+    },
+    {
+      "name": "to-structures-2",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible-2",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "to-diary",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "diary-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false && document.querySelector('.chron-frame') !== null"
+    },
+    {
+      "name": "to-events",
+      "key": "5",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "events-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('hidden') === false && document.querySelector('.activity .activity-results') !== null"
+    },
+    {
+      "name": "to-publications",
+      "key": "4",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.publications-host')?.classList.contains('hidden') === false && document.querySelector('.pub-toolbar') !== null"
+    },
+    {
+      "name": "to-map-again",
+      "key": "1",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "map-visible-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "jump-editor",
+      "key": "E",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "editor-entered",
+      "timeout": 10000,
+      "waitFor": "document.activeElement?.closest('.editor') !== null && document.activeElement?.closest('.editor') !== undefined"
+    },
+    {
+      "name": "to-structures-3",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-panel-default",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .fp-toggle') !== null"
+    },
+    {
+      "name": "structures-panel-visible",
+      "probe": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); return { pressed: toggle?.getAttribute('aria-pressed') ?? null, hidden: document.querySelector('.structures')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "pressed": "true",
+        "hidden": false
+      }
+    },
+    {
+      "name": "focus-structures-toggle",
+      "eval": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); if (toggle === null) return false; toggle.focus(); return true; })()"
+    },
+    {
+      "name": "hide-structures-panel",
+      "key": "Enter"
+    },
+    {
+      "name": "structures-panel-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "structures-hidden-state",
+      "probe": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); return { pressed: toggle?.getAttribute('aria-pressed') ?? null, focus_stays: document.activeElement === toggle, panel_visible: document.querySelector('.structures .st-filter')?.offsetParent !== null }; })()",
+      "expect": {
+        "pressed": "false",
+        "focus_stays": true,
+        "panel_visible": false
+      }
+    },
+    {
+      "name": "to-diary-2",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "diary-panel-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "diary-independent",
+      "probe": "(() => { const toggle = document.querySelector('.chron-frame .fp-toggle'); return { pressed: toggle?.getAttribute('aria-pressed') ?? null, hidden: document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "pressed": "true",
+        "hidden": false
+      }
+    },
+    {
+      "name": "to-structures-4",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-still-hidden",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "jump-filters-structures",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "structures-jump-shows-and-enters",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === false && document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null"
+    },
+    {
+      "name": "structures-jump-state",
+      "probe": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); return { pressed: toggle?.getAttribute('aria-pressed') ?? null, caret_in_filters: document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null }; })()",
+      "expect": {
+        "pressed": "true",
+        "caret_in_filters": true
+      }
+    },
+    {
+      "name": "to-diary-3",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "diary-ready-3",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "jump-filters-diary",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "diary-jump-shows-and-enters",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === false && document.activeElement?.closest('[data-panel-id=\"screen.chronicle.filters\"]') !== null"
+    },
+    {
+      "name": "to-structures-5",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-ready-5",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "jump-filters-again",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "jump-does-not-toggle",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === false && document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null"
+    },
+    {
+      "name": "jump-no-toggle-state",
+      "probe": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); return { pressed: toggle?.getAttribute('aria-pressed') ?? null, hidden: document.querySelector('.structures')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "pressed": "true",
+        "hidden": false
+      }
+    },
+    {
+      "name": "focus-structures-toggle-2",
+      "eval": "(() => { const toggle = document.querySelector('.structures .fp-toggle'); if (toggle === null) return false; toggle.focus(); return true; })()"
+    },
+    {
+      "name": "hide-structures-again",
+      "key": "Enter"
+    },
+    {
+      "name": "structures-hidden-again",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "l4-panel-states",
+      "probe": "(async () => { const net = '{{networkId}}'; const rawStructures = await window.etn.ui.getState(net, 'structures_filter_panel'); const rawDiary = await window.etn.ui.getState(net, 'chronicle_filter_panel'); const parse = (raw) => { try { return JSON.parse(raw ?? 'null'); } catch { return null; } }; return { structures_hidden: parse(rawStructures)?.hidden ?? null, diary_hidden: parse(rawDiary)?.hidden ?? null }; })()",
+      "expect": {
+        "structures_hidden": true,
+        "diary_hidden": false
+      }
+    },
+    {
+      "name": "reload-after-checks",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-workspace",
+      "eval": "(() => { if (document.querySelector('.canvas') !== null) return 'already'; const item = document.querySelector('.networks-list .network-item'); if (item !== null) item.click(); return 'clicked'; })()"
+    },
+    {
+      "name": "workspace-restored",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelector('.structures .fp-toggle') !== null"
+    },
+    {
+      "name": "to-structures-reload",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-hidden-after-reload",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures')?.classList.contains('fp-hidden') === true"
+    },
+    {
+      "name": "to-diary-reload",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "diary-visible-after-reload",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false && document.querySelector('.chron-frame')?.classList.contains('fp-hidden') === false"
+    },
+    {
+      "name": "to-events-reload",
+      "key": "5",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "events-panel-after-reload",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "events-default-visible",
+      "probe": "(() => { const toggle = document.querySelector('.activity .fp-toggle'); return { pressed: toggle?.getAttribute('aria-pressed') ?? null, hidden: document.querySelector('.activity')?.classList.contains('fp-hidden') === true }; })()",
+      "expect": {
+        "pressed": "true",
+        "hidden": false
+      }
+    }
+  ]
+}
