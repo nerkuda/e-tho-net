@@ -1376,6 +1376,11 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['canvas.home', 'canvas-nav', ['Home']],
     ['canvas.end', 'canvas-nav', ['End']],
     ['canvas.escape', 'canvas-nav', ['Escape']],
+    // Карта: Space — мысль курсора в выделение (toggle); PgUp/PgDn — постраничный
+    // переход по зонам в порядке обхода (требование 1008cd8f, задача e564bbf4).
+    ['canvas.toggleSelection', 'canvas-nav', ['Space']],
+    ['canvas.pagePrev', 'canvas-nav', ['PageUp']],
+    ['canvas.pageNext', 'canvas-nav', ['PageDown']],
     ['canvas.menu', 'canvas-nav', ['Shift+F10', 'ContextMenu']],
     ['att.pick.rename.commit', 'attachment-picker', modifierChordVariants('Enter')],
     ['att.pick.rename.cancel', 'attachment-picker', ['Escape']],

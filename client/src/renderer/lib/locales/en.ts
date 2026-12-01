@@ -287,6 +287,11 @@ export const en = {
   'action.canvas.home': 'Start',
   'action.canvas.end': 'End',
   'action.canvas.escape': 'Leave',
+  /** Space: toggle the canvas cursor cloud in the selection. */
+  'action.canvas.toggleSelection': 'Add/remove the thought from the selection',
+  /** PageUp/PageDown: page-wise zone transition on the map. */
+  'action.canvas.pagePrev': 'Previous map zone',
+  'action.canvas.pageNext': 'Next map zone',
   'action.canvas.menu': 'Context menu of the current cloud',
   'action.att.pick.rename.commit': 'Confirm',
   'action.att.pick.rename.cancel': 'Cancel',

@@ -289,6 +289,11 @@ export const ru = {
   'action.canvas.home': 'В начало',
   'action.canvas.end': 'В конец',
   'action.canvas.escape': 'Выйти',
+  /** Space: мысль под кареткой карты — в выделение (toggle). */
+  'action.canvas.toggleSelection': 'Добавить/убрать мысль в выделении',
+  /** PgUp/PgDn: постраничный переход по зонам карты. */
+  'action.canvas.pagePrev': 'Предыдущая зона карты',
+  'action.canvas.pageNext': 'Следующая зона карты',
   'action.canvas.menu': 'Контекстное меню текущего облачка',
   'action.att.pick.rename.commit': 'Подтвердить',
   'action.att.pick.rename.cancel': 'Отмена',

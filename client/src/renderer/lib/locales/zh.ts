@@ -201,6 +201,11 @@ export const zh = {
   'action.canvas.home': '开头',
   'action.canvas.end': '结尾',
   'action.canvas.escape': '退出',
+  /** Space：将地图光标下的想法加入/移出选择。 */
+  'action.canvas.toggleSelection': '添加/移除选中的想法',
+  /** PageUp/PageDown：按区域逐页切换。 */
+  'action.canvas.pagePrev': '上一个地图区域',
+  'action.canvas.pageNext': '下一个地图区域',
   'action.canvas.menu': '当前思维云的上下文菜单',
   'action.att.pick.rename.commit': '确认',
   'action.att.pick.rename.cancel': '取消',

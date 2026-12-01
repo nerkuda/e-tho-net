@@ -132,12 +132,14 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +14 действий клавиатуры календаря (требование 6423f147, задача fd6aa128).
     // +12 действий редактора мысли и локального зума (требования 37e4e6ab,
     // 8866647b, задача 8572ef40): 6 команд области `editor` и 6 шагов зума.
-    assert.equal(model.coverage.actions, 292);
-    assert.equal(model.coverage.rows, 286);
+    // +3 действия клавиатуры карты (требование 1008cd8f, задача e564bbf4):
+    // Space — выделение, PgUp/PgDn — постраничный обход зон.
+    assert.equal(model.coverage.actions, 295);
+    assert.equal(model.coverage.rows, 289);
     assert.equal(model.coverage.merged, 6);
     assert.equal(model.coverage.scopes, 49);
     assert.equal(model.coverage.global, 34);
-    assert.equal(model.coverage.local, 258);
+    assert.equal(model.coverage.local, 261);
     assert.equal(model.coverage.gestures, 4);
 
     const rows = rowsById(model);

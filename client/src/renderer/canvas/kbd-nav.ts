@@ -14,6 +14,12 @@
  * - `Ctrl+Shift+Up`/`Down` move the cursor thought one slot up/down inside its
  *   zone — only while that zone is sorted `manual` (same action as the
  *   Ctrl+Shift cloud drag, drag-cloud.ts `reorderZone`);
+ * - `Space` — мысль курсорной рамки в выделение (toggle), тот же список, что
+ *   собирает Ctrl+клик; постраничные переходы выделение не сбрасывают
+ *   (требование 1008cd8f, задача e564bbf4);
+ * - `PageUp`/`PageDown` turn to the previous/next non-empty zone in traversal
+ *   order (`parents → siblings → children`), putting the cursor on its first
+ *   cloud — «постраничный» переход по зонам (requirement 1008cd8f);
  * - `Escape` drops the cursor frame.
  *
  * The cursor is a module-local id; the frame class is re-applied by
@@ -29,6 +35,7 @@ import { notice } from '../lib/notice.js';
 import { pickSpatialTarget, shouldDrawCurrentFrame } from '../lib/ui/nav-core.js';
 import { onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { store } from '../state.js';
+import { toggleSelection } from '../selection/selection.js';
 import { reorderZone } from './drag-cloud.js';
 import { t } from '../lib/i18n.js';
 import { openCloudContextMenu } from '../lib/thought-cloud.js';
@@ -185,6 +192,17 @@ export function initKbdNav(host: HTMLElement): void {
       binding('canvas.home', handleHostKey),
       binding('canvas.end', handleHostKey),
       binding('canvas.escape', handleHostKey),
+      // Space и PgUp/PgDn — собственные обработчики, а не разбор `event.key` в
+      // handleHostKey: переназначенное сочетание тоже продолжает работать.
+      binding('canvas.toggleSelection', toggleCursorSelection),
+      binding('canvas.pagePrev', () => {
+        void pageZone(-1);
+        return true;
+      }),
+      binding('canvas.pageNext', () => {
+        void pageZone(1);
+        return true;
+      }),
     ],
   });
   let releaseContext: (() => void) | null = null;
@@ -356,9 +374,7 @@ async function jumpToEdge(toStart: boolean): Promise<void> {
     await scrollZoneToEdge(zone, toStart);
     return;
   }
-  const order = toStart
-    ? (['parents', 'siblings', 'children'] as const)
-    : (['children', 'siblings', 'parents'] as const);
+  const order: readonly MapZoneDir[] = toStart ? MAP_ZONE_ORDER : [...MAP_ZONE_ORDER].reverse();
   for (const dir of order) {
     const zoneEl = hostEl?.querySelector<HTMLElement>(`.zone-${dir}`) ?? null;
     if (zoneEl === null) continue;
@@ -369,8 +385,11 @@ async function jumpToEdge(toStart: boolean): Promise<void> {
 /** Scrolls a zone to its edge and puts the cursor on its first/last rendered
  *  cloud. Returns false when the zone has no clouds at all. */
 async function scrollZoneToEdge(zone: HTMLElement, toStart: boolean): Promise<boolean> {
+  const before = zone.scrollTop;
   zone.scrollTop = toStart ? 0 : zone.scrollHeight;
-  await nextRender();
+  // Зона уже стояла у этого края — окно виртуализации не перерисовывается,
+  // ждать кадр нечего (иначе переход ждал бы rAF, заторможенный в скрытом окне).
+  if (zone.scrollTop !== before) await nextRender();
   const clouds = [...zone.querySelectorAll<HTMLElement>('.cloud')].filter(
     (el) => el.closest('.cloud-ghosts') === null,
   );
@@ -380,6 +399,65 @@ async function scrollZoneToEdge(zone: HTMLElement, toStart: boolean): Promise<bo
   setCursor(id);
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   return true;
+}
+
+/** Порядок обхода зон карты — он же порядок Home/End (`jumpToEdge`). */
+export const MAP_ZONE_ORDER = ['parents', 'siblings', 'children'] as const;
+
+/** Зона карты в порядке обхода. */
+export type MapZoneDir = (typeof MAP_ZONE_ORDER)[number];
+
+/**
+ * Кандидаты постраничного перехода между зонами (PgUp/PgDn): соседние зоны от
+ * текущей в направлении `delta` в порядке обхода, без закольцовки. Без якоря
+ * (`current === null`) отсчёт идёт от края: PgDn — с первой зоны, PgUp — с
+ * последней. Якорь вне зон (фокусное облачко) — тоже край по направлению.
+ * Правило чистое, чтобы порядок обхода проверялся без DOM (требование 1008cd8f,
+ * задача e564bbf4).
+ */
+export function pageZoneCandidates(current: string | null, delta: -1 | 1): MapZoneDir[] {
+  const known = (MAP_ZONE_ORDER as readonly string[]).indexOf(current ?? '');
+  const from = known !== -1 ? known : delta === 1 ? -1 : MAP_ZONE_ORDER.length;
+  const out: MapZoneDir[] = [];
+  for (let idx = from + delta; idx >= 0 && idx < MAP_ZONE_ORDER.length; idx += delta) {
+    const dir = MAP_ZONE_ORDER[idx];
+    if (dir !== undefined) out.push(dir);
+  }
+  return out;
+}
+
+/**
+ * Space: мысль курсорной рамки — добавить/убрать в выделении (требование
+ * 1008cd8f, задача e564bbf4). Без рамки действует текущая мысль (цель редактора,
+ * иначе фокусная) — как правый клик по карте. Путь тот же, что у Ctrl+клика:
+ * `selection.toggleSelection`; своего хранилища выделения карта не заводит.
+ */
+function toggleCursorSelection(): boolean {
+  if (store.state.activeView !== 'map') return false;
+  const id = cursorId ?? currentThoughtId();
+  if (id === null) return false;
+  toggleSelection([id]);
+  return true;
+}
+
+/**
+ * PgUp/PgDn: постраничный переход по зонам в порядке обхода — зона сама служит
+ * «страницей» карты (требование 1008cd8f, задача e564bbf4). Переход — в соседнюю
+ * НЕПУСТУЮ зону, каретка встаёт на её первую мысль (прокрутка зоны к началу),
+ * выделение при этом не меняется. Без каретки: PgDn — с первой непустой зоны,
+ * PgUp — с последней; за краем списка зон переход молчит (без закольцовки).
+ */
+async function pageZone(delta: -1 | 1): Promise<void> {
+  if (store.state.activeView !== 'map') return;
+  const focusId = store.state.focus?.focused.id ?? null;
+  const anchorEl =
+    (cursorId !== null ? cloudEl(cursorId) : null) ?? (focusId !== null ? cloudEl(focusId) : null);
+  const currentDir = anchorEl?.closest<HTMLElement>('.zone')?.dataset['dir'] ?? null;
+  for (const dir of pageZoneCandidates(currentDir, delta)) {
+    const zoneEl = hostEl?.querySelector<HTMLElement>(`.zone-${dir}`) ?? null;
+    if (zoneEl === null) continue;
+    if (await scrollZoneToEdge(zoneEl, true)) return;
+  }
 }
 
 /** Enter: same as a single click — open the cursor thought in the editor with
