@@ -90,17 +90,23 @@ beforeEach(async () => {
 });
 
 describe('фокус пикера сетей (611d47d1)', () => {
-  it('при открытии фокус — на первой карточке сети, а не на кнопке «+»', async () => {
+  it('при открытии фокус — в списке сетей (каретка на первой), а не на кнопке «+»', async () => {
     plus.focus();
     store.update({ pickerOpen: true });
     await flush();
 
     const cards = host.querySelectorAll('.network-item');
     assert.equal(cards.length, 2, 'список сетей отрисован');
+    // Список — одна таб-остановка (стандарт b6b2821d): фокус на корне
+    // списка, каретка — класс `is-current` на первой строке.
     assert.equal(
       (globalThis as any).document.activeElement,
-      cards[0],
-      'фокус в дефолтном элементе оверлея — первой карточке',
+      host.querySelector('.picker-list'),
+      'фокус входит в список одной таб-остановкой (.picker-list)',
+    );
+    assert.ok(
+      cards[0]?.classList.contains('is-current'),
+      'каретка на первой карточке сети',
     );
     assert.notEqual(
       (globalThis as any).document.activeElement,

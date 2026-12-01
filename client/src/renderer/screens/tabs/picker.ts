@@ -33,6 +33,7 @@ import { pushKeyOverlay, type KeyOverlayHandle } from '../../lib/keymap.js';
 import { uiButton } from '../../lib/ui/button.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { badge } from '../../lib/ui/badge.js';
+import { createListNav } from '../../lib/ui/list.js';
 
 /** Role badge text (owner/member). */
 function roleBadge(role: string): HTMLElement {
@@ -70,6 +71,28 @@ export function mountPicker(host: HTMLElement): () => void {
   actions.append(createButton, cancelButton);
 
   const list = div('picker-list');
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  list.tabIndex = 0;
+
+  /** Текущие сети и строки по id — для общего ядра навигации. */
+  let networks: NetworkListItem[] = [];
+  const rowById = new Map<string, HTMLElement>();
+  const nav = createListNav<NetworkListItem>(list, {
+    entries: () => networks,
+    tokenOf: (net) => net.id,
+    elementOf: (net) => rowById.get(net.id) ?? null,
+    applyHighlight: (net) => {
+      const currentId = net?.id ?? networks[0]?.id ?? null;
+      for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
+    },
+    onActivate: (net) => void pickNetwork(net.id),
+    onClick: (target) => {
+      const row = target.closest?.('.network-item') as HTMLElement | null;
+      const net = networks.find((candidate) => rowById.get(candidate.id) === row);
+      if (net !== undefined) nav.setCurrent(net);
+    },
+  });
 
   const card = div('picker-card');
   card.append(title, subtitle, list, actions, errorLine);
@@ -88,10 +111,13 @@ export function mountPicker(host: HTMLElement): () => void {
     }
   }
 
-  function renderList(networks: NetworkListItem[]): void {
+  function renderList(items: NetworkListItem[]): void {
+    networks = items;
+    rowById.clear();
     list.replaceChildren();
     if (networks.length === 0) {
       list.append(el('p', 'muted', t('networks.uVasPokaNoNetworksSozdayte')));
+      nav.refresh();
       return;
     }
     for (const net of networks) {
@@ -106,9 +132,12 @@ export function mountPicker(host: HTMLElement): () => void {
       const meta = div('network-meta');
       meta.append(roleBadge(net.role), span(`👥 ${net.members_count}`));
       item.append(meta);
+      item.tabIndex = -1;
       item.addEventListener('click', () => void pickNetwork(net.id));
+      rowById.set(net.id, item);
       list.append(item);
     }
+    nav.refresh();
   }
 
   /**
@@ -250,8 +279,10 @@ export function mountPicker(host: HTMLElement): () => void {
    */
   function focusFirstCard(): void {
     if (card.contains(document.activeElement)) return;
-    const first = list.querySelector('.network-item') as HTMLElement | null;
-    (first ?? createButton).focus();
+    // Список — одна таб-остановка: фокус входит в его корень, каретка стоит
+    // на первой строке (`is-current`); пустой список — на «Создать сеть».
+    if (networks.length > 0) list.focus();
+    else createButton.focus();
   }
 
   // Refresh the list when the picker becomes visible; reload tab-strip data
@@ -296,5 +327,6 @@ export function mountPicker(host: HTMLElement): () => void {
   // Release the store subscription on workspace teardown (ошибка 37b713de).
   return () => {
     unsubscribe();
+    nav.destroy();
   };
 }

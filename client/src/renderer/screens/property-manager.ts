@@ -114,6 +114,7 @@ import { store } from '../state.js';
 import { orderedTypeRows, resolveLinkTypeVisual } from '../lib/type-tree.js';
 import { createTree, TREE_LABEL_CLASS, type TreeItem } from '../lib/ui/tree.js';
 import { bindSearchNav } from '../lib/ui/search-nav.js';
+import { createListNav } from '../lib/ui/list.js';
 import { reloadTypeCatalogues } from '../lib/type-catalogues.js';
 import { queryKeys } from '../lib/live/query-keys.js';
 import { invalidateAfterMutation } from '../lib/live/mutator.js';
@@ -2500,8 +2501,39 @@ function buildUsagePanel(
 
   const tableWrap = div('admin-table-wrap');
   tableWrap.style.maxHeight = '180px';
+  // Таб-вход один: фокус на корне списка привязок, каретка — `current` на
+  // строке (стандарт b6b2821d, требование cfcafe9c).
+  tableWrap.tabIndex = 0;
   tableWrap.append(loadingState());
   host.append(tableWrap);
+
+  /** Текущий набор привязок и строки по ключу — для общего ядра навигации. */
+  let usageRows: PropertyUsageRow[] = [];
+  const usageRowByKey = new Map<string, HTMLElement>();
+  const usageKeyOf = (row: PropertyUsageRow): string => `${row.owner_type}:${row.owner_id}`;
+  const usageNav = createListNav<PropertyUsageRow>(tableWrap, {
+    entries: () => usageRows,
+    tokenOf: usageKeyOf,
+    elementOf: (row) => usageRowByKey.get(usageKeyOf(row)) ?? null,
+    applyHighlight: (row) => {
+      const active =
+        row === null
+          ? (usageRows[0] === undefined ? null : usageKeyOf(usageRows[0]))
+          : usageKeyOf(row);
+      for (const [key, tr] of usageRowByKey) tr.classList.toggle('current', key === active);
+    },
+    onActivate: (row) => void openTypeEditorByUsage(row),
+    onClick: (target) => {
+      const tr = target.closest?.('tr') as HTMLElement | null;
+      for (const [key, rowEl] of usageRowByKey) {
+        if (rowEl === tr) {
+          const row = usageRows.find((candidate) => usageKeyOf(candidate) === key);
+          if (row !== undefined) usageNav.setCurrent(row);
+          return;
+        }
+      }
+    },
+  });
 
   const counts = span('', 'muted');
   counts.style.margin = '4px 0 0';
@@ -2517,6 +2549,8 @@ function buildUsagePanel(
   }
 
   function renderUsage(usage: PropertyUsage): void {
+    usageRows = usage.bindings;
+    usageRowByKey.clear();
     const table = el('table', 'table-list');
     const head = el('thead');
     const headRow = el('tr');
@@ -2552,10 +2586,12 @@ function buildUsagePanel(
       const countCell = el('td', 'muted', String(b.values_in_type_count));
       countCell.style.textAlign = 'right';
       tr.append(nameCell, countCell);
+      usageRowByKey.set(usageKeyOf(b), tr);
       tbody.append(tr);
     }
     table.append(tbody);
     tableWrap.replaceChildren(table);
+    usageNav.refresh();
     counts.textContent =
       t('propertyManager.vsegoValuesTypeVneType', [usage.values_in_type_count, usage.values_outside_type_count]);
   }

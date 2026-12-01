@@ -309,3 +309,57 @@ describe('guard: поле поиска списка ведёт навигаци�
     }
   });
 });
+
+/**
+ * Перечень списков требования cfcafe9c (класс пробела 3): каждая поверхность
+ * обязана стоять на общем ядре, а не на самодельной навигации. Маркер —
+ * идентификатор ядра, который строится в файле. Для «переполнения вкладок ▾N»
+ * список — это общее меню `lib/menu` (механизм, не список): клавиатура строк
+ * живёт там, поэтому маркер — `showMenuAt`, а не `createListNav`.
+ */
+const LIST_SURFACES: ReadonlyArray<{ rel: string; marker: RegExp; note: string }> = [
+  { rel: 'screens/networks.ts', marker: /createListNav</, note: 'список сетей' },
+  { rel: 'screens/onboarding.ts', marker: /createListNav</, note: 'профили подключения' },
+  { rel: 'screens/tabs/picker.ts', marker: /createListNav</, note: 'пикер сети' },
+  { rel: 'editor/attachments.ts', marker: /createListNav</, note: 'вложения редактора' },
+  {
+    rel: 'editor/links-tab.ts',
+    marker: /createListNav</,
+    note: 'упоминания и публикации на вкладке',
+  },
+  { rel: 'selection/selection.ts', marker: /createListNav</, note: 'панель выделения' },
+  {
+    rel: 'screens/property-manager.ts',
+    marker: /createListNav</,
+    note: 'привязки менеджера свойств',
+  },
+  {
+    rel: 'screens/tabs/tab-overflow.ts',
+    marker: /showMenuAt\(/,
+    note: 'переполнение вкладок ▾N (общее меню)',
+  },
+];
+
+describe('guard: перечень списков требования cfcafe9c (853965bc)', () => {
+  it('каждая поверхность перечня стоит на общем ядре навигации', () => {
+    for (const surface of LIST_SURFACES) {
+      assert.match(
+        read(...surface.rel.split('/')),
+        surface.marker,
+        `${surface.note} (${surface.rel}) обязан строиться на общем ядре: ` +
+          'lib/ui/list, lib/ui/table, lib/ui/tree или общем меню, а не своей навигацией.',
+      );
+    }
+  });
+
+  it('ни один список перечня не заводит свой обработчик стрелок', () => {
+    for (const surface of LIST_SURFACES) {
+      assert.doesNotMatch(
+        read(...surface.rel.split('/')),
+        /['"](?:ArrowUp|ArrowDown)['"]/,
+        `${surface.note} (${surface.rel}): стрелки — только через ядро ` +
+          '(lib/ui/nav-core), свой разбор клавиш запрещён.',
+      );
+    }
+  });
+});

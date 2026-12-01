@@ -2222,6 +2222,13 @@ li.task-list-item.is-overdue .wiki-link-date {
   );
 }
 
+/* Каретка списка (стандарт b6b2821d, требование cfcafe9c): фокус — на корне
+   списка (одна таб-остановка), текущая строка помечена `is-current`. */
+.attachment-item.is-current,
+.mention-item.is-current {
+  background: var(--bg-active);
+}
+
 .attachment-item .att-title {
   font-weight: var(--font-weight-semibold);
 }

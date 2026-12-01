@@ -375,6 +375,26 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   let selectedId: string | null = null;
   /** Row elements of the current list, by attachment id. */
   const rowById = new Map<string, HTMLElement>();
+  /** Текущий набор вложений — для общего ядра навигации (строки в rowById). */
+  let attachments: Attachment[] = [];
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  list.tabIndex = 0;
+  const listNav = createListNav<Attachment>(list, {
+    entries: () => attachments,
+    tokenOf: (attachment) => attachment.id,
+    elementOf: (attachment) => rowById.get(attachment.id) ?? null,
+    applyHighlight: (attachment) => {
+      const currentId = attachment?.id ?? attachments[0]?.id ?? null;
+      for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
+    },
+    onActivate: (attachment) => selectAttachment(attachment),
+    onClick: (target) => {
+      const row = target.closest?.('.attachment-item') as HTMLElement | null;
+      const attachment = attachments.find((candidate) => rowById.get(candidate.id) === row);
+      if (attachment !== undefined) listNav.setCurrent(attachment);
+    },
+  });
   /** Старт inline-переименования строки, по id вложения (пункт меню «Переименовать»). */
   const renameById = new Map<string, () => void>();
   /** Счётчик правок заголовка: уникальный id контекста клавиатуры. */
@@ -471,14 +491,15 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     disposed = true;
     retryStop?.();
     retryStop = null;
+    listNav.destroy();
   });
 
   /** Renders the attachment list. */
   async function reload(): Promise<void> {
     list.replaceChildren(el('span', 'muted', t('common.loading')));
-    let attachments: Attachment[];
+    let items: Attachment[];
     try {
-      attachments = await etn.attachments.list(networkId, ownerType, ownerId);
+      items = await etn.attachments.list(networkId, ownerType, ownerId);
     } catch (err) {
       if (disposed) return;
       list.replaceChildren(operationError(err));
@@ -495,7 +516,8 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     if (disposed) return;
     // Записи вложений — в нормализованный кэш слоя: по ним роутер разрешает
     // владельца событий `attachment.updated/deleted`, несущих только id.
-    for (const attachment of attachments) commitEntity('attachment', attachment.id, attachment);
+    attachments = items;
+    for (const attachment of items) commitEntity('attachment', attachment.id, attachment);
     onCountChange?.();
     // Незавершённая правка заголовка гибнет вместе со строками — снимаем её
     // контекст клавиатуры, чтобы он не остался на стеке диспетчера.
@@ -504,16 +526,18 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     list.replaceChildren();
     rowById.clear();
     renameById.clear();
-    if (attachments.length === 0) {
+    if (items.length === 0) {
       list.append(el('p', 'muted', t('attachments.attachmentsNo')));
+      listNav.refresh();
       return;
     }
-    for (const attachment of attachments) {
+    for (const attachment of items) {
       const item = buildAttachmentItem(attachment);
       if (attachment.id === selectedId) item.classList.add('selected');
       rowById.set(attachment.id, item);
       list.append(item);
     }
+    listNav.refresh();
   }
 
   /** Builds the preview square of one attachment row. */
