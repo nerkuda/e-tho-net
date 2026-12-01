@@ -46,6 +46,7 @@
 import { type Link, type ThoughtLinksGrouped } from '@etn/shared';
 
 import { etn } from '../lib/etn.js';
+import { setZoneOrderExplicit } from '../lib/layer-resync.js';
 import { errText } from '../lib/dom.js';
 import { closeMenu } from '../lib/menu.js';
 import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
@@ -872,7 +873,10 @@ export async function reorderZone(draggedId: string, dir: OrderableDir, insertIn
   const at = Math.max(0, Math.min(order.length, insertIndex));
   order.splice(at, 0, draggedId);
   try {
-    await etn.thoughts.setFocusOrder(networkId, focus.focused.id, { dir, ordered_ids: order });
+    // Запись идёт через точку согласования `lib/layer-resync.ts`: порядок зоны
+    // не должен гоняться с отложенной инициализацией ручного порядка
+    // (ошибка 9f2bbf95).
+    await setZoneOrderExplicit(networkId, focus.focused.id, dir, order);
     requestZoneAnimation();
     scheduleRefresh();
   } catch (err) {

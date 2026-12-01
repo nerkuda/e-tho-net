@@ -61,6 +61,7 @@ import { showExportEtnxDialog } from '../import-export/export-dialog.js';
 import { showImportEtnxDialog } from '../import-export/import-dialog.js';
 import { openLinkDeleteDialog, openThoughtDeleteDialog } from '../trash.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
+import { setZoneOrderExplicit } from '../lib/layer-resync.js';
 import { openThoughtMergeDialog } from '../screens/layer-thought-merge.js';
 
 /** Run an `.etnx` export for a single thought (phase P, task P7). The polling
@@ -946,7 +947,9 @@ async function moveInZone(
   ids.splice(index, 1);
   ids.splice(clamped, 0, id);
   try {
-    await etn.thoughts.setFocusOrder(networkId, focus.focused.id, { dir, ordered_ids: ids });
+    // Точка согласования порядка зоны (`lib/layer-resync.ts`, ошибка 9f2bbf95):
+    // явная перестановка не должна быть перезаписана отложенной инициализацией.
+    await setZoneOrderExplicit(networkId, focus.focused.id, dir, ids);
     await etn.thoughts.setFocusPreferences(networkId, focus.focused.id, {
       dir,
       sort: 'manual',
@@ -1066,10 +1069,9 @@ async function setZoneSort(
     if (sort === 'manual' && (dir === 'parents' || dir === 'children')) {
       const currentOrder = store.state.zoneOrder[dir];
       if (currentOrder.length > 0) {
-        await etn.thoughts.setFocusOrder(networkId, focusId, {
-          dir,
-          ordered_ids: currentOrder,
-        });
+        // Та же точка согласования, что у явных перестановок: порядок зоны
+        // пишется через очередь (`lib/layer-resync.ts`, ошибка 9f2bbf95).
+        await setZoneOrderExplicit(networkId, focusId, dir, currentOrder);
       }
     }
     await etn.thoughts.setFocusPreferences(networkId, focusId, {
@@ -1142,7 +1144,8 @@ async function commitOrder(dir: OrderableDir, ids: string[]): Promise<void> {
   const focus = store.state.focus;
   if (focus === null) return;
   try {
-    await etn.thoughts.setFocusOrder(networkId, focus.focused.id, { dir, ordered_ids: ids });
+    // Порядок зоны — через общую очередь записей (ошибка 9f2bbf95).
+    await setZoneOrderExplicit(networkId, focus.focused.id, dir, ids);
     await etn.thoughts.setFocusPreferences(networkId, focus.focused.id, {
       dir,
       sort: 'manual',
