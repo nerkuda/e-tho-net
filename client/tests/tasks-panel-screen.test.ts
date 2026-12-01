@@ -1030,7 +1030,10 @@ describe('панель задач: даты бессрочных строк (о�
       h.hover(h.menuItem(tMoveRow));
       h.menuItem(tMoveDate).click();
       await h.settle();
-      h.pickDay('2026-11-20');
+      // Диалог открыт на «сегодня» (у бессрочной строки якоря нет): день
+      // берём от часов теста, а не из календарной даты прогона (1997dd29).
+      const movedTo = todayLocalOfScreen();
+      h.pickDay(movedTo);
       await h.settle();
       assert.equal(h.calls.patch.length, 1, 'команда ушла один раз');
       const op = (h.calls.patch[0]!['ops'] as Array<Record<string, unknown>>)[0]!;
@@ -1038,7 +1041,7 @@ describe('панель задач: даты бессрочных строк (о�
         comment_id: 'c9',
         line_no: 0,
         action: 'set_due',
-        date: '2026-11-20',
+        date: movedTo,
         expected_revision: 1,
       });
     } finally {

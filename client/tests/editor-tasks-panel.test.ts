@@ -27,6 +27,7 @@ import { EditorView, runScopeHandlers } from '@codemirror/view';
 import type { TaskDTO } from '@etn/shared';
 
 import { markdownFieldValue } from '../src/renderer/editor/markdown-field.js';
+import { todayLocal } from '../src/renderer/lib/dates.js';
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
 
@@ -582,17 +583,19 @@ describe('зона «Задачи» редактора: точечная пра�
       assert.ok(dateItem, 'пункт «на дату» в подменю');
       dateItem!.click();
       await h.settle();
-      // Диалог даты: день выбирается и подтверждается кликом (как в «Дневнике»).
+      // Диалог даты открыт на «сегодня» (у бессрочной строки якоря нет): день
+      // берём от часов теста, а не из календарной даты прогона (1997dd29).
+      const movedTo = todayLocal();
       const day = (globalThis as unknown as { document: { body: ShimElement } }).document.body
         .querySelectorAll('.cal-day')
-        .find((node) => String(node.getAttribute('title') ?? node.title) === '2026-11-20');
-      assert.ok(day, 'день 2026-11-20 есть в диалоге даты');
+        .find((node) => String(node.getAttribute('title') ?? node.title) === movedTo);
+      assert.ok(day, `день ${movedTo} есть в диалоге даты`);
       day!.emit('click', { detail: 1 });
       day!.emit('click', { detail: 2 });
       await h.settle();
       const op = (h.patches[0]!['ops'] as Array<Record<string, unknown>>)[0]!;
       assert.equal(op['action'], 'set_due');
-      assert.equal(op['date'], '2026-11-20');
+      assert.equal(op['date'], movedTo);
     } finally {
       h.destroy();
     }
