@@ -605,7 +605,18 @@ export function showMenuAt(
   // Привязки контекста объявлены в фазе `capture` (записи реестра
   // `menu.close`/`menu.navigate`): иначе редактор CM6 под меню погасил бы
   // `Escape`, а стрелки двигали бы список/холст под меню одновременно.
-  const escapeOverlay = pushKeyOverlay({ id: 'menu', onEscape: () => closeMenu() });
+  // `Escape` снимает ровно ВЕРХНИЙ слой меню (требование 77319b3a, сценарий
+  // a057ef0e): открытое подменю закрывается первым и подсветка возвращается на
+  // пункт-родителя, меню — следующим нажатием. Реестр слоёв диспетчера ведёт
+  // только слои МЕЖДУ собой (диалог над меню), поэтому LIFO внутри меню решает
+  // эта проверка, а не порядок нажатий.
+  const escapeOverlay = pushKeyOverlay({
+    id: 'menu',
+    onEscape: () => {
+      if (keyboard !== null && keyboard.closeSubmenu()) return;
+      closeMenu();
+    },
+  });
   registerMenuActions();
   const contextId = `menu-${(menuContextSeq += 1)}`;
   defineKeyContext({

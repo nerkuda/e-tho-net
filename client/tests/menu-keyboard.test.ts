@@ -422,6 +422,26 @@ describe('меню: подменю с клавиатуры (решение за�
     assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
   });
 
+  it('Esc снимает ровно верхний слой: сначала подменю, затем меню (требование 77319b3a)', () => {
+    const { root } = withSubmenu();
+    keydown('ArrowRight');
+    assert.ok(submenu(root) !== null, 'подменю открыто');
+
+    const first = keydown('Escape');
+    assert.equal(submenu(root), null, 'первый Esc убирает только подменю');
+    assert.equal(menu.isMenuOpen(), true, 'меню остаётся открытым');
+    assert.deepEqual(
+      selected(root),
+      [false, true, false],
+      'подсветка вернулась на пункт-родителя, курсор не потерян',
+    );
+    assert.equal(first.prevented, 1, 'Esc принадлежит меню, а не слоям под ним');
+
+    const second = keydown('Escape');
+    assert.equal(menu.isMenuOpen(), false, 'второй Esc закрывает меню');
+    assert.equal(second.prevented, 1, 'Esc закрытого меню тоже погашен');
+  });
+
   it('Enter на пункте-родителе раскрывает подменю, а не закрывает меню', () => {
     const { root } = withSubmenu();
     const enter = keydown('Enter');

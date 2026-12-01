@@ -50,7 +50,9 @@ function installShim(): void {
     removeEventListener: (type: string, listener: (event: any) => void, capture?: boolean) => {
       const index = documentListeners.findIndex(
         (entry) =>
-          entry.type === type && entry.listener === listener && entry.capture === (capture === true),
+          entry.type === type &&
+          entry.listener === listener &&
+          entry.capture === (capture === true),
       );
       if (index >= 0) documentListeners.splice(index, 1);
     },
@@ -69,7 +71,9 @@ function installShim(): void {
     removeEventListener: (type: string, listener: (event: any) => void, capture?: boolean) => {
       const index = windowListeners.findIndex(
         (entry) =>
-          entry.type === type && entry.listener === listener && entry.capture === (capture === true),
+          entry.type === type &&
+          entry.listener === listener &&
+          entry.capture === (capture === true),
       );
       if (index >= 0) windowListeners.splice(index, 1);
     },
@@ -77,22 +81,16 @@ function installShim(): void {
 }
 
 const { showDialog, closeDialog } = await import('../src/renderer/lib/dialog.js');
-const { showMenuAt, closeMenu, isMenuOpen, menuSubmenu } = await import(
-  '../src/renderer/lib/menu.js'
-);
+const { showMenuAt, closeMenu, isMenuOpen, menuSubmenu } =
+  await import('../src/renderer/lib/menu.js');
 const { openPopover } = await import('../src/renderer/lib/ui/popover.js');
 const { createCommentSearch } = await import('../src/renderer/editor/comment-search.js');
-const {
-  GLOBAL_CONTEXT_ID,
-  defineKeyContext,
-  installKeymap,
-  keymapInternals,
-} = await import('../src/renderer/lib/keymap.js');
+const { GLOBAL_CONTEXT_ID, defineKeyContext, installKeymap, keymapInternals } =
+  await import('../src/renderer/lib/keymap.js');
 const { div } = await import('../src/renderer/lib/dom.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
-const { wireSuggest, historySuggestSource } = await import(
-  '../src/renderer/lib/suggest-dropdown.js'
-);
+const { wireSuggest, historySuggestSource } =
+  await import('../src/renderer/lib/suggest-dropdown.js');
 
 let uninstallKeymap: (() => void) | null = null;
 
@@ -197,7 +195,11 @@ describe('Escape: верхний слой над диалогом (ошибка 
     assert.equal(confirmationOpen(), false);
 
     pressEscape();
-    assert.equal(backdrops().length, 2, 'второй Escape зовёт подтверждение несохранённых изменений');
+    assert.equal(
+      backdrops().length,
+      2,
+      'второй Escape зовёт подтверждение несохранённых изменений',
+    );
   });
 
   it('меню над чистым диалогом: первый Escape закрывает меню, второй — диалог', () => {
@@ -212,7 +214,7 @@ describe('Escape: верхний слой над диалогом (ошибка 
     assert.equal(backdrops().length, 0, 'второй Escape закрыл диалог');
   });
 
-  it('меню с подменю над «грязным» диалогом: Escape закрывает меню целиком', () => {
+  it('меню с подменю над «грязным» диалогом: Escape снимает подменю, затем меню (LIFO)', () => {
     openEditor(true);
     openMenuOverDialog([
       menuSubmenu('Изменить порядок', [
@@ -226,14 +228,18 @@ describe('Escape: верхний слой над диалогом (ошибка 
     const parentRow = root!.children.find((c) => c.classList.contains('menu-item'));
     assert.ok(parentRow !== undefined, 'строка-родитель есть');
     parentRow!.emit('mouseenter');
-    assert.ok(
-      root!.children.some((c) => c.classList.contains('menu-sub')),
-      'подменю раскрыто',
-    );
+    const submenuOpen = (): boolean => root!.children.some((c) => c.classList.contains('menu-sub'));
+    assert.ok(submenuOpen(), 'подменю раскрыто');
+
+    // Требование 77319b3a: Esc закрывает ровно верхний слой меню.
+    pressEscape();
+    assert.equal(submenuOpen(), false, 'первый Escape закрыл только подменю');
+    assert.equal(isMenuOpen(), true, 'меню осталось открытым');
+    assert.equal(backdrops().length, 1, 'диалог не тронут');
 
     pressEscape();
-    assert.equal(isMenuOpen(), false, 'Escape закрыл меню с подменю');
-    assert.equal(backdrops().length, 1, 'диалог не тронут');
+    assert.equal(isMenuOpen(), false, 'второй Escape закрыл меню');
+    assert.equal(backdrops().length, 1, 'диалог по-прежнему не тронут');
   });
 
   it('поповер над «грязным» диалогом: первый Escape закрывает только панель', () => {
@@ -354,7 +360,11 @@ describe('Escape: верхний слой над диалогом (ошибка 
     try {
       pressEscape();
       assert.equal(backdrops().length, 2, 'Escape достался диалогу — подтверждение открылось');
-      assert.equal((handle.element as unknown as ShimElement).parent !== null, true, 'панель не закрыта');
+      assert.equal(
+        (handle.element as unknown as ShimElement).parent !== null,
+        true,
+        'панель не закрыта',
+      );
     } finally {
       handle.close();
     }
@@ -386,7 +396,10 @@ describe('Escape: верхний слой над диалогом (ошибка 
     const handle = wireSuggest(input as unknown as HTMLInputElement, {
       sources: [
         historySuggestSource({
-          load: () => [{ value: 'v1', label: 'Москва' }, { value: 'v2', label: 'СПб' }],
+          load: () => [
+            { value: 'v1', label: 'Москва' },
+            { value: 'v2', label: 'СПб' },
+          ],
         }),
       ],
       onPick: () => undefined,
