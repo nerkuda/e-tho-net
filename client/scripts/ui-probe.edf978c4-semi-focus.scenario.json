@@ -1,0 +1,85 @@
+{
+  "name": "edf978c4-semi-focus",
+  "description": "GUI-проба задачи edf978c4 (требования cc3747f1, b0be323e): в просмотре комментария wiki-ссылки и date-чипы — точки Tab с ролью, Enter на чипе открывает день «Дневника». Комментарий с date-ссылкой набирается с клавиатуры и сохраняется Ctrl+Enter, затем проверяются DOM-признаки (tabindex/role) и переход по Enter — доказательства числами и пробами, без скриншотов.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas .cloud') !== null"
+    },
+    {
+      "name": "open-thought-in-editor",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id]'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "comment-view-present",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view') !== null"
+    },
+    {
+      "name": "start-comment-edit",
+      "eval": "(() => { const btn = document.querySelector('.ui-comment button[data-action=\"edit\"]'); if (btn === null) throw new Error('нет кнопки правки комментария'); btn.click(); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-comment .md-field--editing') !== null"
+    },
+    { "name": "type-date-link", "text": "[[2026-12-01]]" },
+    {
+      "name": "save-comment",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "comment-view-with-date-chip",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view .wiki-link-date') !== null"
+    },
+    {
+      "name": "settle",
+      "eval": "(() => new Promise((resolve) => requestAnimationFrame(() => resolve(true))))()"
+    },
+    {
+      "name": "date-chip-is-tab-stop-button",
+      "probe": "(() => { const chip = document.querySelector('.ui-comment .md-field-view .wiki-link-date'); return { role: chip?.getAttribute('role') ?? null, tabIndex: chip?.tabIndex ?? null }; })()",
+      "expect": { "role": "button", "tabIndex": 0 }
+    },
+    {
+      "name": "wiki-links-are-tab-stops",
+      "probe": "(() => { const links = Array.from(document.querySelectorAll('.ui-comment .md-field-view .wiki-link')); return { total: links.length, tabbable: links.filter((el) => el.tabIndex === 0).length, withRole: links.filter((el) => el.getAttribute('role') !== null).length }; })()",
+      "expect": { "total": 1, "tabbable": 1, "withRole": 1 }
+    },
+    {
+      "name": "focus-date-chip",
+      "eval": "(() => { const chip = document.querySelector('.ui-comment .md-field-view .wiki-link-date'); if (chip === null) throw new Error('нет date-чипа'); chip.focus(); return document.activeElement === chip; })()"
+    },
+    { "name": "activate-chip-by-enter", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "chronicle-opened-by-keyboard",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chronicle.view-host:not(.hidden)') !== null"
+    },
+    {
+      "name": "chronicle-view-is-active",
+      "probe": "(() => ({ chronicleVisible: document.querySelector('.chronicle.view-host')?.classList.contains('hidden') === false, mapHidden: document.querySelector('.canvas.view-host')?.classList.contains('hidden') === true }))()",
+      "expect": { "chronicleVisible": true, "mapHidden": true }
+    }
+  ]
+}

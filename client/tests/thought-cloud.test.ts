@@ -169,10 +169,23 @@ describe('профили отображения (закрытый перечен
   });
 
   for (const profile of CLOUD_PROFILES) {
-    it(`${profile}: корень несёт data-id, маркер профиля и tabIndex`, () => {
+    it(`${profile}: корень несёт data-id и маркер профиля`, () => {
       const root = cloud(thought(), { profile });
       assert.equal(root.dataset['id'], 't-1');
       assert.ok(root.classList.contains(`cloud-profile-${profile}`));
+    });
+  }
+
+  // Требование cc3747f1 (задача edf978c4): фокусируемое облачко обязано иметь
+  // действие — облачко без действий в Tab-порядок не встаёт.
+  for (const profile of CLOUD_PROFILES) {
+    it(`${profile}: без действий облачко вне Tab-порядка`, () => {
+      const root = cloud(thought(), { profile });
+      assert.equal(root.tabIndex, -1);
+    });
+
+    it(`${profile}: с действием облачко — точка Tab`, () => {
+      const root = cloud(thought(), { profile, actions: { onClick: () => undefined } });
       assert.equal(root.tabIndex, 0);
     });
   }

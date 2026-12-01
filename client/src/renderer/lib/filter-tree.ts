@@ -1973,15 +1973,26 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     line.dataset['code'] = issue.code;
     line.dataset['path'] = issue.path;
     const text = span(filterIssueReason(issue), 'ft-issue__text');
-    // Клик по тексту причины = переход к строке (доступная автоправка). Отдельного
-    // локального keydown-перехвата не заводим — в клиенте он един через диспетчер
-    // (сторож `guard-keymap-single-point`); клавиатурная активация — Enter в
-    // поле/списке, а не на подписи причины.
+    // Клик по тексту причины = переход к строке (доступная автоправка), и тот же
+    // переход доступен с клавиатуры (требование b0be323e, задача edf978c4):
+    // фраза — точка Tab, Enter и Space исполняют то же, что клик. Обработчик
+    // привязан к самому элементу (категория «element» сторожа
+    // `guard-keymap-single-point`), глобальных keydown-перехватов нет.
     text.classList.add('ft-issue__text--action');
     setTooltip(text, t('filterTree.pereytiRowOshibkoy'));
-    text.addEventListener('click', () => {
+    const activate = (): void => {
       focus();
       ctx.onFixPath?.(issue.path);
+    };
+    text.tabIndex = 0;
+    text.setAttribute('role', 'button');
+    text.addEventListener('click', activate);
+    text.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      activate();
     });
     line.append(text);
     return line;

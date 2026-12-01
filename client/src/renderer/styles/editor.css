@@ -3090,3 +3090,12 @@ li.task-list-item.is-overdue .wiki-link-date {
 .reminder-preview-empty {
   color: var(--text-faint);
 }
+
+/* Полуфокус ссылок и авто-упоминаний в просмотре комментария (требование
+   b0be323e, задача edf978c4): рамка — тем же состоянием фокуса, что у полей
+   lib/ui (токен кольца, без новых классов). */
+.wiki-link:focus-visible,
+.thought-mention:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: 1px;
+}

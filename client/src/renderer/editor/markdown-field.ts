@@ -104,6 +104,7 @@ import {
 } from './transclusion.js';
 import { NestedEditorStore, blockEditorStoreFacet } from './transclusion-nested.js';
 import { resolveWikiLinksInDom } from './wiki-link-resolver.js';
+import { wireWikiLinkKeys } from './wiki-link.js';
 import {
   buildCommentPasteLinks,
   getClipboard,
@@ -1292,6 +1293,10 @@ export function createMarkdownField(opts: {
       // `wiki-link-deleted` class) lazily at hover time, well after that
       // promise settles.
       wireCommentLinksInDom(view);
+      // Полуфокус ссылок и date-чипов в просмотре (требование b0be323e, задача
+      // edf978c4): ссылка — точка Tab, Enter/Space = клик. Ставится после
+      // разметки, до декораций; идемпотентно.
+      wireWikiLinkKeys(view);
       // Сворачивание разделов комментария (0.12.1, задача 634f1412): индикаторы
       // и восстановление свёрнутости в просмотре. Блоки трансклюзий — своим
       // состоянием на путь вставки (ТП2, задача 1b405a92, требование e04d84f7).

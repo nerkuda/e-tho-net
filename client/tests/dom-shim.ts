@@ -1050,6 +1050,15 @@ export class ShimElement {
       if (!this.matchesAttribute(inner)) return false;
       rest = rest.slice(0, bracket) + (close < 0 ? '' : rest.slice(close + 1));
     }
+    // Составная форма «тег + класс/ид» (`span.wiki-link`): продукт ищет
+    // ссылки в просмотре комментария именно так (`wireWikiLinkKeys`).
+    const dot = rest.indexOf('.');
+    const hash = rest.indexOf('#');
+    const compound = dot > 0 ? dot : hash > 0 ? hash : -1;
+    if (compound > 0) {
+      if (this.tagName.toLowerCase() !== rest.slice(0, compound).toLowerCase()) return false;
+      rest = rest.slice(compound);
+    }
     if (rest.startsWith('.')) {
       return rest
         .slice(1)

@@ -24,6 +24,7 @@ import type { MarkdownExtension } from '@lezer/markdown';
 import {
   WIKI_LINK_CLASS,
   WIKI_LINK_DATE_ATTR,
+  WIKI_LINK_MISSING_CLASS,
   WIKI_LINK_TARGET_ATTR,
   WIKI_LINK_ID_ATTR,
   WIKI_LINK_NETWORK_ATTR,
@@ -651,50 +652,85 @@ export function initWikiLinkNavigation(): void {
     const target = event.target as Element | null;
     const link = target?.closest?.(`.${WIKI_LINK_CLASS}`);
     if (!(link instanceof HTMLElement)) return;
-    if (!shouldNavigateWikiLink(link)) return;
-
-    // Date-чип (0.16.1, требование 31fe2cc9): клик открывает день в
-    // «Дневнике». Проверяется ДО имени мысли — date-ссылка приоритетнее мысли
-    // с таким именем (ADR fa50de55), а data-wiki-target у чипа нет вовсе.
-    // Идём через общий вход `clickDateChip` (тот же обработчик дня, что у
-    // mousedown в редакторе) — так клик в просмотре и в правке не расходятся.
-    const date = link.getAttribute(WIKI_LINK_DATE_ATTR);
-    if (date !== null && date !== '') {
-      clickDateChip(date);
-      return;
-    }
-
-    // Pub-ссылка (0.11.1, задача 3275fd8d, требование 7f583ef9): резолвер
-    // пометил серверную legacy-форму атрибутом `data-wiki-pub` — открываем
-    // публикацию на её экране (deep-link сюда же).
-    const publicationId = link.getAttribute(WIKI_LINK_PUB_ATTR);
-    if (publicationId !== null && publicationId !== '') {
-      void openPublicationInWorkspace(publicationId);
-      return;
-    }
-
-    // ID-based form (task R8): прямой lookup по UUID, без FTS-поиска.
-    // Кросс-сеть — сначала переключаем активную сеть через openNetwork.
-    const id = link.getAttribute(WIKI_LINK_ID_ATTR);
-    if (id !== null && id !== '') {
-      const targetNetworkId = link.getAttribute(WIKI_LINK_NETWORK_ATTR) ?? safeCurrentNetworkId();
-      if (targetNetworkId === null) {
-        notice(t('wikiLink.firstOpenNetwork'));
-        return;
-      }
-      void openWikiIdTarget(targetNetworkId, id).catch((error) => {
-        notice(t('deepLink.notSucceededOpenThought', errText(error)), 'error');
-      });
-      return;
-    }
-
-    // Legacy name-based form (M3, обновлено задачей 8e4e3dc5): резолв имени →
-    // конвертация в id-формат → открытие (развилка 4 веток). Не найдено —
-    // флоу создания мысли в этой же развилке.
-    const name = link.getAttribute(WIKI_LINK_TARGET_ATTR);
-    if (name === null || name === '') return;
-    void runLegacyWikiLinkFork({ name, anchorEl: link }).catch((error) => {
-      notice(t('mentions.notSucceededOpen', [name, errText(error)]), 'error');
-    });
+    activateWikiLink(link);
   });
+}
+
+/**
+ * Действие wiki-ссылки (требование b0be323e, задача edf978c4): единственная
+ * точка маршрутизации и для клика, и для Enter/Space с клавиатуры. date-чип —
+ * меню даты, pub-ссылка — публикация, ID-форма — переход к мысли, legacy-форма
+ * — развилка «найти → перейти». `false` — у ссылки действия нет.
+ */
+export function activateWikiLink(link: HTMLElement): boolean {
+  if (!shouldNavigateWikiLink(link)) return false;
+
+  // Date-чип (0.16.1, требование 31fe2cc9): открывает день «Дневника».
+  const date = link.getAttribute(WIKI_LINK_DATE_ATTR);
+  if (date !== null && date !== '') {
+    clickDateChip(date);
+    return true;
+  }
+
+  // Pub-чип (0.11.1, задача 3275fd8d, требование 7f583ef9): публикация.
+  const publicationId = link.getAttribute(WIKI_LINK_PUB_ATTR);
+  if (publicationId !== null && publicationId !== '') {
+    void openPublicationInWorkspace(publicationId);
+    return true;
+  }
+
+  // ID-based form (task R8): точный lookup по UUID, без FTS-поиска.
+  const id = link.getAttribute(WIKI_LINK_ID_ATTR);
+  if (id !== null && id !== '') {
+    const targetNetworkId = link.getAttribute(WIKI_LINK_NETWORK_ATTR) ?? safeCurrentNetworkId();
+    if (targetNetworkId === null) {
+      notice(t('wikiLink.firstOpenNetwork'));
+      return true;
+    }
+    void openWikiIdTarget(targetNetworkId, id).catch((error) => {
+      notice(t('deepLink.notSucceededOpenThought', errText(error)), 'error');
+    });
+    return true;
+  }
+
+  // Legacy name-based form (M3, требование 8e4e3dc5): имя → кандидаты → id.
+  const name = link.getAttribute(WIKI_LINK_TARGET_ATTR);
+  if (name === null || name === '') return false;
+  void runLegacyWikiLinkFork({ name, anchorEl: link }).catch((error) => {
+    notice(t('mentions.notSucceededOpen', [name, errText(error)]), 'error');
+  });
+  return true;
+}
+
+/** Отметка «клавиатурный контракт ссылки поставлен» — идемпотентность прохода. */
+const WIKI_LINK_KEYS_ATTR = 'etnKeys';
+/** Ссылка на удалённую/недоступную мысль: действия нет, в Tab не встаёт. */
+const WIKI_LINK_DELETED_CLASS = 'wiki-link-deleted';
+
+/**
+ * Клавиатурный контракт wiki-ссылок и date-чипов в просмотре комментария
+ * (требование b0be323e, задача edf978c4): ссылка — точка Tab, Enter и Space
+ * исполняют то же, что клик. Ставится после отрисовки HTML комментария;
+ * повторный вызов идемпотентен. Своих глобальных keydown-обработчиков нет —
+ * событие привязано к самому элементу (категория `element` сторожа
+ * `guard-keymap-single-point`).
+ */
+export function wireWikiLinkKeys(root: HTMLElement): void {
+  const links = root.querySelectorAll<HTMLElement>(`span.${WIKI_LINK_CLASS}`);
+  for (const link of links) {
+    if (link.dataset[WIKI_LINK_KEYS_ATTR] === '1') continue;
+    if (link.classList.contains(WIKI_LINK_MISSING_CLASS)) continue;
+    if (link.classList.contains(WIKI_LINK_DELETED_CLASS)) continue;
+    link.dataset[WIKI_LINK_KEYS_ATTR] = '1';
+    link.tabIndex = 0;
+    const date = link.getAttribute(WIKI_LINK_DATE_ATTR);
+    link.setAttribute('role', date !== null && date !== '' ? 'button' : 'link');
+    link.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      activateWikiLink(link);
+    });
+  }
 }

@@ -783,11 +783,14 @@ export function createThoughtCloud(
     root.classList.add(CLOUD_WIDTH_CONTAINER_CLASS);
   }
   root.dataset['id'] = input.id;
-  root.tabIndex = 0;
+  // Фокусируемость = наличие действия (требование cc3747f1, задача edf978c4):
+  // облачко без обработчиков — только отображение, в Tab-порядок не встаёт.
+  const interactive = options.actions !== undefined;
+  root.tabIndex = interactive ? 0 : -1;
   // Вне карты облачко — фокусируемый узел-кнопка с именем мысли (требование
   // 0d64d860): клавиатура и скринридер видят его как кнопку. На карте роль
   // ведёт навигация холста, ARIA-кнопкой облачко там не объявляется.
-  if (profile !== 'canvas') {
+  if (profile !== 'canvas' && interactive) {
     root.setAttribute('role', 'button');
     root.setAttribute('aria-label', input.title);
   }
