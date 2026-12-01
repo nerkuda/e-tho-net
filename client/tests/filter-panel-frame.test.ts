@@ -94,8 +94,13 @@ describe('скрываемость панели кнопкой (задача 2eb
     const frame = readText(FRAME_TS);
     assert.match(
       frame,
-      /toggle\.addEventListener\('click', \(\) => \{\s*state = \{ \.\.\.state, hidden: !state\.hidden \};\s*apply\(\);\s*persist\(\);/,
-      'клик меняет состояние, применяет его и сохраняет',
+      /toggle\.addEventListener\('click', \(\) => \{\s*setHidden\(!state\.hidden\);\s*\}\)/,
+      'клик меняет видимость через общий setHidden, а не своей копией логики',
+    );
+    assert.match(
+      frame,
+      /const setHidden = \(hidden: boolean\): void => \{\s*state = \{ \.\.\.state, hidden \};\s*apply\(\);\s*persist\(\);\s*\}/,
+      'смена скрытости применяет DOM и сохраняет состояние',
     );
   });
 
@@ -262,5 +267,32 @@ describe('однообразие: три экрана на одном карка
       !css.includes('--act-filter-w'),
       'переменная ширины панели «Событий» больше не используется',
     );
+  });
+});
+
+describe('контракт рукоятки: toggle() и isHidden() (задача 16df318c)', () => {
+  it('интерфейс объявляет toggle() и isHidden()', () => {
+    const frame = readText(FRAME_TS);
+    assert.match(
+      frame,
+      /toggle\(\): void;/,
+      'toggle() в контракте — для глобального действия экрана',
+    );
+    assert.match(
+      frame,
+      /isHidden\(\): boolean;/,
+      'isHidden() в контракте — экран опрашивает скрытость',
+    );
+  });
+
+  it('toggle() переключает через общий setHidden, isHidden() читает состояние', () => {
+    const frame = readText(FRAME_TS);
+    assert.match(
+      frame,
+      /toggle: \(\) => \{\s*setHidden\(!state\.hidden\);\s*\}/,
+      'toggle() — обратное текущему состоянию, не своя копия логики',
+    );
+    assert.match(frame, /isHidden: \(\) => state\.hidden/, 'isHidden() сразу отражает toggle()');
+    assert.match(frame, /setHidden,/, 'рукоятка отдаёт общий setHidden');
   });
 });
