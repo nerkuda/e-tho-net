@@ -98,16 +98,24 @@ export function wallpaperSignature(): string {
 /**
  * Плотность тинта карты — та же, что выставит `canvas/wallpaper.ts`
  * (`applyWallpaperState`): те же хелперы `wallpaperTintAlpha` и
- * `wallpaperTintColor`, поэтому формулы здесь не дублируются. `null` — картинки
- * нет либо цвет фона не разобран.
+ * `wallpaperTintColor`, поэтому формулы здесь не дублируются. Цвет тинта —
+ * `color` (в слое исходный цвет пользователя, требование ef8112b0), а светлота
+ * для плотности — `base` (фактический, уже адаптированный фон). `null` —
+ * картинки нет либо цвет фона не разобран.
  */
-function canvasTint(state: WallpaperState, base: string, inLayer: boolean): string | null {
+function canvasTint(
+  state: WallpaperState,
+  color: string,
+  base: string,
+  inLayer: boolean,
+): string | null {
   if (state.status !== 'ok') return null;
-  const rgb = parseCssColor(base);
-  if (rgb === null) return null;
-  const baseLuminance = relativeLuminance(rgb[0], rgb[1], rgb[2]);
+  const tintRgb = parseCssColor(color);
+  const baseRgb = parseCssColor(base);
+  if (tintRgb === null || baseRgb === null) return null;
+  const baseLuminance = relativeLuminance(baseRgb[0], baseRgb[1], baseRgb[2]);
   return wallpaperTintColor(
-    rgb,
+    tintRgb,
     wallpaperTintAlpha(state.meta.avg_luminance, baseLuminance, inLayer),
   );
 }
@@ -118,13 +126,19 @@ function canvasTint(state: WallpaperState, base: string, inLayer: boolean): stri
  * дублируются: цвет и α берутся теми же хелперами, что и в
  * `canvas/wallpaper.ts`.
  */
-function screenTint(state: WallpaperState, base: string, inLayer: boolean): string | null {
+function screenTint(
+  state: WallpaperState,
+  color: string,
+  base: string,
+  inLayer: boolean,
+): string | null {
   if (state.status !== 'ok') return null;
-  const rgb = parseCssColor(base);
-  if (rgb === null) return null;
-  const baseLuminance = relativeLuminance(rgb[0], rgb[1], rgb[2]);
+  const tintRgb = parseCssColor(color);
+  const baseRgb = parseCssColor(base);
+  if (tintRgb === null || baseRgb === null) return null;
+  const baseLuminance = relativeLuminance(baseRgb[0], baseRgb[1], baseRgb[2]);
   return wallpaperTintColor(
-    rgb,
+    tintRgb,
     wallpaperScreenTintAlpha(state.meta.avg_luminance, baseLuminance, inLayer),
   );
 }
@@ -166,9 +180,13 @@ export function adaptLayerColors(colors: LayerColorInputs, scope: string): Adapt
   // светлота, и плотность вуали берутся фактические (метаданные картинки и
   // CSS-переменная, которую выставит `canvas/wallpaper.ts`), обратного хода из α
   // нет — он ошибался до 0.51 по светлоте (круг 2).
+  // Цвет вуали карты — исходный цвет пользователя слоя (ef8112b0): адаптированный
+  // фон даёт только светлоту плотности. Иначе вуаль на экранах — тождественный
+  // композит цвета над собой (ошибка 9438dd11).
+  const tintSource = colors.background ?? base;
   const backdrop = canvasBackdrop(
     base,
-    canvasTint(state, base, background !== null),
+    canvasTint(state, tintSource, base, background !== null),
     state.status === 'ok' ? state.meta.avg_luminance : null,
   );
   const focusStripe =
@@ -193,7 +211,7 @@ export function adaptLayerColors(colors: LayerColorInputs, scope: string): Adapt
   // заказчика №9, задача 0dbe8af0). Плотность и цвет вуали — те же, что
   // выставит `canvas/wallpaper.ts` (хелперы `wallpaperScreenTintAlpha` и
   // `wallpaperTintColor`), поэтому формулы здесь не дублируются.
-  const veil = screenTint(state, base, background !== null);
+  const veil = screenTint(state, tintSource, base, background !== null);
   const screenBackdrops = [surface, surface2]
     .map((value) => (value === '' ? null : wallpaperScreenBackdrop(value, veil)))
     .filter((value): value is string => value !== null);

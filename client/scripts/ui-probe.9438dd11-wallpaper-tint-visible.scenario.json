@@ -1,0 +1,107 @@
+{
+  "name": "9438dd11-wallpaper-tint-visible",
+  "description": "Ошибка 9438dd11: экранный тинт фоновой картинки невидим — цвет вуали равен фону. Регресс: в слое вуаль красится ИСХОДНЫМ цветом пользователя (layers.colors, требование ef8112b0), а не адаптированным --layer-bg, поэтому 1) плотность карты/экранов остаётся по фактическому фону; 2) композит вуали над фоном слоя меняет каналы (не тождественен); 3) на канве карты вуаль лежит ПЕРВЫМ слоем над картинкой и меняет её пиксели. Прогон: загружается светлая картинка (avg_luminance 0.94), создаётся и выбирается слой с фоном #101010 (адаптируется под текст светлой темы до #89…), проверяются переменные --canvas-wallpaper-tint/--wallpaper-screen-tint и арифметика композита.",
+  "timeout": 300000,
+  "texts": {
+    "probeTag": {
+      "ru": "тинт",
+      "en": "tint"
+    }
+  },
+  "steps": [
+    {
+      "name": "probe-text",
+      "probe": "'{{text:probeTag}}'",
+      "expect": "tint"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "upload-light",
+      "probe": "(async () => { const c = document.createElement('canvas'); c.width = 320; c.height = 180; const ctx = c.getContext('2d'); const g = ctx.createLinearGradient(0, 0, 320, 180); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e6e6e6'); ctx.fillStyle = g; ctx.fillRect(0, 0, 320, 180); const dataUrl = c.toDataURL('image/jpeg', 0.85); const state = await window.etn.me.uploadWallpaper({ networkId: '{{networkId}}', data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mime_type: 'image/jpeg', meta: { width: 320, height: 180, avg_luminance: 0.94 } }); return { status: state.status, source: state.source }; })()",
+      "expect": {
+        "status": "ok",
+        "source": "server"
+      }
+    },
+    {
+      "name": "reload-after-upload",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-after-upload",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-network-open",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "canvas-wallpaper-on",
+      "timeout": 25000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === 'on'"
+    },
+    {
+      "name": "create-layer",
+      "probe": "(async () => { const layer = await window.etn.layers.create('{{networkId}}', { title: 'Проба тинта 9438dd11', colors: { focus_stripe: { dark: '#7e57c2', light: '#7e57c2' }, background: { dark: '#101010', light: '#101010' } } }); await window.etn.layers.select('{{networkId}}', layer.id); return layer.id !== '' && layer.id !== undefined; })()",
+      "expect": true
+    },
+    {
+      "name": "layer-bg-adapted",
+      "timeout": 30000,
+      "waitFor": "(() => { const v = getComputedStyle(document.documentElement).getPropertyValue('--layer-bg').trim().toLowerCase(); return v !== '' && v !== '#101010' && v !== 'rgb(16, 16, 16)'; })()"
+    },
+    {
+      "name": "tint-visible",
+      "probe": "(() => { const parseTint = (value) => { const m = /rgba?\\(([^)]+)\\)/.exec(String(value).trim()); if (m === null) return null; const p = m[1].split(',').map(Number); return { rgb: p.slice(0, 3), alpha: p.length === 4 ? p[3] : 1 }; }; const parseAny = (value) => { const v = String(value).trim().toLowerCase(); if (v.startsWith('#')) { const hex = v.length === 4 ? v.slice(1).split('').map((c) => c + c).join('') : v.slice(1); return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)); } const m = /rgba?\\(([^)]+)\\)/.exec(v); if (m === null) return null; return m[1].split(',').slice(0, 3).map(Number); }; const rootStyle = getComputedStyle(document.documentElement); const canvasTint = parseTint(rootStyle.getPropertyValue('--canvas-wallpaper-tint')); const screenTint = parseTint(rootStyle.getPropertyValue('--wallpaper-screen-tint')); const layerBg = parseAny(rootStyle.getPropertyValue('--layer-bg')); if (canvasTint === null || screenTint === null || layerBg === null) return { tint_read: false }; const canvasBg = getComputedStyle(document.querySelector('.canvas')).backgroundImage; const picture = 247; const delta = (tint, under) => Math.max(...tint.rgb.map((c, i) => Math.abs(Math.round(tint.alpha * c + (1 - tint.alpha) * under[i]) - under[i]))); const rawGray = (tint) => tint.rgb.every((c) => c === 16); return { tint_read: true, tint_is_raw: rawGray(canvasTint) && rawGray(screenTint), canvas_layer_order: /linear-gradient\\(/.test(canvasBg) && canvasBg.indexOf('linear-gradient') < canvasBg.indexOf('url('), canvas_visible: delta(canvasTint, [picture, picture, picture]) >= 40, screen_shifted: delta(screenTint, layerBg) >= 10, layer_bg_differs_from_raw: !(layerBg[0] === 16 && layerBg[1] === 16 && layerBg[2] === 16) }; })()",
+      "expect": {
+        "tint_read": true,
+        "tint_is_raw": true,
+        "canvas_layer_order": true,
+        "canvas_visible": true,
+        "screen_shifted": true,
+        "layer_bg_differs_from_raw": true
+      }
+    },
+    {
+      "name": "tint-numbers",
+      "eval": "(() => { const parseTint = (value) => { const m = /rgba?\\(([^)]+)\\)/.exec(String(value).trim()); if (m === null) return null; const p = m[1].split(',').map(Number); return { rgb: p.slice(0, 3), alpha: p.length === 4 ? p[3] : 1 }; }; const parseAny = (value) => { const v = String(value).trim().toLowerCase(); if (v.startsWith('#')) { const hex = v.length === 4 ? v.slice(1).split('').map((c) => c + c).join('') : v.slice(1); return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)); } const m = /rgba?\\(([^)]+)\\)/.exec(v); if (m === null) return null; return m[1].split(',').slice(0, 3).map(Number); }; const rootStyle = getComputedStyle(document.documentElement); const canvasTint = parseTint(rootStyle.getPropertyValue('--canvas-wallpaper-tint')); const screenTint = parseTint(rootStyle.getPropertyValue('--wallpaper-screen-tint')); const layerBg = parseAny(rootStyle.getPropertyValue('--layer-bg')); const picture = 247; const delta = (tint, under) => Math.max(...tint.rgb.map((c, i) => Math.abs(Math.round(tint.alpha * c + (1 - tint.alpha) * under[i]) - under[i]))); return { canvas_tint: canvasTint, screen_tint: screenTint, layer_bg: rootStyle.getPropertyValue('--layer-bg').trim(), theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode, canvas_delta: delta(canvasTint, [picture, picture, picture]), screen_delta: delta(screenTint, layerBg) }; })()"
+    }
+  ]
+}

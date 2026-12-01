@@ -260,3 +260,64 @@ describe('сторож: сетка холста — только при отсу
     );
   });
 });
+
+/**
+ * Сторож: ЦВЕТ вуали — исходный цвет пользователя слоя (требование ef8112b0,
+ * ошибка 9438dd11).
+ *
+ * Ошибка, ради которой правило введено: и цвет вуали, и подложка под ней брались
+ * из одного токена (`--layer-bg`), поэтому альфа-композит цвета над самим собой
+ * был тождественным — тинт не менял ни одного пикселя. Спека же требует для слоя
+ * ИСХОДНЫЙ цвет пользователя (`layers.colors`), который хранится рядом с
+ * адаптированным. Проверка держит источник цвета: обе переменные строятся из
+ * `tintRgb` (исходный цвет), а не из фактического фона `rgb`.
+ */
+function tintColorSourceProblems(source: string): string[] {
+  const problems: string[] = [];
+  if (!/parseCssColor\(\s*base\.tint\s*\)/.test(source)) {
+    problems.push('canvas/wallpaper.ts: тинт не читает исходный цвет пользователя (base.tint)');
+  }
+  if (!/const\s+tintRgb\s*=\s*tintSource\s*\?\?\s*rgb\s*;/.test(source)) {
+    problems.push('canvas/wallpaper.ts: цвет тинта не собран из base.tint и фактического фона');
+  }
+  const firstArgs = [...source.matchAll(/wallpaperTintColor\(\s*([A-Za-z_$][\w$]*)\s*,/g)].map(
+    (match) => match[1]!,
+  );
+  if (firstArgs.length !== 2) {
+    problems.push(
+      `canvas/wallpaper.ts: ожидаются две переменные вуали (карта и экраны), найдено ${firstArgs.length}`,
+    );
+  }
+  for (const argument of firstArgs) {
+    if (argument !== 'tintRgb') {
+      problems.push(
+        `canvas/wallpaper.ts: цвет вуали берётся из "${argument}", а не из исходного цвета (tintRgb)`,
+      );
+    }
+  }
+  return problems;
+}
+
+describe('сторож: цвет вуали — исходный цвет пользователя (ошибка 9438dd11)', () => {
+  const source = fs.readFileSync(path.join(RENDERER_ROOT, 'canvas', 'wallpaper.ts'), 'utf8');
+
+  it('обе переменные вуали строятся из исходного цвета пользователя', () => {
+    const problems = tintColorSourceProblems(source);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('детектор краснеет, когда цвет вуали снова берётся из фактического фона', () => {
+    const tautology = source.replaceAll('tintRgb,', 'rgb,');
+    assert.notEqual(tautology, source, 'мутация «цвет = фон» не применилась');
+    assert.ok(
+      tintColorSourceProblems(tautology).length > 0,
+      'возврат к тождественному композиту обязан краснить',
+    );
+    const noSource = source.replace(/parseCssColor\(\s*base\.tint\s*\)/, 'null');
+    assert.notEqual(noSource, source, 'мутация «источник цвета снят» не применилась');
+    assert.ok(
+      tintColorSourceProblems(noSource).length > 0,
+      'потеря чтения base.tint обязана краснить',
+    );
+  });
+});

@@ -176,14 +176,23 @@ function averageColor(luminance: number): [number, number, number] {
  * ЗДЕСЬ, независимо от `wallpaperBackdrop`: иначе инвариант мерил бы ту же
  * модель, что и код, и не поймал бы её ошибку (круг 2 — обратный ход из α).
  */
-function actualBackdrop(baseColor: string, imageLuminance: number, inLayer: boolean): string {
+function actualBackdrop(
+  tintColor: string,
+  baseColor: string,
+  imageLuminance: number,
+  inLayer: boolean,
+): string {
   const base = rgb(baseColor);
+  const veil = rgb(tintColor);
   const baseLuminance = relativeLuminance(base[0], base[1], base[2]);
-  const tint = wallpaperTintColor(base, wallpaperTintAlpha(imageLuminance, baseLuminance, inLayer));
+  const tint = wallpaperTintColor(
+    veil,
+    wallpaperTintAlpha(imageLuminance, baseLuminance, inLayer),
+  );
   const alpha = parseAlpha(tint);
   assert.ok(alpha !== null, `тинт не разобран: ${tint}`);
   const under = averageColor(imageLuminance);
-  const composite = base.map((channel, i) => Math.round(alpha * channel + (1 - alpha) * under[i]!));
+  const composite = veil.map((channel, i) => Math.round(alpha * channel + (1 - alpha) * under[i]!));
   return `rgb(${composite.join(', ')})`;
 }
 
@@ -221,13 +230,14 @@ type BackdropModel = 'actual' | 'reverse' | 'no-layer-factor';
 
 function backdropByModel(
   model: BackdropModel,
+  tintColor: string,
   baseColor: string,
   imageLuminance: number,
   inLayer: boolean,
 ): string {
   if (model === 'reverse') return reverseBackdrop(baseColor, imageLuminance, inLayer);
-  if (model === 'no-layer-factor') return actualBackdrop(baseColor, imageLuminance, false);
-  return actualBackdrop(baseColor, imageLuminance, inLayer);
+  if (model === 'no-layer-factor') return actualBackdrop(tintColor, baseColor, imageLuminance, false);
+  return actualBackdrop(tintColor, baseColor, imageLuminance, inLayer);
 }
 
 /** Дефолтные цвета слоя (0.6.4) — их получает каждый новый слой. */
@@ -386,10 +396,14 @@ function bandProblems(
       const base = adaptiveColor(rawBase, [text], TEXT_CONTRAST_MIN);
       for (const inLayer of [false, true]) {
         for (const imageLuminance of IMAGE_LUMINANCES) {
-          const actual = actualBackdrop(base, imageLuminance, inLayer);
+          // Цвет тинта: в слое — ИСХОДНЫЙ цвет пользователя (ef8112b0), у основы
+          // — фактический фон (тинт цвета фона темы). Ошибка 9438dd11: тинт
+          // красился адаптированным фоном и давал тождественный композит.
+          const tintColor = inLayer ? rawBase : base;
+          const actual = actualBackdrop(tintColor, base, imageLuminance, inLayer);
           // Адаптация верит модели, а проверка идёт по ФАКТИЧЕСКОМУ композиту:
           // так мутация модели (обратный ход, забытый множитель слоя) краснеет.
-          const backdrop = backdropByModel(model, base, imageLuminance, inLayer);
+          const backdrop = backdropByModel(model, tintColor, base, imageLuminance, inLayer);
           for (const color of bandColors(block.mode)) {
             const stripe = adapt(color, backdrop);
             const value = bandContrast(rgb(stripe), rgb(actual), opacity);
@@ -423,7 +437,7 @@ function bandRangeProblems(blocks: readonly ThemeBlock[]): string[] {
       const base = adaptiveColor(rawBase, [text], TEXT_CONTRAST_MIN);
       for (const inLayer of [false, true]) {
         for (const image of images) {
-          const backdrop = actualBackdrop(base, image, inLayer);
+          const backdrop = actualBackdrop(inLayer ? rawBase : base, base, image, inLayer);
           const place = `${label} фон ${rawBase} ${inLayer ? 'слой' : 'основа'} img ${image}`;
           for (const color of RANGE_COLORS) {
             const adapted = adaptiveBandColor(color, backdrop);
@@ -500,13 +514,14 @@ function ringProblems(
  */
 function screenVeilBackdrop(
   surface: string,
+  tintColor: string,
   base: string,
   imageLuminance: number,
   inLayer: boolean,
 ): string {
   const baseRgb = rgb(base);
   const tint = wallpaperTintColor(
-    baseRgb,
+    rgb(tintColor),
     wallpaperScreenTintAlpha(imageLuminance, relativeLuminance(...baseRgb), inLayer),
   );
   const alpha = parseAlpha(tint);
@@ -546,8 +561,11 @@ function screenRingProblems(
       const base = adaptiveColor(rawBase, [text], TEXT_CONTRAST_MIN);
       for (const inLayer of [false, true]) {
         for (const imageLuminance of images) {
+          // Вуаль экранов — тот же цвет, что у карты: в слое исходный цвет
+          // пользователя (ef8112b0, 9438dd11), у основы — фактический фон.
+          const tintColor = inLayer ? rawBase : base;
           const targets = [surface, surface2].map((value) =>
-            screenVeilBackdrop(value, base, imageLuminance, inLayer),
+            screenVeilBackdrop(value, tintColor, base, imageLuminance, inLayer),
           );
           const adaptSurfaces =
             mode === 'surfaces-only'
@@ -701,7 +719,7 @@ describe('сторож: адаптация цветов — контраст н�
     // Направление 1 — ОПАСНОЕ: светлый слой, чёрная картинка. Обратный ход из α
     // «видит» среднюю светлоту 0.5 и светлую подложку, чёрная полоса на ней
     // читается и не адаптируется — на фактическом композите 1.72 : 1.
-    const lightBase = actualBackdrop('#ffffff', 0, true);
+    const lightBase = actualBackdrop('#ffffff', '#ffffff', 0, true);
     const lightWrong = reverseBackdrop('#ffffff', 0, true);
     assert.equal(lightBase, 'rgb(61, 61, 61)');
     assert.ok(
@@ -724,7 +742,7 @@ describe('сторож: адаптация цветов — контраст н�
     // тёмной полосы это «безопасно»: контраст на факте только растёт. Поэтому
     // проба фиксирует САМУ ошибку модели (≥ 15 каналов) и то, что модуль считает
     // факт, а не подложку-обманку.
-    const darkBase = actualBackdrop('#101010', 1, true);
+    const darkBase = actualBackdrop('#101010', '#101010', 1, true);
     const darkWrong = reverseBackdrop('#101010', 1, true);
     assert.ok(
       Math.abs(rgb(darkBase)[0] - rgb(darkWrong)[0]) >= 15,
@@ -737,7 +755,7 @@ describe('сторож: адаптация цветов — контраст н�
     );
     // Репро проверяющего числом: подложка rgb(61, 61, 61), полоса 1.72 : 1 без
     // адаптации, а с фактической моделью — адаптируется и проходит порог.
-    const repro = actualBackdrop('#ffffff', 0, true);
+    const repro = actualBackdrop('#ffffff', '#ffffff', 0, true);
     assert.equal(repro, 'rgb(61, 61, 61)');
     assert.ok(bandContrast(rgb('#000000'), rgb(repro)) < FRAME_CONTRAST_MIN);
     assert.ok(
@@ -840,7 +858,7 @@ function sourceProblems(files: {
   }
   // Признак слоя обязан ДОЙТИ до плотности тинта: константа вместо
   // `background !== null` тихо включает плотность основы (круг 3).
-  if (!files.adaptiveContext.includes('canvasTint(state, base, background !== null)')) {
+  if (!files.adaptiveContext.includes('canvasTint(state, tintSource, base, background !== null)')) {
     problems.push(
       'adaptive-context.ts: признак слоя не доходит до плотности тинта (множитель слоя)',
     );
@@ -996,8 +1014,8 @@ describe('сторож: адаптация цветов — оформление
     const lostLayerFactor = {
       ...files,
       adaptiveContext: files.adaptiveContext.replace(
-        'canvasTint(state, base, background !== null)',
-        'canvasTint(state, base, false)',
+        'canvasTint(state, tintSource, base, background !== null)',
+        'canvasTint(state, tintSource, base, false)',
       ),
     };
     assert.notEqual(
@@ -1206,7 +1224,7 @@ describe('сторож: refreshLayerTheme пишет производные, и�
     const ring = root.style.getPropertyValue('--layer-focus-ring-screen');
     const surface = root.style.getPropertyValue('--surface');
     // Фактический композит считается В ТЕСТЕ, независимо от модели модуля.
-    const backdrop = actualBackdrop('#ffffff', 0, true);
+    const backdrop = actualBackdrop('#ffffff', '#ffffff', 0, true);
     assert.equal(backdrop, 'rgb(61, 61, 61)');
     assert.equal(bg, '#ffffff');
     // Значение ЖИВОЙ проводки: чёрная полоса ушла ровно настолько, чтобы видимая

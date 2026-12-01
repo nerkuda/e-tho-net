@@ -9,6 +9,11 @@
  *
  * jsdom в проекте нет: корень подменяется минимальной заглушкой с картой
  * CSS-переменных и атрибутов.
+ *
+ * Регресс ошибки 9438dd11: цвет вуали — ИСХОДНЫЙ цвет пользователя слоя
+ * (элемент ef8112b0), а не адаптированный фон под ней. Раньше оба брались из
+ * одного токена, и альфа-композит цвета над самим собой был тождественным —
+ * тинт не менял пиксели. Здесь это доказывается арифметикой композита.
  */
 
 import assert from 'node:assert/strict';
@@ -99,6 +104,72 @@ describe('applyWallpaperState: картинка включает подложк�
     assert.equal(root.vars.has(WALLPAPER_TINT_VAR), false);
     assert.equal(root.vars.has(WALLPAPER_SCREEN_TINT_VAR), false);
     assert.equal(root.attrs.get(WALLPAPER_ATTR), 'on');
+  });
+});
+
+describe('регресс 9438dd11: вуаль меняет пиксели, а не повторяет фон', () => {
+  /** Каналы и альфа из `rgba(r, g, b, a)`. */
+  function parseTint(value: string): { rgb: [number, number, number]; alpha: number } {
+    const match = /rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/.exec(value);
+    assert.ok(match !== null, `не rgba: ${value}`);
+    return {
+      rgb: [Number(match[1]), Number(match[2]), Number(match[3])],
+      alpha: Number(match[4]),
+    };
+  }
+
+  /** Альфа-композит цвета вуали над подложкой (как рисует браузер, в sRGB). */
+  function compositeOver(veil: readonly number[], alpha: number, under: readonly number[]): number[] {
+    return veil.map((channel, index) => Math.round(alpha * channel + (1 - alpha) * under[index]!));
+  }
+
+  /** Максимальная покомпонентная разница двух цветов (пиксельная дельта). */
+  function channelDelta(a: readonly number[], b: readonly number[]): number {
+    return Math.max(...a.map((channel, index) => Math.abs(channel - b[index]!)));
+  }
+
+  it('в слое тинт — исходный цвет пользователя, плотность — от адаптированного фона', () => {
+    const root = fakeRoot();
+    // Адаптированный фон слоя (#7a3b3b) и ИСХОДНЫЙ выбор пользователя (#ff4747)
+    // различаются — ровно так выглядит слой в светлой теме.
+    applyWallpaperState(root, OK_STATE, { color: '#7a3b3b', tint: '#ff4747', in_layer: true });
+    assert.equal(root.vars.get(WALLPAPER_TINT_VAR), 'rgba(255, 71, 71, 0.24)');
+    assert.equal(root.vars.get(WALLPAPER_SCREEN_TINT_VAR), 'rgba(255, 71, 71, 0.14)');
+  });
+
+  it('композит вуали над фоном слоя не тождественен (тинт виден на экранах)', () => {
+    const root = fakeRoot();
+    applyWallpaperState(root, OK_STATE, { color: '#7a3b3b', tint: '#ff4747', in_layer: true });
+    const { rgb: veil, alpha } = parseTint(root.vars.get(WALLPAPER_SCREEN_TINT_VAR) ?? '');
+    const backdrop: [number, number, number] = [0x7a, 0x3b, 0x3b];
+    const painted = compositeOver(veil, alpha, backdrop);
+    // Плотность экранов 0.14 — сдвиг канала ≈ 19 из 255: глазом видно, нулём не бывает.
+    assert.ok(
+      channelDelta(painted, backdrop) >= 15,
+      `вуаль не сдвигает фон: ${painted.join(',')} против ${backdrop.join(',')}`,
+    );
+    // Мутация «источник цвета — сама подложка»: тождественный композит, дельта 0.
+    const tautology = compositeOver(backdrop, alpha, backdrop);
+    assert.equal(channelDelta(tautology, backdrop), 0, 'вуаль цвета подложки обязана быть невидимой');
+  });
+
+  it('тинт карты лежит поверх картинки и меняет её пиксели', () => {
+    const root = fakeRoot();
+    applyWallpaperState(root, OK_STATE, { color: '#0e1116', tint: null, in_layer: false });
+    const { rgb: veil, alpha } = parseTint(root.vars.get(WALLPAPER_TINT_VAR) ?? '');
+    // Средняя точка светлой картинки (avg_luminance 0.95) ≈ rgb(247, 247, 247).
+    const picture: [number, number, number] = [247, 247, 247];
+    const painted = compositeOver(veil, alpha, picture);
+    assert.ok(
+      channelDelta(painted, picture) >= 40,
+      `тинт не виден над картинкой: ${painted.join(',')} против ${picture.join(',')}`,
+    );
+  });
+
+  it('основа: тинт — цвет фона темы (без исходного цвета пользователя)', () => {
+    const root = fakeRoot();
+    applyWallpaperState(root, OK_STATE, { color: '#0e1116', tint: null, in_layer: false });
+    assert.equal(root.vars.get(WALLPAPER_TINT_VAR), 'rgba(14, 17, 22, 0.3)');
   });
 });
 
