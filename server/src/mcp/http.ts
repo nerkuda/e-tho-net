@@ -9,7 +9,9 @@
  *     {@link McpServer} bound to the authenticated key) and returns the
  *     session id in the `Mcp-Session-Id` response header;
  *   * every following request carries `Mcp-Session-Id` and is routed to the
- *     session's transport; GET is served for SSE event streams.
+ *     session's transport; GET is served for SSE event streams;
+ *   * `DELETE` with `Mcp-Session-Id` terminates the session (the transport and
+ *     the per-session {@link McpServer} are closed, the id is forgotten).
  *
  * Auth (F2): the bearer key is resolved through the injected
  * {@link McpAuthProvider} — `null` means missing/unknown/disabled key or
@@ -70,7 +72,7 @@ export type McpHttpOutcome =
 
 /** StreamableHTTP endpoint for the MCP facade. */
 export interface McpHttpEndpoint {
-  /** Register `GET|POST /mcp` on a Fastify instance. */
+  /** Register `GET|POST|DELETE /mcp` on a Fastify instance. */
   register(app: FastifyInstance): Promise<void>;
   /**
    * Auth/session resolution without any response writes. On `handle` the
@@ -156,7 +158,10 @@ export function createMcpHttpEndpoint(
         sessions.set(sessionId, session);
       },
       onsessionclosed: (sessionId: string) => {
+        // DELETE от клиента: сессия забывается сразу, за ней закрывается и
+        // MCP-сервер (транспорт SDK закрывает сам в handleDeleteRequest).
         sessions.delete(sessionId);
+        void session.mcp.close().catch(() => undefined);
       },
     });
     const session: McpSession = {
@@ -272,6 +277,11 @@ export function createMcpHttpEndpoint(
         await route(req, reply, body);
       });
       app.get('/mcp', async (req, reply) => {
+        await route(req, reply, undefined);
+      });
+      // Завершение сессии: без маршрута Fastify отвечает 404 на DELETE ещё до
+      // транспорта, и клиент не может закрыть сессию (ошибка 253b9905).
+      app.delete('/mcp', async (req, reply) => {
         await route(req, reply, undefined);
       });
     },
