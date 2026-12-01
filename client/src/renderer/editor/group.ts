@@ -116,6 +116,7 @@ export function groupSection(spec: GroupSpec): HTMLElement {
   });
   groupHandles.set(handle.root, handle);
   groupIds.set(handle.root, spec.id);
+  groupSpecs.set(handle.root, spec);
   // Заголовок группы — точка остановки Tab (замечание заказчика 2026-11-28,
   // задача 9f500b76): Tab выделяет группу, Enter/Space сворачивают и
   // разворачивают (клавиатура disclosure — общая, `wireDisclosureKeys` в
@@ -123,6 +124,51 @@ export function groupSection(spec: GroupSpec): HTMLElement {
   // и в Tab не добавляются.
   handle.header.tabIndex = 0;
   return handle.root;
+}
+
+/**
+ * Спецификация построенной группы по её корню. Хранится живой: при смене
+ * сущности редактор перепривязывает построитель тела `main`-зон к новому
+ * контексту (ошибка 7e99a712) — сама группа и её тело остаются на месте,
+ * меняется только содержимое.
+ */
+const groupSpecs = new WeakMap<HTMLElement, GroupSpec>();
+
+/**
+ * Перепривязать тело построенной группы к новой сущности НЕ пересобирая
+ * группу: обновляет построитель для следующих раскрытий; уже показанное тело
+ * вызывающий заменяет сам. Панель «Задачи» и «Комментарий» переживают смену
+ * мысли вместе со свёрнутостью, шапкой и сплиттером (ошибка 7e99a712).
+ */
+export function rebindGroupBody(
+  root: HTMLElement,
+  patch: Pick<GroupSpec, 'buildBody' | 'onBeforeHide'>,
+): void {
+  const spec = groupSpecs.get(root);
+  if (spec === undefined) return;
+  spec.buildBody = patch.buildBody;
+  if (patch.onBeforeHide !== undefined) spec.onBeforeHide = patch.onBeforeHide;
+}
+
+/**
+ * Заменить кнопки шапки группы (у зоны «Задачи» они принадлежат панели строк и
+ * при смене мысли пересоздаются вместе с телом). Пустой набор убирает блок
+ * действий. Сама шапка, каретка и заголовок остаются на месте.
+ */
+export function setGroupActions(root: HTMLElement, actions: readonly HTMLElement[]): void {
+  const header = root.querySelector(':scope > .group-header');
+  if (header === null) return;
+  let box = header.querySelector(':scope > .group-actions') as HTMLElement | null;
+  if (actions.length === 0) {
+    box?.remove();
+    return;
+  }
+  if (box === null) {
+    box = document.createElement('div');
+    box.className = 'group-actions';
+    header.append(box);
+  }
+  box.replaceChildren(...actions);
 }
 
 /**

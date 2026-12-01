@@ -58,6 +58,7 @@ import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { notice } from '../lib/notice.js';
 import { PROPERTY_VALUES_REFRESHED_EVENT } from '../lib/property-values-refresh.js';
+import { resolveThoughtRefs } from '../lib/thought-ref-batch.js';
 import { showMenuAt } from '../lib/menu.js';
 import { logUiEvent } from '../lib/ui-log.js';
 import { requireNetworkId } from '../app.js';
@@ -1389,6 +1390,31 @@ function presentPropertyRowIds(
 }
 
 /**
+ * Разрешить метаданные целей свойств-связи ДО сборки строк таблицы (ошибка
+ * 7e99a712): чипы получают иконку, цвета и начертание в первом же показе и не
+ * мелькают дефолтным оформлением. Сбой резолва не фатален — чип покажет
+ * подпись из ребра.
+ */
+async function prefetchLinkRefs(
+  networkId: string,
+  values: readonly (PropertyValue | LinkPropertyValues)[],
+): Promise<Map<string, ThoughtRef>> {
+  const ids = new Set<string>();
+  for (const value of values) {
+    if (!isLinkPropertyValues(value)) continue;
+    for (const item of value.values) ids.add(item.target_id);
+  }
+  const refs = new Map<string, ThoughtRef>();
+  if (ids.size === 0) return refs;
+  try {
+    for (const ref of await resolveThoughtRefs(networkId, [...ids])) refs.set(ref.id, ref);
+  } catch {
+    // Оффлайн — чипы останутся с подписями из рёбер (см. value-editor).
+  }
+  return refs;
+}
+
+/**
  * Пикер «(+) Добавить свойство» вкладки «Свойства» (0.14.1, задача 626b29bd,
  * требование 87039bc8). Общий `property-list` в режиме picker по всему
  * справочнику сети: живой поиск, свойство-связь — двумя строками, выбор — со
@@ -1608,6 +1634,8 @@ function buildOutsidePropertiesBody(
    * (0.14.1, задача 2e87285b).
    */
   let shownRows: OutsideRow[] = [];
+  /** Метаданные целей свойств-связи, разрешённые до сборки строк (7e99a712). */
+  let linkRefsByTarget = new Map<string, ThoughtRef>();
   /** Узлы строк после keyed-сверки: ключ строки → `tr` и ячейка имени. */
   const rowNodes = new Map<string, { tr: HTMLElement; nameCell: HTMLElement }>();
   let nav: ListNavHandle<OutsideRow> | null = null;
@@ -1749,6 +1777,7 @@ function buildOutsidePropertiesBody(
     networkId,
     target,
     () => void reload(),
+    () => linkRefsByTarget,
     (propertyId) => registryById.get(propertyId),
     reorderSlotOf,
     pendingCommits.register,
@@ -1876,6 +1905,10 @@ function buildOutsidePropertiesBody(
       if (box.isConnected) void reload();
       return;
     }
+    // Метаданные целей свойств-связи — ДО сборки строк (ошибка 7e99a712):
+    // чипы сразу получают окончательное оформление.
+    linkRefsByTarget = await prefetchLinkRefs(networkId, values);
+    if (requestOwnerId !== target.ownerId) return;
     if (box.isConnected) everMounted = true;
     shownOwnerId = requestOwnerId;
     // Владелец прочитан, пока таблица была на экране, — метка «изменён не на
@@ -2019,7 +2052,7 @@ function buildOutsideTypeTable(
     // Тест-сим одноразовой группы: владелец без типа и без подстановки.
     hasOwnType: false,
   };
-  reconcileKeyed(tbody, outsideRows(values, ownerId), outsideRowSpec(networkId, target, onRemove));
+  reconcileKeyed(tbody, outsideRows(values, ownerId), outsideRowSpec(networkId, target, onRemove, () => new Map()));
   return root;
 }
 
@@ -2217,6 +2250,7 @@ function outsideRowSpec(
   networkId: string,
   target: PropertiesTarget,
   onRemove: () => void,
+  linkRefsOf: () => ReadonlyMap<string, ThoughtRef>,
   registryLookup?: (propertyId: string) => PropertyRegistryRow | undefined,
   reorderOf?: (key: string) => OutsideReorderSlot | null,
   registerPendingCommit?: (commit: () => Promise<void>, key: string) => void,
@@ -2279,6 +2313,7 @@ function outsideRowSpec(
           target.ownerType,
           target.ownerId,
           onRemove,
+          linkRefsOf,
           registryLookup?.(current.property_id),
           registerPendingCommit,
         ),
@@ -2498,6 +2533,8 @@ function buildOutsideLinkCell(
   ownerType: 'thought' | 'link',
   ownerId: string,
   onRemove: () => void,
+  /** Метаданные целей, разрешённые до сборки строк (ошибка 7e99a712). */
+  linkRefsOf: () => ReadonlyMap<string, ThoughtRef>,
   /** Реестровая строка свойства — носитель производных типов привязок по
    *  сторонам (`binding_*_type_ids`, ошибка f8f8fa49); недоступна —
    *  определение без ограничения. */
@@ -2517,6 +2554,7 @@ function buildOutsideLinkCell(
       definition,
       current: value,
       side,
+      linkRefs: linkRefsOf(),
       onSaved: onRemove,
       ...(registerPendingCommit !== undefined ? { registerPendingCommit } : {}),
     });
@@ -2775,6 +2813,7 @@ function buildTypePropertiesBody(
         // Сторона адресует запись связи при симметричных именах (аудит цикл 2
         // требования 87039bc8).
         side: definition.value_type === 'link' ? linkSideOf(definition) : null,
+        linkRefs: linkRefsByTarget,
         // Своя запись значения-связи не поднимает версию мысли (гейт полной
         // пересборки `mountEditor` не срабатывает), а realtime-эхо своего
         // клиента приходит асинхронно (B1) (G8) — счётчик строки, нарисованный
@@ -2820,6 +2859,8 @@ function buildTypePropertiesBody(
    * задача 2e87285b). Порядок типовых строк задан привязками и не меняется.
    */
   let shownRows: PropertyRow[] = [];
+  /** Метаданные целей свойств-связи, разрешённые до сборки строк (7e99a712). */
+  let linkRefsByTarget = new Map<string, ThoughtRef>();
   const rowNodes = new Map<string, { tr: HTMLElement; nameCell: HTMLElement }>();
   const rowKeyOf = (row: PropertyRow): string =>
     row.definition.id !== '' ? row.definition.id : row.definition.property_id;
@@ -3055,6 +3096,10 @@ function buildTypePropertiesBody(
       if (box.isConnected) void reload();
       return;
     }
+    // Метаданные целей свойств-связи — ДО сборки строк (ошибка 7e99a712):
+    // чипы сразу получают иконку, цвета и начертание.
+    linkRefsByTarget = await prefetchLinkRefs(networkId, values);
+    if (requestOwnerId !== target.ownerId) return;
     if (!valuesRead) {
       notifyPropertiesReadFailed();
       // Обрыв связи: повторяем чтение после переподключения. Тост дедуплицирует
@@ -3189,6 +3234,8 @@ function buildEditorCell(opts: {
    * запись по имени.
    */
   side?: LinkPropertySide | null;
+  /** Метаданные целей свойства-связи, разрешённые до сборки строки (7e99a712). */
+  linkRefs?: ReadonlyMap<string, ThoughtRef>;
   /** Обновление счётчика значений в заголовке строки после своей записи
    *  свойства-связи (ошибка 9ee8e608). Скаляры его не зовут. */
   onLinkCountChange?: (count: number) => void;
@@ -3272,6 +3319,7 @@ function buildEditorCell(opts: {
         ownerId,
         definition,
         value: definition.value_type === 'link' ? edges : stored,
+        ...(opts.linkRefs !== undefined ? { linkRefs: opts.linkRefs } : {}),
         save,
         // История последних значений (требование f6399882): у value-editor
         // она подключается по ключу network+property для text/url/link —

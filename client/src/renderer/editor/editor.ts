@@ -124,7 +124,9 @@ import { patchFocusEdge, store } from '../state.js';
 import {
   groupSection,
   getGroupHandle,
+  rebindGroupBody,
   setCollapseChangeHandler,
+  setGroupActions,
   setGroupExpanded,
   type GroupSpec,
 } from './group.js';
@@ -1140,6 +1142,9 @@ export function mountEditor(editorHost: HTMLElement): void {
     registerCommentSections();
     // Панель «Задачи» — вторая зона вкладки «Основное» (0.16.1, задача 710b68aa).
     registerEditorTasksSection();
+    // «Основное» перепривязывается к новой мысли без пересборки зон (ошибка
+    // 7e99a712): панели «Комментарий»/«Задачи» и сплиттер остаются на месте.
+    registerTabRetarget('main', retargetMainPane);
     registerAttachmentsTab();
     registerLinksTab();
     registerGraphTab();
@@ -1468,6 +1473,74 @@ export const editorCommandInternals = {
 };
 
 /**
+ * Начало жизни тела вкладки: сбрасывает подписки предыдущей сборки. Вынесено
+ * из {@link buildTabPane}, потому что перепривязка «Основного» собирает новые
+ * тела на месте, не пересобирая сам узел вкладки.
+ */
+function beginPaneLifecycle(id: EditorTabId): TabPaneLifecycle {
+  disposePane(id);
+  const disposers = new Set<() => void>();
+  paneDisposers.set(id, disposers);
+  const showCallbacks = new Set<() => void>();
+  paneShowCallbacks.set(id, showCallbacks);
+  return {
+    onDispose: (callback) => {
+      disposers.add(callback);
+    },
+    onShow: (callback) => {
+      showCallbacks.add(callback);
+    },
+  };
+}
+
+/** Секции вкладки «Основное» для контекста — общий путь сборки и перепривязки. */
+function buildMainSpecs(ctx: EditorContext, lifecycle: TabPaneLifecycle): GroupSpec[] {
+  return mainSectionBuilders
+    .map((section) => section(ctx, lifecycle))
+    .filter((spec): spec is GroupSpec => spec !== null);
+}
+
+/**
+ * Смена содержимого тела группы с короткой анимацией (ошибка 7e99a712):
+ * пользователь видит плавную замену, а не мигание «очистилось → собралось».
+ * Класс снимается по таймеру; `prefers-reduced-motion` гасит анимацию в CSS.
+ */
+function animateBodySwap(body: HTMLElement): void {
+  body.classList.remove('group-body-swap');
+  body.classList.add('group-body-swap');
+  window.setTimeout(() => body.classList.remove('group-body-swap'), 200);
+}
+
+/**
+ * Построенное состояние вкладки «Основное»: раскладка зон и перепривязка
+ * содержимого при смене мысли. Группы, сплиттер и их свёрнутость НЕ
+ * пересобираются — меняются только тела (ошибка 7e99a712).
+ */
+interface MainPaneState {
+  /** Перепривязать вкладку к новой сущности; `false` — раскладка не совпала. */
+  retarget(ctx: EditorContext, lifecycle: TabPaneLifecycle): boolean;
+}
+
+const mainPaneStates = new WeakMap<HTMLElement, MainPaneState>();
+
+/**
+ * Хук перепривязки «Основного»: в отличие от остальных вкладок, здесь нельзя
+ * заменять содержимое целиком — панели «Комментарий»/«Задачи» должны остаться
+ * на месте в своём состоянии (свёрнутость, высота, сплиттер).
+ */
+function retargetMainPane(pane: HTMLElement, ctx: EditorContext): void {
+  const state = mainPaneStates.get(pane);
+  if (state === undefined) {
+    pane.replaceChildren(...buildTabPane('main').children);
+    return;
+  }
+  const lifecycle = beginPaneLifecycle('main');
+  if (!state.retarget(ctx, lifecycle)) {
+    pane.replaceChildren(...buildTabPane('main').children);
+  }
+}
+
+/**
  * Builds one tab's pane content against the CURRENT `renderCtx` (not a
  * closure-captured one — `invalidateMainPane` may rebuild the «Комментарий» pane
  * from a `patchHeader` call that ran after the original full render, when a
@@ -1477,19 +1550,7 @@ function buildTabPane(id: EditorTabId): HTMLElement {
   const ctx = renderCtx;
   // Every build starts a fresh lifecycle: a rebuild of the same tab (stale
   // pane, invalidatePanes) must not keep the previous pane's subscriptions.
-  disposePane(id);
-  const disposers = new Set<() => void>();
-  paneDisposers.set(id, disposers);
-  const showCallbacks = new Set<() => void>();
-  paneShowCallbacks.set(id, showCallbacks);
-  const lifecycle: TabPaneLifecycle = {
-    onDispose: (callback) => {
-      disposers.add(callback);
-    },
-    onShow: (callback) => {
-      showCallbacks.add(callback);
-    },
-  };
+  const lifecycle = beginPaneLifecycle(id);
   const pane = div('tab-pane fixed');
   paneBuildCounts.set(id, (paneBuildCounts.get(id) ?? 0) + 1);
   if (ctx === null) return pane;
@@ -1500,9 +1561,7 @@ function buildTabPane(id: EditorTabId): HTMLElement {
     // верхние секции (как было до 0.8.1), вернётся прежняя компоновка
     // «top + splitter + bottom»; сейчас — одиночная секция (комментарий) на
     // всю высоту.
-    const specs = mainSectionBuilders
-      .map((section) => section(ctx, lifecycle))
-      .filter((spec): spec is GroupSpec => spec !== null);
+    const specs = buildMainSpecs(ctx, lifecycle);
     if (specs.length === 0) {
       pane.append(el('p', 'muted', t('editor.noSoderzhimogo')));
       return pane;
@@ -1520,6 +1579,25 @@ function buildTabPane(id: EditorTabId): HTMLElement {
         wrap.append(body);
       }
       pane.append(wrap);
+      let generation = 0;
+      mainPaneStates.set(pane, {
+        retarget: (nextCtx, nextLifecycle): boolean => {
+          const next = buildMainSpecs(nextCtx, nextLifecycle);
+          if (next.length !== 1) return false;
+          generation += 1;
+          const mine = generation;
+          const content = next[0]!.buildBody();
+          void Promise.resolve(content).then((node) => {
+            // Поколение: устаревшая сборка прошлой цели не должна лечь в живое
+            // тело. Скрытая вкладка обновляется тоже — иначе при показе она
+            // осталась бы с содержимым прежней мысли.
+            if (mine !== generation) return;
+            wrap.replaceChildren(node);
+            animateBodySwap(wrap);
+          });
+          return true;
+        },
+      });
       return pane;
     }
     // «Основное» мысли (0.16.1, элемент 6083ab57): две сворачиваемые зоны —
@@ -1554,14 +1632,15 @@ function buildTabPane(id: EditorTabId): HTMLElement {
       for (const splitter of splitters) splitter.hidden = !allOpen;
     };
     for (const group of groups) group.addEventListener('etn:toggled', () => relayout());
-    // Пустая панель «Задачи» скрывает свою зону (событие из тела панели):
-    // комментарий остаётся один и занимает вкладку.
-    root.addEventListener('etn:zone-visibility', () => relayout());
+    // Текущий набор секций: при смене мысли перепривязка подменяет построители
+    // тел, поэтому объявление панелей читает актуальный список, а не снимок
+    // первой сборки.
+    let currentSpecs = specs;
     // Панель «Задачи» — сворачиваемый регион дерева F6 (элемент af1b8485,
     // задача 02a99e32): заголовок группы — кнопка панели, тело — её текущая
     // разметка (при раскрытии `collapsible` пересобирает тело — переобъявляем).
     const declareGroupPanels = (): void => {
-      specs.forEach((spec, index) => {
+      currentSpecs.forEach((spec, index) => {
         if (spec.panel === undefined) return;
         const group = groups[index];
         if (group === undefined) return;
@@ -1585,11 +1664,50 @@ function buildTabPane(id: EditorTabId): HTMLElement {
     };
     declareGroupPanels();
     for (const group of groups) group.addEventListener('etn:toggled', declareGroupPanels);
-    root.addEventListener('etn:zone-visibility', declareGroupPanels);
     lifecycle.onDispose(() => {
-      for (const spec of specs) if (spec.panel !== undefined) removePanel(spec.panel.id);
+      for (const spec of currentSpecs) if (spec.panel !== undefined) removePanel(spec.panel.id);
     });
     relayout();
+    // Перепривязка «Основного» к другой мысли: группы, сплиттер, свёрнутость и
+    // высоты остаются на месте, подменяются только тела зон (ошибка 7e99a712).
+    // Быстрые клики по мыслям отменяют незавершённую подмену прошлой мысли —
+    // поколение тела не даёт устаревшему содержимому лечь в живую зону.
+    let bodyGeneration = 0;
+    mainPaneStates.set(pane, {
+      retarget: (nextCtx, nextLifecycle): boolean => {
+        const next = buildMainSpecs(nextCtx, nextLifecycle);
+        if (next.length !== groups.length) return false;
+        currentSpecs = next;
+        bodyGeneration += 1;
+        const generation = bodyGeneration;
+        next.forEach((spec, index) => {
+          const group = groups[index];
+          if (group === undefined) return;
+          rebindGroupBody(group, spec);
+          setGroupActions(group, spec.actions ?? []);
+          const handle = getGroupHandle(group);
+          const body = handle?.body ?? null;
+          // Свёрнутая зона ничего не строит: новое тело соберётся из
+          // перепривязанного построителя при раскрытии.
+          if (body === null) return;
+          const content = spec.buildBody();
+          void Promise.resolve(content).then((node) => {
+            if (generation !== bodyGeneration) return;
+            // Тело могло быть пересобрано сворачиванием/раскрытием, пока шла
+            // сборка: кладём содержимое только в то тело, для которого строили.
+            if (handle?.body !== body) return;
+            body.replaceChildren(node);
+            animateBodySwap(body);
+          });
+        });
+        nextLifecycle.onDispose(() => {
+          for (const spec of next) if (spec.panel !== undefined) removePanel(spec.panel.id);
+        });
+        declareGroupPanels();
+        relayout();
+        return true;
+      },
+    });
     pane.append(root);
     return pane;
   }

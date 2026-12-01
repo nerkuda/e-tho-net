@@ -177,6 +177,13 @@ export interface ValueEditorOptions {
    * карточки).
    */
   registerPendingCommit?: (commit: () => Promise<void>) => void;
+  /**
+   * Заранее разрешённые метаданные целей свойства-связи (иконки, цвета,
+   * начертание). Таблица «Свойства» читает их ДО сборки строк: чипы сразу
+   * получают окончательное оформление и не мелькают дефолтным, а затем
+   * «настоящим» (ошибка 7e99a712).
+   */
+  linkRefs?: ReadonlyMap<string, ThoughtRef>;
 }
 
 /**
@@ -244,6 +251,7 @@ export function buildValueEditor(opts: ValueEditorOptions): HTMLElement {
           Promise.resolve(opts.save(next)).then((ok) => ok === true),
         historyPropertyId: opts.historyPropertyId,
         extraSuggest: opts.extraSuggest,
+        linkRefs: opts.linkRefs,
       });
     case 'thought_ref':
     default:
@@ -1826,6 +1834,8 @@ export function buildLinkValueEditor(opts: {
   /** Источники подсказок вызывающего (токены отбора) — см.
    *  {@link ValueEditorOptions.extraSuggest}. */
   extraSuggest?: readonly SuggestSource[];
+  /** Заранее разрешённые метаданные целей — см. {@link ValueEditorOptions.linkRefs}. */
+  linkRefs?: ReadonlyMap<string, ThoughtRef>;
 }): HTMLElement {
   const { networkId, ownerType, ownerId, definition } = opts;
   let current: string[] = opts.values.map((edge) => edge.target_id);
@@ -1842,7 +1852,9 @@ export function buildLinkValueEditor(opts: {
 
   // Кеш метаданных целей: подписи есть в рёбрах, значок/цвета/флаги —
   // резолвом; чипы перерисовываются по готовности.
-  const refs = new Map<string, ThoughtRef>();
+  // Метаданные, собранные вызывающим ДО сборки строки (ошибка 7e99a712):
+  // чип рисуется один раз — сразу с иконкой, цветами и начертанием.
+  const refs = new Map<string, ThoughtRef>(opts.linkRefs ?? []);
   const labels = new Map<string, string>();
   for (const edge of opts.values) {
     if (edge.target_title !== null) labels.set(edge.target_id, edge.target_title);
@@ -1870,11 +1882,9 @@ export function buildLinkValueEditor(opts: {
     current = next;
     render();
     // Новая цель пришла из живого поиска/пикера одним id — подписи и стиля
-    // облачка в кеше ещё нет, чип рисуется с сырым id. Дозаполняем кеш и
-    // перерисовываем по готовности (при неудаче чип остаётся с id).
-    void resolveLinkRefs(networkId, current, refs).then(() => {
-      if (root.isConnected) render();
-    });
+    // облачка в кеше ещё нет. Дозаполняем кеш и пересобираем строку один раз,
+    // когда метаданные готовы (ошибка 7e99a712: без второго «пустого» показа).
+    refreshAfterRefs();
     void persist(current);
   };
 
@@ -1908,9 +1918,7 @@ export function buildLinkValueEditor(opts: {
       // значение и записал историю.
       current = next;
       render();
-      void resolveLinkRefs(networkId, current, refs).then(() => {
-        if (root.isConnected) render();
-      });
+      refreshAfterRefs();
     })();
   };
 
@@ -2128,11 +2136,18 @@ export function buildLinkValueEditor(opts: {
     root.append(row);
   };
 
-  // Метаданные облачков: батч-резолв недостающих, затем перерисовка (при
-  // неудаче облачко остаётся с подписью из ребра/сырым id).
-  void resolveLinkRefs(networkId, current, refs).then(() => {
-    if (root.isConnected) render();
-  });
+  /**
+   * Дозаполнить метаданные целей, которых не было при сборке чипов, и — только
+   * если такие были — пересобрать строку один раз. Метаданные, переданные
+   * вызывающим (`linkRefs`), уже здесь: лишней перерисовки «дефолтное →
+   * настоящее оформление» не происходит (ошибка 7e99a712).
+   */
+  const refreshAfterRefs = (): void => {
+    if (!current.some((id) => !refs.has(id))) return;
+    void resolveLinkRefs(networkId, current, refs).then(() => {
+      if (root.isConnected) render();
+    });
+  };
 
   // Приёмник pointer-дропа мысли (d144ef71): мысль, брошенная из карты/панели/
   // другого поля, становится значением этого свойства. Вид `link-value` —
@@ -2149,6 +2164,7 @@ export function buildLinkValueEditor(opts: {
   });
 
   render();
+  refreshAfterRefs();
   return root;
 }
 

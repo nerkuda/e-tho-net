@@ -15,9 +15,10 @@
  * «Задачи», счётчики и кнопки «Обновить»/«⋮» отдаёт компонента, а зона кладёт
  * их в свою шапку.
  *
- * **Пустая зона.** Комментарий занимает вкладку целиком: пустая панель скрывает
- * группу (`hidden`), раскладку зон пересчитывает редактор по событию
- * `etn:zone-visibility`.
+ * **Пустая зона.** Зона видима ВСЕГДА (уточнение к ошибке 7e99a712): нет
+ * задач — панель пуста, но остаётся на месте со своей шапкой и сплиттером.
+ * Скрывать/показывать группу при загрузке нельзя — это и давало прыжок
+ * раскладки при смене мысли.
  */
 
 import { div, errText } from '../lib/dom.js';
@@ -25,7 +26,6 @@ import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { notice } from '../lib/notice.js';
 import type { TaskPanelRow } from '../lib/ui/task-panel.js';
-import { taskZoneVisible } from '../lib/ui/task-panel-model.js';
 import { mountTaskList } from '../lib/ui/task-list.js';
 import {
   onCaretChange,
@@ -95,7 +95,6 @@ export function createEditorTasksSection(
     },
     actions: {
       openRowSource: (row) => void openSource(row),
-      onViewState: (state) => syncZone(host, taskZoneVisible(state)),
     },
     // Правка строки — компонента редактирования комментария (0.16.1, задача
     // cfb8cb72, пункт 1); реализация — в слое редактора.
@@ -189,17 +188,6 @@ async function openSource(row: TaskPanelRow): Promise<void> {
   } catch (err) {
     notice(t('tasks.errorOpenSource', [errText(err)]), 'error');
   }
-}
-
-/**
- * Синхронизировать видимость зоны `main.tasks`: пустая панель не показывается
- * (комментарий занимает вкладку), раскладку пересчитывает редактор по событию.
- */
-function syncZone(host: HTMLElement, visible: boolean): void {
-  const group = host.closest<HTMLElement>('.group');
-  if (group === null || group.hidden === !visible) return;
-  group.hidden = !visible;
-  group.dispatchEvent(new CustomEvent('etn:zone-visibility', { bubbles: true }));
 }
 
 /**

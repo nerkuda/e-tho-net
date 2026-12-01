@@ -435,15 +435,93 @@ describe('вкладка «Основное»: две зоны и сплитте
     }
   });
 
-  it('пустая зона «Задачи» прячется: сплиттера нет, комментарий занимает вкладку', async () => {
+  it('пустая зона «Задачи» остаётся на месте: панель пуста, раскладка не прыгает', async () => {
     const h = await setup([]);
     try {
+      // Уточнение к ошибке 7e99a712: зона видима ВСЕГДА — нет задач, значит в
+      // панели пусто, а не «панель исчезла и комментарий развернулся».
+      assert.equal(h.groups[1]!.hidden, false, 'зона «Задачи» не скрывается');
+      assert.ok(bodyOf(h.groups[1]!) !== null, 'у пустой зоны есть тело');
+      assert.equal(h.splitter.hidden, false, 'обе зоны раскрыты — сплиттер на месте');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('смена мысли сохраняет панели, сплиттер и высоты — меняется только содержимое', async () => {
+    const h = await setup([taskRow()], { commentHeight: 280 });
+    try {
+      const { store } = await import('../src/renderer/state.js');
+      const { editorInternals } = await import('../src/renderer/editor/editor.js');
+      const builds = editorInternals.paneBuildCount('main');
+      const commentBody = bodyOf(h.groups[0]!);
+      const tasksBody = bodyOf(h.groups[1]!);
+      assert.ok(commentBody !== null && tasksBody !== null);
+
+      const next = makeThought({ id: 't2', title: 'T2' });
+      store.update({
+        editorTarget: { kind: 'thought', id: 't2', thought: next },
+        focus: makeFocus(next),
+      } as any);
+      await h.settle();
+
       assert.equal(
-        h.groups[1]!.hidden,
-        true,
-        'зону без строк панель скрыла событием etn:zone-visibility',
+        (h.host.children[1] as unknown as ShimElement).querySelector('.main-tab'),
+        h.main,
+        'раскладка зон — тот же узел: вкладка не пересобрана',
       );
-      assert.equal(h.splitter.hidden, true, 'скрытая зона не имеет сплиттера');
+      const groups = (h.main.children as unknown as ShimElement[]).filter((node) =>
+        node.classList.contains('group'),
+      );
+      assert.equal(groups[0], h.groups[0], 'зона «Комментарий» — тот же узел');
+      assert.equal(groups[1], h.groups[1], 'зона «Задачи» — тот же узел');
+      const splitter = (h.main.children as unknown as ShimElement[]).find((node) =>
+        node.classList.contains('row-splitter'),
+      );
+      assert.equal(splitter, h.splitter, 'сплиттер — тот же узел');
+      assert.equal(bodyOf(groups[0]!), commentBody, 'тело комментария — тот же контейнер');
+      assert.equal(bodyOf(groups[1]!), tasksBody, 'тело задач — тот же контейнер');
+      assert.equal(
+        bodyOf(groups[0]!)!.style.height,
+        '280px',
+        'сохранённая высота зоны применена и после смены мысли',
+      );
+      assert.equal(
+        editorInternals.paneBuildCount('main'),
+        builds,
+        'смена мысли не пересобирает вкладку «Основное»',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('смена мысли сохраняет свёрнутость зоны «Задачи»', async () => {
+    const h = await setup([taskRow()]);
+    try {
+      const { store } = await import('../src/renderer/state.js');
+      const { getGroupHandle, setGroupExpanded } = await import('../src/renderer/editor/group.js');
+      assert.equal(
+        setGroupExpanded(h.groups[1] as unknown as HTMLElement, false, { persist: true }),
+        true,
+        'пользователь свернул зону задач',
+      );
+      assert.equal(h.splitter.hidden, true, 'свёрнутая зона прячет сплиттер');
+
+      const next = makeThought({ id: 't2', title: 'T2' });
+      store.update({
+        editorTarget: { kind: 'thought', id: 't2', thought: next },
+        focus: makeFocus(next),
+      } as any);
+      await h.settle();
+
+      assert.equal(
+        getGroupHandle(h.groups[1] as unknown as HTMLElement)!.collapsed(),
+        true,
+        'свёрнутость пережила смену мысли',
+      );
+      assert.equal(bodyOf(h.groups[1]!), null, 'свёрнутая зона без тела');
+      assert.equal(h.splitter.hidden, true, 'сплиттер остаётся недоступным');
     } finally {
       h.destroy();
     }

@@ -231,8 +231,8 @@
 /* --- Tab «Основное» (0.16.1, задача 710b68aa): две сворачиваемые зоны —
    комментарий и панель «Задачи», между ними вертикальный сплиттер. Раскладка
    повторяет `.links-tab`: развёрнутая группа (с телом) делит высоту вкладки,
-   свёрнутая схлопывается до заголовка; пустая панель скрыта атрибутом
-   `hidden` (событие `etn:zone-visibility` из тела панели). ---------------- */
+   свёрнутая схлопывается до заголовка. Пустая панель «Задачи» НЕ прячется
+   (ошибка 7e99a712): зона всегда на месте, без строк она просто пуста. --- */
 
 .main-tab {
   flex: 1 1 auto;
@@ -256,11 +256,6 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-}
-
-/* Пустая зона (панель «Задачи» без строк) не показывается и не держит место. */
-.main-tab > .group[hidden] {
-  display: none;
 }
 
 /* Комментарий растягивается по своей зоне; прокрутку даёт тело группы. */
@@ -1061,6 +1056,53 @@
 .group-body {
   padding: 8px 10px;
   border-top: 1px solid var(--border);
+}
+
+/* Смена содержимого зоны при переходе на другую мысль (ошибка 7e99a712):
+   сама панель остаётся на месте, содержимое меняется плавно — без «очистилось
+   и собралось заново». */
+.group-body-swap > * {
+  animation: group-body-swap-appear 0.16s ease-out;
+}
+
+@keyframes group-body-swap-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-body-swap > * {
+    animation: none;
+  }
+}
+
+/* Появление чипа значения-связи (ошибка 7e99a712): чип сразу приходит с
+   вычисленными иконкой и оформлением, а появляется плавно. */
+.link-value-field > .prop-ref-cloud {
+  animation: chip-appear 0.16s ease-out;
+}
+
+@keyframes chip-appear {
+  from {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-value-field > .prop-ref-cloud {
+    animation: none;
+  }
 }
 
 .comment-view {
