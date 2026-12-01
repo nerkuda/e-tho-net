@@ -471,6 +471,9 @@ const ESCAPE_OVERLAY_MODULES: readonly string[] = [
   'lib/month-calendar.ts',
   'editor/comment-search.ts',
   'editor/markdown-field.ts',
+  // Слои экранов (требование a5ebf4f1, задача e320c0ad): пикер сети и меню
+  // переполнения вкладок ▾N закрываются тем же реестром, что меню и диалоги.
+  'screens/tabs/picker.ts',
 ];
 
 describe('сторож: слои Escape — в общем диспетчере (ADR b420b08c)', () => {
