@@ -45,6 +45,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { stripSourceComments } from './guard-helpers.js';
+
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const KEYMAP_REL = 'lib/keymap.ts';
 
@@ -156,7 +158,7 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     count: 1,
     category: 'element',
     reason:
-      'Space/Enter на заголовке disclosure (WAI-ARIA button, требование 0f4d4571): событие принадлежит фокусируемому заголовку секции/панели и обрабатывается на нём; F6/Shift+F6 — действия реестра, исполняет диспетчер.',
+      'Space/Enter на заголовке disclosure (WAI-ARIA button, требование 0f4d4571): заголовок ПАНЕЛИ (F6) и заголовок ГРУППЫ редактора — фокусируемая кнопка, событие принадлежит ей и обрабатывается на ней; F6/Shift+F6 и Enter/Space/Ctrl+↑↓ панельного уровня — действия реестра, исполняет диспетчер, а не модуль.',
   },
   {
     file: 'lib/thought-cloud.ts',
@@ -533,6 +535,111 @@ describe('сторож: слои Escape — в общем диспетчере (
       offenders,
       [],
       'приоритет Escape разрешает только lib/keymap.ts (ADR b420b08c)',
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Ctrl+Tab и Alt+цифры — только записи реестра (задача f7a733e6).
+ *
+ * Правила, которых не было в этом стороже:
+ *  • литерал готового сочетания `Ctrl+Tab`/`Ctrl+Shift+Tab`/`Alt+<цифра>`
+ *    встречается только в записях реестра (`app.ts`, `lib/action-registry.ts`):
+ *    сравнение `event.key === 'Ctrl+Tab'` в экране — перехват мимо реестра;
+ *  • идентификаторы действий `tabs.container.*`/`tabs.switch.*` объявлены и
+ *    привязаны только в реестре `app.ts` и контексте `lib/tab-containers.ts`.
+ *
+ * Сам перехват мимо реестра невозможен без локального `keydown`-слушателя —
+ * это держит основная проверка инвентаря выше (белый список закрыт). Здесь
+ * закрывается вторая лазейка: обработчик, который ловит сочетание по строке
+ * клавиши на уже разрешённом слушателе.
+ * ------------------------------------------------------------------ */
+
+/** Готовое сочетание как литерал: `'Ctrl+Tab'`, `'Alt+3'`, `'Ctrl+Shift+Tab'`. */
+const TAB_CHORD_LITERAL = /['"`](?:Ctrl\+Shift\+Tab|Ctrl\+Tab|Alt\+[1-9])['"`]/;
+
+/** Файлы записей реестра: здесь литерал сочетания — объявление, не перехват. */
+const TAB_CHORD_REGISTRY_FILES = new Set(['app.ts', 'lib/action-registry.ts']);
+
+/** Нарушения правила «литерал Ctrl+Tab/Alt+цифры — только запись реестра». */
+function tabChordLiteralProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, source] of sources) {
+    if (TAB_CHORD_REGISTRY_FILES.has(rel)) continue;
+    if (TAB_CHORD_LITERAL.test(stripSourceComments(source))) {
+      problems.push(`${rel}: литерал Ctrl+Tab/Alt+цифры вне записи реестра`);
+    }
+  }
+  return problems;
+}
+
+/** Действия навигации по вкладкам: id в объявлении реестра или привязке контекста. */
+const TAB_ACTION_ID =
+  /(?:id\s*:\s*|binding\(\s*)[`'"](tabs\.(?:container|switch)\.[A-Za-z0-9.${} +]+)[`'"]/g;
+
+/** Файлы, где живут записи и привязки вкладок: реестр и контекст. */
+const TAB_ACTION_FILES = new Set(['app.ts', 'lib/tab-containers.ts']);
+
+/** Нарушения правила «действия вкладок — только реестр и контекст». */
+function tabActionOwnerProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, source] of sources) {
+    if (TAB_ACTION_FILES.has(rel)) continue;
+    for (const match of stripSourceComments(source).matchAll(TAB_ACTION_ID)) {
+      problems.push(
+        `${rel}: действие ${match[1]!} — только реестр app.ts и контекст tab-containers`,
+      );
+    }
+  }
+  return problems;
+}
+
+describe('сторож: Ctrl+Tab и Alt+цифры — только записи реестра', () => {
+  it('литерал сочетания живёт только в записях реестра', () => {
+    const problems = tabChordLiteralProblems(SOURCES);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('действия вкладок объявлены и привязаны в реестре и контексте', () => {
+    const problems = tabActionOwnerProblems(SOURCES);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('детекторы краснеют на ручном перехвате сочетания и на втором объявлении действия', () => {
+    assert.deepEqual(
+      tabChordLiteralProblems(
+        new Map([
+          ['app.ts', "defaultChords: ['Ctrl+Tab'],"],
+          ['lib/action-registry.ts', "['tabs.switch.next', 'Ctrl+Shift+Tab'],"],
+        ]),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      tabChordLiteralProblems(
+        new Map([['screens/evil.ts', "if (event.key === 'Ctrl+Tab') cycle();"]]),
+      ),
+      ['screens/evil.ts: литерал Ctrl+Tab/Alt+цифры вне записи реестра'],
+    );
+    assert.deepEqual(
+      tabChordLiteralProblems(new Map([['screens/evil.ts', "if (e.key === 'Alt+3') pick(3);"]])),
+      ['screens/evil.ts: литерал Ctrl+Tab/Alt+цифры вне записи реестра'],
+    );
+
+    assert.deepEqual(
+      tabActionOwnerProblems(
+        new Map([
+          ['app.ts', 'id: `tabs.container.${slot + 1}`,'],
+          ['lib/tab-containers.ts', 'binding(`tabs.container.${slot + 1}`, run),'],
+        ]),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      tabActionOwnerProblems(new Map([['screens/evil.ts', "binding('tabs.switch.next', run),"]])),
+      [
+        'screens/evil.ts: действие tabs.switch.next — только реестр app.ts и контекст tab-containers',
+      ],
     );
   });
 });

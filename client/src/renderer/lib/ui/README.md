@@ -78,6 +78,31 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
     меню «Переместить выше/ниже» в один колбэк `onMove(from, to)`. Локальные
     DnD-обработчики и собственные Alt-обработчики перестановки запрещены
     (сторож `guard-row-reorder`, ADR `cce0ce7c`).
+13. **Каретка — ровно одна на активное окно.** Состояние «текущий элемент»
+    держит только `lib/ui/current-element.ts`. Контейнер каретки объявляют
+    фасады `lib/ui/**` и три поверхности со своим roving-списком (панель
+    «Задачи», панель выделения, `lib/month-calendar.ts`); экран не заводит
+    своё состояние «текущий» (`cursorId`/`currentId`) и не ставит
+    `aria-activedescendant`. Курсорная рамка `.kbd-cursor` — только карта
+    (`canvas/kbd-nav.ts`) и дерево «Структур»: по ADR `d99c9d78` п. 4 на карте
+    каретка ИСПОЛНЯЕТСЯ курсорной рамкой, третьего вида рамки нет (сторож
+    `guard-nav-caret`, требования `0a3a15d4`, `85770e64`).
+14. **Панель — регион с подписью.** `role="region"` ставит только
+    `declarePanel` (`panel-nav.ts`); каждый вызов передаёт `labelKey`, подпись
+    берётся из словаря. Декоративных регионов нет; заголовок группы/секции —
+    кнопка disclosure, не регион; свёрнутое тело недостижимо в Tab (inert)
+    (сторожа `guard-panel-nav`, `guard-screen-panels`, требование `cced8e02`).
+15. **Панельный уровень — только `panel-nav.ts`.** Рамку `ui-panel-current`
+    ставит и снимает только фасад, правило — одно в `panel-nav.css`;
+    Enter/Space/Escape/стрелки панельного уровня и прыжки `panel.jump.*` —
+    записи реестра и привязки `binding(...)`, локальных `keydown` в экранах нет
+    (сторож `guard-panel-nav`, ADR `5480424c`).
+16. **F6, Ctrl+Tab и Alt+цифры — записи реестра.** Литерал
+    `F6`/`Shift+F6`/`Ctrl+Tab`/`Alt+<цифра>` встречается только в записях
+    реестра (`app.ts`, `lib/action-registry.ts`) и словарях; действия
+    `panel.*` и `tabs.container.*`/`tabs.switch.*` объявлены и привязаны в
+    реестре и контексте (сторожа `guard-keymap-single-point`,
+    `guard-panel-nav`).
 
 ## Каталог компонентов
 
@@ -198,5 +223,10 @@ CSS фасадов. Порядок внутри `register.ts` значим (см
 `guard-ui-licenses`, `guard-ui-dialog`, `guard-ui-icons`, `guard-keyed-lists`,
 `guard-list-nav`, `guard-drag-channel`, `guard-caret-module` (навигационная
 каретка: зависимости модуля `current-element.ts`, отсутствие перехвата клавиш,
-единственность класса `.ui-caret-frame`), `guard-keymap-single-point` (F6/Shift+F6
-и Space/Enter на заголовке панели — через диспетчер/элемент-scoped обработчик).
+единственность класса `.ui-caret-frame`), `guard-nav-caret` (единственный
+владелец контейнера каретки и `aria-activedescendant`, курсорная рамка только
+у карты и дерева), `guard-panel-nav` (регион и подпись панели, рамка панельного
+уровня, клавиши панельного уровня и прыжки — только реестр), `guard-screen-panels`
+(объявление и снятие панелей экранов), `guard-keymap-single-point` (F6/Shift+F6,
+Ctrl+Tab и Alt+цифры — записи реестра; Space/Enter на заголовке панели и группы —
+через диспетчер/элемент-scoped обработчик).

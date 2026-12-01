@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const PANEL_NAV_REL = 'lib/ui/panel-nav.ts';
@@ -254,6 +254,324 @@ describe('guard-panel-nav: клавиши панельного уровня', ()
           `bindings: [binding('panel.escape', run)];`,
       ).some((problem) => problem.includes('без привязки')),
       'действие без привязки обязано краснить',
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Регион панели, F6 и прыжки — единственная точка (задача f7a733e6).
+ *
+ * Правила, которых не было в других сторожах:
+ *  • `role="region"` в рендерере ставит только `declarePanel` (`panel-nav.ts`):
+ *    декоративный регион или регион на заголовке группы — второй ориентир
+ *    в обход дерева панелей (требование cced8e02);
+ *  • каждый вызов `declarePanel` передаёт `labelKey` — панель без доступной
+ *    подписи не объявляется (требование cced8e02);
+ *  • литерал `F6`/`Shift+F6` живёт только в записях реестра (`app.ts`) и
+ *    словарях: экранный обработчик `event.key === 'F6'` обходит реестр;
+ *  • идентификаторы действий `panel.*` объявлены и привязаны только в
+ *    `panel-nav.ts` (панельный уровень) и `app.ts` (F6 и прыжки);
+ *  • прыжки `panel.jump.*` — только записи реестра `app.ts`, каждая с
+ *    привязкой `binding(...)`; ключи подписи — в словарях.
+ *
+ * Не дублируется (покрыто другими сторожами): подписи трёх словарей у
+ * экранных панелей и снятие панели в teardown — `guard-screen-panels`;
+ * поведение региона и inert свёрнутого тела — `panel-nav.test.ts`;
+ * единая точка перехвата клавиш — `guard-keymap-single-point`.
+ * ------------------------------------------------------------------ */
+
+const REGION_OWNER = PANEL_NAV_REL;
+
+/** Регион объявляется только фасадом: три формы установки роли. */
+const REGION_ATTRIBUTE =
+  /(?:setAttribute\(\s*['"]role['"]\s*,\s*['"]region['"]\s*\)|\.role\s*=\s*['"]region['"]|role\s*=\s*['"]region['"])/;
+
+/** Литерал клавиши F6 (в реестре записывается массивом `defaultChords`). */
+const F6_LITERAL = /(['"`])(?:Shift\+)?F6\1/;
+
+/** Файлы, где литералы F6 — записи реестра и словари, а не обработчики. */
+const F6_ALLOWED_FILES = new Set(['app.ts']);
+/** Редактор сочетаний: группы действий для списка настройки, не обработчик. */
+const JUMP_EDITOR_REL = 'lib/shortcut-editor.ts';
+const LOCALES_PREFIX = 'lib/locales/';
+
+/** Модуль словаря локализации: текст клавиши, не обработчик. */
+function isLocaleFile(rel: string): boolean {
+  return rel.startsWith(LOCALES_PREFIX);
+}
+
+/** Нарушения правила «region ставит только declarePanel». */
+function regionOwnershipProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, text] of sources) {
+    if (rel === REGION_OWNER) continue;
+    if (REGION_ATTRIBUTE.test(stripSourceComments(text))) {
+      problems.push(`${rel}: role="region" ставит только ${REGION_OWNER} (declarePanel)`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Аргументы-объекты всех вызовов `declarePanel({...})`. Скобки считаются по
+ * тексту: в спецификации панели нет ни строк с фигурными скобками, ни вложенных
+ * блоков, поэтому балансировка по символам точна (это держит отдельная проверка
+ * «вызовы найдены»).
+ */
+function declarePanelCalls(code: string): string[] {
+  const calls: string[] = [];
+  for (const match of code.matchAll(/\bdeclarePanel\s*\(\s*\{/g)) {
+    const start = (match.index ?? 0) + match[0].length - 1;
+    let depth = 0;
+    let index = start;
+    for (; index < code.length; index += 1) {
+      const char = code[index];
+      if (char === '{') depth += 1;
+      else if (char === '}') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+    calls.push(code.slice(start, Math.min(index + 1, code.length)));
+  }
+  return calls;
+}
+
+/** Нарушения правила «у каждого declarePanel есть labelKey, фасад ставит подпись». */
+function declarePanelLabelProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, text] of sources) {
+    if (rel === PANEL_NAV_REL) continue;
+    const code = stripSourceComments(text);
+    for (const call of declarePanelCalls(code)) {
+      if (!/labelKey\s*:/.test(call)) {
+        problems.push(`${rel}: declarePanel без labelKey — панель без доступной подписи`);
+      }
+    }
+  }
+  const facade = stripSourceComments(sources.get(PANEL_NAV_REL) ?? '');
+  if (!/setAttribute\(\s*'aria-label'\s*,\s*t\(\s*spec\.labelKey\s*\)/.test(facade)) {
+    problems.push(`${PANEL_NAV_REL}: declarePanel не ставит aria-label из labelKey`);
+  }
+  return problems;
+}
+
+/** Нарушения правила «литерал F6 — только реестр и словари». */
+function f6LiteralProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, text] of sources) {
+    if (F6_ALLOWED_FILES.has(rel) || isLocaleFile(rel)) continue;
+    if (F6_LITERAL.test(stripSourceComments(text))) {
+      problems.push(`${rel}: литерал F6 вне записей реестра (app.ts) и словарей`);
+    }
+  }
+  return problems;
+}
+
+/** Нарушения правила «действия panel.* — только записи реестра». */
+function panelActionOwnerProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, text] of sources) {
+    if (rel === PANEL_NAV_REL || rel === 'app.ts') continue;
+    const code = stripSourceComments(text);
+    const ids = [...code.matchAll(/(?:id\s*:\s*|binding\(\s*)'(panel\.[A-Za-z.]+)'/g)].map(
+      (match) => match[1]!,
+    );
+    for (const id of ids) {
+      problems.push(`${rel}: действие ${id} — только запись реестра (${PANEL_NAV_REL}/app.ts)`);
+    }
+  }
+  return problems;
+}
+
+/** Нарушения правила «прыжок panel.jump.* — запись реестра с привязкой». */
+function jumpRegistryProblems(appSource: string): string[] {
+  const code = stripSourceComments(appSource);
+  const ids = [...code.matchAll(/id\s*:\s*'(panel\.jump\.[A-Za-z.]+)'/g)].map((match) => match[1]!);
+  const bound = [...code.matchAll(/binding\(\s*'(panel\.jump\.[A-Za-z.]+)'/g)].map(
+    (match) => match[1]!,
+  );
+  const problems: string[] = [];
+  if (ids.length === 0) problems.push('app.ts: нет записей реестра panel.jump.*');
+  for (const id of ids) {
+    if (!bound.includes(id)) problems.push(`app.ts: прыжок ${id} без binding(...)`);
+  }
+  for (const id of bound) {
+    if (!ids.includes(id)) problems.push(`app.ts: привязка ${id} без записи реестра`);
+  }
+  return problems;
+}
+
+/**
+ * Нарушения правила «panel.jump.* вне реестра не упоминается». Кроме реестра
+ * прыжков строку знает только редактор сочетаний — он группирует те же действия
+ * для списка настройки (состав сверяется отдельной проверкой).
+ */
+function jumpLiteralProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, text] of sources) {
+    if (rel === 'app.ts' || rel === JUMP_EDITOR_REL || isLocaleFile(rel)) continue;
+    if (/panel\.jump/.test(stripSourceComments(text))) {
+      problems.push(`${rel}: panel.jump.* — только записи реестра app.ts и словари`);
+    }
+  }
+  return problems;
+}
+
+describe('guard-panel-nav: регион и подпись панели', () => {
+  const sources = readAll(['.ts']);
+
+  it('role="region" ставит только declarePanel в panel-nav.ts', () => {
+    const problems = regionOwnershipProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('каждый declarePanel передаёт labelKey, подпись ставится фасадом', () => {
+    const problems = declarePanelLabelProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('заголовок группы — кнопка disclosure, не регион', () => {
+    const code = stripSourceComments(
+      fs.readFileSync(path.join(RENDERER, 'lib', 'ui', 'collapsible.ts'), 'utf8'),
+    );
+    assert.match(code, /header\.setAttribute\(\s*'role'\s*,\s*'button'\s*\)/);
+    assert.equal(
+      REGION_ATTRIBUTE.test(code),
+      false,
+      'заголовок группы/секции не объявляется регионом — регион только у панели',
+    );
+  });
+
+  it('детекторы региона краснеют на декоративном регионе и на панели без подписи', () => {
+    assert.deepEqual(
+      regionOwnershipProblems(
+        new Map([
+          [PANEL_NAV_REL, "root.setAttribute('role', 'region');"],
+          ['screens/evil.ts', "box.setAttribute('role', 'region');"],
+        ]),
+      ),
+      ['screens/evil.ts: role="region" ставит только lib/ui/panel-nav.ts (declarePanel)'],
+    );
+
+    const facade: [string, string] = [
+      PANEL_NAV_REL,
+      "root.setAttribute('aria-label', t(spec.labelKey));",
+    ];
+    assert.deepEqual(
+      declarePanelLabelProblems(
+        new Map([
+          facade,
+          ['screens/ok.ts', "declarePanel({ id: 'x', labelKey: 'panel.x', root });"],
+        ]),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      declarePanelLabelProblems(
+        new Map([facade, ['screens/evil.ts', "declarePanel({ id: 'x', root });"]]),
+      ),
+      ['screens/evil.ts: declarePanel без labelKey — панель без доступной подписи'],
+    );
+    assert.ok(
+      declarePanelLabelProblems(
+        new Map([['screens/evil.ts', "declarePanel({ id: 'x', labelKey: 'panel.x' });"]]),
+      ).some((problem) => problem.includes('aria-label')),
+      'потеря подписи в фасаде обязана краснить',
+    );
+  });
+});
+
+describe('guard-panel-nav: F6 и прыжки — единственная точка', () => {
+  const sources = readAll(['.ts']);
+
+  it('литерал F6 живёт только в записях реестра и словарях', () => {
+    const problems = f6LiteralProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('действия panel.* объявлены и привязаны только в реестре', () => {
+    const problems = panelActionOwnerProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('каждый прыжок panel.jump.* — запись реестра с привязкой', () => {
+    const app = fs.readFileSync(path.join(RENDERER, 'app.ts'), 'utf8');
+    const problems = jumpRegistryProblems(app);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('panel.jump.* вне реестра не упоминается', () => {
+    const problems = jumpLiteralProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('редактор сочетаний перечисляет ровно те прыжки, что есть в реестре', () => {
+    const app = fs.readFileSync(path.join(RENDERER, 'app.ts'), 'utf8');
+    const editor = fs.readFileSync(path.join(RENDERER, JUMP_EDITOR_REL), 'utf8');
+    const registry = [...app.matchAll(/id\s*:\s*'(panel\.jump\.[A-Za-z.]+)'/g)].map(
+      (match) => match[1]!,
+    );
+    const listed = [...editor.matchAll(/'(panel\.jump\.[A-Za-z.]+)'/g)].map((match) => match[1]!);
+    assert.deepEqual(
+      [...new Set(listed)].sort(),
+      [...new Set(registry)].sort(),
+      'группа «прыжки» редактора сочетаний обязана совпадать с реестром app.ts',
+    );
+  });
+
+  it('детекторы F6 и прыжков краснеют на экранном обработчике и забытой привязке', () => {
+    assert.deepEqual(
+      f6LiteralProblems(
+        new Map([
+          ['app.ts', "defaultChords: ['F6'],"],
+          ['lib/locales/ru.ts', "'keymap.key.f6': 'F6',"],
+        ]),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      f6LiteralProblems(new Map([['screens/evil.ts', "if (event.key === 'F6') go();"]])),
+      ['screens/evil.ts: литерал F6 вне записей реестра (app.ts) и словарей'],
+    );
+
+    assert.deepEqual(
+      panelActionOwnerProblems(
+        new Map([
+          [PANEL_NAV_REL, "id: 'panel.enter',"],
+          ['app.ts', "id: 'panel.next',"],
+          ['screens/evil.ts', "id: 'panel.enter',"],
+        ]),
+      ),
+      [
+        'screens/evil.ts: действие panel.enter — только запись реестра (lib/ui/panel-nav.ts/app.ts)',
+      ],
+    );
+
+    assert.deepEqual(
+      jumpRegistryProblems("id: 'panel.jump.feed',\nbinding('panel.jump.feed', () => go());"),
+      [],
+    );
+    assert.deepEqual(
+      jumpRegistryProblems("id: 'panel.jump.feed',\nbinding('panel.jump.search', () => go());"),
+      [
+        'app.ts: прыжок panel.jump.feed без binding(...)',
+        'app.ts: привязка panel.jump.search без записи реестра',
+      ],
+    );
+    assert.ok(
+      jumpRegistryProblems('const x = 1;').some((problem) => problem.includes('нет записей')),
+      'потеря всех прыжков обязана краснить',
+    );
+    assert.deepEqual(
+      jumpLiteralProblems(
+        new Map([
+          ['app.ts', "id: 'panel.jump.feed',"],
+          [JUMP_EDITOR_REL, "'panel.jump.feed',"],
+          ['screens/evil.ts', "runAction('panel.jump.feed');"],
+        ]),
+      ),
+      ['screens/evil.ts: panel.jump.* — только записи реестра app.ts и словари'],
     );
   });
 });
