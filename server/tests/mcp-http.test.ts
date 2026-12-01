@@ -319,6 +319,10 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
         payload: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} },
       });
       assert.equal(bogusSession.statusCode, 404);
+      // Каноническое тело отказа: по нему клиент понимает, что нужен re-initialize.
+      const bogusError = bogusSession.json().error as { code?: string; message?: string };
+      assert.equal(bogusError.code, 'NOT_FOUND');
+      assert.match(bogusError.message ?? '', /re-run initialize/);
     } finally {
       await closeHttpContext(ctx);
     }
@@ -359,6 +363,7 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
         headers: { authorization: `Bearer ${ctx.adminKey}`, 'mcp-session-id': sessionId },
       });
       assert.equal(repeat.statusCode, 404, repeat.body);
+      assert.equal(repeat.json().error.code, 'NOT_FOUND', repeat.body);
 
       const reused = await ctx.app.inject({
         method: 'POST',
@@ -372,6 +377,7 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
         payload: { jsonrpc: '2.0', id: 21, method: 'tools/list', params: {} },
       });
       assert.equal(reused.statusCode, 404, reused.body);
+      assert.equal(reused.json().error.code, 'NOT_FOUND', reused.body);
 
       const unknown = await ctx.app.inject({
         method: 'DELETE',
@@ -441,6 +447,7 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
         'mcp-session-id': sessionId,
       });
       assert.equal(repeat.status, 404, repeat.text);
+      assert.match(repeat.text, /"code":"NOT_FOUND"/);
 
       const reused = await call(
         'POST',
@@ -453,6 +460,7 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
         JSON.stringify({ jsonrpc: '2.0', id: 22, method: 'tools/list', params: {} }),
       );
       assert.equal(reused.status, 404, reused.text);
+      assert.match(reused.text, /"code":"NOT_FOUND"/);
 
       const unknown = await call('DELETE', {
         authorization: `Bearer ${ctx.adminKey}`,
@@ -462,6 +470,97 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
     } finally {
       listener.closeAllConnections();
       await new Promise<void>((resolve) => listener.close(() => resolve()));
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('ответ на POST приходит телом того же запроса, а GET SSE-поток пуст (enableJsonResponse)', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      await ctx.app.listen({ host: '127.0.0.1', port: 0 });
+      const address = ctx.app.server.address();
+      assert.ok(address !== null && typeof address !== 'string', 'expected a listening port');
+      const base = `http://127.0.0.1:${address.port}/mcp`;
+
+      const init = await fetch(base, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify(initializeBody()),
+      });
+      const initText = await init.text();
+      assert.equal(init.status, 200, initText);
+      const sessionId = init.headers.get('mcp-session-id');
+      assert.ok(sessionId !== null && sessionId !== '', 'expected Mcp-Session-Id');
+
+      // Стоячий GET SSE-поток сессии — канал server-initiated сообщений.
+      const abort = new AbortController();
+      const chunks: string[] = [];
+      let readLoop: Promise<void> = Promise.resolve();
+      try {
+        const sse = await fetch(base, {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${ctx.adminKey}`,
+            accept: 'text/event-stream',
+            'mcp-session-id': sessionId,
+          },
+          signal: abort.signal,
+        });
+        assert.equal(sse.status, 200);
+        assert.match(sse.headers.get('content-type') ?? '', /^text\/event-stream/);
+        const reader = sse.body?.getReader();
+        readLoop = (async () => {
+          if (reader === undefined) return;
+          const decoder = new TextDecoder();
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              chunks.push(decoder.decode(value));
+            }
+          } catch {
+            // Поток оборван abort'ом — ожидаемо.
+          }
+        })();
+
+        const call = await fetch(base, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${ctx.adminKey}`,
+            'mcp-session-id': sessionId,
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 7,
+            method: 'tools/call',
+            params: {
+              name: 'etn.thoughts.get',
+              arguments: { network_id: ctx.networkId, thought_id: ctx.homeId },
+            },
+          }),
+        });
+        const callText = await call.text();
+        assert.equal(call.status, 200, callText);
+        assert.match(call.headers.get('content-type') ?? '', /^application\/json/);
+        const payload = JSON.parse(callText) as { id?: unknown; result?: unknown };
+        assert.equal(payload.id, 7, callText);
+        assert.ok('result' in payload, callText);
+
+        // Даём серверу возможность что-то отправить в GET-поток.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      } finally {
+        // Обрыв стоячего потока до закрытия приложения: иначе close() ждёт соединение.
+        abort.abort();
+        await readLoop;
+      }
+      assert.equal(chunks.join(''), '', 'ответы на запросы не должны уходить в GET SSE-поток');
+    } finally {
       await closeHttpContext(ctx);
     }
   });
