@@ -83,6 +83,7 @@ import {
   type SavedFilterRow,
 } from '../../lib/saved-filter-controller.js';
 import { registerThoughtDropField } from '../../lib/thought-drop.js';
+import { captureFocusWithin } from '../../lib/focus-keep.js';
 import { getRtStatus, store } from '../../state.js';
 
 /** Filter-panel width limits, px (the splitter drag clamps to this range). */
@@ -748,6 +749,9 @@ function registryWithSides(): Map<string, NetworkProperty> {
 /** Rebuilds the whole panel from `state` — единый редактор + футер. */
 function renderPanel(): void {
   if (host === null) return;
+  // Пересборка не должна выбрасывать каретку из панели (ошибка 81b328ce):
+  // прыжок Ctrl+Shift+O, попавший в окно поздней пересборки, терял фокус.
+  const restoreFocus = captureFocusWithin(host);
   // Пересборка = размонтирование прежнего редактора: снять подписки и
   // клавиатурные контексты дерева, иначе реестр диспетчера клавиш копит
   // объявления.
@@ -801,6 +805,7 @@ function renderPanel(): void {
     buttons: { extra: footerExtraButtons() },
   });
   host.append(editor.root);
+  restoreFocus?.();
 }
 
 /** Кнопки места: массовые команды и выбор сохранённого отбора. */

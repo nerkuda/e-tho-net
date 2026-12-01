@@ -84,6 +84,7 @@ import {
   type SavedFilterRow,
 } from '../../lib/saved-filter-controller.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
+import { captureFocusWithin } from '../../lib/focus-keep.js';
 import type { SuggestEntry, SuggestSource } from '../../lib/suggest-dropdown.js';
 import { getRtStatus, store } from '../../state.js';
 import {
@@ -1119,6 +1120,8 @@ function orderControl(): HTMLElement {
 /** Собирает и перерисовывает панель из текущего состояния. */
 function renderPanel(): void {
   if (!mounted || panel === null) return;
+  // Пересборка не должна выбрасывать каретку из панели (ошибка 81b328ce).
+  const restoreFocus = captureFocusWithin(panel);
   // Пересборка = размонтирование прежнего редактора: снять подписки и
   // клавиатурные контексты дерева, иначе реестр `lib/keymap` копит объявления.
   editor?.destroy();
@@ -1180,6 +1183,7 @@ function renderPanel(): void {
     buttons: { extra: footerExtraButtons() },
   });
   panel.append(editor.root);
+  restoreFocus?.();
 }
 
 /** Кнопки места: выбор сохранённого отбора. */

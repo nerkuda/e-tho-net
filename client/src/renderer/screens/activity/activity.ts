@@ -42,6 +42,7 @@ import { operationError } from '../../lib/ui/messages.js';
 import { loadingState } from '../../lib/ui/empty-state.js';
 import { createTable, type TableHandle } from '../../lib/ui/table.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
+import { captureFocusWithin } from '../../lib/focus-keep.js';
 import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { etn } from '../../lib/etn.js';
 import { resolveThoughtRefs } from '../../lib/thought-ref-batch.js';
@@ -588,6 +589,8 @@ let filterEditor: FilterEditorHandle | null = null;
  * (`occurred_at_ms DESC`).
  */
 function mountFilterPanel(area: HTMLElement): void {
+  // Пересборка не должна выбрасывать каретку из панели (ошибка 81b328ce).
+  const restoreFocus = captureFocusWithin(area);
   const data: FilterTreeData = {
     registry: new Map(),
     linkTypes: store.state.linkTypes,
@@ -674,6 +677,7 @@ function mountFilterPanel(area: HTMLElement): void {
   });
   filterEditor = editor;
   area.replaceChildren(editor.root);
+  restoreFocus?.();
 }
 
 /**

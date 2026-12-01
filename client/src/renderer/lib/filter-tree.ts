@@ -118,6 +118,7 @@ import { svgIcon, type IconName } from './ui/icon.js';
 import { openPopover, type PopoverHandle } from './ui/popover.js';
 import { toggleButton } from './ui/toggle.js';
 import { t } from './i18n.js';
+import { captureFocusWithin } from './focus-keep.js';
 
 // ---------------------------------------------------------------------------
 // Тона вложенности (требование 5ef1bce1)
@@ -2033,12 +2034,19 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
 
   const render = (): void => {
     const focusPath = chipsInputPathBeforeRender();
+    // Полная перерисовка не должна выбрасывать каретку (ошибка 81b328ce):
+    // живой справочник свойств обновляет дерево в фоне, и без снимка фокус
+    // уходил в body — прыжок Ctrl+Shift+O «не срабатывал», набор в строке
+    // условия обрывался. Частные случаи ниже (чип значения, перенос строки
+    // клавиатурой) ставят фокус точнее и потому идут после.
+    const restoreFocus = captureFocusWithin(root);
     clear(root);
     fixers.clear();
     issueMap = [...(ctx.issues?.() ?? [])];
     const title = ctx.title ?? filterTreeTitle(ctx.profile);
     root.append(el('div', 'ft-title', title));
     root.append(renderGroup([], 0));
+    restoreFocus?.();
     restoreChipsInputFocus(focusPath);
     // Клавиатурный перенос: вернуть фокус строке на её новом месте.
     if (pendingItemFocusPath !== null) {
