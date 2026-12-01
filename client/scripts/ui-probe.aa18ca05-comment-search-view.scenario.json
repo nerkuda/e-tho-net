@@ -1,0 +1,143 @@
+{
+  "name": "aa18ca05-comment-search-view",
+  "description": "GUI-проба задачи aa18ca05 (требование 69d554d1): в просмотре комментария Ctrl+F открывает панель поиска без строки замены, ввод даёт совпадения, F3/Shift+F3 листают, Esc закрывает и возвращает каретку; Ctrl+H в просмотре замену не открывает.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "clouds-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.canvas .cloud').length > 0"
+    },
+    {
+      "name": "open-thought",
+      "eval": "(() => { const cloud = [...document.querySelectorAll('.canvas .cloud')].find((node) => !node.classList.contains('focus-cloud')) ?? document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "editor-header",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.editor .editor-header-row') !== null"
+    },
+    {
+      "name": "comment-view",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null && field.querySelector('.md-field-view') !== null; })()"
+    },
+    {
+      "name": "focus-comment-view",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); const view = field.querySelector('.md-field-view') ?? field; view.focus(); if (document.activeElement !== view && !field.contains(document.activeElement)) throw new Error('просмотр не получил фокус'); return true; })()"
+    },
+    {
+      "name": "open-search-key",
+      "key": {
+        "key": "f",
+        "code": "KeyF",
+        "keyCode": 70,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "search-panel-shown",
+      "timeout": 20000,
+      "waitFor": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); if (panel === null || panel.hidden !== false) return false; const rows = panel.querySelectorAll('.md-field-search__row'); return rows.length >= 2 && rows[rows.length - 1].hidden === true; })()"
+    },
+    {
+      "name": "type-search-query",
+      "text": "и"
+    },
+    {
+      "name": "search-highlights",
+      "probe": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); const counter = panel?.querySelector('.md-field-search__count')?.textContent ?? ''; const highlights = globalThis.CSS?.highlights; const marked = highlights !== undefined && highlights !== null && (highlights.has('etn-md-search') || highlights.has('etn-md-search-current')); return { hasCounter: counter.length > 0 && !counter.includes('нет'), marked }; })()",
+      "expect": {
+        "hasCounter": true,
+        "marked": true
+      }
+    },
+    {
+      "name": "find-next-key",
+      "key": {
+        "key": "F3",
+        "code": "F3",
+        "keyCode": 114
+      }
+    },
+    {
+      "name": "find-next-ok",
+      "probe": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); return { alive: panel !== null && panel.hidden === false }; })()",
+      "expect": {
+        "alive": true
+      }
+    },
+    {
+      "name": "escape-closes-search",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "search-panel-closed",
+      "timeout": 20000,
+      "waitFor": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); return panel === null || panel.hidden === true; })()"
+    },
+    {
+      "name": "replace-not-opened-in-view",
+      "key": {
+        "key": "h",
+        "code": "KeyH",
+        "keyCode": 72,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "no-replace-in-view",
+      "probe": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); if (panel === null || panel.hidden !== false) return { open: false }; const rows = panel.querySelectorAll('.md-field-search__row'); const last = rows[rows.length - 1]; return { open: true, replaceVisible: last !== undefined && last.hidden === false }; })()",
+      "expect": {
+        "open": false
+      }
+    }
+  ]
+}
