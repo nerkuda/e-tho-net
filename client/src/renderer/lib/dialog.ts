@@ -1266,8 +1266,6 @@ export function promptDialog(title: string, label: string, initial = ''): Promis
     const body = div('form-stack');
     body.append(row);
 
-    /** Закрывающая функция каркаса — нужна обработчику Enter. */
-    let closeSelf: (() => void) | null = null;
     let settled = false;
     /**
      * Единственная точка завершения промиса. Промис обязан резолвиться на
@@ -1280,7 +1278,7 @@ export function promptDialog(title: string, label: string, initial = ''): Promis
       settled = true;
       resolve(value);
     };
-    closeSelf = showDialog({
+    showDialog({
       title,
       size: 's',
       body,
@@ -1295,16 +1293,12 @@ export function promptDialog(title: string, label: string, initial = ''): Promis
       // Esc и × — отмена: контракт «`null` on cancel», ровно как по кнопке
       // «Отмена» (ошибка e0360076).
       onClose: () => finish(null),
+      // Enter в поле — только ввод: диалог подтверждается Ctrl+Enter через
+      // реестр каркаса (требование c33960cd, ошибка 2df24ed4), а не нативным
+      // сабмитом поля.
       onMount: () => {
         input.focus();
         input.select();
-        input.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            finish(input.value);
-            closeSelf?.();
-          }
-        });
       },
     });
   });

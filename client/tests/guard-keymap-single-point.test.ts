@@ -119,13 +119,6 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
 
   // --- element: клавиатурный контракт самого виджета ------------------------
   {
-    file: 'lib/dialog.ts',
-    count: 1,
-    category: 'element',
-    reason:
-      'Enter в поле ввода каркаса диалога (промпт): событие принадлежит фокусируемому элементу и обрабатывается на нём; шорткаты каркаса (Escape, Ctrl+Enter, Shift+Enter, Ctrl+Shift+Enter, Tab, стрелки) переведены в контекст диспетчера (задача 103d39f5).',
-  },
-  {
     file: 'lib/suggest-dropdown.ts',
     count: 1,
     category: 'element',

@@ -207,3 +207,62 @@ describe('confirmDialog: отмена любым путём закрытия (e0
     assert.equal(value, false, 'кнопка отмены — false');
   });
 });
+
+/**
+ * Модель подтверждения диалогов (требование c33960cd, ошибка 2df24ed4):
+ * Enter в однострочном поле — только ввод, подтверждает Ctrl+Enter из реестра
+ * каркаса. Нажатие идёт через диспетчер сочетаний, как в живом клиенте.
+ */
+function pressEnter(overrides: { ctrlKey?: boolean } = {}): void {
+  const event = {
+    key: 'Enter',
+    repeat: false,
+    ctrlKey: overrides.ctrlKey ?? false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    defaultPrevented: false,
+    preventDefault: () => {
+      event.defaultPrevented = true;
+    },
+  };
+  pressThroughDispatcher(event);
+}
+
+describe('promptDialog: подтверждение Ctrl+Enter (c33960cd)', () => {
+  it('Enter в поле не подтверждает и не закрывает диалог', async () => {
+    installShim();
+    const done = promptDialog('Вопрос', 'Поле', 'старт');
+    const backdrop = openBackdrop();
+    const input = backdrop.querySelector('input');
+    assert.ok(input !== null, 'в диалоге есть поле ввода');
+    input!.value = 'итог';
+    input!.emit('keydown', {
+      key: 'Enter',
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    const { settled } = await resolvesTo(done);
+    assert.equal(settled, false, 'Enter не резолвит промис');
+    assert.equal(body().children.length, 1, 'диалог остался открыт');
+    assert.equal(input!.value, 'итог', 'введённое значение сохранилось');
+  });
+
+  it('Ctrl+Enter подтверждает диалог введённым значением', async () => {
+    installShim();
+    const done = promptDialog('Вопрос', 'Поле', 'старт');
+    const backdrop = openBackdrop();
+    const input = backdrop.querySelector('input');
+    assert.ok(input !== null, 'в диалоге есть поле ввода');
+    input!.value = 'итог';
+    pressEnter({ ctrlKey: true });
+    const { value } = await resolvesTo(done);
+    assert.equal(value, 'итог', 'Ctrl+Enter отдаёт введённый текст');
+    assert.equal(body().children.length, 0, 'диалог закрыт');
+  });
+});
