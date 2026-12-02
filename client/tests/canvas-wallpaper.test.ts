@@ -17,6 +17,8 @@
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
@@ -201,5 +203,78 @@ describe('readWallpaperBase: основа — тема, слой — слоя', 
   it('токены не прочитаны — color null (тинт не ставится, картинка показывается)', () => {
     const base = readWallpaperBase(() => '');
     assert.deepEqual(base, { color: null, in_layer: false });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Геометрия подложки: плекс минус док редактора (ошибка 45d0bbbc)
+// ---------------------------------------------------------------------------
+
+/** Тело CSS-правила по точному селектору (в теле нет вложенных фигурных скобок). */
+function cssRuleBody(css: string, selector: string): string | null {
+  const at = css.indexOf(selector);
+  if (at < 0) return null;
+  const open = css.indexOf('{', at);
+  const close = css.indexOf('}', open);
+  if (open < 0 || close < 0) return null;
+  return css.slice(open + 1, close);
+}
+
+/**
+ * Нарушения геометрии подложки холста (ошибка 45d0bbbc, ревизия требований
+ * e6d586d3 / элемента ef8112b0 от 2026-12-02):
+ *   • слой картинки не привязан к вьюпорту (`background-attachment: fixed`):
+ *     при fixed cover считается от ОКНА, а не от видимой области плекса, и не
+ *     пересчитывается при переносе/скрытии редактора и смене его размера;
+ *   • картинка заполняет коробку холста по `cover` с центрированием.
+ */
+export function plexGeometryProblems(css: string): string[] {
+  const problems: string[] = [];
+  const body = cssRuleBody(css, ":root[data-canvas-wallpaper='on'] .canvas");
+  if (body === null) {
+    problems.push("нет правила :root[data-canvas-wallpaper='on'] .canvas");
+    return problems;
+  }
+  const background = /background\s*:\s*([^;]+);/.exec(body)?.[1] ?? '';
+  if (background === '') {
+    problems.push('фон с картинкой: нет объявления background');
+    return problems;
+  }
+  if (!background.includes('var(--canvas-wallpaper-image)')) {
+    problems.push('фон с картинкой не показывает --canvas-wallpaper-image');
+  }
+  if (/\bfixed\b/.test(background)) {
+    problems.push(
+      'слой картинки привязан к вьюпорту (fixed): cover не считается от плекса ' +
+        'и не пересчитывается при изменениях раскладки редактора (ошибка 45d0bbbc)',
+    );
+  }
+  if (!/center\s*\/\s*cover\s+no-repeat/.test(background)) {
+    problems.push('картинка не заполняет коробку холста по center / cover');
+  }
+  return problems;
+}
+
+describe('геометрия подложки: плекс минус док редактора (ошибка 45d0bbbc)', () => {
+  const canvasCss = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles', 'canvas.css'),
+    'utf8',
+  );
+
+  it('картинка живёт на коробке холста: cover от плекса, без привязки к вьюпорту', () => {
+    const problems = plexGeometryProblems(canvasCss);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('сторож краснеет на возврате background-attachment: fixed', () => {
+    const withFixed = canvasCss.replace(
+      'var(--canvas-wallpaper-image) center / cover no-repeat,',
+      'var(--canvas-wallpaper-image) center / cover no-repeat fixed,',
+    );
+    assert.notEqual(withFixed, canvasCss, 'мутация «вернули fixed» не применилась');
+    assert.ok(
+      plexGeometryProblems(withFixed).some((p) => p.includes('привязан к вьюпорту')),
+      'возврат fixed обязан краснить — иначе cover снова считается от окна',
+    );
   });
 });

@@ -238,8 +238,8 @@ describe('сторож: сетка холста — только при отсу
     const wallpaperSelector = ":root[data-canvas-wallpaper='on'] .canvas";
     // Негативная проба на РЕАЛЬНОМ файле: сетка вернулась в правило картинки.
     const dotOnWallpaper = canvasCss.replace(
-      'var(--canvas-wallpaper-image) center / cover no-repeat fixed,',
-      'radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.4px) 0 0 / 24px 24px,\n    var(--canvas-wallpaper-image) center / cover no-repeat fixed,',
+      'var(--canvas-wallpaper-image) center / cover no-repeat,',
+      'radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.4px) 0 0 / 24px 24px,\n    var(--canvas-wallpaper-image) center / cover no-repeat,',
     );
     assert.notEqual(dotOnWallpaper, canvasCss, 'мутация «сетка поверх картинки» не применилась');
     assert.ok(
