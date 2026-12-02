@@ -557,11 +557,18 @@ function todaySnoozeUntil(row: ReminderPanelRow, nowMs: number = Date.now()): st
   return until;
 }
 
-/** Один лист навигации списка — строка задачи или вхождения. */
-interface PanelEntry {
-  key: string;
-  kind: 'task' | 'reminder';
-}
+/**
+ * Один лист навигации списка: заголовок группы, заголовок секции, строка
+ * задачи или вхождения напоминания. Заголовки — полноценные узлы списка
+ * (ошибка 94c22dcb): стрелки доводят до них выделение, Enter/Space и
+ * Ctrl+↑/↓ сворачивают блок. Группа при этом остаётся ГРУППОЙ, а не экранной
+ * панелью (af1b8485, 80b15fe0): F6 её по-прежнему не посещает.
+ */
+type PanelEntry =
+  | { kind: 'group'; group: 'tasks' | 'reminders' }
+  | { kind: 'section'; sectionKind: 'task' | 'reminder'; key: string }
+  | { kind: 'task'; key: string }
+  | { kind: 'reminder'; key: string };
 
 /**
  * Клавиши правки строки принадлежат КОМПОНЕНТЕ РЕДАКТИРОВАНИЯ КОММЕНТАРИЯ
@@ -702,6 +709,20 @@ export function mountTaskPanel(
     } else {
       root.style.removeProperty('--task-panel-height');
     }
+  }
+
+  /**
+   * Высота приклеенной шапки — в `--task-panel-head-height`. Панель — сама
+   * прокручиваемый контейнер, и `scrollIntoView` строки у верхней границы
+   * прятал её ПОД sticky-шапкой (ошибка b2375096): CSS берёт эту переменную в
+   * `scroll-padding-block-start`, поэтому подводка учитывает шапку.
+   */
+  function syncHeadHeight(): void {
+    if (panelSection === null) return;
+    const header = panelSection.header as HTMLElement & { offsetHeight?: number };
+    const height = typeof header.offsetHeight === 'number' ? header.offsetHeight : 0;
+    if (height > 0) root.style.setProperty('--task-panel-head-height', `${height}px`);
+    else root.style.removeProperty('--task-panel-head-height');
   }
 
   /**
@@ -1007,6 +1028,11 @@ export function mountTaskPanel(
   function buildTaskRow(row: TaskPanelRow): HTMLElement {
     const node = div(TASK_PANEL_ROW_CLASS);
     node.classList.toggle('is-subtask', row.subtask);
+    // Строка — узел навигации: фокусируема программно, Tab-стопом её делает
+    // roving-tabindex каретки (ошибка 94c22dcb). Иначе строка, созданная после
+    // последнего `applyCaretFrame` (пересборка/разворот блока), не принимала
+    // фокус вовсе.
+    node.tabIndex = -1;
     fillTaskRow(node, row);
     return node;
   }
@@ -1306,6 +1332,8 @@ export function mountTaskPanel(
   /** Строка вхождения напоминания: субъект, момент, повтор, метка, команды. */
   function buildReminderRow(row: ReminderPanelRow): HTMLElement {
     const node = div(REMINDER_PANEL_ROW_CLASS);
+    // То же, что у строки задачи: программно фокусируемый узел навигации.
+    node.tabIndex = -1;
     fillReminderRow(node, row);
     return node;
   }
@@ -1410,6 +1438,9 @@ export function mountTaskPanel(
       },
       body: sections,
     });
+    // Заголовок группы — Tab-стоп и цель стрелок: disclosure внутри региона,
+    // не экранная панель (80b15fe0). Фокусируемость включает Space/Enter.
+    group.header.tabIndex = 0;
     return { root: group.root, counters, sections, section: group };
   }
 
@@ -1448,6 +1479,7 @@ export function mountTaskPanel(
       body: list,
     });
     const node = collapsible.root;
+    collapsible.header.tabIndex = 0;
     node.dataset['section'] = section.key;
     sectionLists.set(node, list);
     sectionHandles.set(node, collapsible);
@@ -1495,6 +1527,7 @@ export function mountTaskPanel(
         body: rowsHost,
       });
       node = collapsible.root;
+      collapsible.header.tabIndex = 0;
       sectionHandles.set(node, collapsible);
       sectionDefaults.set(node, fallbackCollapsed);
     } else {
@@ -1542,6 +1575,7 @@ export function mountTaskPanel(
       body: rowsHost,
     });
     const node = collapsible.root;
+    collapsible.header.tabIndex = 0;
     node.dataset['section'] = section.key;
     sectionHandles.set(node, collapsible);
     sectionDefaults.set(node, false);
@@ -1683,54 +1717,173 @@ export function mountTaskPanel(
     return section.subgroups.length > 0;
   }
 
-  /**
-   * Секция скрыта свёрнутым блоком? Навигация списка ходит только по ВИДИМЫМ
-   * строкам: клавиши не должны «проваливаться» в строки свёрнутой панели,
-   * группы или секции (ошибка d0801eea).
-   */
-  function sectionCollapsed(kind: 'task' | 'reminder', key: string): boolean {
-    if (headless) return false;
-    if (collapseState(TASK_PANEL_COLLAPSE_KEYS.panel)) return true;
-    const group =
-      kind === 'task'
-        ? TASK_PANEL_COLLAPSE_KEYS.tasksGroup
-        : TASK_PANEL_COLLAPSE_KEYS.remindersGroup;
-    return collapseState(group) || collapseState(TASK_PANEL_COLLAPSE_KEYS.section(kind, key));
+  /** Хост секций одного списка: у «Дневника» — группа, у headless — тело панели. */
+  function sectionHost(kind: 'task' | 'reminder'): HTMLElement | null {
+    if (kind === 'task') return taskGroup?.sections ?? flatHost;
+    return reminderGroup?.sections ?? null;
   }
 
-  function entries(): PanelEntry[] {
-    if (view === null) return [];
-    const list: PanelEntry[] = [];
-    for (const section of view.taskSections) {
-      if (sectionCollapsed('task', section.key)) continue;
-      for (const row of sectionRows(section)) list.push({ key: row.key, kind: 'task' });
+  /** Узел секции по ключу: keyed-сверка хранит его в `data-section`. */
+  function sectionNodeOf(kind: 'task' | 'reminder', key: string): HTMLElement | null {
+    const hostEl = sectionHost(kind);
+    if (hostEl === null) return null;
+    for (const node of Array.from(hostEl.children) as HTMLElement[]) {
+      if (node.getAttribute('data-section') === key) return node;
     }
-    for (const section of view.reminderSections) {
-      if (sectionCollapsed('reminder', section.key)) continue;
-      const direct = directRowsOf(section);
-      if (direct !== null) {
-        for (const row of direct) list.push({ key: row.key, kind: 'reminder' });
-        continue;
+    return null;
+  }
+
+  /**
+   * Заголовок секции — её узел навигации. У секции без заголовка (активные
+   * строки панели редактора, `title === ''`) узла нет: она просто список.
+   */
+  function sectionHeadOf(kind: 'task' | 'reminder', key: string): HTMLElement | null {
+    return (
+      sectionNodeOf(kind, key)?.querySelector<HTMLElement>(
+        '.ui-task-section-head, .ui-task-flat-head',
+      ) ?? null
+    );
+  }
+
+  /**
+   * Живая свёрнутость секции: дескриптор `collapsible` знает состояние сразу
+   * после клавиатурного переключения, `collapseState` — после записи в
+   * `ui_state` (она асинхронна). Навигация обязана видеть первое.
+   */
+  function sectionLiveCollapsed(kind: 'task' | 'reminder', key: string): boolean {
+    const node = sectionNodeOf(kind, key);
+    const handle = node === null ? undefined : sectionHandles.get(node);
+    if (handle !== undefined) return handle.collapsed();
+    return collapseState(TASK_PANEL_COLLAPSE_KEYS.section(kind, key));
+  }
+
+  /** Свёрнута ли панель целиком (живое состояние, не только запись L4). */
+  function panelCollapsedNow(): boolean {
+    return panelSection?.collapsed() ?? collapseState(TASK_PANEL_COLLAPSE_KEYS.panel);
+  }
+
+  /** Свёрнут ли блок записи (группа/секция) — для Ctrl+↑/↓ и Enter. */
+  function entryCollapsed(entry: PanelEntry): boolean {
+    if (entry.kind === 'group') {
+      const group = entry.group === 'tasks' ? taskGroup : reminderGroup;
+      return group?.section.collapsed() ?? false;
+    }
+    if (entry.kind === 'section') return sectionLiveCollapsed(entry.sectionKind, entry.key);
+    return false;
+  }
+
+  /**
+   * Последовательность навигации: заголовок группы, её секции (даже
+   * свёрнутые — иначе клавиатурой их не развернуть), строки развёрнутых
+   * секций. Строки свёрнутых блоков из хода исключены (ошибка d0801eea).
+   */
+  function entries(): PanelEntry[] {
+    if (view === null || panelCollapsedNow()) return [];
+    const list: PanelEntry[] = [];
+    const pushSections = (
+      sections: ReadonlyArray<TaskPanelSectionView | ReminderPanelSectionView>,
+      kind: 'task' | 'reminder',
+    ): void => {
+      for (const section of sections) {
+        if (!sectionVisible(section)) continue;
+        // Секция без заголовка (активные строки панели редактора) — не узел
+        // списка, но её строки ходят стрелками: пропускаем только заголовок.
+        const head = sectionHeadOf(kind, section.key);
+        if (head !== null) {
+          list.push({ kind: 'section', sectionKind: kind, key: section.key });
+          if (sectionLiveCollapsed(kind, section.key)) continue;
+        }
+        const direct = directRowsOf(section);
+        if (direct !== null) {
+          for (const row of direct) list.push({ kind, key: row.key });
+          continue;
+        }
+        for (const subgroup of section.subgroups) {
+          for (const row of subgroup.rows) list.push({ kind, key: row.key });
+        }
       }
-      for (const subgroup of section.subgroups) {
-        for (const row of subgroup.rows) list.push({ key: row.key, kind: 'reminder' });
-      }
+    };
+    if (taskGroup !== null) {
+      list.push({ kind: 'group', group: 'tasks' });
+      if (!taskGroup.section.collapsed()) pushSections(view.taskSections, 'task');
+    } else {
+      pushSections(view.taskSections, 'task');
+    }
+    if (reminderGroup !== null) {
+      list.push({ kind: 'group', group: 'reminders' });
+      if (!reminderGroup.section.collapsed()) pushSections(view.reminderSections, 'reminder');
     }
     return list;
   }
 
   function elementOf(entry: PanelEntry): HTMLElement | null {
+    if (entry.kind === 'group') {
+      return entry.group === 'tasks'
+        ? (taskGroup?.section.header ?? null)
+        : (reminderGroup?.section.header ?? null);
+    }
+    if (entry.kind === 'section') return sectionHeadOf(entry.sectionKind, entry.key);
     return root.querySelector<HTMLElement>(`[${TABLE_ROW_KEY_ATTR}="${cssEscape(entry.key)}"]`);
   }
 
-  /** Адрес строки для каретки: `kind:key` (задача и напоминание не смешиваются). */
+  /** Адрес узла списка: строка — `kind:key`, заголовки — свои префиксы. */
   function tokenOfEntry(entry: PanelEntry): string {
+    if (entry.kind === 'group') return `group:${entry.group}`;
+    if (entry.kind === 'section') return `section:${entry.sectionKind}:${entry.key}`;
     return `${entry.kind}:${entry.key}`;
   }
 
-  /** Запись по адресу каретки или `null` — строки больше нет/она скрыта. */
+  /** Запись по адресу каретки или `null` — узла больше нет/он скрыт. */
   function entryOfToken(token: string): PanelEntry | null {
     return entries().find((entry) => tokenOfEntry(entry) === token) ?? null;
+  }
+
+  /**
+   * Свернуть/развернуть узел списка (Ctrl+↑/↓, Enter на заголовке). Лист без
+   * подчинённого блока возвращает `false` — клавиша не перехватывается.
+   */
+  function collapseEntry(entry: PanelEntry, collapsed: boolean): boolean {
+    if (entry.kind === 'group') {
+      const group = entry.group === 'tasks' ? taskGroup : reminderGroup;
+      if (group === null) return false;
+      group.section.setCollapsed(collapsed);
+      actions.setCollapsed?.(
+        entry.group === 'tasks'
+          ? TASK_PANEL_COLLAPSE_KEYS.tasksGroup
+          : TASK_PANEL_COLLAPSE_KEYS.remindersGroup,
+        collapsed,
+      );
+      nav?.refresh();
+      applyCaretFrame();
+      return true;
+    }
+    if (entry.kind === 'section') {
+      const node = sectionNodeOf(entry.sectionKind, entry.key);
+      const handle = node === null ? undefined : sectionHandles.get(node);
+      if (handle === undefined) return false;
+      handle.setCollapsed(collapsed);
+      actions.setCollapsed?.(
+        TASK_PANEL_COLLAPSE_KEYS.section(entry.sectionKind, entry.key),
+        collapsed,
+      );
+      nav?.refresh();
+      applyCaretFrame();
+      return true;
+    }
+    if (entry.kind === 'task') {
+      const row = currentTaskRow(entry.key);
+      if (row === null) return false;
+      const blockCapable = row.hasChildren ?? row.children.length > 0;
+      if (!blockCapable || actions.renderBlock === undefined) return false;
+      if (collapsed) expandedChildren.delete(entry.key);
+      else expandedChildren.add(entry.key);
+      const node = elementOf(entry);
+      if (node !== null) fillTaskRow(node, row);
+      nav?.refresh();
+      applyCaretFrame();
+      return true;
+    }
+    return false;
   }
 
   nav = createListNav<PanelEntry>(
@@ -1750,10 +1903,18 @@ export function mountTaskPanel(
         const row = target.closest?.(`[${TABLE_ROW_KEY_ATTR}]`) as HTMLElement | null;
         if (row === null) return;
         const key = row.getAttribute(TABLE_ROW_KEY_ATTR) ?? '';
-        const entry = entries().find((item) => item.key === key);
+        const kind = row.classList.contains('ui-reminder-row') ? 'reminder' : 'task';
+        const entry = entries().find((item) => tokenOfEntry(item) === `${kind}:${key}`);
         if (entry !== undefined) nav?.setCurrent(entry);
       },
+      onCollapse: (entry, collapsed) => collapseEntry(entry, collapsed),
       onActivate: (entry) => {
+        // Заголовок группы/секции: Enter — та же конвенция disclosure, что
+        // Space/Enter на фокусируемом заголовке (80b15fe0).
+        if (entry.kind === 'group' || entry.kind === 'section') {
+          collapseEntry(entry, !entryCollapsed(entry));
+          return;
+        }
         if (entry.kind !== 'task' || view === null) return;
         for (const section of view.taskSections) {
           const row = sectionRows(section).find((item) => item.key === entry.key);
@@ -1775,11 +1936,20 @@ export function mountTaskPanel(
     },
   );
 
+  // Сворачивание/разворачивание любого блока меняет состав узлов навигации
+  // (заголовок ⇄ строки): disclosure шлёт `etn:toggled` без всплытия, поэтому
+  // слушаем в фазе перехвата и пересобираем roving-tabindex — иначе новые строки
+  // остаются без `tabindex`, и стрелки/Tab до них не доходят.
+  root.addEventListener('etn:toggled', () => applyCaretFrame(), true);
+
   /** Отрисовать снимок панели (keyed-сверка групп, подгрупп и строк). */
   function render(next: TaskPanelView): void {
     view = next;
     // Строка, открытая в правке, могла уйти из выборки — правку закрываем.
-    if (editingKey !== null && !entries().some((entry) => entry.key === editingKey)) {
+    if (
+      editingKey !== null &&
+      !entries().some((entry) => entry.kind === 'task' && entry.key === editingKey)
+    ) {
       editingKey = null;
       editingRaw = null;
       editingRange = null;
@@ -1798,6 +1968,7 @@ export function mountTaskPanel(
     // свёрнутость сменилась не кликом по шапке.
     syncPanelCollapsed(panelCollapsedNow);
     applyPanelHeight();
+    syncHeadHeight();
     taskGroup?.section.setCollapsed(collapseState(TASK_PANEL_COLLAPSE_KEYS.tasksGroup));
     reminderGroup?.section.setCollapsed(collapseState(TASK_PANEL_COLLAPSE_KEYS.remindersGroup));
 
@@ -2077,6 +2248,7 @@ export function mountTaskPanel(
       actions.setCollapsed?.(TASK_PANEL_COLLAPSE_KEYS.panel, collapsed);
       syncPanelCollapsed(collapsed);
       nav?.refresh();
+      applyCaretFrame();
     },
     caretKeys(): string[] {
       return entries().map(tokenOfEntry);

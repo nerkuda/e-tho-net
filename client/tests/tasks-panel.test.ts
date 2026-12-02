@@ -2040,6 +2040,92 @@ describe('панель задач: чекбоксы подчинённого б�
 // План тестирования 7e12f589 (0.16.1, задача 0161068d): добор покрытия панели.
 // ---------------------------------------------------------------------------
 
+describe('панель задач: группы и секции — узлы навигации (ошибка 94c22dcb)', () => {
+  /** Нажатие из списка: focusin кладёт его контекст на вершину диспетчера. */
+  function press(host: ShimElement, key: string, mods: Record<string, boolean> = {}): void {
+    host.emit('focusin', {});
+    keymap.dispatchKeyEvent({
+      key,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      ...mods,
+      target: host,
+      preventDefault: (): void => undefined,
+    } as unknown as KeyboardEvent);
+    host.emit('focusout', {});
+  }
+
+  it('стрелки выделяют заголовок группы и секции, Ctrl+↑/↓ сворачивают секцию', () => {
+    const h = mount([taskRow()]);
+    const panel = h.host.querySelector('.ui-task-panel') as unknown as ShimElement;
+    try {
+      press(panel, 'ArrowDown');
+      assert.ok(
+        h.host.querySelector('.ui-task-group-head.is-current') !== null,
+        'первая остановка — заголовок группы «Задачи»',
+      );
+      press(panel, 'ArrowDown');
+      assert.ok(
+        h.host.querySelector('.ui-task-section-head.is-current') !== null,
+        'вторая — заголовок секции',
+      );
+      press(panel, 'ArrowDown');
+      assert.ok(
+        h.host.querySelector('[data-row-key].is-current') !== null,
+        'третья — строка задачи',
+      );
+      press(panel, 'ArrowUp');
+      // Ctrl+↑ — свернуть секцию, Ctrl+↓ — развернуть (nav-core, b6b2821d).
+      press(panel, 'ArrowUp', { ctrlKey: true });
+      assert.equal(
+        h.host.querySelectorAll('[data-row-key]').length,
+        0,
+        'Ctrl+↓ свернул секцию: строки ушли из хода и из DOM',
+      );
+      press(panel, 'ArrowDown', { ctrlKey: true });
+      assert.equal(
+        h.host.querySelectorAll('[data-row-key]').length,
+        1,
+        'Ctrl+↑ развернул секцию обратно',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('Ctrl+↑/↓ сворачивает многострочную строку задачи', () => {
+    const child = { key: 'c1:1', lineNo: 1, text: 'пункт', depth: 1, checkbox: true };
+    const h = mount([taskRow({ hasChildren: true, children: [child] })], {
+      loadRawBlock: async () => ({ text: '- [ ] пункт', start: 0, end: 1 }),
+      renderBlock: (node, blockText) => {
+        node.textContent = blockText;
+      },
+    });
+    const panel = h.host.querySelector('.ui-task-panel') as unknown as ShimElement;
+    try {
+      press(panel, 'ArrowDown');
+      press(panel, 'ArrowDown');
+      press(panel, 'ArrowDown');
+      assert.ok(h.host.querySelector('[data-row-key].is-current') !== null, 'каретка на строке');
+      press(panel, 'ArrowDown', { ctrlKey: true });
+      assert.ok(
+        h.host.querySelector('.ui-task-row-children') !== null,
+        'Ctrl+↓ развернул подчинённый блок строки',
+      );
+      press(panel, 'ArrowUp', { ctrlKey: true });
+      assert.equal(
+        h.host.querySelector('.ui-task-row-children'),
+        null,
+        'Ctrl+↑ свернул подчинённый блок строки',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+});
+
 describe('панель задач: кнопки строки видны при наведении и фокусе (план 7e12f589)', () => {
   it('`.ui-task-row-actions` скрыт базово и показывается на `:hover`/`:focus-within`', () => {
     const css = fs.readFileSync(TASK_PANEL_CSS, 'utf8');

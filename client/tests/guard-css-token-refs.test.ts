@@ -79,6 +79,10 @@ const RUNTIME_TOKENS = new Set([
   // из `ui_state` (пункт B ТЗ 2026-11-17): число считает слайдер экрана, CSS
   // только читает переменную.
   '--task-panel-height',
+  // lib/ui/task-panel.ts — высота приклеенной шапки панели, измеряется
+  // компонентой и уходит в `scroll-padding-block-start` (ошибка b2375096):
+  // подводка строки не прячет её под шапкой.
+  '--task-panel-head-height',
   // screens/chronicle/chronicle.ts — минимум места для ленты «Дневника» под
   // панелью задач (замечание Н1 вердикта 84c71c37): значение берётся из
   // `TASKS_PANEL_FEED_MIN` (`screens/chronicle/tasks-panel.ts`), чтобы потолок
