@@ -1,6 +1,6 @@
 {
   "name": "6b7c9939-collapse-on-panel-level",
-  "description": "GUI-проба сценария 6b7c9939 (версия 0.17.1, задача 7a3e8ded): сворачивание панели на панельном уровне. Работает на объявленной сворачиваемой экранной панели «Задачи» — панели с видимым заголовком-кнопкой; панель отборов объявлена экранной панелью задачей 49c66a95 и скрывается плавающей кнопкой каркаса (её поведение проверяет сценарий ui-probe.49c66a95-filters-panel). Программные ассерты: каретка стоит на строке задач; F6 включает панельный уровень — рамка на панели «Задачи», DOM-фокус в body; Space сворачивает панель, рамка остаётся, aria-expanded=false, тело недостижимо; Enter разворачивает и входит одним шагом — фокус внутри панели, не на кнопке сворачивания; Ctrl+↑ на рамке снова сворачивает; после входа F6 снова ставит рамку на свёрнутую панель. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.6b7c9939-collapse-on-panel-level.scenario.json",
+  "description": "GUI-проба сценария 6b7c9939 (версия 0.17.1, задача 7a3e8ded; редакция 2026-12-02): сворачивание заголовком. Зона «Задачи» редактора — группа внутри панели «Редактор», а не отдельная экранная панель (элемент af1b8485, требование 80b15fe0): F6 проходит редактор мысли ОДНИМ шагом, группы в обход не входят. Программные ассерты: заголовок группы — Tab-стоп и disclosure-кнопка; Space на заголовке сворачивает группу (aria-expanded=false, тела строк нет, каретка не светится), повторный Space разворачивает; F6 с фокуса в строке встаёт рамкой на панель «Редактор» (родитель), а не на группу; свёрнутость группы переживает перезапуск клиента (L4 `editor_collapsed_groups`). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.6b7c9939-collapse-on-panel-level.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -59,67 +59,45 @@
       "click": "[data-id=\"{{homeId}}\"]"
     },
     {
-      "name": "tasks-declared",
+      "name": "tasks-group-ready",
       "timeout": 30000,
-      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+      "waitFor": "document.querySelectorAll('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]').length >= 1"
     },
     {
-      "name": "focus-task-row",
-      "click": {
-        "selector": "[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]",
-        "at": [120, 12]
-      }
+      "name": "focus-group-header",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return [String(document.activeElement === h), String(h.tabIndex)].join('|'); })()",
+      "expect": "true|0"
     },
     {
-      "name": "tasks-expanded-before",
-      "probe": {
-        "name": "expandedBefore",
-        "expression": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'"
-      },
+      "name": "group-expanded-before",
+      "probe": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'",
       "expect": "true"
-    },
-    {
-      "name": "f6-tasks-level",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "frame-tasks",
-      "probe": {
-        "name": "frameTasks",
-        "expression": "(() => { const el = document.querySelector('.ui-panel-current'); return [el?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body)].join('|'); })()"
-      },
-      "expect": "workspace.editor.tasks|true"
     },
     {
       "name": "space-collapse",
       "key": " "
     },
     {
-      "name": "collapsed-on-level",
-      "probe": {
-        "name": "collapsedOnLevel",
-        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(h?.getAttribute('aria-expanded') ?? '-'), String(document.activeElement === document.body), String(p?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1)].join('|'); })()"
-      },
-      "expect": "workspace.editor.tasks|false|true|0"
+      "name": "collapsed-by-header",
+      "probe": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return [String(h?.getAttribute('aria-expanded') ?? '-'), String(g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1), String(document.querySelectorAll('.ui-caret-frame').length)].join('|'); })()",
+      "expect": "false|0|0"
     },
     {
-      "name": "enter-expands",
-      "key": "Enter"
+      "name": "space-expand",
+      "key": " "
     },
     {
-      "name": "expanded-and-inside",
-      "probe": {
-        "name": "expandedAndInside",
-        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const a = document.activeElement; return [String(h?.getAttribute('aria-expanded') ?? '-'), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-'), String(a === document.body)].join('|'); })()"
-      },
-      "expect": "true|workspace.editor.tasks|-|false"
+      "name": "expanded-by-header",
+      "probe": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return [String(h?.getAttribute('aria-expanded') ?? '-'), String((g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? 0) >= 1)].join('|'); })()",
+      "expect": "true|true"
     },
     {
-      "name": "f6-to-level",
+      "name": "focus-task-row",
+      "probe": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]'); if (row === null) return 'no-row'; row.focus(); return row === document.activeElement ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-from-row",
       "key": {
         "key": "F6",
         "code": "F6",
@@ -127,45 +105,18 @@
       }
     },
     {
-      "name": "frame-tasks-again",
-      "probe": {
-        "name": "frameTasksAgain",
-        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
-      },
-      "expect": "workspace.editor.tasks"
+      "name": "frame-editor-not-group",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
     },
     {
-      "name": "ctrl-up-collapse",
-      "key": {
-        "key": "ArrowUp",
-        "code": "ArrowUp",
-        "keyCode": 38,
-        "modifiers": ["ctrl"]
-      }
+      "name": "escape-panel-level",
+      "key": "Escape"
     },
     {
-      "name": "collapsed-by-ctrl-up",
-      "probe": {
-        "name": "collapsedByCtrlUp",
-        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(h?.getAttribute('aria-expanded') ?? '-'), String(document.activeElement === document.body)].join('|'); })()"
-      },
-      "expect": "workspace.editor.tasks|false|true"
-    },
-    {
-      "name": "tab-expands-from-start",
-      "key": "Tab"
-    },
-    {
-      "name": "tab-entry-inside",
-      "probe": {
-        "name": "tabEntryInside",
-        "expression": "(() => { const p = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"]'); const h = p?.querySelector(':scope > .group-header'); const a = document.activeElement; return [String(h?.getAttribute('aria-expanded') ?? '-'), a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-')].join('|'); })()"
-      },
-      "expect": "true|workspace.editor.tasks|-"
-    },
-    {
-      "name": "f6-for-persist",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+      "name": "focus-header-for-persist",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return 'focused'; })()",
+      "expect": "focused"
     },
     {
       "name": "space-collapse-for-persist",
@@ -173,15 +124,15 @@
     },
     {
       "name": "collapsed-before-reload",
-      "probe": {
-        "name": "collapsedBeforeReload",
-        "expression": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'"
-      },
+      "probe": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'",
       "expect": "false"
     },
     {
       "name": "settle-collapse-persist",
-      "waitFor": { "expression": "true", "frames": 30 }
+      "waitFor": {
+        "expression": "true",
+        "frames": 30
+      }
     },
     {
       "name": "reload-client",
@@ -206,16 +157,13 @@
       "eval": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); if (el === null) return 'no-cloud'; el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); return 'clicked'; })()"
     },
     {
-      "name": "tasks-declared-after-reload",
+      "name": "group-ready-after-reload",
       "timeout": 30000,
-      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header') !== null"
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header') !== null"
     },
     {
       "name": "collapsed-survives-reload",
-      "probe": {
-        "name": "collapsedAfterReload",
-        "expression": "document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'"
-      },
+      "probe": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'",
       "expect": "false"
     }
   ]

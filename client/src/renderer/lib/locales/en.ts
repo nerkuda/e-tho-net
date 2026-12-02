@@ -3001,7 +3001,6 @@ export const en = {
   'panel.workspace.selection': 'Selected thoughts',
   'panel.workspace.canvas': 'Canvas',
   'panel.workspace.editor': 'Editor',
-  'panel.workspace.tasks': 'Tasks',
   'panel.workspace.statusBar': 'Bottom bar',
   // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
   'panel.structures': 'Structures',

@@ -25,7 +25,7 @@ import { ShimElement } from './dom-shim.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** id контейнера строк зоны «Задачи» (совпадает с `EDITOR_TASKS_PANEL_ID`). */
+/** id контейнера строк зоны «Задачи» (совпадает с `EDITOR_TASKS_CARET_ID`). */
 const TASKS_ID = 'workspace.editor.tasks';
 
 type El = HTMLElement;

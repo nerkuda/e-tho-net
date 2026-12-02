@@ -66,7 +66,7 @@
     {
       "name": "tasks-declared",
       "timeout": 30000,
-      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
+      "waitFor": "document.querySelectorAll('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]').length >= 2"
     },
     {
       "name": "title-field-visible",
@@ -174,22 +174,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-editor-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-editor-rec-8",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-editor-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.search > workspace.canvas > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.search > workspace.canvas > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-editor-reset",
@@ -335,11 +322,11 @@
     {
       "name": "tasks-rows-after-tab",
       "timeout": 15000,
-      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+      "waitFor": "document.querySelectorAll('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]').length >= 1"
     },
     {
       "name": "focus-task-row",
-      "probe": "(() => { const row = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]'); if (row === null) return 'no-row'; window.__taskRowKey = row.getAttribute('data-row-key'); row.focus(); return row === document.activeElement ? 'ok' : 'no-focus'; })()",
+      "probe": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]'); if (row === null) return 'no-row'; window.__taskRowKey = row.getAttribute('data-row-key'); row.focus(); return row === document.activeElement ? 'ok' : 'no-focus'; })()",
       "expect": "ok"
     },
     {
@@ -356,7 +343,7 @@
     },
     {
       "name": "record-caret-row",
-      "probe": "(() => { const row = document.querySelector('[data-panel-id=\"workspace.editor.tasks\"] .ui-caret-frame.ui-task-row') ?? document.activeElement?.closest?.('.ui-task-row[data-row-key]'); window.__taskRowKey = row?.getAttribute('data-row-key') ?? null; return window.__taskRowKey === null ? 'no-key' : 'recorded'; })()",
+      "probe": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-caret-frame.ui-task-row') ?? document.activeElement?.closest?.('.ui-task-row[data-row-key]'); window.__taskRowKey = row?.getAttribute('data-row-key') ?? null; return window.__taskRowKey === null ? 'no-key' : 'recorded'; })()",
       "expect": "recorded"
     },
     {
@@ -368,9 +355,9 @@
       }
     },
     {
-      "name": "frame-tasks",
+      "name": "frame-editor-from-row",
       "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
-      "expect": "workspace.editor.tasks"
+      "expect": "workspace.editor"
     },
     {
       "name": "enter-tasks",
@@ -403,7 +390,9 @@
         "key": "F6",
         "code": "F6",
         "keyCode": 117,
-        "modifiers": ["shift"]
+        "modifiers": [
+          "shift"
+        ]
       }
     },
     {

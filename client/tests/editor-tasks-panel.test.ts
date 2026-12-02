@@ -26,6 +26,7 @@ import { EditorView, runScopeHandlers } from '@codemirror/view';
 
 import type { TaskDTO } from '@etn/shared';
 
+import type { GroupSpec } from '../src/renderer/editor/group.js';
 import { markdownFieldValue } from '../src/renderer/editor/markdown-field.js';
 import { todayLocal } from '../src/renderer/lib/dates.js';
 import * as keymap from '../src/renderer/lib/keymap.js';
@@ -117,6 +118,8 @@ function taskRow(overrides: Partial<TaskDTO> = {}): TaskDTO {
 /** Общее состояние теста: подставная сеть, фикстура и смонтированная зона. */
 interface Harness {
   group: ShimElement;
+  /** Спецификация группы «Задачи» (до сборки в `groupSection`). */
+  spec: GroupSpec;
   /** Текущая выдача `GET /tasks` (меняется между «Обновить»). */
   tasks: TaskDTO[];
   /** Кнопки шапки зоны из `GroupSpec.actions`. */
@@ -352,6 +355,7 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
 
   return {
     group,
+    spec,
     tasks,
     headActions: spec.actions ?? [],
     patches,
@@ -1001,6 +1005,26 @@ describe('зона «Задачи» редактора: «Отменить» п�
       assert.equal(rowsOf(h.group).length, 1, 'строки вернулись в зону');
       assert.equal(h.group.hidden, false, 'зона со строками видима');
       assert.equal(undo.hidden, true, 'после отмены кнопка снова скрыта');
+    } finally {
+      h.destroy();
+    }
+  });
+});
+
+describe('зона «Задачи» — группа панели редактора, не панель (af1b8485, 80b15fe0)', () => {
+  beforeEach(() => shimDom());
+
+  it('секция не отдаёт объявление панели, шапка — disclosure, не регион', async () => {
+    const h = await setup([taskRow()]);
+    try {
+      assert.equal(
+        'panel' in h.spec,
+        false,
+        'у группы задач нет объявления панели F6 — F6 редактор мысли проходит одним шагом',
+      );
+      const header = h.group.querySelector('.group-header') as unknown as ShimElement | null;
+      assert.ok(header, 'шапка группы на месте');
+      assert.notEqual(header.getAttribute('role'), 'region', 'шапка группы — кнопка, не регион');
     } finally {
       h.destroy();
     }

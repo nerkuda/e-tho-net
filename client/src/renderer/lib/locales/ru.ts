@@ -3050,7 +3050,6 @@ export const ru = {
   'panel.workspace.selection': 'Выделенные мысли',
   'panel.workspace.canvas': 'Холст',
   'panel.workspace.editor': 'Редактор',
-  'panel.workspace.tasks': 'Задачи',
   'panel.workspace.statusBar': 'Нижняя панель',
   // Центральные области экранов (af1b8485 п. 8, задача d0b7f292): каждое
   // объявление в своём экранном модуле.

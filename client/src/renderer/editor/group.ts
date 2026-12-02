@@ -17,7 +17,6 @@
  */
 
 import { collapsibleSection } from '../lib/ui/collapsible.js';
-import type { MessageKey } from '../lib/i18n.js';
 import { store } from '../state.js';
 
 /**
@@ -68,17 +67,6 @@ export interface GroupSpec {
   onBeforeHide?(): void;
   /** Builds the body content; may be async (loading placeholders inside). */
   buildBody(): HTMLElement | Promise<HTMLElement>;
-  /**
-   * Группа — панель дерева F6 (элемент af1b8485, задача 02a99e32): редактор
-   * объявляет её регионом с этим id и подписью. Не задано — группа остаётся
-   * внутри панели редактора.
-   */
-  panel?: {
-    id: string;
-    /** Панель-родитель (редактор); не задана — корень экрана. */
-    parentId?: string;
-    labelKey: MessageKey;
-  };
 }
 
 /**

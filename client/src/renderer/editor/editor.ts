@@ -127,7 +127,6 @@ import {
   rebindGroupBody,
   setCollapseChangeHandler,
   setGroupActions,
-  setGroupExpanded,
   type GroupSpec,
 } from './group.js';
 import { rowSplitter } from './splitter.js';
@@ -137,7 +136,6 @@ import { registerEditorTasksSection } from './tasks-panel.js';
 import { registerAttachmentsTab } from './attachments.js';
 import { registerPropertiesGroup } from './properties.js';
 import { registerLinksTab } from './links-tab.js';
-import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
 import { registerTabContainer } from '../lib/tab-containers.js';
 import { registerGraphTab } from './graph-tab.js';
 import { registerMetadataTab } from './metadata-tab.js';
@@ -1601,7 +1599,7 @@ function buildTabPane(id: EditorTabId): HTMLElement {
       return pane;
     }
     // «Основное» мысли (0.16.1, элемент 6083ab57): две сворачиваемые зоны —
-    // комментарий и панель «Задачи» (`main.tasks`), между ними вертикальный
+    // комментарий и зона «Задачи» (`main.tasks`), между ними вертикальный
     // сплиттер. Сплиттер и фиксированная высота действуют, ТОЛЬКО когда обе
     // зоны раскрыты и панель непуста; единственная раскрытая зона занимает
     // вкладку целиком. У связи сюда не попадаем: у неё одна секция
@@ -1632,41 +1630,6 @@ function buildTabPane(id: EditorTabId): HTMLElement {
       for (const splitter of splitters) splitter.hidden = !allOpen;
     };
     for (const group of groups) group.addEventListener('etn:toggled', () => relayout());
-    // Текущий набор секций: при смене мысли перепривязка подменяет построители
-    // тел, поэтому объявление панелей читает актуальный список, а не снимок
-    // первой сборки.
-    let currentSpecs = specs;
-    // Панель «Задачи» — сворачиваемый регион дерева F6 (элемент af1b8485,
-    // задача 02a99e32): заголовок группы — кнопка панели, тело — её текущая
-    // разметка (при раскрытии `collapsible` пересобирает тело — переобъявляем).
-    const declareGroupPanels = (): void => {
-      currentSpecs.forEach((spec, index) => {
-        if (spec.panel === undefined) return;
-        const group = groups[index];
-        if (group === undefined) return;
-        const header = group.querySelector(':scope > .group-header') as HTMLElement | null;
-        declarePanel({
-          id: spec.panel.id,
-          parentId: spec.panel.parentId,
-          labelKey: spec.panel.labelKey,
-          root: group,
-          ...(header !== null ? { header } : {}),
-          ...(bodyOf(group) !== null ? { body: bodyOf(group)! } : {}),
-          collapsible: true,
-          getCollapsed: () => getGroupHandle(group)?.collapsed() ?? false,
-          setCollapsed: (collapsed) => {
-            setGroupExpanded(group, !collapsed, { persist: true });
-          },
-          isHidden: () =>
-            group.isConnected === false || group.hidden || group.closest('.hidden') !== null,
-        });
-      });
-    };
-    declareGroupPanels();
-    for (const group of groups) group.addEventListener('etn:toggled', declareGroupPanels);
-    lifecycle.onDispose(() => {
-      for (const spec of currentSpecs) if (spec.panel !== undefined) removePanel(spec.panel.id);
-    });
     relayout();
     // Перепривязка «Основного» к другой мысли: группы, сплиттер, свёрнутость и
     // высоты остаются на месте, подменяются только тела зон (ошибка 7e99a712).
@@ -1677,7 +1640,6 @@ function buildTabPane(id: EditorTabId): HTMLElement {
       retarget: (nextCtx, nextLifecycle): boolean => {
         const next = buildMainSpecs(nextCtx, nextLifecycle);
         if (next.length !== groups.length) return false;
-        currentSpecs = next;
         bodyGeneration += 1;
         const generation = bodyGeneration;
         next.forEach((spec, index) => {
@@ -1700,10 +1662,6 @@ function buildTabPane(id: EditorTabId): HTMLElement {
             animateBodySwap(body);
           });
         });
-        nextLifecycle.onDispose(() => {
-          for (const spec of next) if (spec.panel !== undefined) removePanel(spec.panel.id);
-        });
-        declareGroupPanels();
         relayout();
         return true;
       },

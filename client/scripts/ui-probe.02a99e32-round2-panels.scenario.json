@@ -61,7 +61,7 @@
     {
       "name": "tasks-declared",
       "timeout": 30000,
-      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.editor.tasks\"] .ui-task-row[data-row-key]').length >= 2"
+      "waitFor": "document.querySelectorAll('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]').length >= 2"
     },
     {
       "name": "select-cloud-1",
@@ -187,22 +187,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-main-9",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-main-rec-9",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-main-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.search > workspace.selection > workspace.canvas > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.search > workspace.selection > workspace.canvas > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-main-reset",
@@ -617,22 +604,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-structures-9",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-structures-rec-9",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-structures-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.selection > screen.structures.filters > screen.structures > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.selection > screen.structures.filters > screen.structures > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-structures-reset",
@@ -836,22 +810,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-chronicle-10",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-chronicle-rec-10",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-chronicle-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.selection > screen.chronicle.filters > chronicle.tasks > screen.chronicle > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.selection > screen.chronicle.filters > chronicle.tasks > screen.chronicle > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-chronicle-reset",
@@ -1058,22 +1019,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-activity-9",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-activity-rec-9",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-activity-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.selection > screen.activity.filters > screen.activity > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.selection > screen.activity.filters > screen.activity > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-activity-reset",
@@ -1245,22 +1193,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-publications-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-publications-rec-8",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-publications-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.selection > screen.publications > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.selection > screen.publications > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-publications-reset",
@@ -1400,22 +1335,9 @@
       "expect": "ok"
     },
     {
-      "name": "cycle-reader-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
-    },
-    {
-      "name": "cycle-reader-rec-8",
-      "probe": "(() => { window.__cycle.push(document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'); return 'ok'; })()",
-      "expect": "ok"
-    },
-    {
       "name": "cycle-reader-result",
       "probe": "window.__cycle.join(\" > \")",
-      "expect": "workspace.toolbar > workspace.selection > screen.publications.reader > workspace.editor > workspace.editor.tasks > workspace.status-bar > workspace.top-row > workspace.toolbar"
+      "expect": "workspace.toolbar > workspace.selection > screen.publications.reader > workspace.editor > workspace.status-bar > workspace.top-row > workspace.toolbar"
     },
     {
       "name": "cycle-reader-reset",

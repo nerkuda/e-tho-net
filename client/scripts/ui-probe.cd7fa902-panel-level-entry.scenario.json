@@ -140,24 +140,16 @@
       "expectFrom": "editor-element"
     },
     { "name": "f6-to-level-again", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    { "name": "f6-to-tasks", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    { "name": "f6-to-status", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
     {
-      "name": "frame-tasks",
+      "name": "frame-status",
       "probe": {
-        "name": "frameTasks",
+        "name": "frameStatus",
         "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
       },
-      "expect": "workspace.editor.tasks"
+      "expect": "workspace.status-bar"
     },
-    { "name": "tab-enter-tasks", "key": "Tab" },
-    {
-      "name": "tab-entry-skips-collapse",
-      "probe": {
-        "name": "tabEntry",
-        "expression": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? '-', String(a?.getAttribute?.('aria-expanded') ?? '-'), String(a?.closest?.('[aria-expanded]') !== null)].join('|'); })()"
-      },
-      "expect": "workspace.editor.tasks|-|false"
-    },
+    { "name": "escape-panel-level", "key": "Escape" },
     {
       "name": "switch-structures-for-filters",
       "probe": {

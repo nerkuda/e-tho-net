@@ -1734,7 +1734,6 @@ export const zh = {
   'panel.workspace.selection': '已选思想',
   'panel.workspace.canvas': '画布',
   'panel.workspace.editor': '编辑器',
-  'panel.workspace.tasks': '任务',
   'panel.workspace.statusBar': '底部面板',
   // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
   'panel.structures': '结构',

@@ -11,7 +11,11 @@
  *  3) клавиши панельного уровня (Enter/Tab/Shift+Tab/Escape/Space/Ctrl+↑↓/стрелки)
  *     — записи реестра действий и привязки `binding(...)` контекста `panel-level`;
  *     собственных `keydown`-обработчиков и литеральных сочетаний в модуле нет
- *     (единая точка перехвата — `lib/keymap.ts`, ADR `b420b08c`).
+ *     (единая точка перехвата — `lib/keymap.ts`, ADR `b420b08c`);
+ *  4) дерево экранных панелей плоское (элемент af1b8485, редакция 2026-11-28):
+ *     вложенных панелей нет, а группы редактора (комментарий, «Задачи», ссылки
+ *     и прочие секции) панелями не объявляются и в обход F6 не входят
+ *     (требование 80b15fe0).
  *
  * Детекторы проверяются синтетическими пробами: сторож обязан уметь краснеть,
  * а не только быть зелёным. Входит в обычный прогон `npm -w @etn/client test`.
@@ -478,6 +482,87 @@ describe('guard-panel-nav: регион и подпись панели', () => {
         new Map([['screens/evil.ts', "declarePanel({ id: 'x', labelKey: 'panel.x' });"]]),
       ).some((problem) => problem.includes('aria-label')),
       'потеря подписи в фасаде обязана краснить',
+    );
+  });
+});
+
+/**
+ * Плоское панельное дерево и «группа — не панель» (элемент af1b8485,
+ * редакция 2026-11-28; требование 80b15fe0). Механизм `parentId` остаётся
+ * в модуле для порядка обхода, но production-объявления его не используют:
+ * вложенных экранных панелей нет, секции редактора — элементы своей панели.
+ */
+function nestedPanelProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, text] of sources) {
+    if (rel === PANEL_NAV_REL) continue;
+    for (const call of declarePanelCalls(stripSourceComments(text))) {
+      if (/\bparentId\s*:/.test(call)) {
+        problems.push(`${rel}: declarePanel с parentId — вложенных экранных панелей нет`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** Файлы редактора, где группа могла бы стать панелью F6. */
+const EDITOR_GROUP_FILES = ['editor/editor.ts', 'editor/group.ts', 'editor/tasks-panel.ts'];
+
+/** Нарушения «группа — не панель»: объявление панели и поле `panel` в группе. */
+function groupPanelProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const rel of EDITOR_GROUP_FILES) {
+    const text = sources.get(rel);
+    if (text === undefined) {
+      problems.push(`${rel}: файл не найден`);
+      continue;
+    }
+    const code = stripSourceComments(text);
+    if (/\bdeclarePanel\s*\(/.test(code)) {
+      problems.push(`${rel}: секции/группы редактора не объявляются панелями`);
+    }
+    if (/\bpanel\??\s*:\s*\{/.test(code)) {
+      problems.push(`${rel}: у GroupSpec нет поля panel — группа живёт внутри панели редактора`);
+    }
+  }
+  return problems;
+}
+
+describe('guard-panel-nav: плоское дерево панелей, группы — не панели', () => {
+  const sources = readAll(['.ts']);
+
+  it('production-объявления не задают parentId', () => {
+    const problems = nestedPanelProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('секции редактора и группы задач панелями не объявляются', () => {
+    const problems = groupPanelProblems(sources);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('детекторы краснеют на вложенной панели и панели-группе', () => {
+    assert.deepEqual(
+      nestedPanelProblems(
+        new Map([
+          ['editor/evil.ts', "declarePanel({ id: 'x', parentId: 'y', labelKey: 'p.x', root });"],
+        ]),
+      ),
+      ['editor/evil.ts: declarePanel с parentId — вложенных экранных панелей нет'],
+    );
+    assert.deepEqual(
+      groupPanelProblems(
+        new Map([
+          ['editor/editor.ts', "declarePanel({ id: 'x', labelKey: 'p.x', root });"],
+          ['editor/group.ts', 'panel?: { id: string };'],
+          ['editor/tasks-panel.ts', 'return { panel: { id } };'],
+        ]),
+      ),
+      [
+        'editor/editor.ts: секции/группы редактора не объявляются панелями',
+        'editor/group.ts: у GroupSpec нет поля panel — группа живёт внутри панели редактора',
+        'editor/tasks-panel.ts: у GroupSpec нет поля panel — группа живёт внутри панели редактора',
+      ],
     );
   });
 });

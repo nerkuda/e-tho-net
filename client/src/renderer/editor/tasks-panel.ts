@@ -51,10 +51,12 @@ import { renderTaskBlock } from './task-lines-view.js';
 import { renderMarkdownWithWikiLinks } from './wiki-link-resolver.js';
 
 /**
- * Идентификатор панели зоны «Задачи» в дереве рабочего стола (элемент
- * af1b8485): он же — id контейнера каретки строк (регистрация ниже).
+ * Идентификатор контейнера каретки строк зоны «Задачи» (элемент af1b8485).
+ * Значение — прежний id панели: персист позиций строк в L4 переживает переход
+ * на модель «группа внутри панели редактора». Панелью зона НЕ является
+ * (требование 80b15fe0): F6 в группу не заходит, вход — Tab внутри редактора.
  */
-export const EDITOR_TASKS_PANEL_ID = 'workspace.editor.tasks';
+export const EDITOR_TASKS_CARET_ID = 'workspace.editor.tasks';
 
 /**
  * Регистрирует секцию `main.tasks` вкладки «Основное» (только мысль, только
@@ -102,13 +104,14 @@ export function createEditorTasksSection(
     // Стрелки/клик списка двигают и каретку окна: «текущая строка задач» —
     // это одна позиция модуля каретки (элемент af1b8485, задача 02a99e32).
     onCurrentRowChange: (token) => {
-      if (token !== null) setCurrent(EDITOR_TASKS_PANEL_ID, token);
+      if (token !== null) setCurrent(EDITOR_TASKS_CARET_ID, token);
     },
   });
   // Контейнер строк зоны: механика `roving` — единственная точка остановки Tab
-  // на текущей строке, корень панели Tab не ловит. Позиция строки хранится в L4
-  // (`ui_state`, требование 2699cf7a): вернулись по F6 или перезапустили клиент
-  // — каретка на прежней строке (задача 9f500b76, «задачи — образец»).
+  // на текущей строке, корень группы Tab не ловит. Позиция строки хранится в L4
+  // (`ui_state`, требование 2699cf7a): вернулись Tab'ом в строку или
+  // перезапустили клиент — каретка на прежней строке (задача 9f500b76,
+  // «задачи — образец»).
   // Ключ — L4+tab: суффикс `: <tabId>` даёт `storageKeyOf` модуля каретки, а
   // вкладку передаём явно. Источник — `store.state.activeTabId`: `openNetwork`
   // публикует сеть/вкладку/экран ОДНИМ обновлением до монтирования рабочего
@@ -118,7 +121,7 @@ export function createEditorTasksSection(
   const caretPersist = createEditorCaretPersist(requireNetworkId());
   caretPersist.load();
   registerCaretContainer({
-    id: EDITOR_TASKS_PANEL_ID,
+    id: EDITOR_TASKS_CARET_ID,
     tabId: store.state.activeTabId,
     mechanic: 'roving',
     root: host,
@@ -126,14 +129,14 @@ export function createEditorTasksSection(
     elementOf: (key) => list.caretElement(key),
     persist: caretPersist.persist,
   });
-  // Переход F6 в панель ставит каретку строкой — подсветка списка подтягивается.
+  // Вход в строку (Tab/клик в группе) ставит каретку строкой — подсветка списка подтягивается.
   const stopCaretSync = onCaretChange((position) => {
-    if (position?.containerId !== EDITOR_TASKS_PANEL_ID) return;
+    if (position?.containerId !== EDITOR_TASKS_CARET_ID) return;
     if (position.key !== null) list.setCurrentRow(position.key);
   });
   lifecycle.onDispose(() => {
     stopCaretSync();
-    unregisterCaretContainer(EDITOR_TASKS_PANEL_ID);
+    unregisterCaretContainer(EDITOR_TASKS_CARET_ID);
     list.destroy();
   });
   return {
@@ -146,11 +149,6 @@ export function createEditorTasksSection(
     lazyCount: true,
     actions: list.headActions(),
     buildBody: () => host,
-    panel: {
-      id: EDITOR_TASKS_PANEL_ID,
-      parentId: 'workspace.editor',
-      labelKey: 'panel.workspace.tasks',
-    },
   };
 }
 
