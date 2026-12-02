@@ -1,12 +1,15 @@
 {
   "name": "b2425b36-local-unavailable",
-  "description": "GUI-сценарий b0ccfeff (задача b2425b36, требования 308a6fc2 и c2dde822; ревизия элемента 659a4261 п. 1): на карте, вне редактора, палитра находит локальную команду поля комментария по названию; строка стоит ниже доступных действий и несёт ПОЗИТИВНУЮ текстовую пометку места («Доступно только в области …»), без слова «контекст»; Enter на ней не исполняет команду и не закрывает палитру — причина показана в футере. Настройка сочетания из палитры (F2) — граница задачи b88c22dc, здесь не проверяется.",
+  "description": "GUI-проба b0ccfeff (задача b2425b36, требования 308a6fc2 и c2dde822; ревизия элемента 659a4261 п. 1): на карте, вне редактора, строка недоступной локальной команды шапки мысли доступна в палитре с позитивной пометкой места («Доступно только в области «Шапка мысли»»), а не «недоступно»; Enter на ней не исполняет команду и не закрывает палитру — причина показывается в футере. Настройка сочетания из палитры (F2) — граница задачи b88c22dc, здесь не проверяется.",
   "timeout": 180000,
   "texts": {
-    "saveTitle": { "ru": "Сохранить", "en": "Save" },
+    "saveTitle": {
+      "ru": "Сохранить",
+      "en": "Save"
+    },
     "unavailableField": {
-      "ru": "Доступно только в области «Поле комментария»",
-      "en": "Available only in the “Comment field” area"
+      "ru": "Доступно только в области «Шапка мысли»",
+      "en": "Available only in the “Thought header” area"
     },
     "enterUnavailable": {
       "ru": "Действие сейчас недоступно",
@@ -19,17 +22,35 @@
       "timeout": 40000,
       "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
     },
-    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
-    { "name": "server-url-typed", "text": "{{serverUrl}}" },
-    { "name": "fill-api-key", "click": "input[type=password]" },
-    { "name": "api-key-typed", "text": "{{apiKey}}" },
-    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
     {
       "name": "networks-visible",
       "timeout": 40000,
       "waitFor": "document.querySelectorAll('.network-item').length > 0"
     },
-    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
     {
       "name": "workspace-visible",
       "timeout": 60000,
@@ -37,41 +58,71 @@
     },
     {
       "name": "open-palette",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
     },
     {
       "name": "palette-visible",
       "timeout": 20000,
       "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
     },
-    { "name": "focus-search", "click": ".command-palette-search" },
-    { "name": "query-typed", "text": "{{text:saveTitle}}" },
+    {
+      "name": "focus-search",
+      "click": ".command-palette-search"
+    },
+    {
+      "name": "query-typed",
+      "text": "{{text:saveTitle}}"
+    },
     {
       "name": "save-row-found",
       "timeout": 20000,
-      "waitFor": "document.querySelector('[data-key=\"action:comment.save\"]') !== null"
+      "waitFor": "document.querySelector('[data-key=\"action:thought.title.save\"]') !== null"
     },
     {
       "name": "save-row-state",
-      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.save\"]'); return { available: row?.dataset.available ?? null, note: row?.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
-      "expect": { "available": "false", "note": "{{text:unavailableField}}" }
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:thought.title.save\"]'); return { available: row?.dataset.available ?? null, note: row?.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "expect": {
+        "available": "false",
+        "note": "{{text:unavailableField}}"
+      }
     },
     {
       "name": "unavailable-below-available",
-      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const availableIndex = rows.findIndex((row) => row.dataset.available === 'true'); const saveIndex = rows.findIndex((row) => row.getAttribute('data-key') === 'action:comment.save'); return availableIndex === -1 || availableIndex < saveIndex; })()",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const availableIndex = rows.findIndex((row) => row.dataset.available === 'true'); const saveIndex = rows.findIndex((row) => row.getAttribute('data-key') === 'action:thought.title.save'); return availableIndex === -1 || availableIndex < saveIndex; })()",
       "expect": true
     },
-    { "name": "select-save", "click": "[data-key=\"action:comment.save\"]" },
+    {
+      "name": "select-save",
+      "click": "[data-key=\"action:thought.title.save\"]"
+    },
     {
       "name": "save-current",
-      "probe": "document.querySelector('[data-key=\"action:comment.save\"]')?.getAttribute('aria-selected')",
+      "probe": "document.querySelector('[data-key=\"action:thought.title.save\"]')?.getAttribute('aria-selected')",
       "expect": "true"
     },
-    { "name": "try-run", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "try-run",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
     {
       "name": "palette-stays-open",
       "probe": "({ dialogs: document.querySelectorAll('.dialog-backdrop').length, palettes: document.querySelectorAll('.command-palette-search').length, footer: document.querySelector('.dialog-footer [data-footer-hint]')?.textContent ?? null })",
-      "expect": { "dialogs": 1, "palettes": 1, "footer": "{{text:enterUnavailable}}" }
+      "expect": {
+        "dialogs": 1,
+        "palettes": 1,
+        "footer": "{{text:enterUnavailable}}"
+      }
     }
   ]
 }

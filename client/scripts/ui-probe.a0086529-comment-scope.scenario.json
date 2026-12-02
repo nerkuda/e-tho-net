@@ -1,6 +1,6 @@
 {
   "name": "a0086529-comment-scope",
-  "description": "GUI-проба ошибки a0086529: команды области комментария в палитре (Ctrl+F1) по поверхности и режиму. Плекс/карта без области — команд нет; редактор, комментарий в просмотре — команда видна недоступной с подписью «доступно только при редактировании комментария»; в правке — доступна.",
+  "description": "GUI-проба ошибки a0086529 и регресса 79118079: команды области комментария в палитре (Ctrl+F1) по поверхности и режиму. Плекс без редактора и плекс с показанным редактором, но фокусом на холсте — команд нет вовсе; редактор с фокусом, комментарий в просмотре — строки видны недоступными с подписью «Доступно только при редактировании комментария»; в правке — доступны.",
   "timeout": 240000,
   "texts": {
     "commentEditOnly": {
@@ -96,6 +96,10 @@
       "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
     },
     {
+      "name": "focus-editor",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка редактора'); input.focus(); if (document.activeElement?.closest?.('.editor') === null) throw new Error('фокус не в редакторе'); return true; })()"
+    },
+    {
       "name": "open-palette-view",
       "key": {
         "key": "F1",
@@ -130,6 +134,49 @@
     },
     {
       "name": "view-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "focus-restored-to-editor",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest?.('.editor') !== null"
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); if (host === null) throw new Error('нет панели холста'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на холст'); return true; })()"
+    },
+    {
+      "name": "open-palette-canvas",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-canvas",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "canvas-no-comment-commands",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')).filter((id) => id.startsWith('comment.')))()",
+      "expect": []
+    },
+    {
+      "name": "close-canvas-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "canvas-palette-closed",
       "timeout": 20000,
       "waitFor": "document.querySelector('.command-palette-search') === null"
     },

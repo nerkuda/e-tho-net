@@ -68,7 +68,7 @@ import {
   type FilterEditorHandle,
 } from '../../lib/filter-editor.js';
 import { resolveFirstDayOfWeek } from '../../lib/dates.js';
-import type { FilterFooterButtonSpec } from '../../lib/filter-footer.js';
+import { filterSaveRequest, type FilterFooterButtonSpec } from '../../lib/filter-footer.js';
 import { t } from '../../lib/i18n.js';
 import { matchesKeyPrefix, onQueryInvalidated, queryKeys } from '../../lib/live/index.js';
 import { propertyCatalogueWithSides, reloadPropertyCatalogue } from '../../lib/property-catalogue.js';
@@ -84,6 +84,10 @@ import {
 } from '../../lib/saved-filter-controller.js';
 import { registerThoughtDropField } from '../../lib/thought-drop.js';
 import { captureFocusWithin } from '../../lib/focus-keep.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../../lib/filter-panel-commands.js';
 import { getRtStatus, store } from '../../state.js';
 
 /** Filter-panel width limits, px (the splitter drag clamps to this range). */
@@ -598,6 +602,13 @@ export function mountFilterPanel(panelHost: HTMLElement, cb: FilterPanelCallback
   wireSavedFiltersToLayer();
   firstDayOfWeekSeen = resolveFirstDayOfWeek(store.state.network?.first_day_of_week);
   renderPanel();
+  registerFilterPanelCommands('structures', {
+    apply: () => triggerApply(),
+    clear: () => clearAllCriteria(),
+    save: () => saveFilter(filterSaveRequest(filterName, savedFilterName)),
+    openSaved: () => openSavedPicker(),
+    commands: () => openCommandsMenu(),
+  });
 
   unsubscribeStore?.();
   unsubscribeStore = store.subscribe(() => {
@@ -655,6 +666,7 @@ export function mountFilterPanel(panelHost: HTMLElement, cb: FilterPanelCallback
  * вида.
  */
 export function unmountFilterPanel(): void {
+  unregisterFilterPanelCommands('structures');
   editor?.destroy();
   editor = null;
   unsubscribeStore?.();
@@ -808,6 +820,12 @@ function renderPanel(): void {
   restoreFocus?.();
 }
 
+/** Открыть меню массовых команд у кнопки «Команды ▾» (футер и палитра). */
+function openCommandsMenu(): void {
+  const anchor = editor?.root.querySelector<HTMLElement>('.ff-extra--commands');
+  if (anchor !== null && anchor !== undefined) callbacks?.onCommands(anchor);
+}
+
 /** Кнопки места: массовые команды и выбор сохранённого отбора. */
 function footerExtraButtons(): FilterFooterButtonSpec[] {
   return [
@@ -815,10 +833,7 @@ function footerExtraButtons(): FilterFooterButtonSpec[] {
       id: 'commands',
       label: t('structures.label.komandy'),
       title: t('structures.komandyNadVsemiThoughtsViewWithout'),
-      onClick: () => {
-        const anchor = editor?.root.querySelector<HTMLElement>('.ff-extra--commands');
-        if (anchor !== null && anchor !== undefined) callbacks?.onCommands(anchor);
-      },
+      onClick: () => openCommandsMenu(),
     },
     {
       // Нижний ряд футера — манипуляции с сохранёнными отборами (решение

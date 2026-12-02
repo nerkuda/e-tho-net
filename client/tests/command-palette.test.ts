@@ -54,6 +54,9 @@ function installShim(): void {
     },
   };
   (globalThis as any).__commentFieldMode = 'view';
+  // Поле области комментария наружу: тесты ставят в него фокус — поверхность
+  // считается активной, только когда пользователь в ней (ошибка 79118079).
+  (globalThis as any).__commentField = commentField;
   const windowListeners: Array<{ type: string; fn: (event: unknown) => void; capture: boolean }> =
     [];
   (globalThis as any).__windowListeners = windowListeners;
@@ -404,6 +407,7 @@ describe('command-palette: модель строк и поиск', () => {
 
 describe('command-palette: диалог на каркасе lib/dialog', () => {
   it('открывается списком всех действий, текущая строка объявлена полю', () => {
+    (globalThis as any).__commentField.focus();
     openCommandPalette({ platform: '', execute: () => true });
     const backdrop = paletteBackdrop();
     const rows = rowsOf(backdrop);
@@ -426,6 +430,7 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
   });
 
   it('поиск фильтрует список; пустой результат — заглушка в области списка', () => {
+    (globalThis as any).__commentField.focus();
     openCommandPalette({ platform: '', execute: () => true });
     const backdrop = paletteBackdrop();
     const input = searchOf(backdrop);
@@ -470,6 +475,7 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
 
   it('Enter на недоступном действии не исполняет и не закрывает палитру', () => {
     const executed: string[] = [];
+    (globalThis as any).__commentField.focus();
     openCommandPalette({ platform: '', execute: (id) => (executed.push(id), true) });
     const backdrop = paletteBackdrop();
     const input = searchOf(backdrop);
@@ -497,6 +503,27 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
 
     assert.equal(rows[0]?.getAttribute('aria-selected'), 'false', 'выделение снято с первой');
     assert.equal(rows[1]?.getAttribute('aria-selected'), 'true', 'текущая — вторая строка');
+  });
+
+  it('двойной клик по строке исполняет команду (ошибка 8c7d5990)', () => {
+    const executed: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: (actionId) => {
+        executed.push(actionId);
+        return true;
+      },
+    });
+    const backdrop = paletteBackdrop();
+    const row = rowOf(backdrop, 'app.settings');
+    assert.ok(row !== null, 'строка действия есть в списке');
+    const list = row!.parent;
+    assert.ok(list !== null, 'список палитры — родитель строки');
+    // Событие подаётся контейнеру списка: шим не всплывает от строки.
+    list.emit('dblclick', { target: row, preventDefault: () => undefined });
+
+    assert.deepEqual(executed, ['app.settings'], 'двойной клик выполнил команду строки');
+    assert.equal(backdrops().length, 0, 'палитра закрыта перед исполнением');
   });
 
   it('Escape закрывает палитру стеком диалогов, повторный вход не плодит экземпляры', () => {
@@ -540,6 +567,7 @@ describe('command-palette: настройка сочетания из строк
 
   it('F2 на недоступном действии тоже открывает редактор (требование c2dde822)', () => {
     const configured: string[] = [];
+    (globalThis as any).__commentField.focus();
     openCommandPalette({
       platform: '',
       execute: () => true,
@@ -810,6 +838,7 @@ describe('command-palette: полный состав реестра к перв�
 
 describe('command-palette: область комментария по поверхности и режиму (ошибка a0086529)', () => {
   it('без области комментария команды области скрыты полностью', () => {
+    (globalThis as any).__commentField.focus();
     (globalThis as any).__commentFieldMode = 'none';
     for (const panel of ['map', 'publications'] as const) {
       const ids = buildPaletteEntries('', capturePaletteState(panel)).map((item) => item.id);
@@ -821,6 +850,7 @@ describe('command-palette: область комментария по повер
   });
 
   it('вне правки команда видна недоступной с подписью про редактирование', () => {
+    (globalThis as any).__commentField.focus();
     (globalThis as any).__commentFieldMode = 'view';
     const bold = buildPaletteEntries('', capturePaletteState('map')).find(
       (item) => item.id === 'comment.bold',
@@ -835,6 +865,7 @@ describe('command-palette: область комментария по повер
   });
 
   it('в правке команда доступна', () => {
+    (globalThis as any).__commentField.focus();
     (globalThis as any).__commentFieldMode = 'edit';
     const bold = buildPaletteEntries('', capturePaletteState('map')).find(
       (item) => item.id === 'comment.bold',
@@ -853,6 +884,7 @@ describe('command-palette: поверхность команд редактор�
     (globalThis as any).__editorHosts = [host];
 
     host.dataset['editorOwner'] = 'thought';
+    host.focus();
     assert.equal(capturePaletteState('map').editor, true, 'редактор мысли — поверхность есть');
 
     host.dataset['editorOwner'] = 'link';
@@ -863,6 +895,16 @@ describe('command-palette: поверхность команд редактор�
     assert.equal(capturePaletteState('map').editor, false, 'скрытая панель — поверхности нет');
 
     host.classList.remove('hidden');
+    // Видимость редактора не зависит от фокуса: команды показываются и без него
+    // (недоступными, с подписью области) — задача 8572ef40.
+    host.blur();
+    assert.equal(
+      capturePaletteState('map').editor,
+      true,
+      'видимый редактор вне фокуса - поверхность есть',
+    );
+
+    host.focus();
     (globalThis as any).__editorHosts = [];
   });
 });

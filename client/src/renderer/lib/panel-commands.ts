@@ -37,6 +37,11 @@ import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 import { hasOpenDialog } from './dialog.js';
 import { store } from '../state.js';
 import { currentThoughtId } from '../history.js';
+import { screenThoughtSource } from './screen-thought-source.js';
+import {
+  filterPanelCommandSet,
+  type FilterPanelCommandSet,
+} from './filter-panel-commands.js';
 import { focusThoughtOnMap } from '../screens/active-view.js';
 import { openAddDialog } from '../canvas/add-dialog.js';
 import { createFocusView } from '../canvas/focus-filter-strip.js';
@@ -48,6 +53,7 @@ import {
   toggleThoughtActive,
 } from '../canvas/context-menu.js';
 import { togglePinned } from '../pinned/pins.js';
+import { getRef } from '../canvas/canvas.js';
 import { focusFromUi } from '../app.js';
 
 /** Подсказка недоступности команд мысли: нужна текущая мысль. */
@@ -56,11 +62,71 @@ const NEEDS_THOUGHT_HINT = 'commandPalette.needsThought';
 /** Подсказка недоступности типового отбора: нужна мысль с типом. */
 const NEEDS_THOUGHT_TYPE_HINT = 'commandPalette.needsThoughtType';
 
-/** Текущая мысль (фокус карты) — адресат команд контекстного меню. */
-function currentThought(): { id: string; title: string } | null {
+/**
+ * Мысль в фокусе карты — адресат команд полосы отборов (`filter.newTyped`/
+ * `filter.newCustom`): `createFocusView` работает с текущим фокусом холста.
+ */
+function focusedThought(): { id: string; title: string } | null {
   const focus = store.state.focus;
   if (focus === null) return null;
   return { id: focus.focused.id, title: focus.focused.title };
+}
+
+/**
+ * Имя мысли по id из известных источников. Открытая в редакторе мысль несёт
+ * полную сущность, «Структуры» — `structuresActiveThought`, фокус карты —
+ * собственное имя и соседей, а кэш облаков (`getRef`) покроет остальные
+ * случаи. Неизвестное имя подписывается id — прежний контракт диалогов
+ * (ошибка 89964a9b).
+ */
+function thoughtTitle(id: string): string {
+  const target = store.state.editorTarget;
+  if (target !== null && target.kind === 'thought' && target.id === id) {
+    if (target.thought !== undefined) return target.thought.title;
+  }
+  const structuresThought = store.state.structuresActiveThought;
+  if (structuresThought !== null && structuresThought.id === id) {
+    return structuresThought.title;
+  }
+  const focus = store.state.focus;
+  if (focus !== null) {
+    if (focus.focused.id === id) return focus.focused.title;
+    for (const zone of [focus.parents, focus.children, focus.siblings]) {
+      const neighbour = zone.find((item) => item.id === id);
+      if (neighbour !== undefined) return neighbour.title;
+    }
+  }
+  return getRef(id)?.title ?? id;
+}
+
+/**
+ * id текущей мысли ТЕКУЩЕГО вида (ошибка 6267e254): на «Структурах» —
+ * источник экрана (выделение → открытая/последняя мысль), на карте — открытая
+ * в редакторе, иначе фокус холста (`currentThoughtId`). Команды мысли из
+ * палитры действуют на неё, а не на мысль в фокусе карты.
+ */
+function currentThoughtIdForView(): string | null {
+  if (store.state.activeView === 'structures') return structuresCurrentThoughtId();
+  return currentThoughtId();
+}
+
+/**
+ * Текущая мысль «Структур» по приоритету экрана: выделение → последняя
+ * открытая → текущая мысль рабочего стола. Смонтированный экран отдаёт свой
+ * источник (`structuresThoughtSource`); до монтажа — те же шаги из store.
+ */
+function structuresCurrentThoughtId(): string | null {
+  const source = screenThoughtSource('structures');
+  if (source !== undefined) return source();
+  const selection = store.state.selection;
+  if (selection.length > 0 && selection[0] !== undefined) return selection[0];
+  return store.state.structuresActiveThoughtId ?? currentThoughtId();
+}
+
+/** Текущая мысль — адресат команд контекстного меню мысли. */
+function currentThought(): { id: string; title: string } | null {
+  const id = currentThoughtIdForView();
+  return id === null ? null : { id, title: thoughtTitle(id) };
 }
 
 /** Текущая сеть рабочего стола; `null` — открывать команду некуда. */
@@ -68,27 +134,34 @@ function currentNetworkId(): string | null {
   return store.state.networkId;
 }
 
-/** Текущая мысль панели «Структуры»: выбранная в дереве или последняя открытая. */
+/** Текущая мысль панели «Структуры» — по приоритету источника экрана. */
 function structuresThoughtId(): string | null {
-  return store.state.structuresActiveThoughtId ?? currentThoughtId();
+  return currentThoughtIdForView();
 }
 
 /** Запись «панель + сочетания + предикат доступности» с общими полями. */
 function panelCommand(
   id: string,
   titleKey: string,
-  panel: ActionPanel,
+  panel: ActionPanel | readonly ActionPanel[],
   defaultChords: readonly string[],
   enabled: () => boolean,
   unavailableHintKey?: string,
 ): ActionDef {
-  const scope = panelActionScope(panel);
+  // Одна запись может принадлежать нескольким панелям (команды мысли живут на
+  // карте и «Структурах»): область записи — первая панель, привязки кладутся в
+  // контекст каждой панели из `panels` (см. `initPanelCommands`).
+  const panels = Object.freeze(
+    typeof panel === 'string' ? [panel] : ([...panel] as ActionPanel[]),
+  );
+  const primary = panels[0] ?? 'map';
+  const scope = panelActionScope(primary);
   return Object.freeze({
     id,
     titleKey,
-    scopeTitleKey: panelScopeTitleKey(panel),
+    scopeTitleKey: panelScopeTitleKey(primary),
     scope,
-    panels: Object.freeze([panel] as ActionPanel[]),
+    panels,
     defaultChords: Object.freeze([...defaultChords]),
     enabled,
     ...(unavailableHintKey === undefined ? {} : { unavailableHintKey }),
@@ -120,7 +193,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.addParent',
     'action.thought.addParent',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+U'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -128,7 +201,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.addChild',
     'action.thought.addChild',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+J'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -136,7 +209,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.toggleActive',
     'contextMenu.editActive',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+A'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -144,7 +217,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.changeType',
     'contextMenu.editType',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+T'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -152,7 +225,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.changeIcon',
     'contextMenu.editIcon',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+I'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -160,7 +233,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.addAttachment',
     'contextMenu.addAttachment',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+O'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -168,7 +241,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.showEvents',
     'thoughtMenu.activityForEntity',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+E'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -176,7 +249,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.togglePinned',
     'action.thought.togglePinned',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+P'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -184,7 +257,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   panelCommand(
     'thought.delete',
     'contextMenu.deleteRestore',
-    'map',
+    ['map', 'structures'],
     ['Ctrl+Alt+D'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
@@ -195,7 +268,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     'strip.addTypeView',
     'map',
     ['Ctrl+Alt+F'],
-    () => currentThought()?.id !== undefined && store.state.focus?.focused.type_id != null,
+    () => focusedThought() !== null && store.state.focus?.focused.type_id != null,
     NEEDS_THOUGHT_TYPE_HINT,
   ),
   panelCommand(
@@ -203,7 +276,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     'strip.addThoughtView',
     'map',
     ['Ctrl+Alt+Shift+F'],
-    () => currentThought() !== null,
+    () => focusedThought() !== null,
     NEEDS_THOUGHT_HINT,
   ),
   // Структуры: контекстное меню мысли «Найти на карте мыслей».
@@ -254,6 +327,44 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     ['Ctrl+Alt+Shift+C'],
     () => currentNetworkId() !== null,
   ),
+  // Панели отбора трёх экранов (ошибка 9bdf8ce3): в палитре — все кнопочные
+  // команды смонтированной панели. Тела берут набор экрана из реестра
+  // `lib/filter-panel-commands.ts`; панель не смонтирована — недоступна.
+  panelCommand(
+    'filter.apply',
+    'action.filter.apply',
+    ['structures', 'chronicle', 'activity'],
+    ['Ctrl+Enter'],
+    () => filterPanelCommandSet(store.state.activeView)?.apply !== undefined,
+  ),
+  panelCommand(
+    'filter.clear',
+    'action.filter.clear',
+    ['structures', 'chronicle', 'activity'],
+    ['Ctrl+Alt+Backspace'],
+    () => filterPanelCommandSet(store.state.activeView)?.clear !== undefined,
+  ),
+  panelCommand(
+    'filter.save',
+    'action.filter.save',
+    ['structures', 'chronicle', 'activity'],
+    ['Ctrl+Alt+S'],
+    () => filterPanelCommandSet(store.state.activeView)?.save !== undefined,
+  ),
+  panelCommand(
+    'filter.saved',
+    'action.filter.saved',
+    ['structures', 'chronicle', 'activity'],
+    ['Ctrl+Alt+L'],
+    () => filterPanelCommandSet(store.state.activeView)?.openSaved !== undefined,
+  ),
+  panelCommand(
+    'filter.commands',
+    'action.filter.commands',
+    ['structures'],
+    ['Ctrl+Alt+K'],
+    () => filterPanelCommandSet(store.state.activeView)?.commands !== undefined,
+  ),
 ]);
 
 /** Тела команд: каждая вызывает прежнюю функцию панели (второго экземпляра нет). */
@@ -291,12 +402,13 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
     void changeThoughtIcon(networkId, thought.id);
     return true;
   },
-  // Контекстное меню карты без своего обработчика открывает мысль в редакторе
-  // (`focusFromUi`); палитра повторяет именно этот путь.
+  // Контекстное меню мысли без своего обработчика открывает мысль в редакторе:
+  // на карте — `focusFromUi`, на «Структурах» — `openStructuresThought` без
+  // смены вида. Оба пути — прежние функции экранов.
   'thought.addAttachment': () => {
     const thought = currentThought();
     if (thought === null) return false;
-    void focusFromUi(thought.id);
+    openAttachmentTarget(thought.id);
     return true;
   },
   'thought.showEvents': () => {
@@ -348,7 +460,35 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
     void import('../screens/activity/activity.js').then((m) => m.truncateActivityJournal());
     return true;
   },
+  'filter.apply': () => runFilterPanelAction('apply'),
+  'filter.clear': () => runFilterPanelAction('clear'),
+  'filter.save': () => runFilterPanelAction('save'),
+  'filter.saved': () => runFilterPanelAction('openSaved'),
+  'filter.commands': () => runFilterPanelAction('commands'),
 });
+
+/**
+ * Открыть вложения мысли из палитры: на карте — прежний путь `focusFromUi`,
+ * на «Структурах» — открытие мысли в редакторе без смены вида
+ * (`openStructuresThought`). Модуль «Структур» грузится лениво: стартовый
+ * бандл не тянет экран (обратный статический импорт замкнул бы цикл с app).
+ */
+function openAttachmentTarget(id: string): void {
+  if (store.state.activeView === 'structures') {
+    void import('../screens/structures/structures.js').then((m) => m.openStructuresThought(id));
+    return;
+  }
+  focusFromUi(id);
+}
+
+/** Кнопка панели отбора текущего вида; `false` — панель не смонтирована. */
+function runFilterPanelAction(kind: keyof FilterPanelCommandSet): boolean {
+  const set = filterPanelCommandSet(store.state.activeView);
+  const command = set?.[kind];
+  if (command === undefined) return false;
+  command();
+  return true;
+}
 
 /** Регистрирует записи команд панелей (идемпотентно). */
 export function registerPanelCommandActions(): void {
@@ -369,7 +509,10 @@ export function initPanelCommands(): void {
   registerPanelCommandActions();
   for (const panel of ACTION_PANELS) {
     const contextId = panelActionScope(panel);
-    const defs = PANEL_COMMAND_DEFS.filter((def) => def.scope === contextId);
+    // Запись с несколькими панелями (команды мысли) привязывается в контексте
+    // каждой: `when` пропускает нажатие на чужом виде, палитра исполняет через
+    // любую найденную привязку.
+    const defs = PANEL_COMMAND_DEFS.filter((def) => def.panels?.includes(panel) === true);
     if (defs.length === 0) continue;
     defineKeyContext({
       id: contextId,
@@ -391,6 +534,10 @@ export function initPanelCommands(): void {
 /** Тестовый слой: доступность команд и наличие тел (без побочных эффектов). */
 export const panelCommandInternals = {
   defs: PANEL_COMMAND_DEFS,
+  /** Адресат команд мысли в текущем виде (ошибка 6267e254). */
+  currentThoughtId(): string | null {
+    return currentThoughtIdForView();
+  },
   handlerIds(): readonly string[] {
     return Object.keys(PANEL_COMMAND_HANDLERS);
   },

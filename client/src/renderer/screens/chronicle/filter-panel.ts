@@ -70,7 +70,7 @@ import {
 } from '../../lib/filter-diagnostics.js';
 import { canonicalFilterTree } from '../../lib/filter-canonical.js';
 import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-editor.js';
-import type { FilterFooterButtonSpec } from '../../lib/filter-footer.js';
+import { filterSaveRequest, type FilterFooterButtonSpec } from '../../lib/filter-footer.js';
 import { matchesKeyPrefix, onQueryInvalidated, queryKeys } from '../../lib/live/index.js';
 import { propertyCatalogueWithSides, reloadPropertyCatalogue } from '../../lib/property-catalogue.js';
 import {
@@ -85,6 +85,10 @@ import {
 } from '../../lib/saved-filter-controller.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
 import { captureFocusWithin } from '../../lib/focus-keep.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../../lib/filter-panel-commands.js';
 import type { SuggestEntry, SuggestSource } from '../../lib/suggest-dropdown.js';
 import { getRtStatus, store } from '../../state.js';
 import {
@@ -1070,6 +1074,12 @@ export function mountChronicleFilterPanel(
     catalogueSignature = ok ? initialSignature : '';
     renderPanel();
   });
+  registerFilterPanelCommands('chronicle', {
+    apply: () => actions.apply(),
+    clear: () => clearFilter(),
+    save: () => saveFilter(filterSaveRequest(filterName, savedFilterName)),
+    openSaved: () => openSavedPicker(),
+  });
   return panel;
 }
 
@@ -1079,6 +1089,7 @@ export function mountChronicleFilterPanel(
  * вызывается ни разу, и реестр `lib/keymap` растёт с каждой пересборкой вида.
  */
 export function unmountChronicleFilterPanel(): void {
+  unregisterFilterPanelCommands('chronicle');
   editor?.destroy();
   editor = null;
   unsubscribeFirstDayOfWeek?.();

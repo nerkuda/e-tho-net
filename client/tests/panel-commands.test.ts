@@ -19,6 +19,10 @@ import ts from 'typescript';
 import type { FocusResponse } from '@etn/shared';
 import { ACTION_PANELS, panelActionScope } from '../src/renderer/lib/action-registry.js';
 import { panelCommandInternals } from '../src/renderer/lib/panel-commands.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../src/renderer/lib/filter-panel-commands.js';
 import { store } from '../src/renderer/state.js';
 
 const DEFS = panelCommandInternals.defs;
@@ -83,7 +87,7 @@ const DELEGATES: Readonly<Record<string, string>> = {
   'thought.toggleActive': 'toggleThoughtActive',
   'thought.changeType': 'pickTypeForThought',
   'thought.changeIcon': 'changeThoughtIcon',
-  'thought.addAttachment': 'focusFromUi',
+  'thought.addAttachment': 'openAttachmentTarget',
   'thought.showEvents': 'showThoughtEvents',
   'thought.togglePinned': 'togglePinned',
   'thought.delete': 'deleteThought',
@@ -95,6 +99,11 @@ const DELEGATES: Readonly<Record<string, string>> = {
   'chronicle.addRecord': 'createChronicleRecord',
   'activity.rollup': 'rollupActivityJournal',
   'activity.truncate': 'truncateActivityJournal',
+  'filter.apply': 'runFilterPanelAction',
+  'filter.clear': 'runFilterPanelAction',
+  'filter.save': 'runFilterPanelAction',
+  'filter.saved': 'runFilterPanelAction',
+  'filter.commands': 'runFilterPanelAction',
 };
 
 /** Объект тел `PANEL_COMMAND_HANDLERS` в AST (развёрнутый из `Object.freeze`). */
@@ -144,13 +153,18 @@ describe('panel-commands: состав записей', () => {
       'каждая запись имеет тело, лишних тел нет',
     );
     for (const def of DEFS) {
-      assert.equal(def.panels?.length, 1, `${def.id}: одна панель`);
-      const panel = def.panels?.[0];
+      // Запись может принадлежать нескольким панелям (команды мысли живут на
+      // карте и «Структурах», ошибки 6267e254/609f65a0): область записи —
+      // контекст ОДНОЙ из её панелей, привязка кладётся в контекст каждой.
+      const panels = def.panels ?? [];
+      assert.ok(panels.length >= 1, `${def.id}: хотя бы одна панель`);
+      for (const panel of panels) {
+        assert.ok(ACTION_PANELS.includes(panel), `${def.id}: панель из ACTION_PANELS`);
+      }
       assert.ok(
-        panel !== undefined && ACTION_PANELS.includes(panel),
-        `${def.id}: панель из ACTION_PANELS`,
+        panels.map((panel) => panelActionScope(panel)).includes(def.scope),
+        `${def.id}: область — контекст одной из панелей записи`,
       );
-      assert.equal(def.scope, panelActionScope(panel!), `${def.id}: область — контекст панели`);
       assert.ok(def.defaultChords.length > 0, `${def.id}: умолчание сочетания задано`);
     }
     assert.deepEqual(
@@ -231,8 +245,112 @@ describe('panel-commands: доступность по состоянию', () =>
   });
 
   it('команда структур работает по выбранной мысли дерева', () => {
-    store.update({ networkId: 'net-1', structuresActiveThoughtId: 'thought-tree' });
+    store.update({
+      networkId: 'net-1',
+      activeView: 'structures',
+      structuresActiveThoughtId: 'thought-tree',
+    });
     assert.equal(enabledOf('thought.findOnMap'), true, 'выбрана мысль в дереве структур');
+  });
+
+  it('адресат команд — ТЕКУЩАЯ мысль вида, а не фокус карты (6267e254)', () => {
+    store.update({ networkId: 'net-1', focus: FOCUS });
+    assert.equal(panelCommandInternals.currentThoughtId(), 'thought-1', 'фокус карты');
+
+    // Открытая в редакторе мысль — текущая, даже если фокус карты на другой.
+    store.update({
+      editorTarget: {
+        kind: 'thought',
+        id: 'thought-editor',
+        thought: { id: 'thought-editor', title: 'Открытая' } as never,
+      },
+    });
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'thought-editor',
+      'открытая в редакторе мысль сильнее фокуса',
+    );
+
+    store.update({
+      activeView: 'structures',
+      structuresActiveThoughtId: 'thought-tree',
+    });
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'thought-tree',
+      'на «Структурах» — текущая мысль экрана',
+    );
+
+    store.update({ selection: ['thought-selected'] });
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'thought-selected',
+      'выделение «Структур» сильнее последней открытой',
+    );
+  });
+
+  it('команды мысли доступны и на «Структурах» (609f65a0)', () => {
+    store.update({
+      networkId: 'net-1',
+      activeView: 'structures',
+      structuresActiveThoughtId: 'thought-tree',
+    });
+    for (const id of THOUGHT_COMMANDS) {
+      if (id === 'filter.newCustom') continue;
+      assert.equal(enabledOf(id), true, `${id}: текущая мысль «Структур» есть`);
+    }
+  });
+});
+
+describe('panel-commands: команды панелей отбора (ошибка 9bdf8ce3)', () => {
+  it('без смонтированной панели команды недоступны, тела отказывают', () => {
+    store.update({ networkId: 'net-1', activeView: 'structures' });
+    assert.equal(enabledOf('filter.apply'), false, 'панель не смонтирована');
+    assert.equal(panelCommandInternals.run('filter.apply'), false, 'тело без набора — отказ');
+  });
+
+  it('набор панели делает все её кнопки командами палитры', () => {
+    const calls: string[] = [];
+    store.update({ networkId: 'net-1', activeView: 'structures' });
+    registerFilterPanelCommands('structures', {
+      apply: () => calls.push('apply'),
+      clear: () => calls.push('clear'),
+      save: () => calls.push('save'),
+      openSaved: () => calls.push('saved'),
+      commands: () => calls.push('commands'),
+    });
+    try {
+      for (const id of [
+        'filter.apply',
+        'filter.clear',
+        'filter.save',
+        'filter.saved',
+        'filter.commands',
+      ]) {
+        assert.equal(enabledOf(id), true, `${id}: панель смонтирована`);
+        assert.equal(panelCommandInternals.run(id), true, `${id}: тело исполнено`);
+      }
+      assert.deepEqual(calls, ['apply', 'clear', 'save', 'saved', 'commands']);
+    } finally {
+      unregisterFilterPanelCommands('structures');
+    }
+    assert.equal(enabledOf('filter.apply'), false, 'после размонтирования недоступна');
+  });
+
+  it('«Команды ▾» — только у «Структур»', () => {
+    store.update({ networkId: 'net-1', activeView: 'chronicle' });
+    registerFilterPanelCommands('chronicle', {
+      apply: () => undefined,
+      clear: () => undefined,
+      save: () => undefined,
+      openSaved: () => undefined,
+    });
+    try {
+      assert.equal(enabledOf('filter.apply'), true, 'кнопки «Дневника» — команды');
+      assert.equal(enabledOf('filter.commands'), false, 'массовых команд у «Дневника» нет');
+    } finally {
+      unregisterFilterPanelCommands('chronicle');
+    }
   });
 });
 

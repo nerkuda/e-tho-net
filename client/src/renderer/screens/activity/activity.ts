@@ -59,6 +59,11 @@ import {
   type SavedFilterController,
   type SavedFilterRow,
 } from '../../lib/saved-filter-controller.js';
+import { filterSaveRequest } from '../../lib/filter-footer.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../../lib/filter-panel-commands.js';
 import { resolve, ensureLoaded, subscribe as subscribeUsers } from '../../lib/users.js';
 import { store } from '../../state.js';
 import { FILTER_AST_VERSION, UI_STATE_KEY, type FilterAst } from '@etn/shared';
@@ -448,6 +453,12 @@ export function mountActivity(hostEl: HTMLElement): () => void {
   savedFilters = createSavedFilterController({ ...savedFilterControllerOptions() });
   wireSavedFiltersToLayer();
   mountFilterPanel(panel);
+  registerFilterPanelCommands('activity', {
+    apply: () => void applyQuery(),
+    clear: () => clearActivityFilter(),
+    save: () => void savedFilters?.save(filterSaveRequest(filterName, savedFilterName)),
+    openSaved: () => void savedFilters?.openPicker(),
+  });
   // Maintenance commands + pager live inside the results column so destructive
   // actions stay visibly apart from the table.
   const toolbar = div('activity-toolbar');
@@ -559,6 +570,7 @@ export function mountActivity(hostEl: HTMLElement): () => void {
   const unsubscribeUsers = subscribeUsers(() => repaintNames());
 
   return () => {
+    unregisterFilterPanelCommands('activity');
     releaseFiltersControl();
     filtersPanel.remove();
     screenPanel.remove();

@@ -106,6 +106,11 @@ export const en = {
   'action.scope.panelPublications': 'Publications',
   /** "Events" panel. */
   'action.scope.panelActivity': 'Events',
+  'action.filter.apply': 'Apply filter',
+  'action.filter.clear': 'Clear filter',
+  'action.filter.save': 'Save filter',
+  'action.filter.saved': 'Saved filters',
+  'action.filter.commands': 'Bulk filter commands',
   /** Action name "add a parent thought" (palette, map). */
   'action.thought.addParent': 'Add parent thought',
   /** Action name "add a child thought" (palette, map). */

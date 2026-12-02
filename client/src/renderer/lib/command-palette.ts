@@ -153,18 +153,19 @@ export interface PaletteState {
    */
   readonly panel: ActionPanel;
   /**
-   * На текущей поверхности есть область комментария (поле с атрибутом
-   * `data-etn-comment-field` в видимой части интерфейса). На плексе/карте без
-   * открытого редактора её нет — команды области в палитре не показываются.
+   * Пользователь находится в редакторе мысли, и в нём отрисовано поле
+   * комментария (атрибут `data-etn-comment-field`): фокус внутри видимого
+   * `.editor`, поле не скрыто. На плексе/карте редактор виден, но фокус в
+   * нём не стоит — команды области в палитре не показываются (ошибка 79118079).
    */
   readonly commentArea: boolean;
   /** Область комментария сейчас в режиме правки (`md-field--editing`). */
   readonly commentEditing: boolean;
   /**
-   * Панель редактора открыта на сущности (в видимой части интерфейса есть
-   * `.editor` с шапкой). Команды редактора (`editor.*`) — не экранная панель,
-   * как и область комментария: они видны в палитре только там, где редактор
-   * реально показан (задача 8572ef40).
+   * Панель редактора открыта на сущности: в видимой части интерфейса есть
+   * `.editor` с шапкой. Команды редактора (`editor.*`) — не экранная панель, а
+   * место действия: они видны, пока редактор реально показан, и недоступны с
+   * подписью области, пока фокус вне его (задача 8572ef40).
    */
   readonly editor: boolean;
   /**
@@ -186,6 +187,29 @@ function captureShadows(stack: readonly string[]): ReadonlyMap<string, KeyShadow
   return shadows;
 }
 
+/** Активный узел документа — фокус ДО открытия палитры. */
+function activeNode(): Element | null {
+  return (
+    (globalThis as { document?: { activeElement?: Element | null } }).document?.activeElement ??
+    null
+  );
+}
+
+/**
+ * Поверхность активна, если фокус внутри неё или её редактора-владельца
+ * (`.editor`). Для области комментария этого мало видеть поле: команды правки
+ * показываются, только когда пользователь РАБОТАЕТ в редакторе. Видимый, но
+ * неактивный редактор (карта: фокус на плексе) поверхностью не является — это и
+ * есть регресс a0086529 (ошибки 79118079 и 609f65a0).
+ */
+function surfaceActive(node: HTMLElement): boolean {
+  const active = activeNode();
+  if (active === null) return false;
+  if (node === active || node.contains?.(active) === true) return true;
+  const editor = node.closest?.('.editor') ?? null;
+  return editor !== null && (editor === active || editor.contains?.(active) === true);
+}
+
 /**
  * Область комментария на текущей поверхности и её режим. Признак области —
  * атрибут `data-etn-comment-field` (`editor/comment-source.ts`); режим правки —
@@ -205,6 +229,9 @@ function detectCommentSurface(): { area: boolean; editing: boolean } {
     if (field === undefined) continue;
     const hidden = field.closest?.('.hidden, [hidden]');
     if (hidden !== null && hidden !== undefined) continue;
+    // Область чужой (неактивной) поверхности не считается: редактор может
+    // быть виден, пока фокус на плексе/списке (ошибка 79118079).
+    if (!surfaceActive(field)) continue;
     return { area: true, editing: field.classList?.contains('md-field--editing') === true };
   }
   return { area: false, editing: false };
@@ -232,6 +259,9 @@ function detectEditorSurfaces(): { editor: boolean; markdownArea: boolean } {
       if (host === undefined || hidden(host)) continue;
       if (host.querySelector?.('.editor-header-row') === null) continue;
       if (host.dataset['editorOwner'] !== 'thought') continue;
+      // Видимости редактора достаточно: команды показываются и без фокуса в нём
+      // (недоступными с подписью области), иначе «видно только там, где показан»
+      // превращалось в «видно только под фокусом» (задача 8572ef40).
       editor = true;
       break;
     }
@@ -239,9 +269,13 @@ function detectEditorSurfaces(): { editor: boolean; markdownArea: boolean } {
   let markdownArea = false;
   const fields = doc?.querySelectorAll?.('.md-field');
   if (fields !== undefined) {
+    const active = activeNode();
     for (let index = 0; index < fields.length; index += 1) {
       const field = fields[index] as HTMLElement | undefined;
       if (field === undefined || hidden(field)) continue;
+      // Масштаб markdown действует на поле, в котором стоит каретка
+      // (требование 8866647b): видимое, но неактивное поле команду не даёт.
+      if (field !== active && field.contains?.(active) !== true) continue;
       markdownArea = true;
       break;
     }
@@ -714,6 +748,24 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   );
 
   /**
+   * Двойной клик по строке исполняет команду — как Enter (ошибка 8c7d5990).
+   * Одиночный клик только ставит текущую строку, поэтому двойной её не
+   * дублирует: второй клик приходит в ту же строку, а активация — одна.
+   */
+  const onListDoubleClick = (event: Event): void => {
+    const target = event.target as { closest?: (selector: string) => Element | null } | null;
+    const node = target?.closest?.('[data-key]') ?? null;
+    const id = node?.getAttribute('data-key') ?? '';
+    if (!id.startsWith('action:')) return;
+    const entry = visible.find((item) => item.id === id.slice('action:'.length));
+    if (entry === undefined) return;
+    event.preventDefault();
+    nav.setCurrent(entry);
+    activate(entry);
+  };
+  list.addEventListener('dblclick', onListDoubleClick as EventListener);
+
+  /**
    * Выполнить текущее действие: палитра закрывается ДО исполнения (элемент
    * `659a4261`), чтобы модальность была снята и стек контекстов восстановлен.
    * Недоступная строка не исполняется и не закрывает палитру — причина в футере.
@@ -863,6 +915,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       undefineKeyContext(contextId);
       unbindLayoutReady();
       unbindSearchNav();
+      list.removeEventListener('dblclick', onListDoubleClick as EventListener);
       nav.destroy();
     },
   });
