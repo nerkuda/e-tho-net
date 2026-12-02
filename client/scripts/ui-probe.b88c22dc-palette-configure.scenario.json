@@ -1,6 +1,6 @@
 {
   "name": "b88c22dc-palette-configure",
-  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261): из палитры команд F2 открывает редактор сочетаний поверх неё на текущем действии; палитра остаётся смонтированной с тем же запросом. После записи (Ctrl+Alt+F9 для app.settings) строка палитры показывает новое действующее сочетание и пометку «изменено» без повторного открытия; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Escape редактора без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold редактор открывается и назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261): из палитры команд F2 открывает редактор сочетаний поверх неё на текущем действии; палитра остаётся смонтированной с тем же запросом. После записи (Ctrl+Alt+F9 для app.settings) строка палитры показывает новое действующее сочетание и пометку «изменено» без повторного открытия; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Escape редактора без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) редактор открывается и назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "settingsTitle": { "ru": "Настройки", "en": "Settings" },
@@ -220,6 +220,19 @@
       "name": "palette-closed-cancel",
       "timeout": 20000,
       "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "open-thought-editor",
+      "eval": "(() => { const editor = document.querySelector('.editor'); editor?.classList.remove('hidden'); const cloud = document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "comment-field-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "focus-editor",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка редактора'); input.focus(); if (document.activeElement?.closest?.('.editor') === null) throw new Error('фокус не в редакторе'); return true; })()"
     },
     {
       "name": "open-palette-unavailable",

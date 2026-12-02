@@ -2082,13 +2082,13 @@ describe('панель задач: группы и секции — узлы н�
       assert.equal(
         h.host.querySelectorAll('[data-row-key]').length,
         0,
-        'Ctrl+↓ свернул секцию: строки ушли из хода и из DOM',
+        'Ctrl+↑ свернул секцию: строки ушли из хода и из DOM',
       );
       press(panel, 'ArrowDown', { ctrlKey: true });
       assert.equal(
         h.host.querySelectorAll('[data-row-key]').length,
         1,
-        'Ctrl+↑ развернул секцию обратно',
+        'Ctrl+↓ развернул секцию обратно',
       );
     } finally {
       h.destroy();
