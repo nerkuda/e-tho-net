@@ -286,7 +286,8 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
       // Прирост прозы уложен сжатием тех же описаний (бюджет `tools/list`).
       description:
         'Structural query (no text), AND: ' +
-        '`in_subtree_of`(+`max_depth`), `type_id[]` (or `type[]`), `active`/`trashed`, ' +
+        '`in_subtree_of`(+`max_depth`; descent over ALL active links by default — structural-only ' +
+        'via `link_filter { include_structural: true }`), `type_id[]` (or `type[]`), `active`/`trashed`, ' +
         '`keywords` (mini-syntax over title/synonyms; a word without `*` also matches a ' +
         '`*`-synonym: `design*` → "designing"), `properties[]` (canon ' +
         'eq/ne/contains/gt/gte/lt/lte/in/not_in/is_empty/not_empty/any_of/all_of/none_of; ' +

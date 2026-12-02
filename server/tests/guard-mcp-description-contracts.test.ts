@@ -128,6 +128,20 @@ describe('guard: MCP — описания несут контрактные фо
     );
   });
 
+  it('etn.thoughts.query: спуск in_subtree_of — ВСЕ активные связи, структурный — link_filter (953e60e1)', async () => {
+    const all = await toolDescriptions();
+    const description = descriptionOf(all, 'etn.thoughts.query');
+    // Ошибка 953e60e1: агент по умолчанию получил 129 компонентов вместо
+    // пустого структурного поддерева — формулировка «directed descendants»
+    // молчала о том, что спуск идёт по всем активным связям. Описание обязано
+    // называть и умолчание, и структурную опцию: правка текста не должна
+    // потеряться в будущих сжатиях прозы.
+    assertMentions(description, 'etn.thoughts.query', [
+      'ALL active links by default',
+      '`link_filter { include_structural: true }`',
+    ]);
+  });
+
   it('etn.views.run: якорная мысль исключается из выдачи и total (8a87586d)', async () => {
     const all = await toolDescriptions();
     const description = descriptionOf(all, 'etn.views.run');

@@ -116,7 +116,13 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
           arguments: { topic: 'thoughts.query' },
         });
         assert.equal(queryTopic.isError, undefined, toolText(queryTopic));
-        assert.match(toolText(queryTopic), /any_of/);
+        const queryText = toolText(queryTopic);
+        assert.match(queryText, /any_of/);
+        // Ошибка 953e60e1: спуск `in_subtree_of` по умолчанию идёт по ВСЕМ
+        // активным связям; для структурного поддерева — `link_filter
+        // { include_structural: true }`. Тема обязана называть оба факта.
+        assert.match(queryText, /ALL active links by default/);
+        assert.match(queryText, /include_structural: true/);
 
         // Ошибка e05d4688: описание `etn.thoughts.write` ссылается на
         // `etn.how_to_write_batch` — тема обязана находиться в обеих формах.
