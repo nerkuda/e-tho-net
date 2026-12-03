@@ -137,6 +137,13 @@ export interface ActionDef {
    */
   readonly panels?: readonly ActionPanel[];
   /**
+   * Показывать ли действие в палитре команд. `false` — команда-механика,
+   * которая из палитры не вызывается: раскладка панелей «панель ниже/справа/
+   * слева». Сочетания и контексты такой команды сохраняются — палитра не
+   * является её точкой входа (ревизия состава 2026-12-03, ошибка 11f31c82).
+   */
+  readonly palette?: boolean;
+  /**
    * Ключ положительной подсказки, почему команда сейчас недоступна (`enabled`
    * вернул `false`): «Доступно при выбранной мысли» и подобные. Без ключа
    * палитра подсказывает место действия по названию области.
@@ -333,6 +340,9 @@ function resolveAction(def: ActionDef): RegisteredAction {
   if (def.enabled !== undefined && typeof def.enabled !== 'function') {
     throw invalid(id, 'enabled обязан быть функцией без аргументов'); // i18n: technical — ошибка модели записи, не пользовательская строка
   }
+  if (def.palette !== undefined && typeof def.palette !== 'boolean') {
+    throw invalid(id, 'palette обязан быть булевым признаком'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
 
   return Object.freeze({
     id,
@@ -348,6 +358,7 @@ function resolveAction(def: ActionDef): RegisteredAction {
       ? {}
       : { panels: Object.freeze([...(panels as readonly ActionPanel[])]) }),
     ...(unavailableHintKey === undefined ? {} : { unavailableHintKey }),
+    ...(def.palette === undefined ? {} : { palette: def.palette }),
     ...(def.enabled === undefined ? {} : { enabled: def.enabled }),
   });
 }
@@ -380,6 +391,7 @@ function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
     left.event === right.event &&
     left.phase === right.phase &&
     left.unavailableHintKey === right.unavailableHintKey &&
+    left.palette === right.palette &&
     samePanels(left.panels, right.panels) &&
     left.defaultChords.length === right.defaultChords.length &&
     left.defaultChords.every((chord, index) => chord === right.defaultChords[index])

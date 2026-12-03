@@ -276,7 +276,7 @@ beforeEach(() => {
 
 describe('command-palette: модель строк и поиск', () => {
   it('строки — только реестр: название, действующее сочетание, пометки состояния', () => {
-    const entries = buildPaletteEntries('', emptyState());
+    const entries = buildPaletteEntries('', emptyState('editor'));
     assert.deepEqual(
       entries.map((item) => item.id),
       [
@@ -408,7 +408,7 @@ describe('command-palette: модель строк и поиск', () => {
 describe('command-palette: диалог на каркасе lib/dialog', () => {
   it('открывается списком всех действий, текущая строка объявлена полю', () => {
     (globalThis as any).__commentField.focus();
-    openCommandPalette({ platform: '', execute: () => true });
+    openCommandPalette({ panel: 'editor', platform: '', execute: () => true });
     const backdrop = paletteBackdrop();
     const rows = rowsOf(backdrop);
     assert.equal(rows.length, 5, 'строка на каждое действие реестра');
@@ -431,7 +431,7 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
 
   it('поиск фильтрует список; пустой результат — заглушка в области списка', () => {
     (globalThis as any).__commentField.focus();
-    openCommandPalette({ platform: '', execute: () => true });
+    openCommandPalette({ panel: 'editor', platform: '', execute: () => true });
     const backdrop = paletteBackdrop();
     const input = searchOf(backdrop);
 
@@ -476,7 +476,11 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
   it('Enter на недоступном действии не исполняет и не закрывает палитру', () => {
     const executed: string[] = [];
     (globalThis as any).__commentField.focus();
-    openCommandPalette({ platform: '', execute: (id) => (executed.push(id), true) });
+    openCommandPalette({
+      panel: 'editor',
+      platform: '',
+      execute: (id) => (executed.push(id), true),
+    });
     const backdrop = paletteBackdrop();
     const input = searchOf(backdrop);
     typeQuery(input, t('comment.cmd.bold'));
@@ -569,6 +573,7 @@ describe('command-palette: настройка сочетания из строк
     const configured: string[] = [];
     (globalThis as any).__commentField.focus();
     openCommandPalette({
+      panel: 'editor',
       platform: '',
       execute: () => true,
       configure: (actionId) => configured.push(actionId),
@@ -748,16 +753,16 @@ describe('command-palette: полный состав реестра к перв�
     assert.equal(ids.filter((id) => id === 'thought.title.save').length, 1, 'без дублей');
   });
 
-  it('команды редактора и локального зума видны на открытых поверхностях', () => {
+  it('команды редактора и локального зума видны только на поверхности редактора', () => {
     actionRegistryInternals.reset();
     keymap.keymapInternals.reset();
     registerMechanismActions();
 
-    const closed = new Set(buildPaletteEntries('', emptyState()).map((item) => item.id));
-    assert.ok(!closed.has('editor.toggleActive'), 'закрытый редактор — команд нет');
+    const onMap = new Set(buildPaletteEntries('', emptyState('map')).map((item) => item.id));
+    assert.ok(!onMap.has('editor.toggleActive'), 'карта — не поверхность редактора: команд нет');
 
-    const open = new Set(
-      buildPaletteEntries('', { ...emptyState(), editor: true }).map((item) => item.id),
+    const inEditor = new Set(
+      buildPaletteEntries('', { ...emptyState('editor'), editor: true }).map((item) => item.id),
     );
     for (const id of [
       'editor.focus',
@@ -770,23 +775,25 @@ describe('command-palette: полный состав реестра к перв�
       'editorGraph.zoomOut',
       'editorGraph.zoomReset',
     ]) {
-      assert.ok(open.has(id), `${id} видна при открытом редакторе`);
+      assert.ok(inEditor.has(id), `${id} видна на поверхности редактора`);
     }
-    assert.ok(!open.has('markdownZoom.zoomIn'), 'markdown-поля нет — зум текста скрыт');
+    assert.ok(!inEditor.has('markdownZoom.zoomIn'), 'markdown-поля нет — зум текста скрыт');
 
     const md = new Set(
-      buildPaletteEntries('', { ...emptyState(), markdownArea: true }).map((item) => item.id),
+      buildPaletteEntries('', { ...emptyState('editor'), markdownArea: true }).map(
+        (item) => item.id,
+      ),
     );
-    assert.ok(md.has('markdownZoom.zoomReset'), 'markdown-поле показано — зум текста виден');
+    assert.ok(md.has('markdownZoom.zoomReset'), 'markdown-поле активно — зум текста виден');
 
-    const inEditor = buildPaletteEntries('', {
-      ...emptyState(),
+    const available = buildPaletteEntries('', {
+      ...emptyState('editor'),
       editor: true,
       stack: ['editor', 'global'],
     }).find((item) => item.id === 'editor.toggleActive');
-    assert.equal(inEditor?.available, true, 'контекст редактора в стеке — команда доступна');
+    assert.equal(available?.available, true, 'контекст редактора в стеке — команда доступна');
 
-    const outside = buildPaletteEntries('', { ...emptyState(), editor: true }).find(
+    const outside = buildPaletteEntries('', { ...emptyState('editor'), editor: true }).find(
       (item) => item.id === 'editor.toggleActive',
     );
     assert.equal(outside?.available, false, 'без контекста — недоступна');
@@ -840,7 +847,7 @@ describe('command-palette: область комментария по повер
   it('без области комментария команды области скрыты полностью', () => {
     (globalThis as any).__commentField.focus();
     (globalThis as any).__commentFieldMode = 'none';
-    for (const panel of ['map', 'publications'] as const) {
+    for (const panel of ['map', 'editor'] as const) {
       const ids = buildPaletteEntries('', capturePaletteState(panel)).map((item) => item.id);
       assert.ok(
         !ids.includes('comment.bold'),
@@ -852,7 +859,7 @@ describe('command-palette: область комментария по повер
   it('вне правки команда видна недоступной с подписью про редактирование', () => {
     (globalThis as any).__commentField.focus();
     (globalThis as any).__commentFieldMode = 'view';
-    const bold = buildPaletteEntries('', capturePaletteState('map')).find(
+    const bold = buildPaletteEntries('', capturePaletteState('editor')).find(
       (item) => item.id === 'comment.bold',
     );
     assert.ok(bold !== undefined, 'команда области видна при наличии области комментария');
@@ -867,7 +874,7 @@ describe('command-palette: область комментария по повер
   it('в правке команда доступна', () => {
     (globalThis as any).__commentField.focus();
     (globalThis as any).__commentFieldMode = 'edit';
-    const bold = buildPaletteEntries('', capturePaletteState('map')).find(
+    const bold = buildPaletteEntries('', capturePaletteState('editor')).find(
       (item) => item.id === 'comment.bold',
     );
     assert.ok(bold !== undefined);
@@ -876,8 +883,8 @@ describe('command-palette: область комментария по повер
   });
 });
 
-describe('command-palette: поверхность команд редактора мысли (задача 8572ef40)', () => {
-  it('команды видны только в редакторе МЫСЛИ и только пока панель показана', () => {
+describe('command-palette: поверхность команд редактора мысли (ревизия 2026-12-03, ошибка 908ab828)', () => {
+  it('команды видны только на поверхности редактора, а не по видимости DOM', () => {
     const host = new ShimElement('div', 'editor');
     host.append(new ShimElement('div', 'editor-header-row'));
     body().append(host);
@@ -885,24 +892,55 @@ describe('command-palette: поверхность команд редактор�
 
     host.dataset['editorOwner'] = 'thought';
     host.focus();
-    assert.equal(capturePaletteState('map').editor, true, 'редактор мысли — поверхность есть');
+    assert.equal(capturePaletteState('editor').editor, true, 'редактор мысли — поверхность есть');
+    // Тот же смонтированный и даже сфокусированный редактор на плексе — чужая
+    // панель: состав задаёт навигационное ядро, а не DOM (ошибка 908ab828,
+    // третий круг). Старое правило «виден, значит видно» здесь краснело.
+    assert.equal(capturePaletteState('map').editor, false, 'плекс: команды редактора скрыты');
 
     host.dataset['editorOwner'] = 'link';
-    assert.equal(capturePaletteState('map').editor, false, 'редактор связи — команд мысли нет');
+    assert.equal(capturePaletteState('editor').editor, false, 'редактор связи — команд мысли нет');
 
     host.dataset['editorOwner'] = 'thought';
     host.classList.add('hidden');
-    assert.equal(capturePaletteState('map').editor, false, 'скрытая панель — поверхности нет');
+    assert.equal(capturePaletteState('editor').editor, false, 'скрытая панель — поверхности нет');
 
     host.classList.remove('hidden');
-    // Видимость редактора не зависит от фокуса: команды показываются и без него
-    // (недоступными, с подписью области) — задача 8572ef40.
+    // Фокус не нужен: если каретка на поверхности редактора, редактор мысли в
+    // ней показан (видимость — свойство панели, а не отдельный признак состава).
     host.blur();
     assert.equal(
-      capturePaletteState('map').editor,
+      capturePaletteState('editor').editor,
       true,
-      'видимый редактор вне фокуса - поверхность есть',
+      'видимый редактор мысли на своей поверхности - команды есть',
     );
+
+    host.focus();
+    (globalThis as any).__editorHosts = [];
+  });
+
+  it('смонтированные редактор и поле комментария не делают команды своими на плексе', () => {
+    // Реестр уже содержит фикстуры и механизмы (beforeEach + соседняя проверка);
+    // повторная регистрация идемпотентна и гарантирует editor.* на месте.
+    registerMechanismActions();
+
+    const host = new ShimElement('div', 'editor');
+    host.append(new ShimElement('div', 'editor-header-row'));
+    host.dataset['editorOwner'] = 'thought';
+    body().append(host);
+    (globalThis as any).__editorHosts = [host];
+    (globalThis as any).__commentFieldMode = 'view';
+
+    const plexus = buildPaletteEntries('', capturePaletteState('map')).map((item) => item.id);
+    for (const id of plexus) {
+      assert.ok(
+        !id.startsWith('editor.') && !id.startsWith('editorGraph.') && !id.startsWith('comment.'),
+        `плекс: чужая команда ${id} не показывается`,
+      );
+    }
+    const editor = buildPaletteEntries('', capturePaletteState('editor')).map((item) => item.id);
+    assert.ok(editor.includes('editor.toggleActive'), 'на своей поверхности команда есть');
+    assert.ok(editor.includes('comment.bold'), 'поле комментария на своей поверхности видно');
 
     host.focus();
     (globalThis as any).__editorHosts = [];

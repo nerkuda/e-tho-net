@@ -1,20 +1,23 @@
 /**
  * Regression test for bug 63967c21 («Ctrl+±/0 меняют масштаб холста из видов,
- * где холст скрыт»).
+ * где холст скрыт») and bug e1336b58 («на „Структурах“ увеличение масштаба не
+ * работает»).
  *
  * The global canvas-zoom bindings (`canvas.zoomIn`/`canvas.zoomOut`/
  * `canvas.zoomReset`, `app.ts:globalKeyBindings`) used to be gated by
  * `screen === 'workspace'` only, so the shortcuts changed — and persisted — the
- * map zoom while the canvas was invisible: in the «Структуры»/«Дневник»/
- * «События»/«Публикации» views (`screens/workspace.ts` hides `canvasHost` for
- * every non-map view) and under the two opaque full-cover overlays
+ * map zoom while the canvas was invisible: in the «Дневник»/«События»/
+ * «Публикации» views (`screens/workspace.ts` hides `canvasHost` for every
+ * non-map view) and under the two opaque full-cover overlays
  * (`.workspace-placeholder` for an inaccessible tab, `.workspace-picker` for the
  * network picker). Same class as bug 00275531: a global command acting on
  * another view's state.
  *
- * Contract under test: the zoom bindings fire only while the canvas is really
- * visible — `screen === 'workspace'` AND `activeView === 'map'` AND no overlay
- * covers it. The test drives the REAL bindings through the REAL dispatcher
+ * Contract under test: the zoom bindings fire while the scalable surface is
+ * really visible — `screen === 'workspace'`, the view is «Карта» OR
+ * «Структуры» (both draw from `canvasZoom` and apply `--cloud-*`/zoom
+ * geometry — revision 2026-12-03, bug e1336b58) and no overlay covers it. The
+ * test drives the REAL bindings through the REAL dispatcher
  * (`lib/keymap.ts`, ADR b420b08c), so dropping the guard turns it red.
  *
  * Также закрывает ошибку 1a3a476e: при ОТКРЫТОМ модальном диалоге
@@ -137,40 +140,50 @@ async function openModalDialog(): Promise<() => void> {
   return showDialog({ title: 'Модальный диалог', body: modalBody as unknown as HTMLElement });
 }
 
-describe('масштаб холста срабатывает только при видимом холсте (bug 63967c21)', () => {
+describe('масштаб рабочей области срабатывает только при видимой масштабируемой поверхности (bug 63967c21, e1336b58)', () => {
   beforeEach(async () => {
     shimDom();
     await installAppKeymap();
   });
 
-  it('canvasVisible: холст виден только на «Карте» рабочего стола без перекрытий', async () => {
+  it('canvasZoomAvailable: масштаб доступен на «Карте» и «Структурах» без перекрытий', async () => {
     const { appInternals, store } = await installAppKeymap();
-    for (const view of ['structures', 'chronicle', 'activity', 'publications'] as const) {
+    for (const view of ['chronicle', 'activity', 'publications'] as const) {
       store.update({ ...baseState(), activeView: view } as any);
-      assert.equal(appInternals.canvasVisible(), false, `вид ${view}: холст скрыт`);
+      assert.equal(
+        appInternals.canvasZoomAvailable(),
+        false,
+        `вид ${view}: масштабируемого полотна нет`,
+      );
     }
 
+    store.update({ ...baseState(), activeView: 'structures' } as any);
+    assert.equal(appInternals.canvasZoomAvailable(), true, '«Структуры»: дерево масштабируется');
+
     store.update({ ...baseState(), screen: 'networks' } as any);
-    assert.equal(appInternals.canvasVisible(), false, 'экран списка сетей: холст скрыт');
+    assert.equal(appInternals.canvasZoomAvailable(), false, 'экран списка сетей: полотна нет');
 
     store.update({ ...baseState(), pickerOpen: true } as any);
-    assert.equal(appInternals.canvasVisible(), false, 'панель выбора сети накрывает холст');
+    assert.equal(appInternals.canvasZoomAvailable(), false, 'панель выбора сети накрывает полотно');
 
     store.update({ ...baseState(), activeTabId: 't1', inaccessibleTabIds: new Set(['t1']) } as any);
     assert.equal(
-      appInternals.canvasVisible(),
+      appInternals.canvasZoomAvailable(),
       false,
-      'заглушка «Нет доступа к сети» накрывает холст',
+      'заглушка «Нет доступа к сети» накрывает полотно',
     );
 
     store.update(baseState() as any);
-    assert.equal(appInternals.canvasVisible(), true, 'карта без перекрытий: холст виден');
+    assert.equal(
+      appInternals.canvasZoomAvailable(),
+      true,
+      'карта без перекрытий: масштаб доступен',
+    );
   });
 
-  it('на других видах и под перекрытиями Ctrl+±/0 не меняют масштаб карты', async () => {
+  it('на видах без масштабируемого полотна и под перекрытиями Ctrl+±/0 не меняют масштаб', async () => {
     const { store, dispatch } = await installAppKeymap();
     const cases: Array<[string, Record<string, unknown>]> = [
-      ['«Структуры»', { activeView: 'structures' }],
       ['«Дневник»', { activeView: 'chronicle' }],
       ['«События»', { activeView: 'activity' }],
       ['«Публикации»', { activeView: 'publications' }],
@@ -203,6 +216,29 @@ describe('масштаб холста срабатывает только при
     assert.ok(store.state.canvasZoom < 1, `масштаб уменьшился: ${store.state.canvasZoom}`);
   });
 
+  it('на «Структурах» Ctrl+= и Ctrl+- меняют масштаб, Ctrl+0 сбрасывает (bug e1336b58)', async () => {
+    const { store, dispatch } = await installAppKeymap();
+    store.update({ ...baseState(), activeView: 'structures' } as any);
+
+    assert.equal(
+      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true })),
+      true,
+      'Ctrl+= перехватывается на «Структурах»',
+    );
+    assert.ok(store.state.canvasZoom > 1, `масштаб дерева вырос: ${store.state.canvasZoom}`);
+
+    assert.equal(
+      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true, shiftKey: true })),
+      true,
+      'Ctrl+Shift+= перехватывается на «Структурах»',
+    );
+    assert.ok(store.state.canvasZoom > 1.05, 'Ctrl++ тоже увеличивает масштаб дерева');
+
+    assert.equal(dispatch(keyEvent({ key: '-', code: 'Minus', ctrlKey: true })), true);
+    assert.equal(dispatch(keyEvent({ key: '0', code: 'Digit0', ctrlKey: true })), true);
+    assert.equal(store.state.canvasZoom, 1, 'Ctrl+0 сбрасывает масштаб дерева');
+  });
+
   it('при открытом модальном диалоге Ctrl+±/0 не меняют масштаб, после закрытия — снова меняют (bug 1a3a476e)', async () => {
     const { appInternals, store, dispatch } = await installAppKeymap();
     store.update(baseState() as any);
@@ -214,15 +250,15 @@ describe('масштаб холста срабатывает только при
         assert.equal(store.state.canvasZoom, 1, `диалог открыт: ${chord} не меняет масштаб`);
       }
       assert.equal(
-        appInternals.canvasVisible(),
+        appInternals.canvasZoomAvailable(),
         false,
-        'диалог открыт: холст не доступен для взаимодействия',
+        'диалог открыт: полотно не доступно для взаимодействия',
       );
     } finally {
       close();
     }
 
-    assert.equal(appInternals.canvasVisible(), true, 'диалог закрыт: холст снова доступен');
+    assert.equal(appInternals.canvasZoomAvailable(), true, 'диалог закрыт: полотно снова доступно');
     assert.equal(
       dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true })),
       true,

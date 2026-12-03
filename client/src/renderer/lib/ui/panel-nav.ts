@@ -345,6 +345,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.move.up',
+    // Раскладка панелей — не глобальный переход: в палитре не показывается
+    // (ревизия состава 2026-12-03, ошибка 11f31c82). Сочетание сохраняется.
+    palette: false,
     titleKey: 'action.panel.move.up',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -354,6 +357,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.move.down',
+    // Раскладка панелей — не глобальный переход: в палитре не показывается
+    // (ревизия состава 2026-12-03, ошибка 11f31c82). Сочетание сохраняется.
+    palette: false,
     titleKey: 'action.panel.move.down',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -363,6 +369,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.move.left',
+    // Раскладка панелей — не глобальный переход: в палитре не показывается
+    // (ревизия состава 2026-12-03, ошибка 11f31c82). Сочетание сохраняется.
+    palette: false,
     titleKey: 'action.panel.move.left',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -372,6 +381,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.move.right',
+    // Раскладка панелей — не глобальный переход: в палитре не показывается
+    // (ревизия состава 2026-12-03, ошибка 11f31c82). Сочетание сохраняется.
+    palette: false,
     titleKey: 'action.panel.move.right',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,

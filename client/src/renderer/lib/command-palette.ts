@@ -71,6 +71,7 @@ import {
   type KeyShadowing,
 } from './keymap.js';
 import {
+  ACTION_PANELS,
   COMMENT_ACTION_SCOPE,
   EDITOR_ACTION_SCOPE,
   EDITOR_GRAPH_ZOOM_SCOPE,
@@ -83,6 +84,7 @@ import {
   type ActionPanel,
   type RegisteredAction,
 } from './action-registry.js';
+import type { PaletteSurface } from './palette-surface.js';
 import { uiButton } from './ui/button.js';
 import { emptyState } from './ui/empty-state.js';
 import { fieldInput } from './ui/field.js';
@@ -148,30 +150,33 @@ export interface PaletteState {
   /** Переопределения сочетаний на момент снимка — пометка «изменено». */
   readonly overrides: KeymapOverrides;
   /**
-   * Текущая экранная панель (вид рабочего стола): состав списка — глобальные
-   * команды и команды только этой панели (решение заказчика 2026-11-30).
+   * Текущая поверхность палитры — владелец каретки навигационного ядра
+   * (`lib/palette-surface.ts`): экранная панель рабочего стола или редактор
+   * мысли; `null` — рабочий стол не открыт. Состав списка — глобальные команды
+   * и команды ТОЛЬКО этой поверхности (ревизия 2026-12-03, карточка `b2425b36`).
    */
-  readonly panel: ActionPanel;
+  readonly panel: PaletteSurface | null;
   /**
-   * Пользователь находится в редакторе мысли, и в нём отрисовано поле
-   * комментария (атрибут `data-etn-comment-field`): фокус внутри видимого
-   * `.editor`, поле не скрыто. На плексе/карте редактор виден, но фокус в
-   * нём не стоит — команды области в палитре не показываются (ошибка 79118079).
+   * В редакторе мысли отрисовано видимое поле комментария (атрибут
+   * `data-etn-comment-field`). Считается только на поверхности редактора:
+   * смонтированное поле на чужой панели своими командами не делает (ошибка
+   * `908ab828`, отмена правила 8572ef40).
    */
   readonly commentArea: boolean;
   /** Область комментария сейчас в режиме правки (`md-field--editing`). */
   readonly commentEditing: boolean;
   /**
-   * Панель редактора открыта на сущности: в видимой части интерфейса есть
-   * `.editor` с шапкой. Команды редактора (`editor.*`) — не экранная панель, а
-   * место действия: они видны, пока редактор реально показан, и недоступны с
-   * подписью области, пока фокус вне его (задача 8572ef40).
+   * На поверхности редактора показан редактор МЫСЛИ (панель с шапкой и
+   * владельцем `data-editor-owner="thought"`): команды `editor.*` осмысленны.
+   * Видимость редактора на чужой панели (плекс/карта, списки, поиск) команд не
+   * даёт — панель берётся из навигационного ядра, а не из DOM (ошибка
+   * 908ab828).
    */
   readonly editor: boolean;
   /**
-   * На поверхности есть видимое markdown-поле: масштаб текста
+   * На поверхности есть видимое markdown-поле с кареткой: масштаб текста
    * (`markdownZoom.*`) меняет его с клавиатуры, поэтому команды видны, пока
-   * поле показано (требование 8866647b).
+   * поле активно (требование 8866647b).
    */
   readonly markdownArea: boolean;
 }
@@ -196,25 +201,12 @@ function activeNode(): Element | null {
 }
 
 /**
- * Поверхность активна, если фокус внутри неё или её редактора-владельца
- * (`.editor`). Для области комментария этого мало видеть поле: команды правки
- * показываются, только когда пользователь РАБОТАЕТ в редакторе. Видимый, но
- * неактивный редактор (карта: фокус на плексе) поверхностью не является — это и
- * есть регресс a0086529 (ошибки 79118079 и 609f65a0).
- */
-function surfaceActive(node: HTMLElement): boolean {
-  const active = activeNode();
-  if (active === null) return false;
-  if (node === active || node.contains?.(active) === true) return true;
-  const editor = node.closest?.('.editor') ?? null;
-  return editor !== null && (editor === active || editor.contains?.(active) === true);
-}
-
-/**
- * Область комментария на текущей поверхности и её режим. Признак области —
+ * Область комментария на поверхности редактора и её режим. Признак области —
  * атрибут `data-etn-comment-field` (`editor/comment-source.ts`); режим правки —
  * класс `md-field--editing` на самом поле (`editor/markdown-field.ts`).
- * Скрытое поле (редактор свёрнут/скрыт) областью не считается.
+ * Скрытое поле (редактор свёрнут/скрыт, вкладка без комментария) областью не
+ * считается. Поверхность проверяет вызывающий: на чужой панели смонтированное
+ * поле команд не даёт (ошибка 908ab828).
  */
 function detectCommentSurface(): { area: boolean; editing: boolean } {
   const doc = (
@@ -229,65 +221,68 @@ function detectCommentSurface(): { area: boolean; editing: boolean } {
     if (field === undefined) continue;
     const hidden = field.closest?.('.hidden, [hidden]');
     if (hidden !== null && hidden !== undefined) continue;
-    // Область чужой (неактивной) поверхности не считается: редактор может
-    // быть виден, пока фокус на плексе/списке (ошибка 79118079).
-    if (!surfaceActive(field)) continue;
     return { area: true, editing: field.classList?.contains('md-field--editing') === true };
   }
   return { area: false, editing: false };
 }
 
 /**
- * Признаки поверхностей команд редактора: показанный редактор МЫСЛИ (панель с
- * шапкой сущности и владельцем `data-editor-owner="thought"`) и видимое
- * markdown-поле. Проверяются по DOM, как область комментария: реестр о
- * раскладке экранов не знает. Редактор связи команды мысли не показывает —
- * признак владельца ставит сама панель (`updateTitleEl`).
+ * Показан ли на поверхности редактор МЫСЛИ. Проверяется по DOM, как область
+ * комментария: реестр о раскладке экранов не знает, а панель редактора может
+ * показывать и связь, и публикацию. Признак владельца ставит сама панель
+ * (`updateTitleEl`); скрытый редактор поверхностью не считается.
  */
-function detectEditorSurfaces(): { editor: boolean; markdownArea: boolean } {
+function detectThoughtEditor(): boolean {
   const doc = (
     globalThis as { document?: { querySelectorAll?: (selector: string) => ArrayLike<Element> } }
   ).document;
   const hidden = (node: Element): boolean =>
     node.closest?.('.hidden, [hidden]') !== null &&
     node.closest?.('.hidden, [hidden]') !== undefined;
-  let editor = false;
   const hosts = doc?.querySelectorAll?.('.editor');
-  if (hosts !== undefined) {
-    for (let index = 0; index < hosts.length; index += 1) {
-      const host = hosts[index] as HTMLElement | undefined;
-      if (host === undefined || hidden(host)) continue;
-      if (host.querySelector?.('.editor-header-row') === null) continue;
-      if (host.dataset['editorOwner'] !== 'thought') continue;
-      // Видимости редактора достаточно: команды показываются и без фокуса в нём
-      // (недоступными с подписью области), иначе «видно только там, где показан»
-      // превращалось в «видно только под фокусом» (задача 8572ef40).
-      editor = true;
-      break;
-    }
+  if (hosts === undefined) return false;
+  for (let index = 0; index < hosts.length; index += 1) {
+    const host = hosts[index] as HTMLElement | undefined;
+    if (host === undefined || hidden(host)) continue;
+    if (host.querySelector?.('.editor-header-row') === null) continue;
+    if (host.dataset['editorOwner'] !== 'thought') continue;
+    return true;
   }
-  let markdownArea = false;
-  const fields = doc?.querySelectorAll?.('.md-field');
-  if (fields !== undefined) {
-    const active = activeNode();
-    for (let index = 0; index < fields.length; index += 1) {
-      const field = fields[index] as HTMLElement | undefined;
-      if (field === undefined || hidden(field)) continue;
-      // Масштаб markdown действует на поле, в котором стоит каретка
-      // (требование 8866647b): видимое, но неактивное поле команду не даёт.
-      if (field !== active && field.contains?.(active) !== true) continue;
-      markdownArea = true;
-      break;
-    }
-  }
-  return { editor, markdownArea };
+  return false;
 }
 
-/** Снять состояние диспетчера ДО показа диалога. */
-export function capturePaletteState(panel: ActionPanel): PaletteState {
+/**
+ * Видимое markdown-поле с кареткой: масштаб текста действует на поле, в котором
+ * стоит фокус (требование 8866647b). Видимое, но неактивное поле команду не
+ * даёт — команда из палитры изменила бы чужой текст.
+ */
+function detectMarkdownArea(): boolean {
+  const doc = (
+    globalThis as { document?: { querySelectorAll?: (selector: string) => ArrayLike<Element> } }
+  ).document;
+  const fields = doc?.querySelectorAll?.('.md-field');
+  if (fields === undefined) return false;
+  const active = activeNode();
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index] as HTMLElement | undefined;
+    if (field === undefined) continue;
+    const hidden = field.closest?.('.hidden, [hidden]');
+    if (hidden !== null && hidden !== undefined) continue;
+    if (field !== active && field.contains?.(active) !== true) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Снять состояние диспетчера ДО показа диалога. Поверхность приходит из
+ * навигационного ядра (`lib/palette-surface.ts`) — состав не выводится из DOM:
+ * иначе смонтированный, но чужой редактор снова попал бы в палитру.
+ */
+export function capturePaletteState(panel: PaletteSurface | null): PaletteState {
   const stack = [...keyContextStack()];
-  const comment = detectCommentSurface();
-  const surfaces = detectEditorSurfaces();
+  const onEditor = panel === 'editor';
+  const comment = onEditor ? detectCommentSurface() : { area: false, editing: false };
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
@@ -296,8 +291,8 @@ export function capturePaletteState(panel: ActionPanel): PaletteState {
     panel,
     commentArea: comment.area,
     commentEditing: comment.editing,
-    editor: surfaces.editor,
-    markdownArea: surfaces.markdownArea,
+    editor: onEditor && detectThoughtEditor(),
+    markdownArea: detectMarkdownArea(),
   };
 }
 
@@ -366,24 +361,32 @@ function availabilityOf(
   return { available: true, note: null };
 }
 
+/** Поверхность — экранная панель рабочего стола (а не редактор мысли). */
+function isScreenPanel(surface: PaletteSurface | null): surface is ActionPanel {
+  return surface !== null && (ACTION_PANELS as readonly string[]).includes(surface);
+}
+
 /**
- * Показывается ли действие в палитре текущей панели (решение заказчика
- * 2026-11-30): глобальные — всегда, панельные — только на своих панелях,
- * клавиатурные механизмы (без `panels`) — не показываются вовсе.
+ * Показывается ли действие в палитре текущей поверхности (ревизия 2026-12-03,
+ * карточка `b2425b36`): глобальные — всегда; `palette: false` — никогда
+ * (команды раскладки панелей); команды поверхности — только на своей
+ * поверхности; команды чужих поверхностей скрыты полностью, даже если их DOM
+ * смонтирован. Клавиатурные механизмы (без `panels`) не показываются вовсе.
  */
 function isPaletteActionVisible(action: RegisteredAction, state: PaletteState): boolean {
+  if (action.palette === false) return false;
   if (action.scope === GLOBAL_CONTEXT_ID) return true;
-  // Область комментария — не экранная панель, а элемент поверхности: она есть
-  // только там, где поле реально отрисовано (ошибка a0086529).
-  if (action.scope === COMMENT_ACTION_SCOPE) return state.commentArea;
-  // Команды редактора и зума его контейнеров — тоже поверхность, а не панель
-  // экрана: видны там, где редактор/markdown-поле реально отрисованы (задача
-  // 8572ef40).
+  // Область комментария — часть редактора мысли, а не экранная панель: она
+  // есть только там, где отрисовано поле, и только при каретке в редакторе.
+  if (action.scope === COMMENT_ACTION_SCOPE) {
+    return state.panel === 'editor' && state.commentArea;
+  }
+  // Команды редактора и зума его контейнеров — только поверхность редактора.
   if (action.scope === EDITOR_ACTION_SCOPE || action.scope === EDITOR_GRAPH_ZOOM_SCOPE) {
-    return state.editor;
+    return state.panel === 'editor' && state.editor;
   }
   if (action.scope === MARKDOWN_ZOOM_SCOPE) return state.markdownArea;
-  return action.panels?.includes(state.panel) === true;
+  return isScreenPanel(state.panel) && action.panels?.includes(state.panel) === true;
 }
 
 /** Поисковые формы сочетания: канонические варианты клавиши, нижним регистром. */
@@ -528,10 +531,12 @@ export interface CommandPaletteOptions {
   /** Платформа для подписи сочетаний (тесты и встраивание). */
   readonly platform?: ClientPlatform;
   /**
-   * Текущая экранная панель: состав списка — её команды и глобальные (решение
-   * заказчика 2026-11-30). По умолчанию — карта (`map`), как и стартовый вид.
+   * Текущая поверхность палитры: её команды и глобальные (ревизия 2026-12-03,
+   * карточка `b2425b36`). Значение готовит вызывающий из навигационного ядра
+   * (`lib/palette-surface.ts`); по умолчанию поверхности нет — только
+   * глобальные команды.
    */
-  readonly panel?: ActionPanel;
+  readonly panel?: PaletteSurface | null;
 }
 
 /** Управление открытой палитрой: поднятие и закрытие из повторного входа. */
@@ -581,7 +586,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   const listId = `${LIST_ID}-${seq}`;
   // Снимок состояния — ДО показа диалога: фокус ещё на прежнем элементе, стек
   // контекстов ещё прежний (модальный диалог переводит фокус в поле поиска).
-  let state = capturePaletteState(options.panel ?? 'map');
+  let state = capturePaletteState(options.panel ?? null);
   const execute = options.execute ?? runAction;
   const configure = options.configure ?? ((actionId: string) => openShortcutEditor({ actionId }));
   let platform: ClientPlatform = options.platform ?? knownPlatform ?? '';

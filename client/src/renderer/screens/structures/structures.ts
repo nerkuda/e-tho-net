@@ -932,6 +932,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     // Дерево размонтировано — его видимый набор индикаторов снимается
     // (подписки холста остаются за своим владельцем, ошибка 46bda0e8).
     releaseCloudIndicatorInterest('structures');
+    lastCanvasZoom = null;
     host = null;
   };
 }
@@ -992,6 +993,8 @@ function visualSlice(): VisualSlice {
 
 let lastDataSlice: DataSlice | null = null;
 let lastVisualSlice: VisualSlice | null = null;
+/** Масштаб, для которого дерево и связи отрисованы (ошибка e1336b58). */
+let lastCanvasZoom: number | null = null;
 
 /** Зафиксировать срезы как отработанные — зовут пути отрисовки (полная сборка
  *  и точечный патч), чтобы прямой `renderTree` не «вооружил» лишний rebuild. */
@@ -1005,6 +1008,16 @@ function syncRenderSlices(data: DataSlice, visual: VisualSlice): void {
 function reactToStore(): void {
   const data = dataSlice();
   const visual = visualSlice();
+  // Масштаб — не срез состава строк, но от него зависят CSS-переменные облачков
+  // и геометрия подписей связей: без перерисовки Ctrl+±/0 на «Структурах»
+  // меняли `canvasZoom` молча (ошибка e1336b58). Сравнение с последней
+  // отрисовкой, а не с прошлым тиком store, — `renderTree` мог пройти по другой
+  // причине и уже применить новый масштаб.
+  if (lastCanvasZoom !== null && store.state.canvasZoom !== lastCanvasZoom) {
+    syncRenderSlices(data, visual);
+    renderTree(true);
+    return;
+  }
   if (lastDataSlice === null || !deepEqual(lastDataSlice, data)) {
     syncRenderSlices(data, visual);
     // Обновление слоя данных без явного сброса (подгрузка типов/связей, приход
@@ -1070,6 +1083,7 @@ function renderTree(keepScroll = false): void {
   }
   const results = resultsHost;
   applyCanvasScaleVars(host);
+  lastCanvasZoom = store.state.canvasZoom;
   finalizeTreeAnimation();
   const before = captureTreeLayout();
   const { rows, moreMarkers } = currentTree();

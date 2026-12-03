@@ -483,7 +483,7 @@ describe('условия состояния — в enabled записей, а н
     assert.ok(store.state.canvasZoom > 1, `масштаб вырос: ${store.state.canvasZoom}`);
   });
 
-  it('клавиатура сохраняет прежние отказы: зум вне карты и поиск в Структурах', async () => {
+  it('клавиатура: зум работает на «Структурах» и молчит на «Дневнике», поиск карты — только карта', async () => {
     const { store, dispatch } = await installApp();
     const zoomIn = { key: '=', code: 'Equal', ctrlKey: true } as const;
     const structures = { ...liveMapState('cursor-1'), activeView: 'structures' } as Record<
@@ -491,15 +491,20 @@ describe('условия состояния — в enabled записей, а н
       unknown
     >;
     store.update(structures as any);
-    assert.equal(dispatch(keyEvent(zoomIn)), false, 'зум в Структурах молчит');
+    // «Структуры» рисуются от того же canvasZoom, что и карта: зум — своё
+    // действие поверхности (ошибка e1336b58), доступное и из палитры.
+    assert.equal(dispatch(keyEvent(zoomIn)), true, 'зум в Структурах перехвачен');
+    assert.ok(store.state.canvasZoom > 1, `масштаб дерева вырос: ${store.state.canvasZoom}`);
     assert.equal(dispatch(keyEvent(MAP_SEARCH)), false, 'Ctrl+Shift+F в Структурах молчит');
     // Ctrl+C в Структурах поддерживается (supportsThoughtCopy).
     assert.equal(dispatch(keyEvent(COPY)), true, 'Ctrl+C в Структурах работает');
 
-    // Дневник: копирование мысли не поддерживается — нативное поведение.
+    // Дневник: копирование мысли не поддерживается — нативное поведение,
+    // масштаб холста не исполняется (ошибка 63967c21).
     store.update({ ...liveMapState('cursor-1'), activeView: 'chronicle' } as any);
     assert.equal(dispatch(keyEvent(COPY)), false, 'Ctrl+C на Дневнике не перехвачен');
     assert.equal(dispatch(keyEvent(PASTE)), false, 'Ctrl+V на Дневнике не перехвачен');
+    assert.equal(dispatch(keyEvent(zoomIn)), false, 'зум на Дневнике молчит');
   });
 });
 

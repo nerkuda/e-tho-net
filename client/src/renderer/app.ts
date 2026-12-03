@@ -46,6 +46,7 @@ import {
 } from './lib/keymap.js';
 import {
   PANEL_ACTION_DEFS,
+  activePanel,
   canJumpToPanel,
   filterPanelsJumpAvailable,
   hasPanels,
@@ -130,6 +131,7 @@ import {
 } from './screens/structures/structures.js';
 import { showScreen } from './screens/screens.js';
 import { openCommandPalette } from './lib/command-palette.js';
+import { paletteSurfaceFor } from './lib/palette-surface.js';
 import { setActiveView } from './screens/active-view.js';
 import { showSettingsDialog } from './screens/settings.js';
 import {
@@ -1316,7 +1318,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     class: 'navigation',
     defaultChords: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'],
     // Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка 63967c21).
-    enabled: canvasVisible,
+    enabled: canvasZoomAvailable,
   },
   {
     id: 'canvas.zoomOut',
@@ -1325,7 +1327,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
     defaultChords: ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
-    enabled: canvasVisible,
+    enabled: canvasZoomAvailable,
   },
   {
     id: 'canvas.zoomReset',
@@ -1334,7 +1336,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
     defaultChords: ['Ctrl+0', 'Meta+0'],
-    enabled: canvasVisible,
+    enabled: canvasZoomAvailable,
   },
   // Панельное дерево рабочего стола (ТП 5, ADR 5480424c, требование b69d1740):
   // F6/Shift+F6 — действия навигационного класса, работают и в поле ввода.
@@ -1570,7 +1572,7 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('panel.jump.filters', () => jumpToFilterPanels()),
     // Canvas zoom (L9): '='/'+' (both main-row layouts), numpad 'Add';
     // '-'/'Subtract'; '0' resets. Доступность «холст реально виден» — в
-    // `enabled` записей (`canvasVisible`, ошибка 63967c21).
+    // `enabled` записей (`canvasZoomAvailable`, ошибка 63967c21).
     binding('canvas.zoomIn', () => {
       applyCanvasZoom('in');
       return true;
@@ -1620,10 +1622,17 @@ function globalKeyBindings(): KeyBindingDef[] {
     // Ctrl+F1 — палитра команд (задача b2425b36): действие по id исполняет
     // диспетчер (`runAction`), своего исполнения у палитры нет.
     binding('app.commandPalette', () => {
-      // Состав списка — команды текущей экранной панели и глобальные (ревизия
-      // элемента 659a4261, п. 2): панель берётся из состояния вида в момент
-      // открытия, до показа диалога.
-      openCommandPalette({ panel: store.state.activeView });
+      // Состав палитры — поверхность навигационного ядра, владелец каретки
+      // (ревизия 2026-12-03, карточка b2425b36, ошибка 908ab828): видимость и
+      // монтаж поверхностей (редактор на плексе, вкладка «Основное») состав не
+      // задают, иначе чужие команды снова утекают в палитру.
+      openCommandPalette({
+        panel: paletteSurfaceFor(
+          activePanel(),
+          store.state.activeView,
+          store.state.screen === 'workspace',
+        ),
+      });
       return true;
     }),
   ];
@@ -1637,21 +1646,25 @@ function supportsThoughtCopy(): boolean {
   return view === 'map' || view === 'structures';
 }
 
-/** Холст карты реально виден И доступен для взаимодействия (ошибки 63967c21,
- *  1a3a476e): рабочий стол, вид «Карта» и ни одного перекрытия поверх холста.
- *  Перекрытия — ровно те, что накрывают холст в `screens/workspace.ts`: сеть без
- *  доступа (`.workspace-placeholder`, `inaccessibleTabIds`) и панель выбора сети
+/** Масштаб рабочей области реально доступен для взаимодействия (ошибки
+ *  63967c21, 1a3a476e, e1336b58): рабочий стол, вид с масштабируемым полотном
+ *  («Карта» или «Структуры» — обе поверхности рисуются от одного `canvasZoom`)
+ *  и ни одного перекрытия поверх него. Перекрытия — ровно те, что накрывают
+ *  полотно в `screens/workspace.ts`: сеть без доступа
+ *  (`.workspace-placeholder`, `inaccessibleTabIds`) и панель выбора сети
  *  (`.workspace-picker`, `pickerOpen`); оба — `position: absolute; inset: 0`
- *  с непрозрачным фоном, то есть холст под ними не виден. Плюс открытый
+ *  с непрозрачным фоном, то есть полотно под ними не видно. Плюс открытый
  *  модальный диалог (`hasOpenDialog`): его подложка `.dialog-backdrop`
- *  полупрозрачна — холст «виден», но взаимодействие модально заблокировано,
- *  поэтому команды масштаба обязаны молчать (ошибка 1a3a476e). Раскладка холст
- *  не скрывает: позиция редактора его только сужает, доли зон (`canvas_layout`) —
- *  внутренние границы. Команды масштаба не должны срабатывать «невидимо» —
- *  тот же класс, что ошибка 00275531 (команда по состоянию чужого вида). */
-function canvasVisible(): boolean {
+ *  полупрозрачна — полотно «видно», но взаимодействие модально заблокировано,
+ *  поэтому команды масштаба обязаны молчать (ошибка 1a3a476e). Раскладка
+ *  полотно не скрывает: позиция редактора его только сужает, доли зон
+ *  (`canvas_layout`) — внутренние границы. Команды масштаба не должны
+ *  срабатывать «невидимо» — тот же класс, что ошибка 00275531 (команда по
+ *  состоянию чужого вида). */
+function canvasZoomAvailable(): boolean {
   const st = store.state;
-  if (st.screen !== 'workspace' || st.activeView !== 'map') return false;
+  if (st.screen !== 'workspace') return false;
+  if (st.activeView !== 'map' && st.activeView !== 'structures') return false;
   if (st.pickerOpen) return false;
   if (hasOpenDialog()) return false;
   const tabId = st.activeTabId;
@@ -1789,13 +1802,13 @@ async function globalPaste(targetId: string | null): Promise<void> {
  *  regression of bug 627a0822 — Ctrl+C must copy the cursor/focus thought even
  *  while the selection panel holds thoughts, never the panel's contents — and
  *  of bug 00275531 — on the structures screen it copies the screen selection.
- *  `globalKeyBindings` + `canvasVisible` guard bug 63967c21 — the canvas zoom
+ *  `globalKeyBindings` + `canvasZoomAvailable` guard bug 63967c21 — the canvas zoom
  *  commands must not fire while the canvas is hidden (another view or an
  *  opaque overlay). */
 export const appInternals = {
   globalCopy,
   currentThoughtCopyTarget,
-  canvasVisible,
+  canvasZoomAvailable,
   globalKeyBindings,
   registerGlobalActions,
   /** Окно локального дебаунса `scheduleRefresh` (read-only для тестов). */
