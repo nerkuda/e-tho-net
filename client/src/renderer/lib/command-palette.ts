@@ -389,6 +389,29 @@ function isPaletteActionVisible(action: RegisteredAction, state: PaletteState): 
   return isScreenPanel(state.panel) && action.panels?.includes(state.panel) === true;
 }
 
+/** Снимок доступности действия: вердикт и причина недоступности для строки. */
+export interface PaletteAvailability {
+  readonly available: boolean;
+  readonly note: string | null;
+}
+
+/**
+ * Доступность всех действий ДО показа палитры (ошибка e1336b58). Палитра сама
+ * модальна: пока диалог открыт, `enabled()` глобальных команд отвечает про
+ * «сейчас» — например `canvasZoomAvailable` видит `hasOpenDialog()`. Строка же
+ * палитры обязана отвечать про мир после закрытия: `activate` закрывает диалог
+ * ДО `execute`. Поэтому поздние пересборки (раскладка, язык, платформа,
+ * сочетания) берут этот снимок, а не пересчитывают `enabled()` поверх
+ * собственного модального окна.
+ */
+export function capturePaletteAvailability(
+  state: PaletteState,
+): ReadonlyMap<string, PaletteAvailability> {
+  const snapshot = new Map<string, PaletteAvailability>();
+  for (const action of allActions()) snapshot.set(action.id, availabilityOf(action, state));
+  return snapshot;
+}
+
 /** Поисковые формы сочетания: канонические варианты клавиши, нижним регистром. */
 function chordFormsOf(chords: readonly string[]): readonly string[] {
   const forms = new Set<string>();
@@ -404,11 +427,14 @@ function chordFormsOf(chords: readonly string[]): readonly string[] {
  * Модель палитры: глобальные действия и команды текущей экранной панели с
  * пометками состояния (требование `308a6fc2`, ревизия элемента `659a4261` п. 2).
  * Функция чистая относительно реестра и снимка — вход юнит-теста ранжирования
- * и пометок.
+ * и пометок. Готовый снимок доступности ({@link capturePaletteAvailability})
+ * передают поздние пересборки: он снят до показа диалога и не видит его
+ * модальности (ошибка e1336b58).
  */
 export function buildPaletteEntries(
   platform: ClientPlatform,
   state: PaletteState,
+  availability?: ReadonlyMap<string, PaletteAvailability>,
 ): readonly PaletteEntry[] {
   const entries: PaletteEntry[] = [];
   for (const action of allActions()) {
@@ -416,7 +442,7 @@ export function buildPaletteEntries(
     // действия, исполняемые из списка: о сочетании говорит подсказка футера.
     if (action.scope === PALETTE_ACTION_SCOPE) continue;
     if (!isPaletteActionVisible(action, state)) continue;
-    const { available, note } = availabilityOf(action, state);
+    const { available, note } = availability?.get(action.id) ?? availabilityOf(action, state);
     const chords = action.gesture === true ? [] : effectiveChords(action.id);
     const labels =
       action.gesture === true ? [] : displayChords(chords, platform, action.defaultChords);
@@ -587,10 +613,14 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   // Снимок состояния — ДО показа диалога: фокус ещё на прежнем элементе, стек
   // контекстов ещё прежний (модальный диалог переводит фокус в поле поиска).
   let state = capturePaletteState(options.panel ?? null);
+  // Доступность — тот же снимок «палитра закрыта» (ошибка e1336b58): поздние
+  // пересборки идут при открытом диалоге и не должны гасить команды, которые
+  // исполнятся уже после его закрытия.
+  const availability = capturePaletteAvailability(state);
   const execute = options.execute ?? runAction;
   const configure = options.configure ?? ((actionId: string) => openShortcutEditor({ actionId }));
   let platform: ClientPlatform = options.platform ?? knownPlatform ?? '';
-  let entries = buildPaletteEntries(platform, state);
+  let entries = buildPaletteEntries(platform, state, availability);
   let query = '';
   let visible: readonly PaletteEntry[] = [];
   let closed = false;
@@ -827,7 +857,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       editor: state.editor,
       markdownArea: state.markdownArea,
     };
-    entries = buildPaletteEntries(platform, state);
+    entries = buildPaletteEntries(platform, state, availability);
     render();
   }
 
@@ -878,7 +908,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   // запрос и текущая строка остаются.
   const unbindLayoutReady = onChordLabelLayoutReady(() => {
     if (closed) return;
-    entries = buildPaletteEntries(platform, state);
+    entries = buildPaletteEntries(platform, state, availability);
     render();
   });
 
@@ -909,7 +939,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       closeButton.textContent = t('commandPalette.close');
       // Названия и пометки — из словаря: пересобираем модель на том же снимке
       // состояния (затенения и контексты не зависят от языка).
-      entries = buildPaletteEntries(platform, state);
+      entries = buildPaletteEntries(platform, state, availability);
       render();
     },
     onClose: () => {
@@ -934,7 +964,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   void loadPlatform().then((value) => {
     if (closed || value === '' || value === platform) return;
     platform = value;
-    entries = buildPaletteEntries(platform, state);
+    entries = buildPaletteEntries(platform, state, availability);
     render();
   });
 

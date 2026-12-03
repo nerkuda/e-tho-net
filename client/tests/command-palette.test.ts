@@ -90,7 +90,7 @@ function installShim(): void {
 
 installShim();
 
-const { closeDialog } = await import('../src/renderer/lib/dialog.js');
+const { closeDialog, hasOpenDialog } = await import('../src/renderer/lib/dialog.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const {
@@ -494,6 +494,49 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
       t('commandPalette.enterUnavailable'),
       'причина отказа — в футере',
     );
+  });
+
+  it('поздняя пересборка не гасит доступность из-за собственной модальности (ошибка e1336b58)', () => {
+    // Команда ведёт себя как `canvasZoomAvailable`: доступна, пока диалогов
+    // нет. Снимок снимается ДО показа палитры — пересборка по готовности
+    // раскладки идёт при открытом диалоге и обязана сохранить вердикт «после
+    // закрытия», иначе первое открытие показывает команду недоступной.
+    defineActions([
+      {
+        id: 'guard.selfModalAvailability',
+        titleKey: 'userMenu.settings',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: ['Ctrl+W'],
+        enabled: () => !hasOpenDialog(),
+      },
+    ]);
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    assert.equal(
+      rowOf(backdrop, 'guard.selfModalAvailability')?.dataset['available'],
+      'true',
+      'при открытии — снимок «палитра закрыта»',
+    );
+
+    // Поздний ответ Keyboard API: подписи пересобираются на открытом диалоге.
+    chordLabelInternals.setLayoutMap(new Map([['KeyW', 'z']]));
+    try {
+      const row = rowOf(backdrop, 'guard.selfModalAvailability');
+      assert.equal(
+        row?.querySelector('[data-chords]')?.textContent,
+        'Ctrl+Z',
+        'пересборка действительно прошла (подпись AZERTY)',
+      );
+      assert.equal(
+        row?.dataset['available'],
+        'true',
+        'доступность осталась снимком, а не вердиктом открытого диалога',
+      );
+    } finally {
+      chordLabelInternals.resetLayout();
+    }
   });
 
   it('навигация из поля поиска ведёт выделение списка', () => {
