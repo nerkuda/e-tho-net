@@ -74,9 +74,9 @@ function openCopy(id: string, root: string = tmpRoot): NetworkDb {
 }
 
 after(() => {
-  for (const { dataDir, id } of opened) {
+  for (const { id } of opened) {
     try {
-      closeNetworkDb(dataDir, id);
+      closeNetworkDb(id);
     } catch {
       /* уже закрыта */
     }

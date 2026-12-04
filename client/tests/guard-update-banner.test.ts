@@ -40,10 +40,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+
+/** Одноразовые фикстуры прогона: удаляются после файла (ошибка ffe6edd2). */
+const TEMP_DIRS: string[] = [];
+
+after(() => {
+  for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RENDERER_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer');
@@ -111,6 +118,7 @@ const BANNER_READ_RULES: GuardRule[] = [
 /** Временный каталог с файлами-фикстурами (в репозиторий не попадает). */
 function makeBannerReaderFixture(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-banner-guard-'));
+  TEMP_DIRS.push(dir);
   const write = (name: string, body: string): void => {
     fs.writeFileSync(path.join(dir, name), `${body}\n`, 'utf8');
   };
