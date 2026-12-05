@@ -95,6 +95,7 @@ import {
   defineActions,
   getAction,
   isActionAvailable,
+  isAreaActionScope,
   type ActionDef,
   type ActionPanel,
   type RegisteredAction,
@@ -388,13 +389,21 @@ function isScreenPanel(surface: PaletteSurface | null): surface is ActionPanel {
 
 /**
  * Показывается ли действие в палитре текущей поверхности (ревизия 2026-12-03,
- * карточка `b2425b36`): глобальные — всегда; `palette: false` — никогда
- * (команды раскладки панелей); команды поверхности — только на своей
- * поверхности; команды чужих поверхностей скрыты полностью, даже если их DOM
- * смонтирован. Клавиатурные механизмы (без `panels`) не показываются вовсе.
+ * карточка `b2425b36`): глобальные — всегда, кроме ограничения по экранам
+ * (`paletteScreens`); `palette: false` — никогда (команды-механизмы); команды
+ * поверхности — только на своей поверхности; команды чужих поверхностей скрыты
+ * полностью, даже если их DOM смонтирован. Команды внутренних областей экрана
+ * (заголовок мысли, синонимы, строка задачи, публикация) видны только при
+ * активном контексте области — каретке в ней (решение заказчика 2026-12-05,
+ * ошибка `a2163636`). Клавиатурные механизмы (без `panels`) не показываются.
  */
 function isPaletteActionVisible(action: RegisteredAction, state: PaletteState): boolean {
   if (action.palette === false) return false;
+  // Команда перехода к панели, существующей не на всех экранах (ошибка
+  // a2163636): на остальных экранах её в списке нет — панели там нет.
+  if (action.paletteScreens !== undefined) {
+    return isScreenPanel(state.panel) && action.paletteScreens.includes(state.panel);
+  }
   if (action.scope === GLOBAL_CONTEXT_ID) return true;
   // Область комментария — часть редактора мысли, а не экранная панель: она
   // есть только там, где отрисовано поле, и только при каретке в редакторе.
@@ -406,6 +415,10 @@ function isPaletteActionVisible(action: RegisteredAction, state: PaletteState): 
     return state.panel === 'editor' && state.editor;
   }
   if (action.scope === MARKDOWN_ZOOM_SCOPE) return state.markdownArea;
+  // Внутренняя область экрана: команда видна, только когда каретка в ней —
+  // активный контекст области лежит в стеке (ошибка a2163636). Прежняя строка
+  // «доступно только в области …» для этих команд больше не показывается.
+  if (isAreaActionScope(action.scope)) return state.stack.includes(action.scope);
   return isScreenPanel(state.panel) && action.panels?.includes(state.panel) === true;
 }
 

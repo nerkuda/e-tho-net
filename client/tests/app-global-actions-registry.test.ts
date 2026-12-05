@@ -350,6 +350,18 @@ describe('глобальные команды app.ts — записи реест
     }
   });
 
+  it('переходы к ленте и отборам ограничены экранами в палитре (ошибка a2163636)', async () => {
+    const { registry } = await installApp();
+    assert.deepEqual(registry.getAction('panel.jump.feed')?.paletteScreens, ['chronicle']);
+    assert.deepEqual(registry.getAction('panel.jump.filters')?.paletteScreens, [
+      'structures',
+      'chronicle',
+      'activity',
+    ]);
+    // Переход на карту (строку поиска) карточкой не затронут: ограничения нет.
+    assert.equal(registry.getAction('panel.jump.search')?.paletteScreens, undefined);
+  });
+
   it('в привязках нет литеральных сочетаний — только id действий реестра', async () => {
     const { appInternals } = await installApp();
     const bindings = appInternals.globalKeyBindings();

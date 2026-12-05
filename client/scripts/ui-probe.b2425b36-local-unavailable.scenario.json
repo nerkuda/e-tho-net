@@ -1,19 +1,11 @@
 {
   "name": "b2425b36-local-unavailable",
-  "description": "GUI-проба b0ccfeff (задача b2425b36, требования 308a6fc2 и c2dde822; ревизия элемента 659a4261 п. 1): на карте, вне редактора, строка недоступной локальной команды шапки мысли доступна в палитре с позитивной пометкой места («Доступно только в области «Заголовок мысли»»), а не «недоступно»; Enter на ней не исполняет команду и не закрывает палитру — причина показывается в футере. Настройка сочетания из палитры (F2) — граница задачи b88c22dc, здесь не проверяется.",
-  "timeout": 180000,
+  "description": "GUI-проба ошибки a2163636 (задача b2425b36; решение заказчика 2026-12-05): команда внутренней области «Заголовок мысли» показывается в палитре, только когда каретка стоит в этой области. На карте без каретки в заголовке строк thought.title.save, synonyms.save, task-row.save в списке нет вовсе — прежняя строка «Доступно только в области…» отменена; после открытия мысли и фокуса в поле заголовка палитра показывает thought.title.save доступной, Enter исполняет команду (поле теряет фокус) и закрывает палитру. Переходы «Перейти в ленту записей» и «Перейти в отборы» видны в палитре только на экранах со своей панелью: на карте и «Публикациях» их нет, на «Дневнике» есть обе, на «Структурах» — только отборы. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.b2425b36-local-unavailable.scenario.json --server-language ru (и en).",
+  "timeout": 240000,
   "texts": {
     "saveTitle": {
       "ru": "Сохранить",
       "en": "Save"
-    },
-    "unavailableField": {
-      "ru": "Доступно только в области «Заголовок мысли»",
-      "en": "Available only in the “Thought header” area"
-    },
-    "enterUnavailable": {
-      "ru": "Действие сейчас недоступно",
-      "en": "The action is currently unavailable"
     }
   },
   "steps": [
@@ -57,7 +49,7 @@
       "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
     },
     {
-      "name": "open-palette",
+      "name": "open-palette-map",
       "key": {
         "key": "F1",
         "code": "F1",
@@ -68,12 +60,59 @@
       }
     },
     {
-      "name": "palette-visible",
+      "name": "palette-visible-map",
       "timeout": 20000,
       "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
     },
     {
-      "name": "focus-search",
+      "name": "map-no-area-or-jump-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const hidden = ['thought.title.save','synonyms.save','task-row.save','publication.title.save','panel.jump.feed','panel.jump.filters']; return ids.filter((id) => hidden.includes(id)); })()",
+      "expect": []
+    },
+    {
+      "name": "close-map-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "map-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "open-thought-editor",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "title-input-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const input = document.querySelector('.editor .editor-title-input'); return input !== null && input.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "focus-title-input",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка'); input.focus(); if (document.activeElement !== input) throw new Error('фокус не в поле заголовка'); return true; })()"
+    },
+    {
+      "name": "open-palette-title",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-title",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "query-save-title",
       "click": ".command-palette-search"
     },
     {
@@ -87,28 +126,16 @@
     },
     {
       "name": "save-row-state",
-      "probe": "(() => { const row = document.querySelector('[data-key=\"action:thought.title.save\"]'); return { available: row?.dataset.available ?? null, note: row?.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:thought.title.save\"]'); return { present: row !== null, available: row?.dataset.available ?? null, notes: row?.querySelector('.command-palette-notes')?.textContent ?? null, synonyms: document.querySelector('[data-key=\"action:synonyms.save\"]') !== null }; })()",
       "expect": {
-        "available": "false",
-        "note": "{{text:unavailableField}}"
+        "present": true,
+        "available": "true",
+        "notes": "",
+        "synonyms": false
       }
     },
     {
-      "name": "unavailable-below-available",
-      "probe": "(() => { const rows = [...document.querySelectorAll('.command-palette-row')]; const availableIndex = rows.findIndex((row) => row.dataset.available === 'true'); const saveIndex = rows.findIndex((row) => row.getAttribute('data-key') === 'action:thought.title.save'); return availableIndex === -1 || availableIndex < saveIndex; })()",
-      "expect": true
-    },
-    {
-      "name": "select-save",
-      "click": "[data-key=\"action:thought.title.save\"]"
-    },
-    {
-      "name": "save-current",
-      "probe": "document.querySelector('[data-key=\"action:thought.title.save\"]')?.getAttribute('aria-selected')",
-      "expect": "true"
-    },
-    {
-      "name": "try-run",
+      "name": "run-save-title",
       "key": {
         "key": "Enter",
         "code": "Enter",
@@ -116,13 +143,173 @@
       }
     },
     {
-      "name": "palette-stays-open",
-      "probe": "({ dialogs: document.querySelectorAll('.dialog-backdrop').length, palettes: document.querySelectorAll('.command-palette-search').length, footer: document.querySelector('.dialog-footer [data-footer-hint]')?.textContent ?? null })",
-      "expect": {
-        "dialogs": 1,
-        "palettes": 1,
-        "footer": "{{text:enterUnavailable}}"
+      "name": "palette-closed-after-run",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "title-field-blurred",
+      "probe": "document.activeElement?.classList?.contains('editor-title-input') ?? false",
+      "expect": false
+    },
+    {
+      "name": "to-chronicle",
+      "key": "3",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-chronicle-panel",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"screen.chronicle\"]'); if (host === null) throw new Error('нет панели «Дневник»'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на панель «Дневник»'); return true; })()"
+    },
+    {
+      "name": "open-palette-chronicle",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
       }
+    },
+    {
+      "name": "palette-visible-chronicle",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "chronicle-has-jump-commands",
+      "probe": "(() => { const ids = new Set([...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key'))); return { feed: ids.has('action:panel.jump.feed'), filters: ids.has('action:panel.jump.filters') }; })()",
+      "expect": {
+        "feed": true,
+        "filters": true
+      }
+    },
+    {
+      "name": "close-chronicle-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "chronicle-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-structures-panel",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"screen.structures\"]'); if (host === null) throw new Error('нет панели «Структуры»'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на панель «Структуры»'); return true; })()"
+    },
+    {
+      "name": "open-palette-structures",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-structures",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "structures-jump-composition",
+      "probe": "(() => { const ids = new Set([...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key'))); return { feed: ids.has('action:panel.jump.feed'), filters: ids.has('action:panel.jump.filters') }; })()",
+      "expect": {
+        "feed": false,
+        "filters": true
+      }
+    },
+    {
+      "name": "close-structures-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "structures-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "to-publications",
+      "key": "4",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-publications-panel",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"screen.publications\"]'); if (host === null) throw new Error('нет панели «Публикации»'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на панель «Публикации»'); return true; })()"
+    },
+    {
+      "name": "open-palette-publications",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "palette-visible-publications",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "publications-no-jump-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); return ids.filter((id) => id === 'panel.jump.feed' || id === 'panel.jump.filters'); })()",
+      "expect": []
+    },
+    {
+      "name": "close-publications-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "publications-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
     }
   ]
 }

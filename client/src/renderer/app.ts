@@ -1291,6 +1291,9 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+Shift+L', 'Shift+Meta+L'],
     // Лента записей — центральная панель «Дневника»; на других экранах молчит.
     enabled: () => canJumpToPanel('screen.chronicle'),
+    // В палитре — только на «Дневнике»: на остальных экранах панели ленты нет
+    // (решение заказчика 2026-12-05, ошибка a2163636).
+    paletteScreens: ['chronicle'],
   },
   {
     id: 'panel.jump.search',
@@ -1316,6 +1319,10 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     // Прежняя клавиша отборов: теперь ПРЫЖОК (скрытую панель показать и войти),
     // toggle-свёртка снята решением заказчика 2026-11-28.
     enabled: filterPanelsJumpAvailable,
+    // Панели отборов есть на «Структурах», «Дневнике» и «Событиях»; на карте и
+    // «Публикациях» команды в палитре нет (решение заказчика 2026-12-05,
+    // ошибка a2163636).
+    paletteScreens: ['structures', 'chronicle', 'activity'],
   },
   {
     id: 'canvas.zoomIn',

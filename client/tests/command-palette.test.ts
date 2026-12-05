@@ -772,8 +772,27 @@ describe('command-palette: полный состав реестра к перв�
     registerMechanismActions();
 
     const ids = new Set(buildPaletteEntries('', emptyState()).map((item) => item.id));
-    // Поле карты — команда панели «Карта мыслей»: палитра её показывает.
-    assert.ok(ids.has('thought.title.save'), 'поле заголовка мысли — команда карты');
+    // Команда внутренней области без каретки в ней не показывается (решение
+    // заказчика 2026-12-05, ошибка a2163636): прежнее «поле заголовка мысли —
+    // команда карты» отменено, недоступной строкой на карте она не висит.
+    for (const id of [
+      'thought.title.save',
+      'synonyms.save',
+      'task-row.save',
+      'publication.title.save',
+      'publicationDocument.back',
+    ]) {
+      assert.ok(!ids.has(id), `команда области ${id} без каретки в области скрыта`);
+    }
+    // Каретка в заголовке мысли — контекст области в стеке: команда видна.
+    const inTitle = buildPaletteEntries('', {
+      ...emptyState('map'),
+      stack: ['global', 'thought-title'],
+    });
+    const titleSave = inTitle.find((item) => item.id === 'thought.title.save');
+    assert.ok(titleSave !== undefined, 'каретка в области — команда видна');
+    assert.equal(titleSave?.available, true, 'в своей области команда доступна');
+    assert.deepEqual(titleSave?.notes, [], 'пометок о недоступности нет');
     // Клавиатура механизмов в палитру не входит (ревизия элемента 659a4261, п. 2):
     // это не команды экранной панели, а клавиши своего слоя.
     for (const id of [
@@ -796,7 +815,10 @@ describe('command-palette: полный состав реестра к перв�
     registerMechanismActions();
     registerMechanismActions();
 
-    const ids = buildPaletteEntries('', emptyState()).map((item) => item.id);
+    const ids = buildPaletteEntries('', {
+      ...emptyState('map'),
+      stack: ['global', 'thought-title'],
+    }).map((item) => item.id);
     assert.equal(ids.filter((id) => id === 'thought.title.save').length, 1, 'без дублей');
   });
 

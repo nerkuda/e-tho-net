@@ -144,6 +144,15 @@ export interface ActionDef {
    */
   readonly palette?: boolean;
   /**
+   * Экраны, на которых ГЛОБАЛЬНАЯ команда показывается в палитре (решение
+   * заказчика 2026-12-05, ошибка a2163636). Не задано — команда показывается на
+   * любом экране; задано — только на перечисленных. Так ограничены команды
+   * перехода к панели, существующей не на всех экранах (`panel.jump.feed`,
+   * `panel.jump.filters`). Сочетание и исполнение не меняются: доступность по
+   * состоянию остаётся за `enabled`.
+   */
+  readonly paletteScreens?: readonly ActionPanel[];
+  /**
    * Ключ положительной подсказки, почему команда сейчас недоступна (`enabled`
    * вернул `false`): «Доступно при выбранной мысли» и подобные. Без ключа
    * палитра подсказывает место действия по названию области.
@@ -324,6 +333,20 @@ function resolveAction(def: ActionDef): RegisteredAction {
       }
     }
   }
+  const paletteScreens = def.paletteScreens;
+  if (paletteScreens !== undefined) {
+    if (!isGlobal) {
+      throw invalid(id, 'paletteScreens задаётся только у глобального действия'); // i18n: technical — ошибка модели записи
+    }
+    if (!Array.isArray(paletteScreens) || paletteScreens.length === 0) {
+      throw invalid(id, 'paletteScreens обязан быть непустым списком экранов'); // i18n: technical — ошибка модели записи
+    }
+    for (const panel of paletteScreens as readonly string[]) {
+      if (!(ACTION_PANELS as readonly string[]).includes(panel)) {
+        throw invalid(id, `неизвестный экран в paletteScreens "${panel}"`); // i18n: technical — ошибка модели записи
+      }
+    }
+  }
   const unavailableHintKey =
     def.unavailableHintKey === undefined
       ? undefined
@@ -357,6 +380,9 @@ function resolveAction(def: ActionDef): RegisteredAction {
     ...(panels === undefined
       ? {}
       : { panels: Object.freeze([...(panels as readonly ActionPanel[])]) }),
+    ...(paletteScreens === undefined
+      ? {}
+      : { paletteScreens: Object.freeze([...(paletteScreens as readonly ActionPanel[])]) }),
     ...(unavailableHintKey === undefined ? {} : { unavailableHintKey }),
     ...(def.palette === undefined ? {} : { palette: def.palette }),
     ...(def.enabled === undefined ? {} : { enabled: def.enabled }),
@@ -393,6 +419,7 @@ function sameAction(left: RegisteredAction, right: RegisteredAction): boolean {
     left.unavailableHintKey === right.unavailableHintKey &&
     left.palette === right.palette &&
     samePanels(left.panels, right.panels) &&
+    samePanels(left.paletteScreens, right.paletteScreens) &&
     left.defaultChords.length === right.defaultChords.length &&
     left.defaultChords.every((chord, index) => chord === right.defaultChords[index])
   );
@@ -962,6 +989,18 @@ const SCOPE_PANELS: Readonly<Record<string, readonly ActionPanel[]>> = Object.fr
   [PUBLICATION_TITLE_ACTION_SCOPE]: Object.freeze(['publications'] as ActionPanel[]),
   [PUBLICATION_DOCUMENT_ACTION_SCOPE]: Object.freeze(['publications'] as ActionPanel[]),
 });
+
+/**
+ * Является ли область внутренней областью экрана: заголовок мысли, синонимы,
+ * строка задачи, заголовок/документ публикации. Команда такой области
+ * показывается в палитре, только когда активен контекст самой области — каретка
+ * стоит в ней (решение заказчика 2026-12-05, ошибка a2163636). Экспорт — для
+ * фильтра состава палитры; второго перечня областей нет, источник —
+ * {@link SCOPE_PANELS}.
+ */
+export function isAreaActionScope(scope: string): boolean {
+  return Object.prototype.hasOwnProperty.call(SCOPE_PANELS, scope);
+}
 
 /** Область клавиатуры горизонтальной полосы кнопок (строка меню экрана). */
 export const STRIP_ACTION_SCOPE = 'strip';

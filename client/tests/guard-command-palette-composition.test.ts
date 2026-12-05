@@ -126,6 +126,38 @@ const ESCAPE_CANCEL_IDS = [
   'comment.cancel',
 ] as const;
 
+/**
+ * Команды внутренних областей экрана (`SCOPE_PANELS`): без активной каретки в
+ * области они в списке не показываются (решение заказчика 2026-12-05, ошибка
+ * `a2163636`).
+ */
+const AREA_COMMAND_IDS = [
+  'thought.title.save',
+  'synonyms.save',
+  'task-row.save',
+  'publication.title.save',
+  'publicationDocument.moveBlockUp',
+  'publicationDocument.moveBlockDown',
+  'publicationDocument.back',
+] as const;
+
+/** Все поверхности, на которых команда области могла бы протечь в список. */
+function areaLeaksOnEverySurface(): string[] {
+  const leaksFound: string[] = [];
+  const surfaces: Array<ReturnType<typeof paletteSurfaceFor>> = [
+    ...SCREEN_PANELS.map((view) => paletteSurfaceFor('workspace.canvas', view, true)),
+    paletteSurfaceFor('workspace.editor', 'map', true),
+    paletteSurfaceFor('workspace.canvas', 'map', false),
+  ];
+  for (const surface of surfaces) {
+    const ids = idsOn(surface);
+    for (const id of AREA_COMMAND_IDS) {
+      if (ids.includes(id)) leaksFound.push(`${String(surface)}: ${id}`);
+    }
+  }
+  return leaksFound;
+}
+
 /** Все поверхности, на которых механизмы могли бы протечь в список. */
 function mechanismLeaksOnEverySurface(): string[] {
   const leaksFound: string[] = [];
@@ -172,6 +204,7 @@ beforeEach(() => {
   defineActions(COMMENT_ACTION_DEFS);
   defineActions(PANEL_ACTION_DEFS);
   // Проба команды карты: доказывает, что «своё» при этом не пропадает.
+  // Пробы глобальных переходов с ограничением по экранам (ошибка a2163636).
   defineActions([
     {
       id: 'probe.mapCommand',
@@ -180,6 +213,24 @@ beforeEach(() => {
       scope: 'panel-map',
       panels: ['map'],
       defaultChords: ['Ctrl+Alt+Z'],
+    },
+    {
+      id: 'probe.jumpFeed',
+      titleKey: 'action.panel.jump.feed',
+      scopeTitleKey: 'action.scope.global',
+      scope: 'global',
+      class: 'navigation',
+      defaultChords: ['Ctrl+Alt+F'],
+      paletteScreens: ['chronicle'],
+    },
+    {
+      id: 'probe.jumpFilters',
+      titleKey: 'action.panel.jump.filters',
+      scopeTitleKey: 'action.scope.global',
+      scope: 'global',
+      class: 'navigation',
+      defaultChords: ['Ctrl+Alt+G'],
+      paletteScreens: ['structures', 'chronicle', 'activity'],
     },
   ]);
   (globalThis as any).__editorHosts = [];
@@ -270,5 +321,40 @@ describe('сторож состава палитры: команды-механ�
         `${id} сохраняет Escape по умолчанию`,
       );
     }
+  });
+});
+
+describe('сторож состава палитры: внутренние области и переходы (ошибка a2163636)', () => {
+  it('команды внутренних областей без каретки в области скрыты на всех поверхностях', () => {
+    mountThoughtEditor();
+    assert.deepEqual(areaLeaksOnEverySurface(), [], 'команд областей без каретки нет');
+  });
+
+  it('каретка в области показывает её команду, чужие области остаются скрыты', () => {
+    mountThoughtEditor();
+    const state = {
+      ...capturePaletteState(paletteSurfaceFor('workspace.canvas', 'map', true)),
+      stack: ['global', 'thought-title'],
+    };
+    const ids = buildPaletteEntries('', state).map((item) => item.id);
+    assert.ok(ids.includes('thought.title.save'), 'заголовок мысли активен — команда видна');
+    assert.ok(!ids.includes('synonyms.save'), 'синонимы не активны — команда скрыта');
+  });
+
+  it('глобальный переход виден только на экранах со своей панелью', () => {
+    const on = (view: ActionPanel): readonly string[] =>
+      idsOn(paletteSurfaceFor('workspace.canvas', view, true));
+    assert.ok(!on('map').includes('probe.jumpFeed'), 'на карте ленты записей нет');
+    assert.ok(on('chronicle').includes('probe.jumpFeed'), 'на «Дневнике» лента есть');
+    assert.ok(!on('map').includes('probe.jumpFilters'), 'на карте панели отборов нет');
+    assert.ok(on('structures').includes('probe.jumpFilters'), 'на «Структурах» отборы есть');
+    assert.ok(on('chronicle').includes('probe.jumpFilters'), 'на «Дневнике» отборы есть');
+    assert.ok(on('activity').includes('probe.jumpFilters'), 'на «Событиях» отборы есть');
+    assert.ok(!on('publications').includes('probe.jumpFilters'), 'на «Публикациях» отборов нет');
+    const editorIds = idsOn(paletteSurfaceFor('workspace.editor', 'map', true));
+    assert.ok(
+      !editorIds.includes('probe.jumpFeed') && !editorIds.includes('probe.jumpFilters'),
+      'в редакторе мысли переходов по экранам нет',
+    );
   });
 });
