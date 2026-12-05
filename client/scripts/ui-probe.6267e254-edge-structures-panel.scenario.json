@@ -1,0 +1,214 @@
+{
+  "name": "6267e254-edge-structures-panel",
+  "description": "Краевой случай правила адресата 6267e254 (круг доработки 1) на «Структурах»: каретка дерева на дочерней мысли, затем панельный уровень F6; устаревшая пунктирная рамка не считается адресатом — команда «Добавить дочернюю мысль» из палитры обязана действовать на мысль, открытую в редакторе (HOME). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.6267e254-edge-structures-panel.scenario.json --server-language ru (и en).",
+  "timeout": 240000,
+  "texts": {
+    "addChild": {
+      "ru": "Добавить дочернюю мысль",
+      "en": "Add child thought"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    {
+      "name": "structures-jump-tree",
+      "key": "P",
+      "modifiers": [
+        "ctrl",
+        "shift"
+      ]
+    },
+    {
+      "name": "structures-tree-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    {
+      "name": "structures-caret-first",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "structures-expand-root",
+      "key": "ArrowDown",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "structures-rows-two",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length >= 2"
+    },
+    {
+      "name": "structures-to-first",
+      "key": "Home"
+    },
+    {
+      "name": "structures-open-home",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "structures-home-halo",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures .st-cloud.halo[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "structures-caret-child",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "structures-caret-on-child",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures .kbd-cursor[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "structures-frames-fact",
+      "probe": "(() => ({ open: document.querySelector('.structures .st-cloud.halo')?.dataset.id ?? null, caret: document.querySelector('.structures .kbd-cursor')?.dataset.id ?? null }))()",
+      "expect": {
+        "open": "{{homeId}}",
+        "caret": "{{thoughtId}}"
+      }
+    },
+    {
+      "name": "panel-level-enter",
+      "key": {
+        "key": "F6",
+        "code": "F6",
+        "keyCode": 117
+      }
+    },
+    {
+      "name": "panel-level-active",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-panel-current') !== null"
+    },
+    {
+      "name": "frames-at-panel-level",
+      "probe": "(() => ({ panel: document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null, caret: document.querySelector('.structures .kbd-cursor')?.dataset.id ?? null, open: document.querySelector('.structures .st-cloud.halo')?.dataset.id ?? null }))()"
+    },
+    {
+      "name": "structures-palette-open",
+      "key": {
+        "key": "F1",
+        "code": "F1",
+        "keyCode": 112,
+        "modifiers": [
+          "ctrl"
+        ]
+      }
+    },
+    {
+      "name": "structures-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "structures-focus-search",
+      "click": ".command-palette-search"
+    },
+    {
+      "name": "structures-query-add-child",
+      "text": "{{text:addChild}}"
+    },
+    {
+      "name": "structures-add-child-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:thought.addChild\"]') !== null"
+    },
+    {
+      "name": "structures-add-child-available",
+      "probe": "document.querySelector('[data-key=\"action:thought.addChild\"]')?.dataset.available ?? null",
+      "expect": "true"
+    },
+    {
+      "name": "structures-run-add-child",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "structures-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "structures-dialog-anchor",
+      "probe": "(() => {\n  const caret = document.querySelector('.structures .kbd-cursor');\n  const open = document.querySelector('.structures .st-cloud.halo');\n  const title = document.querySelector('.dialog-title')?.textContent ?? '';\n  const name = (el) => {\n    const t = el === null ? null : el.querySelector('.cloud-title');\n    return t === null ? '' : (t.getAttribute('title') || t.textContent || '');\n  };\n  const caretTitle = name(caret);\n  const openTitle = name(open);\n  return {\n    open: open?.dataset.id ?? null,\n    hasCaret: caretTitle !== '' && title.includes(caretTitle),\n    hasOpen: openTitle !== '' && title.includes(openTitle),\n  };\n})()",
+      "expect": {
+        "open": "{{homeId}}",
+        "hasCaret": false,
+        "hasOpen": true
+      }
+    },
+    {
+      "name": "structures-dialog-close",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "structures-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    }
+  ]
+}

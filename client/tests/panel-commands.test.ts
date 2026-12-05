@@ -24,6 +24,14 @@ import {
   unregisterFilterPanelCommands,
 } from '../src/renderer/lib/filter-panel-commands.js';
 import { initKbdNav, resetCanvasCursor, setCursor } from '../src/renderer/canvas/kbd-nav.js';
+import {
+  declarePanel,
+  isPanelLevelActive,
+  jumpToPanel,
+  nextPanel,
+  panelNavInternals,
+  resetPanelLevel,
+} from '../src/renderer/lib/ui/panel-nav.js';
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
 
@@ -238,7 +246,10 @@ function installCanvasDom(): void {
   (globalThis as unknown as { CSS: unknown }).CSS = { escape: (value: string) => value };
   const body = new ShimElement('body');
   (globalThis as unknown as { document: unknown }).document = {
+    // `document.activeElement` ведёт шим по согласию документа: продуктовый
+    // путь ухода каретки — смена активного узла (поле, body панельного уровня).
     activeElement: null,
+    activeElementTracking: true,
     body,
     createElement: (tag: string) => new ShimElement(tag),
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
@@ -378,10 +389,10 @@ describe('panel-commands: адресат — каретка карты, инач
     resetCanvasCursor();
   });
 
-  it('без видимой рамки каретки (панель, поле) текущая — открытая в редакторе', () => {
+  it('уход каретки в поле: рамка осталась, адресат — открытая мысль (круг 1)', () => {
     installCanvasDom();
     resetCanvasCursor();
-    const { host, cloudOf } = makeCanvasHost(['A', 'B']);
+    const { host } = makeCanvasHost(['A', 'B']);
     initKbdNav(host as unknown as HTMLElement);
     store.update({
       networkId: 'net-1',
@@ -391,14 +402,93 @@ describe('panel-commands: адресат — каретка карты, инач
     });
 
     setCursor('B');
-    // Панельный уровень (или уход каретки в поле) снимает пунктир, но id в
-    // `getCanvasCursor()` остаётся — адресатом такой id не считается.
-    cloudOf('B').classList.remove('kbd-cursor');
+    // Продуктовый путь ухода каретки: фокус перешёл в поле строки поиска
+    // каркаса (клик по `.search-input`). Пунктир продукт при этом не снимает —
+    // устаревшая рамка адресатом быть не должна (ошибка 6267e254).
+    const field = new ShimElement('input', 'search-input');
+    field.focus();
+
+    assert.deepEqual(cursorIds(host), ['B'], 'пунктир визуально остался');
     assert.equal(
       panelCommandInternals.currentThoughtId(),
       'A',
-      'рамки на облачке нет — текущая мысль открыта в редакторе',
+      'фокус в поле — каретка не текущая, адресат — открытая в редакторе',
     );
+    resetCanvasCursor();
+  });
+
+  it('панельный уровень: возврат рамки адресата не возвращает (случай 4)', () => {
+    installCanvasDom();
+    resetCanvasCursor();
+    const { host } = makeCanvasHost(['A', 'B']);
+    initKbdNav(host as unknown as HTMLElement);
+    declarePanel({
+      id: 'workspace.canvas',
+      labelKey: 'action.scope.global',
+      root: host as unknown as HTMLElement,
+    });
+    store.update({
+      networkId: 'net-1',
+      activeView: 'map',
+      focus: focusOf('A'),
+      editorTarget: editorThought('A'),
+    });
+
+    setCursor('B');
+    // Продуктовый путь ухода каретки: F6 включает панельный уровень (фокус в
+    // body), пунктир снимается.
+    assert.equal(nextPanel(), true, 'F6 встал на панельный уровень');
+    assert.equal(isPanelLevelActive(), true);
+    assert.deepEqual(cursorIds(host), [], 'панельный уровень снимает пунктир');
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'A',
+      'панельный уровень — каретка не текущая',
+    );
+
+    // Выход с панельного уровня возвращает рамку (прежнее визуальное
+    // поведение), но не признак активной каретки: адресат — открытая мысль.
+    resetPanelLevel();
+    assert.deepEqual(cursorIds(host), ['B'], 'рамка восстановлена при выходе');
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'A',
+      'восстановленная рамка адресатом не считается',
+    );
+
+    panelNavInternals.reset();
+    resetCanvasCursor();
+  });
+
+  it('вход в холст через F6+Enter снова активирует каретку', () => {
+    installCanvasDom();
+    resetCanvasCursor();
+    const { host } = makeCanvasHost(['A', 'B']);
+    initKbdNav(host as unknown as HTMLElement);
+    declarePanel({
+      id: 'workspace.canvas',
+      labelKey: 'action.scope.global',
+      root: host as unknown as HTMLElement,
+    });
+    store.update({
+      networkId: 'net-1',
+      activeView: 'map',
+      focus: focusOf('A'),
+      editorTarget: editorThought('A'),
+    });
+
+    setCursor('B');
+    nextPanel();
+    assert.equal(panelCommandInternals.currentThoughtId(), 'A', 'панельный уровень — не каретка');
+
+    assert.equal(jumpToPanel('workspace.canvas'), true, 'вход в панель холста');
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'B',
+      'фокус в холсте — каретка снова текущий элемент',
+    );
+
+    panelNavInternals.reset();
     resetCanvasCursor();
   });
 

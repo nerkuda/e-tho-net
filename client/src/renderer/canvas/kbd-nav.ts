@@ -30,10 +30,11 @@
 import { focusFromUi } from '../app.js';
 import { openThoughtInEditor } from '../editor/editor.js';
 import { currentThoughtId } from '../history.js';
+import { caretFocusAllowed } from '../lib/caret-focus.js';
 import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { pickSpatialTarget, shouldDrawCurrentFrame } from '../lib/ui/nav-core.js';
-import { onPanelLevelChange } from '../lib/ui/panel-nav.js';
+import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { store } from '../state.js';
 import { toggleSelection } from '../selection/selection.js';
 import { reorderZone } from './drag-cloud.js';
@@ -83,8 +84,27 @@ let kbdNavContextSeq = 0;
  * панель курсор возвращается на прежнее место (требование 7cf92fd8).
  */
 let panelLevelSuspended = false;
+/**
+ * Признак АКТИВНОЙ каретки (ошибка 6267e254, круг доработки 1): ставится только
+ * явной активацией — стрелкой/Tab/Home/End/PgUp/PgDn (`setCursor`), кликом по
+ * облачку, входом в холст через F6+Enter; снимается панельным уровнем и сбросом
+ * каретки. Наличие класса `.kbd-cursor` в DOM признаком не является: продукт не
+ * снимает пунктир при уходе фокуса в поле, а `syncCanvasCursor` восстанавливает
+ * рамку после панельного уровня — такая рамка адресатом команд мысли быть не
+ * должна. Текущий элемент окна (поле, иной элемент вне холста) проверяется при
+ * чтении адресата (`caretFocusAllowed`).
+ */
+let caretActive = false;
 /** Подписка на панельный уровень ставится один раз (host переустанавливается). */
 let levelWatch: (() => void) | null = null;
+/** Подписка на вход в панель: F6+Enter возвращает каретку в текущий элемент. */
+let enterWatch: (() => void) | null = null;
+
+/** Текущий элемент окна (документ может отсутствовать в тестах без DOM). */
+function activeElementLike(): Element | null {
+  const doc = (globalThis as { document?: Document }).document ?? null;
+  return doc?.activeElement ?? null;
+}
 
 /** Клавиатурная команда карты; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
@@ -156,8 +176,25 @@ export function initKbdNav(host: HTMLElement): void {
   levelWatch?.();
   levelWatch = onPanelLevelChange((active) => {
     panelLevelSuspended = active;
-    if (active) clearCursorFrame();
-    else syncCanvasCursor();
+    if (active) {
+      // Каретка ушла на панельный уровень: адресатом команд мысли она больше
+      // не является. Восстановление рамки при выходе (`syncCanvasCursor`)
+      // признак не включает (ошибка 6267e254, круг доработки 1).
+      caretActive = false;
+      clearCursorFrame();
+    } else {
+      syncCanvasCursor();
+    }
+  });
+  // Вход в панель клавиатурой (F6+Enter, прыжок): фокус встал внутри холста —
+  // каретка снова текущий элемент (требование 7cf92fd8). Другие панели фокус в
+  // холст не ставят, поэтому их вход признак не трогает.
+  enterWatch?.();
+  enterWatch = onPanelEnter(() => {
+    const active = activeElementLike();
+    if (cursorId !== null && active !== null && hostEl !== null && hostEl.contains(active)) {
+      caretActive = true;
+    }
   });
   // The keyboard navigation is active while the focus is inside the host.
   // Plain mouse presses keep the focus on the host itself: without
@@ -238,14 +275,17 @@ export function getCanvasCursor(): string | null {
 
 /**
  * Мысль под каретой карты — адресат команд мысли (ошибка 6267e254, решение
- * заказчика 2026-12-05). Кареткой считается только ПОКАЗАННАЯ пунктирная рамка
- * `.kbd-cursor`: карта — текущий вид, панельный уровень не активен, облачко
- * отрисовано. `getCanvasCursor()` хранит id и после ухода каретки на панель
- * (или когда облачко выпало из окна виртуализации) — такой id адресатом не
+ * заказчика 2026-12-05, круг доработки 1). Адресатом считается только АКТИВНАЯ
+ * каретка: признак `caretActive` (ставит явная активация), карта — текущий вид,
+ * панельный уровень не активен, текущий элемент окна — холст/облачко/диалог.
+ * Пунктирная рамка в DOM адресатом не является: она остаётся после ухода фокуса
+ * в поле, а `syncCanvasCursor()` возвращает её после панельного уровня.
+ * `getCanvasCursor()` хранит id и после ухода каретки — такой id тоже не
  * считается, текущей тогда остаётся мысль, открытая в редакторе.
  */
 export function getCanvasCaretThought(): string | null {
   if (store.state.activeView !== 'map' || panelLevelSuspended || hostEl === null) return null;
+  if (!caretActive || !caretFocusAllowed(hostEl)) return null;
   const el = hostEl.querySelector<HTMLElement>(`.cloud.${CURSOR_CLS}`);
   if (el === null || el.closest('.cloud-ghosts') !== null) return null;
   return el.dataset['id'] ?? null;
@@ -331,6 +371,11 @@ function boxOf(el: HTMLElement): CloudBox {
  */
 export function setCursor(id: string | null): void {
   cursorId = id;
+  // Явная активация каретки (стрелки, Home/End, PgUp/PgDn, клик по облачку)
+  // ставит признак активной каретки; сброс каретки его снимает. Внутренние
+  // перерисовки зовут `syncCanvasCursor`, а не `setCursor` — рамка сама по себе
+  // признак не включает (ошибка 6267e254, круг доработки 1).
+  caretActive = id !== null;
   syncCanvasCursor();
 }
 

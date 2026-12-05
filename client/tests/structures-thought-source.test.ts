@@ -18,6 +18,14 @@ import { beforeEach, describe, it } from 'node:test';
 import type { FocusResponse } from '@etn/shared';
 
 import { store } from '../src/renderer/state.js';
+import {
+  declarePanel,
+  isPanelLevelActive,
+  jumpToPanel,
+  nextPanel,
+  panelNavInternals,
+  resetPanelLevel,
+} from '../src/renderer/lib/ui/panel-nav.js';
 import { ShimElement } from './dom-shim.js';
 
 type StructuresModule = typeof import('../src/renderer/screens/structures/structures.js');
@@ -32,7 +40,10 @@ function installDom(): void {
   (globalThis as unknown as { CSS: unknown }).CSS = { escape: (value: string) => value };
   const body = new ShimElement('body');
   (globalThis as unknown as { document: unknown }).document = {
+    // `document.activeElement` ведёт шим по согласию документа: продуктовый
+    // путь ухода каретки — смена активного узла (поле, body панельного уровня).
     activeElement: null,
+    activeElementTracking: true,
     body,
     documentElement: new ShimElement('html'),
     createElement: (tag: string) => new ShimElement(tag),
@@ -113,6 +124,8 @@ function openEditor(openId: string): void {
 }
 
 beforeEach(async () => {
+  // Панельный уровень и подписки прошлого теста — чистое состояние.
+  panelNavInternals.reset();
   installDom();
   makeTree();
   const kbdNav = await import('../src/renderer/screens/structures/kbd-nav.js');
@@ -135,15 +148,68 @@ describe('structuresThoughtSource: каретка дерева прежде от
     );
   });
 
-  it('без видимой рамки каретки текущая — открытая в редакторе', () => {
+  it('уход каретки в поле отбора: рамка осталась, адресат — открытая мысль', () => {
     openEditor('A');
     clickRow('root/child');
-    // Рамку снял панельный уровень/перерисовка: ключ каретки устарел.
-    host.querySelector('.st-cloud.kbd-cursor')?.classList.remove('kbd-cursor');
+    // Продуктовый путь ухода каретки: фокус перешёл в поле ключевых слов
+    // панели отбора (клик по `.ff-name__input`); пунктир продукт не снимает —
+    // устаревшая рамка адресатом быть не должна (ошибка 6267e254, круг 1).
+    const field = new ShimElement('input', 'ff-name__input');
+    field.focus();
+
+    assert.deepEqual(caretIds(), ['B'], 'пунктир визуально остался');
     assert.equal(
       structures.structuresThoughtSource(),
       'A',
-      'рамки нет — текущая мысль открыта в редакторе',
+      'фокус в поле — каретка дерева не текущая, адресат — открытая мысль',
+    );
+  });
+
+  it('панельный уровень: каретка дерева не адресат, рамка остаётся визуально', () => {
+    openEditor('A');
+    clickRow('root/child');
+    declarePanel({
+      id: 'screen.structures',
+      labelKey: 'action.scope.global',
+      root: host as unknown as HTMLElement,
+    });
+
+    // Продуктовый путь ухода каретки: F6 включает панельный уровень.
+    assert.equal(nextPanel(), true, 'F6 встал на панельный уровень');
+    assert.equal(isPanelLevelActive(), true);
+    assert.deepEqual(caretIds(), ['B'], 'рамка дерева визуально не снимается');
+    assert.equal(
+      structures.structuresThoughtSource(),
+      'A',
+      'панельный уровень — каретка не адресат',
+    );
+
+    resetPanelLevel();
+    assert.equal(
+      structures.structuresThoughtSource(),
+      'A',
+      'выход с панельного уровня адресата не возвращает',
+    );
+  });
+
+  it('вход в дерево через F6+Enter снова активирует каретку', () => {
+    openEditor('A');
+    clickRow('root/child');
+    declarePanel({
+      id: 'screen.structures',
+      labelKey: 'action.scope.global',
+      root: host as unknown as HTMLElement,
+      firstFocusable: () => host as unknown as HTMLElement,
+    });
+
+    nextPanel();
+    assert.equal(structures.structuresThoughtSource(), 'A', 'панельный уровень — не каретка');
+
+    assert.equal(jumpToPanel('screen.structures'), true, 'вход в панель дерева');
+    assert.equal(
+      structures.structuresThoughtSource(),
+      'B',
+      'фокус в дереве — каретка снова текущий элемент',
     );
   });
 
