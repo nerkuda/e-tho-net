@@ -115,11 +115,21 @@
  * ошибке — строка в футере, черновик цел; набор применяется слоем после
  * успешного PUT, поэтому новое сочетание действует сразу.
  *
- * **Публичный вход.** Единственная экспортируемая функция модуля —
- * {@link openShortcutEditor}: без аргументов открывает диалог, с `actionId`
- * ставит фокус и подсветку на строку действия (группа разворачивается, поиск
- * очищается); неизвестный id — обычное открытие без ошибки. Повторный вызов
- * поднимает уже открытый диалог (`raiseOpenDialog`, ключ
+ * **Режим одной команды (ошибка `edfbd8c4`).** `openShortcutEditor({ actionId,
+ * onlyAction: true })` открывает тот же диалог, но показывает ТОЛЬКО строку
+ * выбранного действия: поиск и массовые кнопки не нужны для одной строки, фокус
+ * сразу на её «Назначить» — запись доступна без лишнего перехода. Заголовков
+ * групп и «Сбросить все» в этом режиме нет: глобальный сброс шире области
+ * диалога. Тот же редактор, строки и диалог записи — нового GUI-компонента нет.
+ * Если действие открыть в редакторе нельзя (нет в таблице групп или это жест),
+ * `onlyAction` не действует — обычное открытие; отказ от назначения решает
+ * вызывающий по {@link isShortcutEditable} (палитра команд показывает причину).
+ *
+ * **Публичный вход.** Экспортируются {@link openShortcutEditor} и предикат
+ * {@link isShortcutEditable}: без аргументов диалог открывается списком, с
+ * `actionId` ставит фокус и подсветку на строку действия (группа
+ * разворачивается, поиск очищается); неизвестный id — обычное открытие без
+ * ошибки. Повторный вызов поднимает уже открытый диалог (`raiseOpenDialog`, ключ
  * {@link EDITOR_DIALOG_KEY}), второй экземпляр не создаётся. Возвращённая
  * функция закрывает диалог (ADR `ee42b3cf`). Открытие действием реестра
  * `app.shortcutEditor` (`Ctrl+F2`) — в `app.ts`.
@@ -174,6 +184,12 @@ export interface ShortcutEditorOptions {
    * ошибки. Не задан — обычный режим.
    */
   actionId?: string;
+  /**
+   * Режим одной команды (ошибка `edfbd8c4`): в диалоге только строка `actionId`,
+   * фокус — на её «Назначить». Действует лишь вместе с переназначаемым
+   * действием ({@link isShortcutEditable}); иначе — обычное открытие.
+   */
+  onlyAction?: boolean;
   /**
    * Перехват запроса назначения сочетания (кнопка строки или Enter на текущей
    * строке). Не задан — редактор сам включает режим записи (штатное поведение);
@@ -852,12 +868,14 @@ function rowModel(
 /**
  * Группы и строки списка по таблице {@link EDITOR_GROUP_DEFS}. Фильтр не
  * перегруппировывает строки, а пустые группы убирает; действие, которого нет в
- * реестре (тест/ранний экран), пропускается.
+ * реестре (тест/ранний экран), пропускается. `onlyId` — режим одной команды
+ * (ошибка `edfbd8c4`): в модели остаётся только её строка в своей группе.
  */
 function buildModel(
   query: string,
   draft: Readonly<DraftOverrides>,
   platform: ClientPlatform,
+  onlyId?: string,
 ): { groups: GroupModel[]; rows: RowModel[] } {
   const words = searchWords(query);
   const registry = new Map(allActions().map((action) => [action.id, action]));
@@ -870,6 +888,7 @@ function buildModel(
     const groupKey = `group:${def.id}`;
     const groupRows: RowModel[] = [];
     for (const id of def.actions) {
+      if (onlyId !== undefined && id !== onlyId) continue;
       const action = registry.get(id);
       if (action === undefined) continue;
       const titleKey = def.titles?.[id] ?? (action.titleKey as MessageKey);
@@ -900,6 +919,20 @@ function editorRowOf(actionId: string): { id: string; groupKey: string } | undef
     if (def.actions.includes(actionId)) return { id: actionId, groupKey: `group:${def.id}` };
   }
   return undefined;
+}
+
+/**
+ * Можно ли переназначить сочетание действия в редакторе (ошибка `edfbd8c4`).
+ * ЕДИНСТВЕННОЕ место критерия «сочетание изменить нельзя»: действие не выведено
+ * в таблицу групп {@link EDITOR_GROUP_DEFS} (стандартные сочетания платформы,
+ * команды механизмов каркаса) либо является жестом (`gesture`). Палитра команд
+ * по этому предикату показывает причину отказа вместо диалога назначения, а
+ * `onlyAction` не включает режим одной команды для нередактируемых действий.
+ */
+export function isShortcutEditable(actionId: string): boolean {
+  const action = getAction(actionId);
+  if (action === undefined || action.gesture === true) return false;
+  return editorRowOf(actionId) !== undefined;
 }
 
 /**
@@ -956,6 +989,15 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
   editorSeq += 1;
   const seq = editorSeq;
   const listId = `${LIST_ID}-${seq}`;
+  // Режим одной команды (ошибка `edfbd8c4`) включается только для действия,
+  // которое редактор действительно умеет переназначать; иначе — обычное
+  // открытие (пустой диалог с одной строкой был бы хуже полного списка).
+  const onlyId =
+    options.onlyAction === true &&
+    options.actionId !== undefined &&
+    isShortcutEditable(options.actionId)
+      ? options.actionId
+      : undefined;
   const initial = copyOverrides(getKeymapOverrides());
   let draft: DraftOverrides = copyOverrides(initial);
   let query = '';
@@ -1025,7 +1067,10 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
   scroll.append(list, emptyHost);
 
   const body = div('list-dialog-body');
-  body.append(searchRow, scroll);
+  // В режиме одной команды поиск и массовые кнопки не нужны: одна строка не
+  // фильтруется и не сворачивается (ошибка `edfbd8c4`).
+  if (onlyId === undefined) body.append(searchRow, scroll);
+  else body.append(scroll);
 
   /** Видимые строки текущей отрисовки (заголовки групп + строки) — вход навигации. */
   let visibleEntries: EditorNavEntry[] = [];
@@ -1042,6 +1087,26 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
 
   const elementOfRow = (row: RowModel): HTMLElement | null =>
     list.querySelector<HTMLElement>(`[data-key="${row.key}"]`);
+
+  /**
+   * Цель фокуса строки: поле поиска — в обычном режиме (набор запроса
+   * продолжается), кнопка «Назначить» единственной строки — в режиме одной
+   * команды (ошибка `edfbd8c4`): поиска там нет, а запись должна быть под рукой.
+   */
+  const focusNavTarget = (): void => {
+    if (onlyId !== undefined) {
+      const row = rowsById.get(onlyId);
+      const record =
+        row === undefined
+          ? null
+          : (elementOfRow(row)?.querySelector<HTMLButtonElement>('[data-record]') ?? null);
+      if (record !== null) {
+        record.focus();
+        return;
+      }
+    }
+    searchInput.focus();
+  };
 
   const groupNode = (key: string): HTMLElement | null =>
     list.querySelector<HTMLElement>(`[data-key="${key}"]`);
@@ -1186,7 +1251,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
     // Enter/Space уже не переключит группу.
     focus: () => {
       if (document.activeElement?.closest('.group-header') != null) return;
-      searchInput.focus();
+      focusNavTarget();
     },
     onActivate: (entry) => {
       // Enter на текущем заголовке сворачивает/разворачивает его группу
@@ -1199,8 +1264,9 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
     },
     onNavKey: () => {
       // Навигационная клавиша обработана при фокусе вне поля (заголовок группы,
-      // кнопка строки): маршрут набора запроса продолжается в поиске.
-      searchInput.focus();
+      // кнопка строки): маршрут набора запроса продолжается в поиске; в режиме
+      // одной команды поиска нет — фокус остаётся на её кнопке записи.
+      focusNavTarget();
     },
     onClick: (target) => {
       const node = target.closest<HTMLElement>('[data-key]');
@@ -1219,10 +1285,11 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       // 2026-11-28): div строки не фокусируем, иначе `focusout` снял бы контекст
       // списка и стрелки умирали бы. Заголовок группы — фокусируемая
       // раскрывашка, у неё фокус не отнимаем; вложенная кнопка (назначить,
-      // сбросить) владеет фокусом сама.
+      // сбросить) владеет фокусом сама. В режиме одной команды поиска нет —
+      // фокус уходит на её «Назначить».
       if (target.closest('.group-header') !== null) return;
       if (target.closest('button') !== null) return;
-      searchInput.focus();
+      focusNavTarget();
     },
     onCollapse: (entry, collapsed) => {
       // На свёрнутом/развёрнутом заголовке Ctrl+↑/↓ — прямая свёрнутость группы.
@@ -1369,8 +1436,9 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
         // Кнопка сброса после перерисовки выключена, а сфокусированный
         // disabled-элемент теряет фокус (он уходит в body). Возвращаем фокус в
         // поле поиска — клавиатурный маршрут диалога продолжается оттуда
-        // (замечание верификатора по кругу 1).
-        searchInput.focus();
+        // (замечание верификатора по кругу 1); в режиме одной команды — на её
+        // «Назначить».
+        focusNavTarget();
       },
     });
     reset.dataset['reset'] = row.id;
@@ -1452,24 +1520,39 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
   }
 
   function render(): void {
-    const model = buildModel(query, draft, platform);
-    lastGroups = model.groups;
-    reconcileKeyed<GroupModel>(list, model.groups, {
-      key: (group) => group.key,
-      build: (group) => createGroupSection(group),
-      update: (node, group) => updateGroupNode(node, group),
-      // Подпись группы зависит от языка, строка — от черновика: обновляем
-      // каждую группу, структурного равенства недостаточно.
-      equals: () => false,
-    });
-    for (const group of model.groups) {
-      const node = groupNode(group.key);
-      if (node !== null) renderGroupBody(group, node);
+    const model = buildModel(query, draft, platform, onlyId);
+    if (onlyId === undefined) {
+      lastGroups = model.groups;
+      reconcileKeyed<GroupModel>(list, model.groups, {
+        key: (group) => group.key,
+        build: (group) => createGroupSection(group),
+        update: (node, group) => updateGroupNode(node, group),
+        // Подпись группы зависит от языка, строка — от черновика: обновляем
+        // каждую группу, структурного равенства недостаточно.
+        equals: () => false,
+      });
+      for (const group of model.groups) {
+        const node = groupNode(group.key);
+        if (node !== null) renderGroupBody(group, node);
+      }
+    } else {
+      // Режим одной команды (ошибка `edfbd8c4`): строка без группы и
+      // заголовка — сворачивать и фильтровать нечего.
+      lastGroups = [];
+      reconcileKeyed<RowModel>(list, model.rows, {
+        key: (row) => row.key,
+        build: (row) => renderRow(row),
+        update: (node, row) => updateRowNode(node, row),
+        equals: () => false,
+      });
     }
     const filtering = query.trim() !== '';
     // При поиске все совпадения обязаны быть видны — группы раскрываем.
-    applyExpansion(model.groups, filtering);
-    visibleEntries = visibleEntriesOf(model.groups, collapsedGroups, filtering);
+    if (onlyId === undefined) applyExpansion(model.groups, filtering);
+    visibleEntries =
+      onlyId === undefined
+        ? visibleEntriesOf(model.groups, collapsedGroups, filtering)
+        : [...model.rows];
     rowsById.clear();
     for (const entry of visibleEntries) {
       if (entry.kind === 'row') rowsById.set(entry.id, entry);
@@ -1510,9 +1593,12 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
    */
   function focusAction(actionId: string | undefined): void {
     if (closed) return;
-    const target = actionId === undefined ? undefined : editorRowOf(actionId);
+    // В режиме одной команды диалог всегда показывает её строку: повторный вход
+    // с другим id не превращает его в полный список.
+    const wanted = onlyId ?? actionId;
+    const target = wanted === undefined ? undefined : editorRowOf(wanted);
     if (target === undefined) {
-      searchInput.focus();
+      focusNavTarget();
       return;
     }
     query = '';
@@ -1521,7 +1607,7 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
     render();
     const row = rowsById.get(target.id);
     if (row !== undefined) nav.setCurrent(row);
-    searchInput.focus();
+    focusNavTarget();
   }
 
   const unbindSearchNav = bindSearchNav(searchInput, {
@@ -1782,16 +1868,22 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
     body,
     footerError: errorLine,
     buttons: [
-      {
-        label: () => t('shortcutEditor.resetAll'),
-        keepOpen: true,
-        onClick: () => {
-          if (saving) return;
-          draft = {};
-          errorLine.clear();
-          render();
-        },
-      },
+      // «Сбросить все» шире области диалога одной команды — там его нет
+      // (ошибка `edfbd8c4`); сброс строки остаётся на самой строке.
+      ...(onlyId === undefined
+        ? [
+            {
+              label: () => t('shortcutEditor.resetAll'),
+              keepOpen: true,
+              onClick: () => {
+                if (saving) return;
+                draft = {};
+                errorLine.clear();
+                render();
+              },
+            },
+          ]
+        : []),
       { label: () => t('actions.cancel') },
       {
         label: () => t('actions.save'),

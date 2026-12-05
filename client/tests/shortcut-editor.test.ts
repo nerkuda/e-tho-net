@@ -102,7 +102,7 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { displayChords, openShortcutEditor, planAssignment } =
+const { displayChords, isShortcutEditable, openShortcutEditor, planAssignment } =
   await import('../src/renderer/lib/shortcut-editor.js');
 const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
@@ -1893,5 +1893,87 @@ describe('shortcut-editor: публичный вход с id действия (2
     const next = openShortcutEditor();
     assert.equal(backdrops().length, 1, 'после закрытия новый вход открывает диалог заново');
     next();
+  });
+});
+
+describe('shortcut-editor: режим одной команды и признак переназначаемости (ошибка edfbd8c4)', () => {
+  it('onlyAction: в диалоге только строка выбранной команды, без поиска и массовых кнопок', () => {
+    openShortcutEditor({ actionId: 'comment.h1', onlyAction: true });
+    const backdrop = editorBackdrop();
+
+    const rows = rowsOf(backdrop);
+    assert.equal(rows.length, 1, 'список — ровно одна строка');
+    assert.equal(rows[0]?.getAttribute('data-key'), 'action:comment.h1', 'строка — выбранная команда');
+    assert.equal(
+      backdrop.querySelector('.shortcut-editor-toolbar'),
+      null,
+      'поиска и массовых кнопок в режиме одной команды нет',
+    );
+    assert.equal(
+      backdrop.querySelectorAll('.shortcut-editor-group').length,
+      0,
+      'заголовков групп нет: сворачивать одну строку нечего',
+    );
+  });
+
+  it('onlyAction: фокус сразу на «Назначить» — запись доступна без лишнего перехода', () => {
+    const requested: string[] = [];
+    openShortcutEditor({
+      actionId: 'comment.h1',
+      onlyAction: true,
+      onRequestCapture: (actionId) => requested.push(actionId),
+    });
+    const backdrop = editorBackdrop();
+    const record = rowOf(backdrop, 'comment.h1').querySelector('[data-record]') as ShimElement;
+
+    assert.equal(activeElement(), record, 'фокус — на кнопке записи сочетания');
+    record.click();
+    assert.deepEqual(requested, ['comment.h1'], 'запись запрошена для единственной команды');
+  });
+
+  it('onlyAction: назначенное сочетание сразу видно в единственной строке', async () => {
+    openShortcutEditor({ actionId: 'comment.h1', onlyAction: true });
+    let backdrop = editorBackdrop();
+
+    startRowCapture(backdrop, 'comment.h1');
+    const capture = captureDialogOf();
+    pressCaptured({ key: 'F12', code: 'F12', ctrlKey: true, altKey: true });
+    applyCapture(capture);
+    await settle();
+
+    backdrop = editorBackdrop();
+    assert.equal(rowsOf(backdrop).length, 1, 'после записи в диалоге всё та же одна строка');
+    assert.equal(mainChordOf(backdrop, 'comment.h1'), 'Ctrl+Alt+F12', 'новая комбинация — в строке');
+  });
+
+  it('onlyAction: «Сбросить все» не предлагается, отмена и сохранение на месте', () => {
+    openShortcutEditor({ actionId: 'comment.h1', onlyAction: true });
+    const labels = editorBackdrop()
+      .querySelectorAll('button')
+      .map((button) => button.textContent);
+
+    assert.ok(
+      !labels.includes(t('shortcutEditor.resetAll')),
+      'глобальный сброс не предлагается: он шире области диалога',
+    );
+    assert.ok(labels.includes(t('actions.cancel')), 'отмена есть');
+    assert.ok(labels.includes(t('actions.save')), 'сохранение есть');
+  });
+
+  it('onlyAction без переназначаемого действия — обычное открытие без ошибки', () => {
+    openShortcutEditor({ actionId: 'unknown.action', onlyAction: true });
+    assert.equal(rowsOf(editorBackdrop()).length, 49, 'неизвестный id — полный список');
+    assert.ok(searchOf(editorBackdrop()) !== null, 'поиск на месте');
+
+    closeDialog();
+    openShortcutEditor({ actionId: 'imageZoom.toggle', onlyAction: true });
+    assert.equal(rowsOf(editorBackdrop()).length, 49, 'жест — тоже полный список, а не пустой диалог');
+  });
+
+  it('isShortcutEditable: переназначаемая — да; стандартная, жест, неизвестная — нет', () => {
+    assert.equal(isShortcutEditable('comment.h1'), true, 'команда из таблицы групп редактируется');
+    assert.equal(isShortcutEditable('app.copyThought'), false, 'стандартное сочетание не редактируется');
+    assert.equal(isShortcutEditable('imageZoom.toggle'), false, 'жест не назначается');
+    assert.equal(isShortcutEditable('unknown.action'), false, 'неизвестное действие — нет');
   });
 });

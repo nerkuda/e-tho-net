@@ -1227,3 +1227,69 @@ describe('command-palette: память последней выполненно�
     );
   });
 });
+
+describe('command-palette: F2 на команде без переназначаемого сочетания (ошибка edfbd8c4)', () => {
+  it('стандартное сочетание: причина в футере, редактор не открывается, палитра жива', () => {
+    const configured: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: () => true,
+      configure: (actionId) => configured.push(actionId),
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('action.app.pasteThought'));
+    assert.ok(rowOf(backdrop, 'action.app.pasteThought') !== null, 'строка «Вставить мысль» есть');
+
+    pressInSearch(input, 'F2');
+
+    assert.deepEqual(configured, [], 'диалог назначения не вызывался');
+    assert.equal(backdrops().length, 1, 'палитра остаётся открытой');
+    assert.equal(
+      footerTextOf(backdrop),
+      t('commandPalette.shortcutNotEditable'),
+      'футер объясняет, что сочетание этой команды изменить нельзя',
+    );
+  });
+
+  it('жест — тоже «изменить нельзя», а не пустой редактор', () => {
+    const configured: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: () => true,
+      configure: (actionId) => configured.push(actionId),
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('action.imageZoom.show'));
+
+    pressInSearch(input, 'F2');
+
+    assert.deepEqual(configured, []);
+    assert.equal(footerTextOf(backdrop), t('commandPalette.shortcutNotEditable'));
+  });
+
+  it('на переназначаемой строке F2 снова открывает редактор и снимает сообщение', () => {
+    const configured: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: () => true,
+      configure: (actionId) => configured.push(actionId),
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('action.app.pasteThought'));
+    pressInSearch(input, 'F2');
+    assert.equal(footerTextOf(backdrop), t('commandPalette.shortcutNotEditable'));
+
+    typeQuery(input, t('userMenu.settings'));
+    pressInSearch(input, 'F2');
+
+    assert.deepEqual(configured, ['app.settings'], 'редактор открыт на переназначаемой команде');
+    assert.equal(
+      footerTextOf(backdrop),
+      t('commandPalette.footerHint', ['F2']),
+      'подсказка футера вернулась',
+    );
+  });
+});

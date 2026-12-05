@@ -34,15 +34,19 @@
  * поле поиска. Снимок — вход чистой модели {@link buildPaletteEntries}, поэтому
  * ранжирование и пометки покрываются юнит-тестом без GUI.
  *
- * **Настройка сочетания** (задача `b88c22dc`, карточка `b88c22dc`): `F2` —
- * локальное действие контекста палитры `palette.configureShortcut` — открывает
- * редактор сочетаний поверх палитры его публичным входом
- * (`openShortcutEditor({ actionId })`) на текущей строке. Палитра остаётся
+ * **Настройка сочетания** (задача `b88c22dc`, карточка `b88c22dc`; ошибка
+ * `edfbd8c4`): `F2` — локальное действие контекста палитры
+ * `palette.configureShortcut` — открывает редактор сочетаний поверх палитры его
+ * публичным входом (`openShortcutEditor({ actionId, onlyAction: true })`):
+ * режим ОДНОЙ команды, а не общий список сочетаний. Палитра остаётся
  * смонтированной: запрос, текущая строка и прокрутка не пересоздаются, фокус
- * по закрытии редактора возвращает каркас. Если переопределения записаны,
- * строки пересобираются на том же снимке (новое действующее сочетание, пометки
- * затенения, «изменено»), затенения считаются диспетчером против стека, в
- * котором палитра открыта (`keymap.shadowing` со снимком стека).
+ * по закрытии редактора возвращает каркас. Если сочетание команды переназначить
+ * нельзя (`isShortcutEditable`: команда не выведена в таблицу групп редактора
+ * или это жест), диалог не открывается: причина остаётся строкой в футере
+ * палитры. Если переопределения записаны, строки пересобираются на том же
+ * снимке (новое действующее сочетание, пометки затенения, «изменено»),
+ * затенения считаются диспетчером против стека, в котором палитра открыта
+ * (`keymap.shadowing` со снимком стека).
  *
  * **Память последней команды** (задача `fd7a27f7`, сценарий `db46d086`): при
  * повторном открытии с пустым запросом выделение встаёт на действие, исполненное
@@ -102,7 +106,12 @@ import { fieldInput } from './ui/field.js';
 import { bindSearchNav } from './ui/search-nav.js';
 import { createListNav, type ListNavAdapter, type ListNavHandle } from './ui/list.js';
 import { reconcileKeyed } from './ui/keyed-list.js';
-import { displayChords, openShortcutEditor, type ClientPlatform } from './shortcut-editor.js';
+import {
+  displayChords,
+  isShortcutEditable,
+  openShortcutEditor,
+  type ClientPlatform,
+} from './shortcut-editor.js';
 
 /* ------------------------------------------------------------------ *
  * Действия самой палитры (контекст `command-palette`, задача b88c22dc).
@@ -117,8 +126,8 @@ export const PALETTE_ACTION_SCOPE = 'command-palette';
 
 /**
  * Записи реестра действий палитры. `F2` («Настроить сочетание», карточка
- * `b88c22dc`) открывает редактор сочетаний на текущей строке; умолчание `F2`
- * свободно в реестре и в пакете конвенций не занято.
+ * `b88c22dc`) открывает редактор сочетаний в режиме одной команды на текущей
+ * строке; умолчание `F2` свободно в реестре и в пакете конвенций не занято.
  */
 export const PALETTE_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   Object.freeze({
@@ -561,7 +570,8 @@ export interface CommandPaletteOptions {
   readonly execute?: (actionId: string) => boolean;
   /**
    * Открытие редактора сочетаний на действии (F2). По умолчанию — публичный
-   * вход редактора `openShortcutEditor({ actionId })`; подменяется тестами и
+   * вход редактора в режиме одной команды `openShortcutEditor({ actionId,
+   * onlyAction: true })` (ошибка `edfbd8c4`); подменяется тестами и
    * встраиванием, как {@link execute}.
    */
   readonly configure?: (actionId: string) => void;
@@ -645,7 +655,9 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   // исполнятся уже после его закрытия.
   const availability = capturePaletteAvailability(state);
   const execute = options.execute ?? runAction;
-  const configure = options.configure ?? ((actionId: string) => openShortcutEditor({ actionId }));
+  const configure =
+    options.configure ??
+    ((actionId: string) => openShortcutEditor({ actionId, onlyAction: true }));
   let platform: ClientPlatform = options.platform ?? knownPlatform ?? '';
   let entries = buildPaletteEntries(platform, state, availability);
   let query = '';
@@ -854,14 +866,21 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
 
   /**
    * F2 — «Настроить сочетание» (карточка `b88c22dc`): редактор сочетаний
-   * открывается поверх палитры на текущей строке, даже если действие в этом
-   * контексте недоступно (требование `c2dde822`). Палитра остаётся
-   * смонтированной; повторный F2, пока редактор открыт, ничего не делает.
+   * открывается поверх палитры в режиме одной команды на текущей строке, даже
+   * если действие в этом контексте недоступно (требование `c2dde822`). Если
+   * сочетание команды переназначить нельзя (ошибка `edfbd8c4`,
+   * `isShortcutEditable`), диалог не открывается: причина — в футере, как у
+   * отказа Enter на недоступной строке. Палитра остаётся смонтированной;
+   * повторный F2, пока редактор открыт, ничего не делает.
    */
   function configureCurrentShortcut(): boolean {
     if (closed || configuring) return false;
     const current = nav.current();
     if (current === null) return false;
+    if (!isShortcutEditable(current.id)) {
+      hint.textContent = t('commandPalette.shortcutNotEditable');
+      return false;
+    }
     configuring = true;
     configure(current.id);
     return true;

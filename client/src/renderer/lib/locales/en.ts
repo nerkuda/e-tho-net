@@ -1201,6 +1201,8 @@ export const en = {
   'commandPalette.footerHint': '↑↓ select · Enter run · %1 configure shortcut · Esc close',
   /** Причина отказа: Enter на недоступном действии. */
   'commandPalette.enterUnavailable': 'The action is currently unavailable',
+  /** Причина отказа: F2 на команде, чьё сочетание переназначить нельзя (edfbd8c4). */
+  'commandPalette.shortcutNotEditable': 'The shortcut for this command cannot be changed',
   /**
    * Positive note for a local action outside its place (revision 659a4261, p. 1).
    * The word “context” is not shown to the user.

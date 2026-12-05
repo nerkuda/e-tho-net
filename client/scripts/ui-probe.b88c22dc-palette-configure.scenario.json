@@ -1,6 +1,6 @@
 {
   "name": "b88c22dc-palette-configure",
-  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261): из палитры команд F2 открывает редактор сочетаний поверх неё на текущем действии; палитра остаётся смонтированной с тем же запросом. После записи (Ctrl+Alt+F9 для app.settings) строка палитры показывает новое действующее сочетание и пометку «изменено» без повторного открытия; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Escape редактора без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) редактор открывается и назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261; режим одной команды — ошибка edfbd8c4): из палитры команд F2 открывает редактор сочетаний поверх неё В РЕЖИМЕ ОДНОЙ КОМАНДЫ — одна строка текущего действия, без поиска и массовых кнопок, фокус сразу на «Назначить»; палитра остаётся смонтированной с тем же запросом. После записи (Ctrl+Alt+F9 для app.settings) строка палитры показывает новое действующее сочетание и пометку «изменено» без повторного открытия; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Escape редактора без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) редактор открывается и назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "settingsTitle": { "ru": "Настройки", "en": "Settings" },
@@ -56,15 +56,17 @@
       "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 2"
     },
     {
-      "name": "editor-focused-on-action",
-      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const row = top?.querySelector('[data-key=\"action:app.settings\"]'); const input = top?.querySelector('input[role=\"combobox\"]'); const palette = document.querySelector('.command-palette-search'); return { dialogs: ds.length, title: top?.querySelector('.dialog-title')?.textContent ?? null, row: row !== null && row !== undefined, selected: row?.getAttribute('aria-selected') ?? null, focused: document.activeElement === input, editorQuery: input?.value ?? null, paletteQuery: palette?.value ?? null, paletteKept: palette !== null }; })()",
+      "name": "single-command-editor",
+      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const rows = [...(top?.querySelectorAll('.shortcut-editor-row') ?? [])]; const row = rows[0] ?? null; const record = row?.querySelector('[data-record]') ?? null; const palette = document.querySelector('.command-palette-search'); return { dialogs: ds.length, title: top?.querySelector('.dialog-title')?.textContent ?? null, rows: rows.length, groupHeaders: top?.querySelectorAll('.shortcut-editor-group').length ?? null, toolbar: top?.querySelectorAll('.shortcut-editor-toolbar').length ?? null, key: row?.getAttribute('data-key') ?? null, selected: row?.getAttribute('aria-selected') ?? null, focusedRecord: document.activeElement === record, paletteQuery: palette?.value ?? null, paletteKept: palette !== null }; })()",
       "expect": {
         "dialogs": 2,
         "title": "{{text:editorTitle}}",
-        "row": true,
+        "rows": 1,
+        "groupHeaders": 0,
+        "toolbar": 0,
+        "key": "action:app.settings",
         "selected": "true",
-        "focused": true,
-        "editorQuery": "",
+        "focusedRecord": true,
         "paletteQuery": "{{text:settingsTitle}}",
         "paletteKept": true
       }

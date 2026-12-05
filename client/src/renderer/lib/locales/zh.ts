@@ -747,6 +747,7 @@ export const zh = {
   'commandPalette.close': '关闭',
   'commandPalette.footerHint': '↑↓ 选择 · Enter 执行 · %1 设置快捷键 · Esc 关闭',
   'commandPalette.enterUnavailable': '该操作当前不可用',
+  'commandPalette.shortcutNotEditable': '无法更改此命令的快捷键',
   'commandPalette.availableOnly': '仅在“%1”区域可用',
   'commandPalette.commentEditOnly': '仅在编辑评论时可用',
   'commandPalette.needsThought': '选择想法后可用',
