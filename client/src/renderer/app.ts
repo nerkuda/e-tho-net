@@ -1308,6 +1308,10 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
       store.state.screen === 'workspace' &&
       store.state.activeView === 'map' &&
       canJumpToPanel('workspace.search'),
+    // Строка поиска есть только на «Карте»; на других экранах команды в
+    // палитре нет (решение оркестратора 2026-12-05 по правилу заказчика о
+    // переходах, ошибка a2163636). Сочетание и исполнение не меняются.
+    paletteScreens: ['map'],
   },
   {
     id: 'panel.jump.filters',

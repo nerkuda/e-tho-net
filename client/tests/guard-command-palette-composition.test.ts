@@ -224,6 +224,15 @@ beforeEach(() => {
       paletteScreens: ['chronicle'],
     },
     {
+      id: 'probe.jumpSearch',
+      titleKey: 'action.panel.jump.search',
+      scopeTitleKey: 'action.scope.global',
+      scope: 'global',
+      class: 'navigation',
+      defaultChords: ['Ctrl+Alt+H'],
+      paletteScreens: ['map'],
+    },
+    {
       id: 'probe.jumpFilters',
       titleKey: 'action.panel.jump.filters',
       scopeTitleKey: 'action.scope.global',
@@ -351,9 +360,17 @@ describe('сторож состава палитры: внутренние об�
     assert.ok(on('chronicle').includes('probe.jumpFilters'), 'на «Дневнике» отборы есть');
     assert.ok(on('activity').includes('probe.jumpFilters'), 'на «Событиях» отборы есть');
     assert.ok(!on('publications').includes('probe.jumpFilters'), 'на «Публикациях» отборов нет');
+    // Строка поиска живёт только на «Карте» (§15.1): переход к ней — там же
+    // (решение оркестратора 2026-12-05, ошибка a2163636).
+    assert.ok(on('map').includes('probe.jumpSearch'), 'на карте переход к поиску есть');
+    for (const view of ['structures', 'chronicle', 'activity', 'publications'] as const) {
+      assert.ok(!on(view).includes('probe.jumpSearch'), `${view}: перехода к поиску нет`);
+    }
     const editorIds = idsOn(paletteSurfaceFor('workspace.editor', 'map', true));
     assert.ok(
-      !editorIds.includes('probe.jumpFeed') && !editorIds.includes('probe.jumpFilters'),
+      !editorIds.includes('probe.jumpFeed') &&
+        !editorIds.includes('probe.jumpFilters') &&
+        !editorIds.includes('probe.jumpSearch'),
       'в редакторе мысли переходов по экранам нет',
     );
   });

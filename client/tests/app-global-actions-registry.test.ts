@@ -358,8 +358,26 @@ describe('глобальные команды app.ts — записи реест
       'chronicle',
       'activity',
     ]);
-    // Переход на карту (строку поиска) карточкой не затронут: ограничения нет.
-    assert.equal(registry.getAction('panel.jump.search')?.paletteScreens, undefined);
+    // Строка поиска живёт только на «Карте» (§15.1): переход к ней ограничен
+    // картой (решение оркестратора 2026-12-05, ошибка a2163636).
+    assert.deepEqual(registry.getAction('panel.jump.search')?.paletteScreens, ['map']);
+  });
+
+  it('в палитре переход к строке поиска есть только на Карте (ошибка a2163636)', async () => {
+    await installApp();
+    const { buildPaletteEntries, capturePaletteState } = await import(
+      '../src/renderer/lib/command-palette.js'
+    );
+    const { paletteSurfaceFor } = await import('../src/renderer/lib/palette-surface.js');
+    const idsOn = (view: 'map' | 'structures' | 'chronicle' | 'activity' | 'publications') =>
+      buildPaletteEntries(
+        '',
+        capturePaletteState(paletteSurfaceFor('workspace.canvas', view, true)),
+      ).map((entry) => entry.id);
+    assert.ok(idsOn('map').includes('panel.jump.search'), 'на Карте переход к поиску есть');
+    for (const view of ['structures', 'chronicle', 'activity', 'publications'] as const) {
+      assert.ok(!idsOn(view).includes('panel.jump.search'), `${view}: перехода к поиску нет`);
+    }
   });
 
   it('в привязках нет литеральных сочетаний — только id действий реестра', async () => {
