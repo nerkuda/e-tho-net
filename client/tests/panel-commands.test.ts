@@ -23,7 +23,9 @@ import {
   registerFilterPanelCommands,
   unregisterFilterPanelCommands,
 } from '../src/renderer/lib/filter-panel-commands.js';
+import { initKbdNav, resetCanvasCursor, setCursor } from '../src/renderer/canvas/kbd-nav.js';
 import { store } from '../src/renderer/state.js';
+import { ShimElement } from './dom-shim.js';
 
 const DEFS = panelCommandInternals.defs;
 const BY_ID = new Map(DEFS.map((def) => [def.id, def]));
@@ -215,6 +217,62 @@ describe('panel-commands: состав записей', () => {
   });
 });
 
+/** Фокус-ответ на одну мысль: id достаточно для предикатов и адресата. */
+function focusOf(id: string): FocusResponse {
+  return { ...FOCUS, focused: { ...FOCUS.focused, id, title: id } } as unknown as FocusResponse;
+}
+
+/** Цель редактора — открытая мысль (полную сущность адресату не читают). */
+function editorThought(id: string): never {
+  return { kind: 'thought', id, thought: { id, title: id } } as never;
+}
+
+/** Цель редактора — открытая связь: мысли в редакторе нет. */
+function editorLink(id: string): never {
+  return { kind: 'link', id, link: { id } } as never;
+}
+
+/** Минимальный DOM холста: документ, HTMLElement/CSS и фабрика узлов. */
+function installCanvasDom(): void {
+  (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = ShimElement;
+  (globalThis as unknown as { CSS: unknown }).CSS = { escape: (value: string) => value };
+  const body = new ShimElement('body');
+  (globalThis as unknown as { document: unknown }).document = {
+    activeElement: null,
+    body,
+    createElement: (tag: string) => new ShimElement(tag),
+    createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => undefined,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+}
+
+/** Холст с облачками мыслей (фокусное облачко в этих проверках не нужно). */
+function makeCanvasHost(ids: readonly string[]): {
+  host: ShimElement;
+  cloudOf: (id: string) => ShimElement;
+} {
+  const host = new ShimElement('div', 'canvas-host');
+  const clouds = new Map<string, ShimElement>();
+  for (const id of ids) {
+    const cloud = new ShimElement('div', 'cloud');
+    cloud.setAttribute('data-id', id);
+    host.append(cloud);
+    clouds.set(id, cloud);
+  }
+  return { host, cloudOf: (id: string) => clouds.get(id)! };
+}
+
+/** id облачков, на которых показана пунктирная рамка каретки. */
+function cursorIds(host: ShimElement): string[] {
+  return [...host.querySelectorAll('.cloud.kbd-cursor')].map(
+    (el) => el.getAttribute('data-id') ?? '',
+  );
+}
+
 describe('panel-commands: доступность по состоянию', () => {
   it('без мысли и сети команды панелей недоступны', () => {
     for (const id of THOUGHT_COMMANDS) {
@@ -253,22 +311,17 @@ describe('panel-commands: доступность по состоянию', () =>
     assert.equal(enabledOf('thought.findOnMap'), true, 'выбрана мысль в дереве структур');
   });
 
-  it('адресат команд — ТЕКУЩАЯ мысль вида, а не фокус карты (6267e254)', () => {
+  it('адресат команд без каретки — открытая в редакторе, иначе фокус карты (6267e254)', () => {
     store.update({ networkId: 'net-1', focus: FOCUS });
     assert.equal(panelCommandInternals.currentThoughtId(), 'thought-1', 'фокус карты');
 
-    // Открытая в редакторе мысль — текущая, даже если фокус карты на другой.
-    store.update({
-      editorTarget: {
-        kind: 'thought',
-        id: 'thought-editor',
-        thought: { id: 'thought-editor', title: 'Открытая' } as never,
-      },
-    });
+    // Каретки нет (в unit-тесте холст не смонтирован) — текущая мысль вида:
+    // открытая в редакторе, даже если фокус карты на другой.
+    store.update({ editorTarget: editorThought('thought-editor') });
     assert.equal(
       panelCommandInternals.currentThoughtId(),
       'thought-editor',
-      'открытая в редакторе мысль сильнее фокуса',
+      'без каретки открытая в редакторе мысль сильнее фокуса',
     );
 
     store.update({
@@ -299,6 +352,104 @@ describe('panel-commands: доступность по состоянию', () =>
       if (id === 'filter.newCustom') continue;
       assert.equal(enabledOf(id), true, `${id}: текущая мысль «Структур» есть`);
     }
+  });
+});
+
+describe('panel-commands: адресат — каретка карты, иначе открытая мысль (6267e254)', () => {
+  it('каретка на облачке сильнее мысли, открытой в редакторе', () => {
+    installCanvasDom();
+    resetCanvasCursor();
+    const { host } = makeCanvasHost(['A', 'B']);
+    initKbdNav(host as unknown as HTMLElement);
+    store.update({
+      networkId: 'net-1',
+      activeView: 'map',
+      focus: focusOf('A'),
+      editorTarget: editorThought('A'),
+    });
+
+    setCursor('B');
+    assert.deepEqual(cursorIds(host), ['B'], 'пунктир стоит на облачке каретки');
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'B',
+      'адресат команд мысли — каретка, а не открытая в редакторе мысль',
+    );
+    resetCanvasCursor();
+  });
+
+  it('без видимой рамки каретки (панель, поле) текущая — открытая в редакторе', () => {
+    installCanvasDom();
+    resetCanvasCursor();
+    const { host, cloudOf } = makeCanvasHost(['A', 'B']);
+    initKbdNav(host as unknown as HTMLElement);
+    store.update({
+      networkId: 'net-1',
+      activeView: 'map',
+      focus: focusOf('A'),
+      editorTarget: editorThought('A'),
+    });
+
+    setCursor('B');
+    // Панельный уровень (или уход каретки в поле) снимает пунктир, но id в
+    // `getCanvasCursor()` остаётся — адресатом такой id не считается.
+    cloudOf('B').classList.remove('kbd-cursor');
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'A',
+      'рамки на облачке нет — текущая мысль открыта в редакторе',
+    );
+    resetCanvasCursor();
+  });
+
+  it('каретка прежде связи в редакторе; без каретки и мысли — адресата нет', () => {
+    installCanvasDom();
+    resetCanvasCursor();
+    const { host } = makeCanvasHost(['A', 'B']);
+    initKbdNav(host as unknown as HTMLElement);
+    store.update({
+      networkId: 'net-1',
+      activeView: 'map',
+      focus: focusOf('A'),
+      editorTarget: editorLink('L'),
+    });
+
+    setCursor('B');
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'B',
+      'каретка на облачке — адресат даже при связи в редакторе',
+    );
+
+    resetCanvasCursor();
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      null,
+      'ни каретки, ни открытой мысли — команды недоступны',
+    );
+  });
+
+  it('карта не активна — устаревшая рамка адресатом не считается', () => {
+    installCanvasDom();
+    resetCanvasCursor();
+    const { host } = makeCanvasHost(['A', 'B']);
+    initKbdNav(host as unknown as HTMLElement);
+    store.update({
+      networkId: 'net-1',
+      activeView: 'map',
+      focus: focusOf('A'),
+      editorTarget: editorThought('A'),
+    });
+    setCursor('B');
+
+    store.update({ activeView: 'chronicle' });
+    assert.equal(
+      panelCommandInternals.currentThoughtId(),
+      'A',
+      'на другом экране каретка скрытого холста не адресат',
+    );
+    store.update({ activeView: 'map' });
+    resetCanvasCursor();
   });
 });
 

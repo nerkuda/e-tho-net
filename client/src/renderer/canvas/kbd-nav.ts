@@ -237,6 +237,21 @@ export function getCanvasCursor(): string | null {
 }
 
 /**
+ * Мысль под каретой карты — адресат команд мысли (ошибка 6267e254, решение
+ * заказчика 2026-12-05). Кареткой считается только ПОКАЗАННАЯ пунктирная рамка
+ * `.kbd-cursor`: карта — текущий вид, панельный уровень не активен, облачко
+ * отрисовано. `getCanvasCursor()` хранит id и после ухода каретки на панель
+ * (или когда облачко выпало из окна виртуализации) — такой id адресатом не
+ * считается, текущей тогда остаётся мысль, открытая в редакторе.
+ */
+export function getCanvasCaretThought(): string | null {
+  if (store.state.activeView !== 'map' || panelLevelSuspended || hostEl === null) return null;
+  const el = hostEl.querySelector<HTMLElement>(`.cloud.${CURSOR_CLS}`);
+  if (el === null || el.closest('.cloud-ghosts') !== null) return null;
+  return el.dataset['id'] ?? null;
+}
+
+/**
  * Снять пунктир курсора, сохранив `cursorId`: панельный уровень F6 показывает
  * одну рамку (панели), курсор вернётся на прежнюю мысль при входе в панель.
  */

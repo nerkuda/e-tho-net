@@ -75,7 +75,12 @@ import {
   type MoreMarker,
   type TreeRow,
 } from './layout.js';
-import { initStructuresKbdNav, resetStructuresCursor, syncStructuresCursor } from './kbd-nav.js';
+import {
+  getStructuresCaretThought,
+  initStructuresKbdNav,
+  resetStructuresCursor,
+  syncStructuresCursor,
+} from './kbd-nav.js';
 import { patchCloudVisualStates, ST_CLOUD_CLASS, type CloudVisualState } from './visual-states.js';
 import { openFilterCommandsMenu } from './commands.js';
 import { StructuresPager } from './pagination.js';
@@ -748,14 +753,17 @@ function onConnectorClick(event: MouseEvent, links: FocusEdge[]): void {
 /** Mounts the view: filter panel (left) + results tree (right). Returns a
  *  teardown handle that releases the store subscription (ошибка 37b713de). */
 /**
- * Мысль, выделенная на экране «Структуры» (для Ctrl+C/V, ошибка 00275531):
- * первым делом общее выделение (Ctrl+клик по облачку), затем открытая в
- * редакторе мысль, затем последняя посещённая. Экспортируется ради юнит-теста
- * без монтирования DOM.
+ * Текущая мысль экрана «Структуры» (Ctrl+C/V и адресат команд мысли): первым
+ * делом общее выделение (Ctrl+клик — явный выбор), затем каретка дерева,
+ * затем открытая в редакторе/последняя посещённая мысль. Каретка прежде
+ * открытой — то же правило, что на карте (решение заказчика 2026-12-05,
+ * ошибка 6267e254). Экспортируется ради юнит-теста без монтирования DOM.
  */
 export function structuresThoughtSource(): string | null {
   const selection = store.state.selection;
   if (selection.length > 0 && selection[0] !== undefined) return selection[0];
+  const caret = getStructuresCaretThought();
+  if (caret !== null) return caret;
   return store.state.structuresActiveThoughtId ?? currentThoughtId();
 }
 

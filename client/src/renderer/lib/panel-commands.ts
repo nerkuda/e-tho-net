@@ -54,6 +54,7 @@ import {
 } from '../canvas/context-menu.js';
 import { togglePinned } from '../pinned/pins.js';
 import { getRef } from '../canvas/canvas.js';
+import { getCanvasCaretThought } from '../canvas/kbd-nav.js';
 import { focusFromUi } from '../app.js';
 
 /** Подсказка недоступности команд мысли: нужна текущая мысль. */
@@ -100,13 +101,19 @@ function thoughtTitle(id: string): string {
 }
 
 /**
- * id текущей мысли ТЕКУЩЕГО вида (ошибка 6267e254): на «Структурах» —
- * источник экрана (выделение → открытая/последняя мысль), на карте — открытая
- * в редакторе, иначе фокус холста (`currentThoughtId`). Команды мысли из
- * палитры действуют на неё, а не на мысль в фокусе карты.
+ * id текущей мысли ТЕКУЩЕГО вида (ошибка 6267e254). Правило адресата команд
+ * мысли (решение заказчика 2026-12-05): на карте — мысль под ПОКАЗАННОЙ
+ * кареткой (пунктирная рамка `.kbd-cursor`), иначе открытая в редакторе
+ * (`currentThoughtId`); на «Структурах» — текущая мысль экрана (выделение →
+ * каретка дерева → открытая). Ни каретки, ни открытой мысли — `null`:
+ * команда недоступна со своей причиной.
  */
 function currentThoughtIdForView(): string | null {
   if (store.state.activeView === 'structures') return structuresCurrentThoughtId();
+  if (store.state.activeView === 'map') {
+    const caret = getCanvasCaretThought();
+    if (caret !== null) return caret;
+  }
   return currentThoughtId();
 }
 

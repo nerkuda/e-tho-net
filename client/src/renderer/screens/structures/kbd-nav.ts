@@ -182,6 +182,20 @@ export function resetStructuresCursor(): void {
   setCursor(null);
 }
 
+/**
+ * Мысль под каретой дерева — адресат команд мысли на «Структурах» (ошибка
+ * 6267e254, решение заказчика 2026-12-05). Кареткой считается только
+ * ПОКАЗАННАЯ пунктирная рамка `.kbd-cursor` на облачке строки: ключ `cursorKey`
+ * устаревает после смены отбора/перерисовки, а снятая рамка (панельный
+ * уровень) адресатом не является — текущей тогда остаётся мысль, открытая в
+ * редакторе.
+ */
+export function getStructuresCaretThought(): string | null {
+  if (hostEl === null || store.state.activeView !== 'structures') return null;
+  const cloud = hostEl.querySelector<HTMLElement>(`.st-cloud.${CURSOR_CLS}`);
+  return cloud?.dataset['id'] ?? null;
+}
+
 /** Re-applies the cursor frame after a full tree rebuild (renderTree() clears the DOM).
  *  Двухрамочная семантика (ADR e6d48e09): если текущая мысль совпадает с
  *  открытой в редакторе (гало, `currentThoughtId()`), пунктир НЕ рисуется —
