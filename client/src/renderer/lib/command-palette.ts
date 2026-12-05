@@ -104,12 +104,14 @@ import {
   type RegisteredAction,
 } from './action-registry.js';
 import type { PaletteSurface } from './palette-surface.js';
+import { paletteSurfaceHost } from './palette-surface-host.js';
 import { uiButton } from './ui/button.js';
 import { emptyState } from './ui/empty-state.js';
 import { fieldInput } from './ui/field.js';
 import { bindSearchNav } from './ui/search-nav.js';
 import { createListNav, type ListNavAdapter, type ListNavHandle } from './ui/list.js';
 import { reconcileKeyed } from './ui/keyed-list.js';
+import { mountSourceFrame, type SourceFrameHandle } from './ui/source-frame.js';
 import {
   displayChords,
   isShortcutEditable,
@@ -670,6 +672,14 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   // Снимок состояния — ДО показа диалога: фокус ещё на прежнем элементе, стек
   // контекстов ещё прежний (модальный диалог переводит фокус в поле поиска).
   let state = capturePaletteState(options.panel ?? null);
+  // Рамка области-источника (задача b6f37215): контейнер берётся из снимка
+  // поверхности ДО показа диалога — после показа фокус на миг уходит в нижний
+  // слой и активная панель навигационного ядра меняется (грабля 9870d16f).
+  // Снятие — по запомненному здесь элементу в `onClose`, а не по повторному
+  // вычислению поверхности: клик внутри диалога обнуляет активную панель.
+  const sourceHost = paletteSurfaceHost(state.panel);
+  const sourceFrame: SourceFrameHandle | null =
+    sourceHost === null ? null : mountSourceFrame(sourceHost);
   // Доступность — тот же снимок «палитра закрыта» (ошибка e1336b58): поздние
   // пересборки идут при открытом диалоге и не должны гасить команды, которые
   // исполнятся уже после его закрытия.
@@ -1023,6 +1033,10 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     dedupeKey: PALETTE_DIALOG_KEY,
     body,
     customFooter: footer,
+    // Рамка области-источника живёт в подложке палитры — поверх затемнения и
+    // под окном диалога (задача b6f37215). Повторный вход по `dedupeKey` и
+    // диалог записи сочетания (F2) её не пересоздают и не снимают.
+    backdropLayer: sourceFrame?.element,
     onLangChange: () => {
       searchInput.placeholder = t('commandPalette.search');
       searchInput.setAttribute('aria-label', t('commandPalette.search'));
@@ -1035,6 +1049,9 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
     },
     onClose: () => {
       closed = true;
+      // Снятие рамки — единая воронка закрытия каркаса (Escape, ×, «Закрыть»,
+      // Enter/двойной клик до исполнения, каскад, программное закрытие).
+      sourceFrame?.remove();
       if (activePalette === handle) activePalette = null;
       searchInput.removeEventListener('focus', onSearchFocus);
       releaseKeys();

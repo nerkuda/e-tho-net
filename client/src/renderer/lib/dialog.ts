@@ -204,6 +204,15 @@ export interface DialogOptions {
    * Несовместим по смыслу с {@link fixedHeight} и {@link tabs}.
    */
   fitContent?: boolean;
+  /**
+   * Декоративный слой подложки: каркас вставляет узел в подложку МЕЖДУ фоном
+   * затемнения и окном диалога (задача b6f37215 — рамка области-источника
+   * палитры команд). Узлом владеет вызывающий: геометрию, `pointer-events` и
+   * снятие наблюдений ведёт компонент слоя (`lib/ui/source-frame.ts`); каркас
+   * только монтирует его и убирает вместе с подложкой. Узел обязан быть
+   * неинтерактивным: клик по подложке мимо окна гасится каркасом.
+   */
+  backdropLayer?: HTMLElement;
   buttons?: DialogButton[];
   /**
    * Sticky custom footer element. When provided, {@link buttons} is ignored:
@@ -1187,6 +1196,10 @@ export function showDialog(opts: DialogOptions): () => void {
   };
   backdrop.addEventListener('click', onBackdropClick);
 
+  // Декоративный слой подложки (рамка области-источника палитры, задача
+  // b6f37215) — ДО окна: в стековом контексте подложки он рисуется поверх
+  // затемнения и под диалогом (`z-index: -1` задаёт сам слой).
+  if (opts.backdropLayer !== undefined) backdrop.append(opts.backdropLayer);
   backdrop.append(box);
   document.body.append(backdrop);
   stack.push(backdrop);

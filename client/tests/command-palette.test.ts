@@ -90,7 +90,7 @@ function installShim(): void {
 
 installShim();
 
-const { closeDialog, hasOpenDialog } = await import('../src/renderer/lib/dialog.js');
+const { closeDialog, hasOpenDialog, showDialog } = await import('../src/renderer/lib/dialog.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const {
@@ -111,6 +111,10 @@ const {
 } = await import('../src/renderer/lib/command-palette.js');
 const { normalizeChord } = await import('../src/renderer/lib/keymap-chords.js');
 const { chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
+const { setPaletteSurfaceHost } = await import('../src/renderer/lib/palette-surface-host.js');
+const { declarePanel, nextPanel, panelNavInternals } = await import(
+  '../src/renderer/lib/ui/panel-nav.js'
+);
 
 import type { PaletteEntry, PaletteState } from '../src/renderer/lib/command-palette.js';
 
@@ -274,6 +278,55 @@ function footerButtonOf(backdrop: ShimElement, label: string): ShimElement {
   return button!;
 }
 
+/** Поверхности палитры — для очистки реестра контейнеров между тестами. */
+const PALETTE_SURFACES = [
+  'map',
+  'structures',
+  'chronicle',
+  'activity',
+  'publications',
+  'editor',
+] as const;
+
+/** Снять регистрации контейнеров поверхностей (реестр модульный, как каретка). */
+function clearSurfaceHosts(): void {
+  for (const surface of PALETTE_SURFACES) setPaletteSurfaceHost(surface, null);
+}
+
+/** Контейнер поверхности с прямоугольником, подключённый к телу документа. */
+function registerSurfaceHost(
+  surface: (typeof PALETTE_SURFACES)[number],
+  rect: { left: number; top: number; width: number; height: number },
+): ShimElement {
+  const node = new ShimElement('div', `${surface} view-host`);
+  node.rect = {
+    left: rect.left,
+    top: rect.top,
+    right: rect.left + rect.width,
+    bottom: rect.top + rect.height,
+    width: rect.width,
+    height: rect.height,
+  };
+  body().append(node);
+  // Шим изображает HTMLElement для проверяемого кода; приведение — только в тесте.
+  setPaletteSurfaceHost(surface, node as unknown as HTMLElement);
+  return node;
+}
+
+/** Рамка области-источника в подложке палитры. */
+function frameOf(backdrop: ShimElement): ShimElement | null {
+  return backdrop.querySelector('.ui-source-frame');
+}
+
+/** Событие `resize` окна (шим копит слушателей в `__windowListeners`). */
+function fireWindowResize(): void {
+  const listeners =
+    ((globalThis as any).__windowListeners as Array<{ type: string; fn: () => void }>) ?? [];
+  for (const listener of [...listeners]) {
+    if (listener.type === 'resize') listener.fn();
+  }
+}
+
 /**
  * Нажатие в диалоге записи: оно принимается временным window-capture-
  * слушателем (как в живом окне), а не диспетчером.
@@ -337,6 +390,10 @@ function stubPaletteSettings(): Array<{ key: string; value: unknown }> {
 
 beforeEach(() => {
   installShim();
+  // Реестры модулей живут дольше одного DOM-окружения: контейнеры поверхностей
+  // (задача b6f37215) и панельное дерево снимаем вместе с прежним документом.
+  clearSurfaceHosts();
+  panelNavInternals.reset();
   for (let i = 0; i < 20; i += 1) closeDialog();
   keymap.setKeymapOverrides({});
   keymap.keymapInternals.reset();
@@ -681,6 +738,213 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     openCommandPalette({ platform: '', execute: () => true });
     openCommandPalette({ platform: '', execute: () => true });
     assert.equal(backdrops().length, 1, 'повторный вход поднял открытую палитру');
+  });
+});
+
+/**
+ * Рамка области-источника палитры (задача b6f37215, ADR «Рамка
+ * области-источника палитры команд»): при открытии палитры контейнер
+ * поверхности получает декоративное кольцо в подложке — поверх затемнения и под
+ * окном; закрытие любой ветвью снимает его по ЗАПОМНЕННОМУ элементу.
+ */
+describe('command-palette: рамка области-источника (задача b6f37215)', () => {
+  /** Escape через диспетчер: путь закрытия каркаса диалога. */
+  function closeByEscape(): void {
+    pressThroughDispatcher({
+      key: 'Escape',
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: body(),
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+  }
+
+  it('открытие ставит рамку под окно диалога с геометрией контейнера поверхности', () => {
+    registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+
+    const backdrop = paletteBackdrop();
+    const frame = frameOf(backdrop);
+    assert.ok(frame !== null, 'рамка живёт в подложке палитры');
+    assert.equal(frame!.parent, backdrop, 'рамка — прямой ребёнок подложки');
+    const box = backdrop.querySelector('.dialog-box');
+    assert.ok(box !== null, 'окно диалога смонтировано');
+    assert.ok(
+      backdrop.children.indexOf(frame!) < backdrop.children.indexOf(box!),
+      'в подложке рамка стоит ДО окна — слой поверх затемнения и под диалогом',
+    );
+    assert.deepEqual(
+      {
+        left: frame!.style.left,
+        top: frame!.style.top,
+        width: frame!.style.width,
+        height: frame!.style.height,
+      },
+      { left: '10px', top: '20px', width: '300px', height: '200px' },
+      'геометрия — прямоугольник всей области вида',
+    );
+    assert.equal(frame!.hidden, false);
+  });
+
+  it('скрытый контейнер поверхности — рамки не видно', () => {
+    registerSurfaceHost('map', { left: 0, top: 0, width: 0, height: 0 });
+
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+
+    const frame = frameOf(paletteBackdrop());
+    assert.ok(frame !== null, 'слой создан');
+    assert.equal(frame!.hidden, true, 'нулевая область не рисуется');
+  });
+
+  it('рамка у той поверхности, где каретка: карта и редактор зарегистрированы одновременно', () => {
+    registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+    registerSurfaceHost('editor', { left: 400, top: 30, width: 500, height: 400 });
+
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    assert.equal(frameOf(paletteBackdrop())!.style.left, '10px', 'поверхность «Карта»');
+    assert.equal(frameOf(paletteBackdrop())!.style.width, '300px');
+    closeByEscape();
+
+    openCommandPalette({ panel: 'editor', platform: '', execute: () => true });
+    const frame = frameOf(paletteBackdrop());
+    assert.equal(frame!.style.left, '400px', 'поверхность «Редактор»');
+    assert.equal(frame!.style.top, '30px');
+    assert.equal(frame!.style.width, '500px');
+    assert.equal(frame!.style.height, '400px');
+  });
+
+  it('закрытие любой ветвью снимает рамку: Escape, ×, «Закрыть», Enter, execute === false', () => {
+    registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+    const gone = (): void => {
+      assert.equal(body().querySelector('.ui-source-frame'), null, 'следов рамки нет');
+    };
+
+    // Escape.
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    assert.ok(frameOf(paletteBackdrop()) !== null, 'рамка есть до закрытия');
+    closeByEscape();
+    assert.equal(backdrops().length, 0);
+    gone();
+
+    // × в шапке диалога.
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    const closeIcon = paletteBackdrop()
+      .querySelector('.dialog-header')!
+      .querySelectorAll('button')[0];
+    assert.ok(closeIcon !== undefined, 'крестик шапки отрисован');
+    closeIcon!.click();
+    assert.equal(backdrops().length, 0);
+    gone();
+
+    // Кнопка «Закрыть» собственного футера.
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    footerButtonOf(paletteBackdrop(), t('commandPalette.close')).click();
+    assert.equal(backdrops().length, 0);
+    gone();
+
+    // Enter: палитра закрывается ДО исполнения.
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    typeQuery(searchOf(paletteBackdrop()), t('userMenu.settings'));
+    pressInSearch(searchOf(paletteBackdrop()), 'Enter');
+    assert.equal(backdrops().length, 0);
+    gone();
+
+    // Enter при execute === false — тот же путь закрытия.
+    openCommandPalette({ panel: 'map', platform: '', execute: () => false });
+    typeQuery(searchOf(paletteBackdrop()), t('userMenu.settings'));
+    pressInSearch(searchOf(paletteBackdrop()), 'Enter');
+    assert.equal(backdrops().length, 0);
+    gone();
+  });
+
+  it('диалог поверх палитры (F2) рамку не снимает — она уходит только с палитрой', () => {
+    registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+    openCommandPalette({
+      panel: 'map',
+      platform: '',
+      execute: () => true,
+      configure: () => {
+        showDialog({
+          title: 'F2',
+          size: 's',
+          body: new ShimElement('div') as unknown as HTMLElement,
+        });
+      },
+    });
+    const palette = paletteBackdrop();
+    typeQuery(searchOf(palette), t('userMenu.settings'));
+    pressInSearch(searchOf(palette), 'F2');
+    assert.equal(backdrops().length, 2, 'палитра и диалог записи поверх неё');
+    assert.ok(frameOf(palette) !== null, 'рамка палитры на месте под вложенным диалогом');
+
+    closeByEscape();
+    assert.equal(backdrops().length, 1, 'закрыт только верхний диалог');
+    assert.ok(frameOf(paletteBackdrop()) !== null, 'рамка палитры пережила F2');
+
+    closeByEscape();
+    assert.equal(backdrops().length, 0, 'палитра закрыта');
+    assert.equal(body().querySelector('.ui-source-frame'), null, 'рамка снята вместе с палитрой');
+  });
+
+  it('панельный уровень F6 не страдает: его рамка остаётся, рамка источника — своя', () => {
+    const host = registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+    const panel = declarePanel({
+      id: 'workspace.canvas',
+      labelKey: 'panel.workspace.canvas',
+      root: host as unknown as HTMLElement,
+    });
+    try {
+      assert.equal(nextPanel(), true, 'F6 включил панельный уровень');
+      assert.ok(host.classList.contains('ui-panel-current'), 'рамка панели стоит');
+
+      openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+      assert.equal(panelNavInternals.levelActive(), true, 'палитра не сняла панельный уровень');
+      assert.ok(
+        host.classList.contains('ui-panel-current'),
+        'рамка панельного уровня не подменена рамкой источника',
+      );
+      assert.ok(frameOf(paletteBackdrop()) !== null, 'рамка источника — свой слой в подложке');
+
+      closeByEscape();
+      assert.equal(panelNavInternals.levelActive(), true, 'после закрытия палитры уровень на месте');
+      assert.ok(host.classList.contains('ui-panel-current'), 'рамка панели на месте');
+    } finally {
+      panel.remove();
+      panelNavInternals.reset();
+    }
+  });
+
+  it('рамка привязана к запомненному контейнеру: перерегистрация и снятие контейнера её не переводят', () => {
+    const first = registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    const frame = frameOf(paletteBackdrop());
+    assert.ok(frame !== null);
+
+    // Пока палитра открыта, рабочий стол перерегистрировал контейнер (пересборка
+    // кадра вида): рамка остаётся у запомненного элемента.
+    const second = new ShimElement('div', 'map view-host');
+    second.rect = { left: 500, top: 50, right: 900, bottom: 450, width: 400, height: 400 };
+    body().append(second);
+    setPaletteSurfaceHost('map', second as unknown as HTMLElement);
+    fireWindowResize();
+    assert.equal(frame!.style.left, '10px', 'рамка не переехала на новый контейнер');
+    assert.equal(frame!.style.width, '300px');
+
+    // Контейнер исчез из документа: рамка скрывается, но снимается вместе с палитрой.
+    first.remove();
+    // Шим считает оторванный узел «подключённым» до явного флага — в браузере
+    // `isConnected` у него уже `false` (та же эмуляция, что в тестах каретки).
+    first.isConnected = false;
+    fireWindowResize();
+    assert.equal(frame!.hidden, true, 'отсоединённый контейнер скрывает кольцо');
+
+    closeByEscape();
+    assert.equal(body().querySelector('.ui-source-frame'), null, 'после закрытия следов нет');
   });
 });
 

@@ -72,6 +72,8 @@ import { mountReminderTodayBadge } from './chronicle/reminder-badge.js';
 import { mountActivity } from './activity/activity.js';
 import { mountPublications } from './publications/publications.js';
 import { setActiveView } from './active-view.js';
+import { paletteSurfaceHost, setPaletteSurfaceHost } from '../lib/palette-surface-host.js';
+import type { PaletteSurface } from '../lib/palette-surface.js';
 import { mountPinnedBar } from './pinned-bar.js';
 import { mountPicker } from './tabs/picker.js';
 import { mountTabStrip } from './tabs/tabs.js';
@@ -458,6 +460,29 @@ export function buildWorkspace(): HTMLElement {
     selectionResizer,
     usageResizer,
   );
+
+  // Контейнеры поверхностей палитры команд (задача b6f37215): рамка-источник
+  // повторяет прямоугольник ВСЕЙ области вида (для «Публикаций» — библиотека и
+  // чтение, для «Дневника» — лента и панель задач) либо редактора — тем же
+  // правилом `paletteSurfaceFor`, что и состав палитры. Регистрация — по
+  // «правилу аналогов» `lib/screen-thought-source.ts`; собственного перечня
+  // панелей нет, ключ — общий `PaletteSurface`.
+  const paletteSurfaceHosts: ReadonlyArray<readonly [PaletteSurface, HTMLElement]> = [
+    ['map', canvasHost],
+    ['structures', structuresHost],
+    ['chronicle', chronicleHost],
+    ['activity', activityHost],
+    ['publications', publicationsHost],
+    ['editor', editorHost],
+  ];
+  for (const [surface, host] of paletteSurfaceHosts) setPaletteSurfaceHost(surface, host);
+  onWorkspaceTeardown(() => {
+    for (const [surface, host] of paletteSurfaceHosts) {
+      // Снимаем только собственную регистрацию: пересборка рабочего стола могла
+      // уже поставить контейнер нового кадра.
+      if (paletteSurfaceHost(surface) === host) setPaletteSurfaceHost(surface, null);
+    }
+  });
 
   // Q5: full-body placeholder shown when the active tab is inaccessible
   // (08-ui-spec.md §1.1). It subscribes to the store and toggles visibility on

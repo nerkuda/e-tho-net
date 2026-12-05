@@ -322,6 +322,14 @@ export type {
   PanelTarget,
 } from './panel-nav.js';
 
+// Рамка области-источника — декоративное кольцо поверх затемнения модального
+// диалога (задача b6f37215): элемент живёт в подложке диалога между фоном и
+// окном, геометрия — прямоугольник запомненного контейнера, пересчёт на resize.
+// Не панельная рамка и не рамка каретки — свои классы у `panel-nav.ts` и
+// `current-element.ts`.
+export { SOURCE_FRAME_CLASS, mountSourceFrame, sourceFrameRect } from './source-frame.js';
+export type { SourceFrameHandle, SourceFrameRect } from './source-frame.js';
+
 // Стрелки горизонтальной полосы кнопок (решение заказчика 2026-11-28, задача
 // 02a99e32): ←/→ ходят по кнопкам полосы, ↓ на кнопке-меню раскрывает меню.
 // Клавиши — записи реестра `STRIP_ACTION_DEFS`; своих `keydown` нет.

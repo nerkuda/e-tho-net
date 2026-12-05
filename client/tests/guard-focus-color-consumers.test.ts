@@ -169,6 +169,9 @@ export const FOCUS_CONSUMERS: readonly FocusConsumer[] = [
   // (3) каретка текущего элемента окна: рамка на списках/таблицах/деревьях
   // (ADR d99c9d78, требование 85770e64, задача 5246bd93).
   { file: 'lib/ui/current-element.css', selectors: ['.ui-caret-frame'] },
+  // (3) рамка области-источника палитры — кольцо поверх затемнения подложки
+  // (задача b6f37215): тот же экранный токен, что у панельной рамки.
+  { file: 'lib/ui/source-frame.css', selectors: ['.ui-source-frame'] },
   // (3) редактор и модалки: текущие строки/ячейки списков
   { file: 'styles/editor.css', selectors: ['.table-list tr.selected td'] },
   { file: 'styles/editor.css', selectors: ['.table-list tr.current td'] },
