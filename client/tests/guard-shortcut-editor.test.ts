@@ -18,9 +18,10 @@
  * 4. Второго диалога настройки сочетаний нет: `COMMENT_KEYMAP_DEFAULTS` читают
  *    только подписи команд поля и CM6-перекрытие, список команд из неё не
  *    строится.
- * 5. Временный capture-слушатель записи сочетания существует РОВНО один, стоит
- *    внутри `startCapture`, снимается тем же обработчиком и вне режима записи
- *    инертен.
+ * 5. Временный capture-слушатель записи сочетания существует РОВНО один, живёт
+ *    внутри публичного входа записи `openShortcutCapture` (ставится
+ *    `attachCapture`, снимается `detachCapture` тем же обработчиком) и вне
+ *    диалога записи инертен.
  * 6. Временного хука `window.__openShortcutEditor` нет: публичный вход —
  *    `openShortcutEditor` из `app.ts` (ADR `ee42b3cf`, задача `23dc28a6`).
  *
@@ -262,19 +263,20 @@ describe('сторож: редактор сочетаний — представ
       'слушатель снимается тем же обработчиком',
     );
     const addIndex = code.indexOf(add);
-    const startIndex = code.indexOf('function startCapture(');
-    const assignIndex = code.indexOf('async function assignChord(');
-    assert.ok(startIndex >= 0, 'есть startCapture');
-    assert.ok(
-      addIndex > startIndex && addIndex < assignIndex,
-      'слушатель ставится в startCapture, а не при загрузке модуля',
-    );
+    const entryIndex = code.indexOf('export function openShortcutCapture(');
+    const attachIndex = code.indexOf('const attachCapture');
     const handlerStart = code.indexOf('function onCaptureKey(');
+    assert.ok(entryIndex >= 0, 'есть публичный вход записи openShortcutCapture');
+    assert.ok(attachIndex >= 0, 'есть точка установки перехвата attachCapture');
+    assert.ok(
+      attachIndex < addIndex && addIndex > entryIndex && addIndex < handlerStart,
+      'слушатель ставится внутри openShortcutCapture при открытии диалога, а не при загрузке модуля',
+    );
     const handlerEnd = code.indexOf('const showPendingChord', handlerStart);
     assert.ok(handlerStart >= 0 && handlerEnd > handlerStart, 'есть тело onCaptureKey');
     assert.match(
       code.slice(handlerStart, handlerEnd),
-      /if \(capturing === null \|\| closed\) return;/,
+      /if \(closed \|\| applying\) return;/,
       'вне режима записи слушатель инертен',
     );
   });

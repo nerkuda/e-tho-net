@@ -1,6 +1,6 @@
 {
   "name": "edfbd8c4-palette-shortcut-not-editable",
-  "description": "GUI-сценарий ошибки edfbd8c4 (элемент 659a4261, требование 27dbcb55): F2 на строке палитры команд, у которой сочетание переназначить нельзя (app.commandPalette — команда вне таблицы групп редактора), НЕ открывает редактор. Палитра остаётся открытой с тем же запросом и текущей строкой, а футер объясняет причину: «Для этой команды сочетание клавиш изменить нельзя». На переназначаемой строке (app.settings) F2 после этого снова открывает редактор — сообщение не залипает. На дофиксовой сборке шаг причины падает: F2 открывает полный редактор сочетаний. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "GUI-сценарий ошибки edfbd8c4 (элемент 659a4261, требование 27dbcb55; решение заказчика 2026-12-05): F2 на строке палитры команд, у которой сочетание переназначить нельзя (app.commandPalette — команда вне таблицы групп редактора), НЕ открывает диалог. Палитра остаётся открытой с тем же запросом и текущей строкой, а футер объясняет причину: «Для этой команды сочетание клавиш изменить нельзя». На переназначаемой строке (app.settings) F2 после этого открывает СРАЗУ диалог записи сочетания — не список сочетаний и не редактор в режиме одной команды: ровно два слоя, поле нажатых клавиш, ни одной строки редактора. Escape закрывает только диалог записи, палитра остаётся с прежней строкой. На дофиксовой сборке шаг причины падает: F2 открывает полный редактор сочетаний. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "paletteTitle": { "ru": "Палитра команд", "en": "Command palette" },
@@ -81,13 +81,13 @@
       "key": { "key": "F2", "code": "F2", "keyCode": 113 }
     },
     {
-      "name": "editor-opens-for-editable",
+      "name": "capture-opens-for-editable",
       "timeout": 20000,
-      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const rows = [...(top?.querySelectorAll('.shortcut-editor-row') ?? [])]; return ds.length === 2 && rows.length === 1 && rows[0]?.getAttribute('data-key') === 'action:app.settings' && document.querySelector('.command-palette-search') !== null; })()"
+      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; return ds.length === 2 && top?.querySelector('[data-capture-chord]') !== null && top.querySelectorAll('.shortcut-editor-row').length === 0 && document.querySelector('.command-palette-search') !== null; })()"
     },
-    { "name": "close-editor", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    { "name": "close-capture", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
     {
-      "name": "palette-kept-after-editor",
+      "name": "palette-kept-after-capture",
       "timeout": 20000,
       "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null && document.querySelector('.command-palette-row')?.getAttribute('aria-selected') === 'true'"
     },

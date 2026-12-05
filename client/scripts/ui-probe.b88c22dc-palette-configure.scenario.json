@@ -1,11 +1,12 @@
 {
   "name": "b88c22dc-palette-configure",
-  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261; режим одной команды — ошибка edfbd8c4): из палитры команд F2 открывает редактор сочетаний поверх неё В РЕЖИМЕ ОДНОЙ КОМАНДЫ — одна строка текущего действия, без поиска и массовых кнопок, фокус сразу на «Назначить»; палитра остаётся смонтированной с тем же запросом. После записи (Ctrl+Alt+F9 для app.settings) строка палитры показывает новое действующее сочетание и пометку «изменено» без повторного открытия; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Escape редактора без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) редактор открывается и назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261; ошибка edfbd8c4, решение заказчика 2026-12-05): из палитры команд F2 открывает СРАЗУ диалог записи сочетания поверх неё — поле нажатых клавиш и «Отменить»/«Применить», никакого списка сочетаний (ни общего, ни из одной строки); палитра остаётся смонтированной с тем же запросом и той же строкой. «Применить» (Ctrl+Alt+F9 для app.settings) сохраняет сочетание сразу, без кнопки «Сохранить»: диалог записи закрыт, строка палитры показывает новое действующее сочетание, настройки на сервере обновлены; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Занято умолчанием другой команды (Ctrl+I — «Курсив») — отказ с объяснением в этом же диалоге, он остаётся открытым, настройки не меняются. Escape диалога записи без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) диалог записи тоже открывается, назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "settingsTitle": { "ru": "Настройки", "en": "Settings" },
-    "editorTitle": { "ru": "Редактор сочетаний клавиш", "en": "Keyboard shortcuts editor" },
-    "changed": { "ru": "изменено", "en": "changed" },
+    "captureTitle": { "ru": "Назначение сочетания", "en": "Assign a shortcut" },
+    "applyLabel": { "ru": "Применить", "en": "Apply" },
+    "paletteCommandTitle": { "ru": "Палитра команд", "en": "Command palette" },
     "boldTitle": { "ru": "Жирный", "en": "Bold" }
   },
   "steps": [
@@ -51,37 +52,25 @@
       "key": { "key": "F2", "code": "F2", "keyCode": 113 }
     },
     {
-      "name": "editor-over-palette",
+      "name": "capture-over-palette",
       "timeout": 20000,
-      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 2"
+      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; return ds.length === 2 && top?.querySelector('[data-capture-chord]') !== null && document.querySelector('.command-palette-search') !== null; })()"
     },
     {
-      "name": "single-command-editor",
-      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const rows = [...(top?.querySelectorAll('.shortcut-editor-row') ?? [])]; const row = rows[0] ?? null; const record = row?.querySelector('[data-record]') ?? null; const palette = document.querySelector('.command-palette-search'); return { dialogs: ds.length, title: top?.querySelector('.dialog-title')?.textContent ?? null, rows: rows.length, groupHeaders: top?.querySelectorAll('.shortcut-editor-group').length ?? null, toolbar: top?.querySelectorAll('.shortcut-editor-toolbar').length ?? null, key: row?.getAttribute('data-key') ?? null, selected: row?.getAttribute('aria-selected') ?? null, focusedRecord: document.activeElement === record, paletteQuery: palette?.value ?? null, paletteKept: palette !== null }; })()",
+      "name": "capture-is-dialog-not-list",
+      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const palette = document.querySelector('.command-palette-search'); const apply = [...(top?.querySelectorAll('.dialog-footer button') ?? [])].find((b) => b.textContent === '{{text:applyLabel}}'); return { dialogs: ds.length, title: top?.querySelector('.dialog-title')?.textContent ?? null, rows: top?.querySelectorAll('.shortcut-editor-row').length ?? null, listBody: top?.querySelectorAll('.list-dialog-body').length ?? null, field: top?.querySelector('[data-capture-chord]') !== null, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, applyDisabled: apply?.disabled ?? null, paletteKept: palette !== null, paletteQuery: palette?.value ?? null, focusedField: document.activeElement === top?.querySelector('[data-capture-chord]') }; })()",
       "expect": {
         "dialogs": 2,
-        "title": "{{text:editorTitle}}",
-        "rows": 1,
-        "groupHeaders": 0,
-        "toolbar": 0,
-        "key": "action:app.settings",
-        "selected": "true",
-        "focusedRecord": true,
+        "title": "{{text:captureTitle}}",
+        "rows": 0,
+        "listBody": 0,
+        "field": true,
+        "chord": "",
+        "applyDisabled": true,
+        "paletteKept": true,
         "paletteQuery": "{{text:settingsTitle}}",
-        "paletteKept": true
+        "focusedField": true
       }
-    },
-    {
-      "name": "click-record-settings",
-      "eval": {
-        "name": "clickRecordSettings",
-        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = top?.querySelector('[data-record=\"app.settings\"]'); b?.click(); return b !== undefined; })()"
-      }
-    },
-    {
-      "name": "capture-dialog-open",
-      "timeout": 20000,
-      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 3"
     },
     {
       "name": "record-new-chord",
@@ -89,44 +78,37 @@
     },
     {
       "name": "capture-shows-new-chord",
-      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const apply = top?.querySelector('.dialog-footer .ui-btn--primary'); return { dialogs: ds.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, applyDisabled: apply?.disabled ?? null }; })()",
-      "expect": { "dialogs": 3, "chord": "Ctrl+Alt+F9", "applyDisabled": false }
+      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const apply = [...(top?.querySelectorAll('.dialog-footer button') ?? [])].find((b) => b.textContent === '{{text:applyLabel}}'); return { dialogs: ds.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, applyDisabled: apply?.disabled ?? null }; })()",
+      "expect": { "dialogs": 2, "chord": "Ctrl+Alt+F9", "applyDisabled": false }
     },
     {
       "name": "apply-chord",
       "eval": {
         "name": "applyChord",
-        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = [...(top?.querySelectorAll('.dialog-footer button') ?? [])].find((x) => x.textContent === '{{text:applyLabel}}'); b?.click(); return b !== undefined; })()"
       }
     },
     {
-      "name": "chord-in-editor-draft",
+      "name": "capture-closed-palette-row-updated",
       "timeout": 20000,
-      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const row = top?.querySelector('[data-key=\"action:app.settings\"]'); return ds.length === 2 && row?.querySelector('[data-chords]')?.textContent === 'Ctrl+Alt+F9' && row?.getAttribute('data-custom') === 'true'; })()"
-    },
-    {
-      "name": "save-editor",
-      "eval": {
-        "name": "saveEditor",
-        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const editor = ds[ds.length - 1]; const b = editor?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
-      }
-    },
-    {
-      "name": "editor-closed-palette-kept",
-      "timeout": 20000,
-      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null"
+      "waitFor": "(() => { const row = document.querySelector('.command-palette-row'); return document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null && row?.querySelector('[data-chords]')?.textContent === 'Ctrl+Alt+F9'; })()"
     },
     {
       "name": "palette-row-updated",
-      "probe": "(() => { const row = document.querySelector('.command-palette-row'); const input = document.querySelector('.command-palette-search'); return { key: row?.getAttribute('data-key') ?? null, chord: row?.querySelector('[data-chords]')?.textContent ?? null, changed: (row?.querySelector('[data-notes]')?.textContent ?? '').includes('{{text:changed}}'), query: input?.value ?? null, focused: document.activeElement === input, dialogs: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "probe": "(() => { const row = document.querySelector('.command-palette-row'); const input = document.querySelector('.command-palette-search'); return { key: row?.getAttribute('data-key') ?? null, chord: row?.querySelector('[data-chords]')?.textContent ?? null, query: input?.value ?? null, focused: document.activeElement === input, selected: row?.getAttribute('aria-selected') ?? null, dialogs: document.querySelectorAll('.dialog-backdrop').length }; })()",
       "expect": {
         "key": "action:app.settings",
         "chord": "Ctrl+Alt+F9",
-        "changed": true,
         "query": "{{text:settingsTitle}}",
         "focused": true,
+        "selected": "true",
         "dialogs": 1
       }
+    },
+    {
+      "name": "assignment-saved-on-server",
+      "probe": "(async () => ((await window.etn.me.getSettings()).keymap_overrides ?? {})['app.settings'] ?? null)()",
+      "expect": "Ctrl+Alt+F9"
     },
     { "name": "run-settings", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
     {
@@ -197,11 +179,11 @@
       "key": { "key": "F2", "code": "F2", "keyCode": 113 }
     },
     {
-      "name": "editor-over-palette-cancel",
+      "name": "capture-over-palette-cancel",
       "timeout": 20000,
-      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 2"
+      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; return ds.length === 2 && top?.querySelector('[data-capture-chord]') !== null; })()"
     },
-    { "name": "cancel-editor", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    { "name": "cancel-capture", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
     {
       "name": "back-to-palette",
       "timeout": 20000,
@@ -216,6 +198,49 @@
         "focused": true,
         "selected": "true"
       }
+    },
+    {
+      "name": "configure-blocked",
+      "key": { "key": "F2", "code": "F2", "keyCode": 113 }
+    },
+    {
+      "name": "capture-over-palette-blocked",
+      "timeout": 20000,
+      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; return ds.length === 2 && top?.querySelector('[data-capture-chord]') !== null; })()"
+    },
+    {
+      "name": "record-default-of-other-command",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "apply-blocked-chord",
+      "eval": {
+        "name": "applyBlockedChord",
+        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = [...(top?.querySelectorAll('.dialog-footer button') ?? [])].find((x) => x.textContent === '{{text:applyLabel}}'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "blocked-reason-in-capture",
+      "probe": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const error = top?.querySelector('.dialog-footer-error')?.textContent ?? ''; return { dialogs: ds.length, capture: top?.querySelector('[data-capture-chord]') !== null, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, namesChord: error.includes('Ctrl+F1'), namesOwner: error.includes('{{text:paletteCommandTitle}}'), hasText: error !== '' }; })()",
+      "expect": {
+        "dialogs": 2,
+        "capture": true,
+        "chord": "Ctrl+F1",
+        "namesChord": true,
+        "namesOwner": true,
+        "hasText": true
+      }
+    },
+    {
+      "name": "blocked-did-not-save",
+      "probe": "(async () => ((await window.etn.me.getSettings()).keymap_overrides ?? {})['app.settings'] ?? null)()",
+      "expect": "Ctrl+Alt+F9"
+    },
+    { "name": "cancel-blocked-capture", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "palette-after-blocked",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null"
     },
     { "name": "close-palette-cancel", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
     {
@@ -262,21 +287,9 @@
       "key": { "key": "F2", "code": "F2", "keyCode": 113 }
     },
     {
-      "name": "editor-on-unavailable",
+      "name": "capture-on-unavailable",
       "timeout": 20000,
-      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; return ds.length === 2 && top?.querySelector('[data-key=\"action:comment.bold\"]')?.getAttribute('aria-selected') === 'true'; })()"
-    },
-    {
-      "name": "click-record-unavailable",
-      "eval": {
-        "name": "clickRecordUnavailable",
-        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = top?.querySelector('[data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
-      }
-    },
-    {
-      "name": "capture-dialog-unavailable",
-      "timeout": 20000,
-      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 3"
+      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; return ds.length === 2 && top?.querySelector('[data-capture-chord]') !== null && top.querySelectorAll('.shortcut-editor-row').length === 0; })()"
     },
     {
       "name": "record-unavailable-chord",
@@ -286,38 +299,25 @@
       "name": "apply-unavailable-chord",
       "eval": {
         "name": "applyUnavailableChord",
-        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const b = [...(top?.querySelectorAll('.dialog-footer button') ?? [])].find((x) => x.textContent === '{{text:applyLabel}}'); b?.click(); return b !== undefined; })()"
       }
     },
     {
-      "name": "unavailable-chord-in-draft",
+      "name": "capture-closed-after-unavailable",
       "timeout": 20000,
-      "waitFor": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const top = ds[ds.length - 1]; const row = top?.querySelector('[data-key=\"action:comment.bold\"]'); return ds.length === 2 && row?.querySelector('[data-chords]')?.textContent === 'Ctrl+Alt+F8'; })()"
-    },
-    {
-      "name": "save-unavailable",
-      "eval": {
-        "name": "saveUnavailable",
-        "expression": "(() => { const ds = [...document.querySelectorAll('.dialog-backdrop')]; const editor = ds[ds.length - 1]; const b = editor?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
-      }
-    },
-    {
-      "name": "editor-closed-after-unavailable",
-      "timeout": 20000,
-      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null"
+      "waitFor": "(() => { const row = document.querySelector('.command-palette-row'); return document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null && row?.querySelector('[data-chords]')?.textContent === 'Ctrl+Alt+F8'; })()"
     },
     {
       "name": "unavailable-row-updated",
-      "probe": "(() => { const row = document.querySelector('.command-palette-row'); return { key: row?.getAttribute('data-key') ?? null, available: row?.dataset.available ?? null, chord: row?.querySelector('[data-chords]')?.textContent ?? null, changed: (row?.querySelector('[data-notes]')?.textContent ?? '').includes('{{text:changed}}') }; })()",
+      "probe": "(() => { const row = document.querySelector('.command-palette-row'); return { key: row?.getAttribute('data-key') ?? null, available: row?.dataset.available ?? null, chord: row?.querySelector('[data-chords]')?.textContent ?? null }; })()",
       "expect": {
         "key": "action:comment.bold",
         "available": "false",
-        "chord": "Ctrl+Alt+F8",
-        "changed": true
+        "chord": "Ctrl+Alt+F8"
       }
     },
     {
-      "name": "assignment-saved-on-server",
+      "name": "assignment-saved-for-unavailable",
       "probe": "(async () => ((await window.etn.me.getSettings()).keymap_overrides ?? {})['comment.bold'] ?? null)()",
       "expect": "Ctrl+Alt+F8"
     }

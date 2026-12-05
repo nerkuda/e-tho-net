@@ -260,6 +260,79 @@ function footerTextOf(backdrop: ShimElement): string {
   return backdrop.querySelector('[data-footer-hint]')?.textContent ?? '';
 }
 
+/** Текущий фокус документа (шим ведёт его при вызовах `focus`). */
+function activeElement(): unknown {
+  return (globalThis as any).document.activeElement;
+}
+
+/** Кнопка диалога по подписи. */
+function footerButtonOf(backdrop: ShimElement, label: string): ShimElement {
+  const button = backdrop.querySelectorAll('button').find((node) => node.textContent === label);
+  assert.ok(button !== undefined, `в диалоге есть кнопка «${label}»`);
+  return button!;
+}
+
+/**
+ * Нажатие в диалоге записи: оно принимается временным window-capture-
+ * слушателем (как в живом окне), а не диспетчером.
+ */
+function pressCapturedIn(
+  capture: ShimElement,
+  init: {
+    key: string;
+    code?: string;
+    ctrlKey?: boolean;
+    altKey?: boolean;
+    shiftKey?: boolean;
+    metaKey?: boolean;
+  },
+): void {
+  const listeners: Array<{ type: string; capture: boolean; fn: (event: unknown) => void }> = (
+    (globalThis as any).__windowListeners ?? []
+  ).filter((listener: { type: string; capture: boolean }) => {
+    return listener.type === 'keydown' && listener.capture;
+  });
+  const event = {
+    type: 'keydown',
+    key: init.key,
+    code: init.code ?? '',
+    target: activeElement(),
+    repeat: false,
+    ctrlKey: init.ctrlKey ?? false,
+    altKey: init.altKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    metaKey: init.metaKey ?? false,
+    defaultPrevented: false,
+    preventDefault(): void {
+      event.defaultPrevented = true;
+    },
+    stopPropagation(): void {
+      /* гашение не проверяется */
+    },
+  };
+  for (const listener of [...listeners]) listener.fn(event);
+  void capture;
+}
+
+/** Дождаться микрозадач асинхронных ветвей (запись настроек, подтверждение). */
+async function settlePalette(): Promise<void> {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+}
+
+/** Подменяет мост настроек: запись карты переназначений проходит. */
+function stubPaletteSettings(): Array<{ key: string; value: unknown }> {
+  const calls: Array<{ key: string; value: unknown }> = [];
+  (globalThis as any).window.etn = {
+    me: {
+      setSetting: async (key: string, value: unknown) => {
+        calls.push({ key, value });
+      },
+      getSettings: async () => ({}),
+    },
+  };
+  return calls;
+}
+
 beforeEach(() => {
   installShim();
   for (let i = 0; i < 20; i += 1) closeDialog();
@@ -614,6 +687,59 @@ describe('command-palette: настройка сочетания из строк
 
     assert.deepEqual(configured, ['app.settings'], 'редактор открыт на текущем действии');
     assert.equal(backdrops().length, 1, 'палитра остаётся открытой');
+  });
+
+  it('F2 по умолчанию сразу открывает диалог записи — список сочетаний не показывается', async () => {
+    const calls = stubPaletteSettings();
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('userMenu.settings'));
+
+    pressInSearch(input, 'F2');
+
+    const all = backdrops();
+    assert.equal(all.length, 2, 'поверх палитры — диалог записи, а не редактор-список');
+    const capture = all[1]!;
+    assert.ok(capture.querySelector('[data-capture-chord]') !== null, 'поле нажатых клавиш есть');
+    assert.equal(capture.querySelector('.shortcut-editor-row'), null, 'списка сочетаний нет');
+    assert.equal(capture.querySelector('.list-dialog-body'), null, 'раскладки списка нет');
+    assert.equal(
+      capture.querySelector('.dialog-title')?.textContent,
+      t('shortcutEditor.capture.title'),
+      'заголовок — диалог записи',
+    );
+
+    // Запись сочетания и «Применить»: сохранение сразу, без «Сохранить» редактора.
+    pressCapturedIn(capture, { key: 'F9', code: 'F9', ctrlKey: true, altKey: true });
+    await settlePalette();
+    footerButtonOf(capture, t('actions.apply')).click();
+    await settlePalette();
+
+    assert.equal(backdrops().length, 1, 'диалог записи закрыт, палитра осталась');
+    assert.equal(calls.length, 1, 'карта записана сразу');
+    assert.deepEqual(calls[0]?.value, { 'app.settings': 'Ctrl+Alt+F9' }, 'уехала полная карта');
+    const row = rowOf(backdrop, 'app.settings');
+    assert.equal(
+      row?.querySelector('[data-chords]')?.textContent,
+      'Ctrl+Alt+F9',
+      'сочетание в строке — новое',
+    );
+    assert.equal(input.value, t('userMenu.settings'), 'запрос сохранён');
+    assert.equal(activeElement(), input, 'фокус возвращён в поле поиска');
+  });
+
+  it('повторный F2 при открытом диалоге записи второго не создаёт', () => {
+    stubPaletteSettings();
+    openCommandPalette({ platform: '', execute: () => true });
+    const input = searchOf(paletteBackdrop());
+    typeQuery(input, t('userMenu.settings'));
+    pressInSearch(input, 'F2');
+    assert.equal(backdrops().length, 2, 'диалог записи открыт');
+
+    // Фокус уже в поле диалога записи: повторное нажатие F2 не создаёт слой.
+    pressInSearch(input, 'F2');
+    assert.equal(backdrops().length, 2, 'второго диалога нет');
   });
 
   it('F2 на недоступном действии тоже открывает редактор (требование c2dde822)', () => {

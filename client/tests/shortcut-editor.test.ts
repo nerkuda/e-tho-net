@@ -102,7 +102,7 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { displayChords, isShortcutEditable, openShortcutEditor, planAssignment } =
+const { displayChords, isShortcutEditable, openShortcutCapture, openShortcutEditor, planAssignment } =
   await import('../src/renderer/lib/shortcut-editor.js');
 const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
@@ -636,6 +636,13 @@ function captureDialogOf(): ShimElement {
   const all = backdrops();
   assert.equal(all.length, 2, 'диалог записи открыт поверх редактора');
   return all[1]!;
+}
+
+/** Диалог записи, открытый публичным входом без редактора (палитра). */
+function captureAloneOf(): ShimElement {
+  const all = backdrops();
+  assert.equal(all.length, 1, 'открыт только диалог записи');
+  return all[0]!;
 }
 
 /** Поле диалога записи: показывает нажатую комбинацию (`aria-live`). */
@@ -1504,26 +1511,34 @@ describe('shortcut-editor: запись сочетания (4a50cfcd, 858243b5, 
     assert.equal(backdrops().length, 1);
   });
 
-  it('отмена диалога записи очищает прежнюю ошибку конфликта в футере', async () => {
+  it('отказ по занятости — в футере диалога записи; новое нажатие и отмена его снимают', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
-    // Ctrl+I держится умолчанием «Курсив»: назначение даёт отказ в футере.
+    // Ctrl+I держится умолчанием «Курсив»: назначение даёт отказ в диалоге записи.
     startRowCapture(backdrop, 'comment.bold');
-    let capture = captureDialogOf();
+    const capture = captureDialogOf();
     pressCaptured({ key: 'i', code: 'KeyI', ctrlKey: true });
     await settle();
     applyCapture(capture);
     await settle();
-    assert.ok(statusOf(backdrop).includes('Ctrl+I'), 'ошибка конфликта показана');
+    const status = statusOf(capture);
+    assert.ok(status.includes('Ctrl+I'), `в отказе названо сочетание: ${status}`);
+    assert.equal(
+      backdrops().length,
+      2,
+      'диалог записи остаётся открытым: можно нажать другое сочетание',
+    );
+    assert.equal(statusOf(backdrop), '', 'футер редактора чист');
 
-    // Повторная запись того же действия и отмена: ошибка относится к прошлому
-    // нажатию и не должна висеть в футере (замечание верификатора).
-    startRowCapture(backdrop, 'comment.bold');
-    capture = captureDialogOf();
+    // Новое нажатие начинает запись заново: прежний отказ снимается.
+    pressCaptured({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true });
+    await settle();
+    assert.equal(statusOf(capture), '', 'прежний отказ снят новым нажатием');
+
     pressEscape();
-
     assert.equal(backdrops().length, 1, 'закрыт только диалог записи');
     assert.equal(statusOf(backdrop), '', 'футер редактора чист');
+    assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+B', 'черновик цел');
   });
 
   it('Esc отменяет запись и закрывает только диалог записи', () => {
@@ -1591,7 +1606,7 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     assert.equal(blocked?.next, null, 'умолчание владельца перезаписью не снимается');
   });
 
-  it('занято умолчанием другого действия — отказ с объяснением, без подтверждения', async () => {
+  it('занято умолчанием другого действия — отказ в диалоге записи, без подтверждения', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
     startRowCapture(backdrop, 'comment.bold');
@@ -1601,8 +1616,9 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     applyCapture(capture);
     await settle();
 
-    assert.equal(backdrops().length, 1, 'второго диалога нет — сразу отказ');
-    const status = statusOf(backdrop);
+    assert.equal(backdrops().length, 2, 'вопроса о перезаписи нет — сразу отказ');
+    assert.equal(capture, backdrops()[1], 'отказ показан в диалоге записи');
+    const status = statusOf(capture);
     assert.ok(status.includes('Ctrl+I'), `в отказе названо сочетание: ${status}`);
     assert.ok(status.includes(t('comment.cmd.italic')), `в отказе назван владелец: ${status}`);
     assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+B', 'черновик не изменён');
@@ -1620,8 +1636,9 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     applyCapture(capture);
     await settle();
 
-    assert.equal(backdrops().length, 2, 'показано предупреждение о занятости');
-    const warning = backdrops()[1]!;
+    assert.equal(backdrops().length, 3, 'поверх диалога записи показан вопрос о занятости');
+    assert.equal(backdrops()[1], capture, 'диалог записи под вопросом');
+    const warning = backdrops()[2]!;
     const message = warning.querySelector('.dialog-text')?.textContent ?? '';
     assert.ok(message.includes('Ctrl+Alt+J'), `предупреждение называет сочетание: ${message}`);
     assert.ok(
@@ -1632,7 +1649,7 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     footerButton(warning, t('shortcutEditor.conflict.overwrite')).click();
     await settle();
 
-    assert.equal(backdrops().length, 1, 'предупреждение закрыто');
+    assert.equal(backdrops().length, 1, 'вопрос и диалог записи закрыты');
     assert.equal(mainChordOf(backdrop, 'comment.bold'), 'Ctrl+Alt+J');
     assert.equal(
       mainChordOf(backdrop, 'comment.italic'),
@@ -1656,7 +1673,7 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     await settle();
     applyCapture(capture);
     await settle();
-    const warning = backdrops()[1]!;
+    const warning = backdrops()[2]!;
     footerButton(warning, t('actions.cancel')).click();
     await settle();
 
@@ -1915,78 +1932,129 @@ describe('shortcut-editor: публичный вход с id действия (2
   });
 });
 
-describe('shortcut-editor: режим одной команды и признак переназначаемости (ошибка edfbd8c4)', () => {
-  it('onlyAction: в диалоге только строка выбранной команды, без поиска и массовых кнопок', () => {
-    openShortcutEditor({ actionId: 'comment.h1', onlyAction: true });
-    const backdrop = editorBackdrop();
+describe('shortcut-editor: публичный вход записи сочетания (ошибка edfbd8c4)', () => {
+  it('openShortcutCapture открывает только диалог записи — без списка и поиска', () => {
+    openShortcutCapture({ actionId: 'comment.h1' });
+    const capture = captureAloneOf();
 
-    const rows = rowsOf(backdrop);
-    assert.equal(rows.length, 1, 'список — ровно одна строка');
-    assert.equal(rows[0]?.getAttribute('data-key'), 'action:comment.h1', 'строка — выбранная команда');
+    assert.equal(captureHintOf(capture), t('shortcutEditor.captureHint'), 'подсказка — в диалоге');
+    assert.equal(captureChordOf(capture), '', 'поле пустое до нажатия');
+    assert.equal(activeElement(), capture.querySelector('[data-capture-chord]'), 'фокус в поле');
+    assert.equal(windowCaptureCount(), 1, 'в диалоге записи ровно один capture-слушатель');
+    assert.equal(capture.querySelector('.shortcut-editor-row'), null, 'строки-списка нет');
+    assert.equal(capture.querySelector('.shortcut-editor-toolbar'), null, 'поиска нет');
+    assert.equal(capture.querySelector('.list-dialog-body'), null, 'раскладки списка нет');
     assert.equal(
-      backdrop.querySelector('.shortcut-editor-toolbar'),
-      null,
-      'поиска и массовых кнопок в режиме одной команды нет',
-    );
-    assert.equal(
-      backdrop.querySelectorAll('.shortcut-editor-group').length,
-      0,
-      'заголовков групп нет: сворачивать одну строку нечего',
+      footerButton(capture, t('actions.apply')).disabled,
+      true,
+      'без комбинации «Применить» выключена',
     );
   });
 
-  it('onlyAction: фокус сразу на «Назначить» — запись доступна без лишнего перехода', () => {
-    const requested: string[] = [];
-    openShortcutEditor({
-      actionId: 'comment.h1',
-      onlyAction: true,
-      onRequestCapture: (actionId) => requested.push(actionId),
-    });
-    const backdrop = editorBackdrop();
-    const record = rowOf(backdrop, 'comment.h1').querySelector('[data-record]') as ShimElement;
+  it('непереназначаемое, неизвестное и жестовое действие диалог не открывает', () => {
+    openShortcutCapture({ actionId: 'app.copyThought' });
+    assert.equal(backdrops().length, 0, 'стандартное сочетание не переназначается');
 
-    assert.equal(activeElement(), record, 'фокус — на кнопке записи сочетания');
-    record.click();
-    assert.deepEqual(requested, ['comment.h1'], 'запись запрошена для единственной команды');
+    openShortcutCapture({ actionId: 'unknown.action' });
+    assert.equal(backdrops().length, 0, 'неизвестное действие — отказано');
+
+    openShortcutCapture({ actionId: 'imageZoom.toggle' });
+    assert.equal(backdrops().length, 0, 'жест — отказано');
   });
 
-  it('onlyAction: назначенное сочетание сразу видно в единственной строке', async () => {
-    openShortcutEditor({ actionId: 'comment.h1', onlyAction: true });
-    let backdrop = editorBackdrop();
-
-    startRowCapture(backdrop, 'comment.h1');
-    const capture = captureDialogOf();
+  it('«Применить» сразу пишет полную карту в настройки и закрывает диалог', async () => {
+    const calls = stubSettings('ok');
+    keymap.setKeymapOverrides({});
+    openShortcutCapture({ actionId: 'comment.h1' });
+    const capture = captureAloneOf();
     pressCaptured({ key: 'F12', code: 'F12', ctrlKey: true, altKey: true });
+    await settle();
     applyCapture(capture);
     await settle();
 
-    backdrop = editorBackdrop();
-    assert.equal(rowsOf(backdrop).length, 1, 'после записи в диалоге всё та же одна строка');
-    assert.equal(mainChordOf(backdrop, 'comment.h1'), 'Ctrl+Alt+F12', 'новая комбинация — в строке');
+    assert.equal(backdrops().length, 0, 'диалог записи закрыт');
+    assert.equal(calls.length, 1, 'одна операция записи');
+    assert.equal(calls[0]?.key, 'keymap_overrides');
+    assert.deepEqual(calls[0]?.value, { 'comment.h1': 'Ctrl+Alt+F12' }, 'уехала полная карта');
+    assert.deepEqual(keymap.getKeymapOverrides(), { 'comment.h1': 'Ctrl+Alt+F12' });
+    assert.equal(windowCaptureCount(), 0, 'перехват снят');
   });
 
-  it('onlyAction: «Сбросить все» не предлагается, отмена и сохранение на месте', () => {
-    openShortcutEditor({ actionId: 'comment.h1', onlyAction: true });
-    const labels = editorBackdrop()
-      .querySelectorAll('button')
-      .map((button) => button.textContent);
+  it('занято умолчанием другого действия — отказ в этом же диалоге, он остаётся открытым', async () => {
+    const calls = stubSettings('ok');
+    keymap.setKeymapOverrides({});
+    openShortcutCapture({ actionId: 'comment.h1' });
+    const capture = captureAloneOf();
+    // Ctrl+I держится умолчанием «Курсив».
+    pressCaptured({ key: 'i', code: 'KeyI', ctrlKey: true });
+    await settle();
+    applyCapture(capture);
+    await settle();
 
-    assert.ok(
-      !labels.includes(t('shortcutEditor.resetAll')),
-      'глобальный сброс не предлагается: он шире области диалога',
+    assert.equal(backdrops().length, 1, 'ни вопроса, ни второго диалога — отказ на месте');
+    const status = statusOf(capture);
+    assert.ok(status.includes('Ctrl+I'), `в отказе названо сочетание: ${status}`);
+    assert.ok(status.includes(t('comment.cmd.italic')), `в отказе назван владелец: ${status}`);
+    assert.equal(calls.length, 0, 'настройки не тронуты');
+    assert.deepEqual(keymap.getKeymapOverrides(), {}, 'карта не изменена');
+  });
+
+  it('занято переназначением другого действия — вопрос о перезаписи, подтверждение пишет карту', async () => {
+    const calls = stubSettings('ok');
+    keymap.setKeymapOverrides({ 'comment.italic': 'Ctrl+Alt+H' });
+    openShortcutCapture({ actionId: 'comment.h1' });
+    const capture = captureAloneOf();
+    pressCaptured({ key: 'h', code: 'KeyH', ctrlKey: true, altKey: true });
+    await settle();
+    applyCapture(capture);
+    await settle();
+
+    assert.equal(backdrops().length, 2, 'поверх диалога записи — вопрос о занятости');
+    const warning = backdrops()[1]!;
+    const message = warning.querySelector('.dialog-text')?.textContent ?? '';
+    assert.ok(message.includes('Ctrl+Alt+H'), `вопрос называет сочетание: ${message}`);
+    assert.ok(message.includes(t('comment.cmd.italic')), `вопрос называет владельца: ${message}`);
+
+    footerButton(warning, t('shortcutEditor.conflict.overwrite')).click();
+    await settle();
+
+    assert.equal(backdrops().length, 0, 'вопрос и диалог записи закрыты');
+    assert.equal(calls.length, 1, 'одна операция записи');
+    assert.deepEqual(
+      keymap.getKeymapOverrides(),
+      { 'comment.h1': 'Ctrl+Alt+H' },
+      'перезапись сняла запись прежнего владельца',
     );
-    assert.ok(labels.includes(t('actions.cancel')), 'отмена есть');
-    assert.ok(labels.includes(t('actions.save')), 'сохранение есть');
   });
 
-  it('onlyAction без переназначаемого действия — обычное открытие без ошибки', () => {
-    openShortcutEditor({ actionId: 'unknown.action', onlyAction: true });
-    assert.equal(rowsOf(editorBackdrop()).length, 49, 'неизвестный id — полный список');
-    assert.ok(searchOf(editorBackdrop()) !== null, 'поиск на месте');
+  it('Escape закрывает только диалог записи; повторный вызов второго не создаёт', () => {
+    const close = openShortcutCapture({ actionId: 'comment.h1' });
+    assert.equal(backdrops().length, 1, 'диалог открыт');
 
-    closeDialog();
-    openShortcutEditor({ actionId: 'imageZoom.toggle', onlyAction: true });
-    assert.equal(rowsOf(editorBackdrop()).length, 49, 'жест — тоже полный список, а не пустой диалог');
+    openShortcutCapture({ actionId: 'comment.bold' });
+    assert.equal(backdrops().length, 1, 'второй экземпляр не создан');
+
+    pressEscape();
+    assert.equal(backdrops().length, 0, 'Escape закрыл диалог записи');
+    assert.equal(windowCaptureCount(), 0, 'перехват снят');
+    close();
+    assert.equal(backdrops().length, 0, 'повторное закрытие идемпотентно');
+  });
+
+  it('ошибка записи настроек — сообщение в диалоге, он остаётся открытым', async () => {
+    const calls = stubSettings('fail');
+    keymap.setKeymapOverrides({});
+    openShortcutCapture({ actionId: 'comment.h1' });
+    const capture = captureAloneOf();
+    pressCaptured({ key: 'F12', code: 'F12', ctrlKey: true, altKey: true });
+    await settle();
+    applyCapture(capture);
+    await settle();
+
+    assert.equal(calls.length, 1, 'попытка записи была');
+    assert.equal(backdrops().length, 1, 'диалог не закрыт: можно повторить');
+    assert.ok(statusOf(capture) !== '', 'сообщение об ошибке — в футере диалога записи');
+    assert.deepEqual(keymap.getKeymapOverrides(), {}, 'карта не изменена');
   });
 
   it('isShortcutEditable: переназначаемая — да; стандартная, жест, неизвестная — нет', () => {
