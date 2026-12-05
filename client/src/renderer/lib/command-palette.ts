@@ -335,6 +335,12 @@ export interface PaletteEntry {
   readonly chord: string;
   /** Текстовые пометки состояния (недоступность контекста, затенение). */
   readonly notes: readonly string[];
+  /**
+   * Сочетание заменено пользователем (ошибка 34a3bcc7): признак — тот же
+   * `data-custom`, что у строки редактора сочетаний; сочетание выводится
+   * жирным, текстовой пометки «изменено» нет (решение заказчика 2026-12-05).
+   */
+  readonly custom: boolean;
   /** Доступно ли действие в текущем контексте. */
   readonly available: boolean;
   /** Нормализованные формы сочетаний — вторая ось поиска. */
@@ -495,16 +501,14 @@ export function buildPaletteEntries(
         ]),
       );
     }
-    // Сочетание заменено пользователем (карточка b88c22dc): пометка текстом,
-    // чтобы отличать действующее значение от умолчания реестра.
-    if (Object.prototype.hasOwnProperty.call(state.overrides, action.id)) {
-      notes.push(t('commandPalette.changed'));
-    }
     entries.push({
       id: action.id,
       title: t(action.titleKey as MessageKey),
       chord: action.gesture === true ? '' : (labels[0] ?? t('shortcutEditor.chord.none')),
       notes,
+      // Пользовательское сочетание различается начертанием, а не надписью
+      // «изменено» (решение заказчика 2026-12-05, ошибка 34a3bcc7).
+      custom: Object.prototype.hasOwnProperty.call(state.overrides, action.id),
       available,
       chordForms: action.gesture === true ? Object.freeze([]) : Object.freeze(chordFormsOf(chords)),
     });
@@ -758,6 +762,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   const renderRow = (entry: PaletteEntry): HTMLElement => {
     const node = div('command-palette-row');
     node.dataset['available'] = entry.available ? 'true' : 'false';
+    node.dataset['custom'] = entry.custom ? 'true' : 'false';
     node.id = rowNodeId(entry);
     node.setAttribute('role', 'option');
     node.setAttribute('aria-selected', 'false');
@@ -784,6 +789,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
 
   const updateRow = (node: HTMLElement, entry: PaletteEntry): void => {
     node.dataset['available'] = entry.available ? 'true' : 'false';
+    node.dataset['custom'] = entry.custom ? 'true' : 'false';
     node.id = rowNodeId(entry);
     const title = node.querySelector<HTMLElement>('[data-title]');
     if (title !== null) {

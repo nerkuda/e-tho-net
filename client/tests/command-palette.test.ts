@@ -141,6 +141,7 @@ function entry(
     chord?: string;
     chordForms?: string[];
     notes?: string[];
+    custom?: boolean;
   } = {},
 ): PaletteEntry {
   return {
@@ -148,6 +149,7 @@ function entry(
     title,
     chord: options.chord ?? '',
     notes: options.notes ?? [],
+    custom: options.custom ?? false,
     available: options.available ?? true,
     chordForms: options.chordForms ?? [],
   };
@@ -386,6 +388,17 @@ describe('command-palette: модель строк и поиск', () => {
     const gesture = entries[4]!;
     assert.equal(gesture.chord, '', 'у жеста подписи сочетания нет');
     assert.deepEqual(gesture.chordForms, [], 'жест не ищется по сочетанию');
+  });
+
+  it('пользовательское сочетание помечено custom, пометки «изменено» нет', () => {
+    keymap.setKeymapOverrides({ 'app.settings': 'Ctrl+Alt+F9' });
+    const settings = buildPaletteEntries('', {
+      ...emptyState('editor'),
+      overrides: keymap.getKeymapOverrides(),
+    }).find((item) => item.id === 'app.settings');
+    assert.equal(settings?.chord, 'Ctrl+Alt+F9', 'действующее значение — из переопределений');
+    assert.equal(settings?.custom, true, 'признак пользовательского сочетания — в строке');
+    assert.deepEqual(settings?.notes, [], 'надписи «изменено» нет');
   });
 
   it('слова запроса — нижний регистр, несколько слов без пустых', () => {
@@ -783,10 +796,15 @@ describe('command-palette: настройка сочетания из строк
       'Ctrl+Alt+F9',
       'действующее сочетание — новое',
     );
+    assert.equal(
+      row?.dataset['custom'],
+      'true',
+      'пользовательское сочетание помечено data-custom — как строка редактора',
+    );
     assert.deepEqual(
       row?.querySelector('[data-notes]')?.textContent,
-      t('commandPalette.changed'),
-      'пометка «изменено» — текстовая',
+      '',
+      'надписи «изменено» нет',
     );
     assert.equal(input.value, t('userMenu.settings'), 'запрос сохранён');
     assert.equal(row?.getAttribute('aria-selected'), 'true', 'текущая строка не сброшена');
@@ -882,10 +900,11 @@ describe('command-palette: настройка сочетания из строк
     keymap.setKeymapOverrides({ 'panel.jump.editor': 'Ctrl+F1' });
     input.focus();
 
+    assert.equal(notes(), '', 'текстовых пометок нет: затенение снято');
     assert.equal(
-      notes(),
-      t('commandPalette.changed'),
-      'затенение снято, осталась пометка «изменено»',
+      rowOf(backdrop, 'panel.jump.editor')?.dataset['custom'],
+      'true',
+      'новое сочетание помечено data-custom',
     );
     release();
   });

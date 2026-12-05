@@ -1,6 +1,6 @@
 {
   "name": "b88c22dc-palette-configure",
-  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261; ошибка edfbd8c4, решение заказчика 2026-12-05): из палитры команд F2 открывает СРАЗУ диалог записи сочетания поверх неё — поле нажатых клавиш и «Отменить»/«Применить», никакого списка сочетаний (ни общего, ни из одной строки); палитра остаётся смонтированной с тем же запросом и той же строкой. «Применить» (Ctrl+Alt+F9 для app.settings) сохраняет сочетание сразу, без кнопки «Сохранить»: диалог записи закрыт, строка палитры показывает новое действующее сочетание, настройки на сервере обновлены; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Занято умолчанием другой команды (Ctrl+I — «Курсив») — отказ с объяснением в этом же диалоге, он остаётся открытым, настройки не меняются. Escape диалога записи без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) диалог записи тоже открывается, назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "description": "GUI-сценарий e7214620 (задача b88c22dc, карточка 9086c92d, элемент 659a4261; ошибки edfbd8c4 и 34a3bcc7, решение заказчика 2026-12-05): из палитры команд F2 открывает СРАЗУ диалог записи сочетания поверх неё — поле нажатых клавиш и «Отменить»/«Применить», никакого списка сочетаний (ни общего, ни из одной строки); палитра остаётся смонтированной с тем же запросом и той же строкой. «Применить» (Ctrl+Alt+F9 для app.settings) сохраняет сочетание сразу, без кнопки «Сохранить»: диалог записи закрыт, строка палитры показывает новое действующее сочетание, выделенное жирным (признак `data-custom`, как у строки редактора), без надписи «изменено»; у сочетания по умолчанию признака нет. Настройки на сервере обновлены; Enter исполняет действие, после закрытия палитры новое сочетание работает, старое Ctrl+, молчит. Занято умолчанием другой команды (Ctrl+I — «Курсив») — отказ с объяснением в этом же диалоге, он остаётся открытым, настройки не меняются. Escape диалога записи без записи возвращает палитру с прежними запросом, строкой и сочетанием. Для недоступного в контексте comment.bold (редактор мысли, комментарий в просмотре) диалог записи тоже открывается, назначение сохраняется (Ctrl+Alt+F8). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
   "timeout": 240000,
   "texts": {
     "settingsTitle": { "ru": "Настройки", "en": "Settings" },
@@ -46,6 +46,11 @@
       "name": "single-settings-row",
       "timeout": 20000,
       "waitFor": "document.querySelectorAll('.command-palette-row').length === 1 && document.querySelector('.command-palette-row')?.getAttribute('data-key') === 'action:app.settings'"
+    },
+    {
+      "name": "default-chord-not-marked-custom",
+      "probe": "(() => { const row = document.querySelector('.command-palette-row'); const chord = row?.querySelector('[data-chords]'); const weight = chord === null ? 0 : Number(getComputedStyle(chord).fontWeight); return { custom: row?.getAttribute('data-custom') ?? null, bold: weight >= 700, note: row?.querySelector('[data-notes]')?.textContent ?? null }; })()",
+      "expect": { "custom": "false", "bold": false, "note": "" }
     },
     {
       "name": "configure",
@@ -95,10 +100,13 @@
     },
     {
       "name": "palette-row-updated",
-      "probe": "(() => { const row = document.querySelector('.command-palette-row'); const input = document.querySelector('.command-palette-search'); return { key: row?.getAttribute('data-key') ?? null, chord: row?.querySelector('[data-chords]')?.textContent ?? null, query: input?.value ?? null, focused: document.activeElement === input, selected: row?.getAttribute('aria-selected') ?? null, dialogs: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "probe": "(() => { const row = document.querySelector('.command-palette-row'); const input = document.querySelector('.command-palette-search'); const chord = row?.querySelector('[data-chords]'); const weight = chord === null ? 0 : Number(getComputedStyle(chord).fontWeight); return { key: row?.getAttribute('data-key') ?? null, chord: chord?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, bold: weight >= 700, note: row?.querySelector('[data-notes]')?.textContent ?? null, query: input?.value ?? null, focused: document.activeElement === input, selected: row?.getAttribute('aria-selected') ?? null, dialogs: document.querySelectorAll('.dialog-backdrop').length }; })()",
       "expect": {
         "key": "action:app.settings",
         "chord": "Ctrl+Alt+F9",
+        "custom": "true",
+        "bold": true,
+        "note": "",
         "query": "{{text:settingsTitle}}",
         "focused": true,
         "selected": "true",

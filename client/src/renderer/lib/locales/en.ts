@@ -1213,8 +1213,6 @@ export const en = {
   'commandPalette.needsThought': 'Available with a selected thought',
   /** Positive note for a typed filter: the selected thought needs a type. */
   'commandPalette.needsThoughtType': 'Available with a thought that has a type',
-  /** Пометка действия, сочетание которого заменено пользователем. */
-  'commandPalette.changed': 'changed',
   /** Заголовок заглушки пустого результата палитры. */
   'commandPalette.emptyTitle': 'Nothing found',
   /** Подсказка заглушки пустого результата палитры. */

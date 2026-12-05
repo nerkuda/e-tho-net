@@ -429,6 +429,13 @@
   white-space: nowrap;
 }
 
+/* Пользовательское сочетание — жирным (решение заказчика 2026-12-05, ошибка
+   34a3bcc7): тот же признак `data-custom`, что у строки редактора сочетаний,
+   без текстовой пометки «изменено». */
+.command-palette-row[data-custom='true'] .command-palette-chord {
+  font-weight: var(--font-weight-bold);
+}
+
 .command-palette-notes {
   display: flex;
   flex-direction: column;

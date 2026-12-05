@@ -752,7 +752,6 @@ export const zh = {
   'commandPalette.commentEditOnly': '仅在编辑评论时可用',
   'commandPalette.needsThought': '选择想法后可用',
   'commandPalette.needsThoughtType': '选择有类型的想法后可用',
-  'commandPalette.changed': '已更改',
   'commandPalette.emptyTitle': '未找到',
   'commandPalette.emptyHint': '请修改查询或快捷键。',
   'shortcutEditor.shadow.shadowedBy': '被“%1”区域覆盖（动作“%2”）',
