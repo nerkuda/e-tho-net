@@ -1,6 +1,6 @@
 {
   "name": "canvas-zoom-under-modal-1a3a476e",
-  "description": "GUI-проверка ошибки 1a3a476e: при ОТКРЫТОМ модальном диалоге (.dialog-backdrop) горячие клавиши масштаба холста Ctrl+= / Ctrl+- / Ctrl+0 НЕ должны менять масштаб карты и не должны подавлять нативное нажатие; после закрытия диалога масштаб снова работает. Модальный диалог открывается штатным жестом — двойной клик по пустой зоне родителей холста (canvas.ts buildZone → add-dialog через showDialog). Масштаб наблюдаем по индикатору статус-бара `.sb-zoom`. Доказательства — текстовые пробы. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.1a3a476e.scenario.json",
+  "description": "GUI-проверка ошибки 1a3a476e: при ОТКРЫТОМ модальном диалоге (.dialog-backdrop) горячие клавиши масштаба холста Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0 (ошибка 029452f3) НЕ должны менять масштаб карты и не должны подавлять нативное нажатие; после закрытия диалога масштаб снова работает. Прежние Ctrl+=/Ctrl+-/Ctrl+0 клиент не перехватывает — нажатие уходит платформе (зум Electron). Модальный диалог открывается штатным жестом — двойной клик по пустой зоне родителей холста (canvas.ts buildZone → add-dialog через showDialog). Масштаб наблюдаем по индикатору статус-бара `.sb-zoom`; перехват Electron — по `devicePixelRatio` окна (информационная проба). Доказательства — текстовые пробы. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.1a3a476e.scenario.json",
   "timeout": 90000,
   "steps": [
     {
@@ -40,10 +40,44 @@
       },
       "expect": "100"
     },
+    {
+      "name": "window-zoom-before",
+      "probe": {
+        "name": "windowZoomBefore",
+        "expression": "({ dpr: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight })"
+      }
+    },
+    { "name": "legacy-chord-ctrl-equal", "key": "=", "modifiers": ["ctrl"] },
+    { "name": "legacy-chord-ctrl-plus", "key": "+", "modifiers": ["ctrl", "shift"] },
+    { "name": "legacy-chord-ctrl-minus", "key": "-", "modifiers": ["ctrl"] },
+    {
+      "name": "legacy-chords-do-not-zoom-canvas",
+      "probe": {
+        "name": "zoomAfterLegacyChords",
+        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+      },
+      "expect": "100"
+    },
+    {
+      "name": "window-zoom-after-legacy",
+      "probe": {
+        "name": "windowZoomAfterLegacy",
+        "expression": "({ dpr: window.devicePixelRatio, width: window.innerWidth, height: window.innerHeight })"
+      }
+    },
+    { "name": "legacy-chord-ctrl-zero", "key": "0", "modifiers": ["ctrl"] },
+    {
+      "name": "legacy-ctrl-zero-does-not-zoom-canvas",
+      "probe": {
+        "name": "zoomAfterLegacyReset",
+        "expression": "(document.querySelector('.sb-zoom')?.textContent ?? '').match(/(\\d+)%/) ?.[1] ?? null"
+      },
+      "expect": "100"
+    },
 
     {
       "name": "open-modal",
-      "click": { "selector": ".zone-parents .zone-empty", "count": 2 }
+      "click": { "selector": ".zone-parents .zone-empty", "count": 2, "allowMismatch": true }
     },
     {
       "name": "dialog-open",
@@ -58,7 +92,7 @@
       }
     },
 
-    { "name": "zoom-in-under-dialog", "key": "=", "modifiers": ["ctrl"] },
+    { "name": "zoom-in-under-dialog", "key": "=", "modifiers": ["ctrl", "alt"] },
     {
       "name": "zoom-in-noop",
       "probe": {
@@ -67,7 +101,7 @@
       },
       "expect": "100"
     },
-    { "name": "zoom-out-under-dialog", "key": "-", "modifiers": ["ctrl"] },
+    { "name": "zoom-out-under-dialog", "key": "-", "modifiers": ["ctrl", "alt"] },
     {
       "name": "zoom-out-noop",
       "probe": {
@@ -76,7 +110,7 @@
       },
       "expect": "100"
     },
-    { "name": "zoom-reset-under-dialog", "key": "0", "modifiers": ["ctrl"] },
+    { "name": "zoom-reset-under-dialog", "key": "0", "modifiers": ["ctrl", "alt"] },
     {
       "name": "zoom-reset-noop",
       "probe": {
@@ -92,7 +126,7 @@
       "waitFor": "document.querySelector('.dialog-backdrop') === null"
     },
 
-    { "name": "zoom-in-after-close", "key": "=", "modifiers": ["ctrl"] },
+    { "name": "zoom-in-after-close", "key": "=", "modifiers": ["ctrl", "alt"] },
     {
       "name": "zoom-after",
       "probe": {

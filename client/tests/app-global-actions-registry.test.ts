@@ -251,14 +251,26 @@ const EXPECTED = [
   {
     id: 'canvas.zoomIn',
     actionClass: 'navigation',
-    chords: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'],
+    // Ошибка 029452f3: Ctrl+Alt+… не конфликтует с зумом Electron.
+    chords: [
+      'Ctrl+Alt+=',
+      'Ctrl+Alt+Shift+=',
+      'Ctrl+Alt+Add',
+      'Alt+Meta+=',
+      'Alt+Shift+Meta+=',
+      'Alt+Meta+Add',
+    ],
   },
   {
     id: 'canvas.zoomOut',
     actionClass: 'navigation',
-    chords: ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
+    chords: ['Ctrl+Alt+-', 'Ctrl+Alt+Subtract', 'Alt+Meta+-', 'Alt+Meta+Subtract'],
   },
-  { id: 'canvas.zoomReset', actionClass: 'navigation', chords: ['Ctrl+0', 'Meta+0'] },
+  {
+    id: 'canvas.zoomReset',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Alt+0', 'Alt+Meta+0'],
+  },
   // Панельное дерево рабочего стола (ТП 5, требование b69d1740, задача 59271539):
   // F6/Shift+F6 — глобальные навигационные действия; прыжки panel.jump.* —
   // требование 0c1e12f6, задача b2238b7c.
@@ -485,7 +497,7 @@ describe('условия состояния — в enabled записей, а н
 
   it('клавиатура: зум работает на «Структурах» и молчит на «Дневнике», поиск карты — только карта', async () => {
     const { store, dispatch } = await installApp();
-    const zoomIn = { key: '=', code: 'Equal', ctrlKey: true } as const;
+    const zoomIn = { key: '=', code: 'Equal', ctrlKey: true, altKey: true } as const;
     const structures = { ...liveMapState('cursor-1'), activeView: 'structures' } as Record<
       string,
       unknown

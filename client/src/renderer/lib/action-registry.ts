@@ -1227,9 +1227,10 @@ export const PUBLICATION_DOCUMENT_ACTION_DEFS: readonly ActionDef[] = Object.fre
  * Умолчания выбраны по образцу панельных команд мысли (`Ctrl+Alt+<буква>`) с
  * обязательным `Shift`: без него сочетания заняты командами панелей, и
  * палитра помечала бы каждую команду редактора затенённой. Локальный зум
- * намеренно повторяет сочетания глобального зума холста (`Ctrl+=`/`Ctrl+-`/
- * `Ctrl+0`): внутри своего контейнера локальная область затеняет глобальную
- * (требование 552da9eb), а уход каретки возвращает жест холсту.
+ * намеренно повторяет сочетания глобального зума холста (`Ctrl+Alt+=`/
+ * `Ctrl+Alt+-`/`Ctrl+Alt+0`): внутри своего контейнера локальная область
+ * затеняет глобальную (требование 552da9eb), а уход каретки возвращает жест
+ * холсту.
  * ------------------------------------------------------------------ */
 
 /** Область команд открытой в редакторе мысли (контекст кладёт редактор). */
@@ -1297,42 +1298,66 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.editorGraph.zoomIn',
     scopeTitleKey: 'action.scope.editorGraph',
     scope: EDITOR_GRAPH_ZOOM_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Meta+Add']),
+    defaultChords: Object.freeze([
+      'Ctrl+Alt+=',
+      'Ctrl+Alt+Shift+=',
+      'Ctrl+Alt+Add',
+      'Alt+Meta+=',
+      'Alt+Shift+Meta+=',
+      'Alt+Meta+Add',
+    ]),
   }),
   Object.freeze({
     id: 'editorGraph.zoomOut',
     titleKey: 'action.editorGraph.zoomOut',
     scopeTitleKey: 'action.scope.editorGraph',
     scope: EDITOR_GRAPH_ZOOM_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract']),
+    defaultChords: Object.freeze([
+      'Ctrl+Alt+-',
+      'Ctrl+Alt+Subtract',
+      'Alt+Meta+-',
+      'Alt+Meta+Subtract',
+    ]),
   }),
   Object.freeze({
     id: 'editorGraph.zoomReset',
     titleKey: 'action.editorGraph.zoomReset',
     scopeTitleKey: 'action.scope.editorGraph',
     scope: EDITOR_GRAPH_ZOOM_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+0', 'Meta+0']),
+    defaultChords: Object.freeze(['Ctrl+Alt+0', 'Alt+Meta+0']),
   }),
   Object.freeze({
     id: 'markdownZoom.zoomIn',
     titleKey: 'action.markdownZoom.zoomIn',
     scopeTitleKey: 'action.scope.markdownZoom',
     scope: MARKDOWN_ZOOM_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Meta+Add']),
+    defaultChords: Object.freeze([
+      'Ctrl+Alt+=',
+      'Ctrl+Alt+Shift+=',
+      'Ctrl+Alt+Add',
+      'Alt+Meta+=',
+      'Alt+Shift+Meta+=',
+      'Alt+Meta+Add',
+    ]),
   }),
   Object.freeze({
     id: 'markdownZoom.zoomOut',
     titleKey: 'action.markdownZoom.zoomOut',
     scopeTitleKey: 'action.scope.markdownZoom',
     scope: MARKDOWN_ZOOM_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract']),
+    defaultChords: Object.freeze([
+      'Ctrl+Alt+-',
+      'Ctrl+Alt+Subtract',
+      'Alt+Meta+-',
+      'Alt+Meta+Subtract',
+    ]),
   }),
   Object.freeze({
     id: 'markdownZoom.zoomReset',
     titleKey: 'action.markdownZoom.zoomReset',
     scopeTitleKey: 'action.scope.markdownZoom',
     scope: MARKDOWN_ZOOM_SCOPE,
-    defaultChords: Object.freeze(['Ctrl+0', 'Meta+0']),
+    defaultChords: Object.freeze(['Ctrl+Alt+0', 'Alt+Meta+0']),
   }),
 ]);
 

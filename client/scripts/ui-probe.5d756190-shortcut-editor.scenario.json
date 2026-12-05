@@ -411,8 +411,8 @@
       "name": "zoom-partial-main-and-also",
       "probe": "(() => { const r = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); return { main: r?.querySelector('[data-chords]')?.textContent ?? null, also: r?.querySelector('[data-also]')?.textContent ?? null }; })()",
       "expect": {
-        "main": "Ctrl++",
-        "also": "{{text:alsoPrefix}} Ctrl+Shift++, Ctrl+Num +"
+        "main": "Ctrl+Alt++",
+        "also": "{{text:alsoPrefix}} Ctrl+Alt+Shift++, Ctrl+Alt+Num +"
       }
     },
     {
@@ -432,7 +432,7 @@
         "alignSelf": "flex-end",
         "rightAligned": true,
         "firstLineLeftAligned": true,
-        "alsoText": "{{text:alsoPrefix}} Ctrl+Shift++, Ctrl+Num +"
+        "alsoText": "{{text:alsoPrefix}} Ctrl+Alt+Shift++, Ctrl+Alt+Num +"
       }
     },
     {
@@ -775,10 +775,10 @@
       "name": "chord-search-finds-actions",
       "probe": "(() => { const keys = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')); return { count: keys.length, jump: keys.includes('action:panel.jump.editor'), highlight: keys.includes('action:comment.highlight'), zoom: keys.includes('action:canvas.zoomIn'), bold: keys.includes('action:comment.bold') }; })()",
       "expect": {
-        "count": 17,
+        "count": 16,
         "jump": true,
         "highlight": true,
-        "zoom": true,
+        "zoom": false,
         "bold": false
       }
     },
@@ -1355,7 +1355,7 @@
       "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const also = row?.querySelector('[data-also]'); return { main: row?.querySelector('[data-chords]')?.textContent ?? null, also: also !== null && also !== undefined && also.hidden === false ? also.textContent : '' }; })()",
       "expect": {
         "main": "Ctrl+M",
-        "also": "{{text:alsoPrefix}} Ctrl+Shift++, Ctrl+Num +"
+        "also": "{{text:alsoPrefix}} Ctrl+Alt+Shift++, Ctrl+Alt+Num +"
       }
     },
     {
@@ -1364,7 +1364,7 @@
     },
     {
       "name": "type-stale-chord",
-      "text": "Ctrl+="
+      "text": "Ctrl+Alt+="
     },
     {
       "name": "stale-chord-finds-nothing",
@@ -1386,7 +1386,7 @@
     },
     {
       "name": "type-visible-chord",
-      "text": "Ctrl+Shift+="
+      "text": "Ctrl+Alt+Shift+="
     },
     {
       "name": "visible-chord-finds-zoom",

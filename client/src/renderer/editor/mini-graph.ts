@@ -709,8 +709,9 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
 
   // --- Локальный зум с клавиатуры (требование 8866647b, задача 8572ef40) ----
   // Канвас — точка остановки Tab: пока фокус в нём, действует область
-  // `editor-graph`; её сочетания Ctrl+=/Ctrl+-/Ctrl+0 затеняют глобальный зум
-  // холста (требование 552da9eb), а уход каретки возвращает жест холсту.
+  // `editor-graph`; её сочетания Ctrl+Alt+=/Ctrl+Alt+-/Ctrl+Alt+0 (ошибка
+  // 029452f3) затеняют глобальный зум холста (требование 552da9eb), а уход
+  // каретки возвращает жест холсту.
   svg.setAttribute('tabindex', '0');
   svg.setAttribute('role', 'application');
   svg.setAttribute('aria-label', t('graphTab.zoomCanvasLabel'));

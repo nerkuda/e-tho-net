@@ -154,9 +154,10 @@ describe('команды редактора мысли: реестр (37e4e6ab)'
       }
     }
     for (const scope of ['editorGraph', 'markdownZoom'] as const) {
-      assert.ok(registry.getAction(`${scope}.zoomIn`)!.defaultChords.includes('Ctrl+='));
-      assert.ok(registry.getAction(`${scope}.zoomOut`)!.defaultChords.includes('Ctrl+-'));
-      assert.ok(registry.getAction(`${scope}.zoomReset`)!.defaultChords.includes('Ctrl+0'));
+      // Ошибка 029452f3: локальный зум повторяет новые сочетания зума холста.
+      assert.ok(registry.getAction(`${scope}.zoomIn`)!.defaultChords.includes('Ctrl+Alt+='));
+      assert.ok(registry.getAction(`${scope}.zoomOut`)!.defaultChords.includes('Ctrl+Alt+-'));
+      assert.ok(registry.getAction(`${scope}.zoomReset`)!.defaultChords.includes('Ctrl+Alt+0'));
     }
     assert.deepEqual(registry.chordConflicts(registry.EDITOR_GRAPH_ZOOM_SCOPE), []);
     assert.deepEqual(registry.chordConflicts(registry.MARKDOWN_ZOOM_SCOPE), []);

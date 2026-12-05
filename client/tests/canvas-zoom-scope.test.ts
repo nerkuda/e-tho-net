@@ -95,10 +95,35 @@ function keyEvent(init: Partial<FakeKeyEvent>): KeyboardEvent {
   return event as unknown as KeyboardEvent;
 }
 
-/** Сочетания масштаба холста ровно в том виде, в каком их нажимает клавиатура. */
+/**
+ * Сочетания масштаба холста ровно в том виде, в каком их нажимает клавиатура
+ * (ошибка 029452f3: `Ctrl+Alt+…`, чтобы не конфликтовать с зумом Electron).
+ */
 const ZOOM_CHORDS: Array<{ name: string; event: KeyboardEvent }> = [
+  {
+    name: 'Ctrl+Alt+=',
+    event: keyEvent({ key: '=', code: 'Equal', ctrlKey: true, altKey: true }),
+  },
+  {
+    name: 'Ctrl+Alt+-',
+    event: keyEvent({ key: '-', code: 'Minus', ctrlKey: true, altKey: true }),
+  },
+  {
+    name: 'Ctrl+Alt+0',
+    event: keyEvent({ key: '0', code: 'Digit0', ctrlKey: true, altKey: true }),
+  },
+];
+
+/**
+ * Прежние сочетания масштаба — акселераторы зума Electron. Клиент их больше не
+ * перехватывает, нажатие уходит платформе (ошибка 029452f3).
+ */
+const ELECTRON_ZOOM_CHORDS: Array<{ name: string; event: KeyboardEvent }> = [
   { name: 'Ctrl+=', event: keyEvent({ key: '=', code: 'Equal', ctrlKey: true }) },
+  { name: 'Ctrl+Shift+=', event: keyEvent({ key: '+', code: 'Equal', ctrlKey: true, shiftKey: true }) },
+  { name: 'Ctrl+Add', event: keyEvent({ key: '+', code: 'NumpadAdd', ctrlKey: true }) },
   { name: 'Ctrl+-', event: keyEvent({ key: '-', code: 'Minus', ctrlKey: true }) },
+  { name: 'Ctrl+Subtract', event: keyEvent({ key: '-', code: 'NumpadSubtract', ctrlKey: true }) },
   { name: 'Ctrl+0', event: keyEvent({ key: '0', code: 'Digit0', ctrlKey: true }) },
 ];
 
@@ -181,7 +206,7 @@ describe('масштаб рабочей области срабатывает т
     );
   });
 
-  it('на видах без масштабируемого полотна и под перекрытиями Ctrl+±/0 не меняют масштаб', async () => {
+  it('на видах без масштабируемого полотна и под перекрытиями Ctrl+Alt+±/0 не меняют масштаб', async () => {
     const { store, dispatch } = await installAppKeymap();
     const cases: Array<[string, Record<string, unknown>]> = [
       ['«Дневник»', { activeView: 'chronicle' }],
@@ -201,45 +226,72 @@ describe('масштаб рабочей области срабатывает т
     }
   });
 
-  it('на видимой карте Ctrl+= масштабирует, Ctrl+0 сбрасывает', async () => {
+  it('на видимой карте Ctrl+Alt+= масштабирует, Ctrl+Alt+0 сбрасывает', async () => {
     const { store, dispatch } = await installAppKeymap();
 
     store.update(baseState() as any);
-    assert.equal(dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true })), true);
+    assert.equal(
+      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true, altKey: true })),
+      true,
+    );
     assert.ok(store.state.canvasZoom > 1, `масштаб вырос: ${store.state.canvasZoom}`);
 
-    assert.equal(dispatch(keyEvent({ key: '0', code: 'Digit0', ctrlKey: true })), true);
-    assert.equal(store.state.canvasZoom, 1, 'Ctrl+0 сбрасывает масштаб');
+    assert.equal(
+      dispatch(keyEvent({ key: '0', code: 'Digit0', ctrlKey: true, altKey: true })),
+      true,
+    );
+    assert.equal(store.state.canvasZoom, 1, 'Ctrl+Alt+0 сбрасывает масштаб');
 
     store.update({ ...baseState(), canvasZoom: 1 } as any);
-    assert.equal(dispatch(keyEvent({ key: '-', code: 'Minus', ctrlKey: true })), true);
+    assert.equal(
+      dispatch(keyEvent({ key: '-', code: 'Minus', ctrlKey: true, altKey: true })),
+      true,
+    );
     assert.ok(store.state.canvasZoom < 1, `масштаб уменьшился: ${store.state.canvasZoom}`);
   });
 
-  it('на «Структурах» Ctrl+= и Ctrl+- меняют масштаб, Ctrl+0 сбрасывает (bug e1336b58)', async () => {
+  it('прежние сочетания зума Electron клиент не перехватывает (ошибка 029452f3)', async () => {
+    const { store, dispatch } = await installAppKeymap();
+    store.update(baseState() as any);
+
+    for (const { name: chord, event } of ELECTRON_ZOOM_CHORDS) {
+      assert.equal(dispatch(event), false, `${chord}: нажатие уходит платформе`);
+      assert.equal(store.state.canvasZoom, 1, `${chord}: масштаб холста не меняется`);
+    }
+  });
+
+  it('на «Структурах» Ctrl+Alt+= и Ctrl+Alt+- меняют масштаб, Ctrl+Alt+0 сбрасывает (bug e1336b58)', async () => {
     const { store, dispatch } = await installAppKeymap();
     store.update({ ...baseState(), activeView: 'structures' } as any);
 
     assert.equal(
-      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true })),
+      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true, altKey: true })),
       true,
-      'Ctrl+= перехватывается на «Структурах»',
+      'Ctrl+Alt+= перехватывается на «Структурах»',
     );
     assert.ok(store.state.canvasZoom > 1, `масштаб дерева вырос: ${store.state.canvasZoom}`);
 
     assert.equal(
-      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true, shiftKey: true })),
+      dispatch(
+        keyEvent({ key: '+', code: 'Equal', ctrlKey: true, altKey: true, shiftKey: true }),
+      ),
       true,
-      'Ctrl+Shift+= перехватывается на «Структурах»',
+      'Ctrl+Alt+Shift+= перехватывается на «Структурах»',
     );
-    assert.ok(store.state.canvasZoom > 1.05, 'Ctrl++ тоже увеличивает масштаб дерева');
+    assert.ok(store.state.canvasZoom > 1.05, 'Ctrl+Alt++ тоже увеличивает масштаб дерева');
 
-    assert.equal(dispatch(keyEvent({ key: '-', code: 'Minus', ctrlKey: true })), true);
-    assert.equal(dispatch(keyEvent({ key: '0', code: 'Digit0', ctrlKey: true })), true);
-    assert.equal(store.state.canvasZoom, 1, 'Ctrl+0 сбрасывает масштаб дерева');
+    assert.equal(
+      dispatch(keyEvent({ key: '-', code: 'Minus', ctrlKey: true, altKey: true })),
+      true,
+    );
+    assert.equal(
+      dispatch(keyEvent({ key: '0', code: 'Digit0', ctrlKey: true, altKey: true })),
+      true,
+    );
+    assert.equal(store.state.canvasZoom, 1, 'Ctrl+Alt+0 сбрасывает масштаб дерева');
   });
 
-  it('при открытом модальном диалоге Ctrl+±/0 не меняют масштаб, после закрытия — снова меняют (bug 1a3a476e)', async () => {
+  it('при открытом модальном диалоге Ctrl+Alt+±/0 не меняют масштаб, после закрытия — снова меняют (bug 1a3a476e)', async () => {
     const { appInternals, store, dispatch } = await installAppKeymap();
     store.update(baseState() as any);
 
@@ -260,9 +312,9 @@ describe('масштаб рабочей области срабатывает т
 
     assert.equal(appInternals.canvasZoomAvailable(), true, 'диалог закрыт: полотно снова доступно');
     assert.equal(
-      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true })),
+      dispatch(keyEvent({ key: '=', code: 'Equal', ctrlKey: true, altKey: true })),
       true,
-      'после закрытия Ctrl+= снова перехватывается',
+      'после закрытия Ctrl+Alt+= снова перехватывается',
     );
     assert.ok(
       store.state.canvasZoom > 1,

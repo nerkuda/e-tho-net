@@ -1220,13 +1220,20 @@ export function initKeyboard(): void {
  * `runAction`. В `when` привязки остаются только условия СОБЫТИЯ — у глобальных
  * команд таких нет, поэтому `when` не задаётся.
  *
- * `Ctrl++`/`Meta++` не дублируют `Ctrl+=`/`Meta+=`: на US/RU это одно
- * физическое нажатие (`Equal`), эквивалентные сочетания в наборе реестр
+ * `Ctrl+Alt++`/`Alt+Meta++` не дублируют `Ctrl+Alt+=`/`Alt+Meta+=`: на US/RU
+ * это одно физическое нажатие (`Equal`), эквивалентные сочетания в наборе реестр
  * отвергает. На раскладках с отдельной клавишей `+` (DE — `BracketRight`)
  * событие даёт `event.key === '+'`, и `keyVariants('+')` включает кандидат
- * `Equal`, поэтому `Ctrl+=` срабатывает и там — потери функциональности нет.
- * Настоящий `+` верхнего ряда приходит как `Ctrl+Shift+=`/`Meta+Shift+=`,
+ * `Equal`, поэтому `Ctrl+Alt+=` срабатывает и там — потери функциональности нет.
+ * Настоящий `+` верхнего ряда приходит как `Ctrl+Alt+Shift+=`/`Alt+Shift+Meta+=`,
  * numpad — `Add` (см. `chordCandidates`).
+ *
+ * **Почему `Ctrl+Alt+…` (ошибка 029452f3).** Прежние умолчания масштаба
+ * (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`) совпадали с акселераторами меню Electron по
+ * умолчанию (`zoomIn`/`zoomOut`/`resetZoom`): нажатие масштабировало окно, а не
+ * холст. Команды Electron остаются как есть, действия клиента уведены на
+ * `Ctrl+Alt+…`, а `Ctrl+=`/`Ctrl+-`/`Ctrl+0` освобождены платформе целиком —
+ * алиасов у клиента нет.
  */
 const GLOBAL_ACTIONS: readonly ActionDef[] = [
   {
@@ -1316,7 +1323,14 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
-    defaultChords: ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'],
+    defaultChords: [
+      'Ctrl+Alt+=',
+      'Ctrl+Alt+Shift+=',
+      'Ctrl+Alt+Add',
+      'Alt+Meta+=',
+      'Alt+Shift+Meta+=',
+      'Alt+Meta+Add',
+    ],
     // Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка 63967c21).
     enabled: canvasZoomAvailable,
   },
@@ -1326,7 +1340,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
-    defaultChords: ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
+    defaultChords: ['Ctrl+Alt+-', 'Ctrl+Alt+Subtract', 'Alt+Meta+-', 'Alt+Meta+Subtract'],
     enabled: canvasZoomAvailable,
   },
   {
@@ -1335,7 +1349,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
-    defaultChords: ['Ctrl+0', 'Meta+0'],
+    defaultChords: ['Ctrl+Alt+0', 'Alt+Meta+0'],
     enabled: canvasZoomAvailable,
   },
   // Панельное дерево рабочего стола (ТП 5, ADR 5480424c, требование b69d1740):

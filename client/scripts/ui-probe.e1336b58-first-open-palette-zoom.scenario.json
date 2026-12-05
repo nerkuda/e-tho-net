@@ -72,7 +72,7 @@
       "probe": "document.querySelector('[data-key=\"action:canvas.zoomIn\"]')?.dataset.available ?? null",
       "expect": "true"
     },
-    { "name": "zoom-query-1", "text": "Ctrl+=" },
+    { "name": "zoom-query-1", "text": "Ctrl+Alt+=" },
     {
       "name": "zoom-single-1",
       "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')))()",

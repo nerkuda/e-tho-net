@@ -10,9 +10,9 @@
  *  - занятость внутри области без дублей (`chordConflicts` пуст для каждой
  *    области);
  *  - реализованные конвенции пакета `ad2229fd` совпадают с реестром;
- *  - `Ctrl+K` и `Ctrl+1..9` не назначаются. `Ctrl+0` — единственное исключение:
- *    сброс масштаба холста (требование «Масштаб холста» 11a2f548), существующее
- *    умолчание `canvas.zoomReset`; конфликт двух требований зафиксирован здесь.
+ *  - `Ctrl+K` и `Ctrl+1..9` не назначаются; исключения нет — сброс масштаба
+ *    холста переведён на `Ctrl+Alt+0` (ошибка 029452f3), а `Ctrl+0` освобождён
+ *    командам зумирования Electron.
  *
  * Умолчания для конвенций, которых в коде нет (F7/Delete/Alt+Enter/Insert,
  * `Space`/`PgUp`/`PgDn` карты, `Ctrl+T`), реестр не получает: «висящих»
@@ -102,20 +102,15 @@ const CONVENTIONS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['panel.toggle', ['Space']],
   ['panel.collapse', ['Ctrl+ArrowUp', 'Meta+ArrowUp']],
   ['panel.expand', ['Ctrl+ArrowDown', 'Meta+ArrowDown']],
-  // Карта и масштаб.
-  ['canvas.zoomIn', ['Ctrl+=']],
-  ['canvas.zoomOut', ['Ctrl+-']],
-  ['canvas.zoomReset', ['Ctrl+0']],
+  // Карта и масштаб (ошибка 029452f3: Ctrl+Alt+… не конфликтует с зумом Electron).
+  ['canvas.zoomIn', ['Ctrl+Alt+=']],
+  ['canvas.zoomOut', ['Ctrl+Alt+-']],
+  ['canvas.zoomReset', ['Ctrl+Alt+0']],
   // Команды и диалоги.
   ['app.commandPalette', ['Ctrl+F1']],
   ['app.shortcutEditor', ['Ctrl+F2']],
   ['palette.configureShortcut', ['F2']],
 ];
-
-/** Исключение из запрета `Ctrl+цифра`: сброс масштаба холста. */
-const RESERVED_EXCEPTIONS: Readonly<Record<string, readonly string[]>> = {
-  'canvas.zoomReset': ['Ctrl+0'],
-};
 
 /** Нарушения запрета `Ctrl+K` и `Ctrl+1..9` в наборе действий. */
 function reservedViolations(
@@ -131,7 +126,6 @@ function reservedViolations(
       if (!parsed.mods.has('Ctrl') || parsed.mods.size !== 1) continue;
       const digit = /^[0-9]$/.test(parsed.key);
       if (!digit && parsed.key !== 'K') continue;
-      if ((RESERVED_EXCEPTIONS[action.id] ?? []).includes(chord)) continue;
       problems.push(`${action.id}: ${chord} — зарезервированное сочетание`);
     }
   }
@@ -184,7 +178,7 @@ describe('умолчания реестра по пакету конвенций
     }
   });
 
-  it('Ctrl+K и Ctrl+1..9 не назначаются (исключение — Ctrl+0 масштаба)', () => {
+  it('Ctrl+K и Ctrl+1..9 не назначаются (исключений нет — Ctrl+0 освобождён)', () => {
     registerAll();
     assert.deepEqual(reservedViolations(allActions()), []);
   });
@@ -197,8 +191,8 @@ describe('умолчания реестра по пакету конвенций
     ]);
     assert.deepEqual(
       reservedViolations([{ id: 'canvas.zoomReset', defaultChords: ['Ctrl+0'] }]),
-      [],
-      'исключение масштаба остаётся разрешённым',
+      ['canvas.zoomReset: Ctrl+0 — зарезервированное сочетание'],
+      'Ctrl+0 больше не исключение: он отдан зуму Electron (ошибка 029452f3)',
     );
   });
 });

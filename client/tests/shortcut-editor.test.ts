@@ -147,20 +147,20 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
     titleKey: 'shortcutEditor.group.canvasZoom',
     actions: [
       action('canvas.zoomIn', 'action.canvas.zoomIn', [
-        'Ctrl+=',
-        'Ctrl+Shift+=',
-        'Ctrl+Add',
-        'Meta+=',
-        'Shift+Meta+=',
-        'Meta+Add',
+        'Ctrl+Alt+=',
+        'Ctrl+Alt+Shift+=',
+        'Ctrl+Alt+Add',
+        'Alt+Meta+=',
+        'Alt+Shift+Meta+=',
+        'Alt+Meta+Add',
       ]),
       action('canvas.zoomOut', 'action.canvas.zoomOut', [
-        'Ctrl+-',
-        'Ctrl+Subtract',
-        'Meta+-',
-        'Meta+Subtract',
+        'Ctrl+Alt+-',
+        'Ctrl+Alt+Subtract',
+        'Alt+Meta+-',
+        'Alt+Meta+Subtract',
       ]),
-      action('canvas.zoomReset', 'action.canvas.zoomReset', ['Ctrl+0', 'Meta+0']),
+      action('canvas.zoomReset', 'action.canvas.zoomReset', ['Ctrl+Alt+0', 'Alt+Meta+0']),
     ],
   },
   {
@@ -740,10 +740,10 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     );
 
     const zoomIn = rowOf(backdrop, 'canvas.zoomIn');
-    assert.equal(textOf('[data-chords]', zoomIn), 'Ctrl++', 'основная — Ctrl++');
+    assert.equal(textOf('[data-chords]', zoomIn), 'Ctrl+Alt++', 'основная — Ctrl+Alt++');
     assert.equal(
       (zoomIn.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
       '«также» — остальные варианты набора без повтора основной',
     );
     // Двухстрочность (ревизия 2026-11-28, п. 2): комбинация — в первой строке,
@@ -767,10 +767,10 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     );
 
     const zoomOut = rowOf(backdrop, 'canvas.zoomOut');
-    assert.equal(textOf('[data-chords]', zoomOut), 'Ctrl+−', 'основная — Ctrl+−');
+    assert.equal(textOf('[data-chords]', zoomOut), 'Ctrl+Alt+−', 'основная — Ctrl+Alt+−');
     assert.equal(
       (zoomOut.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Num −`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Num −`,
       'numpad-вариант показан человекочитаемо',
     );
 
@@ -790,14 +790,14 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
   });
 
   it('частичная замена: переопределение меняет только основную комбинацию', () => {
-    keymap.setKeymapOverrides({ 'canvas.zoomIn': 'Ctrl+Alt+=' });
+    keymap.setKeymapOverrides({ 'canvas.zoomIn': 'Ctrl+Alt+Q' });
     openShortcutEditor();
     const backdrop = editorBackdrop();
     const row = rowOf(backdrop, 'canvas.zoomIn');
-    assert.equal(textOf('[data-chords]', row), 'Ctrl+Alt++', 'основная — пользовательская');
+    assert.equal(textOf('[data-chords]', row), 'Ctrl+Alt+Q', 'основная — пользовательская');
     assert.equal(
       (row.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
       'остальные варианты набора не изменились и видны',
     );
     assert.equal(row.dataset['custom'], 'true', 'строка помечена пользовательской');
@@ -902,7 +902,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', zoomRow), 'Ctrl+M', 'в строке видна новая основная');
     assert.equal(
       (zoomRow.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Shift++, Ctrl+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
       'Meta-двойники умолчаний в строке не показаны',
     );
     const jumpRow = rowOf(backdrop, 'panel.jump.plex');
@@ -910,11 +910,11 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     const jumpAlso = jumpRow.querySelector('[data-also]') as ShimElement;
     assert.equal(jumpAlso.hidden, true, 'двойник умолчания скрыт');
 
-    typeQuery(input, 'Ctrl+=');
+    typeQuery(input, 'Ctrl+Alt+=');
     assert.equal(
       rowsOf(backdrop).length,
       0,
-      'запрос снятой основной не находит масштаб через Meta+= умолчаний',
+      'запрос снятой основной не находит масштаб через Meta+Alt+= умолчаний',
     );
     typeQuery(input, 'Ctrl+P');
     assert.equal(
@@ -924,7 +924,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     );
 
     // Видимые варианты набора по-прежнему находятся.
-    typeQuery(input, 'Ctrl+Shift+=');
+    typeQuery(input, 'Ctrl+Alt+Shift+=');
     assert.deepEqual(
       rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
       ['action:canvas.zoomIn'],
@@ -989,7 +989,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     const input = searchOf(backdrop);
     const zoomTitle = t('action.canvas.zoomIn');
 
-    typeQuery(input, `${zoomTitle} Ctrl+Shift`);
+    typeQuery(input, `${zoomTitle} Ctrl+Alt+Shift`);
     assert.deepEqual(
       rowsOf(backdrop).map((row) => row.getAttribute('data-key')),
       ['action:canvas.zoomIn'],
@@ -1004,10 +1004,29 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
 
 describe('shortcut-editor: отображение сочетаний (платформа, numpad)', () => {
   it('Ctrl на Windows/Linux, Cmd на macOS; вторая форма в «также» не дублируется', () => {
-    const zoomIn = ['Ctrl+=', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Shift+Meta+=', 'Meta+Add'];
-    assert.deepEqual(displayChords(zoomIn, 'win32'), ['Ctrl++', 'Ctrl+Shift++', 'Ctrl+Num +']);
-    assert.deepEqual(displayChords(zoomIn, 'linux'), ['Ctrl++', 'Ctrl+Shift++', 'Ctrl+Num +']);
-    assert.deepEqual(displayChords(zoomIn, 'darwin'), ['Cmd++', 'Shift+Cmd++', 'Cmd+Num +']);
+    const zoomIn = [
+      'Ctrl+Alt+=',
+      'Ctrl+Alt+Shift+=',
+      'Ctrl+Alt+Add',
+      'Alt+Meta+=',
+      'Alt+Shift+Meta+=',
+      'Alt+Meta+Add',
+    ];
+    assert.deepEqual(displayChords(zoomIn, 'win32'), [
+      'Ctrl+Alt++',
+      'Ctrl+Alt+Shift++',
+      'Ctrl+Alt+Num +',
+    ]);
+    assert.deepEqual(displayChords(zoomIn, 'linux'), [
+      'Ctrl+Alt++',
+      'Ctrl+Alt+Shift++',
+      'Ctrl+Alt+Num +',
+    ]);
+    assert.deepEqual(displayChords(zoomIn, 'darwin'), [
+      'Alt+Cmd++',
+      'Alt+Shift+Cmd++',
+      'Alt+Cmd+Num +',
+    ]);
     assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'win32'), ['Ctrl+B'], 'Ctrl-форма');
     assert.deepEqual(displayChords(['Ctrl+B', 'Meta+B'], 'darwin'), ['Cmd+B'], 'Cmd-форма');
     assert.equal(formatChord('Ctrl+Shift+=', 'win32'), 'Ctrl+Shift++');
