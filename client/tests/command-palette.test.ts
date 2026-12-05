@@ -103,6 +103,7 @@ const {
 const {
   buildPaletteEntries,
   capturePaletteState,
+  commandPaletteInternals,
   filterPaletteEntries,
   openCommandPalette,
   paletteQueryWords,
@@ -265,6 +266,9 @@ beforeEach(() => {
   keymap.setKeymapOverrides({});
   keymap.keymapInternals.reset();
   actionRegistryInternals.reset();
+  // Память последней выполненной команды — модульная (задача fd7a27f7):
+  // модуль импортируется один раз, состояние протекает между тестами.
+  commandPaletteInternals.reset();
   // Действие самой палитры (F2) модуль регистрирует при загрузке; реестр
   // сбрасывается между проверками, поэтому регистрируем его здесь повторно.
   registerPaletteActions();
@@ -987,5 +991,239 @@ describe('command-palette: поверхность команд редактор�
 
     host.focus();
     (globalThis as any).__editorHosts = [];
+  });
+});
+
+/**
+ * Память последней выполненной команды (задача fd7a27f7, сценарий db46d086,
+ * элемент 659a4261): при повторном открытии палитры с пустым запросом
+ * выделение — на команде, исполненной последней в этом сеансе, строка подведена
+ * в видимую область. Память меняет только действительно исполненная команда
+ * (`execute` вернул `true`); стрелки, `Escape` и `F2` — нет.
+ */
+describe('command-palette: память последней выполненной команды (задача fd7a27f7)', () => {
+  /** Выполнить команду из палитры: поиск по названию, Enter, палитра закрыта. */
+  function runFromPalette(
+    actionId: string,
+    title: string,
+    execute: (actionId: string) => boolean,
+    panel: PaletteState['panel'] = null,
+  ): void {
+    openCommandPalette({ panel, platform: '', execute });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, title);
+    assert.ok(rowOf(backdrop, actionId) !== null, `строка ${actionId} нашлась поиском`);
+    pressInSearch(input, 'Enter');
+    assert.equal(backdrops().length, 0, 'команда исполнена, палитра закрыта');
+  }
+
+  /** Текущая строка списка (по `aria-selected`). */
+  function currentRow(backdrop: ShimElement): ShimElement | undefined {
+    return rowsOf(backdrop).find((row) => row.getAttribute('aria-selected') === 'true');
+  }
+
+  it('повторное открытие выделяет последнюю исполненную команду и подводит её в видимую область', () => {
+    runFromPalette('app.settings', t('userMenu.settings'), () => true);
+
+    const revealed: string[] = [];
+    const proto = ShimElement.prototype as unknown as { scrollIntoView: () => void };
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: ShimElement): void {
+      revealed.push(this.id);
+    };
+    try {
+      openCommandPalette({ platform: '', execute: () => true });
+      const backdrop = paletteBackdrop();
+      assert.notEqual(
+        rowsOf(backdrop)[0]?.getAttribute('data-key'),
+        'action:app.settings',
+        'запомненная команда — не первая строка: выделение по памяти отличимо от прежнего',
+      );
+      const row = rowOf(backdrop, 'app.settings');
+      assert.equal(
+        row?.getAttribute('aria-selected'),
+        'true',
+        'выделение — на последней исполненной команде',
+      );
+      assert.equal(
+        searchOf(backdrop).getAttribute('aria-activedescendant'),
+        row?.id,
+        'строка объявлена полю поиска',
+      );
+      assert.ok(
+        revealed.includes(row?.id ?? ''),
+        'строка подведена в видимую область (nav.setCurrent с reveal)',
+      );
+    } finally {
+      proto.scrollIntoView = original;
+    }
+  });
+
+  it('двойной клик тоже запоминает исполненную команду (ошибка 8c7d5990)', () => {
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    typeQuery(searchOf(backdrop), t('userMenu.settings'));
+    const row = rowOf(backdrop, 'app.settings');
+    assert.ok(row !== null, 'строка действия есть в списке');
+    row!.parent!.emit('dblclick', { target: row, preventDefault: () => undefined });
+    assert.equal(backdrops().length, 0, 'двойной клик исполнил и закрыл палитру');
+
+    openCommandPalette({ platform: '', execute: () => true });
+    assert.equal(
+      currentRow(paletteBackdrop())?.getAttribute('data-key'),
+      'action:app.settings',
+      'выделение — на команде, исполненной двойным кликом',
+    );
+  });
+
+  it('стрелки, Escape и F2 выбор не меняют', () => {
+    runFromPalette('app.settings', t('userMenu.settings'), () => true);
+
+    // Стрелки и Escape: ушли с запомненной строки и закрыли палитру.
+    openCommandPalette({ platform: '', execute: () => true });
+    const input = searchOf(paletteBackdrop());
+    pressInSearch(input, 'ArrowDown');
+    pressInSearch(input, 'ArrowDown');
+    pressThroughDispatcher({
+      key: 'Escape',
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: body(),
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    assert.equal(backdrops().length, 0, 'Escape закрыл палитру');
+
+    // F2 на другой строке: редактор открыт и закрыт без записи.
+    const configured: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: () => true,
+      configure: (actionId) => configured.push(actionId),
+    });
+    const f2Input = searchOf(paletteBackdrop());
+    pressInSearch(f2Input, 'ArrowDown');
+    pressInSearch(f2Input, 'F2');
+    assert.equal(configured.length, 1, 'F2 открыл редактор на текущей строке');
+    assert.notEqual(configured[0], 'app.settings', 'F2 был не на запомненной строке');
+    f2Input.focus(); // редактор закрыт без записи — возврат фокуса
+    pressThroughDispatcher({
+      key: 'Escape',
+      repeat: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: body(),
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    assert.equal(backdrops().length, 0, 'палитра закрыта');
+
+    openCommandPalette({ platform: '', execute: () => true });
+    assert.equal(
+      currentRow(paletteBackdrop())?.getAttribute('data-key'),
+      'action:app.settings',
+      'память осталась на последней исполненной команде',
+    );
+  });
+
+  it('неисполненная команда (execute вернул false) память не меняет', () => {
+    runFromPalette('app.settings', t('userMenu.settings'), () => true);
+
+    openCommandPalette({ platform: '', execute: () => false });
+    const input = searchOf(paletteBackdrop());
+    typeQuery(input, t('action.panel.jump.editor'));
+    pressInSearch(input, 'Enter');
+    assert.equal(backdrops().length, 0, 'палитра закрылась, но исполнение не состоялось');
+
+    openCommandPalette({ platform: '', execute: () => true });
+    assert.equal(
+      currentRow(paletteBackdrop())?.getAttribute('data-key'),
+      'action:app.settings',
+      'выбор не изменился',
+    );
+  });
+
+  it('запомненная команда недоступна — выделение на ней, Enter показывает причину', () => {
+    (globalThis as any).__commentField.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    runFromPalette('comment.bold', t('comment.cmd.bold'), () => true, 'editor');
+
+    // Контекст правки ушёл: команда осталась в списке, но стала недоступной.
+    (globalThis as any).__commentFieldMode = 'view';
+    openCommandPalette({ panel: 'editor', platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    const row = rowOf(backdrop, 'comment.bold');
+    assert.equal(row?.dataset['available'], 'false', 'команда сейчас недоступна');
+    assert.equal(row?.getAttribute('aria-selected'), 'true', 'выделение всё равно на ней');
+
+    pressInSearch(searchOf(backdrop), 'Enter');
+    assert.equal(backdrops().length, 1, 'палитра не закрыта');
+    assert.equal(
+      footerTextOf(backdrop),
+      t('commandPalette.enterUnavailable'),
+      'причина отказа — в футере',
+    );
+  });
+
+  it('запомненной команды нет в списке поверхности — первая строка', () => {
+    (globalThis as any).__commentField.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    runFromPalette('comment.bold', t('comment.cmd.bold'), () => true, 'editor');
+
+    // Другая поверхность: команды области комментария в списке нет вовсе.
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    assert.equal(rowOf(backdrop, 'comment.bold'), null, 'команды нет в списке');
+    assert.equal(
+      currentRow(backdrop)?.getAttribute('data-key'),
+      rowsOf(backdrop)[0]?.getAttribute('data-key'),
+      'выделена первая строка',
+    );
+  });
+
+  it('перерисовка открытой палитры не переставляет выделение по памяти (требование 9086c92d)', () => {
+    runFromPalette('app.settings', t('userMenu.settings'), () => true);
+
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    pressInSearch(searchOf(backdrop), 'ArrowDown');
+    const before = currentRow(backdrop);
+    assert.ok(before !== undefined, 'текущая строка есть');
+    assert.notEqual(
+      before?.getAttribute('data-key'),
+      'action:app.settings',
+      'пользователь ушёл с запомненной строки',
+    );
+
+    try {
+      // Поздний ответ Keyboard API — пересборка строк открытой палитры.
+      chordLabelInternals.setLayoutMap(new Map([['KeyE', 'y']]));
+      assert.equal(
+        currentRow(backdrop)?.getAttribute('data-key'),
+        before?.getAttribute('data-key'),
+        'перерисовка сохранила строку пользователя',
+      );
+    } finally {
+      chordLabelInternals.resetLayout();
+    }
+  });
+
+  it('сброс памяти (перезапуск клиента) — выделение на первой строке', () => {
+    runFromPalette('app.settings', t('userMenu.settings'), () => true);
+    commandPaletteInternals.reset();
+
+    openCommandPalette({ platform: '', execute: () => true });
+    const backdrop = paletteBackdrop();
+    assert.equal(
+      currentRow(backdrop)?.getAttribute('data-key'),
+      rowsOf(backdrop)[0]?.getAttribute('data-key'),
+      'память пуста — первая строка',
+    );
   });
 });
