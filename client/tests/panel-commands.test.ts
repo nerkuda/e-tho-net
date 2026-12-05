@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { after, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, beforeEach, describe, it } from 'node:test';
 
 import ts from 'typescript';
 
@@ -23,6 +23,10 @@ import {
   registerFilterPanelCommands,
   unregisterFilterPanelCommands,
 } from '../src/renderer/lib/filter-panel-commands.js';
+import {
+  setScreenThoughtSource,
+  setScreenThoughtTitle,
+} from '../src/renderer/lib/screen-thought-source.js';
 import { initKbdNav, resetCanvasCursor, setCursor } from '../src/renderer/canvas/kbd-nav.js';
 import {
   declarePanel,
@@ -600,5 +604,61 @@ describe('panel-commands: безопасный отказ тел', () => {
     for (const id of [...THOUGHT_COMMANDS, 'filter.newTyped', 'thought.findOnMap']) {
       assert.equal(panelCommandInternals.run(id), false, `${id}: отказ до побочного эффекта`);
     }
+  });
+});
+
+describe('panel-commands: имя адресата из кэша строк «Структур» (4c0204f6)', () => {
+  /** Мысль под кареткой дерева — ВНЕ фокуса карты; имя ≠ идентификатор. */
+  const TARGET_ID = '6f0d4d4c-0000-4000-8000-0000000004c0';
+  const TARGET_NAME = 'Цель 4c0204f6';
+
+  afterEach(() => {
+    setScreenThoughtSource('structures', null);
+    setScreenThoughtTitle('structures', null);
+  });
+
+  /** Состояние: «Структуры» активны, фокус карты — ДРУГАЯ мысль. */
+  function structuresWithCaretOn(targetId: string): void {
+    store.update({
+      networkId: 'net-1',
+      activeView: 'structures',
+      focus: FOCUS,
+      structuresActiveThoughtId: null,
+      structuresActiveThought: null,
+      editorTarget: null,
+      selection: [],
+    } as never);
+    setScreenThoughtSource('structures', () => targetId);
+  }
+
+  it('каретка на мысли вне фокуса карты: подпись — имя из дерева, а не id', () => {
+    structuresWithCaretOn(TARGET_ID);
+    // Смонтированный экран «Структуры» зарегистрировал геттер имён строк.
+    setScreenThoughtTitle('structures', (id) => (id === TARGET_ID ? TARGET_NAME : null));
+
+    assert.equal(panelCommandInternals.currentThoughtId(), TARGET_ID, 'адресат — каретка');
+    assert.equal(
+      panelCommandInternals.currentThoughtTitle(),
+      TARGET_NAME,
+      'диалог команды обязан назвать мысль её именем',
+    );
+    assert.notEqual(panelCommandInternals.currentThoughtTitle(), TARGET_ID, 'id именем не подставляется');
+    assert.notEqual(
+      panelCommandInternals.currentThoughtTitle(),
+      FOCUS.focused.title,
+      'имя фокуса карты (другой мысли) не подставляется',
+    );
+  });
+
+  it('кэш дерева мысль не знает — остаётся id, имя чужой мысли фокуса не берётся', () => {
+    structuresWithCaretOn(TARGET_ID);
+    setScreenThoughtTitle('structures', () => null);
+
+    assert.equal(
+      panelCommandInternals.currentThoughtTitle(),
+      TARGET_ID,
+      'неизвестное имя подписывается id (контракт 89964a9b)',
+    );
+    assert.notEqual(panelCommandInternals.currentThoughtTitle(), FOCUS.focused.title);
   });
 });

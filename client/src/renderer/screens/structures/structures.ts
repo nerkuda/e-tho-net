@@ -39,7 +39,7 @@ import { currentThoughtId } from '../../history.js';
 import { ELLIPSE_INSIDE } from '../../lib/pure.js';
 import { resolveLinkTypeVisual } from '../../lib/type-tree.js';
 import { addNeighborsOf, toggleSelection } from '../../selection/selection.js';
-import { setScreenThoughtSource } from '../../lib/screen-thought-source.js';
+import { setScreenThoughtSource, setScreenThoughtTitle } from '../../lib/screen-thought-source.js';
 import { focusThoughtOnMap } from '../active-view.js';
 import { div, el, setTooltip, span } from '../../lib/dom.js';
 import { etn } from '../../lib/etn.js';
@@ -767,6 +767,17 @@ export function structuresThoughtSource(): string | null {
   return store.state.structuresActiveThoughtId ?? currentThoughtId();
 }
 
+/**
+ * Имя мысли из кэша строк дерева «Структур» (ошибка 4c0204f6): подписи
+ * диалогов команд мысли и «Событий» обязаны называть мысль её именем, а не
+ * идентификатором. Кэш `refs` заполняется загрузкой результатов и раскрытием
+ * соседей; экран регистрирует геттер рядом со своим источником мысли — команда
+ * панели спрашивает его для ТЕКУЩЕГО вида. Неизвестная мысль — `null`.
+ */
+export function structuresThoughtTitle(id: string): string | null {
+  return refs.get(id)?.title ?? null;
+}
+
 export function mountStructures(hostEl: HTMLElement): () => void {
   host = hostEl;
   host.replaceChildren();
@@ -836,6 +847,8 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   // ВЫДЕЛЕННУЮ здесь мысль (общее выделение → открытая мысль → история визитов),
   // а не мысль в фокусе карты.
   setScreenThoughtSource('structures', structuresThoughtSource);
+  // Имена загруженных строк — для подписей диалогов команд мысли (4c0204f6).
+  setScreenThoughtTitle('structures', structuresThoughtTitle);
 
   results.addEventListener('click', (event) => {
     // A click on the empty area drops the sticky link selection and returns
@@ -932,6 +945,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     filtersPanel.remove();
     screenPanel.remove();
     setScreenThoughtSource('structures', null);
+    setScreenThoughtTitle('structures', null);
     unmountFilterPanel();
     unsubscribe();
     structuresInvalidationUnsub?.();

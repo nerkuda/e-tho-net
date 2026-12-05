@@ -37,7 +37,7 @@ import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 import { hasOpenDialog } from './dialog.js';
 import { store } from '../state.js';
 import { currentThoughtId } from '../history.js';
-import { screenThoughtSource } from './screen-thought-source.js';
+import { screenThoughtSource, screenThoughtTitle } from './screen-thought-source.js';
 import {
   filterPanelCommandSet,
   type FilterPanelCommandSet,
@@ -75,10 +75,11 @@ function focusedThought(): { id: string; title: string } | null {
 
 /**
  * Имя мысли по id из известных источников. Открытая в редакторе мысль несёт
- * полную сущность, «Структуры» — `structuresActiveThought`, фокус карты —
- * собственное имя и соседей, а кэш облаков (`getRef`) покроет остальные
- * случаи. Неизвестное имя подписывается id — прежний контракт диалогов
- * (ошибка 89964a9b).
+ * полную сущность, «Структуры» — `structuresActiveThought` и кэш загруженных
+ * строк дерева (геттер вида в `screen-thought-source.ts`, ошибка 4c0204f6),
+ * фокус карты — собственное имя и соседей, а кэш облаков (`getRef`) покроет
+ * остальные случаи. Неизвестное имя подписывается id — прежний контракт
+ * диалогов (ошибка 89964a9b).
  */
 function thoughtTitle(id: string): string {
   const target = store.state.editorTarget;
@@ -89,6 +90,10 @@ function thoughtTitle(id: string): string {
   if (structuresThought !== null && structuresThought.id === id) {
     return structuresThought.title;
   }
+  // Имя из данных ТЕКУЩЕГО экрана: на «Структурах» это кэш строк дерева —
+  // команда, исполненная по каретке, называет мысль её именем (4c0204f6).
+  const screenTitle = screenThoughtTitle(store.state.activeView, id);
+  if (screenTitle !== null) return screenTitle;
   const focus = store.state.focus;
   if (focus !== null) {
     if (focus.focused.id === id) return focus.focused.title;
@@ -531,6 +536,10 @@ export const panelCommandInternals = {
   /** Адресат команд мысли в текущем виде (ошибка 6267e254). */
   currentThoughtId(): string | null {
     return currentThoughtIdForView();
+  },
+  /** Подпись адресата команд мысли — для тестов имён (ошибка 4c0204f6). */
+  currentThoughtTitle(): string | null {
+    return currentThought()?.title ?? null;
   },
   handlerIds(): readonly string[] {
     return Object.keys(PANEL_COMMAND_HANDLERS);

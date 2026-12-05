@@ -386,6 +386,31 @@ describe('заголовок диалога называет якорь, а не
     assert.ok(!title.includes('Мысль в фокусе'), 'имя фокуса не подставлено');
   });
 
+  it('openAddDialog с id вместо имени якоря читает имя у мысли (4c0204f6)', async () => {
+    const mod = await loadDialog();
+    store.update({ networkId: 'n1', focus: focusWith('Мысль в фокусе') });
+    // Команда панели не нашла имени и передала id в роли anchorTitle — это не
+    // имя: диалог обязан прочитать имя якоря, а не подписать им идентификатор.
+    const done = mod.openAddDialog({ anchorId: 'P2', anchorTitle: 'P2', direction: 'child' });
+    await settle();
+    const body = (globalThis as any).document.body as ShimElement;
+    const box = body.children.find((c) => c.className === 'dialog-backdrop')?.children[0];
+    const title = box?.querySelector('.dialog-title')?.textContent ?? '';
+    const footer = box?.children.find((c) => c.className.split(/\s+/).includes('dialog-footer'));
+    footer?.children
+      .find((c) => isUiButton(c) && !c.className.split(/\s+/).includes('ui-btn--primary'))
+      ?.click();
+    assert.equal(await done, undefined);
+    store.update({ networkId: null, focus: null });
+    assert.equal(
+      title,
+      'Добавить мысль (вниз к «Имя P2»)',
+      'id в роли имени заменён прочитанным именем якоря',
+    );
+    assert.ok(!title.includes('«P2»'), 'идентификатор именем не подставляется');
+    assert.ok(!title.includes('Мысль в фокусе'), 'имя фокуса не подставлено');
+  });
+
   it('направление берётся из эллипса: верхний даёт «вверх к якорю»', async () => {
     store.update({ focus: focusWith('Мысль в фокусе') });
     const ui = await openDialog({

@@ -245,7 +245,8 @@ export function mountAddDialog(): void {
  * suffix name the FOCUSED thought instead (ошибка c8bd4676). Out-of-canvas
  * callers that only know the anchor id (the sibling parent of «налево») get
  * the name read from the thought itself; if that read fails the suffix names
- * the id — never the focused thought (ошибка 89964a9b).
+ * the id — never the focused thought (ошибка 89964a9b). A caller that passed
+ * the id in place of an unknown name is treated the same way (ошибка 4c0204f6).
  */
 export async function openAddDialog(ctx: {
   anchorId: string | null;
@@ -267,8 +268,11 @@ export async function openAddDialog(ctx: {
   // Якорь вне холста приходит одним id (родитель «налево»): имя читаем у самой
   // мысли, и только при неудаче подписываем якорь его id. Подставлять имя
   // мысли в фокусе запрещено — диалог назвал бы не того родителя (89964a9b).
+  // Вызывающий мог сам не знать имени и передать id как имя (команда панели,
+  // ошибка 4c0204f6): идентификатор именем не считаем и читаем имя у мысли.
   let anchorTitle = ctx.anchorTitle;
-  if (ctx.anchorId !== null && anchorTitle === undefined) {
+  const titleIsId = anchorTitle !== undefined && ctx.anchorId !== null && anchorTitle === ctx.anchorId;
+  if (ctx.anchorId !== null && (anchorTitle === undefined || titleIsId)) {
     anchorTitle = (await readThoughtTitle(networkId, ctx.anchorId)) ?? ctx.anchorId;
     // Поздний ответ не должен открыть диалог для мысли прежней сети (класс a3151e33).
     if (store.state.networkId !== networkId) return;
