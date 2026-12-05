@@ -55,7 +55,7 @@ import {
 import { togglePinned } from '../pinned/pins.js';
 import { getRef } from '../canvas/canvas.js';
 import { getCanvasCaretThought } from '../canvas/kbd-nav.js';
-import { focusFromUi } from '../app.js';
+import { openThoughtInEditor } from '../editor/editor.js';
 
 /** Подсказка недоступности команд мысли: нужна текущая мысль. */
 const NEEDS_THOUGHT_HINT = 'commandPalette.needsThought';
@@ -409,13 +409,14 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
     void changeThoughtIcon(networkId, thought.id);
     return true;
   },
-  // Контекстное меню мысли без своего обработчика открывает мысль в редакторе:
-  // на карте — `focusFromUi`, на «Структурах» — `openStructuresThought` без
-  // смены вида. Оба пути — прежние функции экранов.
+  // «Добавить вложение» — единая последовательность со всеми входами команды
+  // (ошибка c0e28ac8): мысль-адресат открывается/показывается в редакторе,
+  // активна вкладка «Вложения», открыт диалог добавления. Адресат — по правилу
+  // ошибки 6267e254 (каретка вида, иначе открытая мысль).
   'thought.addAttachment': () => {
     const thought = currentThought();
     if (thought === null) return false;
-    openAttachmentTarget(thought.id);
+    openThoughtInEditor(thought.id, { tab: 'attachments', attachmentAdd: true });
     return true;
   },
   'thought.showEvents': () => {
@@ -473,20 +474,6 @@ const PANEL_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.f
   'filter.saved': () => runFilterPanelAction('openSaved'),
   'filter.commands': () => runFilterPanelAction('commands'),
 });
-
-/**
- * Открыть вложения мысли из палитры: на карте — прежний путь `focusFromUi`,
- * на «Структурах» — открытие мысли в редакторе без смены вида
- * (`openStructuresThought`). Модуль «Структур» грузится лениво: стартовый
- * бандл не тянет экран (обратный статический импорт замкнул бы цикл с app).
- */
-function openAttachmentTarget(id: string): void {
-  if (store.state.activeView === 'structures') {
-    void import('../screens/structures/structures.js').then((m) => m.openStructuresThought(id));
-    return;
-  }
-  focusFromUi(id);
-}
 
 /** Кнопка панели отбора текущего вида; `false` — панель не смонтирована. */
 function runFilterPanelAction(kind: keyof FilterPanelCommandSet): boolean {

@@ -133,7 +133,7 @@ import { rowSplitter } from './splitter.js';
 import { applyTabGroupClamp, setClampRoot } from './list-heights.js';
 import { registerCommentSections } from './comments.js';
 import { registerEditorTasksSection } from './tasks-panel.js';
-import { registerAttachmentsTab } from './attachments.js';
+import { openAttachmentsAddDialog, registerAttachmentsTab } from './attachments.js';
 import { registerPropertiesGroup } from './properties.js';
 import { registerLinksTab } from './links-tab.js';
 import { registerTabContainer } from '../lib/tab-containers.js';
@@ -434,9 +434,14 @@ export function openLinkInEditor(link: Link): void {
  * click on the thought already targeted (loaded or still in flight) is now a
  * no-op: same for re-clicking the focused thought while the editor already
  * follows the focus.
+ *
+ * Опции открытия (задача 3054fe86, ошибка c0e28ac8) применяются и к мысли,
+ * которая уже показана: команда «Добавить вложение» переводит на «Вложения» и
+ * открывает диалог даже у уже открытой мысли (прежний no-op не оставляет её
+ * без видимого результата).
  */
-export function openThoughtInEditor(id: string): void {
-  openThoughtTarget(id, { force: false });
+export function openThoughtInEditor(id: string, options: ThoughtEditorOpenOptions = {}): void {
+  openThoughtTarget(id, { force: false }, options);
 }
 
 /**
@@ -548,13 +553,62 @@ export function showEditorMainTab(): void {
 }
 
 /**
+ * Поставить отложенные переходы по опциям открытия мысли (задача 3054fe86,
+ * ошибка c0e28ac8). Один источник для {@link openThoughtTarget} и
+ * {@link setThoughtEditorTarget}: без `tab`/`revealPropertyId` обычный заход
+ * снимает переходы другого действия; `attachmentAdd` без `tab` выбирает
+ * «Вложения».
+ */
+function armOpenOptions(ownerId: string, options: ThoughtEditorOpenOptions): void {
+  const attachmentAdd = options.attachmentAdd === true;
+  pendingEditorReveal = {
+    ownerId,
+    tab: options.tab ?? (attachmentAdd ? 'attachments' : 'properties'),
+  };
+  pendingPropertyReveal =
+    options.revealPropertyId !== undefined
+      ? { ownerType: 'thought', ownerId, propertyId: options.revealPropertyId }
+      : null;
+  pendingAttachmentAdd = attachmentAdd ? { ownerType: 'thought', ownerId } : null;
+}
+
+/**
+ * Применить опции открытия к УЖЕ показанной мысли (no-op-пути входа): переход
+ * на вкладку и диалог добавления вложения обязаны состояться даже когда цель
+ * не менялась (ошибка c0e28ac8). Загруженность контекста и показ вкладки
+ * проверяет сам {@link applyPendingAttachmentAdd}; при мысли в загрузке запрос
+ * доживёт до отрисовки payload.
+ */
+function applyOpenOptionsNow(): void {
+  const live = currentEditorContext();
+  if (live === null || live.ownerType !== 'thought') return;
+  applyPendingEditorReveal(live);
+  applyPendingAttachmentAdd(live);
+}
+
+/**
  * Общее тело {@link openThoughtInEditor} и программного входа
  * {@link openRecordInEditor}. `force` обходит ОБА молчаливых no-op повторного
  * открытия (фокус и уже открытая та же мысль); публичный
  * `openThoughtInEditor` сохраняет прежнее no-op-поведение.
+ *
+ * `openOptions` — разовые действия после показа мысли (вкладка, строка свойства,
+ * диалог добавления вложения, задача 3054fe86 / ошибка c0e28ac8). Они ставятся
+ * отложенными ДО смены цели и применяются отрисовкой загруженного контекста;
+ * no-op-пути применяют их к уже показанной мысли сразу — иначе команда по
+ * открытой мысли молчала бы.
  */
-function openThoughtTarget(id: string, options: { force: boolean }): void {
+function openThoughtTarget(
+  id: string,
+  options: { force: boolean },
+  openOptions: ThoughtEditorOpenOptions = {},
+): void {
   const { force } = options;
+  const optionsGiven =
+    openOptions.tab !== undefined ||
+    openOptions.revealPropertyId !== undefined ||
+    openOptions.attachmentAdd === true;
+  if (optionsGiven) armOpenOptions(id, openOptions);
   const focusId = store.state.focus?.focused.id ?? null;
   // Программный вход по уже открытой мысли: переустановка цели сбросила бы её
   // payload и запустила лишнее перечитывание сущности, а с ним — пересборку
@@ -568,6 +622,7 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
       live.thought !== null
     ) {
       if (store.state.selectedLinkId !== null) store.update({ selectedLinkId: null });
+      if (optionsGiven) applyOpenOptionsNow();
       return;
     }
   }
@@ -581,6 +636,7 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
       // Метка в журнале нужна, чтобы такой клик не путали с зависанием
       // (ошибка 1656ef58: «клик без ответа» не имел пояснения).
       logUiEvent('ui.focus.noop', { id });
+      if (optionsGiven) applyOpenOptionsNow();
       return;
     }
     // Following the focus again: the halo/current-thought pointer is the
@@ -593,11 +649,13 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
       structuresActiveThoughtId: null,
       structuresActiveThought: null,
     });
+    if (optionsGiven) applyOpenOptionsNow();
     return;
   }
   const current = store.state.editorTarget;
   if (!force && current !== null && current.kind === 'thought' && current.id === id) {
     if (store.state.selectedLinkId !== null) store.update({ selectedLinkId: null });
+    if (optionsGiven) applyOpenOptionsNow();
     return;
   }
   // Visit history (0.5.5): the thought that WAS current leaves for the front
@@ -649,6 +707,15 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
         // целью: иначе «нависший» pending применился бы при следующем штатном
         // заходе в её «Дневник» (замечание приёмки П2, задача 666d1d00).
         dropPendingRecordFor(id);
+        // Так же снимаются разовые опции открытия этой мысли (ошибка
+        // c0e28ac8): иначе диалог вложения всплыл бы при следующем заходе.
+        dropPendingAttachmentAddFor(id);
+        if (pendingEditorReveal !== null && pendingEditorReveal.ownerId === id) {
+          pendingEditorReveal = null;
+        }
+        if (pendingPropertyReveal !== null && pendingPropertyReveal.ownerId === id) {
+          pendingPropertyReveal = null;
+        }
         store.update(previous);
       }
     });
@@ -673,10 +740,34 @@ export interface ThoughtEditorOpenOptions {
    * «Свойства»). Показ завершает собственное перечитывание строк панели.
    */
   revealPropertyId?: string;
+  /**
+   * Открыть штатный диалог добавления вложения после показа вкладки «Вложения»
+   * (ошибка c0e28ac8, решение заказчика 2026-12-05). Без `tab` вкладка
+   * выбирается «Вложения». Это единая последовательность команды
+   * `thought.addAttachment` для всех её входов: палитра, меню облачка карты,
+   * дерево «Структур», меню шапки редактора.
+   */
+  attachmentAdd?: boolean;
 }
 
 /** Отложенный программный переход на вкладку (задача 3054fe86). */
 let pendingEditorReveal: { ownerId: string; tab: EditorTabId } | null = null;
+
+/**
+ * Отложенный программный запрос диалога «Добавить вложение» (ошибка c0e28ac8).
+ * Снимается вкладкой «Вложения» после показа загруженного владельца (открыватель
+ * регистрирует сама панель, `attachments.ts`), неудачным открытием или уходом к
+ * другой сущности — иначе «нависший» запрос открыл бы диалог при следующем
+ * заходе в эту мысль.
+ */
+let pendingAttachmentAdd: { ownerType: 'thought' | 'link'; ownerId: string } | null = null;
+
+/** Снять отложенный запрос диалога вложения, если он принадлежит этой мысли. */
+function dropPendingAttachmentAddFor(ownerId: string): void {
+  if (pendingAttachmentAdd !== null && pendingAttachmentAdd.ownerId === ownerId) {
+    pendingAttachmentAdd = null;
+  }
+}
 
 /**
  * Отложенный показ строки свойства (задача 3054fe86): его забирает таблица
@@ -713,18 +804,22 @@ export async function setThoughtEditorTarget(
   thought: Thought,
   options: ThoughtEditorOpenOptions = {},
 ): Promise<void> {
-  if (options.tab !== undefined || options.revealPropertyId !== undefined) {
-    pendingEditorReveal = { ownerId: thought.id, tab: options.tab ?? 'properties' };
-    pendingPropertyReveal =
-      options.revealPropertyId !== undefined
-        ? { ownerType: 'thought', ownerId: thought.id, propertyId: options.revealPropertyId }
-        : null;
+  await noteThoughtWillOpen(thought.id);
+  // Опции ставятся ПОСЛЕ ожидания истории и ДО смены цели: render, случившийся
+  // на ожидании, ещё показывает прежнюю сущность и снял бы запрос вложения как
+  // «чужой» (ошибка c0e28ac8); между постановкой и store.update паузы нет.
+  if (
+    options.tab !== undefined ||
+    options.revealPropertyId !== undefined ||
+    options.attachmentAdd === true
+  ) {
+    armOpenOptions(thought.id, options);
   } else {
     // Обычный заход в мысль снимает отложенный переход другого действия.
     pendingEditorReveal = null;
     pendingPropertyReveal = null;
+    pendingAttachmentAdd = null;
   }
-  await noteThoughtWillOpen(thought.id);
   logUiEvent('ui.editor.opened', { id: thought.id, kind: 'thought' });
   store.update({
     editorTarget: { kind: 'thought', id: thought.id, thought },
@@ -739,7 +834,9 @@ export async function setThoughtEditorTarget(
     liveRenderedKey.ownerId === thought.id &&
     String(liveRenderedKey.version ?? '') === String(thought.version)
   ) {
-    applyPendingEditorReveal(currentEditorContext());
+    const ctx = currentEditorContext();
+    applyPendingEditorReveal(ctx);
+    applyPendingAttachmentAdd(ctx);
   }
 }
 
@@ -1761,6 +1858,26 @@ function applyPendingEditorReveal(ctx: EditorContext | null): void {
 }
 
 /**
+ * Применить отложенный запрос диалога «Добавить вложение» ПОСЛЕ показа вкладки
+ * «Вложения» нужного владельца (ошибка c0e28ac8). Диалог открывает сама
+ * собранная панель вложений (её открыватель), поэтому запрос снимается только
+ * при успехе; ждём ЗАГРУЖЕННЫЙ контекст — диалог должен встать над карточкой
+ * мысли, а не над плейсхолдером загрузки. Уход к другой сущности отменяет
+ * запрос: «нависший» диалог не должен всплыть при следующем заходе.
+ */
+function applyPendingAttachmentAdd(ctx: EditorContext | null): void {
+  const pending = pendingAttachmentAdd;
+  if (pending === null || ctx === null) return;
+  if (ctx.ownerType !== pending.ownerType || ctx.ownerId !== pending.ownerId) {
+    pendingAttachmentAdd = null;
+    return;
+  }
+  if (!ctxLoaded(ctx) || shownTab !== 'attachments') return;
+  if (!openAttachmentsAddDialog(pending.ownerType, pending.ownerId)) return;
+  pendingAttachmentAdd = null;
+}
+
+/**
  * Drops the given cached panes so they rebuild from the current `ctx` on next
  * activation. If the shown tab was dropped it is re-displayed right away, so
  * the user sees the new content without switching tabs. Panes outside the list
@@ -2266,6 +2383,7 @@ async function render(): Promise<void> {
     // Цель та же: дешёвый путь. Отложенный переход (задача 3054fe86) обязан
     // примениться и здесь — например, повторный клик по тому же свойству.
     applyPendingEditorReveal(ctx);
+    applyPendingAttachmentAdd(ctx);
     return;
   }
 
@@ -2333,6 +2451,7 @@ async function render(): Promise<void> {
   if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) {
     patchHeader(ctx);
     applyPendingEditorReveal(ctx);
+    applyPendingAttachmentAdd(ctx);
     return;
   }
   // Another entity of the same kind, or the loading→loaded transition of the
@@ -2390,6 +2509,7 @@ function renderRetarget(ctx: EditorContext): void {
   refreshTabCounts(ctx);
   displayTab(shownTab);
   applyPendingEditorReveal(ctx);
+  applyPendingAttachmentAdd(ctx);
 
   // Different entity → different content: no scroll to preserve.
   scrollBox.scrollTop = 0;
@@ -2651,6 +2771,7 @@ function renderFull(ctx: EditorContext | null): void {
   // предпочтение в L4 не перезаписывается.
   displayInitialTab(tabs);
   applyPendingEditorReveal(ctx);
+  applyPendingAttachmentAdd(ctx);
 
   if (refocus !== null) restoreEditorFocus(refocus, scrollBox);
 }
@@ -3469,8 +3590,9 @@ function focusOnMapFromMenu(focusOnMap: (id: string) => Promise<void>, thoughtId
  * команд. Отличия контекста:
  *
  * - команды открытия нет — мысль уже открыта в редакторе;
- * - «Добавить вложение» ведёт не в редактор (он и так открыт), а на вкладку
- *   «Вложения» этой мысли;
+ * - «Добавить вложение» ведёт на вкладку «Вложения» этой мысли и сразу
+ *   открывает диалог добавления — та же последовательность, что у палитры,
+ *   меню облачка и дерева «Структур» (ошибка c0e28ac8);
  * - «В фокус» ставит мысль в фокус холста И показывает экран «Карта мыслей»
  *   (общий помощник `focusThoughtOnMap`) — иначе команда с другого экрана
  *   («Структуры», «Хроника», «События») не даёт видимого результата.
@@ -3496,16 +3618,12 @@ async function openThoughtActionsMenu(thought: Thought, anchor: HTMLButtonElemen
     {
       hideOpenCommand: true,
       focusHandler: () => focusOnMapFromMenu(focusThoughtOnMap, thought.id),
-      attachmentHandler: (id) => {
-        // Мысль уже открыта в редакторе: «Добавить вложение» ведёт прямо на её
-        // вкладку «Вложения». Для чужой мысли (или если вкладки нет — например,
-        // редактор показывает связь) открываем её в редакторе, как на холсте.
-        if (id === thought.id && tabButtons.has('attachments')) {
-          activateEditorTab('attachments');
-          return;
-        }
-        openThoughtInEditor(id);
-      },
+      // «Добавить вложение» — та же последовательность, что у всех входов
+      // команды (ошибка c0e28ac8): мысль показывается в редакторе, активна
+      // вкладка «Вложения», открыт диалог добавления. Для уже открытой мысли
+      // это делает no-op-путь `openThoughtInEditor` с опциями.
+      attachmentHandler: (id) =>
+        openThoughtInEditor(id, { tab: 'attachments', attachmentAdd: true }),
     },
   );
 }

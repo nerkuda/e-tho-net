@@ -1,0 +1,122 @@
+{
+  "name": "c0e28ac8-add-attachment-structures",
+  "description": "Экран «Структуры»: команда «Добавить вложение» из палитры обязана открыть мысль-адресата (каретка дерева) в редакторе, показать вкладку «Вложения» и открыть диалог добавления вложения (ошибка c0e28ac8). HOME открыта в редакторе (гало), каретка дерева переведена на дочернюю мысль. До фикса мысль открывалась, но вкладка «Вложения» и диалог не появлялись. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.c0e28ac8-add-attachment-structures.scenario.json --server-language ru (и en).",
+  "timeout": 240000,
+  "texts": {
+    "addAttachment": {
+      "ru": "Добавить вложение",
+      "en": "Add attachment"
+    },
+    "attachmentsTab": {
+      "ru": "Вложения",
+      "en": "Attachments"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    { "name": "to-structures", "key": "2", "modifiers": ["alt", "shift"] },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    { "name": "structures-jump-tree", "key": "P", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "structures-tree-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    { "name": "structures-caret-first", "key": "ArrowDown" },
+    { "name": "structures-expand-root", "key": "ArrowDown", "modifiers": ["ctrl"] },
+    {
+      "name": "structures-rows-two",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length >= 2"
+    },
+    { "name": "structures-to-first", "key": "Home" },
+    { "name": "structures-open-home", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "structures-home-halo",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures .st-cloud.halo[data-id=\"{{homeId}}\"]') !== null"
+    },
+    { "name": "structures-caret-child", "key": "ArrowDown" },
+    {
+      "name": "structures-caret-on-child",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures .kbd-cursor[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "structures-frames-before",
+      "probe": "(() => ({ open: document.querySelector('.structures .st-cloud.halo')?.dataset.id ?? null, caret: document.querySelector('.structures .kbd-cursor')?.dataset.id ?? null }))()",
+      "expect": { "open": "{{homeId}}", "caret": "{{thoughtId}}" }
+    },
+    {
+      "name": "structures-palette-open",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "structures-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "structures-focus-search", "click": ".command-palette-search" },
+    { "name": "structures-query-add-attachment", "text": "{{text:addAttachment}}" },
+    {
+      "name": "structures-add-attachment-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:thought.addAttachment\"]') !== null"
+    },
+    {
+      "name": "structures-add-attachment-available",
+      "probe": "document.querySelector('[data-key=\"action:thought.addAttachment\"]')?.dataset.available ?? null",
+      "expect": "true"
+    },
+    {
+      "name": "structures-run-add-attachment",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13 }
+    },
+    {
+      "name": "structures-add-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "structures-add-attachment-fact",
+      "probe": "(() => {\n  const name = (el) => {\n    const t = el === null ? null : el.querySelector('.cloud-title');\n    return t === null ? '' : (t.getAttribute('title') || t.textContent || '');\n  };\n  const child = document.querySelector('.structures .st-cloud[data-id=\"{{thoughtId}}\"]');\n  const editorTitle = document.querySelector('.editor-title-input')?.value ?? '';\n  return {\n    halo: document.querySelector('.structures .st-cloud.halo')?.dataset.id ?? null,\n    editorShowsChild: editorTitle !== '' && editorTitle === name(child),\n    activeTab: document.querySelector('.editor-tab.active .editor-tab-title')?.textContent ?? '',\n    attachmentPane: document.querySelector('.attachments-tab') !== null,\n    dialogTitle: document.querySelector('.dialog-title')?.textContent ?? '',\n  };\n})()",
+      "expect": {
+        "halo": "{{thoughtId}}",
+        "editorShowsChild": true,
+        "activeTab": "{{text:attachmentsTab}}",
+        "attachmentPane": true,
+        "dialogTitle": "{{text:addAttachment}}"
+      }
+    },
+    { "name": "structures-add-dialog-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "structures-add-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    }
+  ]
+}

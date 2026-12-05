@@ -325,6 +325,54 @@ function buildAttachmentsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): H
 }
 
 /**
+ * Открыватель диалога «Добавить вложение» СОБРАННОЙ панели «Вложения» (ошибка
+ * c0e28ac8): регистрируется панелью вкладки редактора на сборке и снимается на
+ * её dispose. Нужен программному входу команды `thought.addAttachment`, когда
+ * вкладка уже собрана/показана, — диалог тот же (`openAddDialog` панели), без
+ * повторной сборки и без второго экземпляра формы. У публикации (панель без
+ * `lifecycle`) регистрации нет: программный вход ведёт только мысль/связь.
+ */
+let addDialogOpener: {
+  ownerType: AttachmentOwnerType;
+  ownerId: string;
+  open: () => void;
+} | null = null;
+
+/** Регистрирует (`open` задан) или снимает открыватель панели этого владельца. */
+function setAddDialogOpener(
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+  open: (() => void) | null,
+): void {
+  if (open === null) {
+    // Снимает только СВОЙ открыватель: панель прежней сборки не должна гасить
+    // открыватель уже собранной новой (dispose старой идёт до её сборки).
+    if (addDialogOpener?.ownerType === ownerType && addDialogOpener.ownerId === ownerId) {
+      addDialogOpener = null;
+    }
+    return;
+  }
+  addDialogOpener = { ownerType, ownerId, open };
+}
+
+/**
+ * Открыть диалог добавления вложения у ПОКАЗАННОЙ панели «Вложения» этого
+ * владельца (ошибка c0e28ac8). `false` — панель не собрана (или собрана для
+ * другого владельца): отложенный запрос остаётся ждать показа вкладки.
+ */
+export function openAttachmentsAddDialog(
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+): boolean {
+  const opener = addDialogOpener;
+  if (opener === null || opener.ownerType !== ownerType || opener.ownerId !== ownerId) {
+    return false;
+  }
+  opener.open();
+  return true;
+}
+
+/**
  * Строит панель «Вложения» для ЛЮБОГО вида владельца (мысль / связь /
  * публикация, 0.11.1, задача b02ef1cf): общий список, drag&drop, диалог
  * добавления и встроенный просмотрщик. Мысле-специфичные пункты меню
@@ -340,6 +388,11 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   const lifecycle = opts.lifecycle;
   const networkId = requireNetworkId();
   const root = div('attachments-tab');
+  // Программный вход «Добавить вложение» (ошибка c0e28ac8): панель вкладки
+  // редактора отдаёт каркасу свой открыватель — диалог тот же, что у кнопки
+  // «Добавить вложение» (общий `openAddDialog` ниже). Регистрация до объявления
+  // функции работает через подъём объявления.
+  if (lifecycle !== undefined) setAddDialogOpener(ownerType, ownerId, openAddDialog);
   /**
    * Гаснет ключ списка вложений владельца (кэш-путь слоя, G4): подписчики —
    * эта панель и бейдж вкладки — перечитывают набор. Своего realtime-эха у
@@ -501,6 +554,8 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     retryStop?.();
     retryStop = null;
     listNav.destroy();
+    // Открыватель принадлежал этой сборке панели (ошибка c0e28ac8).
+    setAddDialogOpener(ownerType, ownerId, null);
   });
 
   /** Renders the attachment list. */

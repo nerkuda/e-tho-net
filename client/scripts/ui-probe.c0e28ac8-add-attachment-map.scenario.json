@@ -1,0 +1,115 @@
+{
+  "name": "c0e28ac8-add-attachment-map",
+  "description": "Карта мыслей: команда «Добавить вложение» из палитры обязана открыть мысль-адресата (каретка HOME) в редакторе, показать вкладку «Вложения» и открыть диалог добавления вложения (ошибка c0e28ac8). До фикса команда только выделяла мысль: редактор оставался на «Пробе стенда» (класс «Основное»), вкладка и диалог не появлялись. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.c0e28ac8-add-attachment-map.scenario.json --server-language ru (и en).",
+  "timeout": 240000,
+  "texts": {
+    "addAttachment": {
+      "ru": "Добавить вложение",
+      "en": "Add attachment"
+    },
+    "attachmentsTab": {
+      "ru": "Вложения",
+      "en": "Attachments"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "child-cloud-rendered",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "map-open-child-in-editor",
+      "click": { "selector": ".canvas .cloud[data-id=\"{{thoughtId}}\"]", "at": [30, 12] }
+    },
+    {
+      "name": "map-child-halo",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas .cloud.halo[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "map-editor-shows-child",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    { "name": "map-caret-step", "key": "ArrowUp" },
+    {
+      "name": "map-caret-on-home",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas .cloud.kbd-cursor[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "map-frames-before",
+      "probe": "(() => ({ open: document.querySelector('.canvas .cloud.halo')?.dataset.id ?? null, caret: document.querySelector('.canvas .cloud.kbd-cursor')?.dataset.id ?? null }))()",
+      "expect": { "open": "{{thoughtId}}", "caret": "{{homeId}}" }
+    },
+    {
+      "name": "map-palette-open",
+      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "map-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "map-focus-search", "click": ".command-palette-search" },
+    { "name": "map-query-add-attachment", "text": "{{text:addAttachment}}" },
+    {
+      "name": "map-add-attachment-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:thought.addAttachment\"]') !== null"
+    },
+    {
+      "name": "map-add-attachment-available",
+      "probe": "document.querySelector('[data-key=\"action:thought.addAttachment\"]')?.dataset.available ?? null",
+      "expect": "true"
+    },
+    {
+      "name": "map-run-add-attachment",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13 }
+    },
+    {
+      "name": "map-add-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "map-add-attachment-fact",
+      "probe": "(() => {\n  const name = (el) => {\n    const t = el === null ? null : el.querySelector('.cloud-title');\n    return t === null ? '' : (t.getAttribute('title') || t.textContent || '');\n  };\n  const home = document.querySelector('.canvas .cloud[data-id=\"{{homeId}}\"]');\n  const editorTitle = document.querySelector('.editor-title-input')?.value ?? '';\n  return {\n    open: document.querySelector('.canvas .cloud.halo')?.dataset.id ?? null,\n    editorShowsHome: editorTitle !== '' && editorTitle === name(home),\n    activeTab: document.querySelector('.editor-tab.active .editor-tab-title')?.textContent ?? '',\n    attachmentPane: document.querySelector('.attachments-tab') !== null,\n    dialogTitle: document.querySelector('.dialog-title')?.textContent ?? '',\n  };\n})()",
+      "expect": {
+        "open": "{{homeId}}",
+        "editorShowsHome": true,
+        "activeTab": "{{text:attachmentsTab}}",
+        "attachmentPane": true,
+        "dialogTitle": "{{text:addAttachment}}"
+      }
+    },
+    { "name": "map-add-dialog-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "map-add-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    }
+  ]
+}

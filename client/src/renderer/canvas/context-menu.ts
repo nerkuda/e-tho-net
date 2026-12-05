@@ -54,7 +54,11 @@ import {
 } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
 import { isPinned, togglePinned } from '../pinned/pins.js';
-import { reflectLinkUpdate, reflectThoughtUpdate } from '../editor/editor.js';
+import {
+  openThoughtInEditor,
+  reflectLinkUpdate,
+  reflectThoughtUpdate,
+} from '../editor/editor.js';
 import { applyCommentTemplateIfEmpty } from '../lib/comment-template.js';
 import { errText } from '../lib/dom.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
@@ -303,7 +307,12 @@ export interface ThoughtMenuOptions {
   hideSelectionCommand?: boolean;
   /** Куда открывать мысль вне холста. Без обработчика — фокус холста. */
   openHandler?: (id: string) => void;
-  /** Куда ведёт «Добавить вложение» (редактор: вкладка «Вложения» мысли). */
+  /**
+   * Переопределить назначение «Добавить вложение». По умолчанию команда ведёт
+   * единой последовательностью (ошибка c0e28ac8): мысль открывается или
+   * показывается в редакторе, активна вкладка «Вложения», открыт диалог
+   * добавления. Свой обработчик нужен только контексту с особым назначением.
+   */
   attachmentHandler?: (id: string) => void;
   findOnMapHandler?: (id: string) => void;
   /**
@@ -604,18 +613,20 @@ export function buildThoughtMenuItems(
     ),
     menuAction(t('contextMenu.editType'), () => void pickTypeForThought(networkId, target.id)),
     menuAction(t('contextMenu.editIcon'), () => void changeThoughtIcon(networkId, target.id)),
-    // In the structures view (L15) both commands open the editor without
-    // switching the canvas focus; on the canvas they focus the thought.
-    // В редакторе мысль уже открыта — контекст ведёт на вкладку «Вложения».
+    // «Добавить вложение» — единая последовательность для всех входов команды
+    // (ошибка c0e28ac8): мысль открывается/показывается в редакторе, активна
+    // вкладка «Вложения», открыт диалог добавления. Прежние ветки «только фокус»
+    // и «открыть без вкладки» давали разные результаты на разных поверхностях.
     menuAction(t('contextMenu.addAttachment'), () => {
       if (opts.attachmentHandler !== undefined) opts.attachmentHandler(target.id);
-      else if (opts.openHandler !== undefined) opts.openHandler(target.id);
-      else focusFromUi(target.id);
+      else openThoughtInEditor(target.id, { tab: 'attachments', attachmentAdd: true });
     }),
     MENU_SEPARATOR,
     ...(opts.hideOpenCommand === true
       ? []
       : [
+          // In the structures view (L15) this command opens the editor without
+          // switching the canvas focus; on the canvas it focuses the thought.
           menuAction(opts.openLabel ?? t('contextMenu.openEditor'), () => {
             if (opts.openHandler !== undefined) opts.openHandler(target.id);
             else focusFromUi(target.id);

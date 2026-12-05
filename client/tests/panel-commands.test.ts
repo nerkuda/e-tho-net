@@ -89,7 +89,7 @@ const DELEGATES: Readonly<Record<string, string>> = {
   'thought.toggleActive': 'toggleThoughtActive',
   'thought.changeType': 'pickTypeForThought',
   'thought.changeIcon': 'changeThoughtIcon',
-  'thought.addAttachment': 'openAttachmentTarget',
+  'thought.addAttachment': 'openThoughtInEditor',
   'thought.showEvents': 'showThoughtEvents',
   'thought.togglePinned': 'togglePinned',
   'thought.delete': 'deleteThought',
