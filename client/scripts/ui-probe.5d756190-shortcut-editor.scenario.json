@@ -1034,9 +1034,9 @@
     },
     {
       "name": "blocked-by-italic-default",
-      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const line = d?.querySelector('.dialog-footer-error'); const status = line?.textContent ?? ''; return { dialogs: document.querySelectorAll('.dialog-backdrop').length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}'), errorAriaLive: line?.getAttribute('aria-live') ?? null }; })()",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const editor = dialogs[0]; const row = editor?.querySelector('[data-key=\"action:comment.bold\"]'); const line = top?.querySelector('.dialog-footer-error'); const status = line?.textContent ?? ''; return { dialogs: dialogs.length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}'), errorAriaLive: line?.getAttribute('aria-live') ?? null }; })()",
       "expect": {
-        "dialogs": 1,
+        "dialogs": 2,
         "chords": "Ctrl+Alt+B",
         "mentionsChord": true,
         "mentionsOwner": true,
@@ -1044,18 +1044,11 @@
       }
     },
     {
-      "name": "click-record-stale-error",
-      "eval": {
-        "name": "clickRecordStaleError",
-        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
-      }
-    },
-    {
-      "name": "cancel-stale-error-capture",
+      "name": "cancel-blocked-capture",
       "key": "Escape"
     },
     {
-      "name": "stale-error-cleared-on-cancel",
+      "name": "blocked-error-cleared-with-capture",
       "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { dialogs: document.querySelectorAll('.dialog-backdrop').length, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
       "expect": {
         "dialogs": 1,
@@ -1120,7 +1113,7 @@
       "name": "overwrite-warning",
       "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const text = top?.querySelector('.dialog-text')?.textContent ?? ''; return { dialogs: dialogs.length, mentionsChord: text.includes('Ctrl+Alt+J'), mentionsOwner: text.includes('{{text:italicTitle}}') }; })()",
       "expect": {
-        "dialogs": 2,
+        "dialogs": 3,
         "mentionsChord": true,
         "mentionsOwner": true
       }
