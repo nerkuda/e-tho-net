@@ -97,6 +97,64 @@ function idsOn(surface: ReturnType<typeof paletteSurfaceFor>): readonly string[]
   return buildPaletteEntries('', capturePaletteState(surface)).map((item) => item.id);
 }
 
+/**
+ * Команды-механизмы (решение заказчика 2026-12-05, ошибка `de2d7435`): панельный
+ * уровень действует только при выбранной панели, поэтому командами палитры не
+ * являются; в реестре и редакторе сочетаний остаются как есть.
+ */
+const PANEL_MECHANISM_IDS = [
+  'panel.enter',
+  'panel.enterTab',
+  'panel.enterTabPrev',
+  'panel.escape',
+  'panel.toggle',
+  'panel.collapse',
+  'panel.expand',
+] as const;
+
+/**
+ * Механизмы отмены по умолчанию (`Escape`) — второй класс решения 2026-12-05:
+ * отмена правки поля/строки/публикации не является командой палитры. Остальные
+ * Escape-записи реестра — клавиатурные механизмы без `panels` (диалог, меню,
+ * подсказки, лупа, предпросмотр, виджеты) — в палитру не попадали и раньше.
+ */
+const ESCAPE_CANCEL_IDS = [
+  'thought.title.cancel',
+  'synonyms.cancel',
+  'publication.title.cancel',
+  'task-row.cancel',
+  'comment.cancel',
+] as const;
+
+/** Все поверхности, на которых механизмы могли бы протечь в список. */
+function mechanismLeaksOnEverySurface(): string[] {
+  const leaksFound: string[] = [];
+  const surfaces: Array<ReturnType<typeof paletteSurfaceFor>> = [
+    ...SCREEN_PANELS.map((view) => paletteSurfaceFor('workspace.canvas', view, true)),
+    paletteSurfaceFor('workspace.editor', 'map', true),
+    paletteSurfaceFor('workspace.canvas', 'map', false),
+  ];
+  for (const surface of surfaces) {
+    const ids = idsOn(surface);
+    for (const id of [...PANEL_MECHANISM_IDS, ...ESCAPE_CANCEL_IDS]) {
+      if (ids.includes(id)) leaksFound.push(`${String(surface)}: ${id}`);
+    }
+  }
+  // Область комментария в правке — единственное состояние, где `comment.cancel`
+  // был бы виден, если бы не признак «не для палитры».
+  const commentState = {
+    ...capturePaletteState('editor'),
+    editor: true,
+    commentArea: true,
+    commentEditing: true,
+  };
+  const commentIds = buildPaletteEntries('', commentState).map((item) => item.id);
+  for (const id of [...PANEL_MECHANISM_IDS, ...ESCAPE_CANCEL_IDS]) {
+    if (commentIds.includes(id)) leaksFound.push(`comment-area: ${id}`);
+  }
+  return leaksFound;
+}
+
 function leaks(ids: readonly string[]): string[] {
   return ids.filter(
     (id) =>
@@ -182,5 +240,35 @@ describe('сторож состава палитры: чужие поверхн�
       assert.ok((action?.defaultChords.length ?? 0) > 0, `${id} сохраняет сочетание`);
     }
     assert.deepEqual(getAction('panel.move.down')?.defaultChords, ['ArrowDown']);
+  });
+});
+
+describe('сторож состава палитры: команды-механизмы скрыты (ошибка de2d7435)', () => {
+  it('панельный уровень и Escape-отмены не попадают в список ни на одной поверхности', () => {
+    mountThoughtEditor();
+    assert.deepEqual(mechanismLeaksOnEverySurface(), [], 'механизмов в палитре нет');
+  });
+
+  it('панельные команды остаются в реестре с сочетаниями и признаком «не для палитры»', () => {
+    for (const id of PANEL_MECHANISM_IDS) {
+      const action = getAction(id);
+      assert.ok(action !== undefined, `${id} остаётся в реестре`);
+      assert.equal(action?.palette, false, `${id} помечена «не для палитры»`);
+      assert.ok((action?.defaultChords.length ?? 0) > 0, `${id} сохраняет сочетание`);
+    }
+    assert.deepEqual(getAction('panel.enter')?.defaultChords, ['Enter']);
+    assert.deepEqual(getAction('panel.escape')?.defaultChords, ['Escape']);
+  });
+
+  it('Escape-отмены остаются в реестре с Escape и признаком «не для палитры»', () => {
+    for (const id of ESCAPE_CANCEL_IDS) {
+      const action = getAction(id);
+      assert.ok(action !== undefined, `${id} остаётся в реестре`);
+      assert.equal(action?.palette, false, `${id} помечена «не для палитры»`);
+      assert.ok(
+        action?.defaultChords.includes('Escape') === true,
+        `${id} сохраняет Escape по умолчанию`,
+      );
+    }
   });
 });

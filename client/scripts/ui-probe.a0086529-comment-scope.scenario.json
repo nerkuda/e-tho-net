@@ -1,6 +1,6 @@
 {
   "name": "a0086529-comment-scope",
-  "description": "GUI-проба ошибки a0086529 и регресса 79118079: команды области комментария в палитре (Ctrl+F1) по поверхности и режиму. Плекс без редактора и плекс с показанным редактором, но фокусом на холсте — команд нет вовсе; редактор с фокусом, комментарий в просмотре — строки видны недоступными с подписью «Доступно только при редактировании комментария»; в правке — доступны.",
+  "description": "GUI-проба ошибки a0086529 и регресса 79118079: команды области комментария в палитре (Ctrl+F1) по поверхности и режиму. Плекс без редактора и плекс с показанным редактором, но фокусом на холсте — команд нет вовсе; редактор с фокусом, комментарий в просмотре — строки видны недоступными с подписью «Доступно только при редактировании комментария»; в правке — доступны. Дополнительно (ошибка de2d7435, решение 2026-12-05): в любом состоянии списка нет команд-механизмов — панельного уровня (panel.*) и отмен по Escape (thought.title.cancel, synonyms.cancel, publication.title.cancel, task-row.cancel, comment.cancel).",
   "timeout": 240000,
   "texts": {
     "commentEditOnly": {
@@ -74,6 +74,11 @@
       "expect": []
     },
     {
+      "name": "plexus-no-mechanism-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
+      "expect": []
+    },
+    {
       "name": "close-plexus-palette",
       "key": {
         "key": "Escape",
@@ -123,6 +128,11 @@
         "available": "false",
         "note": "{{text:commentEditOnly}}"
       }
+    },
+    {
+      "name": "view-no-mechanism-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
+      "expect": []
     },
     {
       "name": "close-view-palette",
@@ -212,6 +222,11 @@
         "present": true,
         "available": "true"
       }
+    },
+    {
+      "name": "edit-no-mechanism-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
+      "expect": []
     }
   ]
 }

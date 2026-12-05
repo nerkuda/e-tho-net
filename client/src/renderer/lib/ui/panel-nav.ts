@@ -282,6 +282,9 @@ export function isPanelLevelActive(): boolean {
 export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   {
     id: 'panel.enter',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.enter',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -291,6 +294,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.enterTab',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.enterTab',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -300,6 +306,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.enterTabPrev',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.enterTabPrev',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -309,6 +318,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.escape',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.escape',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -318,6 +330,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.toggle',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.toggle',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -327,6 +342,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.collapse',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.collapse',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,
@@ -336,6 +354,9 @@ export const PANEL_ACTION_DEFS: readonly ActionDef[] = [
   },
   {
     id: 'panel.expand',
+    // Панельный уровень действует только при выбранной панели —
+    // команда-механизм, в палитре не показывается (ошибка de2d7435).
+    palette: false,
     titleKey: 'action.panel.expand',
     scopeTitleKey: 'action.scope.panelLevel',
     scope: GLOBAL_ACTION_SCOPE,

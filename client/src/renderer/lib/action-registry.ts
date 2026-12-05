@@ -753,6 +753,8 @@ export const COMMENT_ACTION_DEFS: readonly ActionDef[] = Object.freeze(
       titleKey: `comment.cmd.${id.slice('comment.'.length)}`,
       scopeTitleKey: COMMENT_SCOPE_TITLE_KEY,
       scope: COMMENT_ACTION_SCOPE,
+      // Esc — механизм отмены правки, а не команда палитры (ошибка de2d7435).
+      ...(id === 'comment.cancel' ? { palette: false } : {}),
       defaultChords: Object.freeze([chord]),
     }),
   ),
@@ -834,6 +836,9 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   }),
   Object.freeze({
     id: 'thought.title.cancel',
+    // Отмена правки по Escape — механизм, не команда палитры
+    // (решение заказчика 2026-12-05, ошибка de2d7435).
+    palette: false,
     titleKey: 'action.thoughtTitle.cancel',
     scopeTitleKey: 'action.scope.thoughtHeader',
     scope: THOUGHT_TITLE_ACTION_SCOPE,
@@ -850,6 +855,9 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   }),
   Object.freeze({
     id: 'synonyms.cancel',
+    // Отмена правки по Escape — механизм, не команда палитры
+    // (решение заказчика 2026-12-05, ошибка de2d7435).
+    palette: false,
     titleKey: 'action.synonyms.cancel',
     scopeTitleKey: 'action.scope.thoughtHeader',
     scope: SYNONYMS_ACTION_SCOPE,
@@ -864,6 +872,9 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   }),
   Object.freeze({
     id: 'publication.title.cancel',
+    // Отмена правки по Escape — механизм, не команда палитры
+    // (решение заказчика 2026-12-05, ошибка de2d7435).
+    palette: false,
     titleKey: 'action.publicationTitle.cancel',
     scopeTitleKey: 'action.scope.publicationTitle',
     scope: PUBLICATION_TITLE_ACTION_SCOPE,
@@ -883,6 +894,9 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   }),
   Object.freeze({
     id: 'task-row.cancel',
+    // Отмена правки по Escape — механизм, не команда палитры
+    // (решение заказчика 2026-12-05, ошибка de2d7435).
+    palette: false,
     titleKey: 'action.taskRow.cancel',
     scopeTitleKey: 'action.scope.taskRow',
     scope: TASK_ROW_ACTION_SCOPE,
