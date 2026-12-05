@@ -1,12 +1,12 @@
 {
   "name": "b2425b36-shadowing",
-  "description": "GUI-сценарий 167b34c3 (задача b2425b36, требование 1ae5c7b8): фокус в поле комментария, Ctrl+F1; запрос «ctrl+f» находит и команду поиска в поле (доступна, первая по названию), и глобальный переход в поиск на карте — у глобальной строки текстовая пометка «перекрыто областью «Поле комментария»» из keymap.shadowing. Enter исполняет доступную команду активного места: открывается панель поиска в поле, а не переход на карту.",
+  "description": "GUI-сценарий 167b34c3 (задача b2425b36, требование 1ae5c7b8): фокус в поле комментария, Ctrl+F1; запрос «ctrl+f» находит команду поиска в поле (доступна, первая по названию). Затенение проверяется на видимой в палитре редактора глобальной команде app.copyThought: её Ctrl+C перекрыт областью «Поле комментария» (команда «Копировать»), поэтому у строки текстовая пометка keymap.shadowing. Глобальный переход в поиск на карте (panel.jump.search) с d0e9583b показывается только на «Карте» (paletteScreens: ['map']) и в палитре редактора строкой не является. Enter исполняет доступную команду активного места: открывается панель поиска в поле, а не переход на карту.",
   "timeout": 300000,
   "texts": {
     "findTitle": { "ru": "Поиск", "en": "Search" },
     "shadowNote": {
-      "ru": "перекрыто областью «Поле комментария» (действие «Глобальный поиск»)",
-      "en": "shadowed by the “Comment field” area (action “Global search”)"
+      "ru": "перекрыто областью «Поле комментария» (действие «Копировать»)",
+      "en": "shadowed by the “Comment field” area (action “Copy”)"
     }
   },
   "steps": [
@@ -79,9 +79,19 @@
       "waitFor": "document.querySelector('[data-key=\"action:comment.find\"]')?.dataset.available === 'true'"
     },
     {
+      "name": "clear-query-for-shadow",
+      "key": { "key": "a", "code": "KeyA", "keyCode": 65, "modifiers": ["ctrl"] }
+    },
+    { "name": "shadow-query-typed", "text": "ctrl+c" },
+    {
+      "name": "shadow-row-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:app.copyThought\"]') !== null"
+    },
+    {
       "name": "shadow-note",
-      "probe": "(() => { const row = document.querySelector('[data-key=\"action:panel.jump.search\"]'); return { present: row !== null, note: row?.querySelector('.command-palette-notes')?.textContent ?? null, fieldFindNote: document.querySelector('[data-key=\"action:comment.find\"] .command-palette-notes')?.textContent ?? null }; })()",
-      "expect": { "present": true, "note": "{{text:shadowNote}}", "fieldFindNote": "" }
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:app.copyThought\"]'); const text = row?.querySelector('.command-palette-notes')?.textContent ?? ''; return { present: row !== null, shadowed: text.includes('{{text:shadowNote}}') }; })()",
+      "expect": { "present": true, "shadowed": true }
     },
     {
       "name": "clear-query",
