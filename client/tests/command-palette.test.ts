@@ -327,6 +327,12 @@ function fireWindowResize(): void {
   }
 }
 
+/** Число наблюдений за `resize` окна (рамка источника ставит одно). */
+function resizeListenerCount(): number {
+  const listeners = ((globalThis as any).__windowListeners as Array<{ type: string }>) ?? [];
+  return listeners.filter((listener) => listener.type === 'resize').length;
+}
+
 /**
  * Нажатие в диалоге записи: оно принимается временным window-capture-
  * слушателем (как в живом окне), а не диспетчером.
@@ -860,6 +866,24 @@ describe('command-palette: рамка области-источника (зад�
     pressInSearch(searchOf(paletteBackdrop()), 'Enter');
     assert.equal(backdrops().length, 0);
     gone();
+  });
+
+  it('закрытие снимает слой по запомненному элементу и отпускает наблюдение resize', () => {
+    registerSurfaceHost('map', { left: 10, top: 20, width: 300, height: 200 });
+    const before = resizeListenerCount();
+    openCommandPalette({ panel: 'map', platform: '', execute: () => true });
+    const frame = frameOf(paletteBackdrop());
+    assert.ok(frame !== null, 'рамка смонтирована');
+    assert.equal(resizeListenerCount(), before + 1, 'рамка наблюдает за размером окна');
+
+    closeByEscape();
+
+    assert.equal(backdrops().length, 0, 'палитра закрыта');
+    // Удаление подложки унесло бы слой и без явного снятия; проверяем ровно
+    // снятие по ЗАПОМНЕННОМУ элементу: рамка отцеплена от подложки, а её
+    // наблюдение за окном отпущено (мутация «убрать sourceFrame.remove()»).
+    assert.equal(frame!.parent, null, 'рамка снята с подложки до её удаления');
+    assert.equal(resizeListenerCount(), before, 'наблюдение за окном отпущено');
   });
 
   it('диалог поверх палитры (F2) рамку не снимает — она уходит только с палитрой', () => {
