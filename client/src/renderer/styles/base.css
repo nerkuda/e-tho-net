@@ -88,6 +88,14 @@ select option:disabled {
   align-items: center;
 }
 
+/* Строка формы, скрытая атрибутом `hidden`, обязана исчезать: авторское
+   `display: flex` выше перебивает браузерное `[hidden] { display: none }`
+   (задача d0526b73, грабля d61b0cb9). Так прячутся `instructionRow` и
+   `journalRow` диалога обновления сервера (`lib/server-update-dialog.ts`). */
+.form-row[hidden] {
+  display: none;
+}
+
 /* Двухколоночный grid единого редактора свойства/связи
  * (`property-manager.ts` — секции «Скалярное свойство» и «Свойство связь»).
  * По умолчанию `.form-row` центрирует колонки по вертикали — при разной

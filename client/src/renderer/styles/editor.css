@@ -2172,6 +2172,14 @@ li.task-list-item.is-overdue .wiki-link-date {
   gap: var(--space-1);
 }
 
+/* Строка панели, скрытая атрибутом `hidden`, исчезает: авторское
+   `display: flex` выше перебивает браузерное `[hidden] { display: none }`
+   (задача d0526b73, грабля d61b0cb9). Без правила строка замены
+   (`replaceRow`, `editor/comment-search.ts`) оставалась видимой при Ctrl+F. */
+.md-field-search__row[hidden] {
+  display: none;
+}
+
 .md-field-search__input {
   flex: 1 1 auto;
   min-width: 0;

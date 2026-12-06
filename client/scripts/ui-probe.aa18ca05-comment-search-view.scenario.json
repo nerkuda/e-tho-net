@@ -1,6 +1,6 @@
 {
   "name": "aa18ca05-comment-search-view",
-  "description": "GUI-проба задачи aa18ca05 (требование 69d554d1): в просмотре комментария Ctrl+F открывает панель поиска без строки замены, ввод даёт совпадения, F3/Shift+F3 листают, Esc закрывает и возвращает каретку; Ctrl+H в просмотре замену не открывает.",
+  "description": "GUI-проба задачи aa18ca05 (требование 69d554d1): в просмотре комментария Ctrl+F открывает панель поиска без строки замены, ввод даёт совпадения, F3/Shift+F3 листают, Esc закрывает и возвращает каретку; Ctrl+H в просмотре замену не открывает. Шаг replace-row-actually-hidden дополнительно (задача d0526b73) держит каскад: атрибут hidden строки замены реально скрывает её (computed display: none), а не перебивается авторским display: flex.",
   "timeout": 180000,
   "steps": [
     {
@@ -80,6 +80,15 @@
       "name": "search-panel-shown",
       "timeout": 20000,
       "waitFor": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); if (panel === null || panel.hidden !== false) return false; const rows = panel.querySelectorAll('.md-field-search__row'); return rows.length >= 2 && rows[rows.length - 1].hidden === true; })()"
+    },
+    {
+      "name": "replace-row-actually-hidden",
+      "probe": "(() => { const panel = document.querySelector('[data-etn-comment-field] .md-field-search'); const rows = panel === null ? [] : panel.querySelectorAll('.md-field-search__row'); const replaceRow = rows[rows.length - 1]; return { rows: rows.length, hiddenAttr: replaceRow?.hidden === true, display: replaceRow === undefined ? 'missing' : getComputedStyle(replaceRow).display }; })()",
+      "expect": {
+        "rows": 2,
+        "hiddenAttr": true,
+        "display": "none"
+      }
     },
     {
       "name": "type-search-query",
