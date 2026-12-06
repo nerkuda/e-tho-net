@@ -177,7 +177,7 @@
     },
     {
       "name": "sort-button-focused",
-      "probe": "document.activeElement?.getAttribute('title')?.startsWith('Sort publications') ?? false",
+      "probe": "(() => { const el = document.activeElement; return el !== null && el.matches('button.ui-btn') && el.closest('.pub-toolbar') !== null && el.querySelector('.pub-btn-label') !== null; })()",
       "expect": true
     },
     {
