@@ -40,11 +40,12 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         'Add one target (thought id) to a link property by key — idempotent: an already-live edge is a ' +
         'no-op. This is the way to add one target without reading the current set (a link is set by ' +
         'filling the suitable property of the thought; the mirror property on the other thought fills ' +
-        'automatically). Accepts an optional `comment` explaining «why this link» and an optional `side` ' +
-        '(`source` | `target`) — a technical address, needed only when one symmetric name maps to both ' +
-        'sides and both are live (otherwise the server cannot resolve which side to fill: "both sides ' +
-        'live — specify side"); in every other case the side comes from the property definition. ' +
-        'Returns { link_id, created }.',
+        'automatically). For a symmetric link property both sides express the same relation — one edge, ' +
+        'readable from either side. Accepts an optional `comment` explaining «why this link» and an ' +
+        'optional `side` (`source` | `target`) — a technical address required only when the server ' +
+        'answers "both sides live — specify side" (the thought already has live edges on both sides ' +
+        'of that property, so the side cannot be inferred); otherwise the side comes from the live ' +
+        'edges or the property definition. Returns { link_id, created }.',
       inputSchema: PropertiesAdd.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.properties.add'],
     },

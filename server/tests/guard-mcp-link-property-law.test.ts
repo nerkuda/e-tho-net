@@ -19,6 +19,9 @@
  *     `children`, `meta.link_stats.direction`, `name_forward`/`name_reverse`)
  *     — законная форма ответа, а не решение агента;
  *   * точные легаси-формулировки, учившие направлению связи, запрещены всегда;
+ *   * переведённые имена структурных свойств («Parents»/«Children» в кавычках)
+ *     не выдаются за ключи сети: ключи — имена сети, как на карточке мысли
+ *     (DoD п.1 задачи 16e012ef);
  *   * канон проверяется положительно: `etn.thoughts.write` и
  *     `etn.properties.add` называют путь через свойство и зеркало, шаблон
  *     how-to не показывает связь через `links[]` с `type`.
@@ -73,6 +76,29 @@ const LEGACY_PHRASING: readonly RegExp[] = [
   /the side when one symmetric name maps to both\b/iu,
   /links\[0\]/iu,
 ];
+
+/**
+ * Переведённые имена структурных свойств, выданные за ключи сети (DoD п.1):
+ * ключ — имя сети, как на карточке мысли, а не перевод-ярлык «Parents»/
+ * «Children». Ловятся только кавычки: строчные `parents`/`children` — законные
+ * значения `dir` и формы ответа.
+ */
+const TRANSLATED_STRUCTURAL_KEY =
+  /(?:"(?:Parents|Children)"|'(?:Parents|Children)'|`(?:Parents|Children)`)/u;
+
+/** Нарушения правила «ключи структурных свойств — имена сети» на поверхности. */
+export function structuralKeyViolations({ source, text }: AgentText): string[] {
+  const bad: string[] = [];
+  const normalized = text.replace(/\s+/gu, ' ');
+  for (const sentence of normalized.split(/(?<=[.!?])\s+/u)) {
+    const shown = sentence.trim().slice(0, 200);
+    if (shown === '') continue;
+    if (TRANSLATED_STRUCTURAL_KEY.test(sentence)) {
+      bad.push(`${source}: переведённое имя структурного свойства выдано за ключ — «${shown}»`);
+    }
+  }
+  return bad;
+}
 
 /** Нарушения правила на одной поверхности (экспортируется для мутационной пробы). */
 export function linkGuidanceViolations({ source, text }: AgentText): string[] {
@@ -163,11 +189,14 @@ describe('guard: MCP учит связи свойством, а не напра�
     const ctx = await buildMcpContext();
     try {
       const surfaces = await agentSurfaces(ctx);
-      const violations = surfaces.flatMap((surface) => linkGuidanceViolations(surface));
+      const violations = surfaces.flatMap((surface) => [
+        ...linkGuidanceViolations(surface),
+        ...structuralKeyViolations(surface),
+      ]);
       assert.deepEqual(
         violations,
         [],
-        `технические поля поданы как способ связи:\n${violations.join('\n')}`,
+        `технические поля/переведённые имена поданы как способ связи:\n${violations.join('\n')}`,
       );
     } finally {
       await closeMcpContext(ctx);
@@ -185,6 +214,18 @@ describe('guard: MCP учит связи свойством, а не напра�
       const add = toolSurface(surfaces, 'etn.properties.add');
       for (const phrase of ['technical address', 'both sides', 'mirror property']) {
         assert.ok(add.includes(phrase), `etn.properties.add: нет канона «${phrase}»;\n${add}`);
+      }
+
+      // Ключи структурных свойств — имена сети, как на карточке (DoD п.1).
+      const structure = toolSurface(surfaces, 'etn.networks.structure');
+      for (const phrase of [
+        'structural parent/child',
+        'network names visible on the thought card',
+      ]) {
+        assert.ok(
+          structure.includes(phrase),
+          `etn.networks.structure: нет правила «${phrase}»;\n${structure}`,
+        );
       }
 
       // Шаблон how-to (промпт и тема гайда — один текст) не показывает связь
@@ -235,6 +276,25 @@ describe('guard: MCP учит связи свойством, а не напра�
       text: '`direction`: `parent` — the current thought is hung UNDER the target.',
     });
     assert.ok(hanging.length > 0, 'сторож не поймал легаси-формулировку направления');
+
+    const translatedKey = structuralKeyViolations({
+      source: 'mutation:translated-key',
+      text: 'property values (the structural link properties "Parents"/"Children" are summarized by `counters` and not repeated)',
+    });
+    assert.ok(
+      translatedKey.length > 0,
+      'сторож не поймал переведённые имена структурных свойств, выданные за ключи',
+    );
+
+    const networkKey = structuralKeyViolations({
+      source: 'mutation:network-key',
+      text: 'their keys are the network names visible on the thought card',
+    });
+    assert.deepEqual(
+      networkKey,
+      [],
+      `правило о именах сети ложно покраснело: ${networkKey.join('; ')}`,
+    );
   });
 
   it('каждая легаси-формулировка родительской ревизии краснеет (исходный текст 16e012ef)', () => {

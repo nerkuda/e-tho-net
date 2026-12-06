@@ -243,8 +243,9 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'is accepted. ' +
         '`links[]` is a technical address for an edge\'s own comment/properties (`target_id` XOR ' +
         '`target_ref`), not the way to link thoughts. For a link property the key is the property name ' +
-        'shown on the card; `side` is a technical address, needed only when one symmetric name maps to ' +
-        'both sides and both are live. ' +
+        'shown on the card. If one symmetric name maps to both sides and both are live, the server ' +
+        'answers "both sides live — specify side": the batch `properties` map has no side field — ' +
+        'address the side with `etn.properties.add { side }`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
         'an entry title is `chronicle[].title`. ' +
         'One write budget and one `audit_log` row per call; ' +
