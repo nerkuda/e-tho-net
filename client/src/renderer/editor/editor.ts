@@ -2966,9 +2966,19 @@ function isEntryNodeVisible(node: HTMLElement): boolean {
   return true;
 }
 
-/** Узел может принять вход: виден и является остановкой Tab. */
+/** Узел отключён: `disabled` или `aria-disabled` — остановкой Tab не является. */
+function isEntryNodeDisabled(node: HTMLElement): boolean {
+  return node.hasAttribute('disabled') || node.getAttribute('aria-disabled') === 'true';
+}
+
+/** Узел может принять вход: виден, не отключён и является остановкой Tab. */
 function canEnterNode(node: HTMLElement | null): node is HTMLElement {
-  return node !== null && isEntryNodeVisible(node) && node.tabIndex >= 0;
+  return (
+    node !== null &&
+    isEntryNodeVisible(node) &&
+    !isEntryNodeDisabled(node) &&
+    node.tabIndex >= 0
+  );
 }
 
 /** Корень группы с `groupId` в активной вкладке (свёрнутая группа тоже в DOM). */
