@@ -130,6 +130,8 @@ import {
   getLinkPropertyByLinkTypeId,
   getNetworkProperty,
   getTypeProperty,
+  isStructuralLinkProperty,
+  linkPropertyLinkTypeId,
   removeLinkPropertyValue,
 } from '../../domain/property-service.js';
 import { deleteOntologyEntity } from '../../domain/ontology-delete-service.js';
@@ -1986,6 +1988,10 @@ const HANDLERS: Record<string, OpHandler> = {
         /** Карточка того же парного свойства — строка журнала активности:
          *  pair удаляется вместе с типом (ошибка 872d00ef). */
         let removedLinkProperty: NetworkProperty | null = null;
+        /** Парный тип связи удаляемого свойства-связи (снимок ДО удаления):
+         *  deleteNetworkProperty уносит его вместе со свойством (требование
+         *  09f692ff) — своя `deleted`-строка журнала (ошибка a55ce14f). */
+        let removedPairLinkType: LinkType | null = null;
         /** Снимаемая привязка свойства — снапшот ДО удаления для строки
          *  журнала владельца (ошибка f0e194a3, паритет с REST DELETE). */
         let removedBinding: { owner_type: 'thought_type' | 'link_type'; owner_id: string } | null =
@@ -2007,6 +2013,14 @@ const HANDLERS: Record<string, OpHandler> = {
             removedLinkPropertyId = removedLinkProperty?.id ?? null;
           } else if (a.kind === 'property') {
             snapshot = getNetworkProperty(ndb, a.id);
+            const propertyCard = snapshot as NetworkProperty | null | undefined;
+            const pairTypeId =
+              propertyCard != null &&
+              propertyCard.value_type === 'link' &&
+              !isStructuralLinkProperty(propertyCard.config)
+                ? linkPropertyLinkTypeId(propertyCard.config)
+                : null;
+            removedPairLinkType = pairTypeId === null ? null : getLinkType(ndb, pairTypeId);
           } else if (a.kind === 'type_view') {
             const view = getThoughtTypeView(ndb, a.id);
             removedView = view === null ? null : toEffectiveTypeView(view);
@@ -2078,6 +2092,12 @@ const HANDLERS: Record<string, OpHandler> = {
               action: 'deleted',
               property: snapshot as NetworkProperty,
             });
+            // Пара удаляется вместе со свойством-связью (требование 09f692ff):
+            // снимок ДО удаления — своя `deleted`-строка, паритет с REST
+            // DELETE /properties/{id} (ошибка a55ce14f, требование b0c7a57c).
+            if (removedPairLinkType !== null) {
+              activity.push({ kind: 'link-type', action: 'deleted', type: removedPairLinkType });
+            }
           }
         }
         // Отдельный отбор: событие — только если строку реально нашли до

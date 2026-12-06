@@ -23,6 +23,7 @@ import {
 } from './rest-helpers.js';
 import {
   buildMcpContext,
+  callOp,
   closeMcpContext,
   connectMcpClient,
   nativeAvailable as mcpNativeAvailable,
@@ -285,6 +286,86 @@ describe(
 
         assert.deepEqual(mcpActivitySince(ctx, before), [
           `property:${propId}:created:property "мсп-скаляр-аудит"`,
+        ]);
+      } finally {
+        if (handle !== undefined) await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+    it('MCP ontology.delete kind=property (link): property deleted + link_type deleted', async () => {
+      const ctx = await buildMcpContext();
+      let handle: McpClientHandle | undefined;
+      try {
+        handle = await connectMcpClient(ctx, ctx.adminKey);
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [
+              {
+                ref: 'l',
+                name: 'мсп-удал-аудит',
+                value_type: 'link',
+                name_forward: 'мсп-удал-аудит',
+                name_reverse: 'мсп-удал-аудит-обр',
+              },
+            ],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const created = toolJson<{ properties: Array<{ id: string }> }>(create);
+        const propId = created.properties[0]!.id;
+        const row = openNetworkDb(ctx.dataDir, ctx.networkId)
+          .prepare('SELECT config FROM properties_v WHERE id = ?')
+          .get(propId) as { config: string };
+        const pairTypeId = (JSON.parse(row.config) as { link_type_id: string }).link_type_id;
+
+        const before = mcpActivityCount(ctx);
+        const res = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'property', id: propId },
+          true,
+        );
+        assert.equal(res.isError, undefined, toolText(res));
+
+        assert.deepEqual(mcpActivitySince(ctx, before), [
+          `property:${propId}:deleted:property "мсп-удал-аудит"`,
+          `link_type:${pairTypeId}:deleted:link type "мсп-удал-аудит"`,
+        ]);
+      } finally {
+        if (handle !== undefined) await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP ontology.delete kind=property (scalar): строки типа связи нет', async () => {
+      const ctx = await buildMcpContext();
+      let handle: McpClientHandle | undefined;
+      try {
+        handle = await connectMcpClient(ctx, ctx.adminKey);
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [{ ref: 'p', name: 'мсп-скаляр-удал-аудит', value_type: 'text' }],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const created = toolJson<{ properties: Array<{ id: string }> }>(create);
+        const propId = created.properties[0]!.id;
+
+        const before = mcpActivityCount(ctx);
+        const res = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'property', id: propId },
+          true,
+        );
+        assert.equal(res.isError, undefined, toolText(res));
+
+        assert.deepEqual(mcpActivitySince(ctx, before), [
+          `property:${propId}:deleted:property "мсп-скаляр-удал-аудит"`,
         ]);
       } finally {
         if (handle !== undefined) await handle.close();
