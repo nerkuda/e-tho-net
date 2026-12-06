@@ -2849,7 +2849,8 @@ li.task-list-item.is-overdue .wiki-link-date {
      редактора), поэтому `em` здесь — доля именно кегля текста. Заголовки
      масштабированы от базы (h1 2em … h6 0.67em) — им отступ задают классы
      `--h{1-6}` ниже; списки/цитаты остаются на базовом кегле. */
-  --collapse-offset: 0.5em;
+  --collapse-base-offset: 0.5em;
+  --collapse-offset: var(--collapse-base-offset);
   margin-block-start: var(--collapse-offset);
 }
 
@@ -2860,27 +2861,59 @@ li.task-list-item.is-overdue .wiki-link-date {
 }
 
 .md-collapse-toggle--h1 {
-  --collapse-offset: 1em;
+  --collapse-base-offset: 1em;
 }
 
 .md-collapse-toggle--h2 {
-  --collapse-offset: 0.75em;
+  --collapse-base-offset: 0.75em;
 }
 
 .md-collapse-toggle--h3 {
-  --collapse-offset: 0.585em;
+  --collapse-base-offset: 0.585em;
 }
 
 .md-collapse-toggle--h4 {
-  --collapse-offset: 0.5em;
+  --collapse-base-offset: 0.5em;
 }
 
 .md-collapse-toggle--h5 {
-  --collapse-offset: 0.415em;
+  --collapse-base-offset: 0.415em;
 }
 
 .md-collapse-toggle--h6 {
-  --collapse-offset: 0.335em;
+  --collapse-base-offset: 0.335em;
+}
+
+/* Правка, ошибка 9ba4369d: у строки-заголовка верхняя граница элемента гаттера
+   — ВНЕШНИЙ край строки, а зазор заголовка задан ей `padding-block:
+   var(--md-heading-gap)` (правило `.cm-md-h{1-6}` выше) и входит в rect. В
+   просмотре тот же зазор — внешний `margin` (в rect не входит), поэтому
+   компенсация нужна только гаттеру правки. Отступ индикатора от верхнего края
+   ТЕКСТА = полкегля (--collapse-base-offset) + верхний padding строки; в em
+   кегля индикатора (он равен базовому) padding = gap × масштаб уровня из тех же
+   правил. Значения уровней — парные к `.cm-md-h{1-6}`. */
+.cm-md-collapse-gutter .md-collapse-toggle--h1 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 0.67em * 2);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h2 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 0.83em * 1.5);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h3 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 1em * 1.17);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h4 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 1.33em * 1);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h5 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 1.67em * 0.83);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h6 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 2.33em * 0.67);
 }
 
 .md-collapse-toggle .icon {
