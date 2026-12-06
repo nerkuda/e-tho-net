@@ -233,6 +233,8 @@ function commentShell(root: ShimElement, options: { editing?: boolean } = {}): {
   const field = createMarkdownField({
     md: 'текст комментария',
     html: '<p>текст комментария</p>',
+    // Постоянный комментарий — единственный владелец имени просмотра (fd1ed139).
+    viewAriaLabel: t('markdownField.textKommentariya'),
     ...(options.editing === true ? { onSave: async () => '<p>saved</p>' } : {}),
   }) as unknown as HTMLElement;
   shell.append(field as unknown as ShimElement);
@@ -338,6 +340,13 @@ afterEach(() => {
 
 describe('fd1ed139: «Перейти в комментарий» — текущий элемент и режим', () => {
   it('фокус на просмотре, правка не включается, EDITOR_ACTIVE_TAB не пишется', async () => {
+    // Сохранённое предпочтение — «Дневник»: разовый переход обязан его сохранить.
+    // Ставим его продуктовым путём и дожидаемся отложенной записи (200 мс),
+    // чтобы её хвост не приняли за запись перехода.
+    editorInternals.activateTab('chrono');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    uiWrites.length = 0;
+
     const scrollBox = connectedScrollBox();
     installPanel({ ownerId: 'T1', shownTab: 'properties', scrollBox });
     const { shell, field, view } = commentShell(scrollBox);
@@ -350,10 +359,41 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
     assert.equal(view.getAttribute('aria-label'), t('markdownField.textKommentariya'), 'у просмотра есть доступное имя');
     assert.equal(field.classList.contains('md-field--editing'), false, 'правка не включена');
     assert.equal(shell.getAttribute('data-mode'), 'view', 'оболочка осталась в просмотре');
+    // `persistActiveTab` пишет с дебаунсом 200 мс: ждём дольше, иначе подмена
+    // `displayTab` на `activateEditorTab` остаётся незамеченной (fd1ed139).
+    await new Promise((resolve) => setTimeout(resolve, 250));
     assert.deepEqual(
       uiWrites.filter((write) => write.key === UI_STATE_KEY.EDITOR_ACTIVE_TAB),
       [],
       'разовый переход не пишет предпочтение вкладки',
+    );
+  });
+
+  it('доступное имя просмотра ставится только по опции владельца', () => {
+    const scrollBox = connectedScrollBox();
+    const plain = createMarkdownField({
+      md: 'сводка публикации',
+      html: '<p>сводка публикации</p>',
+    }) as unknown as ShimElement;
+    scrollBox.append(plain);
+    const plainView = plain.querySelector('.md-field-view') as unknown as ShimElement;
+    assert.equal(
+      plainView.getAttribute('aria-label'),
+      null,
+      'прочие потребители фабрики (сводка, вложение, дневник) имени не получают',
+    );
+
+    const comment = createMarkdownField({
+      md: 'текст комментария',
+      html: '<p>текст комментария</p>',
+      viewAriaLabel: t('markdownField.textKommentariya'),
+    }) as unknown as ShimElement;
+    scrollBox.append(comment);
+    const commentView = comment.querySelector('.md-field-view') as unknown as ShimElement;
+    assert.equal(
+      commentView.getAttribute('aria-label'),
+      t('markdownField.textKommentariya'),
+      'поле постоянного комментария называет просмотр',
     );
   });
 

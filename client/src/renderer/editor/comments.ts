@@ -356,6 +356,9 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
       md: permanent?.body_md ?? '',
       html: permanent?.body_html ?? '',
       placeholder: t('comment.placeholder.enterKommentariy'),
+      // Только постоянному комментарию: переход «Перейти в комментарий» ставит
+      // текущим элементом просмотр, и экранный диктор называет его (fd1ed139).
+      viewAriaLabel: t('markdownField.textKommentariya'),
       // Постоянный комментарий: строка задачи без дат видна во всех периодах
       // (тихая подсказка, ошибка f720cfff).
       taskHintContext: { owner: 'permanent' },
