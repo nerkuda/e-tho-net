@@ -121,5 +121,76 @@ describe(
         await closeRestContext(ctx);
       }
     });
+    it('REST DELETE /properties/{id} (link): property deleted + link_type deleted', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const nid = ctx.networkId;
+
+        const create = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${nid}/properties`,
+          headers: h,
+          payload: {
+            name: 'удаляемая-аудит',
+            value_type: 'link',
+            name_forward: 'удаляемая-аудит',
+            name_reverse: 'удаляемая-аудит-обр',
+          },
+        });
+        assert.equal(create.statusCode, 201, create.body?.toString());
+        const property = create.json().data as {
+          id: string;
+          config: { link_type_id: string };
+        };
+
+        const before = activityCount(ctx);
+        const res = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${nid}/properties/${property.id}`,
+          headers: h,
+        });
+        assert.equal(res.statusCode, 200, res.body?.toString());
+
+        // Порядок — свойство, затем унесённый вместе с ним тип связи.
+        assert.deepEqual(activitySince(ctx, before), [
+          `property:${property.id}:deleted:property "удаляемая-аудит"`,
+          `link_type:${property.config.link_type_id}:deleted:link type "удаляемая-аудит"`,
+        ]);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('REST DELETE /properties/{id} (scalar): строки типа связи нет', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const nid = ctx.networkId;
+
+        const create = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${nid}/properties`,
+          headers: h,
+          payload: { name: 'скаляр-аудит', value_type: 'text' },
+        });
+        assert.equal(create.statusCode, 201, create.body?.toString());
+        const property = create.json().data as { id: string };
+
+        const before = activityCount(ctx);
+        const res = await ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${nid}/properties/${property.id}`,
+          headers: h,
+        });
+        assert.equal(res.statusCode, 200, res.body?.toString());
+
+        assert.deepEqual(activitySince(ctx, before), [
+          `property:${property.id}:deleted:property "скаляр-аудит"`,
+        ]);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
   },
 );

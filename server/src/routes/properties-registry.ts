@@ -365,18 +365,28 @@ export function createPropertiesRegistryRoutes(deps: RouteDeps): FastifyPluginAs
             const existing = getNetworkProperty(ndb, id);
             // deleteNetworkProperty удаляет и свойство, и связанный link_type
             // (0.8.1, требование 09f692ff); `links_becoming_structural` —
-            // число рёбер, ставших структурными.
+            // число рёбер, ставших структурными. Парный тип — тоже фактически
+            // удалённая сущность: снимок ДО удаления и своя `deleted`-строка
+            // (ошибка a55ce14f, требование b0c7a57c).
+            const pairTypeId =
+              existing !== null &&
+              existing.value_type === 'link' &&
+              !isStructuralLinkProperty(existing.config)
+                ? linkPropertyLinkTypeId(existing.config)
+                : null;
+            const pairType = pairTypeId === null ? null : getLinkType(ndb, pairTypeId);
             const removed = deleteNetworkProperty(ndb, id);
+            const activity: WriteActivityEntry[] = [];
+            if (existing !== null) {
+              activity.push({ kind: 'property', action: 'deleted', property: existing });
+            }
+            if (pairType !== null) {
+              activity.push({ kind: 'link-type', action: 'deleted', type: pairType });
+            }
             return {
               result: removed,
               events: [{ type: 'property-registry.deleted', data: { id } }],
-              ...(existing === null
-                ? {}
-                : {
-                    activity: [
-                      { kind: 'property' as const, action: 'deleted' as const, property: existing },
-                    ],
-                  }),
+              ...(activity.length === 0 ? {} : { activity }),
             };
           });
         } catch (err) {
