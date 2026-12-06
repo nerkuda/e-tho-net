@@ -422,6 +422,24 @@ export function linkPropertyLinkTypeId(config: PropertyConfig | null): string | 
 }
 
 /**
+ * Создаст ли {@link createNetworkProperty} парный тип связи для этого входа
+ * (единый жизненный цикл свойства-связи, требование 09f692ff)? Журналу
+ * активности нужен факт побочного создания: тип связи — отдельная изменённая
+ * сущность со своей строкой (ошибка a55ce14f, требование b0c7a57c). Id
+ * фактически созданного типа — в `created.config.link_type_id`
+ * ({@link linkPropertyLinkTypeId}).
+ */
+export function createsLinkTypeForProperty(input: {
+  value_type: string | undefined;
+  config?: PropertyConfig | null;
+}): boolean {
+  if (input.value_type !== 'link') return false;
+  const config = input.config ?? null;
+  if (isStructuralLinkProperty(config)) return false;
+  return linkPropertyLinkTypeId(config) === null;
+}
+
+/**
  * Живое парное свойство-связь типа (0.8.1, требование 09f692ff; ошибка
  * 117a999a): строка реестра с `config.link_type_id = linkTypeId` вне
  * структурных. `null` — у типа свойства нет (голый тип).
@@ -1800,8 +1818,7 @@ export function createNetworkProperty(
     // по паре имён. Сначала пробуем авто-создание, чтобы не падать в
     // validateLinkConfig с требованием link_type_id; валидация config
     // выполняется ниже уже с заполненным link_type_id.
-    const hasLinkTypeId = typeof config?.link_type_id === 'string' && config.link_type_id !== '';
-    if (!isStructuralLinkProperty(config) && !hasLinkTypeId) {
+    if (createsLinkTypeForProperty(input)) {
       const forward = (input.name_forward ?? '').trim();
       const reverse = (input.name_reverse ?? '').trim();
       if (forward === '' || reverse === '') {

@@ -31,16 +31,21 @@ import {
 } from '@etn/shared';
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
+import type { WriteActivityEntry } from '../domain/write-wrapper.js';
 import { openRouteNetworkDb, restWriteFx, runWrite, type RouteDeps } from './helpers.js';
 import { parseBody, RestPropertyCreateBody, RestPropertyUpdateBody } from '../contracts.js';
+import { getLinkType } from '../domain/link-type-service.js';
 import {
   classifyStoredValues,
+  createsLinkTypeForProperty,
   createNetworkProperty,
   deleteNetworkProperty,
   getNetworkProperty,
   getPropertyCounterMaps,
   getPropertyRegistryCounters,
   getPropertyUsage,
+  isStructuralLinkProperty,
+  linkPropertyLinkTypeId,
   loadBindingTypesBySide,
   listNetworkProperties,
   updateNetworkProperty,
@@ -207,10 +212,24 @@ export function createPropertiesRegistryRoutes(deps: RouteDeps): FastifyPluginAs
         try {
           const property = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
             const created = createNetworkProperty(ndb, input, req.auth!.user.id);
+            // Свойство-связь одним POST создаёт и парный тип связи (единый
+            // жизненный цикл, требование 09f692ff): побочно созданная
+            // сущность — отдельная строка журнала с тем же снимком, что у MCP
+            // `link_types[]` (ошибка a55ce14f, требование b0c7a57c).
+            const activity: WriteActivityEntry[] = [
+              { kind: 'property', action: 'created', property: created },
+            ];
+            if (createsLinkTypeForProperty(input)) {
+              const pairTypeId = linkPropertyLinkTypeId(created.config);
+              const pairType = pairTypeId === null ? null : getLinkType(ndb, pairTypeId);
+              if (pairType !== null) {
+                activity.push({ kind: 'link-type', action: 'created', type: pairType });
+              }
+            }
             return {
               result: created,
               events: [{ type: 'property-registry.created', data: { property: created } }],
-              activity: [{ kind: 'property', action: 'created', property: created }],
+              activity,
             };
           });
           sendCreated(reply, property, { request_id: req.id });
