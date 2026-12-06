@@ -178,7 +178,28 @@ const { editorInternals, revealThoughtCommentInEditor, revealThoughtDiaryInEdito
   '../src/renderer/editor/editor.js'
 );
 
-/** Дождаться шагов ожидания входа (таймеры 0/50 мс и микрозадачи записи). */
+/**
+ * Дождаться состояния с тайм-аутом (ошибка cb9610e0). Вход в редактор —
+ * ступенчатая цепочка таймеров 0 → 50 → 0 мс (`waitForEditorReveal`), поэтому
+ * фиксированная пауза не гарантирует её завершения: под параллельной нагрузкой
+ * тик активации попадает в конец окна, а постановка фокуса (следующий тик
+ * нулевой длины) остаётся за его пределами — тест падал на
+ * `activeElement === null`. `timeoutMs` — страховка от вечного ожидания, а не
+ * ожидаемая длительность: штатно условие наступает за 50–60 мс.
+ */
+async function waitFor(what: string, cond: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() >= deadline) assert.fail(`не дождались: ${what} (${timeoutMs}ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+/**
+ * Пауза «покой» — только для проверки ОТСУТСТВИЯ события (фокус не
+ * перехвачен): наблюдаемого условия окончания цепочки входа нет. Все кейсы,
+ * где проверяется наступление состояния, ждут его через {@link waitFor}.
+ */
 async function settle(): Promise<void> {
   for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -276,6 +297,16 @@ function fieldView(field: HTMLElement): EditorView {
   return view;
 }
 
+/** Фокус внутри поля правки: сам узел, его потомок или редактор под обёрткой. */
+function focusInsideField(field: HTMLElement): boolean {
+  const active = (globalThis as any).document.activeElement as ShimElement | null;
+  const fieldNode = field as unknown as ShimElement;
+  return (
+    active !== null &&
+    (active === fieldNode || active.closest?.('.md-field') === fieldNode || fieldNode.contains(active))
+  );
+}
+
 /** Набрать текст правки транзакцией CM6, как пользователь. */
 function typeInto(field: HTMLElement, text: string): EditorView {
   const view = fieldView(field);
@@ -353,7 +384,10 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
     store.update({ focus: { focused: thought('T1') } } as any);
 
     revealThoughtCommentInEditor('T1');
-    await settle();
+    await waitFor(
+      'фокус на просмотре постоянного комментария T1',
+      () => (globalThis as any).document.activeElement === view,
+    );
 
     assert.equal((globalThis as any).document.activeElement, view, 'текущий элемент — поле просмотра');
     assert.equal(view.getAttribute('aria-label'), t('markdownField.textKommentariya'), 'у просмотра есть доступное имя');
@@ -408,7 +442,10 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
     } as any);
 
     revealThoughtCommentInEditor('T2');
-    await settle();
+    await waitFor(
+      'фокус на просмотре постоянного комментария T2',
+      () => (globalThis as any).document.activeElement === view,
+    );
 
     assert.equal(store.state.editorPosition, 'bottom', 'редактор показан в последней позиции');
     assert.ok(
@@ -431,15 +468,9 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
     const textBefore = markdownFieldValue(field);
 
     revealThoughtCommentInEditor('T3');
-    await settle();
+    await waitFor('фокус внутри открытой правки T3', () => focusInsideField(field));
 
-    const active = (globalThis as any).document.activeElement as ShimElement;
-    assert.ok(active !== null, 'фокус есть');
-    const fieldNode = field as unknown as ShimElement;
-    assert.ok(
-      active === fieldNode || active.closest?.('.md-field') === fieldNode || fieldNode.contains(active),
-      'фокус внутри редактора поля',
-    );
+    assert.ok(focusInsideField(field), 'фокус внутри редактора поля');
     assert.equal(field.classList.contains('md-field--editing'), true, 'правка не отменена');
     assert.equal(shell.getAttribute('data-mode'), 'edit', 'оболочка осталась в правке');
     assert.equal(view.state.selection.main.head, caretBefore, 'каретка не сдвинута');
@@ -453,7 +484,10 @@ describe('fd1ed139: «Перейти в комментарий» — текущ�
     store.update({ focus: { focused: thought('T4') } } as any);
 
     revealThoughtCommentInEditor('T4');
-    await settle();
+    await waitFor(
+      'фокус на просмотре постоянного комментария T4',
+      () => (globalThis as any).document.activeElement === view,
+    );
     assert.equal((globalThis as any).document.activeElement, view, 'прыжок остановился на просмотре');
     assert.equal(field.classList.contains('md-field--editing'), false);
 
@@ -500,7 +534,7 @@ describe('fd1ed139: несохранённая правка не теряетс�
     revealThoughtCommentInEditor('B');
     // Переход к B состоялся сразу; запись A уходит штатным жестом поля.
     assert.equal((store.state.editorTarget as any).id, 'B', 'редактор переведён на B');
-    await settle();
+    await waitFor('запись несохранённой правки A', () => saved.length === 1);
     assert.deepEqual(saved, ['правка A'], 'незаписанный текст A ушёл в запись до переключения');
 
     // Отрисовка B пришла асинхронно — переход завершается фокусом её просмотра.
@@ -517,7 +551,10 @@ describe('fd1ed139: несохранённая правка не теряетс�
       paneHost: new ShimElement('div', 'tab-host') as unknown as HTMLElement,
       shownTab: 'main',
     });
-    await settle();
+    await waitFor(
+      'фокус на просмотре реальной мысли B',
+      () => (globalThis as any).document.activeElement === viewB,
+    );
     assert.equal((globalThis as any).document.activeElement, viewB, 'реальная мысль B показана и в фокусе');
   });
 });
@@ -535,7 +572,7 @@ describe('fd1ed139: «Перейти к дневнику текущей мысл
     store.update({ focus: { focused: thought('D1') } } as any);
 
     revealThoughtDiaryInEditor('D1');
-    await settle();
+    await waitFor('фокус на таблице дневника D1', () => (globalThis as any).document.activeElement === table);
 
     assert.equal((globalThis as any).document.activeElement, table, 'текущий элемент — обёртка таблицы');
     assert.deepEqual(
