@@ -154,9 +154,11 @@ export const PROPERTY_ID_PROPERTY_CONFLICT = 'provide at most one of property_id
 export const LinkDirection = z
   .enum(['parent', 'child'])
   .describe(
-    'Role of target_thought_id for the NEW thought: "parent" — attach the new thought ' +
-      'UNDER target_thought_id (target becomes its parent); "child" — the NEW thought ' +
-      'becomes the parent of target_thought_id.',
+    'Technical role of the target for the edge of this `links[]` element — the item thought may be ' +
+      'new or existing: "parent" — the target becomes the parent of the item thought; "child" — the ' +
+      'target becomes its child. `links[]` is a technical address for an edge\'s own comment/properties, ' +
+      'not the way to link thoughts: a link is set by filling the suitable property of the thought ' +
+      '(the mirror side fills automatically).',
   );
 
 // ---------------------------------------------------------------------------

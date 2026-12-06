@@ -560,8 +560,9 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         'property values: out-of-type ones in the effective per-thought order, type ones in the order ' +
         'of the query (the order is set by the type bindings, see ' +
         '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
-        'chain, the card is not empty). Structural "Parents"/"Children" stay in `properties` as counters ' +
-        'only (`count`, no targets); the same numbers are in `meta`. ' +
+        'chain, the card is not empty). The network\'s structural parent/child properties stay in ' +
+        '`properties` as counters only (`count`, no targets; their keys are the names visible on the ' +
+        'card, and a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
         '`meta.deletion_blocks` — deletion blocks. ' +
         '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
         '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +
@@ -654,7 +655,8 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         'collapsed) + `missing[]`. An unresolvable id (including a short prefix — ' +
         'not found or ambiguous) goes to `missing[]` instead of rejecting the whole batch. ' +
         'The card carries the thought, the embedded type (`name` + `description`), ' +
-        'properties (structural "Parents"/"Children" — counters only: `count`, no targets), `meta.link_stats` ' +
+        'properties (the network\'s structural parent/child properties — counters only: `count`, no ' +
+        'targets; their keys are the names visible on the card), `meta.link_stats` ' +
         '(counters with link type names), ' +
         'the full-text `comment_preview` and `meta.views` — ' +
         'the effective view set for each thought (type + out-of-type with `scope`). ' +
@@ -737,6 +739,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
       title: 'Thought neighbors',
       description:
         'Direct neighbours of a thought by direction (`parents`/`children`/`siblings`) or `both`; ' +
+        '`dir` is the required technical read-direction selector (a reading form, not a linking choice). ' +
         '`depth > 1` does a bounded BFS walk. `dir: "both"` — both directions in one call, ' +
         'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment` — ' +
         'two aggregate queries for the whole edge set, not per edge; `link_marked_for_deletion` ' +

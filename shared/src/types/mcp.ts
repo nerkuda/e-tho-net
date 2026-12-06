@@ -516,10 +516,11 @@ export interface McpThoughtWriteChronicleItem {
  *  свойства и (опционально) постоянный комментарий. */
 export interface McpThoughtWriteLinkSpec {
   /**
-   * Role of `target_*` for the NEW thought: "parent" — attach the batch
-   * thought UNDER the target (target becomes its parent); "child" — the
-   * batch thought becomes the parent of the target. Unified with the MCP
-   * `etn.thoughts.create` link and `etn.thoughts.upsert_bundle` semantics.
+   * Technical role of `target_*` for the item thought (created or existing):
+   * "parent" — the target becomes its parent; "child" — the target becomes
+   * its child. `links[]` is a technical address for an edge's own
+   * comment/properties, not the way to link thoughts: a link is set by
+   * filling the suitable property of the thought.
    */
   direction: 'parent' | 'child';
   /** Exactly one of `target_id` (existing thought) or `target_ref` (a ref
