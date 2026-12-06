@@ -360,6 +360,53 @@ describe('вкладка «Основное»: две зоны и сплитте
     }
   });
 
+  it('свёрнутая СЛЕДУЮЩАЯ зона делает сплиттер бездействующим (ошибка a869edd7)', async () => {
+    const h = await setup([taskRow()], { commentHeight: 280 });
+    try {
+      const { setGroupExpanded } = await import('../src/renderer/editor/group.js');
+      const { getListClamp } = await import('../src/renderer/editor/list-heights.js');
+      assert.equal(
+        setGroupExpanded(h.groups[1] as unknown as HTMLElement, false),
+        true,
+        'зона «Задачи» свёрнута',
+      );
+
+      // Программный драг (мышь/клавиатура идут тем же путём `plan()`):
+      // бездействие обязано жить в механизме, а не только в CSS-скрытии.
+      const splitter = h.splitter as any;
+      splitter.setPointerCapture = (): void => undefined;
+      splitter.releasePointerCapture = (): void => undefined;
+      const base = {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+        button: 0,
+      };
+      const ev = (extra: Record<string, unknown>): Record<string, unknown> => ({
+        ...base,
+        preventDefault: (): void => undefined,
+        ...extra,
+      });
+      splitter.emit('pointerdown', ev({ buttons: 1, clientX: 10, clientY: 10 }));
+      assert.equal(
+        splitter.classList.contains('dragging'),
+        false,
+        'драг не начинается: делить нечего',
+      );
+      splitter.emit('pointermove', ev({ buttons: 1, clientX: 10, clientY: 50 }));
+      splitter.emit('pointerup', ev({ buttons: 0, clientX: 10, clientY: 50 }));
+      assert.equal(
+        getListClamp('main.comment'),
+        280,
+        'сохранённая высота не перезаписана бездействующим сплиттером',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
   it('свёрнутость зоны пишется в `editor_collapsed_groups` и восстанавливается', async () => {
     const h = await setup([taskRow()]);
     try {

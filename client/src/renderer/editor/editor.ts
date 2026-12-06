@@ -1714,7 +1714,16 @@ function buildTabPane(id: EditorTabId): HTMLElement {
     groups.forEach((group, index) => {
       if (index > 0) {
         const previous = groups[index - 1]!;
-        const splitter = rowSplitter(() => bodyOf(previous), {
+        // Разделитель бездействует, пока раскрыты не ОБЕ соседние зоны
+        // (ошибка a869edd7): цель драга — тело верхней зоны, но если нижняя
+        // свёрнута, делить нечего — иначе перетаскивание меняло высоту
+        // «Комментария» и писало её в L4 при отсутствующем разделителе.
+        // CSS-контракт `.ui-splitter[hidden]` убирает полосу из наведения и
+        // Tab; эта проверка закрывает программный/клавиатурный путь.
+        const splitter = rowSplitter(() => {
+          const previousBody = bodyOf(previous);
+          return previousBody !== null && bodyOf(group) !== null ? previousBody : null;
+        }, {
           min: 50,
           persistKey: clampKeys[index - 1]!,
         });

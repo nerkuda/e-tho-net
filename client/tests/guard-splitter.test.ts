@@ -81,6 +81,13 @@ const TRANSLATED = [
   'canvas/zone-splitters.ts',
 ];
 
+/** Тело CSS-правила по селектору или `null`, если правила нет. */
+function ruleBody(css: string, selector: string): string | null {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+  return match?.[1] ?? null;
+}
+
 describe('guard: разделитель рендерера — единый компонент lib/ui', () => {
   it('собственный pointer-drag и собственный элемент разделителя запрещены', () => {
     assertGuardClean(RENDERER_ROOT, RULES);
@@ -116,6 +123,33 @@ describe('guard: разделитель рендерера — единый ко
         `${rel} не должен сам захватывать указатель`,
       );
     }
+  });
+
+  it('разделитель с `hidden` реально скрывается (ошибка a869edd7)', () => {
+    // Грабля d61b0cb9: UA-правило `[hidden] { display: none }` перебивается
+    // авторским `display` класса разделителя (`.ui-splitter--grip`). Контракт
+    // компонента — `.ui-splitter[hidden] { display: none }`; элемент ВСЕГДА
+    // несёт базовый класс (его добавляют обе фабрики), поэтому правило
+    // закрывает и модификаторы.
+    const css = fs.readFileSync(
+      path.join(RENDERER_ROOT, 'lib', 'ui', 'splitter.css'),
+      'utf8',
+    );
+    const body = ruleBody(css, '.ui-splitter[hidden]');
+    assert.ok(body !== null, 'splitter.css задаёт `.ui-splitter[hidden]`');
+    assert.match(body!, /display\s*:\s*none\b/, 'контракт скрытия — display: none');
+
+    const src = fs.readFileSync(path.join(RENDERER_ROOT, COMPONENT), 'utf8');
+    assert.match(
+      src,
+      /classes = \[SPLITTER_CLASS\]/,
+      'splitterElement начинает список классов с базового SPLITTER_CLASS',
+    );
+    assert.match(
+      src,
+      /element\.classList\.add\(SPLITTER_CLASS\)/,
+      'wireSplitter добавляет базовый класс на готовый элемент',
+    );
   });
 
   it('оба правила краснеют на умышленном нарушении', () => {
