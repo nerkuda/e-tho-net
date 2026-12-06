@@ -157,6 +157,9 @@ import {
 import { commentFocusStep } from './comment-focus.js';
 import { bindFieldActionKeys, bindFocusKeyContext } from './field-keys.js';
 import { EDITOR_ACTION_SCOPE, registerEditorActions } from '../lib/action-registry.js';
+import { isEditableTarget } from '../lib/keymap.js';
+import { hasOpenDialog } from '../lib/dialog.js';
+import { activateNavAt, navRovingAt, restoreNavRoving } from '../lib/ui/nav-activation.js';
 import { openHoverPreviewFor } from '../lib/hover-preview.js';
 import { ensureLink, throwOnFailures } from '../lib/link-ops.js';
 import { SYNONYMS_ACTION_SCOPE, THOUGHT_TITLE_ACTION_SCOPE } from '../lib/action-registry.js';
@@ -1202,6 +1205,8 @@ export function mountEditor(editorHost: HTMLElement): void {
   reflowOverflow = null;
   // Новый каркас не наследует отложенный выбор записи прежнего (задача 666d1d00).
   resetPendingRecord();
+  // Память входа принадлежит прежнему каркасу: его узлы откреплены.
+  tabEntryMemory.clear();
   headerRetarget = null;
   headerShapeKey = null;
   releaseHeaderLockSync();
@@ -1384,6 +1389,40 @@ let headerReminderFlag: ReminderFlagHandle | null = null;
 /** Последний элемент редактора, получавший фокус — «текущий элемент» команд. */
 let lastEditorFocus: HTMLElement | null = null;
 
+/**
+ * Цель входа в панель по вкладкам (требование c3aeba74, задача d4286655):
+ * последний активный элемент активной вкладки. Память живёт до смены сущности
+ * (пересборка каркаса) и переживает перерисовку вкладки: живой узел входа
+ * проверяется на экране, откреплённый восстанавливается позицией roving или
+ * заголовком свёрнутой группы, иначе — поле наименования.
+ */
+interface EditorEntryMemory {
+  /** Узел, державший фокус (живая ссылка — пока он на экране). */
+  element: HTMLElement | null;
+  /** Группа ближайшего предка шапки/тела — для ветви «тело свёрнуто». */
+  groupId: string | null;
+  /** Позиция roving контейнера: корень и ключ текущей строки. */
+  roving: { root: HTMLElement; token: string } | null;
+}
+
+/** Память входа по вкладкам редактора. */
+const tabEntryMemory = new Map<EditorTabId, EditorEntryMemory>();
+
+/** Ближайшая группа (её корень несёт `data-group-id`), `null` — вне группы. */
+function entryGroupIdOf(node: HTMLElement | null): string | null {
+  const root = node?.closest('[data-group-id]') ?? null;
+  return root?.getAttribute('data-group-id') ?? null;
+}
+
+/** Запомнить элемент фокуса активной вкладки (память входа в панель). */
+function rememberEditorFocus(node: HTMLElement): void {
+  tabEntryMemory.set(shownTab, {
+    element: node,
+    groupId: entryGroupIdOf(node),
+    roving: navRovingAt(node),
+  });
+}
+
 /** Текущая мысль-адресат команд редактора; `null` — адресовать нечего. */
 function editorCommandTarget(): { networkId: string; thought: Thought } | null {
   const networkId = store.state.networkId;
@@ -1532,9 +1571,47 @@ function editorCommandPreview(): boolean {
   return true;
 }
 
+/** Поле ввода/выбора — F2 в нём ничего не переключает (оно уже в правке). */
+function isEditorInputField(node: HTMLElement | null): boolean {
+  if (node === null) return false;
+  if (isEditableTarget(node)) return true;
+  return (node.tagName ?? '').toLowerCase() === 'select';
+}
+
+/** Открыт ли режим правки комментария (F2 там принадлежит правке). */
+function commentEditMode(): boolean {
+  const active = (globalThis as { document?: Document }).document?.activeElement ?? null;
+  return (
+    active instanceof HTMLElement && active.closest('.md-field--editing') !== null
+  );
+}
+
+/**
+ * «Править текущий» (требование 1a4dbd86, задача d4286655): F2 исполняет
+ * действие правки элемента с фокусом. Строки списков и таблиц активируются
+ * швом контейнера (`activateNavAt` — то же, что Enter); поля ввода уже в правке,
+ * заголовок группы и кнопка вкладки живут Space/Enter. Нажатие всегда
+ * поглощается, чтобы не уйти глобальным командам; под модальным диалогом и в
+ * правке комментария команда молчит (`false` — событие не гасится).
+ */
+function editorCommandEditCurrent(): boolean {
+  // Модальность: действие локальное, `modalBlocked` диспетчера его не ловит.
+  if (hasOpenDialog()) return false;
+  // Режим правки комментария — собственные назначения (требование b8a8420f).
+  if (commentEditMode()) return false;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (active === null) return false;
+  if (isEditorInputField(active)) return true;
+  if (active.closest('.group-header') !== null) return true;
+  if (active.closest('.editor-tab') !== null) return true;
+  activateNavAt(active);
+  return true;
+}
+
 /** Тела команд редактора: id записи реестра → исполнение. */
 const EDITOR_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.freeze({
   'editor.focus': editorCommandFocus,
+  'editor.editCurrent': editorCommandEditCurrent,
   'editor.toggleTrash': editorCommandTrash,
   'editor.toggleActive': editorCommandActive,
   'editor.reminder': editorCommandReminder,
@@ -1551,7 +1628,10 @@ function bindEditorCommands(root: HTMLElement): () => void {
   registerEditorActions();
   root.addEventListener('focusin', (event) => {
     const target = event.target;
-    if (target instanceof HTMLElement) lastEditorFocus = target;
+    if (target instanceof HTMLElement) {
+      lastEditorFocus = target;
+      rememberEditorFocus(target);
+    }
   });
   return bindFocusKeyContext(
     EDITOR_ACTION_SCOPE,
@@ -2495,6 +2575,8 @@ function renderRetarget(ctx: EditorContext): void {
   // доставки payload, его ещё не применяла; применяет сборка из загруженного
   // контекста (этот же retarget её и делает).
   resetPendingRecord(ctx.ownerId);
+  // Другая сущность — другая память входа (требование c3aeba74).
+  tabEntryMemory.clear();
   // A new binding for the reused tab strip: bump the epoch so any count loader
   // still in flight for the PREVIOUS entity drops its result (task 90b2256e).
   renderEpoch += 1;
@@ -2624,6 +2706,8 @@ function renderFull(ctx: EditorContext | null): void {
   window.dispatchEvent(new Event('etn:editor-rebuild'));
 
   clear(scrollBox);
+  // Каркас собран заново — цель входа прежних вкладок больше не на экране.
+  tabEntryMemory.clear();
   tabCountSpans.clear();
   headerEl = null;
   tabBarEl = null;
@@ -2837,18 +2921,105 @@ function focusFirstElementInActivePane(): void {
 }
 
 /**
- * Цель входа F6 в панель редактора — ПОЛЕ НАИМЕНОВАНИЯ мысли (замечание
- * заказчика 2026-11-28, задача 9f500b76), а не кнопки шапки (меню положения,
- * `[▾N]` вкладок). Экран передаёт колбэк панели (`declarePanel.firstFocusable`),
- * сама панель порядок ветвей не меняет. `null` — поля нет (связь, пустое
- * состояние): панель выберет первый фокусируемый узел своим порядком.
+ * Цель входа F6 в панель редактора (замечание заказчика 2026-11-28, задача
+ * 9f500b76; память по вкладкам — требование c3aeba74, задача d4286655).
+ * Экран передаёт колбэк панели (`declarePanel.firstFocusable`), сама панель
+ * порядок ветвей не меняет. Порядок:
+ *  1) память активной вкладки: позиция roving её контейнера (переживает
+ *     перерисовку строк) или тот же живой узел на экране;
+ *  2) тело свёрнутой группы, где был фокус → её заголовок;
+ *  3) поле наименования;
+ *  4) редактор связи без наименования → первый фокусируемый заголовок группы.
+ * `null` — панель выберет первый фокусируемый узел своим порядком.
  */
 export function editorPanelEntryTarget(): HTMLElement | null {
-  if (host === null) return null;
-  const title = host.querySelector<HTMLElement>('.editor-title-input');
+  if (scrollBox === null) return null;
+  const pane = activeEditorPane();
+  const memory = tabEntryMemory.get(shownTab) ?? null;
+  if (memory !== null) {
+    const remembered = rememberedEntryTarget(memory, pane);
+    if (remembered !== null) return remembered;
+  }
+  const title = visibleEditorTitle();
+  if (title !== null) return title;
+  return firstGroupHeaderInPane(pane);
+}
+
+/** Тело активной вкладки редактора (первый `.tab-pane` хоста вкладок). */
+function activeEditorPane(): HTMLElement | null {
+  return paneHostEl?.querySelector<HTMLElement>(':scope > .tab-pane') ?? null;
+}
+
+/** Поле наименования мысли на экране (`null` — редактор связи или скрыто). */
+function visibleEditorTitle(): HTMLElement | null {
+  if (scrollBox === null) return null;
+  const title = scrollBox.querySelector<HTMLElement>('.editor-title-input');
   if (title === null || title.isConnected === false) return null;
   if (title.hidden || title.closest('.hidden') !== null) return null;
   return title;
+}
+
+/** Узел на экране: подключён, не скрыт и не в `inert`-поддереве. */
+function isEntryNodeVisible(node: HTMLElement): boolean {
+  if (node.isConnected === false) return false;
+  if (node.hidden === true) return false;
+  if (node.closest('.hidden') !== null) return false;
+  if (node.closest('[inert]') !== null) return false;
+  if (node.closest('[aria-hidden="true"]') !== null) return false;
+  return true;
+}
+
+/** Узел может принять вход: виден и является остановкой Tab. */
+function canEnterNode(node: HTMLElement | null): node is HTMLElement {
+  return node !== null && isEntryNodeVisible(node) && node.tabIndex >= 0;
+}
+
+/** Корень группы с `groupId` в активной вкладке (свёрнутая группа тоже в DOM). */
+function groupRootInPane(pane: HTMLElement | null, groupId: string): HTMLElement | null {
+  if (pane === null) return null;
+  for (const node of Array.from(pane.querySelectorAll<HTMLElement>('[data-group-id]'))) {
+    if (node.getAttribute('data-group-id') === groupId) return node;
+  }
+  return null;
+}
+
+/** Первый фокусируемый заголовок группы активной вкладки (редактор связи). */
+function firstGroupHeaderInPane(pane: HTMLElement | null): HTMLElement | null {
+  if (pane === null) return null;
+  for (const node of Array.from(pane.querySelectorAll<HTMLElement>('.group-header'))) {
+    if (canEnterNode(node)) return node;
+  }
+  return null;
+}
+
+/**
+ * Цель входа по памяти вкладки. Позиция roving восстанавливается у того же
+ * контейнера (получает текущую строку и её Tab-стоп); живой узел входа
+ * проверяется на экране; фокус из тела свёрнутой группы ведёт на её заголовок.
+ * `null` — восстановить нечего, вызывающий откатывается к полю наименования.
+ */
+function rememberedEntryTarget(
+  memory: EditorEntryMemory,
+  pane: HTMLElement | null,
+): HTMLElement | null {
+  const roving = memory.roving;
+  if (roving !== null && roving.root.isConnected !== false) {
+    // Контейнер перерисован внутри той же вкладки: строка могла смениться, но
+    // шапка/панель та же — принимаем любой живой корень.
+    if (pane === null || pane.contains(roving.root)) {
+      const restored = restoreNavRoving(roving.root, roving.token);
+      if (canEnterNode(restored)) return restored;
+    }
+  }
+  if (canEnterNode(memory.element)) return memory.element;
+  if (memory.groupId !== null) {
+    const groupRoot = groupRootInPane(pane, memory.groupId);
+    const handle = groupRoot === null ? null : getGroupHandle(groupRoot);
+    if (handle !== null && handle.collapsed() && canEnterNode(handle.header)) {
+      return handle.header;
+    }
+  }
+  return null;
 }
 
 /** id мысли, открытой в редакторе (override редактора, иначе фокус). */
@@ -4205,6 +4376,7 @@ export const editorInternals = {
       shownTab: EditorTabId;
     } | null,
   ): void => {
+    if (slice === null) tabEntryMemory.clear();
     scrollBox = slice?.scrollBox ?? null;
     renderCtx = slice?.renderCtx ?? null;
     paneHostEl = slice?.paneHost ?? null;

@@ -57,6 +57,29 @@ function keydown(target: El, key: string, prevented: { count: number }): void {
   (target as unknown as ShimElement).dispatchEvent(event);
 }
 
+/** Keydown с модификаторами: Ctrl+↑/↓ — сочетания стандарта b6b2821d. */
+function keydownMod(
+  target: El,
+  key: string,
+  modifiers: { ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; metaKey?: boolean },
+  prevented: { count: number },
+): void {
+  const event = {
+    type: 'keydown',
+    key,
+    target,
+    bubbles: true,
+    ctrlKey: modifiers.ctrlKey === true,
+    altKey: modifiers.altKey === true,
+    shiftKey: modifiers.shiftKey === true,
+    metaKey: modifiers.metaKey === true,
+    preventDefault: () => {
+      prevented.count += 1;
+    },
+  };
+  (target as unknown as ShimElement).dispatchEvent(event);
+}
+
 describe('disclosure-клавиатура заголовка: вложенные кнопки', () => {
   it('Space и Enter на самом заголовке переключают секцию', async () => {
     shimDom();
@@ -152,6 +175,43 @@ describe('disclosure-клавиатура заголовка: вложенные
 
     keydown(header, ' ', { count: 0 });
     assert.equal(calls, 1, 'состояние переключается один раз');
+  });
+});
+
+describe('Ctrl+↑/↓ — свернуть/развернуть группу (стандарт b6b2821d)', () => {
+  it('сворачивает и разворачивает группу, обычные стрелки не трогают состояние', async () => {
+    shimDom();
+    const { collapsibleSection } = await import('../src/renderer/lib/ui/collapsible.js');
+    const section = collapsibleSection({ id: 'grp-ctrl', title: 'Группа' });
+    const prevented = { count: 0 };
+
+    keydownMod(section.header as unknown as El, 'ArrowUp', { ctrlKey: true }, prevented);
+    assert.equal(section.collapsed(), true, 'Ctrl+↑ сворачивает');
+    assert.equal(prevented.count, 1, 'сочетание не прокручивает страницу');
+
+    keydownMod(section.header as unknown as El, 'ArrowDown', { ctrlKey: true }, prevented);
+    assert.equal(section.collapsed(), false, 'Ctrl+↓ разворачивает');
+    assert.equal(prevented.count, 2);
+
+    keydownMod(section.header as unknown as El, 'ArrowUp', {}, prevented);
+    assert.equal(section.collapsed(), false, 'обычная стрелка состояние не меняет');
+    assert.equal(prevented.count, 2, 'обычная стрелка не гасится');
+  });
+
+  it('заголовок потребителя без собственной свёртки Ctrl+↑/↓ не перехватывает', async () => {
+    shimDom();
+    const { wireDisclosureKeys } = await import('../src/renderer/lib/ui/collapsible.js');
+    const header = new ShimElement('div') as unknown as El;
+    let toggles = 0;
+    wireDisclosureKeys(header, () => {
+      toggles += 1;
+    });
+    const prevented = { count: 0 };
+
+    keydownMod(header, 'ArrowDown', { ctrlKey: true }, prevented);
+    keydownMod(header, 'ArrowUp', { ctrlKey: true }, prevented);
+    assert.equal(toggles, 0, 'Ctrl+↑/↓ остаются диспетчеру панельного уровня');
+    assert.equal(prevented.count, 0, 'событие не гасится модулем');
   });
 });
 

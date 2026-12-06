@@ -37,6 +37,7 @@ import { before, describe, it } from 'node:test';
 import { appInternals } from '../src/renderer/app.js';
 import {
   COMMENT_ACTION_DEFS,
+  EDITOR_ACTION_DEFS,
   PUBLICATION_DOCUMENT_ACTION_DEFS,
   actionRegistryInternals,
   allActions,
@@ -130,6 +131,7 @@ describe('сторож: редактор сочетаний — представ
   before(() => {
     actionRegistryInternals.reset();
     defineActions(COMMENT_ACTION_DEFS);
+    defineActions(EDITOR_ACTION_DEFS);
     defineActions(PUBLICATION_DOCUMENT_ACTION_DEFS);
     defineActions(PANEL_COMMAND_DEFS);
     appInternals.registerGlobalActions();

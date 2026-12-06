@@ -141,12 +141,14 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +22 команды экранных панелей и +1 механизм list.add (задача c2abc15f):
     // страница показывает Ins/Shift+Ins добавления мысли, `Insert` в списках
     // и таблицах помечен «не переназначается».
-    assert.equal(model.coverage.actions, 320);
-    assert.equal(model.coverage.rows, 314);
+    // +1 команда `editor.editCurrent` — F2 «править текущий» (требование
+    // 1a4dbd86, задача d4286655).
+    assert.equal(model.coverage.actions, 321);
+    assert.equal(model.coverage.rows, 315);
     assert.equal(model.coverage.merged, 6);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 36);
-    assert.equal(model.coverage.local, 284);
+    assert.equal(model.coverage.local, 285);
     assert.equal(model.coverage.gestures, 4);
 
     const rows = rowsById(model);

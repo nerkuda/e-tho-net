@@ -419,6 +419,11 @@ function buildPropertyNameCell(opts: {
   hint?: string | null;
 }): { cell: HTMLTableCellElement; nameText: HTMLElement } {
   const cell = el('td', 'prop-name-cell');
+  // Tab-стоп строки ведёт roving общего компонента списка (требование
+  // 6136196f, задача d4286655): по умолчанию ячейка вне Tab-обхода, `tabindex=0`
+  // ставится текущей строке. Правило одно для типовых и внетиповых строк,
+  // включая «Родители/Дети».
+  cell.tabIndex = -1;
   const linkTypeId = opts.linkTypeId ?? null;
   const visual =
     linkTypeId === null ? null : resolveLinkTypeVisual(store.state.linkTypes, linkTypeId);
@@ -748,7 +753,6 @@ function wirePropertyRowMenu(
     const rect = cell.getBoundingClientRect();
     open(rect.left, rect.bottom);
   });
-  cell.tabIndex = 0;
 }
 
 /** Убирает строку-черновик из локального набора (значения на сервере нет). */
@@ -1788,6 +1792,9 @@ function buildOutsidePropertiesBody(
     entries: () => shownRows,
     tokenOf: rowKeyOf,
     elementOf: (row) => nodeOf(row)?.tr ?? null,
+    // Тело таблицы — одна остановка Tab (требование 6136196f): Tab-стоп строки
+    // ведёт общий компонент списка (roving), ячейка имени — её узел.
+    targetOf: (row) => nodeOf(row)?.nameCell ?? null,
     applyHighlight: (row) => {
       const key = row === null ? null : rowKeyOf(row);
       for (const [candidate, node] of rowNodes) {
@@ -2890,6 +2897,9 @@ function buildTypePropertiesBody(
     entries: () => shownRows,
     tokenOf: rowKeyOf,
     elementOf: (row) => rowNodes.get(rowKeyOf(row))?.tr ?? null,
+    // Тело таблицы — одна остановка Tab (требование 6136196f): строки
+    // «Родители/Дети» входят в тот же roving-обход, ячейка имени — Tab-стоп.
+    targetOf: (row) => rowNodes.get(rowKeyOf(row))?.nameCell ?? null,
     applyHighlight: (row) => {
       const key = row === null ? null : rowKeyOf(row);
       for (const [candidate, node] of rowNodes) {

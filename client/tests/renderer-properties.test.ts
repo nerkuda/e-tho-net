@@ -1684,6 +1684,57 @@ describe('порядок и клавиатурная навигация табл
     assert.equal(calls.length, 1, 'у нижнего края операции нет');
   });
 
+  it('тело таблицы свойств — одна остановка Tab: каретка и DOM-фокус согласованы (6136196f)', async () => {
+    keymap.keymapInternals.reset();
+    const calls: unknown[][] = [];
+    const { box } = await buildOutside(
+      [outsideValue('p-a', 'Альфа', '1'), outsideValue('p-b', 'Бета', '2')],
+      calls,
+    );
+    const tbody = outsideTbody(box);
+    const nameCells = tbody.children.map(
+      (row) => row.querySelector('.prop-name-cell') as ShimElement,
+    );
+    assert.equal(nameCells.length, 2, 'обе строки построены');
+    // Без каретки единственная остановка — корень тела таблицы: строки в Tab
+    // не входят, иначе Tab обходил бы каждую ячейку имени (прежнее поведение).
+    assert.equal(box.tabIndex, 0, 'без каретки тело — одна остановка Tab');
+    assert.deepEqual(
+      nameCells.map((cell) => cell.tabIndex),
+      [-1, -1],
+      'ячейки строк без каретки вне Tab-обхода',
+    );
+
+    // Клик по имени первой строки ставит каретку: её ячейка становится
+    // остановкой, корень уступает, DOM-фокус уходит туда же.
+    box.emit('click', { target: nameCells[0] });
+    assert.deepEqual(
+      nameCells.map((cell) => cell.tabIndex),
+      [0, -1],
+      'Tab-стоп — только у текущей строки',
+    );
+    assert.equal(box.tabIndex, -1, 'корень уступает стоп каретке');
+    assert.equal(nameCells[0]!.focused, true, 'DOM-фокус согласован с кареткой');
+    // Вложенные фокусируемые узлы строки (меню значения) из Tab выведены:
+    // строка — одна остановка, значения достижимы Enter/F2.
+    assert.equal(
+      tbody.children[0]!.findAll((node) => node.hasAttribute('tabindex'))
+        .filter((node) => !node.classList.contains('prop-name-cell'))
+        .every((node) => node.tabIndex === -1),
+      true,
+      'прочие tabindex-узлы строки — вне Tab',
+    );
+
+    // Каретка перешла на вторую строку — стоп переехал, первый узел вышел.
+    box.emit('click', { target: nameCells[1] });
+    assert.deepEqual(
+      nameCells.map((cell) => cell.tabIndex),
+      [-1, 0],
+      'стоп переехал вместе с кареткой',
+    );
+    assert.equal(nameCells[1]!.focused, true, 'фокус за кареткой');
+  });
+
   it('внетиповая строка с описанием свойства несёт ⓘ (9717157f)', async () => {
     keymap.keymapInternals.reset();
     const calls: unknown[][] = [];

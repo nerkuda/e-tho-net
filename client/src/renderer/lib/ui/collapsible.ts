@@ -138,23 +138,40 @@ function reserveBodyId(specId: string | undefined): string {
 
 /**
  * Клавиатура заголовка-раскрывашки (WAI-ARIA disclosure, требование `0f4d4571`):
- * Space и Enter переключают состояние, событие принадлежит самому фокусируемому
- * заголовку (элемент-scoped, белый список `guard-keymap-single-point`).
+ * Space и Enter переключают состояние, Ctrl+↑ сворачивает, Ctrl+↓ разворачивает
+ * (стандарт `b6b2821d`: дублирующие сочетания наряду с существующими способами).
+ * Событие принадлежит самому фокусируемому заголовку (элемент-scoped, белый
+ * список `guard-keymap-single-point`).
  *
  * Один обработчик на элемент: повторный вызов для того же заголовка — no-op
  * (`false`), чтобы два владельца (группа `collapsible` и панель `panel-nav`) не
  * переключили состояние дважды. Клик не трогается — он остаётся у потребителя.
  * События из вложенных контролов заголовка пропускаются: они их собственные
  * (`isFromNestedControl` — общее правило с фабрикой облачка, требование 0d64d860).
+ *
+ * `setCollapsed` — явное состояние для Ctrl+↑/↓; `undefined` — заголовок
+ * потребителя без собственной свёртки (заголовок панели: Ctrl+↑/↓ панельного
+ * уровня исполняет диспетчер, модуль их не перехватывает).
  */
-export function wireDisclosureKeys(header: HTMLElement, toggle: () => void): boolean {
+export function wireDisclosureKeys(
+  header: HTMLElement,
+  toggle: () => void,
+  setCollapsed?: (collapsed: boolean) => void,
+): boolean {
   if (header.hasAttribute(DISCLOSURE_KEYS_ATTR)) return false;
   header.setAttribute(DISCLOSURE_KEYS_ATTR, '');
-  header.addEventListener('keydown', (event: KeyboardEvent) => {
-    if (event.key !== ' ' && event.key !== 'Enter') return;
+  header.addEventListener('keydown', (event) => {
+    const plainModifiers = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+    const collapse = plainModifiers && event.key === 'ArrowUp';
+    const expand = plainModifiers && event.key === 'ArrowDown';
+    const toggleKey = event.key === ' ' || event.key === 'Enter';
+    if (!toggleKey && !collapse && !expand) return;
     if (isFromNestedControl(header, event.target)) return;
+    // Ctrl+↑/↓ у потребителя без собственной свёртки — не наше событие.
+    if (!toggleKey && setCollapsed === undefined) return;
     event.preventDefault();
-    toggle();
+    if (toggleKey) toggle();
+    else setCollapsed?.(collapse);
   });
   return true;
 }
@@ -342,9 +359,13 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
       toggle();
     });
     // Space/Enter на фокусируемом заголовке: та же конвенция, что у панели
-    // (требование `0f4d4571`). У группы заголовок не в Tab, поэтому обработчик
-    // срабатывает только там, где потребитель сделал его фокусируемым.
-    wireDisclosureKeys(header, toggle);
+    // (требование `0f4d4571`). Ctrl+↑/↓ — свернуть/развернуть (стандарт
+    // b6b2821d): состояние меняется тем же `toggle` (персист потребителя и
+    // событие `etn:toggled` остаются одни). У группы заголовок не в Tab, поэтому
+    // обработчик срабатывает только там, где потребитель сделал его фокусируемым.
+    wireDisclosureKeys(header, toggle, (next) => {
+      if (collapsed !== next) toggle();
+    });
   }
 
   apply();

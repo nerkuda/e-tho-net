@@ -1304,6 +1304,16 @@ export const EDITOR_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     scope: EDITOR_ACTION_SCOPE,
     defaultChords: Object.freeze(['Ctrl+Alt+Shift+F']),
   }),
+  // «Править текущий» (требование 1a4dbd86, задача d4286655): F2 исполняет
+  // действие правки текущего элемента — у строк списка/таблицы то же, что
+  // Enter; назначение переназначается как любая команда.
+  Object.freeze({
+    id: 'editor.editCurrent',
+    titleKey: 'action.editor.editCurrent',
+    scopeTitleKey: 'action.scope.editor',
+    scope: EDITOR_ACTION_SCOPE,
+    defaultChords: Object.freeze(['F2']),
+  }),
   Object.freeze({
     id: 'editor.toggleTrash',
     titleKey: 'action.editor.toggleTrash',

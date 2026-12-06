@@ -41,6 +41,12 @@
  * {@link ListNavAdapter.onKey}, вызываемый ДО базовых правил: так лента шагает
  * по полям записи и выходит из правки, не заводя второго контроллера.
  *
+ * **Roving-режим — расширение адаптера.** Задан {@link ListNavAdapter.targetOf} —
+ * контейнер становится ОДНОЙ остановкой Tab (требование 6136196f): у текущей
+ * строки её узел `tabindex=0`, у остальных `-1`, прочие фокусируемые узлы строк
+ * выведены из Tab-обхода, DOM-фокус следует за кареткой. Без этого шва список
+ * ведёт только выделение и фокус не переносит (прежнее поведение).
+ *
  * **Пространственный (2D) режим — расширение ядра.** Для сеточных представлений
  * (полки «книжками», задача 432ab7ba п.2) адаптер включает
  * {@link ListNavAdapter.useSpatialNav} и отдаёт прямоугольники сущностей
@@ -65,6 +71,7 @@ import {
   type NavKeyModifiers,
 } from './nav-core.js';
 import { isFromNestedControl } from './nested-control.js';
+import { registerNavActivation, unregisterNavActivation } from './nav-activation.js';
 
 /** Счётчик списков: у каждого свой контекст сочетаний (замыкание навигации). */
 let listContextSeq = 0;
@@ -93,6 +100,13 @@ export interface ListNavAdapter<E> {
   tokenOf(entry: E): string;
   /** DOM-узел сущности (для прокрутки/фокуса); `null`, если узел сейчас не в DOM. */
   elementOf(entry: E): HTMLElement | null;
+  /**
+   * Tab-стоп строки (roving, требование 6136196f): узел, получающий
+   * `tabindex=0`, когда строка текущая. Задан — контейнер становится одной
+   * остановкой Tab: у остальных строк и их фокусируемых потомков `-1`, DOM-фокус
+   * следует за кареткой; без него список ведёт только выделение.
+   */
+  targetOf?(entry: E): HTMLElement | null;
   /** Перерисовать выделение под текущую сущность (снять прежнее, подсветить новую). */
   applyHighlight(entry: E | null): void;
   /**
@@ -241,19 +255,60 @@ export function createListNav<E>(
 
   const list = (): readonly E[] => adapter.entries();
 
+  /** Контейнер ведёт Tab-стопы строк (roving) — адаптер задал `targetOf`. */
+  const roving = (): boolean => adapter.targetOf !== undefined;
+
+  /** Tab-стоп сущности; `null` — у сущности своего стопа нет. */
+  const targetOf = (entry: E | null): HTMLElement | null =>
+    entry === null ? null : (adapter.targetOf?.(entry) ?? null);
+
+  /**
+   * Согласовать Tab-обход roving-контейнера с кареткой: у текущей строки её
+   * узел `tabindex=0`, у остальных строк и их фокусируемых потомков `-1`; без
+   * каретки остановкой служит сам корень — первое нажатие стрелки подхватывает
+   * первую строку. Прочие фокусируемые узлы вне строк (пустое состояние) не
+   * трогаются.
+   */
+  const syncRovingTabStops = (): void => {
+    if (!roving()) return;
+    const entries = list();
+    const targets = new Set(
+      entries
+        .map((entry) => targetOf(entry))
+        .filter((node): node is HTMLElement => node !== null),
+    );
+    const currentTarget = targetOf(current);
+    for (const node of targets) node.tabIndex = node === currentTarget ? 0 : -1;
+    // Внутри строки — только её Tab-стоп: поля и кнопки значений достижимы
+    // Enter/F2, тело таблицы остаётся одной остановкой.
+    for (const entry of entries) {
+      const row = adapter.elementOf(entry);
+      if (row === null) continue;
+      const focusables = row.querySelectorAll<HTMLElement>(
+        'a[href], button, input, select, textarea, [contenteditable="true"], [tabindex]',
+      );
+      for (const node of Array.from(focusables)) {
+        if (!targets.has(node)) node.tabIndex = -1;
+      }
+    }
+    root.tabIndex = currentTarget === null ? 0 : -1;
+  };
+
   const indexOf = (entries: readonly E[], entry: E | null): number => {
     if (entry === null) return -1;
     const token = adapter.tokenOf(entry);
     return entries.findIndex((candidate) => adapter.tokenOf(candidate) === token);
   };
 
-  /** Фокус на сущности (по умолчанию — узел, если фокусируем, иначе корень). */
+  /** Фокус на сущности (по умолчанию — её Tab-стоп roving, узел или корень). */
   const focusEntry = (entry: E | null, el: HTMLElement | null): void => {
     if (adapter.focus !== undefined) {
       adapter.focus(entry as E, el);
       return;
     }
-    if (el !== null && canReceiveFocus(el)) el.focus?.();
+    const target = roving() ? targetOf(entry) : null;
+    if (target !== null && canReceiveFocus(target)) target.focus?.();
+    else if (el !== null && canReceiveFocus(el)) el.focus?.();
     else root.focus?.();
   };
 
@@ -267,12 +322,30 @@ export function createListNav<E>(
     if (opts.activate === true) navActive = true;
     adapter.onSelectionChange?.(entry);
     adapter.applyHighlight(entry);
+    syncRovingTabStops();
     if (entry !== null && (opts.reveal === true || opts.focus === true)) {
       const el = adapter.elementOf(entry);
       if (opts.reveal === true) revealEntry(entry, el);
       if (opts.focus === true) focusEntry(entry, el);
     }
     options.onCurrentChange?.(entry);
+  };
+
+  /** Опции клавиатурного перемещения: roving-контейнер ведёт фокус за кареткой. */
+  const moveOptions = (): ListNavSetOptions =>
+    roving() ? { reveal: true, focus: true } : { reveal: true };
+
+  /**
+   * Enter/Space пришёл из вложенного контрола строки? Для roving-контейнера
+   * Tab-стоп текущей строки — это САМА строка, а не вложенный контрол: Enter на
+   * ячейке имени активирует строку (иначе переход в правку значения не работал
+   * бы с клавиатуры). Кнопки и поля внутри строки остаются себе.
+   */
+  const isNestedRowControl = (target: EventTarget | null): boolean => {
+    const element = target as Element | null;
+    const rowTarget = targetOf(current);
+    if (roving() && element !== null && rowTarget !== null && element === rowTarget) return false;
+    return isFromNestedControl(root, target);
   };
 
   const focusNav = (): void => {
@@ -290,7 +363,7 @@ export function createListNav<E>(
     }
     const target = listTargetIndex(indexOf(entries, current), entries.length, delta);
     if (target < 0) return;
-    setCurrent(entries[target] as E, { reveal: true });
+    setCurrent(entries[target] as E, moveOptions());
   };
 
   /**
@@ -307,7 +380,7 @@ export function createListNav<E>(
       setCurrent(null);
       return;
     }
-    setCurrent(entries[target] as E, { reveal: true });
+    setCurrent(entries[target] as E, moveOptions());
   };
 
   /** Пространственный режим включён и адаптер умеет отдавать прямоугольники. */
@@ -352,14 +425,14 @@ export function createListNav<E>(
       // ←/→ без выделения соседа не имеют (не с чем сравнивать) — не наше.
       if (dy === 0) return false;
       const first = entries[0] as E;
-      setCurrent(dy > 0 ? first : (entries[entries.length - 1] as E), { reveal: true });
+      setCurrent(dy > 0 ? first : (entries[entries.length - 1] as E), moveOptions());
       return true;
     }
     const isHead = (entry: E): boolean => adapter.isGroupHead?.(entry) === true;
     if (dy < 0 && isHead(current)) {
       const prevHead = previousGroupHead(current);
       if (prevHead !== null) {
-        setCurrent(prevHead, { reveal: true });
+        setCurrent(prevHead, moveOptions());
         return true;
       }
     }
@@ -378,7 +451,7 @@ export function createListNav<E>(
       { lateral: 'overlap', sameRowOnly: true },
     );
     if (next === null) return false;
-    setCurrent(next.entry, { reveal: true });
+    setCurrent(next.entry, moveOptions());
     return true;
   };
 
@@ -444,7 +517,7 @@ export function createListNav<E>(
     const items = inGroup.filter((entry) => !isHead(entry));
     const target =
       items.length === 0 ? (inGroup[0] ?? null) : last ? items[items.length - 1]! : items[0]!;
-    if (target !== null) setCurrent(target, { reveal: true });
+    if (target !== null) setCurrent(target, moveOptions());
   };
 
   /** Клавиатурная команда списка; `true` — событие обработано (см. диспетчер). */
@@ -485,7 +558,7 @@ export function createListNav<E>(
     // гасим — иначе клавиатурное нажатие кнопки запускало бы активацию строки
     // (паттерн `nested-control.ts`, требование 0d64d860). Навигационные клавиши
     // при фокусе на контроле остаются списку.
-    if (action === 'activate' && isFromNestedControl(root, target)) return false;
+    if (action === 'activate' && isNestedRowControl(target)) return false;
     navActive = true;
     const handled = runNavAction(action, event);
     if (handled) adapter.onNavKey?.();
@@ -618,6 +691,39 @@ export function createListNav<E>(
   root.addEventListener('click', onClick as EventListener);
   ownerDocument?.addEventListener('click', onDocumentClick as EventListener, true);
 
+  /**
+   * Активация текущей строки тем же путём, что Enter: шов `F2`
+   * (требование 1a4dbd86). Событие из вложенного контрола строки строку не
+   * активирует — контрол владеет Enter сам (общее правило 0d64d860).
+   */
+  const activateCurrent = (from: Element | null): boolean => {
+    if (current === null || adapter.onActivate === undefined) return false;
+    if (isNestedRowControl(from)) return false;
+    navActive = true;
+    adapter.onActivate(current);
+    return true;
+  };
+
+  // Шов F2 и позиция roving для входа в панель (d4286655): контейнер живёт,
+  // пока живёт представление, — регистрация снимается в `destroy`.
+  registerNavActivation(
+    root,
+    () => activateCurrent((ownerDocument?.activeElement ?? null) as Element | null),
+    roving()
+      ? {
+          token: () => (current === null ? null : adapter.tokenOf(current)),
+          restore: (token) => {
+            const found =
+              list().find((candidate) => adapter.tokenOf(candidate) === token) ?? current;
+            if (found === null) return null;
+            setCurrent(found, { reveal: true });
+            return targetOf(found);
+          },
+        }
+      : {},
+  );
+  if (roving()) syncRovingTabStops();
+
   return {
     refresh(): void {
       const entries = list();
@@ -625,6 +731,7 @@ export function createListNav<E>(
         setCurrent(null);
       } else {
         adapter.applyHighlight(current);
+        syncRovingTabStops();
       }
       const active = (ownerDocument?.activeElement ?? null) as HTMLElement | null;
       if (current !== null && navActive && !isEditing(active)) focusNav();
@@ -657,6 +764,7 @@ export function createListNav<E>(
       } as unknown as KeyboardEvent);
     },
     destroy(): void {
+      unregisterNavActivation(root);
       root.removeEventListener('focusin', onFocusIn as EventListener);
       root.removeEventListener('focusout', onFocusOut as EventListener);
       releaseContext?.();

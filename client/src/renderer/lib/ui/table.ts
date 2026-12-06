@@ -105,6 +105,7 @@ import {
   type NavKeyModifiers,
 } from './nav-core.js';
 import { select, type StateSelector } from './state.js';
+import { registerNavActivation, unregisterNavActivation } from './nav-activation.js';
 import {
   vaadinGridAdapter,
   type GridColumnSpec,
@@ -904,6 +905,24 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
     releaseContext = null;
   });
 
+  /**
+   * Активация текущей строки/ячейки тем же путём, что Enter: шов `F2`
+   * (требование 1a4dbd86). Обёртка — единственная остановка Tab таблицы,
+   * поэтому «строка с кареткой» здесь и есть текущая строка/ячейка.
+   */
+  const activateCurrent = (): boolean => {
+    if (nav === 'cell') {
+      if (cellCursor.row < 0) return false;
+      activateCell();
+      return true;
+    }
+    const index = currentIndexOf(ordered());
+    if (index < 0) return false;
+    activate(index);
+    return true;
+  };
+  registerNavActivation(wrapper, activateCurrent);
+
   // --- Сортировка ---
   /** Пересчёт сортировки: режим `cycle` (asc→desc→нет) или `toggle` (desc↔asc). */
   const requestSort = (key: string): void => {
@@ -1062,6 +1081,7 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
       } as KeyboardEvent);
     },
     destroy(): void {
+      unregisterNavActivation(wrapper);
       unsubscribe?.();
       unsubscribe = null;
       adapter.destroy();

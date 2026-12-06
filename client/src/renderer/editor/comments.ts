@@ -359,6 +359,9 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
       // Только постоянному комментарию: переход «Перейти в комментарий» ставит
       // текущим элементом просмотр, и экранный диктор называет его (fd1ed139).
       viewAriaLabel: t('markdownField.textKommentariya'),
+      // Просмотр постоянного комментария — остановка Tab активной вкладки
+      // (требование c3aeba74, задача d4286655).
+      viewTabStop: true,
       // Постоянный комментарий: строка задачи без дат видна во всех периодах
       // (тихая подсказка, ошибка f720cfff).
       taskHintContext: { owner: 'permanent' },

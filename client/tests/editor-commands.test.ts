@@ -75,6 +75,7 @@ const { applyMdZoomAction, MD_ZOOM_MAX, MD_ZOOM_MIN } =
   await import('../src/renderer/editor/md-zoom.js');
 
 const EDITOR_IDS = [
+  'editor.editCurrent',
   'editor.focus',
   'editor.toggleTrash',
   'editor.toggleActive',
@@ -203,6 +204,118 @@ describe('контекст команд редактора по фокусу (85
     release();
   });
 });
+
+describe('F2 «Править текущий»: маршрутизация и молчание (1a4dbd86, d4286655)', () => {
+  /** Нажатие F2 в форме диспетчера: основная комбинация записи реестра. */
+  const pressF2 = (): KeyboardEvent =>
+    ({
+      key: 'F2',
+      code: 'F2',
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }) as unknown as KeyboardEvent;
+
+  it('F2 — умолчание записи, переназначается, входит в группу «Команды редактора»', async () => {
+    assert.deepEqual(registry.getAction('editor.editCurrent')!.defaultChords, ['F2']);
+    assert.equal(keymap.actionEventMatches('editor.editCurrent', pressF2()), true);
+    // Переназначение идёт через реестр/слой настроек, как у прочих команд
+    // редактора: кнопка «Назначить» группы пишет то же переопределение.
+    keymap.setKeymapOverrides({ 'editor.editCurrent': 'Shift+F2' });
+    assert.equal(
+      keymap.actionEventMatches('editor.editCurrent', pressF2()),
+      false,
+      'после переназначения F2 больше не основная комбинация',
+    );
+    assert.equal(
+      keymap.actionEventMatches('editor.editCurrent', { ...pressF2(), shiftKey: true } as KeyboardEvent),
+      true,
+      'новая комбинация действует',
+    );
+    keymap.setKeymapOverrides({});
+    const { EDITOR_GROUP_DEFS } = await import('../src/renderer/lib/shortcut-editor.js');
+    const group = EDITOR_GROUP_DEFS.find((entry) => entry.id === 'editor');
+    assert.ok(group !== undefined, 'группа «Команды редактора» объявлена');
+    assert.ok(
+      group!.actions.includes('editor.editCurrent'),
+      'F2 присутствует в группе редактора (иначе строки реадктора нет)',
+    );
+  });
+
+  it('строка списка активируется швом F2; поле, заголовок группы и вкладка молчат', async () => {
+    const { editorCommandInternals } = await import('../src/renderer/editor/editor.js');
+    const { registerNavActivation } = await import('../src/renderer/lib/ui/nav-activation.js');
+    const doc = (globalThis as any).document as Record<string, unknown>;
+    const navRoot = new ShimElement('div', 'nav-root');
+    (globalThis as any).document.body.append(navRoot);
+    const row = new ShimElement('div', 'it-name');
+    navRoot.append(row);
+    let activated = 0;
+    registerNavActivation(navRoot as unknown as HTMLElement, () => {
+      activated += 1;
+      return true;
+    });
+    const handler = editorCommandInternals.handlers['editor.editCurrent']!;
+
+    // Строка списка: F2 = Enter — шов контейнера активирует текущую строку.
+    doc.activeElement = row;
+    assert.equal(handler(), true, 'F2 на строке поглощается командой');
+    assert.equal(activated, 1, 'строка активирована швом F2');
+
+    // Поле ввода уже в правке — F2 молчит внутри, событие поглощается, чтобы
+    // не уйти глобальным командам (решение заказчика 2026-12-06).
+    doc.activeElement = new ShimElement('INPUT', 'editor-title-input');
+    assert.equal(handler(), true, 'F2 в поле поглощается');
+    assert.equal(activated, 1, 'поле ничего не активирует');
+
+    doc.activeElement = new ShimElement('select');
+    assert.equal(handler(), true, 'F2 в select поглощается');
+    assert.equal(activated, 1);
+
+    // Заголовок группы и кнопка вкладки живут Space/Enter (disclosure/вкладки).
+    doc.activeElement = new ShimElement('div', 'group-header');
+    assert.equal(handler(), true, 'F2 на заголовке группы поглощается без переключения');
+    assert.equal(activated, 1);
+    doc.activeElement = new ShimElement('button', 'editor-tab');
+    assert.equal(handler(), true, 'F2 на кнопке вкладки поглощается без переключения');
+    assert.equal(activated, 1);
+
+    doc.activeElement = null;
+    assert.equal(handler(), false, 'без фокуса команда молчит (событие не гасится)');
+  });
+
+  it('в правке комментария и под модальным диалогом команда молчит (false)', async () => {
+    const { editorCommandInternals } = await import('../src/renderer/editor/editor.js');
+    const { showDialog, hasOpenDialog } = await import('../src/renderer/lib/dialog.js');
+    const doc = (globalThis as any).document as Record<string, unknown>;
+    const handler = editorCommandInternals.handlers['editor.editCurrent']!;
+
+    // Правка комментария: F2 принадлежит полю правки (требование b8a8420f);
+    // команда возвращает false — событие не гасится и не проваливается сюда.
+    doc.activeElement = new ShimElement('div', 'md-field--editing');
+    assert.equal(handler(), false, 'в режиме правки комментария F2 не наша');
+    assert.equal(hasOpenDialog(), false, 'диалогов нет — проверка не вакуумная');
+
+    // Модальный диалог: модальность приоритетна, команда молчит — проверяется
+    // поведением, а не только focus trap каркаса.
+    doc.activeElement = (globalThis as any).document.body;
+    const close = showDialog({
+      title: 'Модальный диалог',
+      body: new ShimElement('div', 'dialog-body') as unknown as HTMLElement,
+      buttons: [{ label: 'OK', primary: true }],
+    });
+    try {
+      assert.equal(hasOpenDialog(), true, 'диалог открыт (общий стек каркаса)');
+      doc.activeElement = new ShimElement('button', 'dialog-ok');
+      assert.equal(handler(), false, 'под модалью F2 не перехватывается');
+    } finally {
+      close();
+    }
+    assert.equal(hasOpenDialog(), false, 'стек диалогов пуст после закрытия');
+  });
+});
+
 
 describe('клавиатурный масштаб markdown (8866647b)', () => {
   it('шаг вверх/вниз, сброс и границы диапазона', () => {

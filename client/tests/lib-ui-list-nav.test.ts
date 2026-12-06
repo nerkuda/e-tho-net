@@ -34,6 +34,11 @@ import {
   type ListNavAdapter,
   type ListNavHandle,
 } from '../src/renderer/lib/ui/list.js';
+import {
+  activateNavAt,
+  navRovingAt,
+  restoreNavRoving,
+} from '../src/renderer/lib/ui/nav-activation.js';
 import { bindSearchNav, SEARCH_NAV_KEYS } from '../src/renderer/lib/ui/search-nav.js';
 
 // Клавиатура списка идёт через диспетчер контекстов: стек между тестами чист.
@@ -634,6 +639,223 @@ describe('lib/ui/list: навигация компонента списка', ()
     nav.refresh();
     assert.equal(nav.current(), null);
     nav.destroy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Roving-режим и шов F2 (требования 6136196f, 1a4dbd86, задача d4286655)
+// ---------------------------------------------------------------------------
+
+/**
+ * Строка roving-списка: у неё есть ячейка-стоп `.it-name` (как имя свойства в
+ * таблице свойств) и вложенная кнопка `.it-action` (как меню/значение строки).
+ * `elementOf` отдаёт всю строку, `targetOf` — только ячейку имени.
+ */
+interface RovingEntry {
+  kind: 'group' | 'item';
+  key: string;
+}
+
+function buildRovingList(spec: Array<{ group: string; items: string[] }>): ShimElement {
+  const root = new ShimElement('div', 'roving-root');
+  for (const group of spec) {
+    const section = new ShimElement('div', 'grp');
+    section.setAttribute('data-group', group.group);
+    const head = new ShimElement('button', 'grp-head');
+    section.append(head);
+    for (const item of group.items) {
+      const node = new ShimElement('div', 'it');
+      node.setAttribute('data-item', item);
+      const name = new ShimElement('span', 'it-name');
+      const action = new ShimElement('button', 'it-action');
+      node.append(name, action);
+      section.append(node);
+    }
+    root.append(section);
+  }
+  return root;
+}
+
+function mountRoving(root: ShimElement): {
+  nav: ListNavHandle<RovingEntry>;
+  activations: string[];
+} {
+  const activations: string[] = [];
+  const sections = (): ShimElement[] => root.querySelectorAll('.grp');
+  const groupKey = (section: ShimElement): string => section.getAttribute('data-group') ?? '';
+  const entries = (): RovingEntry[] => {
+    const out: RovingEntry[] = [];
+    for (const section of sections()) {
+      out.push({ kind: 'group', key: groupKey(section) });
+      for (const node of section.querySelectorAll('.it')) {
+        out.push({ kind: 'item', key: node.getAttribute('data-item') ?? '' });
+      }
+    }
+    return out;
+  };
+  const elementOf = (entry: RovingEntry): HTMLElement | null => {
+    if (entry.kind === 'group') {
+      const section = sections().find((s) => groupKey(s) === entry.key);
+      return (section?.querySelector('.grp-head') as unknown as HTMLElement) ?? null;
+    }
+    for (const section of sections()) {
+      const found = section
+        .querySelectorAll('.it')
+        .find((n) => n.getAttribute('data-item') === entry.key);
+      if (found !== undefined) return found as unknown as HTMLElement;
+    }
+    return null;
+  };
+  const targetOf = (entry: RovingEntry): HTMLElement | null => {
+    if (entry.kind === 'group') return elementOf(entry);
+    const row = elementOf(entry) as unknown as ShimElement | null;
+    return (row?.querySelector('.it-name') as unknown as HTMLElement) ?? null;
+  };
+  const nav = createListNav<RovingEntry>(root as unknown as HTMLElement, {
+    entries,
+    tokenOf: (entry) => `${entry.kind}\u0000${entry.key}`,
+    elementOf,
+    targetOf,
+    applyHighlight: () => undefined,
+    onActivate: (entry) => activations.push(`${entry.kind}:${entry.key}`),
+  });
+  return { nav, activations };
+}
+
+/** Name-ячейка строки или заголовок группы по ключу. */
+function stopOf(root: ShimElement, key: string): ShimElement {
+  const direct = root
+    .querySelectorAll('.it')
+    .find((node) => node.getAttribute('data-item') === key)
+    ?.querySelector('.it-name');
+  if (direct !== undefined && direct !== null) return direct;
+  return root
+    .querySelectorAll('.grp')
+    .find((section) => section.getAttribute('data-group') === key)!
+    .querySelector('.grp-head')!;
+}
+
+describe('lib/ui/list: roving — одна остановка Tab и шов F2 (6136196f, 1a4dbd86)', () => {
+  it('без каретки остановка — корень; каретка ведёт Tab-стоп строки и фокус', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a', 'b'] }]);
+    const { nav } = mountRoving(root);
+    // До каретки: тело — одна остановка, все стопы строк/групп вне Tab.
+    assert.equal(root.tabIndex, 0, 'без каретки Таб-стоп — корень тела');
+    assert.equal(stopOf(root, 'g1').tabIndex, -1);
+    assert.equal(stopOf(root, 'a').tabIndex, -1);
+    assert.equal(stopOf(root, 'b').tabIndex, -1);
+
+    press(root, 'ArrowDown');
+    assert.equal(root.tabIndex, -1, 'корень уступает стоп каретке');
+    assert.equal(stopOf(root, 'g1').tabIndex, 0, 'стоп текущей группы');
+    assert.equal(stopOf(root, 'a').tabIndex, -1);
+
+    press(root, 'ArrowDown');
+    assert.equal(stopOf(root, 'a').tabIndex, 0, 'стоп текущей строки');
+    assert.equal(stopOf(root, 'g1').tabIndex, -1);
+    assert.equal(stopOf(root, 'b').tabIndex, -1);
+    // Вложенные контролы строк выведены из Tab-обхода: Enter ведёт значения.
+    const rowA = root
+      .querySelectorAll('.it')
+      .find((node) => node.getAttribute('data-item') === 'a')!;
+    assert.equal(rowA.querySelector('.it-action')!.tabIndex, -1, 'кнопка строки вне Tab');
+    assert.equal(rowA.querySelector('.it-name')!.focused, true, 'DOM-фокус за кареткой');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+
+  it('Enter на Tab-стопе строки активирует её; кнопка внутри остаётся себе', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a'] }]);
+    const { nav, activations } = mountRoving(root);
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+    press(root, 'Enter', stopOf(root, 'a'));
+    assert.deepEqual(activations, ['item:a'], 'Enter на имени активирует строку');
+    const action = stopOf(root, 'a').parent!.querySelector('.it-action')!;
+    press(root, 'Enter', action);
+    assert.deepEqual(activations, ['item:a'], 'Enter на кнопке строку не активирует');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+
+  it('шов F2 активирует строку так же, как Enter; пропавший узел не активирует', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    const doc: { activeElement: ShimElement | null; addEventListener: () => void; removeEventListener: () => void } = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    (globalThis as { document?: unknown }).document = doc;
+    const root = buildRovingList([{ group: 'g1', items: ['a'] }]);
+    const { nav, activations } = mountRoving(root);
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+
+    doc.activeElement = stopOf(root, 'a');
+    assert.equal(activateNavAt(doc.activeElement as unknown as Element), true, 'F2 на имени активирует строку');
+    assert.deepEqual(activations, ['item:a']);
+
+    // Фокус на вложенной кнопке: активация принадлежит ей, строка молчит.
+    const action = stopOf(root, 'a').parent!.querySelector('.it-action')!;
+    doc.activeElement = action;
+    assert.equal(activateNavAt(action as unknown as Element), false, 'вложенный контрол — не строка');
+    assert.deepEqual(activations, ['item:a'], 'повторной активации нет');
+
+    // Узел вне зарегистрированного контейнера — шов молчит.
+    const outside = new ShimElement('div', 'outside');
+    doc.activeElement = outside;
+    assert.equal(activateNavAt(outside as unknown as Element), false, 'вне списка активации нет');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+
+  it('позиция roving восстанавливается по стабильному ключу после перерисовки', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a', 'b'] }]);
+    const { nav } = mountRoving(root);
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+    const record = navRovingAt(stopOf(root, 'a') as unknown as Element);
+    assert.ok(record !== null, 'позиция каретки читается с узла');
+    assert.equal(record!.token, 'item\u0000a');
+
+    // Полная перерисовка: узлы новые, но ключ строки тот же — `refresh`
+    // переприменяет каретку и её Tab-стоп (устойчивость roving по ключу).
+    root.replaceChildren(
+      buildRovingList([{ group: 'g1', items: ['a', 'b'] }]).children[0] as ShimElement,
+    );
+    nav.refresh();
+    assert.equal(stopOf(root, 'a').tabIndex, 0, 'refresh вернул стоп по стабильному ключу');
+    assert.equal(root.tabIndex, -1, 'корень по-прежнему уступает каретке');
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'a' }, 'каретка та же');
+
+    // Явное восстановление позиции (шов входа, требование c3aeba74): тот же
+    // ключ → Tab-стоп; исчезнувший ключ откатывается к текущей строке.
+    const restored = restoreNavRoving(record!.root, record!.token);
+    assert.equal(restored, stopOf(root, 'a') as unknown as HTMLElement, 'тот же ключ строки');
+    assert.equal(stopOf(root, 'a').tabIndex, 0, 'восстановленный узел — Tab-стоп');
+    assert.equal(stopOf(root, 'b').tabIndex, -1);
+    const fallback = restoreNavRoving(record!.root, 'item\u0000missing');
+    assert.equal(fallback, stopOf(root, 'a') as unknown as HTMLElement, 'пропавший ключ — текущая');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
   });
 });
 

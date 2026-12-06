@@ -1,6 +1,6 @@
 {
   "name": "9f500b76-editor-panels",
-  "description": "GUI-проба задачи 9f500b76 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): панельное дерево редактора мысли. Программные ассерты: полный круг F6 по фактическому составу панелей «Основного» (переключатели → поиск → плекс → редактор → задачи → нижняя панель → верхняя строка) замыкается, вкладка редактора не меняется; F6 ставит рамку на редактор, Enter входит ПОЛЕМ НАИМЕНОВАНИЯ (textarea.editor-title-input); Tab+Enter на кнопке вкладки открывает вкладку и уводит фокус в её панель, а не оставляет на кнопке; заголовки сворачиваемых групп — точки остановки Tab, Space сворачивает и разворачивает; меню ▾N вкладок закрывается по F6, при этом рамка встаёт на панель редактора; Enter возвращает каретку на ту же строку зоны «Задачи» после ухода по F6/Shift+F6, позиция пишется в L4 (editor_caret_positions). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9f500b76-editor-panels.scenario.json",
+  "description": "GUI-проба задачи 9f500b76 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): панельное дерево редактора мысли. Программные ассерты: полный круг F6 по фактическому составу панелей «Основного» (переключатели → поиск → плекс → редактор → задачи → нижняя панель → верхняя строка) замыкается, вкладка редактора не меняется; F6 ставит рамку на редактор, Enter входит ПОЛЕМ НАИМЕНОВАНИЯ (textarea.editor-title-input); Tab+Enter на кнопке вкладки открывает вкладку и уводит фокус в её панель, а не оставляет на кнопке; заголовки сворачиваемых групп — точки остановки Tab, Space и Ctrl+↑/Ctrl+↓ сворачивают и разворачивают; F2 на текущей строке свойства (требование 1a4dbd86, задача d4286655) ставит каретку в поле значения; вход в панель редактора после F6/Shift+F6 возвращает последний активный заголовок группы (память входа по вкладке, требование c3aeba74); меню ▾N вкладок закрывается по F6, при этом рамка встаёт на панель редактора; Enter возвращает каретку на ту же строку зоны «Задачи» после ухода по F6/Shift+F6, позиция пишется в L4 (editor_caret_positions). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9f500b76-editor-panels.scenario.json",
   "timeout": 300000,
   "steps": [
     {
@@ -53,6 +53,11 @@
       "name": "workspace-ready",
       "timeout": 30000,
       "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-f2-property",
+      "probe": "(async () => { const nid = '{{networkId}}'; const name = 'Свойство F2 ' + String(Date.now()).slice(-6); window.__f2prop = name; await window.etn.propertyRegistry.create(nid, { name, value_type: 'text' }); await window.etn.properties.set(nid, 'thought', '{{homeId}}', name, 'Значение F2'); return 'ok'; })()",
+      "expect": "ok"
     },
     {
       "name": "home-visible",
@@ -238,12 +243,48 @@
       "expect": "true"
     },
     {
+      "name": "group-collapse-ctrl",
+      "key": "ArrowUp",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "group-collapsed-by-ctrl",
+      "waitFor": "(() => { const group = window.__groupHeader?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') === null; })()"
+    },
+    {
+      "name": "group-aria-collapsed-by-ctrl",
+      "probe": "window.__groupHeader.getAttribute('aria-expanded')",
+      "expect": "false"
+    },
+    {
+      "name": "group-expand-ctrl",
+      "key": "ArrowDown",
+      "modifiers": [
+        "ctrl"
+      ]
+    },
+    {
+      "name": "group-expanded-by-ctrl",
+      "waitFor": "(() => { const group = window.__groupHeader?.closest?.('.group'); return group !== null && group !== undefined && group.querySelector('.group-body') !== null; })()"
+    },
+    {
+      "name": "group-aria-expanded-by-ctrl",
+      "probe": "window.__groupHeader.getAttribute('aria-expanded')",
+      "expect": "true"
+    },
+    {
       "name": "resize",
       "probe": "(() => { window.resizeTo(1100, 760); return window.innerWidth + 'x' + window.innerHeight; })()"
     },
     {
       "name": "resized",
       "waitFor": "window.innerHeight < 900"
+    },
+    {
+      "name": "overflow-settle",
+      "waitFor": "new Promise((r) => setTimeout(r, 600)).then(() => true)"
     },
     {
       "name": "editor-overflow",
@@ -339,7 +380,9 @@
     {
       "name": "shift-f6-back-tasks",
       "key": "F6",
-      "modifiers": ["shift"]
+      "modifiers": [
+        "shift"
+      ]
     },
     {
       "name": "enter-tasks-restored",
@@ -359,6 +402,79 @@
       "name": "caret-persisted-in-l4",
       "probe": "(() => { const raw = window.__caretBlob; if (raw === null || raw === undefined || raw === '') return 'no-blob'; const blob = JSON.parse(raw); const row = String(window.__taskRowKey); return Object.entries(blob).some(([key, value]) => key.startsWith('workspace.editor.tasks: ') && key.length > 'workspace.editor.tasks: '.length && typeof value === 'string' && value.endsWith(row)) ? 'ok' : JSON.stringify(blob); })()",
       "expect": "ok"
+    },
+    {
+      "name": "open-properties-tab-again",
+      "probe": "(() => { const tab=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')][1]; if (!tab) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f2-property-row-visible",
+      "timeout": 20000,
+      "waitFor": "(() => { const rows = [...document.querySelectorAll('.properties-outside-body tr')]; return rows.some((r) => ((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes(window.__f2prop)); })()"
+    },
+    {
+      "name": "f2-property-current",
+      "probe": "(() => { const row = [...document.querySelectorAll('.properties-outside-body tr')].find((r) => ((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes(window.__f2prop)); if (row === undefined) return 'no-row'; const cell = row.querySelector('.prop-name-cell'); if (cell === null) return 'no-cell'; window.__f2row = row; cell.click(); return document.activeElement === cell ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f2-property-edit",
+      "key": "F2"
+    },
+    {
+      "name": "f2-property-value-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const row = window.__f2row; const active = document.activeElement; if (row === undefined || active === null) return false; const tag = String(active.tagName || ''); const nameCell = row.querySelector('.prop-name-cell'); return row.contains(active) && active !== nameCell && (tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable === true); })()"
+    },
+    {
+      "name": "f2-property-value-is-prop-editor",
+      "probe": "(() => { const active = document.activeElement; return active !== null && active.classList.contains('prop-editor') && window.__f2row.contains(active) ? 'ok' : 'other'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "entry-memory-focus-header",
+      "probe": "(() => { const header = document.querySelector('.tab-pane-root > .tab-pane .group > .group-header'); if (header === null) return 'no-header'; window.__entryHeader = header; header.focus(); return document.activeElement === header ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "entry-memory-leave-editor",
+      "key": "F6"
+    },
+    {
+      "name": "entry-memory-level-exited-frame-editor",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "entry-memory-f6-to-status",
+      "key": "F6"
+    },
+    {
+      "name": "entry-memory-frame-left",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "entry-memory-return-frame",
+      "key": "F6",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "entry-memory-frame-editor",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "entry-memory-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "entry-memory-restored-header",
+      "timeout": 5000,
+      "waitFor": "(() => { const active = document.activeElement; return active === window.__entryHeader && active.closest('.group-header') !== null; })()"
     }
   ]
 }

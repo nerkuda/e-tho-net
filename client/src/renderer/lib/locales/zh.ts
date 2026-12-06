@@ -379,6 +379,8 @@ export const zh = {
   'action.scope.markdownZoom': 'Markdown 字段',
   /** 命令名称「将想法置于焦点」。 */
   'action.editor.focus': '将想法置于焦点',
+  /** 命令名称「编辑当前元素」（F2）。 */
+  'action.editor.editCurrent': '编辑当前元素',
   /** 命令名称「删除标记」（切换）。 */
   'action.editor.toggleTrash': '删除标记',
   /** 命令名称「有效性标记」（切换）。 */
@@ -725,6 +727,8 @@ export const zh = {
   'shortcutEditor.group.publications': '出版物',
   'shortcutEditor.group.chronicle': '日记',
   'shortcutEditor.group.activity': '事件',
+  /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
+  'shortcutEditor.group.editor': '编辑器命令',
   'shortcutEditor.tab.1': '标签页 1',
   'shortcutEditor.tab.2': '标签页 2',
   'shortcutEditor.tab.3': '标签页 3',

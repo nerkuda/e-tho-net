@@ -270,6 +270,22 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
     titleKey: 'shortcutEditor.group.thoughtJumps',
     actions: Object.freeze(['thought.jumpToComment', 'thought.jumpToDiary']),
   }),
+  // Команды редактора мысли: «править текущий» (F2) и действия «Действия ▾»
+  // (задача d4286655, требование 1a4dbd86). Без группы эти сочетания не
+  // переназначаются.
+  Object.freeze({
+    id: 'editor',
+    titleKey: 'shortcutEditor.group.editor',
+    actions: Object.freeze([
+      'editor.editCurrent',
+      'editor.focus',
+      'editor.toggleTrash',
+      'editor.toggleActive',
+      'editor.reminder',
+      'editor.link',
+      'editor.preview',
+    ]),
+  }),
   Object.freeze({
     id: 'canvas-zoom',
     titleKey: 'shortcutEditor.group.canvasZoom',

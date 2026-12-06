@@ -260,6 +260,18 @@ export type { NavAction, NavKeyModifiers, NavIndexOptions } from './nav-core.js'
 export { SEARCH_NAV_CONTEXT_ID, SEARCH_NAV_KEYS, bindSearchNav } from './search-nav.js';
 export type { SearchNavTarget } from './search-nav.js';
 
+// Шов активации контейнеров каретки (задача d4286655, требование 1a4dbd86):
+// F2 исполняет то же действие, что Enter контейнера; вход в панель
+// восстанавливает позицию roving после перерисовки.
+export {
+  activateNavAt,
+  navRovingAt,
+  registerNavActivation,
+  restoreNavRoving,
+  unregisterNavActivation,
+} from './nav-activation.js';
+export type { NavActivate, NavRovingHooks } from './nav-activation.js';
+
 // Навигационная каретка — «текущий элемент окна» (ТП «Навигационная модель»,
 // ADR d99c9d78, element c2e1a8d5, задача 5246bd93): единственный владелец
 // понятия «на этот элемент применятся клавиши». Одна каретка на окно, две

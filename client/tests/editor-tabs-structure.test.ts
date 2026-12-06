@@ -471,20 +471,49 @@ describe('набор вкладок зависит от сущности (0.8.1,
 });
 
 describe('панель редактора в панельном дереве F6 (задача 9f500b76)', () => {
-  it('F6 входит в редактор полем наименования, а не кнопками шапки', () => {
+  it('F6 входит в редактор памятью активной вкладки, а без неё — полем наименования', () => {
     const editorSrc = readText(SRC.editor);
-    // Замечание заказчика 2026-11-28: цель первого входа — поле наименования.
+    // Требование c3aeba74 (задача d4286655): цель входа — последний активный
+    // элемент активной вкладки; живой узел, позиция roving или заголовок
+    // свёрнутой группы, иначе поле наименования. Экран передаёт цель панели
+    // через `firstFocusable`, а не собственным обходом.
     assert.match(
       editorSrc,
-      /export function editorPanelEntryTarget\(\): HTMLElement \| null \{[\s\S]{0,600}?\.editor-title-input/,
-      'editor exports the name-field entry target',
+      /export function editorPanelEntryTarget\(\): HTMLElement \| null \{[\s\S]{0,600}?rememberedEntryTarget\(/,
+      'the entry target consults the active tab memory first',
+    );
+    assert.match(
+      editorSrc,
+      /function visibleEditorTitle\(\): HTMLElement \| null \{[\s\S]{0,500}?\.editor-title-input/,
+      'the name-field fallback is a named helper',
     );
     assert.match(
       editorSrc,
       /if \(title === null \|\| title\.isConnected === false\) return null/,
       'the entry target is checked for being on screen',
     );
-    // Экран передаёт цель панели через `firstFocusable`, а не собственным обходом.
+    assert.ok(
+      editorSrc.includes('restoreNavRoving(roving.root, roving.token)'),
+      'a detached roving node is restored by its position',
+    );
+    assert.match(
+      editorSrc,
+      /if \(canEnterNode\(memory\.element\)\) return memory\.element;/,
+      'the live last-focused node is the second entry branch',
+    );
+    assert.match(
+      editorSrc,
+      /function rememberEditorFocus\(node: HTMLElement\): void \{[\s\S]{0,320}?tabEntryMemory\.set\(shownTab/,
+      'focus in a tab (including its button) is remembered under the shown tab',
+    );
+    assert.ok(
+      editorSrc.includes('handle.collapsed()'),
+      'focus inside a collapsed group body goes to its header',
+    );
+    assert.ok(
+      editorSrc.includes('firstGroupHeaderInPane(pane)'),
+      'a link editor without a name field enters at the first group header',
+    );
     const workspaceSrc = readFileSync(
       resolve(import.meta.dirname, '..', 'src', 'renderer', 'screens', 'workspace.ts'),
       'utf8',

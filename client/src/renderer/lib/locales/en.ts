@@ -467,6 +467,8 @@ export const en = {
   'action.scope.markdownZoom': 'Markdown field',
   /** Command title «focus the thought» (activate the thought). */
   'action.editor.focus': 'Focus the thought',
+  /** Command title «edit the current element» (F2). */
+  'action.editor.editCurrent': 'Edit the current element',
   /** Command title «deletion mark» (toggle). */
   'action.editor.toggleTrash': 'Deletion mark',
   /** Command title «actuality mark» (toggle). */
@@ -1154,6 +1156,8 @@ export const en = {
   'shortcutEditor.group.chronicle': 'Diary',
   /** Events group (task d08bb4b0). */
   'shortcutEditor.group.activity': 'Events',
+  /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
+  'shortcutEditor.group.editor': 'Editor commands',
   /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
   'shortcutEditor.tab.1': 'Tab 1',
   'shortcutEditor.tab.2': 'Tab 2',
