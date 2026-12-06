@@ -119,8 +119,15 @@ commands from the [installation guide](docs/userdocs/install.md).
 
 ### macOS
 
-There is no ready-made build — the client is built from source:
-[installation guide](docs/userdocs/install.md).
+There is no ready-made build of the **client** in the release — the application
+is built from source: [installation guide](docs/userdocs/install.md).
+
+If you only need MCP access from an AI agent, there is nothing to build: since
+release 0.16.2 macOS has a ready-made **MCP server** — the bundles
+`etn-mcp-<version>-darwin-x64.mcpb` and `etn-mcp-<version>-darwin-arm64.mcpb` on
+the [project releases](https://github.com/nerkuda/e-tho-net/releases) page
+(download the file and open it in Claude Desktop or a similar client) or the
+`npx etn-mcp` npm package (only Node.js 22.2+ required).
 
 Installation with an LLM agent, Docker, systemd, HTTPS, updates and backup —
 [`docs/userdocs/install.md`](docs/userdocs/install.md): all commands,
@@ -134,7 +141,7 @@ A quick overview of the options:
 |---|---|---|
 | Windows | `ETN-Setup-<version>.exe` — service + client in one package | same installer |
 | Linux | `etn-server-<version>.tar.gz` (Node.js 22 required) or the Docker image `ghcr.io/nerkuda/e-tho-net/etn-server:v<version>` | `install.sh` in one command |
-| macOS | from source | from source |
+| macOS | MCP server — the `etn-mcp-<version>-darwin-x64/arm64.mcpb` bundle or `npx etn-mcp` (Node.js 22.2+ required); HTTP server — from source | from source |
 
 All builds are on the [project releases](https://github.com/nerkuda/e-tho-net/releases)
 page; verify downloads against `SHA256SUMS`.
@@ -219,8 +226,8 @@ The project is distributed under the [MIT License](LICENSE).
 
 I single-handedly set the tasks and approve plans and specifications.
 All project code, as well as the technical and user documentation, is fully
-(100%!) written with the help of several LLMs and the desktop agentic development environment
-[ZCode](https://zcode.z.ai). How this work is organized is told
+(100%!) written with the help of several LLMs and the desktop agentic development environments
+[ZCode](https://zcode.z.ai) and [Opencode](https://opencode.ai/). How this work is organized is told
 in [`docs/development-in-etn.en.md`](docs/development-in-etn.en.md).
 
 
@@ -236,6 +243,9 @@ in [`docs/development-in-etn.en.md`](docs/development-in-etn.en.md).
 - [ ] User-defined appearance styles
 - [ ] List/table/kanban view switcher
 - [ ] Localization into other languages
+- [X] Command palette
+- [X] Keyboard support and keyboard shortcuts
+- [X] MCP server packaging and distribution (npm, MCPB, Docker)
 - [X] To-do lists and thought reminders
 - [X] Preinstalled appearance themes and background image choice
 - [X] Localization into English and Chinese
