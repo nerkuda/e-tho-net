@@ -1,0 +1,185 @@
+{
+  "name": "f3fc6756-reminders-group-menu",
+  "description": "Возврат заказчика по ошибке f3fc6756 (2026-12-06, 0.17.1): клик по «⋮» в шапке группы «Напоминания периода» не открывал меню — фабрика панели собирала для группы напоминаний пустой список пунктов. Сценарий проверяет меню всех групп панели: «Задачи» и «Напоминания» в панели «Задачи и напоминания» экрана «Дневник» и группу «Задачи» вкладки «Основное» редактора. Клик по «⋮» открывает меню с командой группы, группа при этом не сворачивается (aria-expanded=true). На дофиксовой сборке меню группы напоминаний не появляется. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.f3fc6756-reminders-group-menu.scenario.json --server-language ru (язык — ru или en).",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка среза f3fc6756.\n\n- [ ] задача группы панели"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "seed-reminder",
+      "expect": "ok",
+      "probe": "(async () => { const at = new Date(); at.setHours(9, 0, 0, 0); await window.etn.reminders.create('{{networkId}}', { subject_type: 'thought', subject_id: '{{thoughtId}}', kind: 'one', schedule: { type: 'once' }, anchor_at: at.toISOString() }); return 'ok'; })()"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "editor-tasks-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]') !== null"
+    },
+    {
+      "name": "editor-group-menu-click",
+      "click": "[data-group-id=\"main.tasks\"] .ui-task-group-menu"
+    },
+    {
+      "name": "editor-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "editor-menu-content",
+      "expect": "true|true",
+      "probe": {
+        "name": "editorMenuContent",
+        "expression": "(() => { const labels = [...document.querySelectorAll('.menu .menu-item')].map((node) => node.textContent ?? '').join('|'); const header = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); return [String(labels.includes('{{text:cancelAllThought}}')), String(header?.getAttribute('aria-expanded') === 'true')].join('|'); })()"
+      }
+    },
+    {
+      "name": "editor-menu-close",
+      "key": "Escape"
+    },
+    {
+      "name": "switch-view-diary",
+      "expect": "ok",
+      "probe": {
+        "name": "switchViewDiary",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "diary-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "tasks-row-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.ui-task-group-tasks .ui-task-row[data-row-key]') !== null"
+    },
+    {
+      "name": "reminder-row-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.ui-task-group-reminders .ui-reminder-row[data-row-key]') !== null"
+    },
+    {
+      "name": "tasks-group-menu-click",
+      "click": ".ui-task-group-tasks .ui-task-group-menu"
+    },
+    {
+      "name": "tasks-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "tasks-menu-content",
+      "expect": "true|true",
+      "probe": {
+        "name": "tasksMenuContent",
+        "expression": "(() => { const labels = [...document.querySelectorAll('.menu .menu-item')].map((node) => node.textContent ?? '').join('|'); const header = document.querySelector('.ui-task-group-tasks > .ui-task-group-head'); return [String(labels.includes('{{text:cancelAllPeriod}}') && labels.includes('{{text:showDone}}')), String(header?.getAttribute('aria-expanded') === 'true')].join('|'); })()"
+      }
+    },
+    {
+      "name": "tasks-menu-close",
+      "key": "Escape"
+    },
+    {
+      "name": "tasks-menu-closed",
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "reminders-group-menu-click",
+      "click": ".ui-task-group-reminders .ui-task-group-menu"
+    },
+    {
+      "name": "reminders-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "reminders-menu-content",
+      "expect": "true|true",
+      "probe": {
+        "name": "remindersMenuContent",
+        "expression": "(() => { const labels = [...document.querySelectorAll('.menu .menu-item')].map((node) => node.textContent ?? '').join('|'); const header = document.querySelector('.ui-task-group-reminders > .ui-task-group-head'); return [String(labels.includes('{{text:groupDismiss}}')), String(header?.getAttribute('aria-expanded') === 'true')].join('|'); })()"
+      }
+    },
+    {
+      "name": "reminders-menu-close",
+      "key": "Escape"
+    }
+  ],
+  "texts": {
+    "groupDismiss": {
+      "ru": "Отменить все напоминания по этой группе",
+      "en": "Dismiss all reminders of this group"
+    },
+    "cancelAllPeriod": {
+      "ru": "Отменить все невыполненные за период",
+      "en": "Cancel all open in the period"
+    },
+    "cancelAllThought": {
+      "ru": "Отменить все невыполненные по этой мысли",
+      "en": "Cancel all open of this thought"
+    },
+    "showDone": {
+      "ru": "Показывать выполненные",
+      "en": "Show completed"
+    }
+  }
+}

@@ -561,6 +561,65 @@ describe('панель задач: секции, строки и счётчик�
     destroy();
   });
 
+  it('меню «⋮» группы «Напоминания периода» открывается и адресует все вхождения (f3fc6756)', () => {
+    // Форма снимка — как у живой панели после 0.16.1 (пункт 6): напоминания
+    // идут ОДНИМ плоским списком без подгрупп, поэтому единственная групповая
+    // команда собирается из строк секции, а не из заголовков подгрупп.
+    const rows: ReminderPanelRow[] = [
+      {
+        key: 'r1:2026-11-14T09:00:00.000Z',
+        reminderId: 'r1',
+        subjectType: 'thought',
+        subjectId: 't1',
+        title: 'Мысль',
+        moment: '2026-11-14T09:00:00.000Z',
+        occurrenceAt: '2026-11-14T09:00:00.000Z',
+        status: 'active',
+        repeat: 'однократно',
+        day: '2026-11-14',
+      },
+      {
+        key: 'r2:2026-11-14T10:00:00.000Z',
+        reminderId: 'r2',
+        subjectType: 'thought',
+        subjectId: 't2',
+        title: 'Вторая',
+        moment: '2026-11-14T10:00:00.000Z',
+        occurrenceAt: '2026-11-14T10:00:00.000Z',
+        status: 'active',
+        repeat: 'ежегодно 8 марта',
+        day: '2026-11-14',
+      },
+    ];
+    const { host, calls, render, destroy } = mount([]);
+    render(
+      panelView([], {
+        reminderCount: rows.length,
+        reminderSections: [{ key: 'reminders', title: '', flat: true, subgroups: [], rows }],
+      }),
+    );
+    const group = host.querySelector('.ui-task-group-reminders') as unknown as ShimElement;
+    assert.ok(group, 'группа «Напоминания периода» построена');
+    const menuButton = group.querySelector('.ui-task-group-menu') as unknown as ShimElement;
+    assert.ok(menuButton, 'у шапки группы напоминаний есть кнопка «⋮»');
+    menuButton.emit('click', {
+      target: menuButton,
+      currentTarget: menuButton,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    });
+    const body = (globalThis as unknown as { document: { body: ShimElement } }).document.body;
+    const item = body
+      .querySelectorAll('.menu-item')
+      .find((node) => node.flatText().includes(t('reminder.groupDismiss')));
+    assert.ok(item, 'клик по «⋮» открывает меню с командой группы');
+    item!.click();
+    assert.deepEqual(calls.reminderGroupDismiss, [
+      `${t('tasks.remindersGroupTitle')}:${rows.map((row) => row.key).join(',')}`,
+    ]);
+    destroy();
+  });
+
   it('меню строки напоминания: «Изменить расписание» и адрес вхождения', () => {
     const rows: ReminderPanelRow[] = [
       {

@@ -822,7 +822,8 @@ export function mountTaskPanel(
       class: 'ui-task-group-menu',
       onClick: (event) => {
         const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-        const items = kind === 'tasks' ? (actions.headMenu?.() ?? tasksGroupMenu()) : [];
+        const items =
+          kind === 'tasks' ? (actions.headMenu?.() ?? tasksGroupMenu()) : remindersGroupMenu();
         if (items.length === 0) return;
         showMenuAt(rect.left, rect.bottom, items);
       },
@@ -862,6 +863,28 @@ export function mountTaskPanel(
       );
     }
     return items;
+  }
+
+  /**
+   * Меню «⋮» группы «Напоминания периода» (элемент 15f8ea2f): групповая
+   * команда «Отменить все напоминания…» убирает КАЖДОЕ вхождение показанного
+   * периода. После 0.16.1 (пункт 6) напоминания идут одним плоским списком,
+   * поэтому строки собираются из секций снимка (и из подгрупп — для прежней
+   * формы снимка, которую ещё подают тесты/экраны).
+   */
+  function remindersGroupMenu(): MenuItem[] {
+    if (view === null) return [];
+    const rows: ReminderPanelRow[] = [];
+    for (const section of view.reminderSections) {
+      if (section.rows !== undefined) rows.push(...section.rows);
+      for (const subgroup of section.subgroups) rows.push(...subgroup.rows);
+    }
+    if (rows.length === 0) return [];
+    return [
+      menuAction(t('reminder.groupDismiss'), () =>
+        actions.reminderGroupDismiss(t('tasks.remindersGroupTitle'), rows),
+      ),
+    ];
   }
 
   /** Подгруппа «⋮»: массовые команды по одной группе (по дате/неделе/месяцу/мысли). */
