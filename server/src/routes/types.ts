@@ -25,6 +25,7 @@ import {
   type LinkPropertySide,
   type LinkTypeUpdateInput,
   type PropertyConfig,
+  type PropertyDefinition,
   type PropertyDefinitionInput,
   type IconKind,
   type ThoughtTypeInput,
@@ -676,67 +677,71 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
           const input = parseAttachBody(requestBody(req), req.id);
           const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
           try {
-            // Resolve `property_id` to a registry property and re-use its
-            // `createTypeProperty` form: the service looks up by name and
-            // skips the registry create when a property of this name already
-            // exists in the layer view.
-            let prop;
-            if (input.mode === 'attach') {
-              const registry = getNetworkProperty(ndb, input.property_id);
-              if (registry === null) {
-                throw new EtnError(
-                  'NOT_FOUND',
-                  `property ${input.property_id} not found`,
-                  { entity: 'property', id: input.property_id },
-                  req.id,
+            // Подключение свойства к типу идёт через обёртку записи
+            // (ошибка c2c5264b, ADR 162d8e7a): проверка реестра и
+            // `createTypeProperty` — в одной транзакции с журналом и
+            // событиями, созданная привязка — результат обёртки.
+            const prop = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
+              // Resolve `property_id` to a registry property and re-use its
+              // `createTypeProperty` form: the service looks up by name and
+              // skips the registry create when a property of this name already
+              // exists in the layer view.
+              let created: PropertyDefinition;
+              if (input.mode === 'attach') {
+                const registry = getNetworkProperty(ndb, input.property_id);
+                if (registry === null) {
+                  throw new EtnError(
+                    'NOT_FOUND',
+                    `property ${input.property_id} not found`,
+                    { entity: 'property', id: input.property_id },
+                    req.id,
+                  );
+                }
+                created = createTypeProperty(
+                  ndb,
+                  ownerType,
+                  id,
+                  {
+                    key: registry.name,
+                    value_type: registry.value_type,
+                    config: registry.config,
+                    description: registry.description,
+                    required: input.required,
+                    position: input.position,
+                    ...(input.side !== undefined ? { side: input.side } : {}),
+                  },
+                  req.auth!.user.id,
+                );
+              } else {
+                // The `{ key, value_type }` form promises to CREATE a registry
+                // property (task 75404197). Reject the request up front when
+                // the name is already taken so the client gets a precise
+                // `details.property_id` to offer «connect the existing one».
+                const existing = getNetworkPropertyByName(ndb, input.key);
+                if (existing !== null) {
+                  throw new EtnError(
+                    'DUPLICATE',
+                    `property "${input.key}" already exists in this network`,
+                    { name: input.key, property_id: existing.id },
+                    req.id,
+                  );
+                }
+                created = createTypeProperty(
+                  ndb,
+                  ownerType,
+                  id,
+                  {
+                    key: input.key,
+                    value_type: input.value_type,
+                    config: input.config,
+                    description: input.description,
+                    required: input.required,
+                    position: input.position,
+                    ...(input.side !== undefined ? { side: input.side } : {}),
+                  },
+                  req.auth!.user.id,
                 );
               }
-              prop = createTypeProperty(
-                ndb,
-                ownerType,
-                id,
-                {
-                  key: registry.name,
-                  value_type: registry.value_type,
-                  config: registry.config,
-                  description: registry.description,
-                  required: input.required,
-                  position: input.position,
-                  ...(input.side !== undefined ? { side: input.side } : {}),
-                },
-                req.auth!.user.id,
-              );
-            } else {
-              // The `{ key, value_type }` form promises to CREATE a registry
-              // property (task 75404197). Reject the request up front when
-              // the name is already taken so the client gets a precise
-              // `details.property_id` to offer «connect the existing one».
-              const existing = getNetworkPropertyByName(ndb, input.key);
-              if (existing !== null) {
-                throw new EtnError(
-                  'DUPLICATE',
-                  `property "${input.key}" already exists in this network`,
-                  { name: input.key, property_id: existing.id },
-                  req.id,
-                );
-              }
-              prop = createTypeProperty(
-                ndb,
-                ownerType,
-                id,
-                {
-                  key: input.key,
-                  value_type: input.value_type,
-                  config: input.config,
-                  description: input.description,
-                  required: input.required,
-                  position: input.position,
-                  ...(input.side !== undefined ? { side: input.side } : {}),
-                },
-                req.auth!.user.id,
-              );
-            }
-            runWrite(ndb, restWriteFx(deps, req, networkId), () => {
               // Подключение свойства к типу — это операция правки типа
               // (требование b0c7a57c): фиксируем в журнале как обновление
               // владельца — самого типа.
@@ -751,7 +756,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                 activity.push({
                   kind: 'property',
                   action: 'created',
-                  property: { id: prop.property_id, name: prop.key },
+                  property: { id: created.property_id, name: created.key },
                 });
               }
               if (ownerTypeRow !== null) {
@@ -764,8 +769,10 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                 });
               }
               return {
-                result: undefined,
-                events: [{ type: 'property-definition.created', data: { definition: prop } }],
+                result: created,
+                events: [
+                  { type: 'property-definition.created', data: { definition: created } },
+                ],
                 ...(activity.length === 0 ? {} : { activity }),
               };
             });
