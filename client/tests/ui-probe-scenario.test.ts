@@ -203,12 +203,57 @@ test('SPECIAL_KEYS: F1–F12 задаются строкой (code = key, keyCod
   assert.throws(() => validateScenario(scenarioFrom([{ key: 'F13' }])), ScenarioError);
 });
 
+test('resolveKey: неизвестная клавиша с модификатором не проходит молча', () => {
+  // Сценарий с опечаткой в клавише не должен давать зелёный отчёт: строка с
+  // модификатором на уровне шага разбирается так же строго, как без него
+  // (задача b4bfb0b0).
+  for (const name of ['f6', 'F06', 'Tpyo', 'F13']) {
+    assert.throws(
+      () => validateScenario(scenarioFrom([{ key: name, modifiers: ['ctrl'] }])),
+      (error: unknown) =>
+        error instanceof ScenarioError && /неизвестная клавиша/.test(error.message),
+      `${name} с модификатором — явная ошибка разбора`,
+    );
+  }
+  // Объектная форма для клавиш вне карты SPECIAL_KEYS валидна только с явными
+  // code и keyCode; без них «клавиша без кода» не собирается.
+  assert.throws(() => resolveKey({ key: 'F13' }), ScenarioError);
+  assert.throws(() => resolveKey({ key: 'F13', code: 'F13' }), ScenarioError);
+  assert.deepEqual(resolveKey({ key: 'F13', code: 'F13', keyCode: 124 }), {
+    key: 'F13',
+    code: 'F13',
+    keyCode: 124,
+    modifiers: 0,
+  });
+});
+
+test('SPECIAL_KEYS: поиск только по собственным ключам карты', () => {
+  // Имена прототипа Object не являются клавишами и не должны давать
+  // «клавишу без кода» (задача b4bfb0b0, Object.hasOwn).
+  for (const name of ['toString', 'constructor', 'hasOwnProperty']) {
+    assert.throws(
+      () => resolveKey(name),
+      (error: unknown) =>
+        error instanceof ScenarioError && /неизвестная клавиша/.test(error.message),
+      `${name}: не клавиша`,
+    );
+  }
+  assert.throws(
+    () => validateScenario(scenarioFrom([{ key: 'toString', modifiers: ['ctrl'] }])),
+    ScenarioError,
+  );
+  // Карта не отравлена: настоящая клавиша по-прежнему разрешается.
+  assert.equal(resolveKey('F6').keyCode, 117);
+});
+
 test('normalizeModifiers: имена, маска и ошибки', () => {
   assert.equal(normalizeModifiers(undefined), 0);
   assert.equal(normalizeModifiers(['shift', 'ctrl']), 10);
   assert.equal(normalizeModifiers(['Shift']), 8);
   assert.equal(normalizeModifiers(3), 3);
   assert.throws(() => normalizeModifiers(['hyper']), ScenarioError);
+  assert.throws(() => normalizeModifiers(['constructor']), ScenarioError);
+  assert.throws(() => normalizeModifiers(['__proto__']), ScenarioError);
   assert.throws(() => normalizeModifiers(16), ScenarioError);
   assert.throws(() => normalizeModifiers('shift'), ScenarioError);
 });

@@ -223,9 +223,11 @@ export function normalizeModifiers(mods) {
   let bits = 0;
   for (const name of mods) {
     if (typeof name !== 'string') fail('modifiers: имена должны быть строками');
-    const bit = MODIFIER_BITS[name.toLowerCase()];
-    if (bit === undefined) fail(`modifiers: неизвестный модификатор «${name}»`);
-    bits |= bit;
+    const lower = name.toLowerCase();
+    // Только собственные ключи маски: `constructor`/`__proto__` из прототипа —
+    // не модификаторы (задача b4bfb0b0, тот же класс, что SPECIAL_KEYS).
+    if (!Object.hasOwn(MODIFIER_BITS, lower)) fail(`modifiers: неизвестный модификатор «${name}»`);
+    bits |= MODIFIER_BITS[lower];
   }
   return bits;
 }
@@ -238,7 +240,9 @@ export function normalizeModifiers(mods) {
 export function resolveKey(spec) {
   if (typeof spec === 'string') {
     if (spec === '') fail('key: пустое имя клавиши');
-    const special = SPECIAL_KEYS[spec];
+    // Только собственные ключи карты: `toString`/`constructor` из прототипа —
+    // не клавиши и не должны давать «клавишу без кода» (задача b4bfb0b0).
+    const special = Object.hasOwn(SPECIAL_KEYS, spec) ? SPECIAL_KEYS[spec] : undefined;
     if (special !== undefined) {
       return {
         key: special.key ?? spec,
@@ -265,7 +269,13 @@ export function resolveKey(spec) {
   }
   const key = asString(spec.key, 'key.key');
   const modifiers = normalizeModifiers(spec.modifiers);
-  const special = SPECIAL_KEYS[key];
+  const hasSpecial = Object.hasOwn(SPECIAL_KEYS, key);
+  const special = hasSpecial ? SPECIAL_KEYS[key] : undefined;
+  // Клавиша вне карты допустима только с полной явной записью: без code и
+  // keyCode CDP получил бы событие без кода, а шаг повёл бы себя непредсказуемо.
+  if (!hasSpecial && key.length > 1 && (spec.code === undefined || spec.keyCode === undefined)) {
+    fail(`key: неизвестная клавиша «${key}» (для редких клавиш задайте {key, code, keyCode})`);
+  }
   const code =
     spec.code !== undefined
       ? asString(spec.code, 'key.code')
