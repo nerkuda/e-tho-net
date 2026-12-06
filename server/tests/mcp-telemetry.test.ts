@@ -671,7 +671,7 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // формулировки прозы. Замер: `tools/list` 50 631 → 52 212 Б (+1 581),
         // D+I 45 759 → 47 037 Б (+1 278); инструментов 26 → 27. Планки подняты
         // ровно под прирост с малым запасом: 50 800 → 52 400 и 45 800 → 47 200
-        // (осознанный пересмотр ADR b2eebf8b, дата 2026-10-29).
+        // (осознанный пересмотр ADR b2eebf8b, дата 2026-10-30).
         assert.ok(
           bytes <= 52_400,
           `tools/list JSON is ${bytes} bytes — over the 0.15.1 budget of 52400`,
