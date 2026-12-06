@@ -33,6 +33,7 @@ import {
 } from '@etn/shared';
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
+import type { WriteActivityEntry } from '../domain/write-wrapper.js';
 import {
   openRouteNetworkDb,
   requestBody,
@@ -740,22 +741,31 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
               // владельца — самого типа.
               const ownerTypeRow =
                 ownerType === 'thought_type' ? getThoughtType(ndb, id) : getLinkType(ndb, id);
+              const activity: WriteActivityEntry[] = [];
+              // Форма создания (`{ key, value_type }`) заводит и само свойство
+              // реестра — отдельная изменённая сущность со своим снимком, как у
+              // POST /properties (ошибка 4d811a5c). Форма подключения
+              // (`property_id`) свойство не создаёт.
+              if (input.mode === 'create') {
+                activity.push({
+                  kind: 'property',
+                  action: 'created',
+                  property: { id: prop.property_id, name: prop.key },
+                });
+              }
+              if (ownerTypeRow !== null) {
+                activity.push({
+                  kind: 'type-property',
+                  action: 'updated',
+                  ownerType,
+                  typeId: ownerTypeRow.id,
+                  typeName: typeName(ownerTypeRow),
+                });
+              }
               return {
                 result: undefined,
                 events: [{ type: 'property-definition.created', data: { definition: prop } }],
-                ...(ownerTypeRow === null
-                  ? {}
-                  : {
-                      activity: [
-                        {
-                          kind: 'type-property' as const,
-                          action: 'updated' as const,
-                          ownerType,
-                          typeId: ownerTypeRow.id,
-                          typeName: typeName(ownerTypeRow),
-                        },
-                      ],
-                    }),
+                ...(activity.length === 0 ? {} : { activity }),
               };
             });
             sendCreated(reply, prop, { request_id: req.id });
