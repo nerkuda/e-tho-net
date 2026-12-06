@@ -70,6 +70,7 @@ import {
   getNetworkPropertyByName,
   getTypeProperty,
   listEffectiveTypeProperties,
+  listTypeProperties,
   reorderTypeProperties,
   setTypePropertyDefaultOverride,
   setTypePropertyDescriptionOverride,
@@ -923,7 +924,50 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
           const { networkId, id } = req.params as TypeIdParams;
           const orderedIds = parseRest(RestOrderedIdsBody, req).ordered_ids as unknown as string[];
           const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
-          const props = reorderTypeProperties(ndb, ownerType, id, orderedIds, req.auth!.user.id);
+          // Реордеринг — правка привязок и авторства типа (ошибка 329b9724,
+          // ADR 162d8e7a): мутация внутри обёртки, событие и строка журнала —
+          // из её результата, как у соседних маршрутов привязок.
+          const props = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
+            const beforePositions = new Map(
+              listTypeProperties(ndb, ownerType, id).map((def) => [def.id, def.position]),
+            );
+            const reordered = reorderTypeProperties(
+              ndb,
+              ownerType,
+              id,
+              orderedIds,
+              req.auth!.user.id,
+            );
+            const ownerTypeRow =
+              ownerType === 'thought_type' ? getThoughtType(ndb, id) : getLinkType(ndb, id);
+            // Событие — на привязку, у которой позиция реально сменилась:
+            // клиент по `property-definition.updated` перечитывает набор
+            // свойств показанного типа (lib/type-definitions.ts). Спека
+            // d819137a: события о привязках — `property-definition.*`.
+            const events = reordered
+              .filter((def) => beforePositions.get(def.id) !== def.position)
+              .map((def) => ({
+                type: 'property-definition.updated' as const,
+                data: { id: def.id, changes: { position: def.position } },
+              }));
+            return {
+              result: reordered,
+              events,
+              ...(ownerTypeRow === null
+                ? {}
+                : {
+                    activity: [
+                      {
+                        kind: 'type-property' as const,
+                        action: 'updated' as const,
+                        ownerType,
+                        typeId: ownerTypeRow.id,
+                        typeName: typeName(ownerTypeRow),
+                      },
+                    ],
+                  }),
+            };
+          });
           sendList(reply, props, props.length, 0, props.length);
         },
       );
