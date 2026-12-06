@@ -824,3 +824,40 @@ describe('lib/ui/table: режим ячеек nav: cell (задача 20ac6917)'
     assert.equal(t.getCurrent()?.key, 'a', 'построчная навигация не изменилась');
   });
 });
+
+describe('lib/ui/table: шов F2 — активация текущей строки (требование 1a4dbd86)', () => {
+  it('activateNavAt обёртки исполняет onActivate текущей строки, как Enter', async () => {
+    const { table } = await load();
+    const { activateNavAt } = await import('../src/renderer/lib/ui/nav-activation.js');
+    const stub = new StubAdapter();
+    const activated: string[] = [];
+    const t = table.createTable<Row>({
+      columns: COLUMNS,
+      rows: ROWS,
+      rowKey: (r) => r.id,
+      current: 'b',
+      adapter: stub,
+      onActivate: (row) => activated.push(row.id),
+    });
+    const wrapper = t.element as unknown as ShimElement;
+    wrapper.focus();
+    assert.equal(activateNavAt(wrapper as unknown as Element), true, 'шов таблицы сработал');
+    assert.deepEqual(activated, ['b'], 'активирована текущая строка — то же, что Enter');
+  });
+
+  it('без текущей строки шов молчит (F2 не перехватывается)', async () => {
+    const { table } = await load();
+    const { activateNavAt } = await import('../src/renderer/lib/ui/nav-activation.js');
+    const stub = new StubAdapter();
+    const t = table.createTable<Row>({
+      columns: COLUMNS,
+      rows: ROWS,
+      rowKey: (r) => r.id,
+      adapter: stub,
+      onActivate: () => assert.fail('активации быть не должно'),
+    });
+    const wrapper = t.element as unknown as ShimElement;
+    wrapper.focus();
+    assert.equal(activateNavAt(wrapper as unknown as Element), false, 'активировать нечего');
+  });
+});
