@@ -14,6 +14,24 @@ export const MD_ZOOM_MAX = 2.5;
 /** Шаг изменения на одно «щёлк-значение» колеса (≈10%). */
 export const MD_ZOOM_STEP = 1.1;
 
+/**
+ * Событие документа «кегль markdown-полей изменился» (ошибка bd8c04c7).
+ * `--md-font-size` меняет геометрию сразу всех полей, но позиции маркеров
+ * сворачивания (полоса просмотра, гаттер CodeMirror) вычисляются от layout и
+ * сами не обновляются: без уведомления они остаются на старых координатах, и
+ * ошибка растёт от якоря к якорю вниз по документу. Слушатели — просмотр
+ * (`comment-collapse.decorateCommentView`) и расширение редактора
+ * (`commentCollapseExtension`).
+ */
+export const MD_FONT_SIZE_CHANGED_EVENT = 'etn:md-font-size-changed';
+
+/** Уведомляет слушателей о смене кегля (вне DOM — no-op, юнит-тесты). */
+function notifyFontSizeChanged(): void {
+  if (typeof document === 'undefined' || typeof document.dispatchEvent !== 'function') return;
+  if (typeof CustomEvent !== 'function') return;
+  document.dispatchEvent(new CustomEvent(MD_FONT_SIZE_CHANGED_EVENT));
+}
+
 /** Парсит сохранённое значение масштаба; невалидное → 1. */
 export function parseMdZoom(raw: string | null | undefined): number {
   if (raw === null || raw === undefined || raw === '') return 1;
@@ -55,6 +73,10 @@ export function applyMdZoom(zoom: number): void {
     '--md-font-size',
     `${Math.round(MD_BASE_FONT_PX * clamped)}px`,
   );
+  // Позиции, вычисленные от старого layout (маркеры сворачивания), сами не
+  // обновятся: уведомляем сразу после установки переменной, пока раскладка
+  // ещё читается синхронно по новому кеглю (ошибка bd8c04c7).
+  notifyFontSizeChanged();
 }
 
 /** Таймер debounce-сохранения. */

@@ -26,6 +26,7 @@ import type { EditorView } from '@codemirror/view';
 
 import { ShimElement } from './dom-shim.js';
 import { createParsedState } from './editor-parse.js';
+import { applyMdZoom } from '../src/renderer/editor/md-zoom.js';
 import { wikiLinkLanguage } from '../src/renderer/editor/wiki-link.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,6 +82,32 @@ function installStorage(): FakeStorage {
   const storage = new FakeStorage();
   (globalThis as any).localStorage = storage;
   return storage;
+}
+
+/**
+ * Реестр слушателей на фейковом `document` (шим ставит заглушки): нужен
+ * проверке пересчёта маркеров по уведомлению о смене кегля (ошибка bd8c04c7).
+ * `documentElement.style.setProperty` — чтобы смену кегля вызывал настоящий
+ * `applyMdZoom`, а не ручная подмена события.
+ */
+function installEventDocument(): void {
+  const listeners = new Map<string, Set<(event: { type: string }) => void>>();
+  const doc = (globalThis as any).document as Record<string, unknown> & {
+    dispatchEvent?: (event: { type: string }) => boolean;
+  };
+  doc.documentElement = { style: { setProperty: (): void => undefined } };
+  doc.addEventListener = (type: string, cb: (event: { type: string }) => void): void => {
+    const set = listeners.get(type) ?? new Set();
+    set.add(cb);
+    listeners.set(type, set);
+  };
+  doc.removeEventListener = (type: string, cb: (event: { type: string }) => void): void => {
+    listeners.get(type)?.delete(cb);
+  };
+  doc.dispatchEvent = (event: { type: string }): boolean => {
+    for (const cb of listeners.get(event.type) ?? []) cb(event);
+    return true;
+  };
 }
 
 /** Число элементов с классом (подстрока), включая вложенные. */
@@ -279,6 +306,40 @@ describe('сворачивание разделов комментария (edit
     assert.equal(inner.classList.contains(mod.COLLAPSE_HIDDEN_CLASS), true);
     assert.equal(outer.classList.contains(mod.COLLAPSE_HIDDEN_CLASS), false);
     assert.equal(li.classList.contains(mod.COLLAPSE_HIDDEN_CLASS), false, 'родительский пункт виден');
+  });
+
+  it('просмотр: смена кегля пересчитывает позиции маркеров (bd8c04c7)', async () => {
+    installShim();
+    installStorage();
+    mod = (await import('../src/renderer/editor/comment-collapse.js')) as Module;
+    installEventDocument();
+
+    const view = new ShimElement('div');
+    const h2 = new ShimElement('h2');
+    const p = new ShimElement('p');
+    const h2b = new ShimElement('h2');
+    const p2 = new ShimElement('p');
+    view.append(h2, p, h2b, p2);
+    h2.rect = { left: 0, top: 10, right: 100, bottom: 30, width: 100, height: 20 };
+    h2b.rect = { left: 0, top: 100, right: 100, bottom: 120, width: 100, height: 20 };
+
+    const state = mod.createCommentCollapseState('net', 'comment:c1');
+    mod.decorateCommentView(view as unknown as HTMLElement, state);
+    assert.equal(markerById(view, 'h2#1')?.style.top, '10px');
+    assert.equal(markerById(view, 'h2#2')?.style.top, '100px');
+
+    // Кегль уменьшили (Ctrl+колесо): строки выше якоря сжались — якоря уехали
+    // вверх, а `top` маркеров, посчитанный при построении, остался бы старым.
+    h2.rect = { left: 0, top: 8, right: 100, bottom: 26, width: 100, height: 18 };
+    h2b.rect = { left: 0, top: 70, right: 100, bottom: 88, width: 100, height: 18 };
+    applyMdZoom(0.9);
+
+    assert.equal(markerById(view, 'h2#1')?.style.top, '8px', 'маркер H2 пересчитан');
+    assert.equal(
+      markerById(view, 'h2#2')?.style.top,
+      '70px',
+      'маркер дальнего заголовка пересчитан, а не остался на старом месте',
+    );
   });
 
   it('просмотр: несколько вложенных блоков в одном пункте → один маркер (6007a6ec)', async () => {

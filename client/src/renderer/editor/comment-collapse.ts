@@ -79,12 +79,14 @@ import {
   Decoration,
   EditorView,
   GutterMarker,
+  ViewPlugin,
   gutter,
   type DecorationSet,
 } from '@codemirror/view';
 import { TRANSCLUSION_BLOCK_CLASS, TRANSCLUSION_SOURCE_ATTR } from '@etn/markdown';
 
 import { t } from '../lib/i18n.js';
+import { MD_FONT_SIZE_CHANGED_EVENT } from './md-zoom.js';
 import { iconButton } from '../lib/ui/button.js';
 import { svgIcon } from '../lib/ui/icon.js';
 
@@ -585,6 +587,16 @@ export function decorateCommentView(
     observer.observe(host, { childList: true, subtree: true });
     offs.push(() => observer.disconnect());
   }
+  // Смена кегля (Ctrl+колесо, `--md-font-size`) меняет высоты всех строк выше
+  // якоря: `top` маркеров, посчитанный от старого layout, сам не обновится, и
+  // ошибка растёт от якоря к якорю (ошибка bd8c04c7). `md-zoom` уведомляет
+  // синхронно после установки переменной — здесь просто пересчитываем.
+  const doc = (globalThis as { document?: Document }).document;
+  if (doc !== undefined && typeof doc.addEventListener === 'function') {
+    const onFontSize = (): void => relayout();
+    doc.addEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize);
+    offs.push(() => doc.removeEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize));
+  }
   hostWatchers.set(host, () => {
     for (const off of offs) off();
   });
@@ -935,6 +947,35 @@ function commentCollapseGutter(): Extension {
 }
 
 /**
+ * Переизмерение редактора при смене кегля markdown-полей (ошибка bd8c04c7).
+ * `--md-font-size` меняет высоты строк без DOM-мутаций внутри редактора, и
+ * CodeMirror о новой геометрии не узнаёт: маркеры гаттера остаются на `top`,
+ * посчитанных от старого layout (ошибка растёт вниз по документу).
+ * `requestMeasure` перечитывает высоты видимых строк и перекладывает гаттер по
+ * новой карте высот; уведомление шлёт `md-zoom.applyMdZoom`.
+ */
+function fontSizeRemeasure(): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      private readonly off: (() => void) | null;
+      constructor(readonly view: EditorView) {
+        const doc = (globalThis as { document?: Document }).document;
+        if (doc === undefined || typeof doc.addEventListener !== 'function') {
+          this.off = null;
+          return;
+        }
+        const onFontSize = (): void => view.requestMeasure();
+        doc.addEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize);
+        this.off = () => doc.removeEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize);
+      }
+      destroy(): void {
+        this.off?.();
+      }
+    },
+  );
+}
+
+/**
  * Расширение редактора: набор свёрнутых разделов поля (инициализируется из
  * локального состояния) плюс запись переключений в то же состояние.
  */
@@ -942,6 +983,7 @@ export function commentCollapseExtension(state: CommentCollapseState): Extension
   return [
     collapseSetField.init(() => new Set(state.all())),
     collapseDecoField,
+    fontSizeRemeasure(),
     commentCollapseGutter(),
     EditorView.updateListener.of((update) => {
       for (const tr of update.transactions) {
