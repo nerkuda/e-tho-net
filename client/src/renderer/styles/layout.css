@@ -559,12 +559,72 @@
   order: 1;
 }
 
-.workspace-body[data-editor-pos='left'] > .selection-panel {
-  order: 2;
+/* --- selection panel: temporary floating layer over the canvas -------------
+   Спека ef8112b0 (ревизия 2026-12-02, требование e6d586d3), ошибка 265c3214.
+   Панель выделенных мыслей — не flex-сосед холста, а абсолютный слой поверх
+   него: открытие/закрытие не меняет коробку `.canvas`, поэтому подложка
+   (cover от прямоугольника холста) не пересчитывается. Канва под панелью
+   недоступна для интерактива — как и при прежнем сжатии холста.
+
+   `--selection-left` — горизонтальное смещение плавающей панели: левый док
+   редактора + видимая панель использования. Панель использования остаётся в
+   потоке (спека f7623077): плавающая панель встаёт сразу правее неё, чтобы не
+   накрывать открытую пользователем панель использования. При доке редактора
+   сверху/снизу панель — горизонтальная полоса, прижатая к верхнему краю
+   плекса холста (ниже дока редактора и полосы использования, которые идут
+   перед холстом в колоночной раскладке). ------------------------------- */
+.workspace-body {
+  --selection-left: 0px;
 }
 
-/* Панель использования идёт сразу за панелью выделения (спека f7623077):
- * при скрытой панели выделения занимает её место, при видимой — стоит правее. */
+.workspace-body[data-editor-pos='left'] {
+  --selection-left: var(--editor-w, 0px);
+}
+
+/* Верхний/нижний док: полоса на всю ширину, смещение не нужно. */
+.workspace-body:not([data-editor-pos='left']):not([data-editor-pos='top']):not([data-editor-pos='bottom']):has(> .usage-panel:not(.hidden)) {
+  --selection-left: var(--usage-w, 0px);
+}
+
+.workspace-body[data-editor-pos='left']:has(> .usage-panel:not(.hidden)) {
+  --selection-left: calc(var(--editor-w, 0px) + var(--usage-w, 0px));
+}
+
+.workspace-body > .selection-panel {
+  position: absolute;
+  z-index: 20;
+  inset-block: 0;
+  left: var(--selection-left, 0px);
+  width: var(--selection-w, 210px);
+}
+
+.workspace-body[data-editor-pos='top'] > .selection-panel,
+.workspace-body[data-editor-pos='bottom'] > .selection-panel {
+  inset-block: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: var(--selection-w, 210px);
+}
+
+.workspace-body[data-editor-pos='top'] > .selection-panel {
+  top: var(--editor-h, 0px);
+}
+
+.workspace-body[data-editor-pos='bottom'] > .selection-panel {
+  top: 0;
+}
+
+.workspace-body[data-editor-pos='top']:has(> .usage-panel:not(.hidden)) > .selection-panel {
+  top: calc(var(--usage-w, 0px) + var(--editor-h, 0px));
+}
+
+.workspace-body[data-editor-pos='bottom']:has(> .usage-panel:not(.hidden)) > .selection-panel {
+  top: var(--usage-w, 0px);
+}
+
+/* Панель использования остаётся в потоке и идёт сразу после дока редактора
+ * слева (спека f7623077). */
 .workspace-body[data-editor-pos='left'] > .usage-panel {
   order: 2;
 }
@@ -600,10 +660,6 @@
   min-height: 0;
 }
 
-.workspace-body[data-editor-pos='top'] > .selection-panel {
-  order: 1;
-}
-
 .workspace-body[data-editor-pos='top'] > .usage-panel {
   order: 1;
 }
@@ -615,7 +671,9 @@
 
 .editor-resizer {
   position: absolute;
-  z-index: 5;
+  /* Выше плавающей панели выделения (z-index: 20, ошибка 265c3214): иначе
+     половина 6px-шва уезжает под панель и перестаёт ловить курсор/pointerdown. */
+  z-index: 30;
   background: var(--border);
   transition: background 0.12s ease;
   touch-action: none;
@@ -680,11 +738,11 @@
    (10px, `styles/scrollbars.css`) к своему краю, а этот край совпадает с
    серединой шва: полоса всегда лежит на левой/верхней половине шва. Прежняя
    симметричная зона (±9px) накрывала 9 из 10px полосы, и разделитель
-   (`z-index: 5`) перехватывал `pointerdown` — ползунок было не ухватить
-   (ошибка eec19dfe). Поэтому со стороны полосы зона не выходит за видимую
-   половину шва (её покрывает сам разделитель — 3px), а недостающие до 18px
-   пиксели (15px) добираются в сторону БЕЗ полосы: вертикальные швы растут
-   вправо, горизонтальные — вниз. Итого 3 + 15 = 18px (≥ `--hit-area`). */
+   перехватывал `pointerdown` — ползунок было не ухватить (ошибка eec19dfe).
+   Поэтому со стороны полосы зона не выходит за видимую половину шва (её
+   покрывает сам разделитель — 3px), а недостающие до 18px пиксели (15px)
+   добираются в сторону БЕЗ полосы: вертикальные швы растут вправо,
+   горизонтальные — вниз. Итого 3 + 15 = 18px (≥ `--hit-area`). */
 .workspace-body[data-editor-pos='right'] > .editor-resizer::after,
 .workspace-body[data-editor-pos='left'] > .editor-resizer::after {
   content: '';
@@ -705,16 +763,17 @@
 }
 
 /* --- selection resizer: draggable splitter between the selection panel and
-   the canvas (08-ui-spec.md §5). Absolutely positioned on the panel's right
-   seam via the --selection-w variable; when the editor docks left the panel
-   starts after it, hence the extra --editor-w offset. ---------------------- */
+   the canvas (08-ui-spec.md §5). Плавающая панель (ошибка 265c3214) стоит на
+   смещении `--selection-left` (левый док редактора + видимая панель
+   использования), поэтому шов считается от него + `--selection-w`. -------- */
 
 .workspace-body > .selection-resizer {
   position: absolute;
-  z-index: 5;
+  /* Выше плавающей панели (z-index: 20) — как у `.editor-resizer`. */
+  z-index: 30;
   top: 0;
   bottom: 0;
-  left: calc(var(--selection-w) - 3px);
+  left: calc(var(--selection-left, 0px) + var(--selection-w) - 3px);
   width: 6px;
   background: var(--border);
   transition: background 0.12s ease;
@@ -724,10 +783,6 @@
 .workspace-body > .selection-resizer:hover,
 .workspace-body > .selection-resizer.dragging {
   background: var(--accent);
-}
-/* With the editor docked left the panel sits between it and the canvas. */
-.workspace-body[data-editor-pos='left'] > .selection-resizer {
-  left: calc(var(--editor-w) + var(--selection-w) - 3px);
 }
 /* The panel is a horizontal strip in the top/bottom docks — no width resizer. */
 .workspace-body[data-editor-pos='top'] > .selection-resizer,
@@ -749,11 +804,13 @@
 }
 
 /* Сплиттер панели использования: правый шов панели. Смещение считает
-   workspace (`--usage-seam` = левый док редактора + видимая панель выделения
-   + ширина панели использования), потому что шов зависит от видимости соседа. */
+   workspace (`--usage-seam` = левый док редактора + ширина панели
+   использования). Плавающая панель выделения (ошибка 265c3214) в потоке не
+   участвует и шов не сдвигает. */
 .workspace-body > .usage-resizer {
   position: absolute;
-  z-index: 5;
+  /* Выше плавающей панели (z-index: 20) — как у `.editor-resizer`. */
+  z-index: 30;
   top: 0;
   bottom: 0;
   left: calc(var(--usage-seam, var(--usage-w)) - 3px);

@@ -3,13 +3,13 @@
  * ------------------------------------------------------------------------- */
 
 .selection-panel {
-  flex: 0 0 var(--selection-w, 210px);
-  /* Without min-width: 0 the flex item's automatic minimum size (content
-   * width of the list rows) would floor the panel, so the resizer strip could
-   * be dragged inside it. Hidden overflow keeps the panel exactly its basis. */
+  /* Панель — плавающий слой поверх канвы (ошибка 265c3214, спека ef8112b0):
+     координаты и ширина заданы правилами раскладки в `styles/layout.css`.
+     Здесь только вид содержимого; `flex` намеренно НЕТ — иначе панель снова
+     станет flex-соседом и сожмёт `.canvas` (подложка пересчитает cover). */
   min-width: 0;
-  overflow: hidden;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--surface);

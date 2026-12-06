@@ -421,8 +421,9 @@ export function buildWorkspace(): HTMLElement {
   // --- body -------------------------------------------------------------------
   const body = div('workspace-body');
   const selectionHost = div('selection-panel hidden');
-  // Панель использования (спека f7623077): слева, сразу правее панели
-  // выделения (если та скрыта — на её месте), со своей шириной `--usage-w`.
+  // Панель использования (спека f7623077): в потоке, после дока редактора
+  // слева, со своей шириной `--usage-w`. Плавающая панель выделения (ошибка
+  // 265c3214) её не сдвигает, а встаёт сразу правее.
   const usageHost = div('usage-panel hidden');
   // Every view hangs its content host off the body next to the editor. The
   // shared `view-host` marker is the single anchor the dock-order rules
@@ -442,7 +443,9 @@ export function buildWorkspace(): HTMLElement {
   // 50f57b82); its drag is wired in `editor-resizer.ts`.
   const editorResizer = splitterElement('editor-resizer hidden');
   // Draggable splitter between the selection panel and the canvas (08-ui-spec.md
-  // §5). Positioned on the panel's right seam via the --selection-w variable.
+  // §5). Панель — плавающий слой (ошибка 265c3214): шов считается от
+  // `--selection-left` (док редактора слева + панель использования) +
+  // `--selection-w` — правила в `styles/layout.css`.
   const selectionResizer = splitterElement('selection-resizer hidden');
   // Сплиттер панели использования — та же механика (lib/ui/splitter),
   // ширина в `window_layout.u`.
@@ -823,13 +826,11 @@ export function buildWorkspace(): HTMLElement {
     body.style.setProperty('--editor-h', `${st.editorH}px`);
     body.style.setProperty('--selection-w', `${st.selectionW}px`);
     body.style.setProperty('--usage-w', `${st.usageW}px`);
-    // Шов панели использования: левый док редактора + видимая панель
-    // выделения + ширина панели использования (спека f7623077).
-    const leftPanelsW =
-      (st.editorPosition === 'left' ? st.editorW : 0) +
-      (st.selection.length > 0 ? st.selectionW : 0) +
-      st.usageW;
-    body.style.setProperty('--usage-seam', `${leftPanelsW}px`);
+    // Шов панели использования: левый док редактора + ширина панели
+    // использования (спека f7623077). Панель выделения — плавающий слой
+    // (ошибка 265c3214), в потоке не участвует и шов не сдвигает.
+    const usageSeamW = (st.editorPosition === 'left' ? st.editorW : 0) + st.usageW;
+    body.style.setProperty('--usage-seam', `${usageSeamW}px`);
     // The selection panel (and its resizer) are visible only while the list is
     // non-empty (mountSelection toggles the panel's own hidden class).
     selectionResizer.classList.toggle('hidden', st.selection.length === 0);
