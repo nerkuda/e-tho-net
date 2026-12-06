@@ -750,6 +750,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                         {
                           kind: 'type-property' as const,
                           action: 'updated' as const,
+                          ownerType,
                           typeId: ownerTypeRow.id,
                           typeName: typeName(ownerTypeRow),
                         },
@@ -861,6 +862,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },
@@ -892,6 +894,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },
@@ -980,6 +983,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },
@@ -1033,6 +1037,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },

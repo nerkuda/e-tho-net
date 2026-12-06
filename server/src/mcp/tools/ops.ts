@@ -129,6 +129,7 @@ import {
   deletePropertyValue,
   getLinkPropertyByLinkTypeId,
   getNetworkProperty,
+  getTypeProperty,
   removeLinkPropertyValue,
 } from '../../domain/property-service.js';
 import { deleteOntologyEntity } from '../../domain/ontology-delete-service.js';
@@ -1985,6 +1986,10 @@ const HANDLERS: Record<string, OpHandler> = {
         /** Карточка того же парного свойства — строка журнала активности:
          *  pair удаляется вместе с типом (ошибка 872d00ef). */
         let removedLinkProperty: NetworkProperty | null = null;
+        /** Снимаемая привязка свойства — снапшот ДО удаления для строки
+         *  журнала владельца (ошибка f0e194a3, паритет с REST DELETE). */
+        let removedBinding: { owner_type: 'thought_type' | 'link_type'; owner_id: string } | null =
+          null;
         try {
           if (a.kind === 'thought_type') {
             snapshot = getThoughtType(ndb, a.id);
@@ -2005,6 +2010,8 @@ const HANDLERS: Record<string, OpHandler> = {
           } else if (a.kind === 'type_view') {
             const view = getThoughtTypeView(ndb, a.id);
             removedView = view === null ? null : toEffectiveTypeView(view);
+          } else if (a.kind === 'type_property') {
+            removedBinding = getTypeProperty(ndb, a.id);
           }
         } catch {
           snapshot = null;
@@ -2085,6 +2092,38 @@ const HANDLERS: Record<string, OpHandler> = {
               view: removedView,
             },
           });
+          // Журнал: строка обновления типа-владельца (ошибка f0e194a3).
+          const ownerTypeCard = getThoughtType(ndb, removedView.thought_type_id);
+          if (ownerTypeCard !== null) {
+            activity.push({ kind: 'thought-type', action: 'updated', type: ownerTypeCard });
+          }
+        }
+        // Снятие привязки свойства: строка обновления типа-владельца — как
+        // REST DELETE …/types/{id}/properties (ошибка f0e194a3).
+        if (a.kind === 'type_property' && removedBinding !== null) {
+          if (removedBinding.owner_type === 'link_type') {
+            const ownerTypeCard = getLinkType(ndb, removedBinding.owner_id);
+            if (ownerTypeCard !== null) {
+              activity.push({
+                kind: 'type-property',
+                action: 'updated',
+                ownerType: 'link_type',
+                typeId: ownerTypeCard.id,
+                typeName: ownerTypeCard.name_forward,
+              });
+            }
+          } else {
+            const ownerTypeCard = getThoughtType(ndb, removedBinding.owner_id);
+            if (ownerTypeCard !== null) {
+              activity.push({
+                kind: 'type-property',
+                action: 'updated',
+                ownerType: 'thought_type',
+                typeId: ownerTypeCard.id,
+                typeName: ownerTypeCard.name,
+              });
+            }
+          }
         }
 
         return {

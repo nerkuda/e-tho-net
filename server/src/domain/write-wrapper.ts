@@ -108,7 +108,14 @@ export type WriteActivityEntry =
   | { kind: 'thought-type'; action: ActivityAction; type: Pick<ThoughtType, 'id' | 'name'> }
   | { kind: 'link-type'; action: ActivityAction; type: Pick<LinkType, 'id' | 'name_forward'> }
   | { kind: 'property'; action: ActivityAction; property: Pick<NetworkProperty, 'id' | 'name'> }
-  | { kind: 'type-property'; action: ActivityAction; typeId: string; typeName: string }
+  | {
+      kind: 'type-property';
+      action: ActivityAction;
+      /** Вид типа-владельца: привязка к типу связи — `link_type` (f0e194a3). */
+      ownerType: 'thought_type' | 'link_type';
+      typeId: string;
+      typeName: string;
+    }
   | {
       kind: 'owner';
       entityType: 'thought' | 'link';
@@ -224,6 +231,7 @@ function applyActivityEntry(
       recordTypePropertyActivity(ndb, {
         ...base,
         action: entry.action,
+        ownerType: entry.ownerType,
         typeId: entry.typeId,
         typeName: entry.typeName,
       });

@@ -757,9 +757,11 @@ export function recordPropertyActivity(
 /**
  * Записать событие по типу, когда меняется привязка свойства к типу
  * (создание/правка/удаление `type_property`). Сама привязка не выделена в
- * отдельный `entity_type` — пишем как обновление самого типа (требование
- * b0c7a57c). Имя берётся из переданной строки, чтобы не тянуть сюда типы
- * `ThoughtType`/`LinkType` с разным набором полей.
+ * отдельный `entity_type` — пишем как обновление самого типа-владельца
+ * (требование b0c7a57c). Вид владельца обязателен: привязка к типу связи
+ * пишется как `link_type`, а не `thought_type` (ошибка f0e194a3). Имя берётся
+ * из переданной строки, чтобы не тянуть сюда типы `ThoughtType`/`LinkType` с
+ * разным набором полей; заголовок — `thought type "…"` / `link type "…"`.
  */
 export function recordTypePropertyActivity(
   ndb: NetworkDb,
@@ -767,6 +769,7 @@ export function recordTypePropertyActivity(
     networkId: string;
     userId: string;
     action: ActivityAction;
+    ownerType: 'thought_type' | 'link_type';
     typeId: string;
     typeName: string;
     layerId: string | null;
@@ -777,9 +780,9 @@ export function recordTypePropertyActivity(
     networkId: params.networkId,
     userId: params.userId,
     action: params.action,
-    entityType: 'thought_type',
+    entityType: params.ownerType,
     entityId: params.typeId,
-    entityTitle: `thought type "${params.typeName}"`,
+    entityTitle: `${params.ownerType === 'link_type' ? 'link type' : 'thought type'} "${params.typeName}"`,
     layerId: params.layerId,
     occurredAtMs: params.occurredAtMs,
   });

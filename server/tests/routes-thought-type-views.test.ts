@@ -324,6 +324,84 @@ describe(
         }
       });
 
+      // Регрессия ошибки f0e194a3, п. 3: REST-маршруты отборов типа не писали
+      // строк журнала активности. Пишем строку обновления типа-владельца
+      // (`thought_type`, action `updated`) на каждое создание/правку/удаление
+      // отбора (решение оркестратора b0aa157f — без вида `type_view`).
+      it('журнал активности: create/patch/delete отбора — строка обновления владельца (f0e194a3)', async () => {
+        const ctx = await buildRestContext();
+        try {
+          const h = authHeaders(ctx);
+          const typeId = await createThoughtType(ctx, 'task-журнал-отборов');
+          const ownerRows = (): Array<{
+            action: string;
+            entity_type: string;
+            entity_id: string;
+            entity_title: string;
+          }> =>
+            ctx.ndb
+              .prepare(
+                `SELECT action, entity_type, entity_id, entity_title FROM activity_log
+                  WHERE entity_id = ? ORDER BY rowid ASC`,
+              )
+              .all(typeId) as Array<{
+              action: string;
+              entity_type: string;
+              entity_id: string;
+              entity_title: string;
+            }>;
+          const expected = `thought_type:${typeId}:updated:thought type "task-журнал-отборов"`;
+          const definition = JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' });
+
+          let mark = ownerRows().length;
+          const created = await ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${ctx.networkId}/thought-types/${typeId}/views`,
+            headers: h,
+            payload: { name: 'Отбор-журнал', definition },
+          });
+          assert.equal(created.statusCode, 201, created.body?.toString());
+          const viewId = (created.json().data as ViewDto).id;
+          assert.deepEqual(
+            ownerRows()
+              .slice(mark)
+              .map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`),
+            [expected],
+          );
+
+          mark = ownerRows().length;
+          const patched = await ctx.app.inject({
+            method: 'PATCH',
+            url: `/api/v1/networks/${ctx.networkId}/thought-types/${typeId}/views/${viewId}`,
+            headers: { ...h, 'if-match': '1' },
+            payload: { name: 'Отбор-журнал-2' },
+          });
+          assert.equal(patched.statusCode, 200, patched.body?.toString());
+          assert.deepEqual(
+            ownerRows()
+              .slice(mark)
+              .map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`),
+            [expected],
+          );
+
+          mark = ownerRows().length;
+          const deleted = await ctx.app.inject({
+            method: 'DELETE',
+            url: `/api/v1/networks/${ctx.networkId}/thought-types/${typeId}/views/${viewId}`,
+            headers: { ...h, 'if-match': '2' },
+          });
+          assert.equal(deleted.statusCode, 204, deleted.body?.toString());
+          assert.deepEqual(
+            ownerRows()
+              .slice(mark)
+              .map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`),
+            [expected],
+          );
+        } finally {
+          await closeRestContext(ctx);
+        }
+      });
+
       // Ошибка 1cd2b6db: PATCH/DELETE (и GET one) не сверяли владельца —
       // отбор чужого типа правился/удалялся по прямому id, а событие несло
       // `thought_type_id` из пути вместо фактического владельца.

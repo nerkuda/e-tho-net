@@ -219,17 +219,26 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
               type: 'property-definition.created',
               data: { definition: definitionPayload },
             });
+            // Ошибка f0e194a3: вид и имя — ТИПА-владельца, а не свойства
+            // (паритет с REST): `link type "<имя>"` / `thought type "<имя>"`.
+            const ownerTypeName =
+              defRow.owner_type === 'link_type'
+                ? (getLinkType(ndb, defRow.owner_id)?.name_forward ?? defRow.owner_id)
+                : (getThoughtType(ndb, defRow.owner_id)?.name ?? defRow.owner_id);
             activity.push({
               kind: 'type-property',
               action: 'updated',
-              typeId: definitionPayload.owner_id,
-              typeName: definitionPayload.key,
+              ownerType: defRow.owner_type,
+              typeId: defRow.owner_id,
+              typeName: ownerTypeName,
             });
           }
 
           // ---- type_views events (задача c1fa71d4, 0.7.3) -------------
           // По одному событию `thought-type-view.{created,updated,deleted}` на
           // изменённую сущность; `unchanged` пропускаем (идемпотентный upsert).
+          // Журнал активности (ошибка f0e194a3): строка обновления ТИПА-владельца
+          // — вид `type_view` в ActivityEntityType не вводится (b0aa157f).
           for (const item of written.type_views) {
             if (item.action === 'unchanged') continue;
             if (item.action === 'created') {
@@ -248,6 +257,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   },
                 },
               });
+              const ownerType = getThoughtType(ndb, viewRow.thought_type_id);
+              if (ownerType !== null) {
+                activity.push({ kind: 'thought-type', action: 'updated', type: ownerType });
+              }
             } else if (item.action === 'updated') {
               const viewRow = getThoughtTypeView(ndb, item.id);
               if (viewRow === null) continue;
@@ -266,6 +279,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   },
                 },
               });
+              const ownerType = getThoughtType(ndb, viewRow.thought_type_id);
+              if (ownerType !== null) {
+                activity.push({ kind: 'thought-type', action: 'updated', type: ownerType });
+              }
             } else {
               // deleted
               const snapshot = deletedViewSnapshots.get(item.id);
@@ -277,6 +294,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   ...(snapshot !== undefined ? { view: snapshot } : {}),
                 },
               });
+              const ownerType = getThoughtType(ndb, item.thought_type_id);
+              if (ownerType !== null) {
+                activity.push({ kind: 'thought-type', action: 'updated', type: ownerType });
+              }
             }
           }
 

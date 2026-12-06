@@ -152,6 +152,7 @@ interface ActivityDbRow {
   action: string;
   entity_type: string;
   entity_id: string;
+  entity_title: string;
 }
 
 /**
@@ -161,7 +162,9 @@ interface ActivityDbRow {
  */
 function allActivityRows(ctx: McpTestContext): ActivityDbRow[] {
   return openNetworkDb(ctx.dataDir, ctx.networkId)
-    .prepare('SELECT action, entity_type, entity_id FROM activity_log ORDER BY rowid ASC')
+    .prepare(
+      'SELECT action, entity_type, entity_id, entity_title FROM activity_log ORDER BY rowid ASC',
+    )
     .all() as ActivityDbRow[];
 }
 
@@ -884,6 +887,208 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
         assert.equal(patch.isError, undefined, toolText(patch));
         assert.equal(toolJson<OntologyWriteResult>(patch).type_properties[0]?.action, 'updated');
         assert.equal(rowsOfType().length, before + 1, 'binding update writes one row');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Регрессия ошибки f0e194a3: привязка свойства к типу связи писалась как
+  // изменение ТИПА МЫСЛИ, а заголовок MCP-пути нёс имя свойства вместо имени
+  // типа-владельца. По требованию b0c7a57c снимок — вид и имя владельца;
+  // снятие привязки — тоже строка обновления владельца (паритет с REST).
+  it('привязка свойства к типу связи: журнал — link_type с именем типа-владельца (f0e194a3)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_types: [{ ref: 'tt', name: 'владелец-привязки' }],
+            link_types: [
+              { ref: 'lt', name_forward: 'участвует-в', name_reverse: 'участники-привязки' },
+            ],
+            properties: [{ ref: 'p', name: 'уровень-привязки', value_type: 'text' }],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const created = toolJson<OntologyWriteResult>(create);
+        const thoughtTypeId = created.thought_types[0]!.id;
+        const linkTypeId = created.link_types[0]!.id;
+
+        // Одна привязка к типу связи, вторая — к типу мысли: имя свойства
+        // (`уровень-привязки`) не должно попасть в заголовок ни одной строки.
+        let mark = allActivityRows(ctx).length;
+        const attach = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_properties: [
+              { owner: 'link_type', type: 'участвует-в', property: 'уровень-привязки' },
+              { owner: 'thought_type', type: 'владелец-привязки', property: 'уровень-привязки' },
+            ],
+          },
+        });
+        assert.equal(attach.isError, undefined, toolText(attach));
+        const attached = toolJson<OntologyWriteResult>(attach);
+        assert.equal(attached.type_properties[0]?.action, 'created');
+        assert.equal(attached.type_properties[1]?.action, 'created');
+        const linkBindingId = attached.type_properties[0]!.id;
+
+        const attachRows = allActivityRows(ctx).slice(mark);
+        assert.deepEqual(
+          attachRows.map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`).sort(),
+          [
+            `link_type:${linkTypeId}:updated:link type "участвует-в"`,
+            `thought_type:${thoughtTypeId}:updated:thought type "владелец-привязки"`,
+          ].sort(),
+        );
+
+        // Снятие привязки — та же строка обновления владельца (как REST DELETE).
+        mark = allActivityRows(ctx).length;
+        const detach = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'type_property', id: linkBindingId },
+          true,
+        );
+        assert.equal(detach.isError, undefined, toolText(detach));
+        const detachRows = allActivityRows(ctx).slice(mark);
+        assert.deepEqual(
+          detachRows.map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`),
+          [`link_type:${linkTypeId}:updated:link type "участвует-в"`],
+        );
+
+        // Повторное снятие ничего не удаляет — журнал не растёт.
+        mark = allActivityRows(ctx).length;
+        const repeat = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'type_property', id: linkBindingId },
+          true,
+        );
+        assert.equal(repeat.isError, true, 'повторное снятие — NOT_FOUND');
+        assert.deepEqual(allActivityRows(ctx).slice(mark), []);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Регрессия ошибки f0e194a3, п. 3: отборы типа не попадали в журнал
+  // активности ни одним из MCP-путей — ни `type_views[]` в ontology.write,
+  // ни `ontology.delete { kind: "type_view" }`. Пишем строку обновления
+  // типа-владельца (решение оркестратора b0aa157f, без вида `type_view`).
+  it('журнал фиксирует создание/правку/удаление отбора типа (f0e194a3)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_types: [{ ref: 'tt', name: 'тип-отборов-журнал' }],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const typeId = toolJson<OntologyWriteResult>(create).thought_types[0]!.id;
+        const definition = JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' });
+
+        const rowsSince = (from: number): string[] =>
+          allActivityRows(ctx)
+            .slice(from)
+            .map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`);
+
+        let mark = allActivityRows(ctx).length;
+        const createView = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_views: [
+              {
+                action: 'create',
+                thought_type: 'тип-отборов-журнал',
+                name: 'Отбор-журнал',
+                definition,
+              },
+            ],
+          },
+        });
+        assert.equal(createView.isError, undefined, toolText(createView));
+        const viewId = toolJson<{ type_views: Array<{ id: string }> }>(createView).type_views[0]!.id;
+        assert.deepEqual(rowsSince(mark), [
+          `thought_type:${typeId}:updated:thought type "тип-отборов-журнал"`,
+        ]);
+
+        mark = allActivityRows(ctx).length;
+        const updateView = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_views: [{ action: 'update', id: viewId, name: 'Отбор-журнал-2' }],
+          },
+        });
+        assert.equal(updateView.isError, undefined, toolText(updateView));
+        assert.deepEqual(rowsSince(mark), [
+          `thought_type:${typeId}:updated:thought type "тип-отборов-журнал"`,
+        ]);
+
+        // Удаление через `etn.ops` — тоже строка владельца.
+        mark = allActivityRows(ctx).length;
+        const deleteView = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'type_view', id: viewId },
+          true,
+        );
+        assert.equal(deleteView.isError, undefined, toolText(deleteView));
+        assert.deepEqual(rowsSince(mark), [
+          `thought_type:${typeId}:updated:thought type "тип-отборов-журнал"`,
+        ]);
+
+        // Повторное удаление (отбора уже нет) журнал не растит.
+        mark = allActivityRows(ctx).length;
+        const repeatDelete = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'type_view', id: viewId },
+          true,
+        );
+        assert.equal(repeatDelete.isError, true, 'повторное удаление отбора — NOT_FOUND');
+        assert.deepEqual(rowsSince(mark), []);
+
+        // Удаление через `type_views[] action: delete` — тоже строка владельца.
+        const secondView = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_views: [
+              { action: 'create', thought_type: 'тип-отборов-журнал', name: 'Отбор-журнал-3', definition },
+            ],
+          },
+        });
+        assert.equal(secondView.isError, undefined, toolText(secondView));
+        const secondViewId = toolJson<{ type_views: Array<{ id: string }> }>(secondView)
+          .type_views[0]!.id;
+        mark = allActivityRows(ctx).length;
+        const deleteViaWrite = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_views: [{ action: 'delete', id: secondViewId }],
+          },
+        });
+        assert.equal(deleteViaWrite.isError, undefined, toolText(deleteViaWrite));
+        assert.deepEqual(rowsSince(mark), [
+          `thought_type:${typeId}:updated:thought type "тип-отборов-журнал"`,
+        ]);
       } finally {
         await handle.close();
       }
