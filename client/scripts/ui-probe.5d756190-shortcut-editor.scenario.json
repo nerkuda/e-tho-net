@@ -221,12 +221,8 @@
     },
     {
       "name": "open-editor",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "editor-visible",
@@ -536,12 +532,8 @@
     },
     {
       "name": "reopen-editor",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "reopened",
@@ -877,12 +869,8 @@
     },
     {
       "name": "open-editor-record",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "editor-visible-record",
@@ -1157,12 +1145,8 @@
     },
     {
       "name": "reopen-after-save",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "reopened-after-save",
@@ -1183,12 +1167,8 @@
     },
     {
       "name": "open-editor-escape",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "editor-visible-escape",
@@ -1331,12 +1311,8 @@
     },
     {
       "name": "open-editor-zoom",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "editor-visible-zoom",

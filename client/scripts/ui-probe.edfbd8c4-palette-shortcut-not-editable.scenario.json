@@ -34,7 +34,8 @@
     },
     {
       "name": "open-palette",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible",
@@ -50,7 +51,7 @@
     },
     {
       "name": "configure-command-without-editable-shortcut",
-      "key": { "key": "F2", "code": "F2", "keyCode": 113 }
+      "key": "F2"
     },
     {
       "name": "reason-in-footer-no-editor",
@@ -78,7 +79,7 @@
     },
     {
       "name": "configure-editable-command",
-      "key": { "key": "F2", "code": "F2", "keyCode": 113 }
+      "key": "F2"
     },
     {
       "name": "capture-opens-for-editable",

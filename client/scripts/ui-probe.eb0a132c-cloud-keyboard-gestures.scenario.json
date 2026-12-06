@@ -121,51 +121,27 @@
     },
     {
       "name": "f6-a-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-a-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-a-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-a-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-a-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-a-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "panel-statusbar-a",
@@ -241,51 +217,27 @@
     },
     {
       "name": "f6-b-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-b-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-b-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-b-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-b-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-b-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "panel-statusbar-b",
@@ -332,51 +284,27 @@
     },
     {
       "name": "f6-c-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-c-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-c-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-c-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-c-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-c-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "panel-statusbar-c",

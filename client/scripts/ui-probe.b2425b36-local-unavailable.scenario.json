@@ -50,14 +50,8 @@
     },
     {
       "name": "open-palette-map",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-map",
@@ -100,14 +94,8 @@
     },
     {
       "name": "open-palette-title",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-title",
@@ -174,14 +162,8 @@
     },
     {
       "name": "open-palette-chronicle",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-chronicle",
@@ -229,14 +211,8 @@
     },
     {
       "name": "open-palette-structures",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-structures",
@@ -284,14 +260,8 @@
     },
     {
       "name": "open-palette-publications",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-publications",

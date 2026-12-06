@@ -194,7 +194,7 @@ node client/scripts/ui-probe-stand.mjs \
 
 | Действие | Вид | Назначение |
 | --- | --- | --- |
-| `key` | `{ "key": "ArrowDown", "modifiers": ["shift"] }` | клавиши/сочетания (CDP `Input.dispatchKeyEvent`) |
+| `key` | `{ "key": "ArrowDown", "modifiers": ["shift"] }` \| `{ "key": "F6", "modifiers": ["shift"] }` \| `{ "key": { "key": "F13", "code": "F13", "keyCode": 124 } }` | клавиши/сочетания (CDP `Input.dispatchKeyEvent`); строкой задаются спецклавиши карты — стрелки, `Enter`, `Escape`, `Tab`, `F1`–`F12` и др.; редкая клавиша вне карты — объектом с явными `code`/`keyCode` |
 | `click` | `"#sel"` \| `{ "selector": "#sel", "at": [4,4] }` \| `[640,400]` \| `{ "x":10, "y":20 }` \| `{ "selector": "#sel", "count": 2 }` \| `{ "selector": ".canvas", "at": [300,40], "allowMismatch": true }` | клик по элементу/координатам (CDP); `count: 2` — двойной клик (`click.detail >= 2`); точка сверяется с целью (см. «Проверка точки ввода»), промах валит шаг, `allowMismatch` — явное исключение |
 | `hover` | та же форма точки, что у `click`, БЕЗ `count`/`allowMismatch` | навести курсор БЕЗ клика (`mouseMoved`) — включает CSS `:hover`; точка наведения сверяется с целью, промах валит шаг без отправки события |
 | `drag` | `{ "from": "#handle", "to": { "selector": "#row", "at": [10,2] }, "expect": "#row", "steps": 8, "duration": 120, "modifiers": ["shift"] }` | составной жест: сверка `from`, pointerdown в `from`, `steps` промежуточных `mouseMoved`, ожидание попадания в `expect`, pointerup в `to`. `expect` обязателен — промах координат ПРОВАЛИВАЕТ шаг (грабли `7c521541`), ожидание — по условию `elementFromPoint` (грабли `03e33360`); промах `from` — шаг падает без нажатия и перемещений |

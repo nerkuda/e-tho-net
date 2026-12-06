@@ -79,11 +79,7 @@
     },
     {
       "name": "panel-level-enter",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "panel-level-active",
@@ -96,14 +92,8 @@
     },
     {
       "name": "palette-open",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible",

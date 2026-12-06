@@ -54,14 +54,8 @@
     },
     {
       "name": "open-palette-plexus",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-plexus",
@@ -106,14 +100,8 @@
     },
     {
       "name": "open-palette-view",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-view",
@@ -158,14 +146,8 @@
     },
     {
       "name": "open-palette-canvas",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-canvas",
@@ -201,14 +183,8 @@
     },
     {
       "name": "open-palette-edit",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-edit",

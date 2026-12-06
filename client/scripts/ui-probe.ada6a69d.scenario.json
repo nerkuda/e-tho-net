@@ -196,14 +196,8 @@
     },
     {
       "name": "shift-f10-on-clear",
-      "key": {
-        "key": "F10",
-        "code": "F10",
-        "keyCode": 121,
-        "modifiers": [
-          "shift"
-        ]
-      }
+      "key": "F10",
+      "modifiers": ["shift"]
     },
     {
       "name": "menu-via-keyboard-on-clear",
@@ -235,14 +229,8 @@
     },
     {
       "name": "shift-f10",
-      "key": {
-        "key": "F10",
-        "code": "F10",
-        "keyCode": 121,
-        "modifiers": [
-          "shift"
-        ]
-      }
+      "key": "F10",
+      "modifiers": ["shift"]
     },
     {
       "name": "menu-via-keyboard",

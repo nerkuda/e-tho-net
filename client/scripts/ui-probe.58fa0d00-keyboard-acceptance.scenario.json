@@ -80,11 +80,7 @@
     },
     {
       "name": "f6-map",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-frames-panel",
@@ -101,11 +97,7 @@
     },
     {
       "name": "f6-next",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-frame-moved",

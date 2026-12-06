@@ -171,11 +171,7 @@
     },
     {
       "name": "f6-from-settings",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "search-panel-level",
@@ -184,11 +180,7 @@
     },
     {
       "name": "f6-next-from-search",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-next-changed-frame",
@@ -210,11 +202,7 @@
     },
     {
       "name": "f6-search-level",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-search-level-frame",

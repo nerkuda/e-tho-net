@@ -45,14 +45,14 @@
       "probe": "(() => { const a = document.activeElement; return { tag: a?.tagName ?? null, cls: a?.className ?? null, panel: a?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null }; })()"
     },
 
-    { "name": "press-f2", "key": { "key": "F2", "code": "F2", "keyCode": 113 } },
+    { "name": "press-f2", "key": "F2" },
     {
       "name": "fact-f2",
       "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menus: document.querySelectorAll('.menu').length, editors: document.querySelectorAll('[contenteditable=\"true\"], input[data-inline-edit], .inline-edit-input').length }))()"
     },
     { "name": "esc-f2", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
 
-    { "name": "press-f7", "key": { "key": "F7", "code": "F7", "keyCode": 118 } },
+    { "name": "press-f7", "key": "F7" },
     {
       "name": "fact-f7",
       "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menus: document.querySelectorAll('.menu').length, editors: document.querySelectorAll('[contenteditable=\"true\"], input[data-inline-edit], .inline-edit-input').length }))()"
@@ -85,7 +85,8 @@
 
     {
       "name": "press-shift-f10",
-      "key": { "key": "F10", "code": "F10", "keyCode": 121, "modifiers": ["shift"] }
+      "key": "F10",
+      "modifiers": ["shift"]
     },
     {
       "name": "fact-shift-f10",

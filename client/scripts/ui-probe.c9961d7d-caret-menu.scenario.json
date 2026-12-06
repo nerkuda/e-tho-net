@@ -190,11 +190,7 @@
     },
     {
       "name": "menu-f6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "menu-closed-by-f6",

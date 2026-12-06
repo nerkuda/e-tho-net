@@ -72,11 +72,7 @@
     },
     {
       "name": "f6-current",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-current-toolbar",
@@ -88,11 +84,7 @@
     },
     {
       "name": "f6-to-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-filters",
@@ -120,11 +112,7 @@
     },
     {
       "name": "f6-from-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-filters-back",
@@ -160,11 +148,7 @@
     },
     {
       "name": "f6-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-toprow-after-hide",
@@ -176,11 +160,7 @@
     },
     {
       "name": "f6-toolbar-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-toolbar-after-hide",
@@ -192,11 +172,7 @@
     },
     {
       "name": "f6-screen-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-screen-after-hide",
@@ -266,11 +242,7 @@
     },
     {
       "name": "f6-diary-current",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-diary-current",
@@ -282,11 +254,7 @@
     },
     {
       "name": "f6-diary-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-diary-filters",
@@ -338,11 +306,7 @@
     },
     {
       "name": "f6-diary-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-diary-after-hide",
@@ -354,11 +318,7 @@
     },
     {
       "name": "f6-diary-toolbar-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-diary-toolbar-after-hide",
@@ -370,11 +330,7 @@
     },
     {
       "name": "f6-diary-tasks-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-diary-tasks-after-hide",
@@ -386,11 +342,7 @@
     },
     {
       "name": "f6-diary-screen-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-diary-screen-after-hide",
@@ -460,11 +412,7 @@
     },
     {
       "name": "f6-activity-current",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity-current",
@@ -476,11 +424,7 @@
     },
     {
       "name": "f6-activity-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity-filters",
@@ -532,11 +476,7 @@
     },
     {
       "name": "f6-activity-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity-after-hide",
@@ -548,11 +488,7 @@
     },
     {
       "name": "f6-activity-toolbar-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity-toolbar-after-hide",
@@ -564,11 +500,7 @@
     },
     {
       "name": "f6-activity-screen-after-hide",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity-screen-after-hide",

@@ -20,6 +20,8 @@
  *
  * Шаг — объект ровно с одним действием (плюс необязательные `name`/`timeout`):
  *   { "key": "ArrowDown", "modifiers": ["shift"] }   — нажатие клавиши
+ *   { "key": "F6" }                                   — спецклавиши (стрелки,
+ *     Enter, Escape, Tab, F1–F12…) задаются строкой
  *   { "key": { "key": "a", "code": "KeyA" } }         — явный код/скан-код
  *   { "click": "#sel" } | { "click": { "selector": "#sel", "at": [4, 4] } }
  *     | { "click": [640, 400] } | { "click": { "x": 10, "y": 20 } }
@@ -95,8 +97,25 @@
 /** Мс на шаг, если ни шаг, ни сценарий не задали свой предел. */
 export const DEFAULT_STEP_TIMEOUT = 8000;
 
-/** Клавиши, у которых код и виртуальный скан-код не выводятся из имени. */
+/**
+ * Клавиши, у которых код и виртуальный скан-код не выводятся из имени.
+ * F1–F12 — полный ряд функциональных клавиш: `key` = `code` = `Fn`,
+ * виртуальный keyCode 112…123 (задача 9243e6d4). Сценарии задают их строкой;
+ * объектная форма `{key, code, keyCode}` остаётся для клавиш вне карты.
+ */
 const SPECIAL_KEYS = {
+  F1: { code: 'F1', keyCode: 112 },
+  F2: { code: 'F2', keyCode: 113 },
+  F3: { code: 'F3', keyCode: 114 },
+  F4: { code: 'F4', keyCode: 115 },
+  F5: { code: 'F5', keyCode: 116 },
+  F6: { code: 'F6', keyCode: 117 },
+  F7: { code: 'F7', keyCode: 118 },
+  F8: { code: 'F8', keyCode: 119 },
+  F9: { code: 'F9', keyCode: 120 },
+  F10: { code: 'F10', keyCode: 121 },
+  F11: { code: 'F11', keyCode: 122 },
+  F12: { code: 'F12', keyCode: 123 },
   ArrowUp: { code: 'ArrowUp', keyCode: 38 },
   ArrowDown: { code: 'ArrowDown', keyCode: 40 },
   ArrowLeft: { code: 'ArrowLeft', keyCode: 37 },

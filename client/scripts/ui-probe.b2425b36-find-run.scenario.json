@@ -54,14 +54,8 @@
     },
     {
       "name": "open-palette",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible",
@@ -141,14 +135,8 @@
     },
     {
       "name": "reopen-after-menu",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-after-menu",
@@ -175,14 +163,8 @@
     },
     {
       "name": "reopen-for-search",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-for-search",
@@ -230,14 +212,8 @@
     },
     {
       "name": "palette-silent-under-modal",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "still-settings",
@@ -262,14 +238,8 @@
     },
     {
       "name": "reopen-palette",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-again",
@@ -291,14 +261,8 @@
     },
     {
       "name": "reopen-for-empty",
-      "key": {
-        "key": "F1",
-        "code": "F1",
-        "keyCode": 112,
-        "modifiers": [
-          "ctrl"
-        ]
-      }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-for-empty",

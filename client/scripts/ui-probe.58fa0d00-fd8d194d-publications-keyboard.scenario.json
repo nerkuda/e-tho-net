@@ -115,12 +115,8 @@
     },
     {
       "name": "card-menu",
-      "key": {
-        "key": "F10",
-        "code": "F10",
-        "keyCode": 121,
-        "modifiers": ["shift"]
-      }
+      "key": "F10",
+      "modifiers": ["shift"]
     },
     {
       "name": "card-menu-open",
@@ -260,12 +256,8 @@
     },
     {
       "name": "card-open-menu",
-      "key": {
-        "key": "F10",
-        "code": "F10",
-        "keyCode": 121,
-        "modifiers": ["shift"]
-      }
+      "key": "F10",
+      "modifiers": ["shift"]
     },
     {
       "name": "card-open-menu-wait",
@@ -300,12 +292,8 @@
     },
     {
       "name": "reader-menu",
-      "key": {
-        "key": "F10",
-        "code": "F10",
-        "keyCode": 121,
-        "modifiers": ["shift"]
-      }
+      "key": "F10",
+      "modifiers": ["shift"]
     },
     {
       "name": "reader-menu-wait",

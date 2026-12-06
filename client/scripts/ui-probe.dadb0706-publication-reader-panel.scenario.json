@@ -85,11 +85,7 @@
     },
     {
       "name": "f6-current",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-current-toolbar",
@@ -101,11 +97,7 @@
     },
     {
       "name": "f6-to-library",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-library",
@@ -167,11 +159,7 @@
     },
     {
       "name": "f6-reading-toprow",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-reading-toprow",
@@ -183,11 +171,7 @@
     },
     {
       "name": "f6-reading-toolbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-reading-toolbar",
@@ -199,11 +183,7 @@
     },
     {
       "name": "f6-to-reader",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-reader",
@@ -231,11 +211,7 @@
     },
     {
       "name": "f6-from-reader",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-reader-back",
@@ -273,11 +249,7 @@
     },
     {
       "name": "f6-after-close-toprow",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-after-close-toprow",
@@ -289,11 +261,7 @@
     },
     {
       "name": "f6-after-close-toolbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-after-close-toolbar",
@@ -305,11 +273,7 @@
     },
     {
       "name": "f6-library-after-close",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-library-after-close",

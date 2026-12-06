@@ -80,11 +80,7 @@
     },
     {
       "name": "f6-frame-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-editor-body",
@@ -93,11 +89,7 @@
     },
     {
       "name": "f6-after-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-after-editor",
@@ -106,14 +98,8 @@
     },
     {
       "name": "shift-f6-back-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
+      "key": "F6",
+      "modifiers": ["shift"]
     },
     {
       "name": "frame-editor-again",

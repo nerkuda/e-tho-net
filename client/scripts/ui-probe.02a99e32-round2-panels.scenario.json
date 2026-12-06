@@ -84,11 +84,7 @@
     },
     {
       "name": "cycle-main-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-1",
@@ -97,11 +93,7 @@
     },
     {
       "name": "cycle-main-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-2",
@@ -110,11 +102,7 @@
     },
     {
       "name": "cycle-main-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-3",
@@ -123,11 +111,7 @@
     },
     {
       "name": "cycle-main-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-4",
@@ -136,11 +120,7 @@
     },
     {
       "name": "cycle-main-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-5",
@@ -149,11 +129,7 @@
     },
     {
       "name": "cycle-main-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-6",
@@ -162,11 +138,7 @@
     },
     {
       "name": "cycle-main-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-7",
@@ -175,11 +147,7 @@
     },
     {
       "name": "cycle-main-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-main-rec-8",
@@ -202,11 +170,7 @@
     },
     {
       "name": "geo-top-row-f6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "geo-top-row-before",
@@ -237,11 +201,7 @@
     },
     {
       "name": "geo-toolbar-f6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "geo-toolbar-left",
@@ -280,11 +240,7 @@
     },
     {
       "name": "geo-canvas-f6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "geo-canvas-up",
@@ -310,11 +266,7 @@
     },
     {
       "name": "geo-editor-f6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "geo-editor-left",
@@ -403,11 +355,7 @@
     },
     {
       "name": "f6-search-level",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "search-level-facts",
@@ -416,11 +364,7 @@
     },
     {
       "name": "f6-leave-search",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-leave-search-frame",
@@ -438,11 +382,7 @@
     },
     {
       "name": "f6-selection",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "selection-frame",
@@ -501,11 +441,7 @@
     },
     {
       "name": "cycle-structures-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-1",
@@ -514,11 +450,7 @@
     },
     {
       "name": "cycle-structures-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-2",
@@ -527,11 +459,7 @@
     },
     {
       "name": "cycle-structures-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-3",
@@ -540,11 +468,7 @@
     },
     {
       "name": "cycle-structures-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-4",
@@ -553,11 +477,7 @@
     },
     {
       "name": "cycle-structures-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-5",
@@ -566,11 +486,7 @@
     },
     {
       "name": "cycle-structures-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-6",
@@ -579,11 +495,7 @@
     },
     {
       "name": "cycle-structures-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-7",
@@ -592,11 +504,7 @@
     },
     {
       "name": "cycle-structures-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-structures-rec-8",
@@ -619,11 +527,7 @@
     },
     {
       "name": "f6-structures-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-structures-filters",
@@ -646,11 +550,7 @@
     },
     {
       "name": "f6-structures",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-structures",
@@ -694,11 +594,7 @@
     },
     {
       "name": "cycle-chronicle-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-1",
@@ -707,11 +603,7 @@
     },
     {
       "name": "cycle-chronicle-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-2",
@@ -720,11 +612,7 @@
     },
     {
       "name": "cycle-chronicle-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-3",
@@ -733,11 +621,7 @@
     },
     {
       "name": "cycle-chronicle-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-4",
@@ -746,11 +630,7 @@
     },
     {
       "name": "cycle-chronicle-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-5",
@@ -759,11 +639,7 @@
     },
     {
       "name": "cycle-chronicle-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-6",
@@ -772,11 +648,7 @@
     },
     {
       "name": "cycle-chronicle-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-7",
@@ -785,11 +657,7 @@
     },
     {
       "name": "cycle-chronicle-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-8",
@@ -798,11 +666,7 @@
     },
     {
       "name": "cycle-chronicle-9",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-chronicle-rec-9",
@@ -825,11 +689,7 @@
     },
     {
       "name": "f6-chronicle-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-chronicle-filters",
@@ -852,11 +712,7 @@
     },
     {
       "name": "f6-chronicle-tasks",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-chronicle-tasks",
@@ -879,11 +735,7 @@
     },
     {
       "name": "f6-chronicle",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-chronicle",
@@ -916,11 +768,7 @@
     },
     {
       "name": "cycle-activity-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-1",
@@ -929,11 +777,7 @@
     },
     {
       "name": "cycle-activity-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-2",
@@ -942,11 +786,7 @@
     },
     {
       "name": "cycle-activity-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-3",
@@ -955,11 +795,7 @@
     },
     {
       "name": "cycle-activity-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-4",
@@ -968,11 +804,7 @@
     },
     {
       "name": "cycle-activity-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-5",
@@ -981,11 +813,7 @@
     },
     {
       "name": "cycle-activity-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-6",
@@ -994,11 +822,7 @@
     },
     {
       "name": "cycle-activity-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-7",
@@ -1007,11 +831,7 @@
     },
     {
       "name": "cycle-activity-8",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-activity-rec-8",
@@ -1034,11 +854,7 @@
     },
     {
       "name": "f6-activity-filters",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity-filters",
@@ -1061,11 +877,7 @@
     },
     {
       "name": "f6-activity",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-activity",
@@ -1103,11 +915,7 @@
     },
     {
       "name": "cycle-publications-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-1",
@@ -1116,11 +924,7 @@
     },
     {
       "name": "cycle-publications-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-2",
@@ -1129,11 +933,7 @@
     },
     {
       "name": "cycle-publications-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-3",
@@ -1142,11 +942,7 @@
     },
     {
       "name": "cycle-publications-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-4",
@@ -1155,11 +951,7 @@
     },
     {
       "name": "cycle-publications-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-5",
@@ -1168,11 +960,7 @@
     },
     {
       "name": "cycle-publications-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-6",
@@ -1181,11 +969,7 @@
     },
     {
       "name": "cycle-publications-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-publications-rec-7",
@@ -1208,11 +992,7 @@
     },
     {
       "name": "f6-publications",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-publications",
@@ -1245,11 +1025,7 @@
     },
     {
       "name": "cycle-reader-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-1",
@@ -1258,11 +1034,7 @@
     },
     {
       "name": "cycle-reader-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-2",
@@ -1271,11 +1043,7 @@
     },
     {
       "name": "cycle-reader-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-3",
@@ -1284,11 +1052,7 @@
     },
     {
       "name": "cycle-reader-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-4",
@@ -1297,11 +1061,7 @@
     },
     {
       "name": "cycle-reader-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-5",
@@ -1310,11 +1070,7 @@
     },
     {
       "name": "cycle-reader-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-6",
@@ -1323,11 +1079,7 @@
     },
     {
       "name": "cycle-reader-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-reader-rec-7",
@@ -1350,11 +1102,7 @@
     },
     {
       "name": "f6-reader",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-reader",

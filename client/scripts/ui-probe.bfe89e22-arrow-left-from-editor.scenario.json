@@ -63,7 +63,7 @@
     },
     {
       "name": "f6-frame-editor",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+      "key": "F6"
     },
     {
       "name": "frame-on-editor",

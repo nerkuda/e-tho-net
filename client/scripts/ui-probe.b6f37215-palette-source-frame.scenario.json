@@ -41,7 +41,8 @@
     },
     {
       "name": "open-palette-map",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible",
@@ -127,7 +128,8 @@
     },
     {
       "name": "open-palette-structures",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-structures",
@@ -182,7 +184,8 @@
     { "name": "focus-editor", "click": ".editor-title-input" },
     {
       "name": "open-palette-editor",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-editor",
@@ -220,7 +223,7 @@
     },
     {
       "name": "capture-over-palette",
-      "key": { "key": "F2", "code": "F2", "keyCode": 113 }
+      "key": "F2"
     },
     {
       "name": "capture-dialog-visible",
@@ -272,7 +275,7 @@
       "probe": "document.querySelectorAll('.ui-source-frame').length",
       "expect": 0
     },
-    { "name": "enter-panel-level", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    { "name": "enter-panel-level", "key": "F6" },
     {
       "name": "panel-level-active",
       "timeout": 15000,
@@ -280,7 +283,8 @@
     },
     {
       "name": "open-palette-panel-level",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "palette-visible-panel-level",

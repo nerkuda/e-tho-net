@@ -135,11 +135,7 @@
     },
     {
       "name": "f6-enter-first",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-top-row",
@@ -151,11 +147,7 @@
     },
     {
       "name": "f6-step-toolbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-toolbar",
@@ -167,11 +159,7 @@
     },
     {
       "name": "f6-step-search",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-search",
@@ -183,11 +171,7 @@
     },
     {
       "name": "f6-step-canvas",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-canvas",
@@ -199,11 +183,7 @@
     },
     {
       "name": "f6-step-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-editor",
@@ -215,11 +195,7 @@
     },
     {
       "name": "f6-step-statusbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-status-bar",
@@ -231,11 +207,7 @@
     },
     {
       "name": "f6-step-wrap",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-top-row",
@@ -348,11 +320,7 @@
     },
     {
       "name": "f6-back-to-chrome",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-top-row",
@@ -380,11 +348,7 @@
     },
     {
       "name": "f6-history-enter",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-top-row",
@@ -396,43 +360,23 @@
     },
     {
       "name": "f6-history-toolbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-history-search",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-history-canvas",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-history-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-history-statusbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-status-bar",

@@ -95,11 +95,7 @@
     },
     {
       "name": "find-next-key",
-      "key": {
-        "key": "F3",
-        "code": "F3",
-        "keyCode": 114
-      }
+      "key": "F3"
     },
     {
       "name": "find-next-ok",

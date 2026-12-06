@@ -36,7 +36,8 @@
     },
     {
       "name": "map-palette-open",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "map-palette-visible",
@@ -66,7 +67,8 @@
     },
     {
       "name": "reopen-for-run",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "run-palette-visible",
@@ -107,7 +109,8 @@
     },
     {
       "name": "publications-palette-open",
-      "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] }
+      "key": "F1",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "publications-palette-visible",

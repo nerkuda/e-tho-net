@@ -98,11 +98,7 @@
     },
     {
       "name": "f6-from-row",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-editor-not-group",

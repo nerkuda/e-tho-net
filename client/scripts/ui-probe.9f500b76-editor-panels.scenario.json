@@ -84,11 +84,7 @@
     },
     {
       "name": "cycle-editor-1",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-1",
@@ -97,11 +93,7 @@
     },
     {
       "name": "cycle-editor-2",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-2",
@@ -110,11 +102,7 @@
     },
     {
       "name": "cycle-editor-3",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-3",
@@ -123,11 +111,7 @@
     },
     {
       "name": "cycle-editor-4",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-4",
@@ -136,11 +120,7 @@
     },
     {
       "name": "cycle-editor-5",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-5",
@@ -149,11 +129,7 @@
     },
     {
       "name": "cycle-editor-6",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-6",
@@ -162,11 +138,7 @@
     },
     {
       "name": "cycle-editor-7",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "cycle-editor-rec-7",
@@ -194,11 +166,7 @@
     },
     {
       "name": "f6-editor-frame",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-editor",
@@ -294,11 +262,7 @@
     },
     {
       "name": "f6-from-overflow",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "overflow-menu-closed-by-f6",
@@ -348,11 +312,7 @@
     },
     {
       "name": "f6-tasks-frame",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-editor-from-row",
@@ -370,30 +330,16 @@
     },
     {
       "name": "f6-away-from-tasks",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "f6-to-status",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "shift-f6-back-tasks",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117,
-        "modifiers": [
-          "shift"
-        ]
-      }
+      "key": "F6",
+      "modifiers": ["shift"]
     },
     {
       "name": "enter-tasks-restored",

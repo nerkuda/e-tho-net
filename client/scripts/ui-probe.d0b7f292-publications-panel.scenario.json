@@ -85,11 +85,7 @@
     },
     {
       "name": "f6-current",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-current-toolbar",
@@ -101,11 +97,7 @@
     },
     {
       "name": "f6-to-screen",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-screen",
@@ -117,11 +109,7 @@
     },
     {
       "name": "f6-to-editor",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-editor",
@@ -133,11 +121,7 @@
     },
     {
       "name": "f6-to-statusbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-statusbar",
@@ -149,11 +133,7 @@
     },
     {
       "name": "f6-to-toprow",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-toprow",
@@ -165,11 +145,7 @@
     },
     {
       "name": "f6-wrap-toolbar",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-toolbar-wrap",
@@ -181,11 +157,7 @@
     },
     {
       "name": "f6-screen-again",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-screen-again",
@@ -221,11 +193,7 @@
     },
     {
       "name": "f6-from-entry",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-screen-back",

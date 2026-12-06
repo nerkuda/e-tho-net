@@ -165,15 +165,42 @@ test('шаг key: модификаторы на уровне шага и в об
 });
 
 test('resolveKey: явные code/keyCode для редких клавиш и ошибки на неизвестных', () => {
-  assert.deepEqual(resolveKey({ key: 'F5', code: 'F5', keyCode: 116 }), {
-    key: 'F5',
-    code: 'F5',
-    keyCode: 116,
+  assert.deepEqual(resolveKey({ key: 'F13', code: 'F13', keyCode: 124 }), {
+    key: 'F13',
+    code: 'F13',
+    keyCode: 124,
     modifiers: 0,
   });
-  assert.throws(() => resolveKey('F5'), ScenarioError);
+  assert.throws(() => resolveKey('F13'), ScenarioError);
   assert.throws(() => resolveKey(''), ScenarioError);
   assert.throws(() => resolveKey({ key: 'a', unknown: 1 }), ScenarioError);
+});
+
+test('SPECIAL_KEYS: F1–F12 задаются строкой (code = key, keyCode 112…123)', () => {
+  // Инвариант на весь диапазон: строка «Fn» — это ровно та же клавиша, что
+  // прежняя обходная объектная запись {key, code, keyCode}; сценарии стенда
+  // переводятся на строку без изменения CDP-события (задача 9243e6d4).
+  for (let n = 1; n <= 12; n += 1) {
+    assert.deepEqual(resolveKey(`F${n}`), {
+      key: `F${n}`,
+      code: `F${n}`,
+      keyCode: 111 + n,
+      modifiers: 0,
+    });
+  }
+  const scenario = validateScenario(
+    scenarioFrom([
+      { key: 'F6' },
+      { key: 'F6', modifiers: ['shift'] },
+      { key: { key: 'F6', code: 'F6', keyCode: 117, modifiers: ['shift'] } },
+    ]),
+  );
+  assert.deepEqual(scenario.steps[0]?.key, { key: 'F6', code: 'F6', keyCode: 117, modifiers: 0 });
+  // Строковая запись с модификатором рядом равна объектной — эталон для
+  // перевода существующих сценариев.
+  assert.deepEqual(scenario.steps[1]?.key, scenario.steps[2]?.key);
+  // За пределами карты строковая форма по-прежнему требует объектной записи.
+  assert.throws(() => validateScenario(scenarioFrom([{ key: 'F13' }])), ScenarioError);
 });
 
 test('normalizeModifiers: имена, маска и ошибки', () => {

@@ -66,12 +66,8 @@
     },
     {
       "name": "open-editor",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "editor-visible",
@@ -218,12 +214,8 @@
     },
     {
       "name": "reopen-editor",
-      "key": {
-        "key": "F2",
-        "code": "F2",
-        "keyCode": 113,
-        "modifiers": ["ctrl"]
-      }
+      "key": "F2",
+      "modifiers": ["ctrl"]
     },
     {
       "name": "reopened-visible",

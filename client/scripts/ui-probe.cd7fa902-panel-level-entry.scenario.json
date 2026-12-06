@@ -64,7 +64,7 @@
     },
     {
       "name": "f6-panel-level",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+      "key": "F6"
     },
     {
       "name": "frame-search",
@@ -87,7 +87,7 @@
     },
     {
       "name": "f6-to-canvas",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+      "key": "F6"
     },
     {
       "name": "frame-canvas",
@@ -99,7 +99,7 @@
     },
     {
       "name": "f6-to-editor",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+      "key": "F6"
     },
     {
       "name": "frame-editor",
@@ -120,7 +120,7 @@
     },
     {
       "name": "f6-back-to-level",
-      "key": { "key": "F6", "code": "F6", "keyCode": 117 }
+      "key": "F6"
     },
     {
       "name": "frame-editor-again",
@@ -139,8 +139,8 @@
       },
       "expectFrom": "editor-element"
     },
-    { "name": "f6-to-level-again", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
-    { "name": "f6-to-status", "key": { "key": "F6", "code": "F6", "keyCode": 117 } },
+    { "name": "f6-to-level-again", "key": "F6" },
+    { "name": "f6-to-status", "key": "F6" },
     {
       "name": "frame-status",
       "probe": {
@@ -165,11 +165,7 @@
     },
     {
       "name": "f6-filters-current",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-filters-current",
@@ -181,11 +177,7 @@
     },
     {
       "name": "f6-to-filters-panel",
-      "key": {
-        "key": "F6",
-        "code": "F6",
-        "keyCode": 117
-      }
+      "key": "F6"
     },
     {
       "name": "frame-filters-panel",
