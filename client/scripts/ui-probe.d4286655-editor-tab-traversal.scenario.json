@@ -279,17 +279,8 @@
       "waitFor": "document.querySelector('.chrono-editor .chrono-meta-input') !== null"
     },
     {
-      "name": "chrono-close-editor",
-      "key": "Escape"
-    },
-    {
-      "name": "chrono-editor-closed",
-      "timeout": 5000,
-      "waitFor": "document.querySelector('.chrono-meta-input') === null"
-    },
-    {
-      "name": "chrono-editor-blur",
-      "probe": "(() => {\n      const title = document.querySelector('.editor-title-input');\n      if (title === null) return 'no-title';\n      title.focus();\n      return document.activeElement === title ? 'ok' : 'no-focus';\n    })()",
+      "name": "comment-edit-focus",
+      "probe": "(() => {\n    const field = document.querySelector('.chrono-editor .md-field--editing .cm-content')\n      ?? document.querySelector('.chrono-editor .md-field--editing');\n    if (field === null) return 'no-edit';\n    field.focus();\n    const active = document.activeElement;\n    return active !== null && active.closest('.md-field--editing') !== null\n      ? 'ok'\n      : ('not-focused:' + (active?.className || active?.tagName));\n  })()",
       "expect": "ok"
     },
     {
@@ -300,9 +291,35 @@
       ]
     },
     {
+      "name": "metadata-focus-after-alt",
+      "probe": "(() => {\n    const el = document.activeElement;\n    if (el === null) return 'none';\n    window.__afterAltFocus = el;\n    const pane = document.querySelector('.tab-pane-root > .tab-pane');\n    if (pane !== null && pane.contains(el)) return 'ok';\n    if (el.classList.contains('editor-tab') && el.classList.contains('active')) return 'ok';\n    return 'outside:' + (el.className || el.tagName);\n  })()",
+      "expect": "ok"
+    },
+    {
       "name": "tab-7-active",
       "probe": "(() => { const tabs=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active')); })()",
       "expect": 6
+    },
+    {
+      "name": "metadata-tab-after-alt",
+      "key": "Tab"
+    },
+    {
+      "name": "metadata-tab-moves",
+      "probe": "(() => {\n      const el = document.activeElement;\n      if (el === null) return 'none';\n      if (el === window.__afterAltFocus) return 'not-moved';\n      if (el.closest('.md-field') !== null) return 'stayed-in-field';\n      return 'ok';\n    })()",
+      "expect": "ok"
+    },
+    {
+      "name": "metadata-shift-tab-back",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "metadata-back-in-panel",
+      "probe": "(() => { const el=document.activeElement; const panel=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return el!==null && panel!==null && panel.contains(el) ? 'ok' : ('outside:'+(el?.className||el?.tagName)); })()",
+      "expect": "ok"
     },
     {
       "name": "metadata-has-stop",

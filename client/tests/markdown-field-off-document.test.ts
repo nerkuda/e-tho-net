@@ -175,6 +175,85 @@ describe('markdown-field: снятое с документа поле не ко�
     tapOutside();
     await settleAsync();
     assert.deepEqual(saves, ['текст'], 'снятое поле НЕ повторяет запись');
+    // Контекст поля — общий на процесс: снимаем поле, чтобы его привязки не
+    // пережили тест (иначе следующие проверки видят чужой `comment-field`).
+    disposeMarkdownField(root);
+  });
+
+  it('снятие панели снимает контекст comment-field: Tab больше не поглощается', async () => {
+    const { keyContextStack, dispatchKeyEvent } = await import(
+      '../src/renderer/lib/keymap.js'
+    );
+    const saves: string[] = [];
+    const pane = new ShimElement('div', 'tab-pane');
+    const root = buildField(saves) as unknown as ShimElement;
+    (globalThis as any).document.body.append(pane);
+    pane.append(root);
+
+    // Поле в фокусе — контекст сочетаний `comment-field` на стеке.
+    root.dispatchEvent({ type: 'focusin', target: root, bubbles: true });
+    assert.ok(keyContextStack().includes('comment-field'), 'фокус в поле держит контекст');
+
+    // Смена вкладки редактора: старая панель снята с документа, `focusout`
+    // приходит без `relatedTarget` — как в браузере при `replaceChildren`.
+    pane.replaceChildren();
+    // Шим считает корень подключённым по флагу: снятое поддерево помечаем, как
+    // это увидел бы реальный DOM (`isConnected === false`).
+    (root as any).isConnected = false;
+    root.dispatchEvent({
+      type: 'focusout',
+      target: root,
+      relatedTarget: null,
+      bubbles: true,
+    });
+    assert.ok(
+      !keyContextStack().includes('comment-field'),
+      'снятое с экрана поле контекст не держит',
+    );
+
+    // Tab больше не перехватывается командами поля — идёт нативный обход.
+    const next = new ShimElement('button', 'next-stop');
+    pane.append(next);
+    (globalThis as any).document.activeElement = next;
+    const event = {
+      type: 'keydown',
+      key: 'Tab',
+      code: 'Tab',
+      target: next,
+      altKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      metaKey: false,
+      repeat: false,
+      defaultPrevented: false,
+      preventDefault(): void {
+        this.defaultPrevented = true;
+      },
+    };
+    assert.equal(dispatchKeyEvent(event as any), false, 'Tab не поглощён');
+    assert.equal(event.defaultPrevented, false, 'нативное поведение Tab не погашено');
+  });
+
+  it('скрытая панель (класс hidden) тоже снимает контекст поля', async () => {
+    const { keyContextStack } = await import('../src/renderer/lib/keymap.js');
+    const pane = new ShimElement('div', 'tab-pane');
+    const root = buildField([]) as unknown as ShimElement;
+    (globalThis as any).document.body.append(pane);
+    pane.append(root);
+    root.dispatchEvent({ type: 'focusin', target: root, bubbles: true });
+    assert.ok(keyContextStack().includes('comment-field'), 'контекст поставлен');
+
+    pane.classList.add('hidden');
+    root.dispatchEvent({
+      type: 'focusout',
+      target: root,
+      relatedTarget: null,
+      bubbles: true,
+    });
+    assert.ok(
+      !keyContextStack().includes('comment-field'),
+      'скрытая панель снимает контекст',
+    );
   });
 
   it('disposeMarkdownField отпускает глобальные слушатели поля', () => {

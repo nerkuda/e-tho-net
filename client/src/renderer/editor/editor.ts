@@ -2905,16 +2905,20 @@ const PANE_FOCUSABLE_SELECTOR =
  */
 function focusFirstElementInActivePane(): void {
   const pane = paneHostEl?.querySelector<HTMLElement>(':scope > .tab-pane') ?? null;
-  if (pane === null) return;
-  for (const node of Array.from(pane.querySelectorAll<HTMLElement>(PANE_FOCUSABLE_SELECTOR))) {
-    if (node.tabIndex < 0) continue;
-    if (node.hasAttribute('disabled') || node.hasAttribute('inert')) continue;
-    if (node.hidden || node.closest('.hidden') !== null || node.closest('[inert]') !== null) {
-      continue;
+  if (pane !== null) {
+    for (const node of Array.from(pane.querySelectorAll<HTMLElement>(PANE_FOCUSABLE_SELECTOR))) {
+      if (node.tabIndex < 0) continue;
+      if (node.hasAttribute('disabled') || node.hasAttribute('inert')) continue;
+      if (node.hidden || node.closest('.hidden') !== null || node.closest('[inert]') !== null) {
+        continue;
+      }
+      node.focus();
+      return;
     }
-    node.focus();
-    return;
   }
+  // У открывшейся вкладки нет остановок Tab — каретка остаётся на её кнопке,
+  // чтобы Tab продолжал обход панели (ошибка 8358e821).
+  tabButtons.get(shownTab)?.focus();
 }
 
 /**
