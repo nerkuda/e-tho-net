@@ -291,3 +291,69 @@ describe('buildValueEditor — сохранение НЕ пишет истори
   });
 });
 
+describe('buildValueEditor — свободный ввод вне списка рекомендуемых вариантов сохраняется', () => {
+  it('одиночное поле: значение вне config.options уходит в save как есть', async () => {
+    installShim(null);
+    const { buildValueEditor } = await import('../src/renderer/editor/value-editor.js');
+    const saved: unknown[] = [];
+    const root = buildValueEditor({
+      networkId: 'n1',
+      definition: {
+        value_type: 'text',
+        config: { options: [...OPTIONS] },
+        required: false,
+        default_value: null,
+      },
+      value: null,
+      commitOn: 'blur',
+      historyPropertyId: 'p1',
+      save: (next: unknown) => {
+        saved.push(next);
+        return true;
+      },
+    }) as unknown as ShimElement;
+
+    const input = findTag(root, 'input');
+    assert.ok(input !== null, 'поле ввода есть');
+    input!.value = 'Казань';
+    input!.emit('blur');
+    await flush();
+
+    assert.deepEqual(saved, ['Казань'], 'значение вне списка сохранено без ограничения');
+  });
+
+  it('чип-поле: значение вне config.options добавляется чипом и уходит в save', async () => {
+    installShim(null);
+    const { buildValueEditor } = await import('../src/renderer/editor/value-editor.js');
+    const saved: unknown[] = [];
+    const root = buildValueEditor({
+      networkId: 'n1',
+      definition: {
+        value_type: 'text',
+        config: { options: [...OPTIONS], multiple: true },
+        required: false,
+        default_value: null,
+      },
+      value: null,
+      commitOn: 'blur',
+      historyPropertyId: 'p1',
+      save: (next: unknown) => {
+        saved.push(next);
+        return true;
+      },
+    }) as unknown as ShimElement;
+
+    const input = findTag(root, 'input');
+    assert.ok(input !== null, 'поле ввода есть');
+    input!.value = 'Казань';
+    input!.emit('keydown', {
+      key: 'Enter',
+      defaultPrevented: false,
+      preventDefault: () => undefined,
+    });
+    await flush();
+
+    assert.deepEqual(saved, ['Казань'], 'значение вне списка добавлено чипом');
+  });
+});
+

@@ -235,6 +235,8 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'link properties in `properties` accept `ref` too; `on_duplicate`: ' +
         '`fail`/`reuse`/`update`. `properties` accepts ANY property from the catalogue, not only ' +
         'one bound to the type: the value is created as out-of-type (`outside_type: true` on read). ' +
+        'The `config.options` list is a recommendation, not a restriction: a value outside the list ' +
+        'is accepted. ' +
         'For a link property the key addresses the side by its name; with an ambiguous (symmetric) ' +
         'name the side is set by `etn.properties.add` with `side`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
