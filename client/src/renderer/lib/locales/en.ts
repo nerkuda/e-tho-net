@@ -149,6 +149,16 @@ export const en = {
   'action.thought.jumpToComment': 'Go to comment',
   /** Action name "go to the current thought's diary" (Ctrl+Shift+D, task fd1ed139). */
   'action.thought.jumpToDiary': "Go to the current thought's diary",
+  /** Action name "open the thought map" (Alt+Shift+1, task ff5ce798). */
+  'action.screen.map': 'Open thought map',
+  /** Action name "open the thought structures" (Alt+Shift+2, task ff5ce798). */
+  'action.screen.structures': 'Open thought structures',
+  /** Action name "open the diary" (Alt+Shift+3, task ff5ce798). */
+  'action.screen.chronicle': 'Open diary',
+  /** Action name "open the publications" (Alt+Shift+4, task ff5ce798). */
+  'action.screen.publications': 'Open publications',
+  /** Action name "open the events" (Alt+Shift+5, task ff5ce798). */
+  'action.screen.activity': 'Open events',
   /** Action name "enter the highlighted panel" (Enter on the panel level). */
   'action.panel.enter': 'Enter panel',
   /** Action name "enter the panel from the start of its tab order" (Tab on the panel level). */

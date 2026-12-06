@@ -107,6 +107,16 @@ export const zh = {
   'action.panel.jump.filters': '转到筛选面板',
   'action.thought.jumpToComment': '转到评论',
   'action.thought.jumpToDiary': '转到当前想法的日记',
+  /** 动作名称「打开想法地图」（Alt+Shift+1，任务 ff5ce798）。 */
+  'action.screen.map': '打开想法地图',
+  /** 动作名称「打开想法结构」（Alt+Shift+2，任务 ff5ce798）。 */
+  'action.screen.structures': '打开想法结构',
+  /** 动作名称「打开日记」（Alt+Shift+3，任务 ff5ce798）。 */
+  'action.screen.chronicle': '打开日记',
+  /** 动作名称「打开出版物」（Alt+Shift+4，任务 ff5ce798）。 */
+  'action.screen.publications': '打开出版物',
+  /** 动作名称「打开事件」（Alt+Shift+5，任务 ff5ce798）。 */
+  'action.screen.activity': '打开事件',
   'action.panel.enter': '进入面板',
   'action.panel.enterTab': '从开头进入面板',
   'action.panel.enterTabPrev': '从末尾进入面板',

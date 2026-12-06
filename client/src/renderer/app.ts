@@ -1470,10 +1470,12 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
   // Переходы по экранам рабочего стола и настройки (задача 70d8105d): умолчания
   // пакета конвенций `ad2229fd` — виды workspace `Alt+Shift+1..5`, настройки
   // `Ctrl+,`. Класс `navigation` — работают и при фокусе в поле ввода. Названия —
-  // существующие ключи закладок видов: подпись в редакторе совпадает с ярлыком.
+  // собственные ключи `action.screen.*` («Открыть …», задача ff5ce798): голое имя
+  // экрана в палитре не говорит, что команда его открывает; подписи закладок
+  // видов (`workspace.view.*`) от этого не меняются.
   {
     id: 'screen.map',
-    titleKey: 'workspace.view.map',
+    titleKey: 'action.screen.map',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
@@ -1482,7 +1484,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
   },
   {
     id: 'screen.structures',
-    titleKey: 'workspace.view.structures',
+    titleKey: 'action.screen.structures',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
@@ -1491,7 +1493,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
   },
   {
     id: 'screen.chronicle',
-    titleKey: 'workspace.view.chronicle',
+    titleKey: 'action.screen.chronicle',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
@@ -1500,7 +1502,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
   },
   {
     id: 'screen.publications',
-    titleKey: 'workspace.view.publications',
+    titleKey: 'action.screen.publications',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
@@ -1509,7 +1511,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
   },
   {
     id: 'screen.activity',
-    titleKey: 'workspace.view.activity',
+    titleKey: 'action.screen.activity',
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',

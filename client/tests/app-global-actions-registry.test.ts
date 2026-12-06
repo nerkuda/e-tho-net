@@ -456,6 +456,55 @@ describe('глобальные команды app.ts — записи реест
       "Go to the current thought's diary",
     );
   });
+
+  it('переходы к экранам названы «Открыть …», а не подписями закладок видов (задача ff5ce798)', async () => {
+    const { registry } = await installApp();
+    const { ru } = await import('../src/renderer/lib/locales/ru.js');
+    const { en } = await import('../src/renderer/lib/locales/en.js');
+    const { zh } = await import('../src/renderer/lib/locales/zh.js');
+    // Названия подтверждены заказчиком 2026-12-06: в палитре и редакторе
+    // сочетаний команда говорит, что ОТКРЫВАЕТ экран, а не повторяет ярлык
+    // закладки. Ключи собственные (`action.screen.*`), сочетания и доступность
+    // не меняются.
+    const names: ReadonlyArray<readonly [string, string, string, string, string]> = [
+      ['screen.map', 'action.screen.map', 'Открыть карту мыслей', 'Open thought map', '打开想法地图'],
+      [
+        'screen.structures',
+        'action.screen.structures',
+        'Открыть структуры мыслей',
+        'Open thought structures',
+        '打开想法结构',
+      ],
+      ['screen.chronicle', 'action.screen.chronicle', 'Открыть дневник', 'Open diary', '打开日记'],
+      [
+        'screen.publications',
+        'action.screen.publications',
+        'Открыть публикации',
+        'Open publications',
+        '打开出版物',
+      ],
+      ['screen.activity', 'action.screen.activity', 'Открыть события', 'Open events', '打开事件'],
+    ];
+    for (const [id, titleKey, ruText, enText, zhText] of names) {
+      const action = registry.getAction(id);
+      assert.ok(action !== undefined, `${id} зарегистрировано`);
+      if (action === undefined) continue;
+      assert.equal(action.titleKey, titleKey, `${id}: собственный ключ названия`);
+      assert.ok(
+        !action.titleKey.startsWith('workspace.view.'),
+        `${id}: название не совпадает с ключом подписи закладки`,
+      );
+      assert.equal(ru[titleKey as keyof typeof ru], ruText, `${id}: ru-название`);
+      assert.equal(en[titleKey as keyof typeof en], enText, `${id}: en-название`);
+      assert.equal(zh[titleKey as keyof typeof zh], zhText, `${id}: zh-название`);
+    }
+    // Подписи закладок видов не менялись: переименованы только команды.
+    assert.equal(ru['workspace.view.map' as keyof typeof ru], 'Карта мыслей');
+    assert.equal(ru['workspace.view.structures' as keyof typeof ru], 'Структуры мыслей');
+    assert.equal(ru['workspace.view.chronicle' as keyof typeof ru], 'Дневник');
+    assert.equal(ru['workspace.view.publications' as keyof typeof ru], 'Публикации');
+    assert.equal(ru['workspace.view.activity' as keyof typeof ru], 'События');
+  });
 });
 
 describe('глобальные действия из реестра молчат под модальным диалогом (требование 4cf6e0b3)', () => {
