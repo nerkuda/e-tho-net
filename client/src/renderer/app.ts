@@ -117,6 +117,7 @@ import { initWallpaperBackdrop } from './canvas/wallpaper.js';
 import { refreshWallpaper, resetWallpaperState } from './lib/wallpaper-state.js';
 import { loadUserSettings, resetUserSettings } from './lib/user-settings.js';
 import { initLayerTheme } from './lib/layer-colors.js';
+import { loadClientPlatform } from './lib/chord-label.js';
 import { initLockCache, refresh as refreshLockCache } from './lib/lock-cache.js';
 import { initCompatibilityDialog } from './lib/compatibility-dialog.js';
 import { openServerUpdateDialog } from './lib/server-update-dialog.js';
@@ -1210,6 +1211,9 @@ export function initKeyboard(): void {
   setGlobalBlockPredicate(hasOpenDialog);
   defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: globalKeyBindings() });
   installKeymap();
+  // Платформа для подписей сочетаний: один запрос до первого меню/палитры,
+  // чтобы на macOS сразу был `Cmd`, а не Ctrl-форма (ошибка 2029119a).
+  void loadClientPlatform();
 }
 
 /**

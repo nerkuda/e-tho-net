@@ -33,20 +33,21 @@ import {
   COMMENT_ACTION_SCOPE,
   COMMENT_CLIPBOARD_ACTION_DEFS,
   defineActions,
+  getAction,
 } from '../lib/action-registry.js';
 import { div } from '../lib/dom.js';
 import type { MessageKey } from '../lib/i18n.js';
 import { t } from '../lib/i18n.js';
 import {
-  COMMENT_KEYMAP_DEFAULTS,
   actionEventMatches,
   binding,
   defineKeyContext,
-  effectiveChord,
+  effectiveChords,
   getKeymapOverrides,
   pushKeyContext,
   type KeyBindingDef,
 } from '../lib/keymap.js';
+import { clientPlatform, displayChords } from '../lib/chord-label.js';
 import {
   guardMenuFocus,
   MENU_SEPARATOR,
@@ -272,13 +273,6 @@ export interface CommentCommandDef {
   id: string;
   labelKey: MessageKey;
   icon: IconName;
-  /**
-   * Показывать действующее сочетание в подписи пункта контекстного меню
-   * (динамически, как у кнопок тулбара). По умолчанию — нет: словарь
-   * `lib/menu.ts` не несёт отдельного поля сочетания, а пункты с сочетанием
-   * перечисляет элемент `0562e0e3` (перемещение строк).
-   */
-  showChordInMenu?: boolean;
 }
 
 /** Команда-лист раскладки. */
@@ -413,13 +407,11 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
     id: 'comment.moveLineUp',
     labelKey: 'comment.cmd.moveLineUp',
     icon: 'arrow-up',
-    showChordInMenu: true,
   },
   'comment.moveLineDown': {
     id: 'comment.moveLineDown',
     labelKey: 'comment.cmd.moveLineDown',
     icon: 'arrow-down',
-    showChordInMenu: true,
   },
   // Сворачивание/разворачивание раздела под кареткой в режиме правки (задача
   // 558cac34). В тулбар/меню не выносятся — только команды и их сочетания
@@ -530,8 +522,9 @@ export const COMMENT_TOOLBAR_LAYOUT: readonly CommentLayoutNode[] = Object.freez
  * и «разделение» (ТП3) присутствуют как точки расширения — их исполнение
  * регистрируют соответствующие под-проекты. «Переместить строку выше/ниже»
  * (Alt+↑/↓) — в меню, но не в тулбаре (решение пользователя по ошибке
- * `ea97b0a1`, 2026-10-07); сочетание в подписи — динамическое
- * (`commandTitle`/`effectiveChord`), как у кнопок тулбара.
+ * `ea97b0a1`, 2026-10-07). Сочетание у КАЖДОГО пункта показывает общий
+ * механизм меню (`MenuItem.actionId`, требование `3cc99fb8`): отдельной
+ * колонкой справа, основным действующим сочетанием.
  */
 export const COMMENT_MENU_LAYOUT: readonly CommentLayoutNode[] = Object.freeze([
   { kind: 'command', id: 'comment.bold' },
@@ -590,14 +583,20 @@ function layoutToMenuItems(
     if (def === undefined) continue;
     items.push(
       menuAction(
-        // Пункты с сочетанием (элемент `0562e0e3`) несут действующее сочетание
-        // динамически — тем же `commandTitle`, что и кнопка тулбара, поэтому
-        // переопределение в диспетчере сочетаний сразу видно в меню.
-        def.showChordInMenu === true ? commandTitle(node.id, def) : t(def.labelKey),
+        // Подпись — только название: сочетание рисует общий словарь меню
+        // отдельной колонкой по `actionId` (требование `3cc99fb8`), а не
+        // самодельная склейка «Название (сочетание)».
+        t(def.labelKey),
         () => {
           runCommentCommand(node.id, host);
         },
-        { icon: renderIcon(def.icon), disabled: isCommandDisabled(node.id, host) },
+        {
+          icon: renderIcon(def.icon),
+          disabled: isCommandDisabled(node.id, host),
+          // actionId — только у зарегистрированных команд: «разделение»
+          // (ТП3) пока точка расширения без записи реестра, подписи у неё нет.
+          ...(getAction(node.id) === undefined ? {} : { actionId: node.id }),
+        },
       ),
     );
   }
@@ -665,14 +664,22 @@ export function buildTransclusionMenuItems(
   return items;
 }
 
-/** Подпись команды (кнопки тулбара или пункта меню): название и действующее сочетание. */
+/**
+ * Подпись команды для ПОДСКАЗКИ кнопки тулбара: название и действующее
+ * сочетание. Вид сочетания — общий `formatChord` через `displayChords`
+ * (требование 6f4c3220): раньше подсказка показывала сырую каноническую строку
+ * (`Alt+ArrowUp`). В самом меню сочетание стоит отдельной колонкой и этот
+ * помощник не используется (требование `3cc99fb8`).
+ */
 function commandTitle(id: string, def: CommentCommandDef): string {
   const label = t(def.labelKey);
+  const action = COMMENT_ACTION_DEFS.find((candidate) => candidate.id === id);
+  if (action === undefined) return label;
   // Действующее сочетание: пользовательское переопределение или сочетание из
   // объявленного контекста, иначе — умолчание реестра (контекст объявляется
   // при входе в правку, а тулбар собирается раньше).
-  const chord = effectiveChord(id) ?? COMMENT_KEYMAP_DEFAULTS[id] ?? null;
-  return chord === null ? label : `${label} (${chord})`;
+  const labels = displayChords(effectiveChords(id), clientPlatform(), action.defaultChords);
+  return labels.length === 0 ? label : `${label} (${labels[0]})`;
 }
 
 function openToolbarSubmenu(

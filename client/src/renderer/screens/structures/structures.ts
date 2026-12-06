@@ -79,6 +79,7 @@ import {
   getStructuresCaretThought,
   initStructuresKbdNav,
   resetStructuresCursor,
+  setStructuresCaretThought,
   syncStructuresCursor,
 } from './kbd-nav.js';
 import { patchCloudVisualStates, ST_CLOUD_CLASS, type CloudVisualState } from './visual-states.js';
@@ -1472,6 +1473,9 @@ function buildCloud(row: TreeRow, selection: Set<string>): HTMLElement {
         },
         onContextMenu: (event, id) => {
           event.stopPropagation();
+          // Мысль под меню становится текущей кареткой дерева (ошибка 2029119a,
+          // требование 3cc99fb8): пункт меню и его сочетание — одна мысль.
+          setStructuresCaretThought(id);
           // Облачко дерева — вне зон холста: родителя для «налево» резолвит
           // общий помощник меню вне холста ДО открытия и сверяет сеть после
           // ответа (ошибка 2baa78fb), а не конструктор по фокусу карты.

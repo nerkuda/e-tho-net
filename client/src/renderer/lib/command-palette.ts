@@ -67,8 +67,13 @@
  * модальности.
  */
 
-import { etn } from './etn.js';
-import { onChordLabelLayoutReady } from './chord-label.js';
+import {
+  clientPlatform,
+  displayChords,
+  loadClientPlatform,
+  onChordLabelLayoutReady,
+  type ClientPlatform,
+} from './chord-label.js';
 import { div, span } from './dom.js';
 import { openDialogCount, raiseOpenDialog, showDialog } from './dialog.js';
 import { getLang, t, type MessageKey } from './i18n.js';
@@ -113,10 +118,8 @@ import { createListNav, type ListNavAdapter, type ListNavHandle } from './ui/lis
 import { reconcileKeyed } from './ui/keyed-list.js';
 import { mountSourceFrame, type SourceFrameHandle } from './ui/source-frame.js';
 import {
-  displayChords,
   isShortcutEditable,
   openShortcutCapture,
-  type ClientPlatform,
 } from './shortcut-editor.js';
 
 /* ------------------------------------------------------------------ *
@@ -636,25 +639,6 @@ export const commandPaletteInternals = {
 /** Номер экземпляра: DOM-id списка уникален между открытиями. */
 let paletteSeq = 0;
 
-/** Платформа клиента, полученная из main (кэш между открытиями). */
-let knownPlatform: ClientPlatform | null = null;
-
-/** Платформа для подписи сочетаний; ошибка прокси уводит в Ctrl-форму. */
-function loadPlatform(): Promise<ClientPlatform> {
-  let pending: Promise<{ platform?: string }>;
-  try {
-    pending = etn.system.appInfo();
-  } catch {
-    return Promise.resolve(knownPlatform ?? '');
-  }
-  return pending
-    .then((info) => {
-      knownPlatform = info.platform ?? '';
-      return knownPlatform;
-    })
-    .catch(() => knownPlatform ?? '');
-}
-
 /**
  * Открыть палитру команд (идемпотентно: повторный вызов поднимает открытую —
  * требование `27dbcb55` того же класса, что у редактора сочетаний).
@@ -687,7 +671,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   const execute = options.execute ?? runAction;
   const configure =
     options.configure ?? ((actionId: string) => void openShortcutCapture({ actionId }));
-  let platform: ClientPlatform = options.platform ?? knownPlatform ?? '';
+  let platform: ClientPlatform = options.platform ?? clientPlatform();
   let entries = buildPaletteEntries(platform, state, availability);
   let query = '';
   let visible: readonly PaletteEntry[] = [];
@@ -1069,7 +1053,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
   activePalette = handle;
 
   // Платформа приходит из main после первого кадра: до ответа — Ctrl-форма.
-  void loadPlatform().then((value) => {
+  void loadClientPlatform().then((value) => {
     if (closed || value === '' || value === platform) return;
     platform = value;
     entries = buildPaletteEntries(platform, state, availability);

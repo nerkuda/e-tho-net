@@ -1,0 +1,236 @@
+{
+  "name": "2029119a-menu-chords",
+  "description": "GUI-сценарий ошибки 2029119a и требования 3cc99fb8: контекстные меню показывают основное действующее сочетание действия реестра отдельной колонкой справа, а мысль под меню становится адресатом команд. Проверки: (1) правый клик по облачку дочерней мысли в зоне карты показывает подписи «Изменить актуальность» Ctrl+Alt+A, «Изменить тип» Ctrl+Alt+T, «Изменить значок» Ctrl+Alt+I, «Добавить вложение» Ctrl+Alt+O, «Смотреть события» Ctrl+Alt+E, «Закрепить» Ctrl+Alt+P, «Удалить» Ctrl+Alt+D; подпись «Добавить» — без сочетания, в её подменю «Родительскую» Ctrl+Alt+U и «Дочернюю» Ctrl+Alt+J; ни одна подпись не склеивает сочетание в скобках; мысль под меню становится кареткой карты, редактор остаётся на прежней мысли и фокус в него не переходит. (2) Shift+F10 на холсте открывает то же меню для текущей мысли. (3) В «Структурах» правый клик по строке делает её кареткой, меню показывает «Найти на карте мыслей» Ctrl+Alt+M. (4) Меню поля комментария в режиме правки показывает сочетания отдельной колонкой в общем виде `formatChord`: «Переместить строку выше» Alt+↑, «ниже» Alt+↓, «Жирный» Ctrl+B, «Копировать» Ctrl+C, «Сохранить» Ctrl+Enter, «Отмена» Esc; самодельных склеек «Название (сочетание)» нет. (5) Пункт «Смотреть события» исполняется на мысли-адресате: лента открывается с отбором, подпись отбора называет имя мысли под меню, а не идентификатор. Сценарий языко-независимый, гоняется с --server-language ru и en.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "map-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "baseline-seeded-title",
+      "eval": "(() => { const title = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"] .cloud-title'); window.__p2029 = { seededTitle: (title?.textContent ?? '').trim(), editorTitle: null }; return window.__p2029.seededTitle !== ''; })()"
+    },
+    {
+      "name": "open-focus-thought-in-editor",
+      "click": ".canvas-focus-row .focus-cloud"
+    },
+    {
+      "name": "editor-comment-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null && document.querySelector('.editor-title-input') !== null; })()"
+    },
+    {
+      "name": "baseline-editor-title",
+      "eval": "(() => { window.__p2029.editorTitle = document.querySelector('.editor-title-input')?.value ?? null; return window.__p2029.editorTitle !== null; })()"
+    },
+    {
+      "name": "map-right-click-opens-menu",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return { error: 'no-cloud' }; const rect = cloud.getBoundingClientRect(); cloud.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2) })); for (let i = 0; i < 40 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu .menu-item')]; const chord = (id) => { const row = rows.find((r) => r.dataset.actionId === id); const c = row?.querySelector('.menu-item-chord'); return c === null || c === undefined ? null : (c.textContent ?? ''); }; const labels = rows.map((r) => r.querySelector('.menu-item-label')?.textContent ?? ''); const caret = document.querySelector('.canvas .cloud.kbd-cursor'); const title = document.querySelector('.editor-title-input'); return { open: rows.length > 0, caret: caret?.dataset.id ?? null, editorUnchanged: (title?.value ?? null) === window.__p2029.editorTitle, editorFocus: !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.editor')), chords: { toggleActive: chord('thought.toggleActive'), changeType: chord('thought.changeType'), changeIcon: chord('thought.changeIcon'), addAttachment: chord('thought.addAttachment'), showEvents: chord('thought.showEvents'), togglePinned: chord('thought.togglePinned'), delete: chord('thought.delete') }, homemade: labels.filter((t) => /\\((?:[^)]*\\b(?:Ctrl|Alt|Shift|Meta|Cmd|Escape|Enter|Arrow|F\\d{1,2})\\b[^)]*)\\)/.test(t)) }; })()",
+      "expect": {
+        "open": true,
+        "caret": "{{thoughtId}}",
+        "editorUnchanged": true,
+        "editorFocus": false,
+        "chords": {
+          "toggleActive": "Ctrl+Alt+A",
+          "changeType": "Ctrl+Alt+T",
+          "changeIcon": "Ctrl+Alt+I",
+          "addAttachment": "Ctrl+Alt+O",
+          "showEvents": "Ctrl+Alt+E",
+          "togglePinned": "Ctrl+Alt+P",
+          "delete": "Ctrl+Alt+D"
+        },
+        "homemade": []
+      }
+    },
+    {
+      "name": "close-map-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "map-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "focus-canvas-for-shift-f10",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); if (host === null) throw new Error('нет панели холста'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на холст'); return true; })()"
+    },
+    { "name": "map-caret-by-arrow", "key": "ArrowDown" },
+    {
+      "name": "map-caret-set",
+      "eval": "(() => { const caret = document.querySelector('.canvas .cloud.kbd-cursor'); window.__p2029.mapCaret = caret?.dataset.id ?? null; return window.__p2029.mapCaret !== null; })()"
+    },
+    { "name": "map-shift-f10", "key": "F10", "modifiers": ["shift"] },
+    {
+      "name": "map-shift-f10-menu",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); for (let i = 0; i < 40 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu .menu-item')]; const del = rows.find((r) => r.dataset.actionId === 'thought.delete'); const caret = document.querySelector('.canvas .cloud.kbd-cursor'); return { open: rows.length > 0, deleteChord: del?.querySelector('.menu-item-chord')?.textContent ?? null, sameCaret: (caret?.dataset.id ?? null) !== null && (caret?.dataset.id ?? null) === window.__p2029.mapCaret, editorFocus: !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.editor')) }; })()",
+      "expect": {
+        "open": true,
+        "deleteChord": "Ctrl+Alt+D",
+        "sameCaret": true,
+        "editorFocus": false
+      }
+    },
+    {
+      "name": "open-add-submenu",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const add = rows.find((r) => r.querySelector('.menu-item-arrow') !== null); if (add === undefined) return { error: 'no-submenu' }; add.dispatchEvent(new MouseEvent('mouseenter')); const sub = [...document.querySelectorAll('.menu-sub .menu-item')]; const chord = (id) => { const row = sub.find((r) => r.dataset.actionId === id); const c = row?.querySelector('.menu-item-chord'); return c === null || c === undefined ? null : (c.textContent ?? ''); }; return { submenuRows: sub.length, addParent: chord('thought.addParent'), addChild: chord('thought.addChild'), submenuRowChord: add.querySelector('.menu-item-chord')?.textContent ?? null }; })()",
+      "expect": {
+        "submenuRows": 3,
+        "addParent": "Ctrl+Alt+U",
+        "addChild": "Ctrl+Alt+J",
+        "submenuRowChord": null
+      }
+    },
+    {
+      "name": "close-add-submenu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "close-add-submenu-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "map-menu-closed-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu .menu-item') === null"
+    },
+    { "name": "to-structures", "key": "2", "modifiers": ["alt", "shift"] },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    { "name": "structures-jump-tree", "key": "P", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "structures-tree-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    { "name": "structures-first-row", "key": { "key": "Home", "code": "Home", "keyCode": 36 } },
+    { "name": "structures-expand-home", "key": "ArrowDown", "modifiers": ["ctrl"] },
+    {
+      "name": "structures-seeded-row",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures .st-cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "structures-caret-before",
+      "eval": "(() => { const caret = document.querySelector('.structures .kbd-cursor'); window.__p2029.structuresBefore = caret?.dataset.id ?? null; return window.__p2029.structuresBefore !== '{{thoughtId}}'; })()"
+    },
+    {
+      "name": "structures-right-click-opens-menu",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const row = document.querySelector('.structures .st-cloud[data-id=\"{{thoughtId}}\"]'); if (row === null) return { error: 'no-row' }; const rect = row.getBoundingClientRect(); row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2) })); for (let i = 0; i < 60 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu .menu-item')]; const chord = (id) => { const item = rows.find((r) => r.dataset.actionId === id); const c = item?.querySelector('.menu-item-chord'); return c === null || c === undefined ? null : (c.textContent ?? ''); }; const labels = rows.map((r) => r.querySelector('.menu-item-label')?.textContent ?? ''); const caret = document.querySelector('.structures .kbd-cursor'); return { open: rows.length > 0, caret: caret?.dataset.id ?? null, changedToTarget: (caret?.dataset.id ?? null) === '{{thoughtId}}' && window.__p2029.structuresBefore !== '{{thoughtId}}', findOnMap: chord('thought.findOnMap'), deleteChord: chord('thought.delete'), homemade: labels.filter((t) => /\\((?:[^)]*\\b(?:Ctrl|Alt|Shift|Meta|Cmd|Escape|Enter|Arrow|F\\d{1,2})\\b[^)]*)\\)/.test(t)), editorFocus: !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.editor')) }; })()",
+      "expect": {
+        "open": true,
+        "caret": "{{thoughtId}}",
+        "changedToTarget": true,
+        "findOnMap": "Ctrl+Alt+M",
+        "deleteChord": "Ctrl+Alt+D",
+        "homemade": [],
+        "editorFocus": false
+      }
+    },
+    {
+      "name": "close-structures-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "structures-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu .menu-item') === null"
+    },
+    { "name": "to-map", "key": "1", "modifiers": ["alt", "shift"] },
+    {
+      "name": "map-visible-again",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "enter-comment-edit-by-dblclick",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null"
+    },
+    {
+      "name": "comment-menu-chords",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const target = document.querySelector('.md-field--editing .cm-content') ?? document.querySelector('[data-etn-comment-field]'); if (target === null) return { error: 'no-editor' }; target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 140 })); for (let i = 0; i < 40 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu .menu-item')]; const chord = (id) => { const item = rows.find((r) => r.dataset.actionId === id); const c = item?.querySelector('.menu-item-chord'); return c === null || c === undefined ? null : (c.textContent ?? ''); }; const labels = rows.map((r) => r.querySelector('.menu-item-label')?.textContent ?? ''); return { open: rows.length > 0, actionIds: { moveLineUp: rows.some((r) => r.dataset.actionId === 'comment.moveLineUp'), moveLineDown: rows.some((r) => r.dataset.actionId === 'comment.moveLineDown'), bold: rows.some((r) => r.dataset.actionId === 'comment.bold') }, chords: { moveLineUp: chord('comment.moveLineUp'), moveLineDown: chord('comment.moveLineDown'), bold: chord('comment.bold'), copy: chord('comment.copy'), save: chord('comment.save'), cancel: chord('comment.cancel') }, homemade: labels.filter((t) => /\\((?:[^)]*\\b(?:Ctrl|Alt|Shift|Meta|Cmd|Escape|Enter|Arrow|F\\d{1,2})\\b[^)]*)\\)/.test(t)) }; })()",
+      "expect": {
+        "open": true,
+        "actionIds": { "moveLineUp": true, "moveLineDown": true, "bold": true },
+        "chords": {
+          "moveLineUp": "Alt+↑",
+          "moveLineDown": "Alt+↓",
+          "bold": "Ctrl+B",
+          "copy": "Ctrl+C",
+          "save": "Ctrl+Enter",
+          "cancel": "Esc"
+        },
+        "homemade": []
+      }
+    },
+    {
+      "name": "close-comment-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "comment-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu .menu-item') === null"
+    },
+    {
+      "name": "exit-comment-edit",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "comment-edit-exited",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing') === null"
+    },
+    {
+      "name": "right-click-for-addressee-action",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return { error: 'no-cloud' }; const rect = cloud.getBoundingClientRect(); cloud.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2) })); for (let i = 0; i < 40 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); return { open: document.querySelector('.menu .menu-item') !== null, editorUnchanged: (document.querySelector('.editor-title-input')?.value ?? null) === window.__p2029.editorTitle }; })()",
+      "expect": { "open": true, "editorUnchanged": true }
+    },
+    {
+      "name": "run-show-events-on-addressee",
+      "eval": "(() => { const row = document.querySelector('.menu .menu-item[data-action-id=\"thought.showEvents\"]'); if (row === null) throw new Error('нет пункта «Смотреть события»'); row.click(); return true; })()"
+    },
+    {
+      "name": "activity-filter-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.activity-filter .ff-preview__text') !== null"
+    },
+    {
+      "name": "activity-filter-names-addressee",
+      "probe": "(() => { const text = document.querySelector('.activity-filter .ff-preview__text')?.textContent ?? ''; const name = window.__p2029.seededTitle; const idPrefix = '{{thoughtId}}'.slice(0, 9); return { hasName: name !== '' && text.includes(name), hasId: text.includes(idPrefix) }; })()",
+      "expect": { "hasName": true, "hasId": false }
+    }
+  ]
+}

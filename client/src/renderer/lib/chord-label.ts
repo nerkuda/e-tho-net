@@ -32,6 +32,7 @@
  * (генератор документации, юнит-тесты) он не выполняется вовсе.
  */
 
+import { etn } from './etn.js';
 import { t, type MessageKey } from './i18n.js';
 import { normalizeChord } from './keymap.js';
 import { KEY_MODIFIERS, chordInternals } from './keymap-chords.js';
@@ -206,6 +207,134 @@ export function onChordLabelLayoutReady(listener: () => void): () => void {
   };
 }
 
+/* ------------------------------------------------------------------ *
+ * Платформа клиента и наборы сочетаний
+ * ------------------------------------------------------------------ */
+
+/** Платформа клиента — `process.platform` из main (`'darwin'`, `'win32'`, …). */
+export type ClientPlatform = string;
+
+/**
+ * Последняя известная платформа клиента: общий кэш палитры команд, редактора
+ * сочетаний и пунктов меню (ошибка 2029119a). Своего API платформы у renderer
+ * нет — источник один, `etn.system.appInfo()` (ошибка b0a80a89, решение
+ * 2026-11-28). До ответа считается «не-macOS» (Ctrl); потребители,
+ * показывающие сочетания, перерисовываются по готовности промиса.
+ */
+let platformValue: ClientPlatform | null = null;
+/** Запрос платформы в полёте; `null` — ещё не спрашивали или ответил отказом. */
+let platformPending: Promise<ClientPlatform> | null = null;
+
+/** Известная платформа без запроса (пустая строка — ответа ещё нет). */
+export function clientPlatform(): ClientPlatform {
+  return platformValue ?? '';
+}
+
+/**
+ * Спросить платформу у main ОДИН раз и запомнить. Отказ (мост не поднят,
+ * тестовая среда без preload) не кэшируется: следующий вызов попробует снова и
+ * до ответа вернёт известное значение.
+ */
+export function loadClientPlatform(): Promise<ClientPlatform> {
+  if (platformPending !== null) return platformPending;
+  let pending: Promise<{ platform?: string }>;
+  try {
+    pending = etn.system.appInfo();
+  } catch {
+    platformPending = null;
+    return Promise.resolve(platformValue ?? '');
+  }
+  platformPending = pending
+    .then((info) => {
+      platformValue = info.platform ?? '';
+      return platformValue;
+    })
+    .catch(() => {
+      platformPending = null;
+      return platformValue ?? '';
+    });
+  return platformPending;
+}
+
+/** Пара «модификаторы (Ctrl/Meta сведены в MOD) + клавиша» для сравнения форм. */
+function neutralParts(chord: string): { mods: readonly string[]; key: string } {
+  const { mods, key } = chordInternals.parseChord(chord);
+  return {
+    mods: [...mods]
+      .map((modifier) => (modifier === 'Ctrl' || modifier === 'Meta' ? 'MOD' : modifier))
+      .sort(),
+    key,
+  };
+}
+
+/** Одна ли это комбинация с точностью до платформенного модификатора. */
+function sameNeutralChord(a: string, b: string): boolean {
+  const left = neutralParts(a);
+  const right = neutralParts(b);
+  return (
+    left.key === right.key &&
+    left.mods.length === right.mods.length &&
+    left.mods.every((modifier, index) => modifier === right.mods[index])
+  );
+}
+
+/**
+ * Парная форма другого модификатора: на Windows/Linux двойник `Ctrl` для
+ * `Meta`-сочетания (и наоборот на macOS). Такие записи описывают ОДНО нажатие
+ * на разных ОС — в подписи остаётся платформенная, вторая не дублируется.
+ */
+function hasOtherPlatformTwin(
+  chord: string,
+  chords: readonly string[],
+  platform: ClientPlatform,
+): boolean {
+  const platformModifier = platform === 'darwin' ? 'Meta' : 'Ctrl';
+  const foreignModifier = platform === 'darwin' ? 'Ctrl' : 'Meta';
+  const { mods } = chordInternals.parseChord(chord);
+  if (!mods.has(foreignModifier) || mods.has(platformModifier)) return false;
+  return chords.some(
+    (other) =>
+      other !== chord &&
+      sameNeutralChord(other, chord) &&
+      chordInternals.parseChord(other).mods.has(platformModifier),
+  );
+}
+
+/**
+ * Канонические сочетания без парных форм другой ОС (порядок сохранён).
+ * `baseline` — полный набор действия: если переопределение заменило основную,
+ * парная форма всё равно опознаётся по умолчанию (иначе `Meta+=` без `Ctrl+=`
+ * в действующем наборе выглядел бы отдельной комбинацией).
+ */
+export function platformChords(
+  chords: readonly string[],
+  platform: ClientPlatform,
+  baseline: readonly string[] = chords,
+): readonly string[] {
+  return chords.filter((chord) => !hasOtherPlatformTwin(chord, baseline, platform));
+}
+
+/**
+ * Подписи действующего набора: первая — основная, дальше «также». Парные формы
+ * другой ОС (сверяются с полным набором умолчаний `baseline`) и повторы одной
+ * подписи убираются. Вид каждой подписи — {@link formatChord}.
+ */
+export function displayChords(
+  chords: readonly string[],
+  platform: ClientPlatform,
+  baseline: readonly string[] = chords,
+): readonly string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const chord of platformChords(chords, platform, baseline)) {
+    const label = formatChord(chord, platform);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    out.push(label);
+  }
+  return out;
+}
+
 /**
  * Внутренние входы для тестов: подменить раскладку (или снять её), пометить
  * чтение выполненным и прочитать подпись без запроса к платформе.
@@ -223,5 +352,10 @@ export const chordLabelInternals = {
   /** Число действующих подписок: тесты проверяют отписку диалогов. */
   layoutListenerCount(): number {
     return layoutListeners.size;
+  },
+  /** Подменить платформу без запроса к main (тесты подписей win32/darwin). */
+  setPlatform(platform: ClientPlatform | null): void {
+    platformValue = platform;
+    platformPending = null;
   },
 };

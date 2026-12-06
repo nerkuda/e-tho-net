@@ -1503,6 +1503,9 @@ function renderFocusRow(focus: FocusResponse): void {
       // describe) — the dblclick action is intentionally absent.
       onCtrlClick: (id) => selectionHooks?.onCloudClick(id),
       onContextMenu: (event, id) => {
+        // Правый клик делает мысль под меню текущей кареткой карты (ошибка
+        // 2029119a, требование 3cc99fb8): пункт меню и его сочетание — одна мысль.
+        setCursor(id);
         showThoughtContextMenu(event, { id, title: thought.title, dir: 'siblings' });
       },
       onTrashBadgeClick: (id) => {
@@ -2860,6 +2863,9 @@ function buildCloud(
         onCtrlClick: (id) => selectionHooks?.onCloudClick(id),
         onContextMenu: (event, id) => {
           event.stopPropagation();
+          // Та же каретка, что у Shift+F10 и правого клика по фокусному
+          // облачку (ошибка 2029119a, требование 3cc99fb8).
+          setCursor(id);
           showThoughtContextMenu(event, {
             id,
             title: entry.ref?.title ?? entry.id,

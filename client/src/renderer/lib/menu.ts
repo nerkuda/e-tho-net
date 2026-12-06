@@ -40,6 +40,8 @@ import {
   undefineKeyContext,
 } from './keymap.js';
 import { registerMenuActions } from './action-registry.js';
+import { menuActionChord } from './menu-chord.js';
+import { setMenuAddressee } from './menu-addressee.js';
 import { nextNavIndex, resolveNavAction } from './ui/nav-core.js';
 
 /** A menu entry: leaf with `onClick` or a parent with `submenu`.
@@ -63,6 +65,12 @@ export interface MenuItem {
   danger?: boolean;
   checked?: boolean;
   dragId?: string;
+  /**
+   * id действия реестра, которому соответствует пункт (требование `3cc99fb8`).
+   * Задан — строка получает в правой колонке основное действующее сочетание
+   * (`.menu-item-chord`), собранное общим форматтером; нет — подписи нет.
+   */
+  actionId?: string;
   onClick?: () => void;
 }
 
@@ -125,6 +133,8 @@ export interface MenuItemOptions {
   danger?: boolean;
   /** Идентификатор перетаскивания (попадает в `row.dataset['dragId']`). */
   dragId?: string;
+  /** id действия реестра — пункт показывает его основное сочетание. */
+  actionId?: string;
 }
 
 /** Разворачивает опции в поля пункта, не заводя `undefined`-ключей. */
@@ -134,6 +144,7 @@ function withOptions(item: MenuItem, options: MenuItemOptions): MenuItem {
   if (options.disabled !== undefined) item.disabled = options.disabled;
   if (options.danger !== undefined) item.danger = options.danger;
   if (options.dragId !== undefined) item.dragId = options.dragId;
+  if (options.actionId !== undefined) item.actionId = options.actionId;
   return item;
 }
 
@@ -197,6 +208,9 @@ export function closeMenu(): void {
   for (const root of roots) root.remove();
   roots = [];
   currentOwner = null;
+  // Меню мысли больше не открыто: адресат его команд возвращается экранному
+  // правилу (ошибка 2029119a, `lib/menu-addressee.ts`).
+  setMenuAddressee(null);
 }
 
 /**
@@ -266,6 +280,14 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
         }
       }
       row.append(span(item.label, 'menu-item-label'));
+    }
+    if (item.actionId !== undefined) {
+      // Правая колонка сочетания — общий помощник реестра и форматтера
+      // (требование 3cc99fb8). Пустая строка — у команды нет сочетания или
+      // она не исполнима в текущем контексте: колонка не рисуется.
+      row.dataset['actionId'] = item.actionId;
+      const chord = menuActionChord(item.actionId);
+      if (chord !== '') row.append(span(chord, 'menu-item-chord'));
     }
     if (item.submenu !== undefined) {
       row.append(span('▸', 'menu-item-arrow'));

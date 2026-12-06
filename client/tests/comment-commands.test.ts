@@ -85,16 +85,12 @@ function findByClass(root: ShimElement, className: string): ShimElement | undefi
 }
 
 /**
- * Ожидаемая подпись пункта меню с сочетанием: базовая подпись из словаря плюс
- * действующее сочетание (как `commandTitle` — `effectiveChord` с откатом на
- * умолчание реестра).
+ * Базовая подпись пункта меню из словаря — без сочетания: колонку сочетания
+ * рисует общий механизм меню по `actionId` (требование `3cc99fb8`).
  */
 function menuLabel(id: string): string {
   const def = (mod as any).COMMENT_COMMANDS[id];
-  const chord =
-    (keymap as any).effectiveChord(id) ?? (keymap as any).COMMENT_KEYMAP_DEFAULTS[id] ?? null;
-  const base = String((ru as Record<string, string>)[def.labelKey]);
-  return chord === null ? base : `${base} (${chord})`;
+  return String((ru as Record<string, string>)[def.labelKey]);
 }
 
 describe('команды поля комментария (editor/comment-commands.ts)', () => {
@@ -169,8 +165,9 @@ describe('команды поля комментария (editor/comment-command
     assert.ok(labels.includes('Разделить выделение на мысли'));
     assert.ok(labels.includes('Отмена'));
     assert.ok(labels.includes('Сохранить'));
-    // Перемещение строк — в контекстном меню с сочетанием в подписи, но НЕ в
-    // тулбаре (элемент 0562e0e3; решение пользователя по ошибке ea97b0a1).
+    // Перемещение строк — в контекстном меню (сочетание — отдельной колонкой
+    // по `actionId`, требование 3cc99fb8), но НЕ в тулбаре (элемент 0562e0e3;
+    // решение пользователя по ошибке ea97b0a1).
     assert.ok(labels.includes(menuLabel('comment.moveLineUp')));
     assert.ok(labels.includes(menuLabel('comment.moveLineDown')));
     assert.ok(
@@ -224,23 +221,26 @@ describe('команды поля комментария (editor/comment-command
     assert.equal(down.disabled, true);
   });
 
-  it('подпись пункта меню перемещения строки отражает действующее сочетание', () => {
+  it('пункт меню перемещения строки несёт actionId, сочетание — не в подписи', () => {
     const def = mod.COMMENT_COMMANDS['comment.moveLineUp']!;
     const base = String((ru as Record<string, string>)[def.labelKey]);
 
-    // (а) дефолтное сочетание из единого реестра умолчаний.
+    // (а) подпись — только название; действие адресуется реестру, колонку
+    // сочетания рисует общий механизм меню (требование 3cc99fb8).
     const byDefault = mod
       .buildCommentMenuItems(host())
-      .find((item) => item.label.startsWith(base));
-    assert.equal(byDefault?.label, menuLabel('comment.moveLineUp'));
-    assert.equal(byDefault?.label, `${base} (${keymap.COMMENT_KEYMAP_DEFAULTS['comment.moveLineUp']})`);
+      .find((item) => item.label === base);
+    assert.equal(byDefault?.actionId, 'comment.moveLineUp');
+    assert.equal(byDefault?.label, base);
 
-    // (б) после переопределения подпись несёт НОВОЕ сочетание, а не хардкод.
+    // (б) пользовательское переопределение подпись меню не меняет: сочетание
+    // читается общим механизмом в момент открытия, а не вклеивается в текст.
     keymap.setKeymapOverrides({ 'comment.moveLineUp': 'Ctrl+Alt+M' });
     const overridden = mod
       .buildCommentMenuItems(host())
-      .find((item) => item.label.startsWith(base));
-    assert.equal(overridden?.label, `${base} (Ctrl+Alt+M)`);
+      .find((item) => item.label === base);
+    assert.equal(overridden?.label, base);
+    assert.equal(overridden?.actionId, 'comment.moveLineUp');
     keymap.setKeymapOverrides({});
 
     // (в) диалог настройки берёт базовую подпись без сочетания (колонка

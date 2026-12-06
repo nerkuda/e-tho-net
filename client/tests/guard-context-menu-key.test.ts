@@ -125,13 +125,20 @@ describe('сторож: Shift+F10 открывает контекст-меню �
   it('карта и «Структуры» открывают меню тем же путём, что правый клик', () => {
     // Оба экрана зовут меню облачка через фабрику (`openCloudContextMenu`):
     // это ровно тот обработчик, который висит на правом клике, — состав
-    // пунктов не может разойтись.
-    for (const file of ['canvas/kbd-nav.ts', 'screens/structures/kbd-nav.ts']) {
+    // пунктов не может разойтись. Сочетание обязано быть привязано в контексте
+    // реестра: сам обработчик без `binding(<surface>.menu)` мёртв (карта
+    // потеряла Shift+F10 — обнаружено сценарием ошибки 2029119a).
+    const surfaces = [
+      { file: 'canvas/kbd-nav.ts', binding: "binding('canvas.menu'" },
+      { file: 'screens/structures/kbd-nav.ts', binding: "binding('structures.menu'" },
+    ];
+    for (const { file, binding } of surfaces) {
       const text = read(file);
       assert.ok(
         text.includes('openCloudContextMenu'),
         `${file}: меню открывается не через облачко`,
       );
+      assert.ok(text.includes(binding), `${file}: сочетание Shift+F10 не привязано (${binding})`);
       assert.ok(
         !/addEventListener\('keydown'/.test(text),
         `${file}: экранный keydown-обработчик вместо контекста реестра`,

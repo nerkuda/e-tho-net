@@ -19,6 +19,7 @@ import ts from 'typescript';
 import type { FocusResponse } from '@etn/shared';
 import { ACTION_PANELS, panelActionScope } from '../src/renderer/lib/action-registry.js';
 import { currentThoughtIdForView, panelCommandInternals } from '../src/renderer/lib/panel-commands.js';
+import { setMenuAddressee } from '../src/renderer/lib/menu-addressee.js';
 import {
   registerFilterPanelCommands,
   unregisterFilterPanelCommands,
@@ -58,6 +59,7 @@ const FOCUS = {
 
 /** Пустое состояние рабочего стола перед каждой проверкой. */
 function resetState(): void {
+  setMenuAddressee(null);
   store.update({
     networkId: null,
     focus: null,
@@ -380,6 +382,26 @@ describe('panel-commands: доступность по состоянию', () =>
 
     store.update({ selection: ['thought-selected'] });
     assert.equal(currentThoughtIdForView(), 'thought-selected', '«Структуры»: выделение сильнее');
+  });
+
+  it('открытое меню мысли задаёт адресата раньше экранных приоритетов (2029119a)', () => {
+    store.update({
+      activeView: 'structures',
+      editorTarget: null,
+      structuresActiveThoughtId: 'thought-tree',
+      selection: ['thought-selected'],
+    });
+    setMenuAddressee('thought-menu');
+    try {
+      assert.equal(
+        currentThoughtIdForView(),
+        'thought-menu',
+        'пункт меню и сочетание — одна мысль, выделение не перебивает',
+      );
+    } finally {
+      setMenuAddressee(null);
+    }
+    assert.equal(currentThoughtIdForView(), 'thought-selected', 'меню закрыто — прежнее правило');
   });
 
   it('команды мысли доступны и на «Структурах» (609f65a0)', () => {

@@ -37,6 +37,7 @@ import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 import { hasOpenDialog } from './dialog.js';
 import { store } from '../state.js';
 import { currentThoughtId } from '../history.js';
+import { menuAddressee } from './menu-addressee.js';
 import { screenThoughtSource, screenThoughtTitle } from './screen-thought-source.js';
 import {
   filterPanelCommandSet,
@@ -118,6 +119,12 @@ function thoughtTitle(id: string): string {
  * реализации правила не заводится.
  */
 export function currentThoughtIdForView(): string | null {
+  // Открыто меню мысли — адресат его команд зафиксирован меню: пункт и
+  // сочетание действуют на одну мысль, экранные приоритеты (выделение
+  // «Структур», фокус редактора) не перебивают (ошибка 2029119a, требование
+  // 3cc99fb8).
+  const menuTarget = menuAddressee();
+  if (menuTarget !== null) return menuTarget;
   if (store.state.activeView === 'structures') return structuresCurrentThoughtId();
   if (store.state.activeView === 'map') {
     const caret = getCanvasCaretThought();

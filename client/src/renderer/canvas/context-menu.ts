@@ -52,6 +52,7 @@ import {
   showMenuAt,
   type MenuItem,
 } from '../lib/menu.js';
+import { setMenuAddressee } from '../lib/menu-addressee.js';
 import { notice } from '../lib/notice.js';
 import { isPinned, togglePinned } from '../pinned/pins.js';
 import {
@@ -354,6 +355,9 @@ export function showThoughtContextMenu(
   const networkId = store.state.networkId;
   if (networkId === null) return;
   showMenuAt(event.clientX, event.clientY, buildThoughtMenuItems(networkId, target, opts));
+  // Мысль под меню становится адресатом команд реестра, пока меню открыто
+  // (ошибка 2029119a, требование 3cc99fb8): сочетание и пункт — на одну мысль.
+  setMenuAddressee(target.id);
 }
 
 /**
@@ -371,6 +375,8 @@ export function showThoughtMenuUnder(
   if (networkId === null) return;
   const rect = anchor.getBoundingClientRect();
   showMenuAt(rect.left, rect.bottom + 2, buildThoughtMenuItems(networkId, target, opts));
+  // Тот же адресат, что у меню по правому клику (ошибка 2029119a).
+  setMenuAddressee(target.id);
 }
 
 /** Родитель-якорь «налево (родственник)»: id и имя для подписи диалога. */
@@ -559,11 +565,17 @@ export function buildThoughtMenuItems(
       ? []
       : [
           menuSubmenu(t('addDialog.applyLabel.add'), [
-            menuAction(t('contextMenu.upParent'), () =>
-              openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'parent' }),
+            menuAction(
+              t('contextMenu.upParent'),
+              () =>
+                openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'parent' }),
+              { actionId: 'thought.addParent' },
             ),
-            menuAction(t('contextMenu.downChild'), () =>
-              openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'child' }),
+            menuAction(
+              t('contextMenu.downChild'),
+              () =>
+                openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'child' }),
+              { actionId: 'thought.addChild' },
             ),
             menuAction(
               t('contextMenu.leftSibling'),
@@ -580,7 +592,11 @@ export function buildThoughtMenuItems(
             ),
           ]),
         ]),
-    menuAction(t('contextMenu.editActive'), () => void toggleThoughtActive(networkId, target.id)),
+    menuAction(
+      t('contextMenu.editActive'),
+      () => void toggleThoughtActive(networkId, target.id),
+      { actionId: 'thought.toggleActive' },
+    ),
     // Submenu is enabled only while the zone is sorted «ручной» (08-ui-spec.md
     // §2.7). Siblings never accept manual order (§6.2); for parents/children
     // each row self-gates on its own position condition so the user gets a
@@ -611,16 +627,28 @@ export function buildThoughtMenuItems(
       ],
       { disabled: !canReorder },
     ),
-    menuAction(t('contextMenu.editType'), () => void pickTypeForThought(networkId, target.id)),
-    menuAction(t('contextMenu.editIcon'), () => void changeThoughtIcon(networkId, target.id)),
+    menuAction(
+      t('contextMenu.editType'),
+      () => void pickTypeForThought(networkId, target.id),
+      { actionId: 'thought.changeType' },
+    ),
+    menuAction(
+      t('contextMenu.editIcon'),
+      () => void changeThoughtIcon(networkId, target.id),
+      { actionId: 'thought.changeIcon' },
+    ),
     // «Добавить вложение» — единая последовательность для всех входов команды
     // (ошибка c0e28ac8): мысль открывается/показывается в редакторе, активна
     // вкладка «Вложения», открыт диалог добавления. Прежние ветки «только фокус»
     // и «открыть без вкладки» давали разные результаты на разных поверхностях.
-    menuAction(t('contextMenu.addAttachment'), () => {
-      if (opts.attachmentHandler !== undefined) opts.attachmentHandler(target.id);
-      else openThoughtInEditor(target.id, { tab: 'attachments', attachmentAdd: true });
-    }),
+    menuAction(
+      t('contextMenu.addAttachment'),
+      () => {
+        if (opts.attachmentHandler !== undefined) opts.attachmentHandler(target.id);
+        else openThoughtInEditor(target.id, { tab: 'attachments', attachmentAdd: true });
+      },
+      { actionId: 'thought.addAttachment' },
+    ),
     MENU_SEPARATOR,
     ...(opts.hideOpenCommand === true
       ? []
@@ -643,6 +671,7 @@ export function buildThoughtMenuItems(
     menuAction(
       t('thoughtMenu.activityForEntity'),
       () => void showThoughtEvents(target.id, target.title),
+      { actionId: 'thought.showEvents' },
     ),
     menuAction(t('contextMenu.export'), () => void exportSingleThought(networkId, target.id)),
     menuAction(t('contextMenu.import'), () => void importToThought(networkId, target.id)),
@@ -650,14 +679,20 @@ export function buildThoughtMenuItems(
       ? [
           // Structures-only command (L23, 08-ui-spec.md §15.8): jump to the
           // map view with this thought focused.
-          menuAction(t('contextMenu.findMapThoughts'), () => opts.findOnMapHandler?.(target.id)),
+          menuAction(
+            t('contextMenu.findMapThoughts'),
+            () => opts.findOnMapHandler?.(target.id),
+            { actionId: 'thought.findOnMap' },
+          ),
         ]
       : []),
     // Pinned-thoughts command (L18, 08-ui-spec.md §16): available in every
     // thought menu — the canvas, the selection panel, the structures tree,
     // the history chips and the pinned panel itself.
-    menuAction(isPinned(target.id) ? t('contextMenu.unpinThought') : t('contextMenu.pinThought'), () =>
-      void togglePinned(target.id),
+    menuAction(
+      isPinned(target.id) ? t('contextMenu.unpinThought') : t('contextMenu.pinThought'),
+      () => void togglePinned(target.id),
+      { actionId: 'thought.togglePinned' },
     ),
     ...selectionItem,
     menuAction(t('listActions.copy'), () => void copyThought(target, networkId)),
@@ -687,7 +722,7 @@ export function buildThoughtMenuItems(
     menuAction(
       trashed ? t('contextMenu.deleteRestore') : t('actions.delete'),
       () => void deleteThought(networkId, target),
-      { danger: true },
+      { danger: true, actionId: 'thought.delete' },
     ),
   ];
 }

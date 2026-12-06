@@ -242,6 +242,11 @@ export function initKbdNav(host: HTMLElement): void {
         void pageZone(1);
         return true;
       }),
+      // Shift+F10/клавиша ContextMenu — контекст-меню облачка каретки
+      // (требование 07ab244c): ветка `handleHostKey` без этой привязки была
+      // мёртвой — диспетчер не вызывал обработчик, и клавиша на карте не
+      // открывала меню (обнаружено GUI-сценарием ошибки 2029119a).
+      binding('canvas.menu', handleHostKey),
     ],
   });
   let releaseContext: (() => void) | null = null;
