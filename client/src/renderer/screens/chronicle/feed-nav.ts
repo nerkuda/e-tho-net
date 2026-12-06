@@ -85,6 +85,12 @@ export interface FeedNavOptions {
    * поверхность: он тот же, что по правому клику. `false` — меню не открыто.
    */
   onMenu?: (entity: FeedEntity, card: HTMLElement) => boolean;
+  /**
+   * Insert на ленте — новая запись дневника (решение заказчика 2026-12-06,
+   * задача c2abc15f): стандартная команда добавления в списке. Не задан —
+   * `Insert` поглощается лентой, второго пути добавления не появляется.
+   */
+  onAdd?: () => void;
 }
 
 /** Публичный дескриптор контроллера. */
@@ -445,6 +451,9 @@ export function attachFeedNav(root: HTMLElement, opts: FeedNavOptions): FeedNavH
       if (el === null) return false;
       return opts.onMenu(entry.entity, el) === true;
     },
+    // Insert — новая запись дневника (c2abc15f). Нет хука — лента поглощает
+    // клавишу сама (ядро списка), в команду панели она не проваливается.
+    ...(opts.onAdd === undefined ? {} : { onAdd: () => opts.onAdd?.() }),
     onActivate: (entry) => {
       if (entry.entity.kind === 'day') {
         const section = findSection(entry.entity.key);

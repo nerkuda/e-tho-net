@@ -54,7 +54,7 @@
 import { div, el, span } from '../dom.js';
 import { t } from '../i18n.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
-import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, isEditableTarget, pushKeyContext } from '../keymap.js';
 import { badge } from './badge.js';
 import { choiceControl } from './choice-row.js';
 import { emptyState, type StateAction } from './empty-state.js';
@@ -223,6 +223,13 @@ export interface TreeOptions<T extends TreeItem> {
   rowClass?: (item: T) => string | undefined;
   /** Дополнительный класс корня. */
   class?: string;
+  /**
+   * Insert — стандартная команда добавления элемента дерева (решение заказчика
+   * 2026-12-06, задача c2abc15f). Хук не задан — клавиша поглощается деревом,
+   * чтобы событие не проваливалось в команду панели за ним; в поле ввода
+   * клавиша остаётся платформе.
+   */
+  onAdd?: () => void;
 }
 
 /** Управление построенным деревом. */
@@ -921,6 +928,14 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
   // дерева, его контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   // `true` — событие обработано (диспетчер вызовет `preventDefault`).
   const handleTreeKey = (keyEvent: KeyboardEvent): boolean => {
+    // Insert — стандартная команда добавления элемента дерева (c2abc15f):
+    // поле ввода отдаёт клавишу платформе; иначе — хук добавления либо
+    // поглощение (до команды панели за деревом клавиша не доходит).
+    if (keyEvent.key === 'Insert') {
+      if (isEditableTarget(keyEvent.target)) return false;
+      options.onAdd?.();
+      return true;
+    }
     // Копирование текущей строки — Ctrl+C (правило 2 требования 11ddd910,
     // кнопка «Копировать» строки управления).
     if ((keyEvent.ctrlKey === true || keyEvent.metaKey === true) && (keyEvent.key === 'c' || keyEvent.key === 'C')) {
@@ -1069,6 +1084,8 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
       // Прежний обработчик активировал строку на Enter НЕЗАВИСИМО от
       // модификаторов — набор выражен привязками (`lib/keymap-chords.ts`).
       binding('tree.activate', handleTreeKey),
+      // Insert — стандартная команда добавления элемента дерева (c2abc15f).
+      binding('list.add', handleTreeKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

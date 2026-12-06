@@ -1,6 +1,6 @@
 {
   "name": "67140c39-fresh-defaults",
-  "description": "Приёмка сценария 67140c39 (задача 5b8677d5): свежий профиль без переназначений — конвенционные умолчания исполняют действия без настройки. Проверяются виды workspace (Alt+Shift+1..5), прыжки и диалоги (Ctrl+F1 палитра, Ctrl+F2 редактор сочетаний, Ctrl+, настройки, Ctrl+Shift+O отборы), контекст-меню Shift+F10, вкладки (Ctrl+Tab, Alt+1..7) и факты по клавишам, которых нет в реестре (F7/F2/Delete/Insert/Ctrl+Insert/Ctrl+Shift+Insert/Alt+Enter). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.67140c39-fresh-defaults.scenario.json",
+  "description": "Приёмка сценария 67140c39 (задача 5b8677d5): свежий профиль без переназначений — конвенционные умолчания исполняют действия без настройки. Проверяются виды workspace (Alt+Shift+1..5), прыжки и диалоги (Ctrl+F1 палитра, Ctrl+F2 редактор сочетаний, Ctrl+, настройки, Ctrl+Shift+O отборы), контекст-меню Shift+F10, вкладки (Ctrl+Tab, Alt+1..7), Insert — умолчание добавления мысли (задача c2abc15f; проба фиксирует диалог, если у карты есть адресат) и факты по клавишам, которых нет в реестре (F7/F2/Delete/Ctrl+Insert/Ctrl+Shift+Insert/Alt+Enter). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.67140c39-fresh-defaults.scenario.json",
   "timeout": 240000,
   "steps": [
     {

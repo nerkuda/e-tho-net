@@ -39,6 +39,7 @@ import { pathToFileURL } from 'node:url';
 
 import { appInternals } from '../src/renderer/app.ts';
 import { allActions, registerMechanismActions } from '../src/renderer/lib/action-registry.ts';
+import { registerPanelCommandActions } from '../src/renderer/lib/panel-commands.ts';
 import { registerPaletteActions } from '../src/renderer/lib/command-palette.ts';
 import { displayChords } from '../src/renderer/lib/shortcut-editor.ts';
 import { getLang, setLang, t } from '../src/renderer/lib/i18n.ts';
@@ -54,6 +55,14 @@ const CATALOGS = Object.freeze({ ru, en, zh });
 
 /** Суффикс OS-двойника: отдельная запись реестра с тем же названием, что и базовая. */
 const TWIN_SUFFIX = '.meta';
+
+/**
+ * Команды-механизмы, которые НЕ переназначаются (решение заказчика 2026-12-06,
+ * задача c2abc15f): `Insert` — стандартная команда добавления элемента списка,
+ * таблицы и дерева. В редакторе сочетаний записи нет, в палитре — тоже;
+ * страница помечает строку явно.
+ */
+const NON_REASSIGNABLE_IDS = Object.freeze(['list.add']);
 
 /** Платформа подписи в документе: Ctrl-форма (macOS в клиенте покажет Cmd). */
 const PLATFORM = 'win32';
@@ -88,6 +97,12 @@ const TEXT = Object.freeze({
     gesturesColumn: 'Жестов в реестре',
     platformNote:
       'Подписи сочетаний — канонические (en) и без парных форм другой ОС: записи-двойники `.meta` сведены с базовыми строками; в клиенте на macOS `Meta` показывается как `Cmd`.',
+    macNote:
+      'macOS: клавиши Insert на клавиатурах Apple нет, поэтому клавиатурное добавление в списках и таблицах не поддерживается — добавление мышью и кнопкой (решение заказчика 2026-12-06, «Пока ограничение»); умолчания для macOS не вводятся.',
+    nonReassignableTitle: 'Не переназначаемые команды',
+    nonReassignableNote:
+      'Команды механизмов поверхностей не переназначаются в редакторе сочетаний и не показываются в палитре команд: это стандартные клавиши взаимодействия со списком или таблицей (решение заказчика 2026-12-06).',
+    notReassignable: 'не переназначается',
     langNote: 'Язык вывода: ru. Другие языки — `--lang en|zh`.',
   }),
   en: Object.freeze({
@@ -115,6 +130,12 @@ const TEXT = Object.freeze({
     gesturesColumn: 'Gestures in registry',
     platformNote:
       'Shortcut labels are canonical (en) and omit the twin form of the other OS: `.meta` twin entries are merged into their base rows; in the client macOS shows `Meta` as `Cmd`.',
+    macNote:
+      'macOS: Apple keyboards have no Insert key, so keyboard adding in lists and tables is not supported — use the mouse and the button (customer decision 2026-12-06, “a limitation for now”); no macOS defaults are introduced.',
+    nonReassignableTitle: 'Non-reassignable commands',
+    nonReassignableNote:
+      'Surface mechanism commands are not reassigned in the shortcut editor and are not shown in the command palette: they are the standard keys for interacting with a list or table (customer decision 2026-12-06).',
+    notReassignable: 'not reassignable',
     langNote: 'Output language: en. Other languages — `--lang ru|zh`.',
   }),
   zh: Object.freeze({
@@ -142,6 +163,12 @@ const TEXT = Object.freeze({
     gesturesColumn: '注册表手势数',
     platformNote:
       '快捷键标注为规范形式（en），不重复另一操作系统的等价形式：`.meta` 等价项已合并到基础行；客户端在 macOS 上把 `Meta` 显示为 `Cmd`。',
+    macNote:
+      'macOS：Apple 键盘没有 Insert 键，因此不支持用键盘在列表和表格中添加——请使用鼠标和按钮（客户决定 2026-12-06，“暂时限制”）；不为 macOS 引入默认快捷键。',
+    nonReassignableTitle: '不可重新分配的命令',
+    nonReassignableNote:
+      '界面机制的命令不在快捷键编辑器中重新分配，也不显示在命令面板中：它们是用于与列表或表格交互的标准按键（客户决定 2026-12-06）。',
+    notReassignable: '不可重新分配',
     langNote: '输出语言：zh。其他语言 — `--lang ru|en`。',
   }),
 });
@@ -164,6 +191,9 @@ function registerAllActions() {
   registered = true;
   appInternals.registerGlobalActions();
   registerMechanismActions();
+  // Команды экранных панелей — тоже реестр (задача c2abc15f): страница обязана
+  // показывать `Insert` / `Shift+Insert` добавления мысли и команды панелей.
+  registerPanelCommandActions();
   registerPaletteActions();
 }
 
@@ -267,6 +297,8 @@ export function buildHotkeysModel(lang = 'ru') {
         title: translated(action.titleKey, lang),
         chords,
         gesture: gestures,
+        // Механизмы поверхностей (Insert в списках/таблицах) не переназначаются.
+        reassignable: !NON_REASSIGNABLE_IDS.includes(action.id),
       });
     }
     if (missing > 0) {
@@ -314,7 +346,11 @@ function scopeTable(scope, labels) {
   const rows = [
     `| ${labels.chord} | ${labels.action} |`,
     '| --- | --- |',
-    ...scope.actions.map((action) => `| ${chordCell(action, labels)} | ${action.title} |`),
+    ...scope.actions.map(
+      (action) =>
+        `| ${chordCell(action, labels)} | ${action.title}` +
+        `${action.reassignable === false ? ` (${labels.notReassignable})` : ''} |`,
+    ),
   ];
   return rows.join('\n');
 }
@@ -330,6 +366,9 @@ export function renderHotkeysDoc(model) {
     if (scope.isGlobal) continue;
     lines.push(`## ${scope.title} \`${scope.id}\``, '', scopeTable(scope, labels), '');
   }
+  // Не переназначаемые механизмы — отдельный раздел: их сочетание стандартное
+  // для поверхности, редактор сочетаний его не меняет и палитра не показывает.
+  lines.push(`## ${labels.nonReassignableTitle}`, '', labels.nonReassignableNote, '');
   lines.push(`## ${labels.coverage}`, '');
   lines.push(`- ${labels.actionsTotal}: **${model.coverage.actions}**`);
   lines.push(`- ${labels.rowsTotal}: **${model.coverage.rows}**`);
@@ -349,7 +388,7 @@ export function renderHotkeysDoc(model) {
       `| ${scope.title} | \`${scope.id}\` | \`${scope.titleKey}\` | ${scope.registryActions} | ${scope.registryGestures} |`,
     );
   }
-  lines.push('', labels.platformNote, '', labels.langNote);
+  lines.push('', labels.platformNote, '', labels.macNote, '', labels.langNote);
   return `${lines.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;
 }
 

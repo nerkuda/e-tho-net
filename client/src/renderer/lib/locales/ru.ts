@@ -383,6 +383,7 @@ export const ru = {
   'action.list.moveUp': 'Переместить вверх',
   'action.list.moveDown': 'Переместить вниз',
   'action.list.menu': 'Контекстное меню текущего элемента',
+  'action.list.add': 'Добавить элемент списка',
   'action.listSearch.down': 'Вниз',
   'action.listSearch.up': 'Вверх',
   'action.listSearch.home': 'В начало',

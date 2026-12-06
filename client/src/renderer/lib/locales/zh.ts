@@ -287,6 +287,7 @@ export const zh = {
   'action.list.moveUp': '上移',
   'action.list.moveDown': '下移',
   'action.list.menu': '当前项的上下文菜单',
+  'action.list.add': '添加列表项',
   'action.listSearch.down': '向下',
   'action.listSearch.up': '向上',
   'action.listSearch.home': '开头',

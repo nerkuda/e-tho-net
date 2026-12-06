@@ -94,7 +94,7 @@
 
 import { div, span } from '../dom.js';
 import { t } from '../i18n.js';
-import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, isEditableTarget, pushKeyContext } from '../keymap.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
 import { emptyState, type EmptyStateOptions, type StateAction } from './empty-state.js';
 import { FOCUS_ANCHOR_ATTR } from './focus-anchor.js';
@@ -317,6 +317,13 @@ export interface TableSpec<T> {
   onCopy?: (text: string) => void;
   /** Замена адаптера сетки (тесты подставляют стаб). */
   adapter?: GridTableAdapter;
+  /**
+   * Insert — стандартная команда добавления строки таблицы (решение заказчика
+   * 2026-12-06, задача c2abc15f). Хук не задан — клавиша поглощается таблицей,
+   * чтобы событие не проваливалось в команду панели за ней; в поле ввода
+   * клавиша остаётся платформе (нативная правка не подавляется).
+   */
+  onAdd?: () => void;
 }
 
 /** Публичный дескриптор таблицы. */
@@ -797,6 +804,14 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
   // Клавиатура грида — через общеклиентский диспетчер: пока фокус на обёртке,
   // её контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleTableKey = (key: KeyboardEvent): boolean => {
+    // Insert — стандартная команда добавления строки таблицы (c2abc15f).
+    // Поле ввода отдаёт клавишу платформе; иначе — хук добавления или
+    // поглощение: до команды панели за таблицей клавиша не доходит.
+    if (key.key === 'Insert') {
+      if (isEditableTarget(key.target)) return false;
+      spec.onAdd?.();
+      return true;
+    }
     // Shift+F10/клавиша ContextMenu — контекст-меню текущей строки
     // (требование 07ab244c): состав пунктов даёт та же `rowMenu`, что и правый
     // клик; меню встаёт у нижней кромки таблицы.
@@ -876,6 +891,8 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
       binding('table.toggle', handleTableKey),
       // Shift+F10/ContextMenu - меню текущей строки (07ab244c).
       binding('table.menu', handleTableKey),
+      // Insert — стандартная команда добавления строки таблицы (c2abc15f).
+      binding('list.add', handleTableKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

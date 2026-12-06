@@ -1544,6 +1544,11 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['list.moveUp', 'ui-list', ['Alt+ArrowUp']],
     ['list.moveDown', 'ui-list', ['Alt+ArrowDown']],
     ['list.menu', 'ui-list', ['Shift+F10', 'ContextMenu']],
+    // Insert — стандартная команда добавления элемента в списке/таблице/дереве
+    // (решение заказчика 2026-12-06, задача c2abc15f): ОДНА запись механизма,
+    // привязки — в контекстах `ui-list`, `ui-table`, `ui-tree`. Не переназначается
+    // в редакторе сочетаний и не показывается в палитре (panels не задан).
+    ['list.add', 'ui-list', ['Insert']],
     ['listSearch.down', 'search-nav', ['ArrowDown']],
     ['listSearch.up', 'search-nav', ['ArrowUp']],
     ['listSearch.home', 'search-nav', ['Home']],

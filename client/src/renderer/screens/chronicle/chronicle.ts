@@ -983,6 +983,9 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
       if (editor !== undefined) void editRecordDates(editor.row);
     },
     onAddThought: (id) => void pickAndAttach(id),
+    // Insert на ленте — новая запись дневника (решение заказчика 2026-12-06,
+    // задача c2abc15f): стандартная команда добавления в списке.
+    onAdd: () => createChronicleRecord(),
     // Shift+F10/клавиша ContextMenu на текущей записи/дне (требование
     // 07ab244c, сценарий 41ff1b1c): состав пунктов — тот же, что у правого
     // клика (пункты записи/дня), меню встаёт у нижней кромки элемента.

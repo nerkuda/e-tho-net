@@ -14,6 +14,11 @@ export interface HotkeysActionModel {
   /** Подписи сочетаний (уже через `formatChord`); у жеста пусто. */
   readonly chords: readonly string[];
   readonly gesture: boolean;
+  /**
+   * Переназначается ли действие в редакторе сочетаний. `false` — механизм
+   * (`list.add`): строка помечается «не переназначается»; в редактор не попадает.
+   */
+  readonly reassignable: boolean;
 }
 
 /** Область: глобальная или локальный контекст диспетчера. */

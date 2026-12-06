@@ -33,8 +33,10 @@
 
 import type { ActionDef, ActionPanel } from './action-registry.js';
 import { ACTION_PANELS, defineActions, panelActionScope } from './action-registry.js';
-import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
+import { binding, defineKeyContext, isEditableTarget, pushKeyContext } from './keymap.js';
 import { hasOpenDialog } from './dialog.js';
+import { isMenuOpen } from './menu.js';
+import { isPopoverOpen } from './ui/popover.js';
 import { store } from '../state.js';
 import { currentThoughtId } from '../history.js';
 import { menuAddressee } from './menu-addressee.js';
@@ -213,11 +215,15 @@ function panelScopeTitleKey(panel: ActionPanel): string {
  */
 export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
   // Карта мыслей: контекстное меню текущей мысли.
+  // Решения заказчика 2026-12-06 (задача c2abc15f): `Insert` — добавить мысль
+  // вниз (дочернюю), `Shift+Insert` — вверх (родительскую). Обе команды
+  // переназначаются, видны в меню, палитре и редакторе сочетаний; формы
+  // `Ctrl+Insert`/`Ctrl+Shift+Insert` и сиблинг конвенцией не назначены.
   panelCommand(
     'thought.addParent',
     'action.thought.addParent',
     ['map', 'structures'],
-    ['Ctrl+Alt+U'],
+    ['Shift+Insert'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
   ),
@@ -225,7 +231,7 @@ export const PANEL_COMMAND_DEFS: readonly ActionDef[] = Object.freeze([
     'thought.addChild',
     'action.thought.addChild',
     ['map', 'structures'],
-    ['Ctrl+Alt+J'],
+    ['Insert'],
     () => currentThought() !== null,
     NEEDS_THOUGHT_HINT,
   ),
@@ -500,6 +506,16 @@ function runFilterPanelAction(kind: keyof FilterPanelCommandSet): boolean {
   return true;
 }
 
+/**
+ * Условие СОБЫТИЯ команд мысли: клавиша не срабатывает из поля ввода и поверх
+ * открытого меню/поповера (решение оркестратора к задаче c2abc15f). Палитра и
+ * меню исполняют команду программно (`runAction`), где условия события не
+ * применяются, — их путь не затронут.
+ */
+function thoughtCommandEventAllowed(event: KeyboardEvent): boolean {
+  return !isEditableTarget(event.target) && !isMenuOpen() && !isPopoverOpen();
+}
+
 /** Регистрирует записи команд панелей (идемпотентно). */
 export function registerPanelCommandActions(): void {
   defineActions(PANEL_COMMAND_DEFS);
@@ -532,8 +548,12 @@ export function initPanelCommands(): void {
           () => PANEL_COMMAND_HANDLERS[def.id]?.() ?? false,
           // Панель активна и нет модального диалога: модальность — условие
           // события, а не состояния (в `enabled` её держать нельзя: палитра
-          // спрашивает предикат, когда открыта сама).
-          () => !hasOpenDialog() && store.state.activeView === panel,
+          // спрашивает предикат, когда открыта сама). Команды мысли дополнительно
+          // молчат в поле ввода и поверх меню/поповера (c2abc15f).
+          (event) =>
+            !hasOpenDialog() &&
+            store.state.activeView === panel &&
+            (def.id.startsWith('thought.') ? thoughtCommandEventAllowed(event) : true),
         ),
       ),
     });

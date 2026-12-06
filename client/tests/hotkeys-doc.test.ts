@@ -43,10 +43,13 @@ function withLang<T>(lang: string, run: () => T): T {
 /** Действия модели по id — независимая карта для сверок. */
 function rowsById(
   model: ReturnType<typeof buildHotkeysModel>,
-): Map<string, { id: string; title: string; chords: readonly string[]; gesture: boolean }> {
+): Map<
+  string,
+  { id: string; title: string; chords: readonly string[]; gesture: boolean; reassignable: boolean }
+> {
   const rows = new Map<
     string,
-    { id: string; title: string; chords: readonly string[]; gesture: boolean }
+    { id: string; title: string; chords: readonly string[]; gesture: boolean; reassignable: boolean }
   >();
   for (const scope of model.scopes) {
     for (const action of scope.actions) rows.set(action.id, action);
@@ -135,12 +138,15 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +3 действия клавиатуры карты (требование 1008cd8f, задача e564bbf4):
     // Space — выделение, PgUp/PgDn — постраничный обход зон.
     // +2 глобальных перехода к комментарию/дневнику мысли (задача fd1ed139).
-    assert.equal(model.coverage.actions, 297);
-    assert.equal(model.coverage.rows, 291);
+    // +22 команды экранных панелей и +1 механизм list.add (задача c2abc15f):
+    // страница показывает Ins/Shift+Ins добавления мысли, `Insert` в списках
+    // и таблицах помечен «не переназначается».
+    assert.equal(model.coverage.actions, 320);
+    assert.equal(model.coverage.rows, 314);
     assert.equal(model.coverage.merged, 6);
-    assert.equal(model.coverage.scopes, 49);
+    assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 36);
-    assert.equal(model.coverage.local, 261);
+    assert.equal(model.coverage.local, 284);
     assert.equal(model.coverage.gestures, 4);
 
     const rows = rowsById(model);
@@ -157,6 +163,30 @@ describe('hotkeys-doc: полнота реестра', () => {
         `пустых подписей у ${action.id} нет`,
       );
     }
+  });
+
+  it('команды панелей и механизм добавления в списках — на странице, механизм не переназначается', () => {
+    const model = buildHotkeysModel('ru');
+    const rows = rowsById(model);
+    for (const id of [
+      'thought.addChild',
+      'thought.addParent',
+      'thought.findOnMap',
+      'publication.create',
+      'chronicle.addRecord',
+      'filter.apply',
+      'list.add',
+    ]) {
+      assert.ok(rows.has(id), `действие ${id} попало на страницу`);
+    }
+    assert.deepEqual(rows.get('thought.addChild')!.chords, ['Insert'], 'добавить вниз — Insert');
+    assert.deepEqual(rows.get('thought.addParent')!.chords, ['Shift+Insert'], 'добавить вверх — Shift+Insert');
+    assert.equal(rows.get('thought.addChild')!.reassignable, true, 'команда мысли переназначается');
+    assert.equal(rows.get('list.add')!.reassignable, false, 'механизм списков не переназначается');
+    const text = buildHotkeysDoc('ru');
+    assert.ok(text.includes('## Не переназначаемые команды'), 'отдельный раздел механизмов');
+    assert.ok(text.includes('(не переназначается)'), 'строка механизма помечена');
+    assert.ok(text.includes('macOS: клавиши Insert на клавиатурах Apple нет'), 'оговорка macOS');
   });
 
   it('вывод содержит каждую область, её id и каждое действие на всех языках', () => {

@@ -119,6 +119,13 @@ export interface ListNavAdapter<E> {
    */
   onMenu?(entry: E): boolean;
   /**
+   * Insert — стандартная команда добавления элемента списка (решение заказчика
+   * 2026-12-06, задача c2abc15f). Хук не задан — клавиша поглощается списком,
+   * чтобы событие не проваливалось в команду панели за ним. В поле ввода
+   * клавиша платформе (нативная правка/вставка `Shift+Insert` не ломается).
+   */
+  onAdd?(): void;
+  /**
    * Расширение ядра: обработка клавиши ДО базовых правил (режим полей ленты).
    * Вернула `true` — клавиша обработана, базовые правила не применяются.
    */
@@ -459,6 +466,13 @@ export function createListNav<E>(
     }
     // Поле правки текста: стрелки/Tab/Enter принадлежат редактору.
     if (isEditing(target)) return false;
+    // Insert — добавление элемента списка (c2abc15f). Есть хук — исполняем;
+    // нет — поглощаем: иначе клавиша провалилась бы в команду панели за
+    // списком (например, `thought.addChild` на экране с картой).
+    if (key === 'Insert') {
+      adapter.onAdd?.();
+      return true;
+    }
     // Alt+↑/↓ — сдвиг порядка; навигацию курсора ведёт базовый разбор без Alt.
     // Ctrl+↑/↓ — свёрнутость узла (прежняя роль ←/→, стандарт b6b2821d).
     const action = resolveNavAction(key, {
@@ -587,6 +601,8 @@ export function createListNav<E>(
       binding('list.moveDown', handleKeyDown),
       // Shift+F10/ContextMenu - контекст-меню текущей сущности (07ab244c).
       binding('list.menu', handleKeyDown),
+      // Insert — стандартная команда добавления элемента списка (c2abc15f).
+      binding('list.add', handleKeyDown),
     ],
   });
   let releaseContext: (() => void) | null = null;

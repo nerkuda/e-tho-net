@@ -14,9 +14,11 @@
  *    холста переведён на `Ctrl+Alt+0` (ошибка 029452f3), а `Ctrl+0` освобождён
  *    командам зумирования Electron.
  *
- * Умолчания для конвенций, которых в коде нет (F7/Delete/Alt+Enter/Insert,
+ * Умолчания для конвенций, которых в коде нет (F7/Delete/Alt+Enter,
  * `Space`/`PgUp`/`PgDn` карты, `Ctrl+T`), реестр не получает: «висящих»
  * сочетаний не бывает — пакет требует реализации раньше умолчания.
+ * `Insert` / `Shift+Insert` реализованы задачей c2abc15f (добавление мысли
+ * вниз/вверх); `Insert` в списках и таблицах — механизм `list.add`.
  */
 
 import assert from 'node:assert/strict';
@@ -110,6 +112,10 @@ const CONVENTIONS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['app.commandPalette', ['Ctrl+F1']],
   ['app.shortcutEditor', ['Ctrl+F2']],
   ['palette.configureShortcut', ['F2']],
+  // Добавление мысли (решения заказчика 2026-12-06, задача c2abc15f); механизм
+  // `list.add` (Insert в списках и таблицах) проверяет сторож guard-insert-add.
+  ['thought.addChild', ['Insert']],
+  ['thought.addParent', ['Shift+Insert']],
 ];
 
 /** Нарушения запрета `Ctrl+K` и `Ctrl+1..9` в наборе действий. */

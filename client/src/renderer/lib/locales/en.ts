@@ -375,6 +375,7 @@ export const en = {
   'action.list.moveUp': 'Move up',
   'action.list.moveDown': 'Move down',
   'action.list.menu': 'Context menu of the current item',
+  'action.list.add': 'Add list item',
   'action.listSearch.down': 'Down',
   'action.listSearch.up': 'Up',
   'action.listSearch.home': 'Start',
