@@ -21,6 +21,17 @@ import {
   nativeAvailable,
   type RestTestContext,
 } from './rest-helpers.js';
+import {
+  buildMcpContext,
+  closeMcpContext,
+  connectMcpClient,
+  nativeAvailable as mcpNativeAvailable,
+  toolJson,
+  toolText,
+  type McpClientHandle,
+  type McpTestContext,
+} from './mcp-helpers.js';
+import { openNetworkDb } from '../src/db/network-db.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 
 /** Строка журнала активности в объёме, нужном проверкам. */
@@ -50,9 +61,31 @@ function activitySince(ctx: RestTestContext, before: number): string[] {
     .map((row) => `${row.entity_type}:${row.entity_id}:${row.action}:${row.entity_title}`);
 }
 
+/** Строки журнала MCP-контекста, добавленные после отсчёта `before`. */
+function mcpActivitySince(ctx: McpTestContext, before: number): string[] {
+  const rows = openNetworkDb(ctx.dataDir, ctx.networkId)
+    .prepare(
+      `SELECT action, entity_type, entity_id, entity_title FROM activity_log
+        ORDER BY rowid ASC`,
+    )
+    .all() as ActivityRow[];
+  return rows.slice(before).map((row) => `${row.entity_type}:${row.entity_id}:${row.action}:${row.entity_title}`);
+}
+
+/** Число строк журнала MCP-контекста. */
+function mcpActivityCount(ctx: McpTestContext): number {
+  return (
+    openNetworkDb(ctx.dataDir, ctx.networkId)
+      .prepare('SELECT COUNT(*) AS c FROM activity_log')
+      .get() as { c: number }
+  ).c;
+}
+
 describe(
   'журнал пары «свойство-связь ↔ тип связи» (a55ce14f)',
-  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  nativeAvailable() && mcpNativeAvailable()
+    ? {}
+    : { skip: 'better-sqlite3 native binding unavailable' },
   () => {
     it('REST POST /properties (link): property created + link_type created', async () => {
       const ctx = await buildRestContext();
@@ -190,6 +223,72 @@ describe(
         ]);
       } finally {
         await closeRestContext(ctx);
+      }
+    });
+    it('MCP ontology.write properties[] (link): property created + link_type created', async () => {
+      const ctx = await buildMcpContext();
+      let handle: McpClientHandle | undefined;
+      try {
+        handle = await connectMcpClient(ctx, ctx.adminKey);
+        const before = mcpActivityCount(ctx);
+        const res = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [
+              {
+                ref: 'l',
+                name: 'мсп-связь-аудит',
+                value_type: 'link',
+                name_forward: 'мсп-связь-аудит',
+                name_reverse: 'мсп-связь-аудит-обр',
+              },
+            ],
+          },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const data = toolJson<{ properties: Array<{ id: string; action: string }> }>(res);
+        const propId = data.properties[0]!.id;
+        assert.equal(data.properties[0]!.action, 'created');
+        const row = openNetworkDb(ctx.dataDir, ctx.networkId)
+          .prepare('SELECT config FROM properties_v WHERE id = ?')
+          .get(propId) as { config: string };
+        const pairTypeId = (JSON.parse(row.config) as { link_type_id: string }).link_type_id;
+        assert.ok(pairTypeId, 'свойство-связь получило созданный тип связи');
+
+        assert.deepEqual(mcpActivitySince(ctx, before), [
+          `property:${propId}:created:property "мсп-связь-аудит"`,
+          `link_type:${pairTypeId}:created:link type "мсп-связь-аудит"`,
+        ]);
+      } finally {
+        if (handle !== undefined) await handle.close();
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('MCP ontology.write properties[] (scalar): строки типа связи нет', async () => {
+      const ctx = await buildMcpContext();
+      let handle: McpClientHandle | undefined;
+      try {
+        handle = await connectMcpClient(ctx, ctx.adminKey);
+        const before = mcpActivityCount(ctx);
+        const res = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [{ ref: 'p', name: 'мсп-скаляр-аудит', value_type: 'text' }],
+          },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const data = toolJson<{ properties: Array<{ id: string }> }>(res);
+        const propId = data.properties[0]!.id;
+
+        assert.deepEqual(mcpActivitySince(ctx, before), [
+          `property:${propId}:created:property "мсп-скаляр-аудит"`,
+        ]);
+      } finally {
+        if (handle !== undefined) await handle.close();
+        await closeMcpContext(ctx);
       }
     });
   },

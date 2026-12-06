@@ -13,9 +13,11 @@ import type {
   OntologyWriteResult,
 } from '@etn/shared';
 import {
+  createsLinkTypeForProperty,
   getLinkPropertyByLinkTypeId,
   getNetworkProperty,
   getTypeProperty,
+  linkPropertyLinkTypeId,
 } from '../../domain/property-service.js';
 import { OntologyWrite } from '../../contracts.js';
 import { getThoughtType } from '../../domain/thought-type-service.js';
@@ -171,13 +173,33 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
               }
             }
           }
-          for (const item of written.properties) {
+          // Входные элементы `properties[]` — тот же порядок, что у
+          // `written.properties` (writeOntology идёт по resolvedProperties
+          // 1:1); нужен факт автосоздания парного типа связи для журнала.
+          const rawProperties = args.properties ?? [];
+          for (const [index, item] of written.properties.entries()) {
             if (item.action === 'unchanged') continue;
             const prop = getNetworkProperty(ndb, item.id);
             if (prop === null) continue;
             if (item.action === 'created') {
               events.push({ type: 'property-registry.created', data: { property: prop } });
               activity.push({ kind: 'property', action: 'created', property: prop });
+              // Свойство-связь создаёт и парный тип связи (единый жизненный
+              // цикл, требование 09f692ff): побочно созданная сущность — своя
+              // `created`-строка, паритет с секцией `link_types[]` (ошибка
+              // a55ce14f, требование b0c7a57c).
+              if (
+                createsLinkTypeForProperty({
+                  value_type: rawProperties[index]?.value_type,
+                  config: rawProperties[index]?.config ?? null,
+                })
+              ) {
+                const pairTypeId = linkPropertyLinkTypeId(prop.config);
+                const pairType = pairTypeId === null ? null : getLinkType(ndb, pairTypeId);
+                if (pairType !== null) {
+                  activity.push({ kind: 'link-type', action: 'created', type: pairType });
+                }
+              }
             } else {
               events.push({
                 type: 'property-registry.updated',
