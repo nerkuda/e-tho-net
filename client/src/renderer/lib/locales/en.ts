@@ -2150,6 +2150,9 @@ export const en = {
   'reminder.groupDismiss': 'Dismiss all reminders of this group',
   'reminder.groupDismissQuestion': 'Dismiss all occurrences of the reminders in group "%1"?',
   'reminder.groupDismissDone': 'Occurrences dismissed: %1',
+  'reminder.skipOverdue': 'Skip all overdue…',
+  'reminder.skipOverdueQuestion': 'Skip all overdue reminder occurrences? Overdue occurrences: %1.',
+  'reminder.skipOverdueDone': 'Occurrences skipped: %1',
   /** Bulk command confirmation. */
   'tasks.bulkTitle': 'Bulk command',
   'tasks.bulkCancelQuestion': 'Cancel tasks in lines: %1? The lines become plain text.',

@@ -115,6 +115,7 @@ import {
   panelNeedsRefresh,
   planTaskBulk,
   reminderPanelRows,
+  reminderRowOverdue,
   replaceTaskLine,
   replaceTaskLineRange,
   setChecklistLineDone,
@@ -475,6 +476,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       reminderAction: (row, action, until) => void runReminderAction(row, action, until),
       reminderDone: (row) => void markReminderDone(row),
       reminderGroupDismiss: (title, rows) => void runReminderGroupDismiss(title, rows),
+      reminderGroupSkipOverdue: (rows) => void runReminderGroupSkipOverdue(rows),
       pickDate: (initial) => pickDate(initial),
       pickDateTime: (initialIso) => pickDateTime(initialIso),
       openDay: (day) => actions.openDay?.(day),
@@ -1832,21 +1834,12 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   }
 
   /**
-   * Групповая команда «Отменить все напоминания по группе»: убрать каждое
-   * вхождение строк группы. Ошибка одной строки не отменяет остальные.
+   * Убрать вхождения напоминаний по одному (dismiss по `occurrence_at`).
+   * Ошибка одной строки не отменяет остальные: строка могла исчезнуть или
+   * смениться между загрузкой панели и командой.
    */
-  async function runReminderGroupDismiss(
-    title: string,
-    rows: readonly ReminderPanelRow[],
-  ): Promise<void> {
-    if (rows.length === 0) return;
+  async function dismissReminderRows(rows: readonly ReminderPanelRow[]): Promise<number> {
     const networkId = requireNetworkId();
-    const confirmed = await confirmDialog(
-      t('reminder.groupDismiss'),
-      t('reminder.groupDismissQuestion', [title]),
-      true,
-    );
-    if (!confirmed || disposed) return;
     let removed = 0;
     for (const row of rows) {
       try {
@@ -1856,7 +1849,52 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
         // Строка могла исчезнуть/смениться между загрузкой и командой.
       }
     }
+    return removed;
+  }
+
+  /**
+   * Групповая команда «Отменить все напоминания по группе»: убрать каждое
+   * вхождение строк группы.
+   */
+  async function runReminderGroupDismiss(
+    title: string,
+    rows: readonly ReminderPanelRow[],
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    const confirmed = await confirmDialog(
+      t('reminder.groupDismiss'),
+      t('reminder.groupDismissQuestion', [title]),
+      true,
+    );
+    if (!confirmed || disposed) return;
+    const removed = await dismissReminderRows(rows);
     notice(t('reminder.groupDismissDone', [removed]));
+    await loadPanel();
+  }
+
+  /**
+   * Групповая команда «Пропустить все просроченные…» (ошибка `f3fc6756`,
+   * возврат заказчика 2026-12-06): убрать все просроченные вхождения строк
+   * группы, известные клиенту. «Просрочено» пересчитывается на СВЕЖИЙ момент
+   * (момент показа раньше начала местных суток) — непросроченные не трогаются,
+   * у повторяющегося напоминания будущие вхождения остаются. Подтверждение
+   * несёт число вхождений; итог — в статус-баре.
+   */
+  async function runReminderGroupSkipOverdue(
+    rows: readonly ReminderPanelRow[],
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    const todayStartMs = Date.parse(localDayStart(todayLocal()));
+    const overdue = rows.filter((row) => reminderRowOverdue(row, todayStartMs));
+    if (overdue.length === 0) return;
+    const confirmed = await confirmDialog(
+      t('reminder.skipOverdue'),
+      t('reminder.skipOverdueQuestion', [overdue.length]),
+      true,
+    );
+    if (!confirmed || disposed) return;
+    const removed = await dismissReminderRows(overdue);
+    notice(t('reminder.skipOverdueDone', [removed]));
     await loadPanel();
   }
 
