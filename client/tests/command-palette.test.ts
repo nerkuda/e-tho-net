@@ -1383,6 +1383,21 @@ describe('command-palette: область комментария по повер
     assert.equal(bold.available, true, 'в правке команда доступна');
     assert.deepEqual(bold.notes, [], 'пометок нет');
   });
+
+  it('в просмотре comment.edit доступен — это вход в правку (требование 2d32fa15)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    (globalThis as any).__commentField.focus();
+    (globalThis as any).__commentFieldMode = 'view';
+    const entries = buildPaletteEntries('', capturePaletteState('editor'));
+    const edit = entries.find((item) => item.id === 'comment.edit');
+    const bold = entries.find((item) => item.id === 'comment.bold');
+    assert.ok(edit !== undefined, 'F2-команда области видна в просмотре');
+    assert.equal(edit.available, true, 'вход в правку доступен из просмотра');
+    assert.deepEqual(edit.notes, [], 'без пометки «только при редактировании»');
+    assert.equal(bold?.available, false, 'прочие команды области в просмотре недоступны');
+    assert.deepEqual(bold?.notes, [t('commandPalette.commentEditOnly')], 'у них пометка правки');
+  });
 });
 
 describe('command-palette: поверхность команд редактора мысли (ревизия 2026-12-03, ошибка 908ab828)', () => {

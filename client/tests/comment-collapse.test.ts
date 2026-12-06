@@ -803,3 +803,89 @@ describe('сворачивание разделов комментария (edit
     assert.equal(storage.getItem('comment.collapse.net.comment:c1'), '["h2#1"]');
   });
 });
+
+describe('раздел просмотра под кареткой (задача 155b521c, требование 219fbabf)', () => {
+  /** Дерево просмотра: вступление, h2 с телом, в нём h3 с телом. */
+  async function decorated() {
+    installShim();
+    installStorage();
+    mod = (await import('../src/renderer/editor/comment-collapse.js')) as Module;
+    const view = new ShimElement('div');
+    const intro = new ShimElement('p');
+    const h2 = new ShimElement('h2');
+    const p1 = new ShimElement('p');
+    const h3 = new ShimElement('h3');
+    const p2 = new ShimElement('p');
+    view.append(intro, h2, p1, h3, p2);
+    const state = mod.createCommentCollapseState('net', 'comment:c1');
+    mod.decorateCommentView(view as unknown as HTMLElement, state);
+    return { view, intro, h2, p1, h3, p2, state };
+  }
+
+  it('заголовок и тело раздела; вложенный заголовок — самый вложенный', async () => {
+    const { view, h2, p1, h3, p2 } = await decorated();
+    const at = (node: unknown): string | null =>
+      mod.commentViewSectionAt(view as unknown as HTMLElement, node as never)?.id ?? null;
+    assert.equal(at(h2), 'h2#1', 'каретка на заголовке — его раздел');
+    assert.equal(at(p1), 'h2#1', 'тело до вложенного заголовка — внешний раздел');
+    assert.equal(at(h3), 'h3#1', 'вложенный заголовок — свой раздел');
+    assert.equal(at(p2), 'h3#1', 'тело вложенного — самый вложенный раздел');
+  });
+
+  it('текст до первого заголовка и пустой просмотр — раздела нет', async () => {
+    const { view, intro } = await decorated();
+    assert.equal(
+      mod.commentViewSectionAt(view as unknown as HTMLElement, intro as never),
+      null,
+      'текст до первого заголовка — не раздел',
+    );
+    assert.equal(
+      mod.commentViewSectionAt(view as unknown as HTMLElement, null),
+      null,
+      'без узла каретки раздела нет',
+    );
+    const empty = new ShimElement('div');
+    assert.equal(
+      mod.commentViewSectionAt(empty as unknown as HTMLElement, empty as never),
+      null,
+      'пустой просмотр — раздела нет',
+    );
+  });
+
+  it('уже свёрнутый раздел находится: повторное переключение идемпотентно', async () => {
+    const { view, p1, state } = await decorated();
+    state.setCollapsed('h2#1', true);
+    mod.decorateCommentView(view as unknown as HTMLElement, state);
+    const hit = mod.commentViewSectionAt(view as unknown as HTMLElement, p1 as never);
+    assert.equal(hit?.id, 'h2#1', 'свёрнутый раздел остаётся разделом под кареткой');
+    assert.equal(hit?.state.isCollapsed('h2#1'), true, 'состояние то же, что у кнопки');
+  });
+
+  it('раздел блока трансклюзии — своё состояние, внешний блок — раздела контейнера', async () => {
+    installShim();
+    installStorage();
+    mod = (await import('../src/renderer/editor/comment-collapse.js')) as Module;
+    const view = new ShimElement('div');
+    const h2 = new ShimElement('h2');
+    const block = new ShimElement('div', 'md-transclusion');
+    block.dataset['transclusionSource'] = 'src-1';
+    const innerH3 = new ShimElement('h3');
+    const innerP = new ShimElement('p');
+    block.append(innerH3, innerP);
+    view.append(h2, block);
+    const outerState = mod.createCommentCollapseState('net', 'comment:c1');
+    const innerState = mod.createCommentCollapseState('net', 'comment:c1#src-1');
+    mod.decorateCommentView(
+      view as unknown as HTMLElement,
+      outerState,
+      (path) => (path.join('#') === 'src-1' ? innerState : outerState),
+    );
+    const inside = mod.commentViewSectionAt(view as unknown as HTMLElement, innerP as never);
+    assert.equal(inside?.id, 'h3#1', 'внутри блока — раздел его области');
+    assert.equal(inside?.state, innerState, 'состояние блока, а не контейнера');
+    const blockHit = mod.commentViewSectionAt(view as unknown as HTMLElement, block as never);
+    assert.equal(blockHit?.id, 'h2#1', 'сам блок — раздел контейнера');
+    assert.equal(blockHit?.state, outerState);
+    assert.equal(outerState.isCollapsed('h3#1'), false, 'состояния не перепутаны');
+  });
+});

@@ -18,6 +18,7 @@
 import { EditorView } from '@codemirror/view';
 import type { Attachment, Comment, MentionsScanThought } from '@etn/shared';
 import {
+  MD_SOURCE_START_ATTR,
   parseTransclusions,
   renderMarkdown,
   sourceOffsetFromCaret,
@@ -76,6 +77,7 @@ import { showInsertImageDialog, type InsertResourceResult } from './insert-image
 import {
   collapseScopeExtension,
   commentCollapseExtension,
+  commentViewSectionAt,
   createCommentCollapseState,
   decorateCommentView,
   transclusionCollapseOwnerKey,
@@ -599,6 +601,124 @@ export function isBlankViewSelection(view: HTMLElement): boolean {
 }
 
 /**
+ * Начало НЕПУСТОГО текстового выделения просмотра (задача 155b521c,
+ * требование 219fbabf): при выделении через несколько разделов действия идут
+ * на раздел в начале. Пустое, пробельное или внешнее выделение считается
+ * отсутствующим — `null`. Сравнение концов — по порядку документа; шим без
+ * `compareDocumentPosition` оставляет якорь выделения.
+ */
+export function commentViewSelectionStart(view: HTMLElement): Node | null {
+  const doc = (view.ownerDocument ?? (globalThis as { document?: Document }).document) as
+    | Document
+    | undefined;
+  const selection = doc?.getSelection?.() ?? null;
+  if (selection === null || selection.rangeCount === 0) return null;
+  if (isBlankViewSelection(view)) return null;
+  const anchor = selection.anchorNode;
+  const focus = selection.focusNode;
+  if (anchor === null || focus === null) return null;
+  if (!view.contains(anchor) || !view.contains(focus)) return null;
+  if (anchor === focus) return anchor;
+  const cmp = (anchor as unknown as { compareDocumentPosition?: (other: Node) => number })
+    .compareDocumentPosition;
+  const position = typeof cmp === 'function' ? cmp.call(anchor, focus) : 0;
+  // DOCUMENT_POSITION_FOLLOWING (4): focus идёт после anchor — начало у anchor.
+  return (position & 4) !== 0 ? anchor : focus;
+}
+
+/** Верхний/самый внешний блок трансклюзии для узла просмотра; `null` — вне блоков. */
+function outermostTransclusionElement(node: Node | null): HTMLElement | null {
+  if (node === null) return null;
+  const start =
+    node.nodeType === 1 ? (node as HTMLElement) : (node.parentElement as HTMLElement | null);
+  if (start === null) return null;
+  let outer: HTMLElement | null = null;
+  let current: HTMLElement | null = start;
+  while (current !== null) {
+    if (typeof current.classList?.contains === 'function' && current.classList.contains(TRANSCLUSION_BLOCK_CLASS)) {
+      outer = current;
+    }
+    current = current.parentElement ?? null;
+  }
+  return outer;
+}
+
+/**
+ * Первый видимый блок просмотра (задача 155b521c, требование 2d32fa15): блок,
+ * верхняя граница которого попадает в видимую часть поля; поле не видно или не
+ * прокручено — первый блок. Блоки — элементы разметки единого рендерера
+ * `data-md-start`; вложенный блок трансклюзии считается своим внешним блоком
+ * (ошибка 23570aef) — вызывающий поднимается к нему сам. `null` — блоков нет
+ * (пустой комментарий/плейсхолдер).
+ */
+export function firstVisibleCommentBlock(view: HTMLElement): HTMLElement | null {
+  const blocks = Array.from(
+    view.querySelectorAll<HTMLElement>(`[${MD_SOURCE_START_ATTR}]`),
+  );
+  const first = blocks[0] ?? null;
+  if (first === null) return null;
+  const rect = view.getBoundingClientRect();
+  if (rect.height <= 0) return first;
+  const win = (globalThis as { window?: { innerHeight?: number } }).window;
+  const viewport = typeof win?.innerHeight === 'number' ? win.innerHeight : 0;
+  const visibleTop = Math.max(rect.top, 0);
+  const visibleBottom = Math.min(
+    rect.top + rect.height,
+    viewport > 0 ? viewport : rect.top + rect.height,
+  );
+  if (visibleBottom <= visibleTop) return first;
+  for (const block of blocks) {
+    const top = block.getBoundingClientRect().top;
+    if (top >= visibleTop && top < visibleBottom) return block;
+  }
+  return first;
+}
+
+/**
+ * Узел-каретка просмотра для Ctrl+↑/↓: начало непустого выделения; без
+ * выделения — первый видимый блок (вложенная трансклюзия — её внешний блок).
+ * `null` — ни выделения, ни блоков: раздел не определяется.
+ */
+export function commentViewSectionPoint(view: HTMLElement): Node | null {
+  const start = commentViewSelectionStart(view);
+  if (start !== null) return start;
+  const block = firstVisibleCommentBlock(view);
+  if (block === null) return null;
+  return outermostTransclusionElement(block) ?? block;
+}
+
+/**
+ * Позиция входа F2 «Правка на той же позиции» (требование 2d32fa15): непустое
+ * выделение — диапазон исходника через `sourceMap`/`viewMap`; иначе первый
+ * видимый блок — схлопнутая каретка на его позиции. Вложенный блок
+ * трансклюзии даёт позицию ВНЕШНЕЙ ссылки в `md` (ошибка 23570aef). `undefined`
+ * — позиции нет (пустой комментарий, разметки нет): поле входит в правку
+ * прежним запасным путём (каретка в конец).
+ */
+export function commentViewEntrySelection(
+  view: HTMLElement,
+  viewMap: ViewOffsetMap | null,
+  md: string,
+): MdSourceSelection | undefined {
+  if (commentViewSelectionStart(view) !== null) {
+    const range = viewSelectionToSourceRange(view, viewMap);
+    if (range !== undefined) return range;
+  }
+  const block = firstVisibleCommentBlock(view);
+  if (block === null) return undefined;
+  const outer = outermostTransclusionElement(block);
+  if (outer !== null) {
+    const refStart = outerRefStartFromDom(outer, md);
+    return refStart === null ? undefined : { anchor: refStart, head: refStart };
+  }
+  const raw = block.getAttribute(MD_SOURCE_START_ATTR);
+  const start = raw === null ? Number.NaN : Number.parseInt(raw, 10);
+  if (!Number.isFinite(start)) return undefined;
+  const source = viewMap === null ? start : mapViewOffsetToSource(viewMap, start);
+  return source === null ? undefined : { anchor: source, head: source };
+}
+
+/**
  * Узлы выделения документа просмотра, оба конца которого внутри поля.
  * `null` — выделения нет или оно выходит за пределы поля.
  */
@@ -1049,6 +1169,25 @@ export function createMarkdownField(opts: {
     );
 
   /**
+   * Ctrl+↑/↓ в ПРОСМОТРЕ (задача 155b521c, требование 219fbabf): раздел под
+   * кареткой просмотра переключается в том же состоянии `comment-collapse`,
+   * что и кнопка-индикатор; повторное нажатие идемпотентно. `false` — раздела
+   * нет (текст до первого заголовка, пустой комментарий): событие не
+   * перехватывается. В правке сюда не приходим — там CM6-путь
+   * `toggleCollapseAtCaret` под кареткой редактора.
+   */
+  const toggleCommentViewSection = (mode: 'fold' | 'unfold'): boolean => {
+    const section = commentViewSectionAt(view, commentViewSectionPoint(view));
+    if (section === null) return false;
+    const next = mode === 'fold';
+    if (section.state.isCollapsed(section.id) !== next) {
+      section.state.setCollapsed(section.id, next);
+      decorateCommentView(view, collapseState, collapseScopeFor);
+    }
+    return true;
+  };
+
+  /**
    * Панель поиска и замены поля (0.12.1, задача 045f98db): открывается по
    * Ctrl+F и в просмотре, и в правке, замена — только в правке.
    */
@@ -1064,6 +1203,80 @@ export function createMarkdownField(opts: {
   });
 
   /**
+   * Снимок прокрутки просмотра на входе в правку и флаг возврата (задача
+   * 155b521c, требование b8a8420f): после Ctrl+Enter/Esc просмотр обязан
+   * остаться на той же экранной позиции, фокус — в поле просмотра, без
+   * программного выделения. Клик вне поля (явный жест выхода) фокус не
+   * возвращает — флаг ставит только `finishEdit`.
+   */
+  let editScrollSnapshot: { element: HTMLElement; top: number } | null = null;
+  let restoreViewAfterEdit = false;
+
+  /** Скроллер просмотра: сам `.md-field-view` в fill-оболочке либо предок. */
+  const captureViewScroll = (): { element: HTMLElement; top: number } => {
+    let node: HTMLElement | null = view;
+    while (node !== null) {
+      const computed = (globalThis as { getComputedStyle?: (el: Element) => CSSStyleDeclaration })
+        .getComputedStyle;
+      const overflow = computed === undefined ? '' : computed(node).overflowY;
+      if (
+        (overflow === 'auto' || overflow === 'scroll') &&
+        node.scrollHeight > node.clientHeight
+      ) {
+        return { element: node, top: node.scrollTop };
+      }
+      node = node.parentElement;
+    }
+    return { element: view, top: view.scrollTop };
+  };
+
+  /**
+   * Снимает выделение, оставшееся в скрытой области правки. CodeMirror после
+   * `applyEdit` (Tab/Shift+Tab) оставляет выделение на изменённой строке; после
+   * `showView` область скрыта, но `window.getSelection()` продолжает указывать
+   * внутрь неё — возврат в просмотр обязан не оставлять программного выделения
+   * (требование b8a8420f). Чужое выделение вне поля не трогаем.
+   */
+  const clearFieldSelection = (): void => {
+    const doc = (globalThis as { document?: Document }).document;
+    const selection = doc?.getSelection?.() ?? null;
+    if (selection === null || selection.rangeCount === 0) return;
+    const anchor = selection.anchorNode;
+    if (anchor !== null && root.contains(anchor)) selection.removeAllRanges();
+  };
+
+  /**
+   * Переводит фокус в просмотр без программного выделения и без прокрутки.
+   * `preventScroll` обязателен: позицию восстанавливает снимок, а фокус иначе
+   * подтянул бы поле к началу.
+   */
+  const focusViewElement = (): void => {
+    clearFieldSelection();
+    const target = view as HTMLElement & { focus?: (options?: FocusOptions) => void };
+    if (typeof target.focus !== 'function') return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
+    }
+  };
+
+  /**
+   * Возвращает прокрутку просмотра и фокус в поле (без выделения) после
+   * перерисовки `paintView`. Только поле комментария: прочие markdown-поля
+   * жест выхода не меняют.
+   */
+  const applyViewRestore = (): void => {
+    if (!restoreViewAfterEdit) return;
+    restoreViewAfterEdit = false;
+    if (opts.commentContext === undefined) return;
+    const snapshot = editScrollSnapshot;
+    editScrollSnapshot = null;
+    if (snapshot !== null) snapshot.element.scrollTop = snapshot.top;
+    focusViewElement();
+  };
+
+  /**
    * Явный выход из правки — Ctrl+Enter, кнопка «Записать», Esc (в т.ч. из
    * вложенного блока). Единое правило (ошибки `ea9c76d3`/`e2c6c66c`/`0cb75868`):
    * решение о коммите принимается ЗДЕСЬ, а не по `focusout`; `blur()` только
@@ -1072,8 +1285,14 @@ export function createMarkdownField(opts: {
    */
   const finishEdit = (cancel: boolean): void => {
     cancelled = cancel;
+    restoreViewAfterEdit = true;
     commitOrRevert();
     editor?.blur();
+    // `blur()` редактора снимает фокус в body ПОСЛЕ `applyViewRestore`:
+    // `commitOrRevert` уже вернул фокус в просмотр, но `contentDOM.blur()`
+    // обнуляет `activeElement`. Поэтому фокус в поле возвращается ещё раз —
+    // уже после отпускания редактора (требование b8a8420f).
+    if (!editing && opts.commentContext !== undefined) focusViewElement();
   };
 
   /**
@@ -1150,11 +1369,25 @@ export function createMarkdownField(opts: {
       }
       if (command === 'comment.findNext') return search.next();
       if (command === 'comment.findPrevious') return search.previous();
-      if (command === 'comment.edit') {
-        // Вход в правку кнопкой под полем — тот же путь, что и двойной клик
-        // (элемент a0e5bc2e). Действует в просмотре; в правке не нужен.
+      // Ctrl+↑/↓ в просмотре (задача 155b521c, требование 219fbabf): сворачивают
+      // и разворачивают раздел под кареткой просмотра. В правке — не наша ветка:
+      // CM6-путь `comment.fold`/`comment.unfold` действует под кареткой редактора.
+      if (command === 'comment.fold') {
         if (editing) return false;
-        showEdit();
+        return toggleCommentViewSection('fold');
+      }
+      if (command === 'comment.unfold') {
+        if (editing) return false;
+        return toggleCommentViewSection('unfold');
+      }
+      if (command === 'comment.edit') {
+        // Вход в правку кнопкой под полем или F2 — один путь (элемент a0e5bc2e).
+        // F2 в правке поглощается контекстом поля (`true`): иначе событие
+        // проваливается в `editor.editCurrent` (требование b8a8420f).
+        if (editing) return true;
+        // «Та же позиция» (требование 2d32fa15): выделение или первый видимый
+        // блок; пустой комментарий — прежний запасной путь (каретка в конец).
+        showEdit(undefined, commentViewEntrySelection(view, viewMap, currentMd));
         return true;
       }
       if (!editing || editor === null) return false;
@@ -1399,6 +1632,9 @@ export function createMarkdownField(opts: {
       const ph = el('div', 'md-field-placeholder', opts.placeholder);
       view.append(ph);
     }
+    // Возврат прокрутки/фокуса после явного выхода из правки (задача 155b521c):
+    // делается после отрисовки, когда высоты просмотра восстановлены.
+    applyViewRestore();
   };
 
   const renderView = (): void => {
@@ -1934,6 +2170,12 @@ export function createMarkdownField(opts: {
   ): void => {
     // Чужой захват: правка не начинается, текст остаётся доступен в просмотре.
     if (!editing && opts.beforeEdit !== undefined && !opts.beforeEdit()) return;
+    if (!editing) {
+      // Вход с просмотра: запоминаем экранную позицию чтения и снимаем чужой
+      // флаг возврата (клик вне поля фокус не возвращает).
+      editScrollSnapshot = captureViewScroll();
+      restoreViewAfterEdit = false;
+    }
     if (md !== undefined) currentMd = md;
     view.classList.add('hidden');
     area.classList.remove('hidden');

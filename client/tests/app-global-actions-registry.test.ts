@@ -634,6 +634,49 @@ describe('условия состояния — в enabled записей, а н
     assert.equal(runAction('thought.jumpToDiary'), true, 'переход к дневнику исполнен');
   });
 
+  it('F6/Shift+F6 молчат в правке комментария и остаются глобальными в строке задачи (b8a8420f)', async () => {
+    const { registry, runAction } = await installApp();
+    const panels = await import('../src/renderer/lib/ui/panel-nav.js');
+    panels.panelNavInternals.reset();
+    const root = new ShimElement('div', 'editor-panel');
+    panels.declarePanel({
+      id: 'workspace.editor',
+      labelKey: 'action.scope.global',
+      root: root as unknown as HTMLElement,
+      caretContainerId: null,
+    });
+    const doc = (globalThis as any).document as Record<string, unknown>;
+    const body = doc['body'] as ShimElement;
+
+    assert.equal(registry.isActionAvailable('panel.next'), true, 'на панелях F6 доступен');
+    assert.equal(registry.isActionAvailable('panel.prev'), true, 'и Shift+F6 доступен');
+
+    // Правка постоянного комментария: корень поля помечен реестром источника
+    // (`data-etn-comment-field`) и классом правки; активен его CM6-редактор.
+    const comment = new ShimElement('div', 'md-field md-field--editing');
+    comment.setAttribute('data-etn-comment-field', '1');
+    const commentContent = new ShimElement('div', 'cm-content');
+    comment.append(commentContent);
+    body.append(comment);
+    doc['activeElement'] = commentContent;
+    assert.equal(registry.isActionAvailable('panel.next'), false, 'в правке комментария F6 снят');
+    assert.equal(registry.isActionAvailable('panel.prev'), false, 'Shift+F6 снят');
+    assert.equal(runAction('panel.next'), false, 'нажатие не перехвачено — жест остаётся полю');
+
+    // Строка задачи — тоже md-поле в правке, но БЕЗ атрибута реестра: признак
+    // режима не должен строиться по `.cm-content`/`.md-field--editing`.
+    const task = new ShimElement('div', 'md-field md-field--editing');
+    const taskContent = new ShimElement('div', 'cm-content');
+    task.append(taskContent);
+    body.append(task);
+    doc['activeElement'] = taskContent;
+    assert.equal(registry.isActionAvailable('panel.next'), true, 'строка задачи не снимает F6');
+    assert.equal(runAction('panel.next'), true, 'F6 снова перехвачен панельным уровнем');
+
+    doc['activeElement'] = null;
+    assert.equal(registry.isActionAvailable('panel.next'), true, 'без фокуса — по панелям');
+  });
+
   it('панель выбора сети и заглушка «нет доступа» закрывают зум, на карте — исполняют', async () => {
     const { store, runAction } = await installApp();
     store.update({ ...liveMapState('cursor-1'), pickerOpen: true } as any);

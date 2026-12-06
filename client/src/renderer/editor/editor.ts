@@ -132,6 +132,7 @@ import {
 import { rowSplitter } from './splitter.js';
 import { applyTabGroupClamp, setClampRoot } from './list-heights.js';
 import { registerCommentSections } from './comments.js';
+import { isCommentFieldFocused } from './comment-source.js';
 import { registerEditorTasksSection } from './tasks-panel.js';
 import { openAttachmentsAddDialog, registerAttachmentsTab } from './attachments.js';
 import { registerPropertiesGroup } from './properties.js';
@@ -1578,27 +1579,23 @@ function isEditorInputField(node: HTMLElement | null): boolean {
   return (node.tagName ?? '').toLowerCase() === 'select';
 }
 
-/** Открыт ли режим правки комментария (F2 там принадлежит правке). */
-function commentEditMode(): boolean {
-  const active = (globalThis as { document?: Document }).document?.activeElement ?? null;
-  return (
-    active instanceof HTMLElement && active.closest('.md-field--editing') !== null
-  );
-}
-
 /**
  * «Править текущий» (требование 1a4dbd86, задача d4286655): F2 исполняет
  * действие правки элемента с фокусом. Строки списков и таблиц активируются
  * швом контейнера (`activateNavAt` — то же, что Enter); поля ввода уже в правке,
  * заголовок группы и кнопка вкладки живут Space/Enter. Нажатие всегда
- * поглощается, чтобы не уйти глобальным командам; под модальным диалогом и в
- * правке комментария команда молчит (`false` — событие не гасится).
+ * поглощается, чтобы не уйти глобальным командам; под модальным диалогом команда
+ * молчит (`false` — событие не гасится).
  */
 function editorCommandEditCurrent(): boolean {
   // Модальность: действие локальное, `modalBlocked` диспетчера его не ловит.
   if (hasOpenDialog()) return false;
-  // Режим правки комментария — собственные назначения (требование b8a8420f).
-  if (commentEditMode()) return false;
+  // F2 внутри поля комментария — собственное назначение поля (требования
+  // b8a8420f и 2d32fa15): в просмотре `comment.edit` входит в правку «на той же
+  // позиции», в правке поглощается. Признак — фокус в поле-комментарии ЛЮБОГО
+  // режима, а не только правки: фокус всплывает от поля к панели редактора, и её
+  // контекст ложится выше по стеку — без уступки F2 проваливается сюда.
+  if (isCommentFieldFocused()) return false;
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   if (active === null) return false;
   if (isEditorInputField(active)) return true;

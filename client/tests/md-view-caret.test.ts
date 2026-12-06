@@ -58,6 +58,9 @@ function shimDom(): void {
 shimDom();
 const {
   buildExpandedSourceMap,
+  commentViewEntrySelection,
+  commentViewSelectionStart,
+  firstVisibleCommentBlock,
   mapViewOffsetToSource,
   outerRefStartForNested,
   sourceRangeFromSelection,
@@ -666,5 +669,130 @@ describe('двойной клик по пустому месту: каретка
     );
 
     assert.deepEqual(viewSelectionToSourceRange(view, null), { anchor: start + 2, head: start + 2 });
+  });
+});
+
+/* ------------------------------------------------------------------------- *
+ * F2 «на той же позиции» и Ctrl+↑/↓: узел каретки просмотра (задача 155b521c)
+ * ------------------------------------------------------------------------- */
+
+describe('позиция входа F2 из просмотра комментария (155b521c, 2d32fa15)', () => {
+  /** Блок разметки единого рендерера: `data-md-start` + прямоугольник. */
+  function viewBlock(start: number, top: number, extra: Record<string, unknown> = {}): any {
+    return {
+      nodeType: 1,
+      getAttribute: (name: string) => (name === MD_SOURCE_START_ATTR ? String(start) : null),
+      getBoundingClientRect: () => ({
+        left: 0,
+        top,
+        right: 100,
+        bottom: top + 10,
+        width: 100,
+        height: 10,
+      }),
+      classList: { contains: () => false },
+      parentElement: null,
+      ...extra,
+    };
+  }
+
+  /** Просмотр с блоками, необязательным выделением и прямоугольником. */
+  function plainView(
+    blocks: any[],
+    selection: any = null,
+    rect: { top: number; height: number } = { top: 100, height: 50 },
+  ): any {
+    return {
+      ownerDocument: { getSelection: () => selection },
+      querySelectorAll: () => blocks,
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: rect.top,
+        right: 100,
+        bottom: rect.top + rect.height,
+        width: 100,
+        height: rect.height,
+      }),
+      scrollTop: 0,
+      clientHeight: rect.height,
+      contains: () => true,
+    };
+  }
+
+  it('без выделения — первый ВИДИМЫЙ блок; поле не видно — первый блок', () => {
+    const first = viewBlock(10, 0);
+    const visible = viewBlock(50, 120);
+    const view = plainView([first, visible]);
+    assert.equal(firstVisibleCommentBlock(view), visible, 'верхняя граница в видимой части');
+    assert.deepEqual(commentViewEntrySelection(view, null, ''), { anchor: 50, head: 50 });
+
+    const hidden = plainView([first, visible], null, { top: 0, height: 0 });
+    assert.equal(firstVisibleCommentBlock(hidden), first, 'поле не видно — первый блок');
+  });
+
+  it('пробельное выделение считается отсутствующим и даёт первый видимый блок', () => {
+    const first = viewBlock(10, 0);
+    const visible = viewBlock(50, 120);
+    const blank = {
+      rangeCount: 1,
+      anchorNode: first,
+      focusNode: first,
+      anchorOffset: 0,
+      focusOffset: 3,
+      isCollapsed: false,
+      toString: () => '   ',
+    };
+    const view = plainView([first, visible], blank);
+    assert.equal(commentViewSelectionStart(view), null, 'пробельное выделение — не каретка');
+    assert.deepEqual(commentViewEntrySelection(view, null, ''), { anchor: 50, head: 50 });
+  });
+
+  it('непустое выделение переводится в диапазон исходника', () => {
+    const start = 30;
+    const block = expandedBlock(start, 'слово');
+    const view: any = {
+      ...viewWithSelection(
+        { node: block.childNodes[0], offset: 1 },
+        { node: block.childNodes[0], offset: 4 },
+        true,
+        'лов',
+      ),
+      querySelectorAll: () => [block],
+      getBoundingClientRect: () => ({ top: 0, bottom: 20, height: 20, left: 0, right: 100 }),
+      scrollTop: 0,
+      clientHeight: 20,
+    };
+    assert.deepEqual(commentViewEntrySelection(view, null, ''), {
+      anchor: start + 1,
+      head: start + 4,
+    });
+  });
+
+  it('первый видимый блок внутри трансклюзии даёт позицию внешней ссылки', () => {
+    const source = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const md = `Перед блоком.\n\n![[#${source}]]\n\nПосле.\n`;
+    const outer: any = {
+      nodeType: 1,
+      getAttribute: (name: string) =>
+        name === 'data-transclusion-source'
+          ? source
+          : name === 'data-transclusion-depth'
+            ? '1'
+            : null,
+      classList: { contains: (name: string) => name === 'md-transclusion' },
+      parentElement: null,
+    };
+    const inner = viewBlock(0, 0, { parentElement: outer });
+    const view = plainView([inner]);
+    assert.deepEqual(commentViewEntrySelection(view, null, md), {
+      anchor: md.indexOf('![['),
+      head: md.indexOf('![['),
+    });
+  });
+
+  it('пустой комментарий — позиции нет (запасной путь «каретка в конец»)', () => {
+    const view = plainView([]);
+    assert.equal(firstVisibleCommentBlock(view), null);
+    assert.equal(commentViewEntrySelection(view, null, ''), undefined);
   });
 });

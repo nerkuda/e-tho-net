@@ -37,3 +37,35 @@ export function commentSourceForField(root: HTMLElement | null): CommentSource |
   if (root === null) return null;
   return fieldSources.get(root) ?? null;
 }
+
+/** Активный элемент внутри поля-комментария (правка или просмотр) либо `null`. */
+function activeCommentField(): Element | null {
+  const doc = (globalThis as { document?: Document }).document;
+  const active = doc?.activeElement ?? null;
+  if (active === null || typeof active.closest !== 'function') return null;
+  return active.closest(`[${COMMENT_FIELD_ATTR}]`);
+}
+
+/**
+ * Фокус внутри поля комментария в ЛЮБОМ режиме (просмотр и правка). Нужен
+ * владельцу F2 (`editor.editCurrent`, задача 155b521c): жест принадлежит полю —
+ * в просмотре `comment.edit` входит в правку, в правке поглощается. Без этого
+ * контекст панели редактора, положенный выше по стеку (фокус всплывает от поля
+ * к панели), забирал F2 себе и в просмотре, и в правке.
+ */
+export function isCommentFieldFocused(): boolean {
+  return activeCommentField() !== null;
+}
+
+/**
+ * Активен ли режим правки поля комментария (требование b8a8420f, задача
+ * 155b521c). Предикат для записей реестра и панельной навигации: F6 и F2 в
+ * правке комментария молчат. Признак — фокус внутри корня поля-комментария с
+ * классом `md-field--editing`, а НЕ любой `.cm-content`: строка задачи и
+ * вложенные редакторы трансклюзий не комментарии и панельную навигацию
+ * сохраняют (требование 7cf92fd8).
+ */
+export function isCommentFieldEditing(): boolean {
+  const field = activeCommentField();
+  return field !== null && field.classList.contains('md-field--editing');
+}

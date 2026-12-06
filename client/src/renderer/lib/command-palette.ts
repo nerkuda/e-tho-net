@@ -381,11 +381,13 @@ function availabilityOf(
   }
   // Команды области комментария (ошибка a0086529): на поверхности с областью
   // они видны, но исполняются только в правке; вне правки — недоступны с
-  // позитивной подписью про редактирование.
+  // позитивной подписью про редактирование. Исключение — вход в правку:
+  // `comment.edit` доступен и в просмотре, это его штатное действие (F2/кнопка,
+  // требование 2d32fa15, задача 155b521c).
   if (action.scope === COMMENT_ACTION_SCOPE) {
-    return state.commentEditing
-      ? { available: true, note: null }
-      : { available: false, note: t('commandPalette.commentEditOnly') };
+    if (state.commentEditing) return { available: true, note: null };
+    if (action.id === 'comment.edit') return { available: true, note: null };
+    return { available: false, note: t('commandPalette.commentEditOnly') };
   }
   if (!state.stack.includes(action.scope)) {
     return {

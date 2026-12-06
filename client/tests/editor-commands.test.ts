@@ -293,8 +293,29 @@ describe('F2 «Править текущий»: маршрутизация и м
 
     // Правка комментария: F2 принадлежит полю правки (требование b8a8420f);
     // команда возвращает false — событие не гасится и не проваливается сюда.
-    doc.activeElement = new ShimElement('div', 'md-field--editing');
+    // Признак режима — корень поля-комментария с атрибутом реестра
+    // `data-etn-comment-field`, а не любой `.cm-content`/`md-field--editing`.
+    const commentEdit = new ShimElement('div', 'md-field--editing');
+    commentEdit.setAttribute('data-etn-comment-field', '1');
+    doc.activeElement = commentEdit;
     assert.equal(handler(), false, 'в режиме правки комментария F2 не наша');
+
+    // Просмотр комментария — тоже назначение поля (требование 2d32fa15):
+    // `comment.edit` входит в правку, а контекст панели редактора лежит выше в
+    // стеке (фокус всплывает от поля к панели) и обязан уступить.
+    const commentView = new ShimElement('div', 'md-field');
+    commentView.setAttribute('data-etn-comment-field', '1');
+    const commentViewBody = new ShimElement('div', 'md-field-view');
+    commentView.append(commentViewBody);
+    doc.activeElement = commentViewBody;
+    assert.equal(handler(), false, 'в просмотре комментария F2 — поле, не редактор');
+
+    // Строка задачи — md-поле в правке БЕЗ атрибута реестра: F2 остаётся
+    // командой редактора (поглощается, как было).
+    const taskField = new ShimElement('div', 'md-field--editing');
+    doc.activeElement = taskField;
+    assert.equal(handler(), true, 'строка задачи не забирает F2 у редактора');
+
     assert.equal(hasOpenDialog(), false, 'диалогов нет — проверка не вакуумная');
 
     // Модальный диалог: модальность приоритетна, команда молчит — проверяется

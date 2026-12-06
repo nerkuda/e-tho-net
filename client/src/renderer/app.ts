@@ -57,6 +57,7 @@ import {
   resetPanelLevel,
 } from './lib/ui/panel-nav.js';
 import type { PanelId } from './lib/ui/panel-nav.js';
+import { isCommentFieldEditing } from './editor/comment-source.js';
 import {
   revealThoughtCommentInEditor,
   revealThoughtDiaryInEditor,
@@ -1410,8 +1411,11 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     class: 'navigation',
     defaultChords: ['F6'],
     // На экране без объявленных панелей F6 не перехватывается (и палитра
-    // показывает действие неактивным), требование dbd411e1.
-    enabled: hasPanels,
+    // показывает действие неактивным), требование dbd411e1. В режиме правки
+    // комментария F6 молчит — собственные назначения поля (требование
+    // b8a8420f, задача 155b521c): предикат по корню поля-комментария, не по
+    // `.cm-content` (строка задачи и вложенные редакторы сохраняют F6).
+    enabled: () => hasPanels() && !isCommentFieldEditing(),
   },
   {
     id: 'panel.prev',
@@ -1420,7 +1424,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
     defaultChords: ['Shift+F6'],
-    enabled: hasPanels,
+    enabled: () => hasPanels() && !isCommentFieldEditing(),
   },
   // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
   // Ctrl+W — глобальное действие, всегда с подтверждением (модальный диалог,
