@@ -146,6 +146,24 @@ function seedLinkTypeWithEdges(
   return { linkTypeId: linkType.id, propertyId: pair.property.id, linkIds };
 }
 
+/** Строка журнала активности — минимум для проверок (требование b0c7a57c). */
+interface ActivityDbRow {
+  action: string;
+  entity_type: string;
+  entity_id: string;
+}
+
+/**
+ * Весь журнал активности сети в порядке вставки. Журнал не ветвится по слоям
+ * и живёт в одной таблице `data.db`, поэтому хватает базового соединения
+ * (тот же приём — `mcp-activity.test.ts`).
+ */
+function allActivityRows(ctx: McpTestContext): ActivityDbRow[] {
+  return openNetworkDb(ctx.dataDir, ctx.networkId)
+    .prepare('SELECT action, entity_type, entity_id FROM activity_log ORDER BY rowid ASC')
+    .all() as ActivityDbRow[];
+}
+
 describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, () => {
   it('creates thought_type + link_type + property + type_properties in one batch via ref', async () => {
     const ctx = await buildMcpContext();
@@ -703,6 +721,168 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
         assert.equal(secondData.thought_types[0]?.version, firstTaskVersion);
         assert.equal(secondData.properties[0]?.version, firstPropVersion);
         assert.equal(secondData.type_properties[0]?.version, firstTpVersion);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Регрессия ошибки ee1146c9: обновления типа мысли, типа связи и свойства
+  // реестра через `etn.ontology.write` не попадали в журнал активности —
+  // записи были только о создании (требование b0c7a57c: одна строка на
+  // каждую изменённую сущность, как у REST-роутов PATCH).
+  it('пишет в журнал активности обновление типа мысли, типа связи и свойства (ee1146c9)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_types: [{ ref: 'tt', name: 'задача-журнал', description: 'до' }],
+            link_types: [
+              {
+                ref: 'lt',
+                name_forward: 'связь-журнал',
+                name_reverse: 'связь-журнал-обр',
+                description: 'до',
+              },
+            ],
+            properties: [{ ref: 'p', name: 'свойство-журнал', value_type: 'text', description: 'до' }],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const created = toolJson<OntologyWriteResult>(create);
+        const typeId = created.thought_types[0]!.id;
+        const linkTypeId = created.link_types[0]!.id;
+        const propertyId = created.properties[0]!.id;
+
+        // Контроль: создание тех же сущностей журналируется (как и раньше).
+        const rowsAfterCreate = allActivityRows(ctx);
+        const hasCreated = (entityType: string, entityId: string): boolean =>
+          rowsAfterCreate.some(
+            (r) => r.entity_type === entityType && r.entity_id === entityId && r.action === 'created',
+          );
+        assert.equal(hasCreated('thought_type', typeId), true, 'created thought_type row');
+        assert.equal(hasCreated('link_type', linkTypeId), true, 'created link_type row');
+        assert.equal(hasCreated('property', propertyId), true, 'created property row');
+
+        const beforeUpdate = rowsAfterCreate.length;
+        const updateArgs = {
+          network_id: ctx.networkId,
+          thought_types: [{ id: typeId, description: 'после' }],
+          link_types: [{ id: linkTypeId, description: 'после' }],
+          properties: [{ id: propertyId, description: 'после' }],
+        };
+        const update = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: updateArgs,
+        });
+        assert.equal(update.isError, undefined, toolText(update));
+        const updated = toolJson<OntologyWriteResult>(update);
+        assert.equal(updated.thought_types[0]?.action, 'updated');
+        assert.equal(updated.link_types[0]?.action, 'updated');
+        assert.equal(updated.properties[0]?.action, 'updated');
+
+        const updateRows = allActivityRows(ctx).slice(beforeUpdate);
+        // Одна строка журнала на каждую обновлённую сущность — и ничего лишнего.
+        assert.deepEqual(
+          updateRows
+            .map((r) => `${r.entity_type}:${r.entity_id}:${r.action}`)
+            .sort(),
+          [
+            `link_type:${linkTypeId}:updated`,
+            `property:${propertyId}:updated`,
+            `thought_type:${typeId}:updated`,
+          ],
+        );
+
+        // Повтор идентичных аргументов — `unchanged`: журнал не растёт.
+        const repeat = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: updateArgs,
+        });
+        assert.equal(repeat.isError, undefined, toolText(repeat));
+        const repeated = toolJson<OntologyWriteResult>(repeat);
+        assert.equal(repeated.thought_types[0]?.action, 'unchanged');
+        assert.equal(repeated.link_types[0]?.action, 'unchanged');
+        assert.equal(repeated.properties[0]?.action, 'unchanged');
+        assert.equal(allActivityRows(ctx).length, beforeUpdate + 3);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Контроль того же требования для привязки свойства: подключение и правка
+  // привязки — операция правки типа-владельца, журнал пишет строку на тип.
+  it('пишет в журнал активности подключение и правку привязки свойства (b0c7a57c)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_types: [{ ref: 'tt', name: 'задача-привязка' }],
+            properties: [{ ref: 'p', name: 'свойство-привязка', value_type: 'text' }],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const created = toolJson<OntologyWriteResult>(create);
+        const typeId = created.thought_types[0]!.id;
+
+        const attach = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_properties: [
+              {
+                owner: 'thought_type',
+                type: 'задача-привязка',
+                property: 'свойство-привязка',
+              },
+            ],
+          },
+        });
+        assert.equal(attach.isError, undefined, toolText(attach));
+        assert.equal(toolJson<OntologyWriteResult>(attach).type_properties[0]?.action, 'created');
+
+        const rowsOfType = (): ActivityDbRow[] =>
+          allActivityRows(ctx).filter(
+            (r) => r.entity_type === 'thought_type' && r.entity_id === typeId,
+          );
+        // Подключение свойства — строка `updated` на тип-владелец.
+        assert.equal(
+          rowsOfType().some((r) => r.action === 'updated'),
+          true,
+          'attach writes an updated row for the owner type',
+        );
+
+        const before = rowsOfType().length;
+        const patch = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            type_properties: [
+              {
+                owner: 'thought_type',
+                type: 'задача-привязка',
+                property: 'свойство-привязка',
+                required: true,
+              },
+            ],
+          },
+        });
+        assert.equal(patch.isError, undefined, toolText(patch));
+        assert.equal(toolJson<OntologyWriteResult>(patch).type_properties[0]?.action, 'updated');
+        assert.equal(rowsOfType().length, before + 1, 'binding update writes one row');
       } finally {
         await handle.close();
       }

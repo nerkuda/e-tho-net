@@ -120,6 +120,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                 type: 'thought-type.updated',
                 data: { id: item.id, version: item.version, changes: {} },
               });
+              // Ошибка ee1146c9: обновление — тоже изменение сущности сети,
+              // строка журнала обязательна (требование b0c7a57c; REST PATCH
+              // пишет её тем же снимком).
+              activity.push({ kind: 'thought-type', action: 'updated', type: thoughtType });
             }
           }
           for (const item of written.link_types) {
@@ -148,6 +152,9 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                 type: 'link-type.updated',
                 data: { id: item.id, version: item.version, changes: {} },
               });
+              // Ошибка ee1146c9: строка журнала на обновлённый тип связи —
+              // как у REST PATCH (требование b0c7a57c).
+              activity.push({ kind: 'link-type', action: 'updated', type: linkType });
               // Имя пары следует за типом: если оно реально изменилось —
               // отдельное событие реестра и запись в журнале активности.
               if (item.property_id !== null) {
@@ -181,6 +188,9 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   changes: {},
                 },
               });
+              // Ошибка ee1146c9: обновление свойства реестра — строка журнала
+              // (требование b0c7a57c, паритет с PATCH /properties/{id}).
+              activity.push({ kind: 'property', action: 'updated', property: prop });
             }
           }
           for (const item of written.type_properties) {
