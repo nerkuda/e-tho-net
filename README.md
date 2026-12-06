@@ -114,8 +114,15 @@ curl -fsSL https://github.com/nerkuda/e-tho-net/releases/latest/download/install
 
 ### macOS
 
-Готовой сборки нет — клиент собирается из исходников:
+Готовой сборки **клиента** в релизе нет — приложение собирают из исходников:
 [инструкция по установке](docs/userdocs/install.md).
+
+Если нужен только MCP-доступ из AI-агента, собирать ничего не нужно: с релиза
+0.16.2 для macOS поставляется готовый **MCP-сервер** — бандлы
+`etn-mcp-<версия>-darwin-x64.mcpb` и `etn-mcp-<версия>-darwin-arm64.mcpb` в
+[релизах проекта](https://github.com/nerkuda/e-tho-net/releases) (скачайте файл
+и откройте в Claude Desktop или подобном клиенте) либо npm-пакет `npx etn-mcp`
+(нужен только Node.js 22.2+).
 
 Установку с помощью LLM-агента, Docker, systemd, HTTPS, обновление и
 резервное копирование —
@@ -130,7 +137,7 @@ curl -fsSL https://github.com/nerkuda/e-tho-net/releases/latest/download/install
 |---|---|---|
 | Windows | `ETN-Setup-<версия>.exe` — служба + клиент одним пакетом | тем же установщиком |
 | Linux | `etn-server-<версия>.tar.gz` (нужен Node.js 22) или Docker-образ `ghcr.io/nerkuda/e-tho-net/etn-server:v<версия>` | `install.sh` одной командой |
-| macOS | из исходников | из исходников |
+| macOS | MCP-сервер — бандл `etn-mcp-<версия>-darwin-x64/arm64.mcpb` или `npx etn-mcp` (нужен Node.js 22.2+); HTTP-сервер — из исходников | из исходников |
 
 Все сборки — в [релизах проекта](https://github.com/nerkuda/e-tho-net/releases);
 скачанное сверяйте с `SHA256SUMS`.
