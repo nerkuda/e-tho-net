@@ -24,7 +24,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { BASE_LAYER_ID, EtnError, MCP_TOOL_ANNOTATIONS, TRAVERSAL_DEFAULTS, parseLinkTypeFilterValue, validateTypeRoles } from '@etn/shared';
-import type { ExportFormat, LayerMergeReport, McpChangeEntry, McpMutationResult, Network, OntologyDeleteParams, OntologyDeleteResult } from '@etn/shared';
+import type { ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
 
 import { closeNetworkDb, openNetworkDb } from '../../db/network-db.js';
 import { BRANCHABLE_TABLES } from '../../db/layer-chain.js';
@@ -1974,11 +1974,17 @@ const HANDLERS: Record<string, OpHandler> = {
         /** id ВСЕХ типов, которые уносит удаление: с `force` — всё поддерево
          *  (ошибка d4802371), поэтому события уходят на каждый тип, как в REST. */
         let cascadedTypeIds: string[] = [];
+        /** Карточки тех же типов (снапшоты ДО удаления) — строки журнала
+         *  активности на каждый тип (ошибка 872d00ef, требование b0c7a57c). */
+        const cascadedTypeCards: ThoughtType[] = [];
         const cascadedViews: ReturnType<typeof listOwnEffectiveTypeViews> = [];
         let removedView: ReturnType<typeof toEffectiveTypeView> | null = null;
         /** Парное свойство-связь удаляемого типа (ошибка 117a999a): снимок до
          *  удаления, чтобы отправить `property-registry.deleted`. */
         let removedLinkPropertyId: string | null = null;
+        /** Карточка того же парного свойства — строка журнала активности:
+         *  pair удаляется вместе с типом (ошибка 872d00ef). */
+        let removedLinkProperty: NetworkProperty | null = null;
         try {
           if (a.kind === 'thought_type') {
             snapshot = getThoughtType(ndb, a.id);
@@ -1987,10 +1993,13 @@ const HANDLERS: Record<string, OpHandler> = {
             cascadedTypeIds = subtreeIds(ndb, 'thought_types', a.id);
             for (const typeId of cascadedTypeIds) {
               cascadedViews.push(...listOwnEffectiveTypeViews(ndb, typeId));
+              const card = getThoughtType(ndb, typeId);
+              if (card !== null) cascadedTypeCards.push(card);
             }
           } else if (a.kind === 'link_type') {
             snapshot = getLinkType(ndb, a.id);
-            removedLinkPropertyId = getLinkPropertyByLinkTypeId(ndb, a.id)?.id ?? null;
+            removedLinkProperty = getLinkPropertyByLinkTypeId(ndb, a.id);
+            removedLinkPropertyId = removedLinkProperty?.id ?? null;
           } else if (a.kind === 'property') {
             snapshot = getNetworkProperty(ndb, a.id);
           } else if (a.kind === 'type_view') {
@@ -2002,15 +2011,22 @@ const HANDLERS: Record<string, OpHandler> = {
         }
         const removed = deleteOntologyEntity(ndb, deleteInput, rt.deps.auth.userId, networkRoles);
 
-        // Real-time (mirror REST); журнал активности прежний MCP-путь не
-        // писал (только события) — сохраняем поведение.
+        // Real-time (mirror REST) + журнал активности: каждая фактически
+        // удалённая сущность — одна `deleted`-строка (ошибка 872d00ef,
+        // требование b0c7a57c; паритет с REST DELETE типа и свойства).
         const events: AnyWriteEvent[] = [];
+        const activity: WriteActivityEntry[] = [];
         if (snapshot !== null && snapshot !== undefined) {
           if (a.kind === 'thought_type') {
             // Каскад поддерева (ошибка d4802371): событие на КАЖДЫЙ удалённый
             // тип — запрошенный и всех потомков.
             for (const typeId of cascadedTypeIds) {
               events.push({ type: 'thought-type.deleted', data: { id: typeId } });
+            }
+            // Журнал: одна `deleted`-строка на каждый удалённый тип, снимок —
+            // карточка ДО удаления (ошибка 872d00ef, паритет с REST).
+            for (const card of cascadedTypeCards) {
+              activity.push({ kind: 'thought-type', action: 'deleted', type: card });
             }
             // Каскад отборов (задача c1fa71d4): отдельное событие
             // `thought-type-view.deleted` на каждый удалённый отбор — с полной
@@ -2027,16 +2043,34 @@ const HANDLERS: Record<string, OpHandler> = {
             }
           } else if (a.kind === 'link_type') {
             events.push({ type: 'link-type.deleted', data: { id: a.id } });
+            activity.push({
+              kind: 'link-type',
+              action: 'deleted',
+              type: snapshot as LinkType,
+            });
             // Пара удалена вместе с типом (ошибка 117a999a) — отдельное
-            // событие на изменённую строку реестра.
+            // событие на изменённую строку реестра и строка журнала: это
+            // тоже фактически удалённая сущность (ошибка 872d00ef).
             if (removedLinkPropertyId !== null) {
               events.push({
                 type: 'property-registry.deleted',
                 data: { id: removedLinkPropertyId },
               });
+              if (removedLinkProperty !== null) {
+                activity.push({
+                  kind: 'property',
+                  action: 'deleted',
+                  property: removedLinkProperty,
+                });
+              }
             }
           } else if (a.kind === 'property') {
             events.push({ type: 'property-registry.deleted', data: { id: a.id } });
+            activity.push({
+              kind: 'property',
+              action: 'deleted',
+              property: snapshot as NetworkProperty,
+            });
           }
         }
         // Отдельный отбор: событие — только если строку реально нашли до
@@ -2056,6 +2090,7 @@ const HANDLERS: Record<string, OpHandler> = {
         return {
           result: removed,
           events,
+          ...(activity.length === 0 ? {} : { activity }),
           // ONE audit row for the whole call.
           audit: {
             action: 'etn.ontology.delete',

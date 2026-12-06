@@ -53,6 +53,7 @@ import { createLinkType } from '../src/domain/link-type-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createThought } from '../src/domain/thought-service.js';
 import {
+  createNetworkProperty,
   createTypeProperty,
   ensureLinkPropertyForLinkType,
   listEffectiveTypeProperties,
@@ -883,6 +884,100 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
         assert.equal(patch.isError, undefined, toolText(patch));
         assert.equal(toolJson<OntologyWriteResult>(patch).type_properties[0]?.action, 'updated');
         assert.equal(rowsOfType().length, before + 1, 'binding update writes one row');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Регрессия ошибки 872d00ef: `etn.ontology.delete` удалял сущности онтологии
+  // без единой строки журнала активности (требование b0c7a57c, паритет с REST
+  // DELETE /thought-types/{id} и /properties/{id}). Каждая ФАКТИЧЕСКИ удалённая
+  // сущность — одна `deleted`-строка: запрошенный тип мысли и все каскадные
+  // потомки, тип связи вместе с парным свойством-связью, свойство реестра.
+  // Повторный delete без фактического удаления журнал не растит.
+  it('пишет в журнал активности deleted-строки по каждой удалённой сущности (872d00ef)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Ветка thought_type: запрошенный тип + потомок (каскад force).
+      const parent = createThoughtType(ndb, { name: 'родитель-журнал' }, ctx.adminId);
+      const child = createThoughtType(
+        ndb,
+        { name: 'потомок-журнал', parent_id: parent.id },
+        ctx.adminId,
+      );
+      // Ветка link_type: тип связи со своим парным свойством-связью.
+      const linkType = createLinkType(
+        ndb,
+        { name_forward: 'связь-журнал-дел', name_reverse: 'связь-журнал-дел-обр' },
+        ctx.adminId,
+      );
+      const pair = ensureLinkPropertyForLinkType(ndb, linkType.id, ctx.adminId);
+      // Ветка property: скалярное свойство реестра без привязок.
+      const scalar = createNetworkProperty(
+        ndb,
+        { name: 'свойство-журнал-дел', value_type: 'text' },
+        ctx.adminId,
+      );
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const rowsSince = (from: number): string[] =>
+          allActivityRows(ctx)
+            .slice(from)
+            .map((r) => `${r.entity_type}:${r.entity_id}:${r.action}`);
+
+        let mark = allActivityRows(ctx).length;
+        const delType = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'thought_type', id: parent.id, force: true },
+          true,
+        );
+        assert.equal(delType.isError, undefined, toolText(delType));
+        const expectedTypeRows = [
+          `thought_type:${child.id}:deleted`,
+          `thought_type:${parent.id}:deleted`,
+        ].sort();
+        assert.deepEqual(rowsSince(mark).sort(), expectedTypeRows);
+
+        mark = allActivityRows(ctx).length;
+        const delLinkType = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'link_type', id: linkType.id, force: true },
+          true,
+        );
+        assert.equal(delLinkType.isError, undefined, toolText(delLinkType));
+        const expectedLinkTypeRows = [
+          `link_type:${linkType.id}:deleted`,
+          `property:${pair.property.id}:deleted`,
+        ].sort();
+        assert.deepEqual(rowsSince(mark).sort(), expectedLinkTypeRows);
+
+        mark = allActivityRows(ctx).length;
+        const delProperty = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'property', id: scalar.id },
+          true,
+        );
+        assert.equal(delProperty.isError, undefined, toolText(delProperty));
+        assert.deepEqual(rowsSince(mark), [`property:${scalar.id}:deleted`]);
+
+        // Повторный delete без фактического удаления — журнал не растёт.
+        mark = allActivityRows(ctx).length;
+        const repeat = await callOp(
+          handle.client,
+          'ontology.delete',
+          { network_id: ctx.networkId, kind: 'property', id: scalar.id },
+          true,
+        );
+        assert.equal(repeat.isError, undefined, toolText(repeat));
+        assert.deepEqual(rowsSince(mark), []);
       } finally {
         await handle.close();
       }
