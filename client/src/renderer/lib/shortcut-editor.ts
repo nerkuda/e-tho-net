@@ -254,6 +254,13 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
       'panel.jump.filters',
     ]),
   }),
+  // Переходы к комментарию и дневнику текущей мысли (задача fd1ed139): частые
+  // операции, стоят рядом с прыжками по панелям.
+  Object.freeze({
+    id: 'thought-jumps',
+    titleKey: 'shortcutEditor.group.thoughtJumps',
+    actions: Object.freeze(['thought.jumpToComment', 'thought.jumpToDiary']),
+  }),
   Object.freeze({
     id: 'canvas-zoom',
     titleKey: 'shortcutEditor.group.canvasZoom',

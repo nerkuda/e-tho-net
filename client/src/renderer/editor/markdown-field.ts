@@ -161,6 +161,13 @@ interface MarkdownFieldHandle {
    */
   cancel(): void;
   /**
+   * Переводит DOM-фокус в редактор УЖЕ ОТКРЫТОЙ правки, не двигая каретку и не
+   * коммитя текст: вход «Перейти в комментарий», когда поле уже правится
+   * (задача fd1ed139, п. 3 DoD). `false` — поле не в правке, фокусировать
+   * нечего.
+   */
+  focusEditor(): boolean;
+  /**
    * Записывает правку и возвращает просмотр (Ctrl+Enter/«Записать» из группы
    * единой правки, когда жест пришёл из заголовка). Ничего не делает, если поле
    * не в правке.
@@ -902,8 +909,12 @@ export function createMarkdownField(opts: {
   const view = div('md-field-view comment-view');
   // Просмотр фокусируем по клику (но не добавляем в порядок табуляции): поле —
   // текущий элемент для сочетаний, поэтому Ctrl+F открывает поиск и в
-  // просмотре (элемент b8eabc22, требование d72ea6eb).
+  // просмотре (элемент b8eabc22, требование d72ea6eb). Доступное имя — то же,
+  // что у области правки: переход «Перейти в комментарий» ставит текущим
+  // элементом именно просмотр, и экранный диктор обязан назвать поле (задача
+  // fd1ed139, п. 4 DoD).
   view.tabIndex = -1;
+  view.setAttribute('aria-label', t('markdownField.textKommentariya'));
   const area = div('md-field-area');
   area.tabIndex = -1;
   area.setAttribute('aria-label', t('markdownField.textKommentariya'));
@@ -2079,6 +2090,13 @@ export function createMarkdownField(opts: {
     commit: () => {
       if (editing) finishEdit(false);
     },
+    focusEditor: () => {
+      // Только фокус: каретка и незаписанный текст остаются как есть (вход
+      // «Перейти в комментарий» по уже правящемуся полю, задача fd1ed139).
+      if (!editing || editor === null) return false;
+      editor.focus();
+      return true;
+    },
     focusStart: () => {
       if (!editing || editor === null) {
         showEdit();
@@ -2186,6 +2204,15 @@ export function cancelMarkdownFieldEdit(root: HTMLElement): void {
  */
 export function commitMarkdownField(root: HTMLElement): void {
   handles.get(root)?.commit();
+}
+
+/**
+ * Переводит DOM-фокус в редактор УЖЕ ОТКРЫТОЙ правки, не двигая каретку и не
+ * коммитя текст: вход «Перейти в комментарий», когда постоянный комментарий уже
+ * правится (задача fd1ed139, п. 3 DoD). `false` — поле не в правке.
+ */
+export function focusMarkdownFieldEditor(root: HTMLElement): boolean {
+  return handles.get(root)?.focusEditor() ?? false;
 }
 
 /**

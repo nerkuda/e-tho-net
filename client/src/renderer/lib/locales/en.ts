@@ -145,6 +145,10 @@ export const en = {
   'action.panel.jump.search': 'Go to the map search',
   /** Action name "jump to the filters" (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Go to the filters',
+  /** Action name "go to the comment" (Ctrl+Shift+M, task fd1ed139). */
+  'action.thought.jumpToComment': 'Go to comment',
+  /** Action name "go to the current thought's diary" (Ctrl+Shift+D, task fd1ed139). */
+  'action.thought.jumpToDiary': "Go to the current thought's diary",
   /** Action name "enter the highlighted panel" (Enter on the panel level). */
   'action.panel.enter': 'Enter panel',
   /** Action name "enter the panel from the start of its tab order" (Tab on the panel level). */
@@ -1105,6 +1109,8 @@ export const en = {
   'shortcutEditor.list': 'Actions',
   /** Группа «Навигация по панелям» (решение заказчика 2026-11-28). */
   'shortcutEditor.group.panelJumps': 'Panel navigation',
+  /** Группа «Переходы к мысли» (задача fd1ed139). */
+  'shortcutEditor.group.thoughtJumps': 'Jumps to the thought',
   /** Группа «Масштаб карты». */
   'shortcutEditor.group.canvasZoom': 'Map zoom',
   /** Группа «Комментарий: оформление». */

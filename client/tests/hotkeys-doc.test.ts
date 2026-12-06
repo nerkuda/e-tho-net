@@ -134,11 +134,12 @@ describe('hotkeys-doc: полнота реестра', () => {
     // 8866647b, задача 8572ef40): 6 команд области `editor` и 6 шагов зума.
     // +3 действия клавиатуры карты (требование 1008cd8f, задача e564bbf4):
     // Space — выделение, PgUp/PgDn — постраничный обход зон.
-    assert.equal(model.coverage.actions, 295);
-    assert.equal(model.coverage.rows, 289);
+    // +2 глобальных перехода к комментарию/дневнику мысли (задача fd1ed139).
+    assert.equal(model.coverage.actions, 297);
+    assert.equal(model.coverage.rows, 291);
     assert.equal(model.coverage.merged, 6);
     assert.equal(model.coverage.scopes, 49);
-    assert.equal(model.coverage.global, 34);
+    assert.equal(model.coverage.global, 36);
     assert.equal(model.coverage.local, 261);
     assert.equal(model.coverage.gestures, 4);
 

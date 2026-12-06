@@ -18,7 +18,7 @@ import ts from 'typescript';
 
 import type { FocusResponse } from '@etn/shared';
 import { ACTION_PANELS, panelActionScope } from '../src/renderer/lib/action-registry.js';
-import { panelCommandInternals } from '../src/renderer/lib/panel-commands.js';
+import { currentThoughtIdForView, panelCommandInternals } from '../src/renderer/lib/panel-commands.js';
 import {
   registerFilterPanelCommands,
   unregisterFilterPanelCommands,
@@ -355,6 +355,31 @@ describe('panel-commands: доступность по состоянию', () =>
       'thought-selected',
       'выделение «Структур» сильнее последней открытой',
     );
+  });
+
+  it('экспортированный резолвер fd1ed139 — тот же адресат (единая реализация)', () => {
+    // Глобальные переходы к комментарию/дневнику мысли (задача fd1ed139, п. 2
+    // DoD) берут адресата ТЕМ ЖЕ правилом, что команды панелей: отбора нет.
+    setScreenThoughtSource('structures', null);
+    store.update({ networkId: 'net-1', focus: FOCUS });
+    assert.equal(currentThoughtIdForView(), 'thought-1', 'карта: фокус без каретки');
+
+    store.update({ editorTarget: editorThought('thought-editor') });
+    assert.equal(currentThoughtIdForView(), 'thought-editor', 'редактор: открытая мысль');
+
+    store.update({ editorTarget: editorLink('link-1') });
+    assert.equal(currentThoughtIdForView(), null, 'редактор: связь — текущей мысли нет');
+
+    store.update({
+      activeView: 'structures',
+      editorTarget: null,
+      structuresActiveThoughtId: 'thought-tree',
+      selection: [],
+    });
+    assert.equal(currentThoughtIdForView(), 'thought-tree', '«Структуры»: последняя открытая');
+
+    store.update({ selection: ['thought-selected'] });
+    assert.equal(currentThoughtIdForView(), 'thought-selected', '«Структуры»: выделение сильнее');
   });
 
   it('команды мысли доступны и на «Структурах» (609f65a0)', () => {

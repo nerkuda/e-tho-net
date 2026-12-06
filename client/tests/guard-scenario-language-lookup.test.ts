@@ -78,6 +78,7 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.bfe1bc24-reload-window.scenario.json',
   'ui-probe.edfbd8c4-palette-shortcut-not-editable.scenario.json',
   'ui-probe.fd7a27f7-palette-memory.scenario.json',
+  'ui-probe.fd1ed139-jump-entry.scenario.json',
   'ui-probe.d720265c-properties-read-fail.scenario.json',
   'ui-probe.d9bc6012-bulk-reverse-side.scenario.json',
   'ui-probe.da7bbb53-clear-row.scenario.json',

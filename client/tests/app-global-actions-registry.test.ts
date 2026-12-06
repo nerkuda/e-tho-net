@@ -248,6 +248,18 @@ const EXPECTED = [
     chords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
   },
   { id: 'panel.jump.filters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
+  // Переходы к комментарию/дневнику текущей мысли (задача fd1ed139): глобальные
+  // навигационные действия, сочетания — решение заказчика 2026-12-06.
+  {
+    id: 'thought.jumpToComment',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Shift+M', 'Shift+Meta+M'],
+  },
+  {
+    id: 'thought.jumpToDiary',
+    actionClass: 'navigation',
+    chords: ['Ctrl+Shift+D', 'Shift+Meta+D'],
+  },
   {
     id: 'canvas.zoomIn',
     actionClass: 'navigation',
@@ -333,13 +345,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('тридцать три глобальных действия с классом и наборами сочетаний', async () => {
+  it('тридцать шесть глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно тридцать четыре глобальных действия',
+      'в реестре ровно тридцать шесть глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);
@@ -428,6 +440,21 @@ describe('глобальные команды app.ts — записи реест
       assert.ok(t(titleKey).trim() !== '', `${expected.id}: название локализуется`);
       assert.ok(t(scopeKey).trim() !== '', `${expected.id}: контекст локализуется`);
     }
+    // Названия fd1ed139 — дословно по заказчику (решение 2026-12-06), не
+    // переформулировать: палитра и редактор сочетаний берут их из словаря.
+    assert.equal(
+      ru['action.thought.jumpToComment' as keyof typeof ru],
+      'Перейти в комментарий',
+    );
+    assert.equal(
+      ru['action.thought.jumpToDiary' as keyof typeof ru],
+      'Перейти к дневнику текущей мысли',
+    );
+    assert.equal(en['action.thought.jumpToComment' as keyof typeof en], 'Go to comment');
+    assert.equal(
+      en['action.thought.jumpToDiary' as keyof typeof en],
+      "Go to the current thought's diary",
+    );
   });
 });
 
@@ -505,6 +532,57 @@ describe('условия состояния — в enabled записей, а н
       'палитра видит действие недоступным',
     );
     assert.equal(registry.isActionAvailable('app.copyThought'), false);
+  });
+
+  it('переходы к комментарию/дневнику мысли доступны только при текущей мысли, панельный уровень снимают', async () => {
+    const { store, registry, runAction } = await installApp();
+    const panels = await import('../src/renderer/lib/ui/panel-nav.js');
+    const JUMPS = ['thought.jumpToComment', 'thought.jumpToDiary'] as const;
+
+    store.update({ ...liveMapState('cursor-1'), focus: null } as any);
+    for (const id of JUMPS) {
+      assert.equal(registry.isActionAvailable(id), false, `${id}: без мысли недоступен`);
+      assert.equal(runAction(id), false, `${id}: нажатие не перехвачено`);
+      const action = registry.getAction(id);
+      assert.equal(
+        action?.unavailableHintKey,
+        'commandPalette.needsThought',
+        `${id}: в палитре причина отказа`,
+      );
+      assert.equal(action?.paletteScreens, undefined, `${id}: глобальная видна на всех экранах`);
+    }
+
+    // В редакторе связь, активной каретки нет — текущей мысли нет (6267e254).
+    store.update({
+      ...liveMapState('cursor-1'),
+      editorTarget: { kind: 'link', id: 'l1', link: { id: 'l1' } },
+    } as any);
+    assert.equal(
+      registry.isActionAvailable('thought.jumpToComment'),
+      false,
+      'редактор со связью — адресата нет',
+    );
+
+    store.update({ ...liveMapState('cursor-1'), editorTarget: null } as any);
+    for (const id of JUMPS) {
+      assert.equal(registry.isActionAvailable(id), true, `${id}: мысль карты — адресат есть`);
+    }
+
+    // Панельный уровень F6 снимается тем же путём, что в `jumpToPanel`: иначе
+    // рамка панели перехватывает Enter после перехода (п. 3 DoD fd1ed139).
+    panels.panelNavInternals.reset();
+    const root = new ShimElement('div', 'editor-panel');
+    panels.declarePanel({
+      id: 'workspace.editor',
+      labelKey: 'action.scope.global',
+      root: root as unknown as HTMLElement,
+      caretContainerId: null,
+    });
+    assert.equal(panels.nextPanel(), true, 'панельный уровень включён');
+    assert.equal(panels.isPanelLevelActive(), true);
+    assert.equal(runAction('thought.jumpToComment'), true, 'переход к комментарию исполнен');
+    assert.equal(panels.isPanelLevelActive(), false, 'панельный уровень снят до перехода');
+    assert.equal(runAction('thought.jumpToDiary'), true, 'переход к дневнику исполнен');
   });
 
   it('панель выбора сети и заглушка «нет доступа» закрывают зум, на карте — исполняют', async () => {

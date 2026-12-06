@@ -1,0 +1,228 @@
+{
+  "name": "fd1ed139-jump-entry",
+  "description": "GUI-сценарий задачи fd1ed139 (версия 0.17.1): глобальные сочетания «Перейти в комментарий» (Ctrl+Shift+M) и «Перейти к дневнику текущей мысли» (Ctrl+Shift+D). Проверяется на карте после клика по облачку: переход к комментарию открывает вкладку «Основное» (индекс 0) и ставит текущим элементом поле просмотра (.ui-comment .md-field-view) с доступным именем; F2 из него открывает правку, Escape закрывает; переход к дневнику открывает вкладку записей (индекс 4) и ставит текущим элементом таблицу .ui-table с доступным именем, в том числе пустую (HOME без записей); запись в режиме правки фокус не отдаёт; скрытый редактор восстанавливается и получает фокус; панельный уровень F6 снимается до перехода. Сценарий языконезависим (словарь ru/en), табы адресуются индексом фиксированного набора. На коде до фикса (родительский коммит) первое сочетание молчит — ожидание фокуса красное. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.fd1ed139-jump-entry.scenario.json --scenario-seed client/scripts/ui-probe.fd1ed139-seed.mjs --seed-comment 'fd1ed139 comment text' --server-language ru (и en).",
+  "timeout": 300000,
+  "texts": {
+    "commentAria": {
+      "ru": "Текст комментария",
+      "en": "Comment text"
+    },
+    "diaryAria": {
+      "ru": "Хронологические комментарии",
+      "en": "Chronological comments"
+    },
+    "netMenuTitle": {
+      "ru": "Меню мыслесети",
+      "en": "Thought network menu"
+    },
+    "hideEditor": {
+      "ru": "Скрыть редактор мысли",
+      "en": "Hide thought editor"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "timeout": 60000,
+      "probe": "(() => { const items = [...document.querySelectorAll('.network-item')]; const item = items.find((e) => (e.textContent || '').includes('{{networkName}}')) ?? items[0]; if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.view-switch .view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seed-cloud-rendered",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-seed-thought",
+      "click": { "selector": ".canvas .cloud[data-id=\"{{thoughtId}}\"]", "at": [30, 12] }
+    },
+    {
+      "name": "seed-thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}' && document.querySelector('.main-tab .ui-comment .md-field-view') !== null"
+    },
+    {
+      "name": "initial-tab",
+      "probe": "[...document.querySelectorAll('.editor-tabs > .editor-tab')].findIndex((b) => b.classList.contains('active'))",
+      "expect": 0
+    },
+
+    { "name": "jump-comment", "key": "m", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "comment-view-focused",
+      "timeout": 30000,
+      "waitFor": "document.activeElement === document.querySelector('.main-tab .ui-comment .md-field-view')"
+    },
+    {
+      "name": "comment-gate",
+      "probe": "(() => { const view = document.querySelector('.main-tab .ui-comment .md-field-view'); const shell = document.querySelector('.main-tab .ui-comment'); const tabs = [...document.querySelectorAll('.editor-tabs > .editor-tab')]; return { tab: tabs.findIndex((b) => b.classList.contains('active')), focused: document.activeElement === view, aria: view?.getAttribute('aria-label') ?? null, mode: shell?.dataset.mode ?? null, editing: document.querySelectorAll('.main-tab .ui-comment .md-field--editing').length, hasSeed: (view?.textContent ?? '').includes('{{seedComment}}') }; })()",
+      "expect": {
+        "tab": 0,
+        "focused": true,
+        "aria": "{{text:commentAria}}",
+        "mode": "view",
+        "editing": 0,
+        "hasSeed": true
+      }
+    },
+
+    { "name": "edit-from-focused-view", "key": "F2" },
+    {
+      "name": "comment-edit-open",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.main-tab .ui-comment .md-field--editing') !== null && document.activeElement?.closest?.('.cm-editor') !== null"
+    },
+    {
+      "name": "cancel-comment-edit",
+      "key": "Escape"
+    },
+    {
+      "name": "comment-edit-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.main-tab .ui-comment .md-field--editing') === null"
+    },
+
+    { "name": "jump-diary", "key": "d", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "diary-table-focused",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chrono-tab .ui-table') !== null && document.activeElement === document.querySelector('.chrono-tab .ui-table')"
+    },
+    {
+      "name": "diary-gate",
+      "probe": "(() => { const table = document.querySelector('.chrono-tab .ui-table'); const tabs = [...document.querySelectorAll('.editor-tabs > .editor-tab')]; const empty = table?.querySelector('.ui-table-empty') ?? null; return { tab: tabs.findIndex((b) => b.classList.contains('active')), focused: document.activeElement === table, aria: table?.getAttribute('aria-label') ?? null, empty: empty === null ? null : empty.hidden === false }; })()",
+      "expect": {
+        "tab": 4,
+        "focused": true,
+        "aria": "{{text:diaryAria}}",
+        "empty": false
+      }
+    },
+
+    {
+      "name": "diary-record-loaded",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chrono-tab .ui-table-empty')?.hidden === true"
+    },
+    { "name": "diary-enter-edit", "key": "Enter" },
+    {
+      "name": "diary-record-edit-open",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') !== null"
+    },
+    {
+      "name": "diary-edit-sentinel",
+      "probe": "(window.__fd1ed139DiaryEdit = document.activeElement, document.querySelector('.chrono-editor')?.contains(document.activeElement) === true)",
+      "expect": true
+    },
+    { "name": "jump-diary-while-editing", "key": "d", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "diary-edit-focus-not-stolen",
+      "probe": "(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); const editor = document.querySelector('.chrono-editor'); return document.activeElement === window.__fd1ed139DiaryEdit && editor !== null && editor.contains(document.activeElement) && document.activeElement !== document.querySelector('.chrono-tab .ui-table'); })()",
+      "expect": true
+    },
+    { "name": "cancel-diary-edit", "key": "Escape" },
+    {
+      "name": "diary-edit-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chrono-editor .md-field--editing') === null"
+    },
+
+    { "name": "jump-comment-from-diary", "key": "m", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "comment-focused-from-diary",
+      "timeout": 30000,
+      "waitFor": "document.activeElement === document.querySelector('.main-tab .ui-comment .md-field-view') && [...document.querySelectorAll('.editor-tabs > .editor-tab')].findIndex((b) => b.classList.contains('active')) === 0"
+    },
+
+    { "name": "panel-level-on", "key": "F6" },
+    {
+      "name": "panel-frame-shown",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-panel-current') !== null"
+    },
+    { "name": "jump-comment-from-panel-level", "key": "m", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "panel-level-cleared",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-panel-current') === null && document.activeElement === document.querySelector('.main-tab .ui-comment .md-field-view')"
+    },
+
+    {
+      "name": "open-net-menu",
+      "click": "button[title=\"{{text:netMenuTitle}}\"]"
+    },
+    {
+      "name": "net-menu-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "hide-editor",
+      "probe": "(() => { const label = '{{text:hideEditor}}'; const row = [...document.querySelectorAll('.menu .menu-item')].find((item) => ((item.querySelector('.menu-item-label')?.textContent ?? '').trim() === label)); if (row === undefined) return 'no-item'; row.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "editor-hidden",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.workspace-body')?.dataset.editorPos === 'hidden' && document.querySelector('.editor')?.classList.contains('hidden') === true"
+    },
+    { "name": "jump-comment-hidden-editor", "key": "m", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "hidden-editor-restored",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.workspace-body')?.dataset.editorPos !== 'hidden' && document.querySelector('.editor')?.classList.contains('hidden') === false && document.activeElement === document.querySelector('.main-tab .ui-comment .md-field-view')"
+    },
+    {
+      "name": "hidden-editor-gate",
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.editor-tabs > .editor-tab')]; return { restored: document.querySelector('.workspace-body')?.dataset.editorPos !== 'hidden', focused: document.activeElement === document.querySelector('.main-tab .ui-comment .md-field-view'), tab: tabs.findIndex((b) => b.classList.contains('active')) }; })()",
+      "expect": { "restored": true, "focused": true, "tab": 0 }
+    },
+
+    {
+      "name": "open-home",
+      "click": { "selector": ".canvas .cloud[data-id=\"{{homeId}}\"]", "at": [30, 12] }
+    },
+    {
+      "name": "home-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas .cloud.halo[data-id=\"{{homeId}}\"]') !== null && document.querySelector('.editor-title-input')?.value === 'HOME'"
+    },
+    { "name": "jump-diary-empty", "key": "d", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "empty-diary-table-focused",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.chrono-tab .ui-table') !== null && document.activeElement === document.querySelector('.chrono-tab .ui-table')"
+    },
+    {
+      "name": "empty-diary-gate",
+      "probe": "(() => { const table = document.querySelector('.chrono-tab .ui-table'); const tabs = [...document.querySelectorAll('.editor-tabs > .editor-tab')]; const empty = table?.querySelector('.ui-table-empty') ?? null; return { tab: tabs.findIndex((b) => b.classList.contains('active')), focused: document.activeElement === table, aria: table?.getAttribute('aria-label') ?? null, empty: empty === null ? null : empty.hidden === false }; })()",
+      "expect": {
+        "tab": 4,
+        "focused": true,
+        "aria": "{{text:diaryAria}}",
+        "empty": true
+      }
+    }
+  ]
+}

@@ -20,7 +20,7 @@ import {
   registerMechanismActions,
   type ActionDef,
 } from './lib/action-registry.js';
-import { initPanelCommands } from './lib/panel-commands.js';
+import { currentThoughtIdForView, initPanelCommands } from './lib/panel-commands.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
@@ -54,8 +54,13 @@ import {
   jumpToPanel,
   nextPanel,
   prevPanel,
+  resetPanelLevel,
 } from './lib/ui/panel-nav.js';
 import type { PanelId } from './lib/ui/panel-nav.js';
+import {
+  revealThoughtCommentInEditor,
+  revealThoughtDiaryInEditor,
+} from './editor/editor.js';
 import {
   TAB_CONTAINER_CONTEXT_ID,
   TAB_CONTAINER_SLOTS,
@@ -1328,6 +1333,32 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     // ошибка a2163636).
     paletteScreens: ['structures', 'chronicle', 'activity'],
   },
+  // Переходы к комментарию и дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, решение
+  // заказчика 2026-12-06): частые операции редактора, работают с любой экранной
+  // панели и из полей ввода — как `panel.jump.*` (класс `navigation`).
+  // `paletteScreens` не задаётся: адресат есть на любом экране. Сочетания
+  // зафиксированы решением заказчика, буквы проверены предполётом.
+  {
+    id: 'thought.jumpToComment',
+    titleKey: 'action.thought.jumpToComment',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+M', 'Shift+Meta+M'],
+    // Адресат — текущая мысль вида (единый резолвер команд мысли, fd1ed139 п. 2).
+    enabled: () => currentThoughtIdForView() !== null,
+    unavailableHintKey: 'commandPalette.needsThought',
+  },
+  {
+    id: 'thought.jumpToDiary',
+    titleKey: 'action.thought.jumpToDiary',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+D', 'Shift+Meta+D'],
+    enabled: () => currentThoughtIdForView() !== null,
+    unavailableHintKey: 'commandPalette.needsThought',
+  },
   {
     id: 'canvas.zoomIn',
     titleKey: 'action.canvas.zoomIn',
@@ -1595,6 +1626,24 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('panel.jump.search', () => jumpToPanel('workspace.search')),
     // Прежний Ctrl+Shift+O — прыжок в отборы: скрытую панель показать и войти.
     binding('panel.jump.filters', () => jumpToFilterPanels()),
+    // Переходы к комментарию/дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, п. 1–5
+    // DoD): панельный уровень F6 снимается тем же путём, что в `jumpToPanel`
+    // (иначе рамка панели перехватывает Enter); `false` — текущей мысли нет,
+    // нажатие не съедено (доступность дублирует `enabled` записей).
+    binding('thought.jumpToComment', () => {
+      const id = currentThoughtIdForView();
+      if (id === null) return false;
+      resetPanelLevel();
+      revealThoughtCommentInEditor(id);
+      return true;
+    }),
+    binding('thought.jumpToDiary', () => {
+      const id = currentThoughtIdForView();
+      if (id === null) return false;
+      resetPanelLevel();
+      revealThoughtDiaryInEditor(id);
+      return true;
+    }),
     // Canvas zoom (L9): '='/'+' (both main-row layouts), numpad 'Add';
     // '-'/'Subtract'; '0' resets. Доступность «холст реально виден» — в
     // `enabled` записей (`canvasZoomAvailable`, ошибка 63967c21).

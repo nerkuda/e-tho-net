@@ -112,8 +112,12 @@ function thoughtTitle(id: string): string {
  * (`currentThoughtId`); на «Структурах» — текущая мысль экрана (выделение →
  * каретка дерева → открытая). Ни каретки, ни открытой мысли — `null`:
  * команда недоступна со своей причиной.
+ *
+ * Экспорт — единый резолвер адресата глобальных команд «Перейти в комментарий»
+ * и «Перейти к дневнику текущей мысли» (задача fd1ed139, п. 2 DoD): второй
+ * реализации правила не заводится.
  */
-function currentThoughtIdForView(): string | null {
+export function currentThoughtIdForView(): string | null {
   if (store.state.activeView === 'structures') return structuresCurrentThoughtId();
   if (store.state.activeView === 'map') {
     const caret = getCanvasCaretThought();

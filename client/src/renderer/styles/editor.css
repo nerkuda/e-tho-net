@@ -2010,6 +2010,18 @@ li.task-list-item.is-overdue .wiki-link-date {
   font-size: var(--md-font-size);
 }
 
+/* Каретка поля просмотра постоянного комментария (задача fd1ed139, п. 4 DoD):
+   вход «Перейти в комментарий» ставит текущим элементом сам просмотр, правку не
+   включая. Кольцо — цепочка экранного фокуса, литералов нет (снимок
+   `guard-focus-token-usage`); `:focus`, а не `:focus-visible`: каретка видна
+   всегда, пока окно активно, в том числе после входа из палитры мышью
+   (требование c2e1a8d5 — из отчёта предполёта). */
+.ui-comment .md-field-view:focus {
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
 .md-field-area {
   width: 100%;
   min-height: calc(var(--md-line-height) * 5em);
