@@ -10,10 +10,15 @@
  * нём из карты не узнает — так и вышло с `nav-activation.ts`,
  * `nested-control.ts`, `slider.ts` и `focus-anchor.ts`.
  *
- * Строкой считается строка markdown-таблицы (`| ... |`) с именем модуля в
- * обратных кавычках: упоминание в прозе правил карту не заменяет. Barrel
- * `index.ts` не проверяется — его роль описана в разделе «Как пользоваться», а
- * реэкспорт каждого модуля стережёт `guard-ui-facades`.
+ * Имя модуля засчитывается только в ПЕРВОМ столбце строки таблицы (столбце
+ * «Модуль»): упоминание в прозе других столбцов — например, `list.ts` в перечне
+ * потребителей строки `nested-control.ts` — карту не заменяет. Иначе удаление
+ * собственной строки модуля проходит зелёным.
+ *
+ * Barrel `index.ts` не проверяется — его роль описана в разделе «Как
+ * пользоваться», а реэкспорт каждого модуля стережёт `guard-ui-facades`.
+ * Обратная проверка — строки каталога не называют отсутствующий в дереве
+ * `.ts`-модуль: карта не должна показывать несуществующий фасад.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -28,17 +33,43 @@ import { fileURLToPath } from 'node:url';
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const UI_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'ui');
 
+/** Строки markdown-таблицы README (заголовки и разделители тоже начинаются с `|`). */
+function tableRows(readme: string): string[] {
+  return readme.split(/\r?\n/).filter((line) => line.trimStart().startsWith('|'));
+}
+
 /**
- * Модули `lib/ui/*.ts` (кроме barrel `index.ts`), не упомянутые строкой
- * каталога в `README.md`. Упоминание модуля в прозе карту не заменяет.
+ * Имена `.ts`-модулей, заявленные в первом столбце строки таблицы (столбце
+ * «Модуль»). Ячейка может перечислять пару файлов через `/` —
+ * `` `button.ts` / `button.css` ``, — берутся только `.ts`.
+ */
+function rowModuleNames(row: string): string[] {
+  const cells = row.split('|');
+  const moduleCell = cells.length > 1 ? (cells[1] ?? '') : '';
+  return Array.from(moduleCell.matchAll(/`([^`]+\.ts)`/g), (match) => match[1] as string);
+}
+
+/**
+ * Модули `lib/ui/*.ts` (кроме barrel `index.ts`), не заявленные первым столбцом
+ * ни одной строки каталога. Упоминание модуля в прозе других столбцов карту не
+ * заменяет.
  */
 function findMissingReadmeRows(uiDir: string): string[] {
   const readme = fs.readFileSync(path.join(uiDir, 'README.md'), 'utf8');
-  const rows = readme.split(/\r?\n/).filter((line) => line.trimStart().startsWith('|'));
+  const declared = new Set(tableRows(readme).flatMap(rowModuleNames));
   return fs
     .readdirSync(uiDir)
     .filter((name) => name.endsWith('.ts') && name !== 'index.ts')
-    .filter((name) => !rows.some((row) => row.includes(`\`${name}\``)))
+    .filter((name) => !declared.has(name))
+    .sort();
+}
+
+/** Строки каталога, первый столбец которых называет отсутствующий `.ts`-модуль. */
+function findStaleReadmeRows(uiDir: string): string[] {
+  const readme = fs.readFileSync(path.join(uiDir, 'README.md'), 'utf8');
+  const modules = new Set(fs.readdirSync(uiDir).filter((name) => name.endsWith('.ts')));
+  return Array.from(new Set(tableRows(readme).flatMap(rowModuleNames)))
+    .filter((name) => !modules.has(name))
     .sort();
 }
 
@@ -54,13 +85,25 @@ describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)'
     );
   });
 
+  it('строки каталога не называют отсутствующие модули', () => {
+    const stale = findStaleReadmeRows(UI_ROOT);
+    assert.deepEqual(
+      stale,
+      [],
+      `Строки каталога README.md называют отсутствующие в lib/ui модули: ${stale.join(', ')}. ` +
+        'Карта не должна показывать несуществующий фасад.',
+    );
+  });
+
   it('правило полноты карты краснеет на умышленном нарушении', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-guard-ui-readme-'));
     try {
       fs.writeFileSync(
         path.join(dir, 'README.md'),
         '# Карта\n\nВ прозе упомянут `orphan.ts`.\n\n' +
-          '| Модуль | Назначение |\n| --- | --- |\n| `known.ts` | есть строка |\n',
+          '| Модуль | Назначение |\n| --- | --- |\n' +
+          '| `known.ts` | есть строка; потребитель — `orphan.ts` |\n' +
+          '| `ghost.ts` | строка несуществующего модуля |\n',
         'utf8',
       );
       fs.writeFileSync(path.join(dir, 'known.ts'), 'export const a = 1;\n', 'utf8');
@@ -69,7 +112,12 @@ describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)'
       assert.deepEqual(
         findMissingReadmeRows(dir),
         ['orphan.ts'],
-        'модуль без строки каталога обязан попадать в нарушение, а упоминание в прозе — нет',
+        'модуль без собственной строки обязан попадать в нарушение, даже если упомянут в чужой',
+      );
+      assert.deepEqual(
+        findStaleReadmeRows(dir),
+        ['ghost.ts'],
+        'строка несуществующего модуля обязана попадать в нарушение',
       );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
