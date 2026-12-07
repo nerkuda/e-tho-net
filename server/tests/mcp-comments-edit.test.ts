@@ -729,6 +729,10 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
  * подмены секции) — `VALIDATION_ERROR`: молча оставлять пустой старый
  * заголовок (грабля 0.8.3) нельзя. Заголовок более низкого уровня — это
  * подраздел внутри тела, он допустим.
+ *
+ * Тело — всё после строки заголовка дословно, включая пустые строки (ошибка
+ * dff59afa): пустая строка после эхо-заголовка в `text` теперь сохраняется,
+ * иначе ломалось побайтовое равенство артефакта генератора.
  */
 describe('etn.comments.edit replace_section — заголовок и вводный блок (f15f389e)', { skip: !nativeAvailable() }, () => {
   /** Документ карточки: вводный абзац + две реальные секции. */
@@ -777,6 +781,8 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         ]);
         assert.equal(new Set(result.sections).size, result.sections.length);
         const body = readBody(ndb, upserted.id).body_md;
+        // Пустая строка после эха заголовка сохраняется как часть тела
+        // (ошибка dff59afa): текст в `text` пишется в тело дословно.
         assert.equal(
           body,
           [
@@ -784,6 +790,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
             'Вторая строка вводного абзаца.',
             '',
             '## Заголовок A',
+            '',
             'Новый контент A.',
             '',
             '## Заголовок B',
@@ -840,6 +847,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
             'Старый контент A.',
             '',
             '## Заголовок B',
+            '',
             'Новый контент B.',
           ].join('\n'),
         );
@@ -879,7 +887,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         assert.deepEqual(result.sections, ['Секция', 'Хвост']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Секция', 'Новое.', '', '## Хвост', 'Хвост.'].join('\n'),
+          ['## Секция', '', 'Новое.', '', '## Хвост', 'Хвост.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1620,6 +1628,143 @@ describe('etn.comments.edit — форма заголовков при пере�
         const body = readBody(ndb, upserted.id).body_md;
         assert.equal(body, '## Заголовок A\nвводный текст\n\nновое');
         assert.equal(body.match(/^## Заголовок A$/gm)?.length, 1);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+/**
+ * Ошибка dff59afa: `replace_section` терял пустую строку между заголовком
+ * раздела и телом — заголовок склеивался с телом одним `\n`, а ведущий
+ * перевод строки в `text` отбрасывался. Страдал побайтно сверяемый артефакт
+ * генератора (страница «Горячие клавиши»): вывод `gen-hotkeys-doc.mjs` даёт
+ * `## Заголовок` + пустая строка + таблица.
+ *
+ * Принятая семантика (вариант «б»): тело секции — всё после строки заголовка
+ * ДОСЛОВНО, включая пустые строки, а `text` пишется в тело дословно. Поэтому
+ * «разбор → замена раздела тем же текстом → сборка» возвращает тело побайтно
+ * и для раздела с пустой строкой после заголовка, и без неё; результат не
+ * зависит от прежнего форматирования. Вариант «а» (всегда печатать пустую
+ * строку) сломал бы байтовое равенство для разделов без неё.
+ */
+describe('etn.comments.edit replace_section — пустая строка после заголовка (dff59afa)', { skip: !nativeAvailable() }, () => {
+  /** Документ артефакта: раздел с таблицей через пустую строку и без неё. */
+  const ARTIFACT_DOC = [
+    'Вводный абзац страницы.',
+    '',
+    '## Редактор мысли `editor`',
+    '',
+    '| Сочетание | Действие |',
+    '| --- | --- |',
+    '| `F2` | Править |',
+    '',
+    '## Снимок покрытия',
+    '- Действий в реестре: **321**',
+  ].join('\n');
+
+  it('round-trip с эхо-заголовком: пустая строка после заголовка остаётся', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-blank-line-echo', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, ARTIFACT_DOC);
+        const sectionText = [
+          '## Редактор мысли `editor`',
+          '',
+          '| Сочетание | Действие |',
+          '| --- | --- |',
+          '| `F2` | Править |',
+        ].join('\n');
+        const result = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Редактор мысли `editor`', text: sectionText }],
+            },
+          }),
+        );
+        assert.deepEqual(result.sections, ['Вводный абзац страницы.', 'Редактор мысли `editor`', 'Снимок покрытия']);
+        // Тот же текст в тот же раздел — тело байт в байт (артефакт генератора).
+        assert.equal(readBody(ndb, upserted.id).body_md, ARTIFACT_DOC);
+        assert.equal(result.chars_total, ARTIFACT_DOC.length);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('ведущий перевод строки в text без заголовка сохраняется', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-blank-line-body-only', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          thoughtId,
+          ['## Раздел', '', 'Старое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+        );
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Раздел', text: '\nНовое тело.' }],
+            },
+          }),
+        );
+        assert.equal(
+          readBody(ndb, upserted.id).body_md,
+          ['## Раздел', '', 'Новое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('раздел без пустой строки после заголовка её не получает', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-no-blank-line-kept', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          thoughtId,
+          ['## Раздел', 'Старое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+        );
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Раздел', text: '## Раздел\nНовое тело.' }],
+            },
+          }),
+        );
+        assert.equal(
+          readBody(ndb, upserted.id).body_md,
+          ['## Раздел', 'Новое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+        );
       } finally {
         await handle.close();
       }
