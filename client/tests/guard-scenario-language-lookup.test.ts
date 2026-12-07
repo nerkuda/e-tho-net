@@ -31,11 +31,25 @@
  * (кроме подписных `title`/`placeholder`), имена атрибутов, аргументы-селекторы
  * (`querySelector*`, `closest`, `matches`, `getElementById`, `classList.*`),
  * операнды сравнения с `dataset.<ключ>` и с чтением не-подписных атрибутов
- * (`aria-label`, `data-*`), подстановки `{{text:…}}`.
- * Границы статического сторожа: литерал ловится в прямой конструкции шага;
- * значение, прошедшее через две и более переменные, склейку или функцию,
- * не отслеживается. `document.title` в правило не входит (заголовок
- * документа, а не элемент интерфейса).
+ * (`aria-label`, `data-*`), операнды сравнения результата `typeof` (JS-тип
+ * `string`/`object` — не подпись, даже если строчное значение совпало с
+ * каталогом), подстановки `{{text:…}}`.
+ * Границы статического сторожа. Правило проверяет окно строки шага вокруг
+ * конструкции поиска, а не смысл выражения:
+ *   - `.className === …` и `.id === …` внутри окна `.menu-item`/`.ui-btn`
+ *     краснят, хотя это кодовые идентификаторы: вычет контекста знает
+ *     `dataset.*`, атрибуты и селекторы, но не свойства `className`/`id`;
+ *   - `document.title` сам не входит в правило (заголовок документа, а не
+ *     элемент интерфейса), но литерал в строке, где раньше встретился
+ *     `.menu-item`/`.ui-btn`, проверяется как подпись — `document.title === …`
+ *     в такой строке краснит;
+ *   - значение, прошедшее через две и более переменные, склейку или функцию,
+ *     не отслеживается; присваивание без объявления (`let t; t =
+ *     el.getAttribute('title'); t === …`) проход по объявлению не видит;
+ *   - сверка с корпусом регистрозависима, и правило не моделирует
+ *     преобразования прочитанного значения: литерал, приведённый к нижнему
+ *     регистру (`startsWith('sort publications')`), с подписью каталога
+ *     «Sort publications» не совпадает и остаётся зелёным.
  * Разрешённые способы: устойчивый признак (`data-group-id`, класс, индекс
  * фиксированного набора) либо подстановка словаря ожиданий `{{text:<ключ>}}`
  * (значения по языкам, выбор по `document.documentElement.lang`).
@@ -259,6 +273,22 @@ function identifierLiteralStarts(text: string): Set<number> {
   return starts;
 }
 
+/**
+ * Операнды сравнения результата `typeof` — JS-тип (`'string'`, `'object'`, …),
+ * а не подпись, даже если строчное значение совпало с каталогом (реальный
+ * сценарий календаря проверяет наличие подписи через
+ * `typeof el.title === 'string'`; `string` есть в каталоге как
+ * `filterValue.string.line`). Сравнение типа с подписью — ошибка логики шага,
+ * а не поиск элемента по локализованной подписи.
+ */
+function typeComparisonLiteralStarts(text: string): Set<number> {
+  const starts = new Set<number>();
+  for (const match of text.matchAll(/typeof\s[^;]{0,60}?(?:===|!==|==|!=)\s*(['"`])/g)) {
+    starts.add(match.index + match[0].length - 1);
+  }
+  return starts;
+}
+
 /** Литерал в строке шага: значение и позиция открывающей кавычки. */
 interface StringLiteral {
   value: string;
@@ -404,6 +434,7 @@ function collectStringViolations(
 ): void {
   const literals = stringLiterals(text);
   const identifiers = identifierLiteralStarts(text);
+  const typeComparisons = typeComparisonLiteralStarts(text);
   const report = (rule: string, literal: string): void => {
     violations.push({ rule, step: stepName, text: literal.slice(0, 200) });
   };
@@ -412,7 +443,7 @@ function collectStringViolations(
       const windowEnd = match.index + match[0].length;
       for (const literal of literals) {
         if (literal.start < match.index || literal.start > windowEnd) continue;
-        if (identifiers.has(literal.start)) continue;
+        if (identifiers.has(literal.start) || typeComparisons.has(literal.start)) continue;
         if (labelVerdict(literal.value, dictionaryOnly === true) !== null) {
           report(rule, literal.value);
         }
@@ -483,6 +514,63 @@ describe('guard: сценарии стенда не ищут интерфейс 
       'Подписи локализованы (ADR daab6ac4): адресуйте элемент устойчивым признаком ' +
         '(data-group-id, класс, индекс фиксированного набора) или подстановкой {{text:<ключ>}}:\n' +
         found.join('\n'),
+    );
+  });
+
+  it('реестр зачищенных сценариев только растёт (0c5e4522)', () => {
+    // Базовая линия — снимок реестра на момент доработки сторожа (ошибка
+    // 0c5e4522, 41 сценарий). Запись линии из реестра снять нельзя: удаление
+    // молча возвращает известный долг, а основной прогон остаётся зелёным.
+    // Добавление нового зачищенного сценария линию не требует — проверка на
+    // включение, а не на равенство.
+    const baseline = [
+      'ui-probe.330b6096-layout-palette.scenario.json',
+      'ui-probe.21b9d23b-type-change.scenario.json',
+      'ui-probe.27b63955-network-tab-cycle.scenario.json',
+      'ui-probe.2e87285b-property-order.scenario.json',
+      'ui-probe.42a7c0a1-graph-refresh-class.scenario.json',
+      'ui-probe.42a7c0a1-mass-links.scenario.json',
+      'ui-probe.42a7c0a1-trash-chip.scenario.json',
+      'ui-probe.45248206-outside-removal.scenario.json',
+      'ui-probe.5db41abf-wallpaper-networks.scenario.json',
+      'ui-probe.611d47d1-menu-factory.scenario.json',
+      'ui-probe.d0b7f292-structures-panel.scenario.json',
+      'ui-probe.d0b7f292-chronicle-panel.scenario.json',
+      'ui-probe.d0b7f292-publications-panel.scenario.json',
+      'ui-probe.d0b7f292-activity-panel.scenario.json',
+      'ui-probe.ceae3f38-panel-jumps.scenario.json',
+      'ui-probe.49c66a95-filters-panel.scenario.json',
+      'ui-probe.5d756190-shortcut-editor.scenario.json',
+      'ui-probe.de6044d4-old-dialog-removed.scenario.json',
+      'ui-probe.7d3e3818-search-nav-keys.scenario.json',
+      'ui-probe.dadb0706-chronicle-tasks-panel.scenario.json',
+      'ui-probe.dadb0706-publication-reader-panel.scenario.json',
+      'ui-probe.80324150-wallpaper-tint.scenario.json',
+      'ui-probe.626b29bd-properties-add.scenario.json',
+      'ui-probe.92172035-property-lifecycle.scenario.json',
+      'ui-probe.b0a80a89-user-menu-anchor.scenario.json',
+      'ui-probe.b88c22dc-palette-configure.scenario.json',
+      'ui-probe.bfe1bc24-reload-window.scenario.json',
+      'ui-probe.edfbd8c4-palette-shortcut-not-editable.scenario.json',
+      'ui-probe.ff5ce798-screen-open-names.scenario.json',
+      'ui-probe.fd7a27f7-palette-memory.scenario.json',
+      'ui-probe.fd1ed139-jump-entry.scenario.json',
+      'ui-probe.d720265c-properties-read-fail.scenario.json',
+      'ui-probe.d9bc6012-bulk-reverse-side.scenario.json',
+      'ui-probe.da7bbb53-clear-row.scenario.json',
+      'ui-probe.ddaec9b0-late-layout-editor.scenario.json',
+      'ui-probe.ddaec9b0-late-layout-palette.scenario.json',
+      'ui-probe.f803afb6-definitions-read-fail.scenario.json',
+      'ui-probe.f8f8fa49-link-target-type-restriction.scenario.json',
+      'ui-probe.ffc173c9-links-sibling.scenario.json',
+      'ui-probe.snippet-wiki-links.scenario.json',
+      'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
+    ];
+    const missing = baseline.filter((file) => !LANGUAGE_CLEAN_SCENARIOS.includes(file));
+    assert.deepEqual(
+      missing,
+      [],
+      `из реестра сняты зачищенные сценарии:\n${missing.join('\n')}`,
     );
   });
 
@@ -582,58 +670,133 @@ describe('guard: сценарии стенда не ищут интерфейс 
   });
 
   it('строчные, китайские и обходные литералы подписей краснят (доработка 0c5e4522)', () => {
-    const cases = {
-      // Строчная одиночная подпись каталога (`contextMenu.ruchnoy` = manual):
-      // фильтр регистра больше не скрывает её от сверки с корпусом.
-      lowercaseMenu:
-        "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
-      // Китайское начало подписи: `publications.sort.hint` zh начинается так.
-      zhPrefixTitle:
-        "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
-      zhPrefixMenu:
-        "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
-      // Обходы чтения title: переменная и свойство элемента.
-      assignedTitle:
-        "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
-      titleProperty: "el.title === 'Sort publications'",
-      textContentStarts:
-        "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
-    };
-    const violations = labelLookupViolations(cases, 'rework');
-    for (const rule of ['menu-item-label', 'label-attribute-read', 'button-label-equality']) {
+    // Каждый кейс утверждается отдельно: правило, снятое из кода, оставляет
+    // пустым свой кейс, а агрегат по общей пачке это маскировал (замечание
+    // повторной проверки — M1/M4/M5).
+    const expectViolation = (
+      step: unknown,
+      name: string,
+      rule: string,
+      text: string,
+    ): void => {
+      const violations = labelLookupViolations(step, name);
       assert.ok(
-        violations.some((v) => v.rule === rule),
-        `правило ${rule} ловит литерал подписи`,
+        violations.some((v) => v.rule === rule && v.text === text),
+        `${name}: ожидалось [${rule}] «${text}», получено ${JSON.stringify(violations)}`,
       );
-    }
-    assert.ok(
-      violations.some((v) => v.text === 'manual'),
-      'строчная одиночная подпись каталога — нарушение',
+    };
+    // Строчная одиночная подпись каталога (`contextMenu.ruchnoy` = manual):
+    // фильтр регистра не скрывает её от сверки с корпусом.
+    expectViolation(
+      "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
+      'lowercaseMenu',
+      'menu-item-label',
+      'manual',
     );
-    assert.ok(
-      violations.some((v) => v.text === '对书架内的出版物排序'),
-      'китайское начало подписи — нарушение',
+    // Китайское начало подписи (`publications.sort.hint` zh): у письменности
+    // без пробелов префикс виден без границы слова.
+    expectViolation(
+      "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
+      'zhPrefixTitle',
+      'label-attribute-read',
+      '对书架内的出版物排序',
+    );
+    expectViolation(
+      "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
+      'zhPrefixMenu',
+      'menu-item-label',
+      '对书架内的出版物排序',
+    );
+    // Обход через переменную: сверку видит отдельный проход по объявлению.
+    expectViolation(
+      "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
+      'assignedTitle',
+      'label-attribute-read',
+      'Sort publications',
+    );
+    // Обход через свойство элемента (`el.title === …`).
+    expectViolation(
+      "el.title === 'Sort publications'",
+      'titleProperty',
+      'label-attribute-read',
+      'Sort publications',
+    );
+    // Обход через `textContent.startsWith` у кнопки.
+    expectViolation(
+      "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
+      'textContentStarts',
+      'button-label-equality',
+      'Sort publications',
     );
     // Идентификаторы и данные нарушением не считаются: контекст вычитается
-    // до сверки с корпусом.
+    // до сверки с корпусом, каждый негатив — отдельный пустой список.
+    const expectClean = (step: unknown, name: string): void => {
+      assert.deepEqual(
+        labelLookupViolations(step, name),
+        [],
+        `негатив «${name}» должен остаться чистым`,
+      );
+    };
+    expectClean(
+      "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
+      'dataset-key',
+    );
+    expectClean(
+      "document.querySelector('.ui-btn').getAttribute('data-kind') === 'manual'",
+      'data-kind',
+    );
+    expectClean(
+      "document.querySelector('.ui-btn').getAttribute('aria-label') === 'manual'",
+      'aria-label-read',
+    );
+    expectClean(
+      "document.querySelector('.menu-item.manual') !== null && document.getElementById('manual') !== null",
+      'class-and-id',
+    );
+    expectClean(
+      "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
+      'graph-title',
+    );
+    expectClean("document.title === 'Publications'", 'document-title');
+  });
+
+  it('typeof-проверка типа не считается чтением подписи (0c5e4522)', () => {
+    // Реальный сценарий календаря проверяет наличие подписи через typeof:
+    // `typeof stops[0]?.title === 'string'` (шаг single-tab-stop) и
+    // `typeof active?.title === 'string'` (шаг focus-lands-on-day). `string`
+    // есть в каталоге (`filterValue.string.line`), но это JS-тип, а не подпись:
+    // до вычета контекста правило давало здесь [label-attribute-read] "string".
+    const scenario = readScenario('ui-probe.fd6aa128-calendar-table.scenario.json');
+    const found: string[] = [];
+    for (const step of scenario.steps) {
+      if (step.name !== 'single-tab-stop' && step.name !== 'focus-lands-on-day') continue;
+      for (const violation of labelLookupViolations(step, step.name)) {
+        found.push(`${violation.step} :: [${violation.rule}] ${violation.text}`);
+      }
+    }
+    assert.deepEqual(found, [], `JS-тип — не подпись:\n${found.join('\n')}`);
+    // Прямые негативы: typeof свойства и typeof чтения атрибута.
     assert.deepEqual(
       labelLookupViolations(
         {
-          name: 'identifiers',
-          probe:
-            "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
-          eval: "document.querySelector('.ui-btn').getAttribute('data-kind') === 'manual'",
-          ariaRead:
-            "document.querySelector('.ui-btn').getAttribute('aria-label') === 'manual'",
-          classAndId:
-            "document.querySelector('.menu-item.manual') !== null && document.getElementById('manual') !== null",
-          graphTitle:
-            "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
-          documentTitle: "document.title === 'Publications'",
+          name: 'typeof',
+          titleType: "typeof el.title === 'string'",
+          placeholderType: "typeof el.placeholder === 'string'",
+          attributeType: "typeof el.getAttribute('title') === 'string'",
         },
-        'identifiers',
+        'typeof',
       ),
       [],
+    );
+    // Позитив рядом: обычное сравнение свойства с литералом по-прежнему
+    // краснит — вычет не расширен на сами значения `string`.
+    const propertyViolations = labelLookupViolations(
+      { name: 'property', titleValue: "el.title === 'string'" },
+      'property',
+    );
+    assert.ok(
+      propertyViolations.some((v) => v.rule === 'label-attribute-read' && v.text === 'string'),
+      'обычное сравнение названия свойства с литералом остаётся нарушением',
     );
   });
 
