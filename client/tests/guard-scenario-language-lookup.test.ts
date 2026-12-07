@@ -43,9 +43,12 @@
  *     элемент интерфейса), но литерал в строке, где раньше встретился
  *     `.menu-item`/`.ui-btn`, проверяется как подпись — `document.title === …`
  *     в такой строке краснит;
- *   - значение, прошедшее через две и более переменные, склейку или функцию,
- *     не отслеживается; присваивание без объявления (`let t; t =
- *     el.getAttribute('title'); t === …`) проход по объявлению не видит;
+ *   - однократное объявление (`const/let/var x = …getAttribute('title')…`)
+ *     отслеживается вместе со сравнением переменной, даже если в
+ *     инициализаторе обёртка (`normalize(…)`) или конкатенация (`… + '…'`);
+ *     граница — значение через две и более переменные, передача через
+ *     функцию (`const u = readTitle(el); u === …`) и присваивание без
+ *     объявления (`let t; t = el.getAttribute('title'); t === …`);
  *   - сверка с корпусом регистрозависима, и правило не моделирует
  *     преобразования прочитанного значения: литерал, приведённый к нижнему
  *     регистру (`startsWith('sort publications')`), с подписью каталога
@@ -278,12 +281,13 @@ function identifierLiteralStarts(text: string): Set<number> {
  * а не подпись, даже если строчное значение совпало с каталогом (реальный
  * сценарий календаря проверяет наличие подписи через
  * `typeof el.title === 'string'`; `string` есть в каталоге как
- * `filterValue.string.line`). Сравнение типа с подписью — ошибка логики шага,
- * а не поиск элемента по локализованной подписи.
+ * `filterValue.string.line`). Поддерживаются обе формы записи — `typeof x`
+ * и `typeof(x)`. Сравнение типа с подписью — ошибка логики шага, а не поиск
+ * элемента по локализованной подписи.
  */
 function typeComparisonLiteralStarts(text: string): Set<number> {
   const starts = new Set<number>();
-  for (const match of text.matchAll(/typeof\s[^;]{0,60}?(?:===|!==|==|!=)\s*(['"`])/g)) {
+  for (const match of text.matchAll(/typeof\s*\(?[^;]{0,60}?(?:===|!==|==|!=)\s*(['"`])/g)) {
     starts.add(match.index + match[0].length - 1);
   }
   return starts;
@@ -730,34 +734,54 @@ describe('guard: сценарии стенда не ищут интерфейс 
     );
     // Идентификаторы и данные нарушением не считаются: контекст вычитается
     // до сверки с корпусом, каждый негатив — отдельный пустой список.
-    const expectClean = (step: unknown, name: string): void => {
+    const cleanCases: Array<{ name: string; step: string }> = [
+      {
+        name: 'dataset-key',
+        step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
+      },
+      {
+        name: 'data-kind',
+        step: "document.querySelector('.ui-btn').getAttribute('data-kind') === 'manual'",
+      },
+      {
+        name: 'aria-label-read',
+        step: "document.querySelector('.ui-btn').getAttribute('aria-label') === 'manual'",
+      },
+      {
+        name: 'class-and-id',
+        step: "document.querySelector('.menu-item.manual') !== null && document.getElementById('manual') !== null",
+      },
+      {
+        name: 'graph-title',
+        step: "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
+      },
+      { name: 'document-title', step: "document.title === 'Publications'" },
+    ];
+    for (const { name, step } of cleanCases) {
       assert.deepEqual(
         labelLookupViolations(step, name),
         [],
         `негатив «${name}» должен остаться чистым`,
       );
-    };
-    expectClean(
-      "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
+    }
+    // Сторож негативов по образцу реестра: перечень только растёт, удаление
+    // любой строки краснит самопроверку (третий круг 0c5e4522).
+    const cleanBaseline = [
       'dataset-key',
-    );
-    expectClean(
-      "document.querySelector('.ui-btn').getAttribute('data-kind') === 'manual'",
       'data-kind',
-    );
-    expectClean(
-      "document.querySelector('.ui-btn').getAttribute('aria-label') === 'manual'",
       'aria-label-read',
-    );
-    expectClean(
-      "document.querySelector('.menu-item.manual') !== null && document.getElementById('manual') !== null",
       'class-and-id',
-    );
-    expectClean(
-      "[...document.querySelectorAll('.mini-node')].find((x) => x.title === 'Класс-сосед')",
       'graph-title',
+      'document-title',
+    ];
+    const missingClean = cleanBaseline.filter(
+      (name) => !cleanCases.some((cleanCase) => cleanCase.name === name),
     );
-    expectClean("document.title === 'Publications'", 'document-title');
+    assert.deepEqual(
+      missingClean,
+      [],
+      `из самопроверки сняты негативы:\n${missingClean.join('\n')}`,
+    );
   });
 
   it('typeof-проверка типа не считается чтением подписи (0c5e4522)', () => {
@@ -775,18 +799,37 @@ describe('guard: сценарии стенда не ищут интерфейс 
       }
     }
     assert.deepEqual(found, [], `JS-тип — не подпись:\n${found.join('\n')}`);
-    // Прямые негативы: typeof свойства и typeof чтения атрибута.
+    // Прямые негативы обеих форм записи — `typeof x` и `typeof(x)` — для
+    // свойства и чтения атрибута. Перечень не сокращается: удаление любой
+    // строки краснит самопроверку.
+    const typeCases: Array<{ name: string; step: string }> = [
+      { name: 'typeof-title', step: "typeof el.title === 'string'" },
+      { name: 'typeof-placeholder', step: "typeof el.placeholder === 'string'" },
+      { name: 'typeof-attribute', step: "typeof el.getAttribute('title') === 'string'" },
+      { name: 'typeof-title-paren', step: "typeof(el.title) === 'string'" },
+      { name: 'typeof-attribute-paren', step: "typeof(el.getAttribute('title')) === 'string'" },
+    ];
+    for (const { name, step } of typeCases) {
+      assert.deepEqual(
+        labelLookupViolations(step, name),
+        [],
+        `негатив «${name}» должен остаться чистым`,
+      );
+    }
+    const typeBaseline = [
+      'typeof-title',
+      'typeof-placeholder',
+      'typeof-attribute',
+      'typeof-title-paren',
+      'typeof-attribute-paren',
+    ];
+    const missingType = typeBaseline.filter(
+      (name) => !typeCases.some((typeCase) => typeCase.name === name),
+    );
     assert.deepEqual(
-      labelLookupViolations(
-        {
-          name: 'typeof',
-          titleType: "typeof el.title === 'string'",
-          placeholderType: "typeof el.placeholder === 'string'",
-          attributeType: "typeof el.getAttribute('title') === 'string'",
-        },
-        'typeof',
-      ),
+      missingType,
       [],
+      `из самопроверки сняты негативы:\n${missingType.join('\n')}`,
     );
     // Позитив рядом: обычное сравнение свойства с литералом по-прежнему
     // краснит — вычет не расширен на сами значения `string`.
