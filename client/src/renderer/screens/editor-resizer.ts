@@ -12,6 +12,7 @@
  */
 
 import { EDITOR_H_MAX, EDITOR_H_MIN, EDITOR_W_MAX, EDITOR_W_MIN, UI_STATE_KEY } from '@etn/shared';
+import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { wireSplitter, type SplitterPlan } from '../lib/ui/splitter.js';
@@ -23,7 +24,12 @@ const MIN_CANVAS_H = 160;
 /** Debounce for persisting the layout after a drag, ms. */
 const PERSIST_DEBOUNCE_MS = 400;
 
-let persistTimer: number | null = null;
+// Сеть и полный payload захватываются в момент планирования (ошибка b48d4737,
+// класс ceb98de2): иначе уход Ctrl+Tab в другую вкладку сети записывает
+// геометрию в чужую сеть, а в своей теряет.
+const persistWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui.setState(networkId, UI_STATE_KEY.WINDOW_LAYOUT, payload).catch(() => undefined);
+}, PERSIST_DEBOUNCE_MS);
 
 /** Reads the active editor dock position off the workspace body's data attribute. */
 function currentPosition(body: HTMLElement): string {
@@ -34,24 +40,23 @@ function currentPosition(body: HTMLElement): string {
  * Schedules a debounced persist of the current panel sizes (editor w/h, the
  * selection panel width, and the status-bar event-area width) to the L4
  * `window_layout` ui_state. Shared by the editor, selection-panel, and
- * event-area resizers — the full payload is read from the store at fire time,
- * so the last writer never loses the other panel's size.
+ * event-area resizers — the full payload is read from the store at SCHEDULING
+ * time, so the last writer never loses the other panel's size and a network
+ * switch does not redirect the write.
  */
 export function scheduleLayoutPersist(): void {
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(() => {
-    persistTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    const payload = JSON.stringify({
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistWriter.schedule(
+    networkId,
+    JSON.stringify({
       w: store.state.editorW,
       h: store.state.editorH,
       s: store.state.selectionW,
       u: store.state.usageW,
       e: store.state.eventAreaW,
-    });
-    void etn.ui.setState(networkId, UI_STATE_KEY.WINDOW_LAYOUT, payload).catch(() => undefined);
-  }, PERSIST_DEBOUNCE_MS);
+    }),
+  );
 }
 
 /**

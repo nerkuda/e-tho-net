@@ -542,6 +542,19 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     }
   }
 
+  /** Payload настроек панели на текущий момент (снимок при планировании). */
+  function settingsPayload(): string {
+    const payload: TaskListSettings = { showDone, collapsed };
+    if (panelHeightValue !== null) payload.height = panelHeightValue;
+    return JSON.stringify(payload);
+  }
+
+  /** Запись настроек в L4 под конкретную сеть (адрес захвачен при планировании). */
+  function writeSettings(networkId: string, payload: string): void {
+    if (persistence === undefined) return;
+    void etn.ui.setState(networkId, persistence.uiStateKey, payload).catch(() => undefined);
+  }
+
   /** Сохранить настройки панели. */
   function persistSettings(): void {
     if (persistTimer !== null) {
@@ -549,19 +562,23 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       persistTimer = null;
     }
     if (!settingsLoaded || persistence === undefined) return;
-    const payload: TaskListSettings = { showDone, collapsed };
-    if (panelHeightValue !== null) payload.height = panelHeightValue;
-    void etn.ui
-      .setState(requireNetworkId(), persistence.uiStateKey, JSON.stringify(payload))
-      .catch(() => undefined);
+    writeSettings(requireNetworkId(), settingsPayload());
   }
 
-  /** Отложенная запись настроек (драг слайдера даёт десятки вызовов в секунду). */
+  /**
+   * Отложенная запись настроек (драг слайдера даёт десятки вызовов в секунду).
+   * Сеть и payload захватываются в момент планирования (ошибка b48d4737, класс
+   * ceb98de2): уход `Ctrl+Tab` в другую вкладку сети не должен увести запись в
+   * чужую сеть и потерять настройку в своей.
+   */
   function schedulePersist(): void {
     if (persistTimer !== null) window.clearTimeout(persistTimer);
+    if (!settingsLoaded || persistence === undefined) return;
+    const networkId = requireNetworkId();
+    const payload = settingsPayload();
     persistTimer = window.setTimeout(() => {
       persistTimer = null;
-      persistSettings();
+      writeSettings(networkId, payload);
     }, PERSIST_DEBOUNCE_MS);
   }
 

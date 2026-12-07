@@ -24,6 +24,7 @@ import {
   CANVAS_TOP_SPLIT_DEFAULT,
   UI_STATE_KEY,
 } from '@etn/shared';
+import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { etn } from '../lib/etn.js';
 import { wireSplitter } from '../lib/ui/splitter.js';
 import { store } from '../state.js';
@@ -33,21 +34,24 @@ const MIN_ZONE_PX = 96;
 /** Debounce for persisting the layout after a drag, ms. */
 const PERSIST_DEBOUNCE_MS = 400;
 
-let persistTimer: number | null = null;
+// Сеть и payload захватываются в момент планирования (ошибка b48d4737, класс
+// ceb98de2): иначе уход Ctrl+Tab в другую вкладку сети записывает доли зон в
+// чужую сеть, а в своей теряет.
+const persistWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui.setState(networkId, UI_STATE_KEY.CANVAS_LAYOUT, payload).catch(() => undefined);
+}, PERSIST_DEBOUNCE_MS);
 
 /** Schedules a debounced persist of the zone shares to the L4 ui_state. */
 function schedulePersist(): void {
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(() => {
-    persistTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    const payload = JSON.stringify({
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistWriter.schedule(
+    networkId,
+    JSON.stringify({
       topSplit: store.state.zoneTopSplit,
       childrenShare: store.state.zoneChildrenShare,
-    });
-    void etn.ui.setState(networkId, UI_STATE_KEY.CANVAS_LAYOUT, payload).catch(() => undefined);
-  }, PERSIST_DEBOUNCE_MS);
+    }),
+  );
 }
 
 /** Writes both zone-share CSS variables from the store onto the canvas host. */

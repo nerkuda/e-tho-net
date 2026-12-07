@@ -182,6 +182,7 @@ import {
   type LockHandle,
 } from '../lib/lock-guard.js';
 import { disposePublicationCard, showPublicationTarget } from './publication-card.js';
+import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { t } from '../lib/i18n.js';
 
 /** What the editor currently edits. */
@@ -386,18 +387,18 @@ async function loadActiveTab(): Promise<void> {
   }
 }
 
-let persistActiveTabTimer: number | null = null;
+// Сеть и payload захватываются в момент планирования (ошибка b48d4737, класс
+// ceb98de2): уход Ctrl+Tab в другую вкладку сети иначе записывает вкладку в
+// чужую сеть, а в своей теряет.
+const persistActiveTabWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui.setState(networkId, UI_STATE_KEY.EDITOR_ACTIVE_TAB, payload).catch(() => undefined);
+}, 200);
+
 /** Persists the active tab id to the local DB (debounced). */
 function persistActiveTab(): void {
-  if (persistActiveTabTimer !== null) window.clearTimeout(persistActiveTabTimer);
-  persistActiveTabTimer = window.setTimeout(() => {
-    persistActiveTabTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    void etn.ui
-      .setState(networkId, UI_STATE_KEY.EDITOR_ACTIVE_TAB, activeTab)
-      .catch(() => undefined);
-  }, 200);
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistActiveTabWriter.schedule(networkId, activeTab);
 }
 
 /** Registers a tab content builder (L7). */
@@ -878,22 +879,19 @@ export function currentEditorContext(): EditorContext | null {
   return { ownerType: 'thought', ownerId: focus.focused.id, thought: focus.focused, link: null };
 }
 
+// Сеть и карта захватываются в момент планирования (ошибка b48d4737): иначе
+// уход Ctrl+Tab записывает свёрнутость групп в чужую сеть.
+const persistCollapsedWriter = createDebouncedWriter((networkId, payload) => {
+  void etn.ui
+    .setState(networkId, UI_STATE_KEY.EDITOR_COLLAPSED_GROUPS, payload)
+    .catch(() => undefined);
+}, 300);
+
 /** Persists the collapsed-groups map to the local DB (debounced). */
-let persistTimer: number | null = null;
 function persistCollapsed(): void {
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(() => {
-    persistTimer = null;
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    void etn.ui
-      .setState(
-        networkId,
-        UI_STATE_KEY.EDITOR_COLLAPSED_GROUPS,
-        JSON.stringify(store.state.collapsedGroups),
-      )
-      .catch(() => undefined);
-  }, 300);
+  const networkId = store.state.networkId;
+  if (networkId === null) return;
+  persistCollapsedWriter.schedule(networkId, JSON.stringify(store.state.collapsedGroups));
 }
 
 let host: HTMLElement | null = null;
