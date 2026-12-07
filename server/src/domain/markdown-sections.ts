@@ -91,6 +91,11 @@ interface Section {
    *  адресация, а не правка форматирования — при `replace_section`/`delete`
    *  реальный `#` в тело не добавляется. */
   virtual: boolean;
+  /** Ведущие пустые (пробельные) строки документа до первого заголовка —
+   *  часть тела, но не секция: не попадает в `sections[]` и не адресуется.
+   *  Хранится отдельным блоком, чтобы пересборка не теряла их при правке
+   *  чужих секций (ошибка b57a2267, круг 2). */
+  leading?: boolean;
 }
 
 /** Нормализовать блок переводов строки до максимум двух подряд `\n`. */
@@ -124,8 +129,10 @@ function collectHeadings(body: string): MarkdownHeading[] {
  * телом в роли содержимого (дословно — без вставки `#`). Непустой вводный
  * текст до первого заголовка тоже становится первой виртуальной секцией
  * (ошибка a39046d9) — иначе он не адресуем и молча пропадает из `sections[]`.
- * Пустое тело — пустой массив секций: адресовать нечего, и `sections[]`
- * в ответе будет пустым.
+ * Ведущие пустые строки до первого заголовка — отдельный неадресуемый блок:
+ * они часть тела и сохраняются дословно при правке других секций (ошибка
+ * b57a2267, круг 2). Пустое тело — пустой массив секций: адресовать нечего,
+ * и `sections[]` в ответе будет пустым.
  */
 function parseSections(body: string): Section[] {
   if (body === '') return [];
@@ -138,16 +145,25 @@ function parseSections(body: string): Section[] {
   const lines = body.split('\n');
   const sections: Section[] = [];
   // Вводный абзац (всё до первого заголовка) — виртуальная секция, если
-  // в нём есть хоть одна непустая строка. Пустой/пробельный префикс не
-  // порождает секции.
+  // в нём есть хоть одна непустая строка. Пустой/пробельный префикс
+  // адресуемой секции не даёт, но его строки сохраняются отдельным блоком.
   const firstHeadingLine = headings[0]!.line;
-  const preamble = lines.slice(0, firstHeadingLine).join('\n');
+  const preambleLines = lines.slice(0, firstHeadingLine);
+  const preamble = preambleLines.join('\n');
   if (!BLANK_RE.test(preamble)) {
     sections.push({
       level: 1,
       heading: virtualHeading(preamble),
-      contentLines: lines.slice(0, firstHeadingLine),
+      contentLines: preambleLines,
       virtual: true,
+    });
+  } else if (preambleLines.length > 0) {
+    sections.push({
+      level: 1,
+      heading: '',
+      contentLines: preambleLines,
+      virtual: true,
+      leading: true,
     });
   }
   for (let i = 0; i < headings.length; i++) {
@@ -187,10 +203,13 @@ function joinSections(sections: Section[]): string {
 /**
  * Список заголовков секций тела. Виртуальная первая строка возвращается для
  * текстов без `#`. Уровень не учитывается — агент адресуется только по
- * тексту заголовка.
+ * тексту заголовка. Ведущие пустые строки документа — не секция: в списке их
+ * нет, как и в адресации (ошибка b57a2267, круг 2).
  */
 export function listSections(body: string): string[] {
-  return parseSections(body).map((s) => s.heading);
+  return parseSections(body)
+    .filter((s) => s.leading !== true)
+    .map((s) => s.heading);
 }
 
 /**
@@ -382,10 +401,10 @@ function applyOneOp(body: string, op: EditOp): string {
 function replaceSection(body: string, section: string, text: string): string {
   const sections = parseSections(body);
   const target = section.trim();
-  const idx = sections.findIndex((s) => s.heading.trim() === target);
+  const idx = sections.findIndex((s) => s.leading !== true && s.heading.trim() === target);
   if (idx === -1) {
     throw new EtnError('NOT_FOUND', `section "${section}" not found`, {
-      sections: sections.map((s) => s.heading),
+      sections: sections.filter((s) => s.leading !== true).map((s) => s.heading),
     });
   }
   const found = sections[idx]!;
@@ -418,10 +437,10 @@ function replaceSection(body: string, section: string, text: string): string {
 function deleteSection(body: string, section: string): string {
   const sections = parseSections(body);
   const target = section.trim();
-  const idx = sections.findIndex((s) => s.heading.trim() === target);
+  const idx = sections.findIndex((s) => s.leading !== true && s.heading.trim() === target);
   if (idx === -1) {
     throw new EtnError('NOT_FOUND', `section "${section}" not found`, {
-      sections: sections.map((s) => s.heading),
+      sections: sections.filter((s) => s.leading !== true).map((s) => s.heading),
     });
   }
   const next = sections.slice(0, idx).concat(sections.slice(idx + 1));

@@ -2082,3 +2082,117 @@ describe('etn.comments.edit — концы строк документа (b57a22
     );
   });
 });
+
+describe('etn.comments.edit — ведущие пустые строки документа (b57a2267, круг 2)', { skip: !nativeAvailable() }, () => {
+  /** Выполнить одну op над телом, созданным через постоянный комментарий. */
+  async function editDoc(
+    title: string,
+    doc: string,
+    op: Record<string, unknown>,
+  ): Promise<{ body: string; sections: string[] }> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        const result = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops: [op] },
+          }),
+        );
+        return { body: readBody(ndb, upserted.id).body_md, sections: result.sections };
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  it('replace_section сохраняет ведущую пустую строку документа', async () => {
+    const doc = '\n## A\nbody\n';
+    assert.equal(
+      (await editDoc('edit-leading-replace', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('delete_section сохраняет ведущие пустые строки документа', async () => {
+    assert.equal(
+      (await editDoc('edit-leading-delete', '\n\n## A\nbody\n## B\nx', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '\n\n## B\nx',
+    );
+  });
+
+  it('preamble с интро и пустыми строками вокруг: замена секции его не трогает', async () => {
+    const doc = '\nВводный.\n\n## A\nbody\n';
+    assert.equal(
+      (await editDoc('edit-leading-intro', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('пробельная ведущая строка сохраняется дословно', async () => {
+    const doc = '   \n## A\nbody\n';
+    assert.equal(
+      (await editDoc('edit-leading-spaces', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n',
+      })).body,
+      doc,
+    );
+  });
+
+  it('ведущие пустые строки не адресуются как секция, интро адресуется', async () => {
+    const result = await editDoc('edit-leading-sections', '\nВводный.\n\n## A\nbody\n', {
+      op: 'replace_section',
+      section: 'Вводный.',
+      text: 'Новый вводный.',
+    });
+    assert.deepEqual(result.sections, ['Новый вводный.', 'A']);
+    // text задаёт тело виртуальной секции дословно: пустая строка перед
+    // следующим заголовком в него не входит — разделитель не изобретается.
+    assert.equal(result.body, 'Новый вводный.\n## A\nbody\n');
+  });
+
+  it('append сохраняет ведущую пустую строку документа', async () => {
+    assert.equal(
+      (await editDoc('edit-leading-append', '\n## A\nbody\n', { op: 'append', text: 'tail' })).body,
+      '\n## A\nbody\n\ntail',
+    );
+  });
+
+  it('prepend добавляет текст в начало, поглощая ведущие пустые строки разделителем', async () => {
+    assert.equal(
+      (await editDoc('edit-leading-prepend', '\n## A\nbody\n', { op: 'prepend', text: 'intro' })).body,
+      'intro\n\n## A\nbody\n',
+    );
+  });
+
+  it('хвостовая пустая строка документа переживает замену точным телом', async () => {
+    const doc = '## A\nbody\n\n';
+    assert.equal(
+      (await editDoc('edit-trailing-body', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\n\n',
+      })).body,
+      doc,
+    );
+  });
+});
