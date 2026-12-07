@@ -29,7 +29,10 @@
  * Пересборка не изобретает разделители: пустая строка перед следующим
  * заголовком — часть тела, её наличие определяется `text` (ошибка b57a2267).
  * Концы строк документа сохраняются: CRLF-документ остаётся CRLF, голый CR —
- * CR, смешанный приводится к первому стилю (CRLF > CR > LF).
+ * CR, смешанный приводится к преобладающему стилю (при равенстве CRLF > CR >
+ * LF) — так перекодируется меньшая часть строк (ошибка b57a2267, круг 2).
+ * `text` перекодируется к стилю документа всегда, включая LF-документы:
+ * CRLF/CR во вставке не дают смешанных концов строк.
  *
  * Файл держит только парсер секций и применение ops к строкам; запись в БД
  * делает `comment-service.ts::editComment` поверх `updateComment` — так
@@ -292,13 +295,34 @@ function joinWithBlank(left: string, right: string): string {
 }
 
 /**
- * Стиль переводов строки документа. Смешанный документ приводится к первому
- * найденному стилю (CRLF важнее CR): после правки концы строк однородны —
- * иначе заголовок печатался LF, а тело оставалось CRLF (ошибка b57a2267).
+ * Стиль переводов строки документа — преобладающий: при пересборке
+ * перекодируется меньшая часть строк, одна случайная строка с чужим концом
+ * не перекрашивает весь документ (ошибка b57a2267, круг 2). При равенстве
+ * стилей — приоритет CRLF > CR > LF; документ без переводов строк — LF
+ * (перекодировать нечего). Смешанный документ после правки однороден: иначе
+ * заголовок печатался LF, а тело оставалось CRLF (ошибка b57a2267).
  */
 function detectLineEnding(body: string): '\r\n' | '\r' | '\n' {
-  if (body.includes('\r\n')) return '\r\n';
-  if (body.includes('\r')) return '\r';
+  let crlf = 0;
+  let cr = 0;
+  let lf = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (ch === '\r') {
+      if (body[i + 1] === '\n') {
+        crlf += 1;
+        i += 1;
+      } else {
+        cr += 1;
+      }
+    } else if (ch === '\n') {
+      lf += 1;
+    }
+  }
+  const max = Math.max(crlf, cr, lf);
+  if (max === 0) return '\n';
+  if (crlf === max) return '\r\n';
+  if (cr === max) return '\r';
   return '\n';
 }
 
@@ -314,10 +338,12 @@ function normalizeLineEndings(input: string): string {
  * транзакции делает вызывающий код). Виртуальная первая строка для текста
  * без `#` представляется как единственная секция с `level: 1`.
  *
- * Концы строк: тело разбирается и собирается по `\n`, затем возвращается в
- * стиль документа (`\r\n` / `\r` / `\n`) — включая вставленный `text`.
- * Документ с CRLF остаётся CRLF, а не получает смешанные концы строк
- * (ошибка b57a2267).
+ * Концы строк: тело и `text` всегда приводятся к `\n` для разбора и
+ * пересборки (для LF-документа — тоже, иначе CRLF/CR внутри вставки давали
+ * смешанные концы строк и рассинхрон номеров строк markdown-it и `split('\n')`
+ * — ошибка b57a2267, круг 2), затем результат возвращается в преобладающий
+ * стиль документа (`\r\n` / `\r` / `\n`). Документ с CRLF остаётся CRLF, а не
+ * получает смешанные концы строк.
  *
  * Возвращает новое тело и список заголовков секций (для ответа агенту).
  */
@@ -326,18 +352,16 @@ export function applySectionOps(
   ops: EditOp[],
 ): { body: string; sections: string[] } {
   const eol = detectLineEnding(body);
-  const normalized = eol === '\n' ? body : normalizeLineEndings(body);
-  const normalizedOps =
-    eol === '\n'
-      ? ops
-      : ops.map((op) => ('text' in op ? { ...op, text: normalizeLineEndings(op.text) } : op));
-  let current = normalized;
+  const normalizedOps = ops.map((op) =>
+    'text' in op ? { ...op, text: normalizeLineEndings(op.text) } : op,
+  );
+  let current = normalizeLineEndings(body);
   for (const op of normalizedOps) {
     current = applyOneOp(current, op);
     validateSections(current);
   }
   return {
-    body: eol === '\n' ? current : current.replace(/\n/g, eol),
+    body: current.replace(/\n/g, eol),
     sections: listSections(current),
   };
 }

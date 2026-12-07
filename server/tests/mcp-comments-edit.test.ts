@@ -2011,4 +2011,74 @@ describe('etn.comments.edit — концы строк документа (b57a22
       doc,
     );
   });
+
+  it('LF-документ: text с CRLF перекодируется в LF, концы строк не смешиваются', async () => {
+    const doc = '## A\ntext\n\n## B\nb\n';
+    assert.equal(
+      await editDoc('edit-lf-text-crlf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: '\r\ntext\r\n',
+      }),
+      '## A\n\ntext\n\n## B\nb\n',
+    );
+  });
+
+  it('LF-документ: append с CRLF в text перекодируется в LF', async () => {
+    assert.equal(
+      await editDoc('edit-lf-append-crlf', '## A\nbody\n', { op: 'append', text: 'tail\r\n' }),
+      '## A\nbody\n\ntail\n',
+    );
+  });
+
+  it('LF-документ: эхо с голым CR не даёт ложного VALIDATION_ERROR', async () => {
+    const doc = '## A\nbody A\n\n## B\nbody B\n';
+    assert.equal(
+      await editDoc('edit-lf-echo-cr', doc, {
+        op: 'replace_section',
+        section: 'B',
+        text: 'x\r## B\nbody B\n',
+      }),
+      '## A\nbody A\n\n## B\nx\nbody B\n',
+    );
+  });
+
+  it('CR-документ: text с CRLF перекодируется в CR', async () => {
+    const doc = '## A\rbody\r';
+    assert.equal(
+      await editDoc('edit-cr-text-crlf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\r\n',
+      }),
+      doc,
+    );
+  });
+
+  it('смешанный документ: преобладает LF — одна CRLF-строка не перекрашивает документ', async () => {
+    const doc = '## A\nbody A\n\n## B\r\nbody B\r\n';
+    assert.equal(
+      await editDoc('edit-mixed-majority-lf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: '\nbody A\n',
+      }),
+      '## A\n\nbody A\n\n## B\nbody B\n',
+    );
+  });
+
+  it('смешанный документ: преобладает CRLF — документ остаётся CRLF', async () => {
+    const doc = '## A\r\nbody A\r\n\r\n## B\nbody B\n';
+    assert.equal(
+      await editDoc('edit-mixed-majority-crlf', doc, { op: 'delete_section', section: 'B' }),
+      '## A\r\nbody A\r\n',
+    );
+  });
+
+  it('документ без переводов строк: append добавляет LF, стиль не ломается', async () => {
+    assert.equal(
+      await editDoc('edit-no-eol', '## A', { op: 'append', text: 'хвост' }),
+      '## A\n\nхвост',
+    );
+  });
 });
