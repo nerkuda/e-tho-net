@@ -1,8 +1,9 @@
 /**
  * Canvas zoom control (08-ui-spec.md §2.2.1, §13; workplan L9).
  *
- * `Ctrl+=`/`Ctrl+-` step the zoom along the 5% grid (100 → 105 → 110 …),
- * `Ctrl+0` resets to 100%. The store patch triggers the regular canvas
+ * `Ctrl+Alt+=`/`Ctrl+Alt+-` step the zoom along the 5% grid (100 → 105 → 110 …),
+ * `Ctrl+Alt+0` resets to 100% (ошибка 029452f3: прежние `Ctrl+…` перехватывал
+ * зум Electron). The store patch triggers the regular canvas
  * re-render (the `--cloud-*`/`--link-label-font` variables and the zone grids
  * all derive from `canvasZoom`), and the value is persisted to the L4
  * `canvas_zoom` ui_state, debounced.

@@ -66,6 +66,32 @@ describe('панель задач: шапка, свёрнутость и сер�
     );
   });
 
+  it('подводка строки учитывает sticky-шапку (b2375096)', () => {
+    assert.match(
+      ruleBody('.ui-task-panel'),
+      /scroll-padding-block-start:\s*var\(--task-panel-head-height/,
+      'scrollIntoView не прячет строку под приклеенной шапкой',
+    );
+  });
+
+  it('заголовки групп и секций — узлы навигации с видимым выделением (94c22dcb)', () => {
+    assert.match(
+      CSS,
+      /\.ui-task-group-head\.is-current[\s\S]*?background:\s*color-mix\(/,
+      'каретка видна на заголовке группы',
+    );
+    assert.match(
+      CSS,
+      /\.ui-task-section-head\.is-current[\s\S]*?background:\s*color-mix\(/,
+      'каретка видна на заголовке секции',
+    );
+    assert.match(
+      CSS,
+      /\.ui-task-group-head:focus-visible[\s\S]*?outline:\s*var\(--focus-ring-width\) solid var\(--accent\)/,
+      'фокусируемый заголовок показывает кольцо фокуса из токена',
+    );
+  });
+
   it('каретка сворачиваемых блоков поворачивается в свёрнутом виде (d0801eea)', () => {
     assert.match(
       CSS,

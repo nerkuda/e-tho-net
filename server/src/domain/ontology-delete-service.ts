@@ -240,6 +240,16 @@ export function deleteOntologyEntity(
       }
       case 'property': {
         const current = getNetworkProperty(ndb, params.id);
+        if (current === null) {
+          // Ошибка b49e7690: повторный delete отсутствующей сущности даёт
+          // `NOT_FOUND` у всех пяти видов — единый контракт с гайдом и с REST
+          // `DELETE /properties/:id` (`deleteNetworkProperty`). Прежде эта
+          // ветка молча возвращала `deleted: true` при `current === null`.
+          throw new EtnError('NOT_FOUND', `property ${params.id} not found`, {
+            entity: 'property',
+            id: params.id,
+          });
+        }
         if (isBaseContext(ndb)) {
           // Основа: широкая физическая чистка по `property_id` (снимает и
           // слойные строки — сирот не остаётся), затем строка реестра.
@@ -285,15 +295,14 @@ export function deleteOntologyEntity(
         // свойство `deleteNetworkProperty` отвергает (`DUPLICATE`).
         // В основе каскад физический, в рабочем слое — надгробия: оба вида
         // значения (скаляр и связь) идут одним путём слоевой семантики.
-        if (current !== null) {
-          if (current.value_type === 'link') {
-            const removed = deleteNetworkProperty(ndb, params.id, { actorUserId });
-            if (removed.links_becoming_structural !== null) {
-              usage.links_becoming_structural = removed.links_becoming_structural;
-            }
-          } else {
-            deleteRowLayered(ndb, 'properties', params.id);
+        // (Отсутствующее свойство сюда не доходит: выше — NOT_FOUND.)
+        if (current.value_type === 'link') {
+          const removed = deleteNetworkProperty(ndb, params.id, { actorUserId });
+          if (removed.links_becoming_structural !== null) {
+            usage.links_becoming_structural = removed.links_becoming_structural;
           }
+        } else {
+          deleteRowLayered(ndb, 'properties', params.id);
         }
         break;
       }
@@ -302,10 +311,9 @@ export function deleteOntologyEntity(
         break;
       }
       case 'type_view': {
-        // `deleteThoughtTypeView` уже идемпотентен: возвращает `false`,
-        // если строки нет. NOT_FOUND на стороне репозитория не бросаем —
-        // здесь мы НЕ делаем pre-check через `getViewOrThrow`, чтобы
-        // повторный delete не падал.
+        // `deleteThoughtTypeView` сам делает pre-check через `getViewOrThrow`:
+        // отсутствующий отбор — `NOT_FOUND`, как у остальных видов и в REST
+        // (единый контракт повтора, ошибка b49e7690).
         deleteThoughtTypeView(ndb, params.id);
         break;
       }
@@ -402,7 +410,8 @@ function collectUsage(
     }
     case 'type_view': {
       // `type_view` сам по себе не имеет использований: нет мыслей, ссылок
-      // или свойств, привязанных к отбору. Удаление идёмпотентно.
+      // или свойств, привязанных к отбору. Повторный delete отсутствующего
+      // отбора даёт `NOT_FOUND` — общий контракт пяти видов (b49e7690).
       return {};
     }
   }

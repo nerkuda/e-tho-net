@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 import type Database from 'better-sqlite3';
@@ -25,7 +25,7 @@ import {
 import type { ServerConfig } from '../src/config.js';
 import { resolveClientChannel } from '../src/version.js';
 import { SystemDb } from '../src/db/system-db.js';
-import { closeNetworkDb } from '../src/db/network-db.js';
+import { closeAll as closeAllNetworkDbs, closeNetworkDb } from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { systemMigrationsDir } from '../src/paths.js';
 import { createServer } from '../src/http/server.js';
@@ -42,8 +42,21 @@ function nativeAvailable(): boolean {
   }
 }
 
+/**
+ * Одноразовый dataDir прогона: маршруты пишут сети на диск, поэтому общий
+ * `/tmp/etn-test` копил каталоги сетей между прогонами (ошибка ffe6edd2).
+ * Тесты, которым нужен собственный каталог, переопределяют `dataDir` ниже.
+ */
+const TEST_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-routes-networks-'));
+
+after(() => {
+  // На Windows открытая сеть держит data.db — без закрытия rmSync падает EBUSY.
+  closeAllNetworkDbs();
+  fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
+});
+
 const TEST_CONFIG: ServerConfig = {
-  dataDir: '/tmp/etn-test',
+  dataDir: TEST_DATA_DIR,
   host: '127.0.0.1',
   port: 0,
   tls: null,

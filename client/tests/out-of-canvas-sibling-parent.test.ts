@@ -85,6 +85,8 @@ let releaseNeighbors: (() => void) | null = null;
 let parentsInB: string[] = [];
 /** Имя родителя кликнутой мысли; `null` — ответ без имени (старый API). */
 let parentTitle: string | null = 'Родитель Меншна';
+/** Чтение мысли по id отказало — подпись якоря откатывается на id. */
+let thoughtGetFails = false;
 
 function shimDom(): void {
   (globalThis as Dict).HTMLElement = ShimElement;
@@ -192,12 +194,15 @@ const bridge: Dict = {
     edges: async () => [],
   },
   thoughts: {
-    get: async (_networkId: string, id: string) => ({
-      id,
-      title: `t-${id}`,
-      active: true,
-      marked_for_deletion: false,
-    }),
+    get: async (_networkId: string, id: string) => {
+      if (thoughtGetFails) throw new Error('thought not found');
+      return {
+        id,
+        title: `t-${id}`,
+        active: true,
+        marked_for_deletion: false,
+      };
+    },
     resolve: async (_networkId: string, ids: string[]) =>
       ids.map((id) => ({
         id,
@@ -295,6 +300,7 @@ afterEach(() => {
   releaseNeighbors = null;
   parentsInB = [];
   parentTitle = 'Родитель Меншна';
+  thoughtGetFails = false;
   historyIds = [CLICKED_ID];
   structuresItems = [{ id: 'home-root' }];
   stateMod.store.update({ networkId: null, focus: null } as any);
@@ -641,10 +647,22 @@ describe('меню вне холста: «налево» создаёт под �
     assert.equal(createdParent(), CLICKED_PARENT, 'сосед создан под P2, а не под родителем фокуса');
   });
 
-  it('родитель без имени: в заголовке id родителя, а не имя мысли в фокусе', async () => {
-    // Ответ соседей без названия (старый/урезанный API): подписывать якорь
-    // именем фокуса запрещено — показываем id фактического родителя (89964a9b).
+  it('родитель без имени в ответе соседей: имя дочитывается у мысли (4c0204f6)', async () => {
+    // Ответ соседей без названия (старый/урезанный API): id в роли имени не
+    // принимается — openAddDialog читает имя у самой мысли, имя фокуса не
+    // подставляется (89964a9b, 4c0204f6).
     parentTitle = null;
+    await openHistoryMenu();
+    clickAddSibling();
+    await confirmCreate('Сосед Без Имени', `t-${CLICKED_PARENT}`);
+    assert.equal(createdParent(), CLICKED_PARENT, 'сосед создан под P2, а не под родителем фокуса');
+  });
+
+  it('родитель недоступен для чтения: в заголовке id, а не имя мысли в фокусе (89964a9b)', async () => {
+    // Имени нет ни в ответе соседей, ни у самой мысли: подписывать якорь
+    // именем фокуса запрещено — показываем id фактического родителя.
+    parentTitle = null;
+    thoughtGetFails = true;
     await openHistoryMenu();
     clickAddSibling();
     await confirmCreate('Сосед Без Имени', CLICKED_PARENT);

@@ -1,0 +1,270 @@
+{
+  "name": "58fa0d00-b628914f-structures-keyboard",
+  "description": "Структуры без мыши (детальный сценарий b628914f): F6-обход панелей экрана, каретка дерева стрелками, разворот ветвей (Ctrl+↓ для строки-корня отбора, → для узлов с эллипсами), Home/End, Enter — открытие мысли, Shift+F10 — контекст-меню (состав как у правого клика, стрелки/Enter/Esc), прыжок в панель отбора Ctrl+Shift+O. Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.58fa0d00-b628914f-structures-keyboard.scenario.json --scenario-seed client/scripts/ui-probe.58fa0d00-screens-seed.mjs",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible",
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    {
+      "name": "f6-1",
+      "key": "F6"
+    },
+    {
+      "name": "f6-1-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null",
+      "expect": "workspace.top-row"
+    },
+    {
+      "name": "f6-2",
+      "key": "F6"
+    },
+    {
+      "name": "f6-2-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null",
+      "expect": "workspace.toolbar"
+    },
+    {
+      "name": "f6-3",
+      "key": "F6"
+    },
+    {
+      "name": "f6-3-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.structures.filters"
+    },
+    {
+      "name": "f6-4",
+      "key": "F6"
+    },
+    {
+      "name": "f6-4-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.structures"
+    },
+    {
+      "name": "jump-plex",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "tree-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    {
+      "name": "tree-focus-fact",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, rows: document.querySelectorAll('.structures .st-row').length }))()",
+      "expect": {
+        "panel": "screen.structures",
+        "rows": 1
+      }
+    },
+    {
+      "name": "down-1",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "expand-root",
+      "key": "ArrowDown",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "root-expanded",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length >= 2"
+    },
+    {
+      "name": "root-children",
+      "probe": "(() => [...document.querySelectorAll('.structures .st-row .st-cloud')].map((c) => (c.textContent ?? '').trim().replace(/\\s+/g, ' ').replace(/[^\\p{L} ]/gu, '').trim()).filter((s) => s !== ''))()",
+      "expect": ["HOME", "Проба стенда"]
+    },
+    {
+      "name": "down-2",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "expand-center",
+      "key": "ArrowRight"
+    },
+    {
+      "name": "center-expanded",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length >= 4"
+    },
+    {
+      "name": "center-children",
+      "probe": "(() => [...document.querySelectorAll('.structures .st-row .st-cloud')].map((c) => (c.textContent ?? '').trim().replace(/\\s+/g, ' ').replace(/[^\\p{L} ]/gu, '').trim()).filter((s) => s !== '').slice(0, 4))()",
+      "expect": ["HOME", "Проба стенда", "Ветка пробы Альфа", "Ветка пробы Дельта"]
+    },
+    {
+      "name": "down-3",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "expand-branch",
+      "key": "ArrowRight"
+    },
+    {
+      "name": "branch-expanded",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length >= 6"
+    },
+    {
+      "name": "branch-children",
+      "probe": "(() => [...document.querySelectorAll('.structures .st-row .st-cloud')].map((c) => (c.textContent ?? '').trim().replace(/\\s+/g, ' ').replace(/[^\\p{L} ]/gu, '').trim()).filter((s) => s !== '').slice(2, 5))()",
+      "expect": ["Ветка пробы Альфа", "Ветка пробы Бета", "Ветка пробы Гамма"]
+    },
+    {
+      "name": "collapse-branch",
+      "key": "ArrowLeft"
+    },
+    {
+      "name": "branch-collapsed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length < 6"
+    },
+    {
+      "name": "expand-branch-again",
+      "key": "ArrowDown",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "branch-expanded-again",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.structures .st-row').length >= 6"
+    },
+    {
+      "name": "to-first",
+      "key": "Home"
+    },
+    {
+      "name": "first-row-cursor",
+      "probe": "(() => ({ cursor: document.querySelector('.structures .kbd-cursor')?.closest('.st-row')?.dataset.key ?? null, first: document.querySelector('.structures .st-row')?.dataset.key ?? null }))()"
+    },
+    {
+      "name": "to-last",
+      "key": "End"
+    },
+    {
+      "name": "last-row-cursor",
+      "probe": "(() => ({ cursor: document.querySelector('.structures .kbd-cursor')?.closest('.st-row')?.dataset.key ?? null, last: [...document.querySelectorAll('.structures .st-row')].at(-1)?.dataset.key ?? null }))()"
+    },
+    {
+      "name": "cursor-branch",
+      "key": "Home"
+    },
+    {
+      "name": "cursor-down-1",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "cursor-down-2",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "menu-open-key",
+      "key": "F10",
+      "modifiers": ["shift"]
+    },
+    {
+      "name": "menu-open",
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length > 0"
+    },
+    {
+      "name": "menu-first-selected",
+      "probe": "(() => [...document.querySelectorAll('.menu > .menu-item')].findIndex((i) => i.getAttribute('aria-selected') === 'true'))()",
+      "expect": 0
+    },
+    {
+      "name": "menu-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "menu-moved",
+      "probe": "(() => [...document.querySelectorAll('.menu > .menu-item')].findIndex((i) => i.getAttribute('aria-selected') === 'true'))()",
+      "expect": 1
+    },
+    {
+      "name": "menu-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "focus-returned",
+      "probe": "document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.structures"
+    },
+    {
+      "name": "open-thought",
+      "key": "Enter"
+    },
+    {
+      "name": "editor-opened",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === 'Ветка пробы Альфа'"
+    },
+    {
+      "name": "jump-filters",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "filters-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null"
+    },
+    {
+      "name": "filters-panel-state",
+      "probe": "(() => ({ visible: document.querySelector('.structures')?.classList.contains('fp-hidden') === false, panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null }))()",
+      "expect": {
+        "visible": true,
+        "panel": "screen.structures.filters"
+      }
+    }
+  ]
+}

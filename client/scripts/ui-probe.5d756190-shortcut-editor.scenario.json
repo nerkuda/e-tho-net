@@ -1,0 +1,1457 @@
+{
+  "name": "5d756190-shortcut-editor",
+  "description": "Редактор сочетаний клавиш (ТП 3 1efb393c, задачи 5d756190 и 665c4cca, элемент 2b84929e, версия 0.17.1; состав расширен задачами 70d8105d и d08bb4b0): 66 переназначаемых действий в 17 группах; заголовки групп крупнее строк ~на 50% с собственным фоном, тело группы с отступом; hover заголовка — третий уровень поверхности `--surface-3` (проверяется в светлом и тёмном режимах computed-пробами); строка — основная комбинация, «также: …» по правому краю; поиск ТЕКСТОВЫЙ по двум осям (название + текст действующих комбинаций, Ctrl/Meta-формы, порядок модификаторов не важен); клавиатурный набор списка и фокус после клика/нав-клавиши; сброс только в черновике; футер — «Сбросить все»/«Отмена»/«Сохранить» рядом по правому краю. Запись сочетания (задача 665c4cca, ревизия 2026-11-29): МАЛЕНЬКИЙ ДИАЛОГ поверх редактора — подсказка, поле нажатых клавиш (`aria-live`), «Отменить»/«Применить» (Enter применяет, Esc отменяет только запись); временный capture-слушатель, канонизация по event.code (русская раскладка), одиночный модификатор игнорируется, Tab назначаем; конфликт в одной области — предупреждение с перезаписью, занятость умолчанием владельца — отказ; «Сохранить» пишет полную карту через saveKeymapOverrides, набор применяется без перезапуска. Открытие — действием реестра app.shortcutEditor (Ctrl+F2, требование e7ff92ad, задача 23dc28a6). Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "timeout": 240000,
+  "texts": {
+    "editorTitle": {
+      "ru": "Редактор сочетаний клавиш",
+      "en": "Keyboard shortcuts editor"
+    },
+    "groupPanelJumps": {
+      "ru": "Навигация по панелям",
+      "en": "Panel navigation"
+    },
+    "groupCanvasZoom": {
+      "ru": "Масштаб карты",
+      "en": "Map zoom"
+    },
+    "groupCommentFormat": {
+      "ru": "Комментарий: оформление",
+      "en": "Comment: formatting"
+    },
+    "groupCommentBlocks": {
+      "ru": "Комментарий: заголовки и блоки",
+      "en": "Comment: headings and blocks"
+    },
+    "groupCommentLines": {
+      "ru": "Комментарий: строки и разделы",
+      "en": "Comment: lines and sections"
+    },
+    "groupCommentThoughts": {
+      "ru": "Комментарий: мысли из текста",
+      "en": "Comment: thoughts from text"
+    },
+    "groupCommentTextClipboard": {
+      "ru": "Комментарий: буфер как текст",
+      "en": "Comment: clipboard as text"
+    },
+    "groupTabs": {
+      "ru": "Переключение вкладок",
+      "en": "Switch tabs"
+    },
+    "groupScreens": {
+      "ru": "Экраны и настройки",
+      "en": "Screens and settings"
+    },
+    "groupPublicationDocument": {
+      "ru": "Текст публикации",
+      "en": "Publication text"
+    },
+    "groupThoughtCreate": {
+      "ru": "Создание мыслей",
+      "en": "Creating thoughts"
+    },
+    "groupThoughtEdit": {
+      "ru": "Текущая мысль",
+      "en": "Current thought"
+    },
+    "groupThoughtView": {
+      "ru": "Обслуживание мысли",
+      "en": "Thought maintenance"
+    },
+    "groupMapViews": {
+      "ru": "Отборы карты",
+      "en": "Map views"
+    },
+    "groupPublications": {
+      "ru": "Публикации",
+      "en": "Publications"
+    },
+    "groupChronicle": {
+      "ru": "Дневник",
+      "en": "Diary"
+    },
+    "groupActivity": {
+      "ru": "События",
+      "en": "Events"
+    },
+    "editorLastTab": {
+      "ru": "Последняя вкладка",
+      "en": "Last tab"
+    },
+    "chordQuery": {
+      "ru": "Ctrl+Shift",
+      "en": "Ctrl+Shift"
+    },
+    "alsoPrefix": {
+      "ru": "также:",
+      "en": "also:"
+    },
+    "recordLabel": {
+      "ru": "Назначить",
+      "en": "Assign"
+    },
+    "searchWord": {
+      "ru": "Заголовок",
+      "en": "Heading"
+    },
+    "emptyWord": {
+      "ru": "нет-такого-действия",
+      "en": "zzz-no-such-action"
+    },
+    "emptyTitle": {
+      "ru": "Ничего не найдено",
+      "en": "Nothing found"
+    },
+    "resetAll": {
+      "ru": "Сбросить все",
+      "en": "Reset all"
+    },
+    "collapseAll": {
+      "ru": "Свернуть все",
+      "en": "Collapse all"
+    },
+    "expandAll": {
+      "ru": "Развернуть все",
+      "en": "Expand all"
+    },
+    "userMenuTitle": {
+      "ru": "Меню пользователя",
+      "en": "User menu"
+    },
+    "shortcutsLabel": {
+      "ru": "Сочетания клавиш",
+      "en": "Keyboard shortcuts"
+    },
+    "cancel": {
+      "ru": "Отмена",
+      "en": "Cancel"
+    },
+    "captureHint": {
+      "ru": "Нажмите нужное вам сочетание клавиш. Esc для отмены",
+      "en": "Press the shortcut you want. Esc to cancel"
+    },
+    "apply": {
+      "ru": "Применить",
+      "en": "Apply"
+    },
+    "applyHint": {
+      "ru": "Сначала нажмите нужное сочетание",
+      "en": "Press a shortcut first"
+    },
+    "overwrite": {
+      "ru": "Перезаписать",
+      "en": "Overwrite"
+    },
+    "italicTitle": {
+      "ru": "Курсив",
+      "en": "Italic"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.cloud') !== null"
+    },
+    {
+      "name": "seed-overrides",
+      "api": {
+        "name": "seed-overrides",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": {
+          "value": {
+            "comment.bold": "Ctrl+Alt+B",
+            "app.copyThought": "Ctrl+Alt+C"
+          }
+        },
+        "expression": "Object.keys(data.value).sort().join(',')"
+      },
+      "expect": "app.copyThought,comment.bold"
+    },
+    {
+      "name": "schedule-reload",
+      "probe": "(() => { window.__etnReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "reloaded",
+      "timeout": 90000,
+      "waitFor": "window.__etnReload === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "session-restored",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.cloud') !== null"
+    },
+    {
+      "name": "open-editor",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null && document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length > 0"
+    },
+    {
+      "name": "dialog-chrome",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { hasSearch: d?.querySelector('input[role=\"combobox\"]') !== null, hasListBody: d?.querySelector('.list-dialog-body') !== null }; })()",
+      "expect": {
+        "hasSearch": true,
+        "hasListBody": true
+      }
+    },
+    {
+      "name": "dialog-title",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent ?? null",
+      "expect": "{{text:editorTitle}}"
+    },
+    {
+      "name": "first-group-panel-jumps",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:panel-jumps\"]'); return { title: g?.querySelector('.group-title')?.textContent ?? null, first: document.querySelector('.dialog-backdrop [data-key^=\"group:\"]') === g }; })()",
+      "expect": {
+        "title": "{{text:groupPanelJumps}}",
+        "first": true
+      }
+    },
+    {
+      "name": "groups-order-and-collapsible",
+      "probe": "(() => { const groups = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]')]; const expected = ['{{text:groupPanelJumps}}', '{{text:groupCanvasZoom}}', '{{text:groupCommentFormat}}', '{{text:groupCommentBlocks}}', '{{text:groupCommentLines}}', '{{text:groupCommentThoughts}}', '{{text:groupCommentTextClipboard}}', '{{text:groupTabs}}', '{{text:groupScreens}}', '{{text:groupPublicationDocument}}', '{{text:groupThoughtCreate}}', '{{text:groupThoughtEdit}}', '{{text:groupThoughtView}}', '{{text:groupMapViews}}', '{{text:groupPublications}}', '{{text:groupChronicle}}', '{{text:groupActivity}}']; const titles = groups.map((g) => g.querySelector('.group-title')?.textContent ?? ''); const headers = groups.map((g) => g.querySelector('.group-header')); return { count: groups.length, sameOrder: JSON.stringify(titles) === JSON.stringify(expected), collapsible: headers.length > 0 && headers.every((h) => h?.getAttribute('role') === 'button' && h?.getAttribute('aria-expanded') === 'true') }; })()",
+      "expect": {
+        "count": 17,
+        "sameOrder": true,
+        "collapsible": true
+      }
+    },
+    {
+      "name": "no-standard-or-gesture-rows",
+      "probe": "(() => ['app.copyThought', 'panel.next', 'comment.find', 'comment.save', 'imageZoom.toggle'].filter((id) => document.querySelector(`.dialog-backdrop [data-key=\"action:${id}\"]`) !== null))()",
+      "expect": []
+    },
+    {
+      "name": "no-state-or-class-labels",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-state], .dialog-backdrop [data-class]').length",
+      "expect": 0
+    },
+    {
+      "name": "group-font-larger",
+      "probe": "(() => { const groupTitle = document.querySelector('.shortcut-editor-group > .group-header .group-title'); const header = groupTitle?.closest('.group-header'); const row = document.querySelector('.shortcut-editor-row .shortcut-editor-title'); const body = document.querySelector('.shortcut-editor-group-body'); const size = (node) => (node ? parseFloat(getComputedStyle(node).fontSize) : 0); const background = header ? getComputedStyle(header).backgroundColor : ''; return { largerEnough: size(row) > 0 && size(groupTitle) >= size(row) * 1.4, backgroundVisible: header !== null && background !== '' && background !== 'rgba(0, 0, 0, 0)' && background !== 'transparent', indented: body !== null && parseFloat(getComputedStyle(body).paddingLeft) > 0 }; })()",
+      "expect": {
+        "largerEnough": true,
+        "backgroundVisible": true,
+        "indented": true
+      }
+    },
+    {
+      "name": "mode-light-for-hover",
+      "eval": {
+        "name": "setLight",
+        "expression": "(() => { const r = document.documentElement; window.__etnModeBefore = r.getAttribute('data-mode'); window.__etnThemeBefore = r.getAttribute('data-theme'); r.setAttribute('data-theme', 'current'); r.setAttribute('data-mode', 'light'); return r.getAttribute('data-mode'); })()"
+      }
+    },
+    {
+      "name": "hover-group-header",
+      "hover": ".dialog-backdrop [data-key=\"group:canvas-zoom\"] > .group-header"
+    },
+    {
+      "name": "wait-hover-surface-3-light",
+      "timeout": 5000,
+      "waitFor": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:canvas-zoom\"] > .group-header'); if (!h) return false; const probe = document.createElement('i'); probe.style.background = 'var(--surface-3)'; document.body.append(probe); const target = getComputedStyle(probe).backgroundColor; probe.remove(); return getComputedStyle(h).backgroundColor === target; })()"
+    },
+    {
+      "name": "hover-surface-3-light",
+      "probe": "(() => { const colorOf = (value) => { const el = document.createElement('i'); el.style.background = value; document.body.append(el); const c = getComputedStyle(el).backgroundColor; el.remove(); return c; }; const headers = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"] > .group-header')]; const s2 = colorOf('var(--surface-2)'); const s3 = colorOf('var(--surface-3)'); const bh = colorOf('var(--bg-hover)'); const hoverBg = headers[1] ? getComputedStyle(headers[1]).backgroundColor : null; const restBg = headers[2] ? getComputedStyle(headers[2]).backgroundColor : null; return { mode: document.documentElement.getAttribute('data-mode'), hoverIsSurface3: hoverBg !== null && hoverBg === s3, restIsSurface2: restBg !== null && restBg === s2, surface3DiffersFromSurface2: s3 !== s2, surface3DiffersFromBgHover: s3 !== bh, hoverDiffersFromRest: hoverBg !== restBg }; })()",
+      "expect": {
+        "mode": "light",
+        "hoverIsSurface3": true,
+        "restIsSurface2": true,
+        "surface3DiffersFromSurface2": true,
+        "surface3DiffersFromBgHover": true,
+        "hoverDiffersFromRest": true
+      }
+    },
+    {
+      "name": "mode-dark-for-hover",
+      "eval": {
+        "name": "setDark",
+        "expression": "(() => { document.documentElement.setAttribute('data-mode', 'dark'); return document.documentElement.getAttribute('data-mode'); })()"
+      }
+    },
+    {
+      "name": "hover-group-header-dark",
+      "hover": ".dialog-backdrop [data-key=\"group:canvas-zoom\"] > .group-header"
+    },
+    {
+      "name": "wait-hover-surface-3-dark",
+      "timeout": 5000,
+      "waitFor": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:canvas-zoom\"] > .group-header'); if (!h) return false; const probe = document.createElement('i'); probe.style.background = 'var(--surface-3)'; document.body.append(probe); const target = getComputedStyle(probe).backgroundColor; probe.remove(); return getComputedStyle(h).backgroundColor === target; })()"
+    },
+    {
+      "name": "hover-surface-3-dark",
+      "probe": "(() => { const colorOf = (value) => { const el = document.createElement('i'); el.style.background = value; document.body.append(el); const c = getComputedStyle(el).backgroundColor; el.remove(); return c; }; const headers = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"] > .group-header')]; const s2 = colorOf('var(--surface-2)'); const s3 = colorOf('var(--surface-3)'); const bh = colorOf('var(--bg-hover)'); const hoverBg = headers[1] ? getComputedStyle(headers[1]).backgroundColor : null; const restBg = headers[2] ? getComputedStyle(headers[2]).backgroundColor : null; return { mode: document.documentElement.getAttribute('data-mode'), hoverIsSurface3: hoverBg !== null && hoverBg === s3, restIsSurface2: restBg !== null && restBg === s2, surface3DiffersFromSurface2: s3 !== s2, surface3DiffersFromBgHover: s3 !== bh, hoverDiffersFromRest: hoverBg !== restBg }; })()",
+      "expect": {
+        "mode": "dark",
+        "hoverIsSurface3": true,
+        "restIsSurface2": true,
+        "surface3DiffersFromSurface2": true,
+        "surface3DiffersFromBgHover": true,
+        "hoverDiffersFromRest": true
+      }
+    },
+    {
+      "name": "restore-mode-after-hover",
+      "eval": {
+        "name": "restoreMode",
+        "expression": "(() => { const r = document.documentElement; const m = window.__etnModeBefore; const th = window.__etnThemeBefore; if (m === null) r.removeAttribute('data-mode'); else r.setAttribute('data-mode', m); if (th === null) r.removeAttribute('data-theme'); else r.setAttribute('data-theme', th); return r.getAttribute('data-mode'); })()"
+      }
+    },
+    {
+      "name": "mode-restored",
+      "probe": "(() => { const r = document.documentElement; return { mode: r.getAttribute('data-mode') === (window.__etnModeBefore ?? null), theme: r.getAttribute('data-theme') === (window.__etnThemeBefore ?? null) }; })()",
+      "expect": {
+        "mode": true,
+        "theme": true
+      }
+    },
+    {
+      "name": "pointer-away-from-header",
+      "hover": [3, 3]
+    },
+    {
+      "name": "editor-tab-terminology",
+      "probe": "document.querySelector('.dialog-backdrop [data-key=\"action:tabs.container.9\"] [data-title]')?.textContent ?? null",
+      "expect": "{{text:editorLastTab}}"
+    },
+    {
+      "name": "record-button-label",
+      "probe": "document.querySelector('.dialog-backdrop [data-key^=\"action:\"] [data-record]')?.textContent ?? null",
+      "expect": "{{text:recordLabel}}"
+    },
+    {
+      "name": "group-collapse",
+      "eval": {
+        "name": "collapseGroup",
+        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
+      }
+    },
+    {
+      "name": "group-collapsed",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"]'); return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, rows: g?.querySelectorAll('[role=\"option\"]').length ?? -1 }; })()",
+      "expect": {
+        "expanded": "false",
+        "rows": 0
+      }
+    },
+    {
+      "name": "group-expand",
+      "eval": {
+        "name": "expandGroup",
+        "expression": "(() => { const h = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"] > .group-header'); if (!h) return false; h.click(); return true; })()"
+      }
+    },
+    {
+      "name": "group-restored",
+      "probe": "(() => { const g = document.querySelector('.dialog-backdrop [data-key=\"group:comment-lines\"]'); const rows = g?.querySelectorAll('[role=\"option\"]').length ?? 0; return { expanded: g?.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') ?? null, hasRows: rows > 0 }; })()",
+      "expect": {
+        "expanded": "true",
+        "hasRows": true
+      }
+    },
+    {
+      "name": "row-buttons-tabbable",
+      "probe": "[...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"] button')].every((b) => b.tabIndex >= 0)",
+      "expect": true
+    },
+    {
+      "name": "rows-total",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
+      "expect": 66
+    },
+    {
+      "name": "zoom-partial-main-and-also",
+      "probe": "(() => { const r = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); return { main: r?.querySelector('[data-chords]')?.textContent ?? null, also: r?.querySelector('[data-also]')?.textContent ?? null }; })()",
+      "expect": {
+        "main": "Ctrl+Alt++",
+        "also": "{{text:alsoPrefix}} Ctrl+Alt+Shift++, Ctrl+Alt+Num +"
+      }
+    },
+    {
+      "name": "row-is-two-lines",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const mainLine = row?.querySelector('.shortcut-editor-main'); const chords = row?.querySelector('[data-chords]'); const also = row?.querySelector('[data-also]'); const size = (node) => (node ? parseFloat(getComputedStyle(node).fontSize) : 0); return { chordsInMainLine: mainLine !== null && mainLine !== undefined && mainLine.contains(chords), alsoOutsideMainLine: mainLine !== null && mainLine !== undefined && !mainLine.contains(also), alsoSecondChild: row?.children[1] === also, alsoSmaller: size(also) > 0 && size(also) < size(chords) }; })()",
+      "expect": {
+        "chordsInMainLine": true,
+        "alsoOutsideMainLine": true,
+        "alsoSecondChild": true,
+        "alsoSmaller": true
+      }
+    },
+    {
+      "name": "also-right-aligned",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const also = row?.querySelector('[data-also]'); const mainLine = row?.querySelector('.shortcut-editor-main'); if (!row || !also || !mainLine) return null; const rs = getComputedStyle(row); const r = row.getBoundingClientRect(); const a = also.getBoundingClientRect(); const m = mainLine.getBoundingClientRect(); const inset = (parseFloat(rs.paddingRight) || 0) + (parseFloat(rs.borderRightWidth) || 0); return { alignSelf: getComputedStyle(also).alignSelf, rightAligned: Math.abs(a.right - (r.right - inset)) <= 2, firstLineLeftAligned: Math.abs(m.left - (r.left + inset)) <= 2, alsoText: also.textContent }; })()",
+      "expect": {
+        "alignSelf": "flex-end",
+        "rightAligned": true,
+        "firstLineLeftAligned": true,
+        "alsoText": "{{text:alsoPrefix}} Ctrl+Alt+Shift++, Ctrl+Alt+Num +"
+      }
+    },
+    {
+      "name": "box-height",
+      "probe": "Math.round(document.querySelector('.dialog-backdrop .dialog-box')?.getBoundingClientRect().height ?? 0)"
+    },
+    {
+      "name": "focus-in-search",
+      "probe": "document.activeElement === document.querySelector('.dialog-backdrop input[role=\"combobox\"]')",
+      "expect": true
+    },
+    {
+      "name": "first-entry-is-group-header",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { firstIsHeader: entries[0]?.classList.contains('group-header') === true, currentIsHeader: entries.some((e) => e.classList.contains('group-header') && e.id === active) }; })()",
+      "expect": {
+        "firstIsHeader": true,
+        "currentIsHeader": true
+      }
+    },
+    {
+      "name": "home-before-row-walk",
+      "key": "Home"
+    },
+    {
+      "name": "arrow-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "second-entry-is-first-action-row",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const firstRow = entries.find((e) => e.getAttribute('data-key')?.startsWith('action:')); const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { movedToFirstRow: entries[1]?.id === active && firstRow?.id === active, rowSelected: firstRow?.getAttribute('aria-selected') === 'true', headerNotCurrent: entries[0]?.getAttribute('aria-current') === null }; })()",
+      "expect": {
+        "movedToFirstRow": true,
+        "rowSelected": true,
+        "headerNotCurrent": true
+      }
+    },
+    {
+      "name": "row-highlight-without-inline-styles",
+      "probe": "(() => { const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; const current = rows.find((r) => r.getAttribute('aria-selected') === 'true'); const groupTitle = document.querySelector('.shortcut-editor-group .group-title'); return { currentClass: current?.classList.contains('is-current') === true, inlineBackground: current?.style.backgroundColor ?? '', groupInlineWeight: groupTitle?.style.fontWeight ?? '' }; })()",
+      "expect": {
+        "currentClass": true,
+        "inlineBackground": "",
+        "groupInlineWeight": ""
+      }
+    },
+    {
+      "name": "seeded-state",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, resetEnabled: row?.querySelector('[data-reset]')?.disabled === false }; })()",
+      "expect": {
+        "custom": "true",
+        "chords": "Ctrl+Alt+B",
+        "resetEnabled": true
+      }
+    },
+    {
+      "name": "focus-reset-button",
+      "probe": "(() => { const b = document.querySelector('.dialog-backdrop [data-reset=\"comment.bold\"]'); if (!b) return false; b.focus(); return document.activeElement === b; })()",
+      "expect": true
+    },
+    {
+      "name": "enter-on-reset",
+      "key": "Enter"
+    },
+    {
+      "name": "reset-by-enter",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, resetDisabled: row?.querySelector('[data-reset]')?.disabled === true, focusInSearch: document.activeElement === d?.querySelector('input[role=\"combobox\"]') }; })()",
+      "expect": {
+        "custom": "false",
+        "chords": "Ctrl+B",
+        "resetDisabled": true,
+        "focusInSearch": true
+      }
+    },
+    {
+      "name": "reset-all",
+      "eval": {
+        "name": "resetAll",
+        "expression": "(() => { const b = [...document.querySelectorAll('.dialog-footer .ui-btn')].find((x) => x.textContent === '{{text:resetAll}}'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "all-default-in-draft",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"][data-custom=\"true\"]').length",
+      "expect": 0
+    },
+    {
+      "name": "cancel-draft",
+      "eval": {
+        "name": "cancel",
+        "expression": "(() => { const b = [...document.querySelectorAll('.dialog-footer .ui-btn')].find((x) => x.textContent === '{{text:cancel}}'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "editor-closed",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "settings-untouched-after-cancel",
+      "probe": "(async () => Object.keys((await window.etn.me.getSettings()).keymap_overrides ?? {}).sort().join(','))()",
+      "expect": "app.copyThought,comment.bold"
+    },
+    {
+      "name": "reopen-editor",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "reopened",
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "draft-discarded",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null }; })()",
+      "expect": {
+        "custom": "true",
+        "chords": "Ctrl+Alt+B"
+      }
+    },
+    {
+      "name": "click-row-returns-focus-to-search",
+      "click": ".dialog-backdrop [data-key=\"action:panel.jump.plex\"] [data-title]"
+    },
+    {
+      "name": "row-click-focus-and-selection",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { focusInSearch: document.activeElement === d.querySelector('input[role=\"combobox\"]'), selected: d.querySelector('[data-key=\"action:panel.jump.plex\"]')?.getAttribute('aria-selected') ?? null }; })()",
+      "expect": {
+        "focusInSearch": true,
+        "selected": "true"
+      }
+    },
+    {
+      "name": "click-group-header",
+      "click": ".dialog-backdrop [data-key=\"group:panel-jumps\"] > .group-header"
+    },
+    {
+      "name": "header-focus-kept",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const h = d.querySelector('[data-key=\"group:panel-jumps\"] > .group-header'); return { focusOnHeader: document.activeElement === h, expanded: h?.getAttribute('aria-expanded') ?? null }; })()",
+      "expect": {
+        "focusOnHeader": true,
+        "expanded": "false"
+      }
+    },
+    {
+      "name": "expand-group-back",
+      "click": ".dialog-backdrop [data-key=\"group:panel-jumps\"] > .group-header"
+    },
+    {
+      "name": "group-expanded-back",
+      "probe": "document.querySelector('.dialog-backdrop [data-key=\"group:panel-jumps\"] > .group-header')?.getAttribute('aria-expanded') ?? null",
+      "expect": "true"
+    },
+    {
+      "name": "collapse-all-groups",
+      "click": ".dialog-backdrop [data-collapse-all]"
+    },
+    {
+      "name": "all-groups-collapsed",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; const first = headers[0]; const input = d.querySelector('input[role=\"combobox\"]'); const active = input?.getAttribute('aria-activedescendant'); const collapseBtn = d.querySelector('[data-collapse-all]'); const expandBtn = d.querySelector('[data-expand-all]'); return { allCollapsed: headers.length === 17 && headers.every((h) => h.getAttribute('aria-expanded') === 'false'), rowsGone: d.querySelectorAll('[data-key^=\"action:\"]').length === 0, currentFirstHeader: first?.id === active, focusInSearch: document.activeElement === input, collapseLabel: collapseBtn?.textContent ?? null, expandLabel: expandBtn?.textContent ?? null, collapseDisabled: collapseBtn?.disabled === true, expandEnabled: expandBtn?.disabled === false }; })()",
+      "expect": {
+        "allCollapsed": true,
+        "rowsGone": true,
+        "currentFirstHeader": true,
+        "focusInSearch": true,
+        "collapseLabel": "{{text:collapseAll}}",
+        "expandLabel": "{{text:expandAll}}",
+        "collapseDisabled": true,
+        "expandEnabled": true
+      }
+    },
+    {
+      "name": "bulk-collapse-arrow-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "bulk-collapse-arrow-moves-current",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; const input = d.querySelector('input[role=\"combobox\"]'); return { movedToSecondHeader: headers[1]?.id === input?.getAttribute('aria-activedescendant'), focusInSearch: document.activeElement === input }; })()",
+      "expect": {
+        "movedToSecondHeader": true,
+        "focusInSearch": true
+      }
+    },
+    {
+      "name": "expand-all-groups",
+      "click": ".dialog-backdrop [data-expand-all]"
+    },
+    {
+      "name": "all-groups-expanded",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const headers = [...d.querySelectorAll('.group-header')]; return { allExpanded: headers.length === 17 && headers.every((h) => h.getAttribute('aria-expanded') === 'true'), rows: d.querySelectorAll('[data-key^=\"action:\"]').length, expandDisabled: d.querySelector('[data-expand-all]')?.disabled === true, collapseEnabled: d.querySelector('[data-collapse-all]')?.disabled === false }; })()",
+      "expect": {
+        "allExpanded": true,
+        "rows": 66,
+        "expandDisabled": true,
+        "collapseEnabled": true
+      }
+    },
+    {
+      "name": "focus-record-button",
+      "eval": {
+        "name": "focusRecordButton",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-key=\"action:panel.jump.editor\"] [data-record]'); b?.focus(); return document.activeElement === b; })()"
+      }
+    },
+    {
+      "name": "nav-key-from-button",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "nav-key-focuses-search",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const input = d.querySelector('input[role=\"combobox\"]'); return { focusInSearch: document.activeElement === input, hasCurrent: input?.getAttribute('aria-activedescendant') !== null }; })()",
+      "expect": {
+        "focusInSearch": true,
+        "hasCurrent": true
+      }
+    },
+    {
+      "name": "focus-search",
+      "click": ".dialog-backdrop input[role=\"combobox\"]"
+    },
+    {
+      "name": "keyboard-end",
+      "key": "End"
+    },
+    {
+      "name": "end-is-last",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { atLast: rows.length > 1 && rows[rows.length - 1].id === active, focusInSearch: document.activeElement === d.querySelector('input[role=\"combobox\"]') }; })()",
+      "expect": {
+        "atLast": true,
+        "focusInSearch": true
+      }
+    },
+    {
+      "name": "keyboard-home",
+      "key": "Home"
+    },
+    {
+      "name": "home-is-first-group-header",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { firstIsHeader: entries[0]?.classList.contains('group-header') === true, current: entries[0]?.id === active, ariaCurrent: entries[0]?.getAttribute('aria-current') === 'true' }; })()",
+      "expect": {
+        "firstIsHeader": true,
+        "current": true,
+        "ariaCurrent": true
+      }
+    },
+    {
+      "name": "header-collapse-by-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-on-header-collapses-group",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const h = d.querySelector('[data-key=\"group:panel-jumps\"] > .group-header'); const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return { expanded: h?.getAttribute('aria-expanded') ?? null, rowsGone: d.querySelector('[data-key=\"action:panel.jump.editor\"]') === null, currentHeader: h?.id === active }; })()",
+      "expect": {
+        "expanded": "false",
+        "rowsGone": true,
+        "currentHeader": true
+      }
+    },
+    {
+      "name": "header-expand-by-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-on-header-expands-group",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const h = d.querySelector('[data-key=\"group:panel-jumps\"] > .group-header'); return { expanded: h?.getAttribute('aria-expanded') ?? null, rowBack: d.querySelector('[data-key=\"action:panel.jump.editor\"]') !== null }; })()",
+      "expect": {
+        "expanded": "true",
+        "rowBack": true
+      }
+    },
+    {
+      "name": "keyboard-pagedown",
+      "key": "PageDown"
+    },
+    {
+      "name": "pagedown-is-page",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return entries.findIndex((e) => e.id === active); })()",
+      "expect": 10
+    },
+    {
+      "name": "keyboard-pageup",
+      "key": "PageUp"
+    },
+    {
+      "name": "pageup-is-first",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const entries = [...d.querySelectorAll('[data-key^=\"group:\"] > .group-header, [data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); return entries[0]?.id === active; })()",
+      "expect": true
+    },
+    {
+      "name": "type-search",
+      "text": "{{text:searchWord}}"
+    },
+    {
+      "name": "search-filters",
+      "probe": "(() => { const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')]; return { allMatch: rows.length > 0 && rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), hasTarget: rows.some((r) => r.getAttribute('data-key') === 'action:comment.h1'), groupsKept: document.querySelectorAll('.dialog-backdrop [data-key^=\"group:\"]').length > 0 }; })()",
+      "expect": {
+        "allMatch": true,
+        "hasTarget": true,
+        "groupsKept": true
+      }
+    },
+    {
+      "name": "filter-ctrl-up",
+      "key": "ArrowUp",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "filter-ctrl-up-keeps-matches",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const q = '{{text:searchWord}}'.toLowerCase(); const rows = [...d.querySelectorAll('[data-key^=\"action:\"]')]; const active = d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-activedescendant'); const activeNode = active ? d.querySelector('[id=\"' + active + '\"]') : null; const headers = [...d.querySelectorAll('.group-header')]; return { hasRows: rows.length > 0, allMatch: rows.every((r) => (r.querySelector('[data-title]')?.textContent ?? '').toLowerCase().includes(q)), activeInDom: activeNode !== null, groupExpanded: headers.every((h) => h.getAttribute('aria-expanded') === 'true'), expanded: d.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-expanded'), bulkDisabled: d.querySelector('[data-collapse-all]')?.disabled === true && d.querySelector('[data-expand-all]')?.disabled === true }; })()",
+      "expect": {
+        "hasRows": true,
+        "allMatch": true,
+        "activeInDom": true,
+        "groupExpanded": true,
+        "expanded": "true",
+        "bulkDisabled": true
+      }
+    },
+    {
+      "name": "select-all",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-search",
+      "key": "Backspace"
+    },
+    {
+      "name": "search-cleared",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
+      "expectFrom": "rows-total"
+    },
+    {
+      "name": "type-chord-query",
+      "text": "{{text:chordQuery}}"
+    },
+    {
+      "name": "chord-search-finds-actions",
+      "probe": "(() => { const keys = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')); return { count: keys.length, jump: keys.includes('action:panel.jump.editor'), highlight: keys.includes('action:comment.highlight'), zoom: keys.includes('action:canvas.zoomIn'), bold: keys.includes('action:comment.bold') }; })()",
+      "expect": {
+        "count": 16,
+        "jump": true,
+        "highlight": true,
+        "zoom": false,
+        "bold": false
+      }
+    },
+    {
+      "name": "select-all-chord",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-chord-search",
+      "key": "Backspace"
+    },
+    {
+      "name": "chord-search-cleared",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
+      "expectFrom": "rows-total"
+    },
+    {
+      "name": "type-reversed-chord",
+      "text": "Shift+Ctrl+P"
+    },
+    {
+      "name": "reversed-chord-order-finds-plex",
+      "probe": "(() => [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')))()",
+      "expect": ["action:panel.jump.plex"]
+    },
+    {
+      "name": "select-all-reversed",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-reversed-chord",
+      "key": "Backspace"
+    },
+    {
+      "name": "reversed-chord-cleared",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
+      "expectFrom": "rows-total"
+    },
+    {
+      "name": "type-empty",
+      "text": "{{text:emptyWord}}"
+    },
+    {
+      "name": "empty-state",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const e = d?.querySelector('.ui-empty'); return { title: e?.querySelector('.ui-empty__title')?.textContent ?? null, visible: e !== null && e.parentElement?.classList.contains('hidden') === false, listKept: d?.querySelector('.admin-table-wrap [role=\"listbox\"]') !== null, expanded: d?.querySelector('input[role=\"combobox\"]')?.getAttribute('aria-expanded') ?? null }; })()",
+      "expect": {
+        "title": "{{text:emptyTitle}}",
+        "visible": true,
+        "listKept": true,
+        "expanded": "false"
+      }
+    },
+    {
+      "name": "box-height-stable",
+      "probe": "Math.round(document.querySelector('.dialog-backdrop .dialog-box')?.getBoundingClientRect().height ?? 0)",
+      "expectFrom": "box-height"
+    },
+    {
+      "name": "select-all-again",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-search-again",
+      "key": "Backspace"
+    },
+    {
+      "name": "restored-after-empty",
+      "probe": "document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length",
+      "expectFrom": "rows-total"
+    },
+    {
+      "name": "reset-all-before-save",
+      "eval": {
+        "name": "resetAllAgain",
+        "expression": "(() => { const b = [...document.querySelectorAll('.dialog-footer .ui-btn')].find((x) => x.textContent === '{{text:resetAll}}'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "save-real-map",
+      "eval": {
+        "name": "saveRealMap",
+        "expression": "(() => { const d = document.querySelector('.dialog-backdrop'); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "closed-after-save",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "settings-empty-after-reset-save",
+      "probe": "(async () => { const m = (await window.etn.me.getSettings()).keymap_overrides ?? {}; return Object.keys(m).sort().join(','); })()",
+      "expect": ""
+    },
+    {
+      "name": "open-editor-record",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible-record",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "click-record-bold",
+      "eval": {
+        "name": "clickRecordBold",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "capture-dialog-open",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const apply = top?.querySelector('.dialog-footer .ui-btn--primary'); return { dialogs: dialogs.length, hint: top?.querySelector('[data-capture-hint]')?.textContent ?? null, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, live: top?.querySelector('[data-capture-chord]')?.getAttribute('aria-live') ?? null, apply: apply?.textContent ?? null, applyDisabled: apply?.disabled ?? null, applyTitle: apply?.title ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "hint": "{{text:captureHint}}",
+        "chord": "",
+        "live": "polite",
+        "apply": "{{text:apply}}",
+        "applyDisabled": true,
+        "applyTitle": "{{text:applyHint}}"
+      }
+    },
+    {
+      "name": "record-ctrl-alt-b",
+      "key": {
+        "key": "b",
+        "code": "KeyB",
+        "keyCode": 66,
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "capture-shows-chord",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const d = dialogs[0]; const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); const apply = top?.querySelector('.dialog-footer .ui-btn--primary'); return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, applyDisabled: apply?.disabled ?? null, applyTitle: apply?.title ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+Alt+B",
+        "chords": "Ctrl+B",
+        "custom": "false",
+        "applyDisabled": false,
+        "applyTitle": ""
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "bold-assigned",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { dialogs: document.querySelectorAll('.dialog-backdrop').length, custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 1,
+        "custom": "true",
+        "chords": "Ctrl+Alt+B",
+        "status": ""
+      }
+    },
+    {
+      "name": "click-record-underline",
+      "eval": {
+        "name": "clickRecordUnderline",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.underline\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "record-russian-layout",
+      "key": {
+        "key": "г",
+        "code": "KeyU",
+        "keyCode": 85,
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "capture-shows-russian-layout",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+Alt+U"
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "underline-assigned-by-code",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.underline\"]'); return { chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null }; })()",
+      "expect": {
+        "chords": "Ctrl+Alt+U",
+        "custom": "true"
+      }
+    },
+    {
+      "name": "reset-underline",
+      "eval": {
+        "name": "resetUnderline",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-reset=\"comment.underline\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "underline-back-to-default",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.underline\"]'); return { chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null }; })()",
+      "expect": {
+        "chords": "Ctrl+U",
+        "custom": "false"
+      }
+    },
+    {
+      "name": "click-record-bold-conflict-default",
+      "eval": {
+        "name": "clickRecordBoldDefault",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "record-ctrl-i",
+      "key": {
+        "key": "i",
+        "code": "KeyI",
+        "keyCode": 73,
+        "modifiers": ["ctrl"]
+      }
+    },
+    {
+      "name": "capture-shows-blocked-chord",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Ctrl+I"
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "blocked-by-italic-default",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const editor = dialogs[0]; const row = editor?.querySelector('[data-key=\"action:comment.bold\"]'); const line = top?.querySelector('.dialog-footer-error'); const status = line?.textContent ?? ''; return { dialogs: dialogs.length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, mentionsChord: status.includes('Ctrl+I'), mentionsOwner: status.includes('{{text:italicTitle}}'), errorAriaLive: line?.getAttribute('aria-live') ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chords": "Ctrl+Alt+B",
+        "mentionsChord": true,
+        "mentionsOwner": true,
+        "errorAriaLive": "polite"
+      }
+    },
+    {
+      "name": "cancel-blocked-capture",
+      "key": "Escape"
+    },
+    {
+      "name": "blocked-error-cleared-with-capture",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { dialogs: document.querySelectorAll('.dialog-backdrop').length, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 1,
+        "status": ""
+      }
+    },
+    {
+      "name": "click-record-italic",
+      "eval": {
+        "name": "clickRecordItalic",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.italic\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "record-ctrl-alt-j",
+      "key": {
+        "key": "j",
+        "code": "KeyJ",
+        "keyCode": 74,
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "italic-override",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.italic\"]'); return { chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null }; })()",
+      "expect": {
+        "chords": "Ctrl+Alt+J",
+        "custom": "true"
+      }
+    },
+    {
+      "name": "click-record-bold-overwrite",
+      "eval": {
+        "name": "clickRecordBoldOverwrite",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "record-ctrl-alt-j-conflict",
+      "key": {
+        "key": "j",
+        "code": "KeyJ",
+        "keyCode": 74,
+        "modifiers": ["ctrl", "alt"]
+      }
+    },
+    {
+      "name": "apply-top-primary",
+      "eval": {
+        "name": "applyTopPrimary",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = top?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "overwrite-warning",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const text = top?.querySelector('.dialog-text')?.textContent ?? ''; return { dialogs: dialogs.length, mentionsChord: text.includes('Ctrl+Alt+J'), mentionsOwner: text.includes('{{text:italicTitle}}') }; })()",
+      "expect": {
+        "dialogs": 3,
+        "mentionsChord": true,
+        "mentionsOwner": true
+      }
+    },
+    {
+      "name": "confirm-overwrite",
+      "eval": {
+        "name": "confirmOverwrite",
+        "expression": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; const b = [...(top?.querySelectorAll('.dialog-footer .ui-btn') ?? [])].find((x) => x.textContent === '{{text:overwrite}}'); b?.click(); return { dialogs: dialogs.length, clicked: b !== undefined }; })()"
+      }
+    },
+    {
+      "name": "overwrite-applied",
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.dialog-backdrop [data-key=\"action:comment.italic\"] [data-chords]')?.textContent === 'Ctrl+I'"
+    },
+    {
+      "name": "overwrite-state",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const bold = d?.querySelector('[data-key=\"action:comment.bold\"]'); const italic = d?.querySelector('[data-key=\"action:comment.italic\"]'); return { bold: bold?.querySelector('[data-chords]')?.textContent ?? null, boldCustom: bold?.getAttribute('data-custom') ?? null, italic: italic?.querySelector('[data-chords]')?.textContent ?? null, italicCustom: italic?.getAttribute('data-custom') ?? null }; })()",
+      "expect": {
+        "bold": "Ctrl+Alt+J",
+        "boldCustom": "true",
+        "italic": "Ctrl+I",
+        "italicCustom": "false"
+      }
+    },
+    {
+      "name": "save-recorded-map",
+      "eval": {
+        "name": "saveRecordedMap",
+        "expression": "(() => { const d = document.querySelector('.dialog-backdrop'); const b = d?.querySelector('.dialog-footer .ui-btn--primary'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "closed-after-record-save",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "settings-after-record-save",
+      "probe": "(async () => { const m = (await window.etn.me.getSettings()).keymap_overrides ?? {}; return Object.keys(m).sort().map((k) => `${k}=${m[k]}`).join(';'); })()",
+      "expect": "comment.bold=Ctrl+Alt+J"
+    },
+    {
+      "name": "reopen-after-save",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "reopened-after-save",
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "local-map-applied-without-reload",
+      "probe": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"] [data-chords]')?.textContent ?? null",
+      "expect": "Ctrl+Alt+J"
+    },
+    {
+      "name": "close-after-local-check",
+      "key": "Escape"
+    },
+    {
+      "name": "closed-after-local-check",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "open-editor-escape",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible-escape",
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "click-record-escape",
+      "eval": {
+        "name": "clickRecordEscape",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "capture-before-escape",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, hint: top?.querySelector('[data-capture-hint]')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "hint": "{{text:captureHint}}"
+      }
+    },
+    {
+      "name": "press-escape-in-capture",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-cancelled-capture",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const d = dialogs[0]; const row = d?.querySelector('[data-key=\"action:comment.bold\"]'); return { dialogs: dialogs.length, chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, status: d?.querySelector('.dialog-footer-error')?.textContent ?? null }; })()",
+      "expect": {
+        "dialogs": 1,
+        "chords": "Ctrl+Alt+J",
+        "custom": "true",
+        "status": ""
+      }
+    },
+    {
+      "name": "click-record-modifier-only",
+      "eval": {
+        "name": "clickRecordModifierOnly",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"comment.bold\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "press-ctrl-only",
+      "key": {
+        "key": "Control",
+        "code": "ControlLeft",
+        "keyCode": 17
+      }
+    },
+    {
+      "name": "modifier-only-ignored",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": ""
+      }
+    },
+    {
+      "name": "cancel-capture-again",
+      "key": "Escape"
+    },
+    {
+      "name": "capture-closed-after-escape",
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1"
+    },
+    {
+      "name": "click-record-tab",
+      "eval": {
+        "name": "clickRecordZoomReset",
+        "expression": "(() => { const b = document.querySelector('.dialog-backdrop [data-record=\"publicationDocument.back\"]'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "press-tab",
+      "key": "Tab"
+    },
+    {
+      "name": "capture-shows-tab",
+      "probe": "(() => { const dialogs = [...document.querySelectorAll('.dialog-backdrop')]; const top = dialogs[dialogs.length - 1]; return { dialogs: dialogs.length, chord: top?.querySelector('[data-capture-chord]')?.value ?? null }; })()",
+      "expect": {
+        "dialogs": 2,
+        "chord": "Tab"
+      }
+    },
+    {
+      "name": "apply-by-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "tab-assigned",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:publicationDocument.back\"]'); return { chords: row?.querySelector('[data-chords]')?.textContent ?? null, custom: row?.getAttribute('data-custom') ?? null, dialogs: document.querySelectorAll('.dialog-backdrop').length }; })()",
+      "expect": {
+        "chords": "Tab",
+        "custom": "true",
+        "dialogs": 1
+      }
+    },
+    {
+      "name": "cancel-tab-draft",
+      "eval": {
+        "name": "cancelTabDraft",
+        "expression": "(() => { const d = document.querySelector('.dialog-backdrop'); const b = [...(d?.querySelectorAll('.dialog-footer .ui-btn') ?? [])].find((x) => x.textContent === '{{text:cancel}}'); b?.click(); return b !== undefined; })()"
+      }
+    },
+    {
+      "name": "closed-after-cancel-tab",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "settings-unchanged-by-cancel",
+      "probe": "(async () => { const m = (await window.etn.me.getSettings()).keymap_overrides ?? {}; return Object.keys(m).sort().map((k) => `${k}=${m[k]}`).join(';'); })()",
+      "expect": "comment.bold=Ctrl+Alt+J"
+    },
+    {
+      "name": "seed-zoom-override",
+      "api": {
+        "name": "seed-zoom-override",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": {
+          "value": {
+            "comment.bold": "Ctrl+Alt+B",
+            "app.copyThought": "Ctrl+Alt+C",
+            "canvas.zoomIn": "Ctrl+M"
+          }
+        },
+        "expression": "Object.keys(data.value).sort().join(',')"
+      },
+      "expect": "app.copyThought,canvas.zoomIn,comment.bold"
+    },
+    {
+      "name": "schedule-reload-zoom",
+      "probe": "(() => { window.__etnReloadZoom = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "reloaded-zoom",
+      "timeout": 90000,
+      "waitFor": "window.__etnReloadZoom === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.cloud') !== null && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "open-editor-zoom",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible-zoom",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null && document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]').length > 0"
+    },
+    {
+      "name": "zoom-row-shows-override",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:canvas.zoomIn\"]'); const also = row?.querySelector('[data-also]'); return { main: row?.querySelector('[data-chords]')?.textContent ?? null, also: also !== null && also !== undefined && also.hidden === false ? also.textContent : '' }; })()",
+      "expect": {
+        "main": "Ctrl+M",
+        "also": "{{text:alsoPrefix}} Ctrl+Alt+Shift++, Ctrl+Alt+Num +"
+      }
+    },
+    {
+      "name": "focus-search-zoom",
+      "click": ".dialog-backdrop input[role=\"combobox\"]"
+    },
+    {
+      "name": "type-stale-chord",
+      "text": "Ctrl+Alt+="
+    },
+    {
+      "name": "stale-chord-finds-nothing",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const keys = [...d.querySelectorAll('[data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')); return { count: keys.length, zoom: keys.includes('action:canvas.zoomIn'), stub: d.querySelector('.ui-empty__title') !== null }; })()",
+      "expect": {
+        "count": 0,
+        "zoom": false,
+        "stub": true
+      }
+    },
+    {
+      "name": "select-all-stale",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-stale-chord",
+      "key": "Backspace"
+    },
+    {
+      "name": "type-visible-chord",
+      "text": "Ctrl+Alt+Shift+="
+    },
+    {
+      "name": "visible-chord-finds-zoom",
+      "probe": "(() => { const keys = [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')); return { count: keys.length, zoom: keys.includes('action:canvas.zoomIn') }; })()",
+      "expect": {
+        "count": 1,
+        "zoom": true
+      }
+    },
+    {
+      "name": "select-all-visible",
+      "key": "a",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "clear-visible-chord",
+      "key": "Backspace"
+    },
+    {
+      "name": "type-reversed-after-seed",
+      "text": "Shift+Ctrl+P"
+    },
+    {
+      "name": "reversed-chord-finds-plex-after-seed",
+      "probe": "(() => [...document.querySelectorAll('.dialog-backdrop [data-key^=\"action:\"]')].map((r) => r.getAttribute('data-key')))()",
+      "expect": ["action:panel.jump.plex"]
+    },
+    {
+      "name": "restore-overrides",
+      "api": {
+        "name": "restore-overrides",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": {
+          "value": {
+            "comment.bold": "Ctrl+Alt+B",
+            "app.copyThought": "Ctrl+Alt+C"
+          }
+        },
+        "expression": "Object.keys(data.value).sort().join(',')"
+      },
+      "expect": "app.copyThought,comment.bold"
+    },
+    {
+      "name": "close-editor-before-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "editor-closed-before-menu",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "open-user-menu",
+      "click": "button[title=\"{{text:userMenuTitle}}\"]"
+    },
+    {
+      "name": "user-menu-has-shortcuts",
+      "waitFor": "(() => [...document.querySelectorAll('.menu .menu-item')].some((b) => b.textContent.includes('{{text:shortcutsLabel}}')))()"
+    },
+    {
+      "name": "open-shortcuts-from-menu",
+      "eval": {
+        "name": "openShortcutsFromMenu",
+        "expression": "(() => { const item = [...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.includes('{{text:shortcutsLabel}}')); if (!item) return 'no-item'; item.click(); return 'clicked'; })()"
+      }
+    },
+    {
+      "name": "editor-opened-from-menu",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "menu-entry-opens-editor",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); return { title: d?.querySelector('.dialog-title')?.textContent ?? document.title, rows: d?.querySelectorAll('[data-key^=\"action:\"]').length ?? 0 }; })()",
+      "expect": {
+        "title": "{{text:editorTitle}}",
+        "rows": 66
+      }
+    },
+    {
+      "name": "footer-buttons-together-right",
+      "probe": "(() => { const d = document.querySelector('.dialog-backdrop'); const footer = d?.querySelector('.dialog-footer'); const btns = [...(footer?.querySelectorAll('.ui-btn') ?? [])]; const r = btns.map((b) => b.getBoundingClientRect()); const f = footer.getBoundingClientRect(); return { count: btns.length, rows: new Set(r.map((x) => Math.round(x.top))).size, gaps: r.slice(1).map((x, i) => Math.round(x.left - r[i].right)), rightGap: Math.round(f.right - r[r.length - 1].right) }; })()",
+      "expect": {
+        "count": 3,
+        "rows": 1,
+        "gaps": [8, 8],
+        "rightGap": 14
+      }
+    },
+    {
+      "name": "close-editor-after-footer-check",
+      "key": "Escape"
+    },
+    {
+      "name": "editor-closed-after-footer-check",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    }
+  ]
+}

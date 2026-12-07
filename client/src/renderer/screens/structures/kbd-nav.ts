@@ -23,9 +23,11 @@
  */
 
 import { currentThoughtId } from '../../history.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
-import { modifierChordVariants } from '../../lib/keymap-chords.js';
+import { caretFocusAllowed } from '../../lib/caret-focus.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
+import { openCloudContextMenu } from '../../lib/thought-cloud.js';
 import { shouldDrawCurrentFrame } from '../../lib/ui/nav-core.js';
+import { onPanelEnter, onPanelLevelChange } from '../../lib/ui/panel-nav.js';
 import { store } from '../../state.js';
 
 /** Frame class applied to the cloud under the keyboard cursor (shared with the canvas). */
@@ -43,6 +45,27 @@ let structuresKbdNavSeq = 0;
  * «застревал» на строках отбора и не заходил в раскрытый блок (задача e80da89f п.3).
  */
 let cursorKey: string | null = null;
+/**
+ * Признак АКТИВНОЙ каретки дерева (ошибка 6267e254, круг доработки 1):
+ * ставится только явной активацией — стрелкой/Tab/Home/End (`setCursor`),
+ * кликом по строке, входом в дерево через F6+Enter; снимается панельным
+ * уровнем и сбросом каретки. Наличие класса `.kbd-cursor` в DOM признаком не
+ * является: продукт не снимает пунктир при уходе фокуса в поле отбора, поэтому
+ * устаревшая рамка адресатом команд мысли быть не должна. Текущий элемент окна
+ * (поле, иной элемент вне дерева) проверяется при чтении адресата
+ * (`caretFocusAllowed`).
+ */
+let caretActive = false;
+/** Подписка на панельный уровень ставится один раз (host переустанавливается). */
+let levelWatch: (() => void) | null = null;
+/** Подписка на вход в панель дерева: F6+Enter возвращает каретку в дерево. */
+let enterWatch: (() => void) | null = null;
+
+/** Текущий элемент окна (документ может отсутствовать в тестах без DOM). */
+function activeElementLike(): Element | null {
+  const doc = (globalThis as { document?: Document }).document ?? null;
+  return doc?.activeElement ?? null;
+}
 
 /** Callbacks into the host module (structures.ts). */
 export interface StructuresKbdNavCallbacks {
@@ -64,6 +87,13 @@ interface NavRow {
 /** Клавиатурная команда дерева; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
   if (store.state.activeView !== 'structures') return false;
+  // Shift+F10/клавиша ContextMenu — контекст-меню текущего узла дерева
+  // (требование 07ab244c, сценарий b628914f): меню открывает общий путь
+  // облачка — состав пунктов тот же, что у правого клика по узлу.
+  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey === true)) {
+    const row = cursorKey === null ? null : navRowOf(cursorKey);
+    return row === null ? false : openCloudContextMenu(row.cloud);
+  }
   if (event.key === 'Tab') {
     step(event.shiftKey ? -1 : 1);
     return true;
@@ -125,6 +155,24 @@ export function initStructuresKbdNav(host: HTMLElement, cb: StructuresKbdNavCall
   callbacks = cb;
   host.tabIndex = 0;
 
+  // Панельный уровень (требование 7cf92fd8): каретка дерева — текущий элемент
+  // только на элементном уровне. Пунктир при этом визуально не снимается
+  // (прежнее поведение экрана не меняется) — снимается только адресат
+  // (ошибка 6267e254, круг доработки 1).
+  levelWatch?.();
+  levelWatch = onPanelLevelChange((active) => {
+    if (active) caretActive = false;
+  });
+  // Вход в панель клавиатурой (F6+Enter, прыжок): фокус встал в дерево —
+  // каретка снова текущий элемент. Другие панели фокус в дерево не ставят.
+  enterWatch?.();
+  enterWatch = onPanelEnter(() => {
+    const active = activeElementLike();
+    if (cursorKey !== null && active !== null && hostEl !== null && hostEl.contains(active)) {
+      caretActive = true;
+    }
+  });
+
   host.addEventListener('click', (event) => {
     const rowEl = (event.target as HTMLElement).closest<HTMLElement>('.st-row');
     const key = rowEl?.dataset['key'];
@@ -137,28 +185,25 @@ export function initStructuresKbdNav(host: HTMLElement, cb: StructuresKbdNavCall
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'structures.tab', chord: 'Tab', run: handleHostKey },
-      { command: 'structures.tab.prev', chord: 'Shift+Tab', run: handleHostKey },
-      { command: 'structures.parents', chord: 'Ctrl+ArrowUp', run: handleHostKey },
-      { command: 'structures.parents.meta', chord: 'Meta+ArrowUp', run: handleHostKey },
-      { command: 'structures.children', chord: 'Ctrl+ArrowDown', run: handleHostKey },
-      { command: 'structures.children.meta', chord: 'Meta+ArrowDown', run: handleHostKey },
-      { command: 'structures.up', chord: 'ArrowUp', run: handleHostKey },
-      { command: 'structures.down', chord: 'ArrowDown', run: handleHostKey },
-      { command: 'structures.right', chord: 'ArrowRight', run: handleHostKey },
-      { command: 'structures.left', chord: 'ArrowLeft', run: handleHostKey },
-      { command: 'structures.home', chord: 'Home', run: handleHostKey },
-      { command: 'structures.end', chord: 'End', run: handleHostKey },
+      binding('structures.tab', handleHostKey),
+      binding('structures.tab.prev', handleHostKey),
+      binding('structures.parents', handleHostKey),
+      binding('structures.parents.meta', handleHostKey),
+      binding('structures.children', handleHostKey),
+      binding('structures.children.meta', handleHostKey),
+      binding('structures.up', handleHostKey),
+      binding('structures.down', handleHostKey),
+      binding('structures.right', handleHostKey),
+      binding('structures.left', handleHostKey),
+      binding('structures.home', handleHostKey),
+      binding('structures.end', handleHostKey),
       // Прежний обработчик открывал мысль на любом Enter без Ctrl/Meta (в т.ч.
       // Shift/Alt); с Ctrl/Meta Enter уходил глобальным обработчикам. Набор
       // модификаторов выражен привязками, различение — в handleHostKey
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'structures.open',
-        chord,
-        run: handleHostKey,
-      })),
-      { command: 'structures.escape', chord: 'Escape', run: handleHostKey },
+      binding('structures.open', handleHostKey),
+      binding('structures.escape', handleHostKey),
+      binding('structures.menu', handleHostKey),
     ],
   });
   let releaseContext: (() => void) | null = null;
@@ -176,6 +221,35 @@ export function initStructuresKbdNav(host: HTMLElement, cb: StructuresKbdNavCall
 /** Drops the cursor (new query, network switch — the old cloud may be gone). */
 export function resetStructuresCursor(): void {
   setCursor(null);
+}
+
+/**
+ * Поставить каретку дерева на мысль — правый клик по её облачку делает её
+ * текущей (ошибка 2029119a, требование `3cc99fb8`): адресат пункта меню и его
+ * сочетания — одна мысль. Ставится первая видимая строка этой мысли (одна мысль
+ * может быть видна несколькими строками); `false` — строки нет в дереве.
+ */
+export function setStructuresCaretThought(id: string): boolean {
+  const row = navRows().find((candidate) => candidate.id === id);
+  if (row === undefined) return false;
+  setCursor(row.key);
+  return true;
+}
+
+/**
+ * Мысль под каретой дерева — адресат команд мысли на «Структурах» (ошибка
+ * 6267e254, решение заказчика 2026-12-05, круг доработки 1). Адресатом
+ * считается только АКТИВНАЯ каретка: признак `caretActive` (ставит явная
+ * активация), вид — «Структуры», текущий элемент окна — дерево/диалог. Ключ
+ * `cursorKey` устаревает после смены отбора/перерисовки, а снятая или
+ * оставшаяся после ухода фокуса рамка (продукт её не снимает) адресатом не
+ * является — текущей тогда остаётся мысль, открытая в редакторе.
+ */
+export function getStructuresCaretThought(): string | null {
+  if (hostEl === null || store.state.activeView !== 'structures') return null;
+  if (!caretActive || !caretFocusAllowed(hostEl)) return null;
+  const cloud = hostEl.querySelector<HTMLElement>(`.st-cloud.${CURSOR_CLS}`);
+  return cloud?.dataset['id'] ?? null;
 }
 
 /** Re-applies the cursor frame after a full tree rebuild (renderTree() clears the DOM).
@@ -216,6 +290,11 @@ function navRowOf(key: string): NavRow | null {
 
 function setCursor(key: string | null): void {
   cursorKey = key;
+  // Явная активация каретки (шаг по строкам, Home/End, клик по строке) ставит
+  // признак; сброс каретки его снимает. Перерисовка дерева зовёт
+  // `syncStructuresCursor` — рамка сама по себе признак не включает
+  // (ошибка 6267e254, круг доработки 1).
+  caretActive = key !== null;
   syncStructuresCursor();
 }
 

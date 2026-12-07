@@ -70,8 +70,9 @@ function tab(tabId: string, networkId: string, slotIdx: number): TabDto {
   },
 };
 
-const { pickNeighborTab } = await import('../src/renderer/screens/tabs/tab-state.js');
-const { closeTab } = await import('../src/renderer/screens/tabs/tabs.js');
+const { pickCycledTab, pickNeighborTab } =
+  await import('../src/renderer/screens/tabs/tab-state.js');
+const { closeTab, cycleNetworkTab } = await import('../src/renderer/screens/tabs/tabs.js');
 const { store } = await import('../src/renderer/state.js');
 
 function resetStore(patch: { tabs: TabDto[]; activeTabId: string | null }): void {
@@ -106,6 +107,50 @@ describe('pickNeighborTab (cace2597, чистое правило)', () => {
   });
 });
 
+describe('pickCycledTab (d62078ac, цикл Ctrl+Tab)', () => {
+  const tabs = [tab('t1', 'n1', 0), tab('t2', 'n2', 1), tab('t3', 'n3', 2)];
+
+  it('вперёд — следующий таб, с последнего — на первый', () => {
+    assert.equal(pickCycledTab(tabs, 't2', 1)?.tab_id, 't3');
+    assert.equal(pickCycledTab(tabs, 't3', 1)?.tab_id, 't1');
+  });
+
+  it('назад — предыдущий таб, с первого — на последний', () => {
+    assert.equal(pickCycledTab(tabs, 't2', -1)?.tab_id, 't1');
+    assert.equal(pickCycledTab(tabs, 't1', -1)?.tab_id, 't3');
+  });
+
+  it('активного таба нет — цикл начинается с края', () => {
+    assert.equal(pickCycledTab(tabs, null, 1)?.tab_id, 't1');
+    assert.equal(pickCycledTab(tabs, null, -1)?.tab_id, 't3');
+  });
+
+  it('единственный таб — переключать нечего', () => {
+    assert.equal(pickCycledTab([tab('t1', 'n1', 0)], 't1', 1), null);
+    assert.equal(pickCycledTab([], null, 1), null);
+  });
+});
+
+describe('cycleNetworkTab (d62078ac, проводка Ctrl+Tab)', () => {
+  it('два таба: вперёд активирует следующий, с последнего — первый', async () => {
+    resetStore({ tabs: [tab('t1', 'n1', 0), tab('t2', 'n2', 1)], activeTabId: 't2' });
+
+    assert.equal(cycleNetworkTab(1), true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.ok(etnCalls.includes('tabs.activate:t1'), `активация по циклу: ${etnCalls.join(', ')}`);
+  });
+
+  it('один таб — не перехватывается и ничего не активирует', async () => {
+    resetStore({ tabs: [tab('t1', 'n1', 0)], activeTabId: 't1' });
+
+    assert.equal(cycleNetworkTab(1), false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.deepEqual(etnCalls, []);
+  });
+});
+
 describe('closeTab (cace2597)', () => {
   it('закрытие НЕактивного таба не трогает activeTabId и никого не активирует', async () => {
     resetStore({ tabs: [tab('t1', 'n1', 0), tab('t2', 'n2', 1)], activeTabId: 't1' });
@@ -114,7 +159,10 @@ describe('closeTab (cace2597)', () => {
 
     assert.equal(store.state.activeTabId, 't1');
     assert.deepEqual(etnCalls, ['tabs.close:t2']);
-    assert.equal(store.state.tabs.some((t) => t.tab_id === 't2'), false);
+    assert.equal(
+      store.state.tabs.some((t) => t.tab_id === 't2'),
+      false,
+    );
   });
 
   it('закрытие активного среднего таба активирует соседа слева', async () => {

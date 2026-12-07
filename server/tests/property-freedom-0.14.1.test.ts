@@ -180,6 +180,63 @@ describe(
       }
     });
 
+    it('config.options — рекомендация: значение вне списка принимается (одиночное и множественное)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const single = await createProperty(ctx, {
+          name: 'город-рекомендация',
+          value_type: 'text',
+          config: { options: ['Москва', 'Санкт-Петербург'] },
+        });
+        const multiple = await createProperty(ctx, {
+          name: 'города-рекомендация',
+          value_type: 'text',
+          config: { options: ['Москва', 'Санкт-Петербург'], multiple: true },
+        });
+        const thoughtId = await createThought(ctx, 'Заметка с городами');
+
+        const valueOf = async (propertyId: string): Promise<unknown> =>
+          (await listProperties(ctx, thoughtId)).find((v) => v.property_id === propertyId)?.value;
+
+        // Одиночное: создание значения вне списка.
+        const createdSingle = await putProperty(ctx, thoughtId, 'город-рекомендация', 'Казань');
+        assert.equal(createdSingle.statusCode, 200, createdSingle.body);
+        assert.equal(await valueOf(single.id), 'Казань', 'значение вне списка прочитано как есть');
+
+        // Замена на другое значение вне списка.
+        const replacedSingle = await putProperty(ctx, thoughtId, 'город-рекомендация', 'Тверь');
+        assert.equal(replacedSingle.statusCode, 200, replacedSingle.body);
+        assert.equal(await valueOf(single.id), 'Тверь', 'замена вне списка прочитана как есть');
+
+        // Множественное текстовое: набор строкой через запятую.
+        const createdMultiple = await putProperty(
+          ctx,
+          thoughtId,
+          'города-рекомендация',
+          'Москва, Казань',
+        );
+        assert.equal(createdMultiple.statusCode, 200, createdMultiple.body);
+        assert.equal(await valueOf(multiple.id), 'Москва, Казань');
+
+        // Замена набора на значения вне списка.
+        const replacedMultiple = await putProperty(
+          ctx,
+          thoughtId,
+          'города-рекомендация',
+          'Тверь, Казань',
+        );
+        assert.equal(replacedMultiple.statusCode, 200, replacedMultiple.body);
+        assert.equal(await valueOf(multiple.id), 'Тверь, Казань');
+
+        // Значение из списка тоже принимается (контроль).
+        const inList = await putProperty(ctx, thoughtId, 'город-рекомендация', 'Москва');
+        assert.equal(inList.statusCode, 200, inList.body);
+        assert.equal(await valueOf(single.id), 'Москва');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('внетиповое свойство-связь создаёт ребро через REST PUT', async () => {
       const ctx = await buildRestContext();
       try {
@@ -1003,6 +1060,79 @@ describe(
           });
           assert.equal(missing.isError, true);
           assert.match(toolText(missing), /VALIDATION_ERROR/);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('etn.thoughts.write: config.options — рекомендация, значение вне списка при создании и замене', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const single = createNetworkProperty(
+          ndb,
+          {
+            name: 'город-рекомендация-MCP',
+            value_type: 'text',
+            config: { options: ['Москва', 'Санкт-Петербург'] },
+          },
+          ctx.adminId,
+        );
+        const multiple = createNetworkProperty(
+          ndb,
+          {
+            name: 'города-рекомендация-MCP',
+            value_type: 'text',
+            config: { options: ['Москва', 'Санкт-Петербург'], multiple: true },
+          },
+          ctx.adminId,
+        );
+
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const thought = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Заметка MCP с городами',
+          });
+
+          const readValue = async (propertyId: string): Promise<unknown> => {
+            const res = await handle.client.callTool({
+              name: 'etn.thoughts.get',
+              arguments: { network_id: ctx.networkId, thought_id: thought.id },
+            });
+            return toolJson<{
+              properties: Array<{ property_id: string; value: unknown }>;
+            }>(res).properties.find((p) => p.property_id === propertyId)?.value;
+          };
+          const write = async (properties: Record<string, unknown>) =>
+            handle.client.callTool({
+              name: 'etn.thoughts.write',
+              arguments: {
+                network_id: ctx.networkId,
+                thoughts: [{ thought_id: thought.id, properties }],
+              },
+            });
+
+          // Одиночное: создание значения вне списка.
+          const createdSingle = await write({ 'город-рекомендация-MCP': 'Казань' });
+          assert.notEqual(createdSingle.isError, true, toolText(createdSingle));
+          assert.equal(await readValue(single.id), 'Казань', 'значение вне списка прочитано как есть');
+
+          // Замена на другое значение вне списка.
+          const replacedSingle = await write({ 'город-рекомендация-MCP': 'Тверь' });
+          assert.notEqual(replacedSingle.isError, true, toolText(replacedSingle));
+          assert.equal(await readValue(single.id), 'Тверь', 'замена вне списка прочитана как есть');
+
+          // Множественное текстовое: создание и замена набора вне списка.
+          const createdMultiple = await write({ 'города-рекомендация-MCP': 'Москва, Казань' });
+          assert.notEqual(createdMultiple.isError, true, toolText(createdMultiple));
+          assert.equal(await readValue(multiple.id), 'Москва, Казань');
+
+          const replacedMultiple = await write({ 'города-рекомендация-MCP': 'Тверь, Казань' });
+          assert.notEqual(replacedMultiple.isError, true, toolText(replacedMultiple));
+          assert.equal(await readValue(multiple.id), 'Тверь, Казань');
         } finally {
           await handle.close();
         }

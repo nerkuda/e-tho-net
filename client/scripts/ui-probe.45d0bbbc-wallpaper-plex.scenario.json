@@ -1,0 +1,243 @@
+{
+  "name": "45d0bbbc-wallpaper-plex",
+  "description": "Ошибка 45d0bbbc «Фоновая картинка затекает под верхнюю панель и редактор мысли вместо плекса» (требование e6d586d3, элемент ef8112b0, ревизии 2026-12-02). Стенд: язык сервера ru, одна сеть стенда, картинка — PNG 2×2 (4 квадранта: чёрный/белый/красный/синий) через IPC me.uploadWallpaper. Проверка ГЕОМЕТРИИ ПОДЛОЖКИ без PNG-артефактов: содержимое холста прячется, в ЦЕНТР плекса ставится маркер 32×32, шаг assert снимает пиксели маркера и требует ≥3 различимых цвета (крест квадрантов обязан приходиться на центр плекса). До фикса подложка привязана к вьюпорту (background-attachment: fixed): cover считается от окна, поэтому при докнутом редакторе (плекс уже окна) в центре плекса один квадрант — 1 цвет; сценарий красный. После фикса cover считается от плекса минус редактор — 4 цвета в любом доке (справа/слева/сверху/снизу), при изменении ширины редактора и при скрытом редакторе. Плюс шаги probe: прямоугольник холста между строкой поиска и нижней панелью, не пересекается с редактором, слой картинки без fixed. Запуск: npm run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.45d0bbbc-wallpaper-plex.scenario.json --server-language ru --out .tmp/45d0bbbc/out",
+  "timeout": 300000,
+  "texts": {
+    "editorPosButton": { "ru": "Положение редактора", "en": "Editor position" },
+    "editorPosLeft": { "ru": "Слева", "en": "Left" },
+    "editorPosTop": { "ru": "Сверху", "en": "Top" },
+    "editorPosBottom": { "ru": "Снизу", "en": "Bottom" },
+    "editorPosHide": { "ru": "Скрыть", "en": "Hide" }
+  },
+  "steps": [
+    {
+      "name": "server-language-ru",
+      "api": {
+        "name": "server-language-ru",
+        "method": "PUT",
+        "path": "/admin/settings/language",
+        "body": { "language": "ru" },
+        "expression": "data.language"
+      },
+      "expect": "ru"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "upload-quadrants",
+      "expect": { "status": "ok", "network_id": "{{networkId}}" },
+      "probe": "(async () => { const c = document.createElement('canvas'); c.width = 400; c.height = 300; const ctx = c.getContext('2d'); ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, 200, 150); ctx.fillStyle = '#ffffff'; ctx.fillRect(200, 0, 200, 150); ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 150, 200, 150); ctx.fillStyle = '#0000ff'; ctx.fillRect(200, 150, 200, 150); const dataUrl = c.toDataURL('image/png'); const state = await window.etn.me.uploadWallpaper({ networkId: '{{networkId}}', data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mime_type: 'image/png', meta: { width: 400, height: 300, avg_luminance: 0.4 } }); return { status: state.status, network_id: state.network_id }; })()"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "wallpaper-on",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.getAttribute('data-canvas-wallpaper') === 'on'"
+    },
+    {
+      "name": "plex-geometry-right",
+      "probe": "(() => { const rect = (sel) => { const el = document.querySelector(sel); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const canvas = rect('.canvas'); const editor = rect('.editor'); const search = rect('.search-row'); const status = rect('.statusbar'); const cs = getComputedStyle(document.querySelector('.canvas')); return { inside_plex: canvas.t >= search.b - 1 && canvas.b <= status.t + 1, no_editor_overlap: editor === null || canvas.r <= editor.l + 1 || canvas.b <= editor.t + 1 || canvas.t >= editor.b - 1 || canvas.l >= editor.r - 1, fixed_layers: (cs.backgroundAttachment.match(/fixed/g) || []).length, cover: cs.backgroundSize.includes('cover'), editor_pos: document.querySelector('.workspace-body').dataset.editorPos }; })()"
+    },
+    {
+      "name": "marker-right",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-plex-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-plex-center'); if (old !== null) old.remove(); const b = canvas.getBoundingClientRect(); const m = document.createElement('div'); m.className = 'probe-plex-center'; m.style.cssText = 'position:absolute;width:32px;height:32px;left:' + (b.width / 2 - 16) + 'px;top:' + (b.height / 2 - 16) + 'px;z-index:9999;pointer-events:none'; canvas.append(m); return true; })()"
+    },
+    {
+      "name": "plex-center-right-raster",
+      "assert": {
+        "name": "plex-center-right-raster",
+        "region": ".probe-plex-center",
+        "checks": [{ "kind": "distinct", "minColors": 3 }],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-right",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-plex-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } return true; })()"
+    },
+    {
+      "name": "resize-editor",
+      "eval": "(() => { document.querySelector('.workspace-body').style.setProperty('--editor-w', '440px'); return true; })()"
+    },
+    { "name": "wait-resize", "waitFor": "new Promise((r) => setTimeout(r, 300)).then(() => true)" },
+    {
+      "name": "plex-geometry-resized",
+      "probe": "(() => { const canvas = document.querySelector('.canvas').getBoundingClientRect(); const editor = document.querySelector('.editor').getBoundingClientRect(); return { disjoint: canvas.right <= editor.left + 1 && Math.round(editor.width) === 440 }; })()",
+      "expect": { "disjoint": true }
+    },
+    {
+      "name": "marker-resized",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-plex-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-plex-center'); if (old !== null) old.remove(); const b = canvas.getBoundingClientRect(); const m = document.createElement('div'); m.className = 'probe-plex-center'; m.style.cssText = 'position:absolute;width:32px;height:32px;left:' + (b.width / 2 - 16) + 'px;top:' + (b.height / 2 - 16) + 'px;z-index:9999;pointer-events:none'; canvas.append(m); return true; })()"
+    },
+    {
+      "name": "plex-center-resized-raster",
+      "assert": {
+        "name": "plex-center-resized-raster",
+        "region": ".probe-plex-center",
+        "checks": [{ "kind": "distinct", "minColors": 3 }],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-resized",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-plex-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } document.querySelector('.workspace-body').style.removeProperty('--editor-w'); return true; })()"
+    },
+    { "name": "open-position-menu-left", "click": "button[aria-label='{{text:editorPosButton}}']" },
+    {
+      "name": "position-menu-left-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-left",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosLeft}}'); if (row === undefined) throw new Error('нет пункта «Слева»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-left",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'left'"
+    },
+    {
+      "name": "marker-left",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-plex-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-plex-center'); if (old !== null) old.remove(); const b = canvas.getBoundingClientRect(); const m = document.createElement('div'); m.className = 'probe-plex-center'; m.style.cssText = 'position:absolute;width:32px;height:32px;left:' + (b.width / 2 - 16) + 'px;top:' + (b.height / 2 - 16) + 'px;z-index:9999;pointer-events:none'; canvas.append(m); return true; })()"
+    },
+    {
+      "name": "plex-center-left-raster",
+      "assert": {
+        "name": "plex-center-left-raster",
+        "region": ".probe-plex-center",
+        "checks": [{ "kind": "distinct", "minColors": 3 }],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-left",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-plex-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } return true; })()"
+    },
+    { "name": "open-position-menu-top", "click": "button[aria-label='{{text:editorPosButton}}']" },
+    {
+      "name": "position-menu-top-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-top",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosTop}}'); if (row === undefined) throw new Error('нет пункта «Сверху»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-top",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'top'"
+    },
+    {
+      "name": "marker-top",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-plex-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-plex-center'); if (old !== null) old.remove(); const b = canvas.getBoundingClientRect(); const m = document.createElement('div'); m.className = 'probe-plex-center'; m.style.cssText = 'position:absolute;width:32px;height:32px;left:' + (b.width / 2 - 16) + 'px;top:' + (b.height / 2 - 16) + 'px;z-index:9999;pointer-events:none'; canvas.append(m); return true; })()"
+    },
+    {
+      "name": "plex-center-top-raster",
+      "assert": {
+        "name": "plex-center-top-raster",
+        "region": ".probe-plex-center",
+        "checks": [{ "kind": "distinct", "minColors": 3 }],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-top",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-plex-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } return true; })()"
+    },
+    {
+      "name": "open-position-menu-bottom",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-bottom-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-bottom",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosBottom}}'); if (row === undefined) throw new Error('нет пункта «Снизу»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-bottom",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'bottom'"
+    },
+    {
+      "name": "marker-bottom",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-plex-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-plex-center'); if (old !== null) old.remove(); const b = canvas.getBoundingClientRect(); const m = document.createElement('div'); m.className = 'probe-plex-center'; m.style.cssText = 'position:absolute;width:32px;height:32px;left:' + (b.width / 2 - 16) + 'px;top:' + (b.height / 2 - 16) + 'px;z-index:9999;pointer-events:none'; canvas.append(m); return true; })()"
+    },
+    {
+      "name": "plex-center-bottom-raster",
+      "assert": {
+        "name": "plex-center-bottom-raster",
+        "region": ".probe-plex-center",
+        "checks": [{ "kind": "distinct", "minColors": 3 }],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-bottom",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-plex-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } return true; })()"
+    },
+    {
+      "name": "open-position-menu-hidden",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-hidden-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "hide-editor",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosHide}}'); if (row === undefined) throw new Error('нет пункта «Скрыть»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "editor-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'hidden' && document.querySelector('.editor').classList.contains('hidden')"
+    },
+    {
+      "name": "plex-geometry-hidden",
+      "probe": "(() => { const canvas = document.querySelector('.canvas').getBoundingClientRect(); const search = document.querySelector('.search-row').getBoundingClientRect(); const status = document.querySelector('.statusbar').getBoundingClientRect(); return { inside_plex: canvas.top >= search.bottom - 1 && canvas.bottom <= status.top + 1, full_width: Math.round(canvas.width) === Math.round(document.querySelector('.workspace-body').getBoundingClientRect().width) }; })()",
+      "expect": { "inside_plex": true, "full_width": true }
+    },
+    {
+      "name": "marker-hidden",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); for (const child of Array.from(canvas.children)) { if (!child.classList.contains('probe-plex-center')) { child.dataset.probeVis = child.style.visibility; child.style.visibility = 'hidden'; } } const old = canvas.querySelector('.probe-plex-center'); if (old !== null) old.remove(); const b = canvas.getBoundingClientRect(); const m = document.createElement('div'); m.className = 'probe-plex-center'; m.style.cssText = 'position:absolute;width:32px;height:32px;left:' + (b.width / 2 - 16) + 'px;top:' + (b.height / 2 - 16) + 'px;z-index:9999;pointer-events:none'; canvas.append(m); return true; })()"
+    },
+    {
+      "name": "plex-center-hidden-raster",
+      "assert": {
+        "name": "plex-center-hidden-raster",
+        "region": ".probe-plex-center",
+        "checks": [{ "kind": "distinct", "minColors": 3 }],
+        "evidence": false
+      }
+    },
+    {
+      "name": "cleanup-hidden",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); const m = canvas.querySelector('.probe-plex-center'); if (m !== null) m.remove(); for (const child of Array.from(canvas.children)) { if ('probeVis' in child.dataset) { child.style.visibility = child.dataset.probeVis; delete child.dataset.probeVis; } } return true; })()"
+    },
+    {
+      "name": "wallpaper-anchored-to-plex",
+      "probe": "(() => { const cs = getComputedStyle(document.querySelector('.canvas')); return { fixed_layers: (cs.backgroundAttachment.match(/fixed/g) || []).length, cover: cs.backgroundSize.includes('cover'), center: cs.backgroundPosition.includes('center') || cs.backgroundPosition.includes('50%') }; })()",
+      "expect": { "fixed_layers": 0, "cover": true, "center": true }
+    }
+  ]
+}

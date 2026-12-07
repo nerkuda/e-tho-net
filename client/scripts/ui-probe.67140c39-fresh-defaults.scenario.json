@@ -1,0 +1,406 @@
+{
+  "name": "67140c39-fresh-defaults",
+  "description": "Приёмка сценария 67140c39 (задача 5b8677d5): свежий профиль без переназначений — конвенционные умолчания исполняют действия без настройки. Проверяются виды workspace (Alt+Shift+1..5), прыжки и диалоги (Ctrl+F1 палитра, Ctrl+F2 редактор сочетаний, Ctrl+, настройки, Ctrl+Shift+O отборы), контекст-меню Shift+F10, вкладки (Ctrl+Tab, Alt+1..7), Insert — умолчание добавления мысли (задача c2abc15f; проба фиксирует диалог, если у карты есть адресат) и факты по клавишам, которых нет в реестре (F7/F2/Delete/Ctrl+Insert/Ctrl+Shift+Insert/Alt+Enter). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.67140c39-fresh-defaults.scenario.json",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "profile-settings",
+      "api": {
+        "name": "profile-settings",
+        "method": "GET",
+        "path": "/users/me/settings"
+      },
+      "expect": {}
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "keyboard-api",
+      "probe": "(() => ({ available: typeof navigator.keyboard === 'object', layout: typeof navigator.keyboard?.getLayoutMap === 'function' }))()"
+    },
+    {
+      "name": "view-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible",
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "structures-state",
+      "probe": "(() => ({ structures: document.querySelector('.structures')?.classList.contains('hidden') === false, canvas: document.querySelector('.canvas')?.classList.contains('hidden') === false }))()",
+      "expect": {
+        "structures": true,
+        "canvas": false
+      }
+    },
+    {
+      "name": "view-chronicle",
+      "key": "3",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "chronicle-visible",
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "view-publications",
+      "key": "4",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "publications-visible",
+      "waitFor": "document.querySelector('.publications-host')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "view-activity",
+      "key": "5",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "activity-visible",
+      "waitFor": "document.querySelector('.activity')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "view-map",
+      "key": "1",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "map-visible",
+      "waitFor": "document.querySelector('.canvas')?.classList.contains('hidden') === false",
+      "timeout": 15000
+    },
+    {
+      "name": "palette-open",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length > 0"
+    },
+    {
+      "name": "palette-fact",
+      "probe": "(() => document.querySelectorAll('.command-palette-row').length > 0 && document.activeElement?.closest('.command-palette-row, .command-palette-search') !== null)()",
+      "expect": true
+    },
+    {
+      "name": "palette-close",
+      "key": "Escape"
+    },
+    {
+      "name": "palette-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 0"
+    },
+    {
+      "name": "editor-open",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length > 0"
+    },
+    {
+      "name": "editor-fact",
+      "probe": "(() => ({ rows: document.querySelectorAll('.shortcut-editor-row').length, chords: [...document.querySelectorAll('.shortcut-editor-row')].slice(0, 3).map((row) => (row.textContent ?? '').trim().slice(0, 24)) }))()"
+    },
+    {
+      "name": "editor-close",
+      "key": "Escape"
+    },
+    {
+      "name": "editor-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length === 0"
+    },
+    {
+      "name": "settings-open",
+      "key": ",",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "settings-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.dialog-box').length > 0"
+    },
+    {
+      "name": "settings-title",
+      "probe": "(document.querySelector('.dialog-header')?.textContent ?? '').trim().slice(0, 40)",
+      "expect": "{{text:settingsTitle}}"
+    },
+    {
+      "name": "settings-close",
+      "key": "Escape"
+    },
+    {
+      "name": "settings-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.dialog-box').length === 0"
+    },
+    {
+      "name": "f7-create",
+      "key": "F7"
+    },
+    {
+      "name": "f7-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menus: document.querySelectorAll('.menu').length }))()"
+    },
+    {
+      "name": "f7-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "f2-edit",
+      "key": "F2"
+    },
+    {
+      "name": "f2-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menus: document.querySelectorAll('.menu').length, inlineEdit: document.querySelectorAll('[contenteditable=\"true\"], .st-row input, .inline-edit').length }))()"
+    },
+    {
+      "name": "f2-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "delete",
+      "key": "Delete"
+    },
+    {
+      "name": "delete-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menus: document.querySelectorAll('.menu').length }))()"
+    },
+    {
+      "name": "delete-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "insert",
+      "key": {
+        "key": "Insert",
+        "code": "Insert",
+        "keyCode": 45
+      }
+    },
+    {
+      "name": "insert-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length }))()"
+    },
+    {
+      "name": "insert-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "ctrl-insert",
+      "key": {
+        "key": "Insert",
+        "code": "Insert",
+        "keyCode": 45,
+        "modifiers": ["ctrl"]
+      }
+    },
+    {
+      "name": "ctrl-insert-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length }))()"
+    },
+    {
+      "name": "ctrl-insert-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "ctrl-shift-insert",
+      "key": {
+        "key": "Insert",
+        "code": "Insert",
+        "keyCode": 45,
+        "modifiers": ["ctrl", "shift"]
+      }
+    },
+    {
+      "name": "ctrl-shift-insert-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length }))()"
+    },
+    {
+      "name": "ctrl-shift-insert-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "alt-enter",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13,
+        "modifiers": ["alt"]
+      }
+    },
+    {
+      "name": "alt-enter-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menus: document.querySelectorAll('.menu').length }))()"
+    },
+    {
+      "name": "alt-enter-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "canvas-focus",
+      "eval": "(() => { const el = document.querySelector('.canvas .cloud[data-id=\"{{homeId}}\"]'); el?.focus?.(); return el === null ? 'no-cloud' : 'focused'; })()"
+    },
+    {
+      "name": "canvas-menu-key",
+      "key": "F10",
+      "modifiers": ["shift"]
+    },
+    {
+      "name": "canvas-menu-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length > 0"
+    },
+    {
+      "name": "canvas-menu-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "canvas-menu-fact",
+      "probe": "[...document.querySelectorAll('.menu > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true')",
+      "expect": 1
+    },
+    {
+      "name": "canvas-menu-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "canvas-menu-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu').length === 0"
+    },
+    {
+      "name": "tabs-before",
+      "probe": "(() => { window.__tabsBefore = document.querySelectorAll('.tab[data-tab-id]').length; return window.__tabsBefore; })()"
+    },
+    {
+      "name": "ctrl-tab",
+      "key": "Tab",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "ctrl-tab-fact",
+      "probe": "(() => ({ before: window.__tabsBefore, after: document.querySelectorAll('.tab[data-tab-id]').length }))()"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-again",
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "filters-jump",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "filters-focused",
+      "timeout": 15000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null"
+    },
+    {
+      "name": "filters-fact",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, visible: document.querySelector('.structures')?.classList.contains('fp-hidden') === false }))()",
+      "expect": {
+        "panel": "screen.structures.filters",
+        "visible": true
+      }
+    },
+    {
+      "name": "jump-tree",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "tree-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    {
+      "name": "tree-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "open-thought",
+      "key": "Enter"
+    },
+    {
+      "name": "editor-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.editor-title-input') !== null && document.querySelectorAll('.editor-tab').length > 0"
+    },
+    {
+      "name": "editor-tab-before",
+      "probe": "(() => { window.__tabBefore = (document.querySelector('.editor-tab.active .editor-tab-title')?.textContent ?? '').trim(); return window.__tabBefore; })()"
+    },
+    {
+      "name": "alt-2",
+      "key": "2",
+      "modifiers": ["alt"]
+    },
+    {
+      "name": "alt-2-fact",
+      "probe": "(() => { const now = (document.querySelector('.editor-tab.active .editor-tab-title')?.textContent ?? '').trim(); return { before: window.__tabBefore, after: now, changed: now !== window.__tabBefore }; })()"
+    },
+    {
+      "name": "alt-1",
+      "key": "1",
+      "modifiers": ["alt"]
+    },
+    {
+      "name": "alt-1-fact",
+      "probe": "(() => { const now = (document.querySelector('.editor-tab.active .editor-tab-title')?.textContent ?? '').trim(); return { after: now, back: now === window.__tabBefore }; })()"
+    }
+  ],
+  "texts": {
+    "settingsTitle": {
+      "ru": "Все настройки",
+      "en": "All settings"
+    }
+  }
+}

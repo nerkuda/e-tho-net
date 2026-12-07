@@ -197,6 +197,54 @@ describe('REST: multipart-загрузка вложения (92446fbc)', { skip:
     }
   });
 
+  it('JSON data_base64: файл 3,5 МБ принимается (ошибка df6ce440)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'Большое вложение');
+      // 3542 КБ — размер pdf из карточки ошибки df6ce440.
+      const size = 3_542_000;
+      const data = Buffer.alloc(size, 0x41).toString('base64');
+
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments/file`,
+        headers: authHeaders(ctx),
+        payload: { mime_type: 'application/pdf', title: 'big.pdf', data_base64: data },
+      });
+
+      assert.equal(res.statusCode, 201, res.body);
+      const attachment = res.json().data as Record<string, unknown>;
+      assert.equal(attachment['file_size'], size);
+      assert.equal(attachment['mime_type'], 'application/pdf');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('JSON data_base64 сверх 10 МиБ — 422 с details.limit (ошибка df6ce440)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'Вложение сверх лимита');
+      const data = Buffer.alloc(ATTACHMENT_FILE_MAX_BYTES + 1, 0x41).toString('base64');
+
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts/${thoughtId}/attachments/file`,
+        headers: authHeaders(ctx),
+        payload: { mime_type: 'application/pdf', title: 'too-big.pdf', data_base64: data },
+      });
+
+      assert.equal(res.statusCode, 422, res.body);
+      const error = errorBody(res);
+      assert.equal(error.code, 'VALIDATION_ERROR');
+      // Лимит приходит машинным полем — по нему клиент показывает фактический предел.
+      assert.equal(error.details?.['field'], 'data_base64');
+      assert.equal(error.details?.['limit'], ATTACHMENT_FILE_MAX_BYTES);
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
   it('multipart без файловой части — 422 и записи не остаётся', async () => {
     const ctx = await buildRestContext();
     try {

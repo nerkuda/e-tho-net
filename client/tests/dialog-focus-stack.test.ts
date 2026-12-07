@@ -17,7 +17,9 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { keymapInternals } from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 const windowListeners: Array<{ type: string; listener: (event: any) => void }> = [];
 
@@ -69,9 +71,14 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const { div } = await import('../src/renderer/lib/dom.js');
 const { uiTabs } = await import('../src/renderer/lib/ui/tabs.js');
 
-/** Число `keydown`-слушателей окна — каркас вешает/снимает их на каждый диалог. */
+/** Число `keydown`-слушателей окна — страж утечки: каркас их больше не держит. */
 function keydownListenerCount(): number {
   return windowListeners.filter((l) => l.type === 'keydown').length;
+}
+
+/** Объявленные контексты клавиатуры каркаса диалога (задача 103d39f5). */
+function dialogContextCount(): number {
+  return keymapInternals.contextIds().filter((id) => id.startsWith('dialog-')).length;
 }
 
 function body(): ShimElement {
@@ -90,6 +97,9 @@ function drainDialogs(): void {
 
 interface KeyOverrides {
   shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
 }
 
 /** Нажатие клавиши всем слушателям `keydown` окна (как шлёт браузер). */
@@ -97,18 +107,16 @@ function pressKey(key: string, overrides: KeyOverrides = {}): void {
   const event = {
     key,
     repeat: false,
-    ctrlKey: false,
-    metaKey: false,
+    ctrlKey: overrides.ctrlKey ?? false,
+    metaKey: overrides.metaKey ?? false,
     shiftKey: overrides.shiftKey ?? false,
-    altKey: false,
+    altKey: overrides.altKey ?? false,
     defaultPrevented: false,
     preventDefault: () => {
       event.defaultPrevented = true;
     },
   };
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }
 
 interface Editor {
@@ -172,38 +180,40 @@ describe('прямая очистка при закрытии диалога (0c
   it('Esc резолвит промис promptDialog и снимает слушатели', async () => {
     installShim();
     drainDialogs();
-    const baseline = keydownListenerCount();
+    const baseline = dialogContextCount();
+    const baselineKeydowns = keydownListenerCount();
     const promise = promptDialog('Имя', 'Подпись');
     assert.equal(backdrops().length, 1, 'диалог открыт');
-    assert.ok(keydownListenerCount() > baseline, 'каркас повесил слушатели');
+    assert.ok(dialogContextCount() > baseline, 'каркас объявил контекст клавиатуры и поднял его');
 
     pressKey('Escape');
     await assert.doesNotReject(promise);
     assert.equal(await promise, null, 'Esc — отмена, промис резолвится null');
     assert.equal(backdrops().length, 0, 'подложка убрана из DOM');
-    assert.equal(keydownListenerCount(), baseline, 'слушатели сняты (не через DOM-событие)');
+    assert.equal(dialogContextCount(), baseline, 'контекст снят (не через DOM-событие)');
+    assert.equal(keydownListenerCount(), baselineKeydowns, 'оконных слушателей не прибавилось');
   });
 
-  it('× резолвит промис confirmDialog и снимает слушатели', async () => {
+  it('× резолвит промис confirmDialog и снимает контекст', async () => {
     installShim();
     drainDialogs();
-    const baseline = keydownListenerCount();
+    const baseline = dialogContextCount();
     const promise = confirmDialog('Подтверждение', 'Точно?');
     clickClose(topDialog());
     assert.equal(await promise, false, '× — отказ, промис резолвится false');
     assert.equal(backdrops().length, 0, 'подложка убрана из DOM');
-    assert.equal(keydownListenerCount(), baseline, 'слушатели сняты');
+    assert.equal(dialogContextCount(), baseline, 'контекст снят');
   });
 
-  it('closeDialog тоже гонит очистку: onClose зовётся один раз, слушатели сняты', async () => {
+  it('closeDialog тоже гонит очистку: onClose зовётся один раз, контекст снят', async () => {
     installShim();
     drainDialogs();
-    const baseline = keydownListenerCount();
+    const baseline = dialogContextCount();
     const promise = confirmDialog('Подтверждение', 'Точно?');
     closeDialog();
     assert.equal(await promise, false, 'closeDialog завершает диалог как отказ');
     assert.equal(backdrops().length, 0);
-    assert.equal(keydownListenerCount(), baseline, 'слушатели сняты');
+    assert.equal(dialogContextCount(), baseline, 'контекст снят');
   });
 
   it('фокус возвращается в поле редактора после «Отменить закрытие» (живой сценарий)', () => {
@@ -386,5 +396,85 @@ describe('порядок ловушки Tab учитывает tabindex (оши�
     const tabButtons = collectFocusables(root as unknown as Element).filter((element) => element.tagName === 'button');
     assert.equal(tabButtons.length, 1, 'в порядке только активная вкладка');
     assert.equal(tabButtons[0]!.textContent, 'A', 'активная вкладка — первая');
+  });
+});
+
+describe('модификаторные варианты прежних жестов каркаса (круг доработки 103d39f5)', () => {
+  /** Диалог с дополнительными сочетаниями «применить» и «применить и перейти». */
+  function openShortcutsDialog(calls: string[]): void {
+    const bodyEl = div('form-stack');
+    bodyEl.append(doc().createElement('input') as unknown as Node);
+    showDialog({
+      title: 'Настройки',
+      size: 'm',
+      body: bodyEl,
+      extraShortcuts: {
+        shiftEnter: () => calls.push('shiftEnter'),
+        ctrlShiftEnter: () => calls.push('ctrlShiftEnter'),
+      },
+      buttons: [{ label: t('actions.cancel') }, { label: t('actions.apply'), primary: true }],
+    });
+  }
+
+  it('Shift+стрелка двигает фокус по кнопкам, как прежний литеральный обработчик', () => {
+    installShim();
+    drainDialogs();
+    openShortcutsDialog([]);
+    const dialog = topDialog();
+    const cancel = buttonByLabel(dialog, t('actions.cancel'));
+    const apply = buttonByLabel(dialog, t('actions.apply'));
+
+    doc().activeElement = cancel;
+    pressKey('ArrowRight', { shiftKey: true });
+    assert.equal(active(), apply, 'Shift+→ перевела фокус на следующую кнопку');
+    pressKey('ArrowLeft', { shiftKey: true });
+    assert.equal(active(), cancel, 'Shift+← вернула фокус на предыдущую кнопку');
+  });
+
+  it('Ctrl+Shift+Alt+Enter срабатывает как «применить и перейти»', () => {
+    installShim();
+    drainDialogs();
+    const calls: string[] = [];
+    openShortcutsDialog(calls);
+
+    pressKey('Enter', { ctrlKey: true, shiftKey: true, altKey: true });
+    assert.deepEqual(calls, ['ctrlShiftEnter'], 'Alt не мешал прежнему обработчику');
+
+    pressKey('Enter', { ctrlKey: true, shiftKey: true });
+    assert.deepEqual(
+      calls,
+      ['ctrlShiftEnter', 'ctrlShiftEnter'],
+      'Ctrl+Shift+Enter работает как раньше',
+    );
+  });
+});
+
+describe('фокус при открытии диалога подтверждения (требование 837badde)', () => {
+  it('confirmDialog ставит фокус на «да» — Enter подтверждает без Tab по футеру', async () => {
+    installShim();
+    drainDialogs();
+    const done = confirmDialog('Закрыть вкладку?', 'Закрыть?');
+    const dialog = topDialog();
+    const current = active();
+    assert.ok(current !== null, 'у подтверждения есть активный элемент');
+    assert.equal(
+      current!.textContent,
+      t('actions.confirm'),
+      'фокус — на подтверждающей кнопке, а не на «Отмена»',
+    );
+    assert.ok(dialog.contains(current!), 'активный элемент — внутри диалога');
+    buttonByLabel(dialog, t('actions.confirm')).click();
+    assert.equal(await done, true, 'подтверждение возвращает true');
+  });
+
+  it('promptDialog по-прежнему ставит фокус в текстовое поле', () => {
+    installShim();
+    drainDialogs();
+    void promptDialog('Имя', 'Введите');
+    const dialog = topDialog();
+    const current = active();
+    assert.ok(current !== null, 'у запроса есть активный элемент');
+    assert.equal(current!.tagName.toLowerCase(), 'input', 'фокус — в поле ввода');
+    assert.ok(dialog.contains(current!), 'поле принадлежит диалогу');
   });
 });

@@ -1,0 +1,166 @@
+{
+  "name": "6b7c9939-collapse-on-panel-level",
+  "description": "GUI-проба сценария 6b7c9939 (версия 0.17.1, задача 7a3e8ded; редакция 2026-12-02): сворачивание заголовком. Зона «Задачи» редактора — группа внутри панели «Редактор», а не отдельная экранная панель (элемент af1b8485, требование 80b15fe0): F6 проходит редактор мысли ОДНИМ шагом, группы в обход не входят. Программные ассерты: заголовок группы — Tab-стоп и disclosure-кнопка; Space на заголовке сворачивает группу (aria-expanded=false, тела строк нет, каретка не светится), повторный Space разворачивает; F6 с фокуса в строке встаёт рамкой на панель «Редактор» (родитель), а не на группу; свёрнутость группы переживает перезапуск клиента (L4 `editor_collapsed_groups`). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.6b7c9939-collapse-on-panel-level.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка.\n\n- [ ] первая задача\n- [ ] вторая задача"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "tasks-group-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]').length >= 1"
+    },
+    {
+      "name": "focus-group-header",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return [String(document.activeElement === h), String(h.tabIndex)].join('|'); })()",
+      "expect": "true|0"
+    },
+    {
+      "name": "group-expanded-before",
+      "probe": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'",
+      "expect": "true"
+    },
+    {
+      "name": "space-collapse",
+      "key": " "
+    },
+    {
+      "name": "collapsed-by-header",
+      "probe": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return [String(h?.getAttribute('aria-expanded') ?? '-'), String(g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1), String(document.querySelectorAll('.ui-caret-frame').length)].join('|'); })()",
+      "expect": "false|0|0"
+    },
+    {
+      "name": "space-expand",
+      "key": " "
+    },
+    {
+      "name": "expanded-by-header",
+      "probe": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return [String(h?.getAttribute('aria-expanded') ?? '-'), String((g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? 0) >= 1)].join('|'); })()",
+      "expect": "true|true"
+    },
+    {
+      "name": "focus-task-row",
+      "probe": "(() => { const row = document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]'); if (row === null) return 'no-row'; row.focus(); return row === document.activeElement ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "f6-from-row",
+      "key": "F6"
+    },
+    {
+      "name": "frame-editor-not-group",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "escape-panel-level",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-header-for-persist",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return 'focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse-for-persist",
+      "key": " "
+    },
+    {
+      "name": "collapsed-before-reload",
+      "probe": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'",
+      "expect": "false"
+    },
+    {
+      "name": "settle-collapse-persist",
+      "waitFor": {
+        "expression": "true",
+        "frames": 30
+      }
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-after-reload",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-network-open",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "home-visible-after-reload",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home-after-reload",
+      "eval": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); if (el === null) return 'no-cloud'; el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); return 'clicked'; })()"
+    },
+    {
+      "name": "group-ready-after-reload",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header') !== null"
+    },
+    {
+      "name": "collapsed-survives-reload",
+      "probe": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') ?? '-'",
+      "expect": "false"
+    }
+  ]
+}

@@ -22,11 +22,13 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
-import { EditorView } from '@codemirror/view';
+import { EditorView, runScopeHandlers } from '@codemirror/view';
 
 import type { TaskDTO } from '@etn/shared';
 
+import type { GroupSpec } from '../src/renderer/editor/group.js';
 import { markdownFieldValue } from '../src/renderer/editor/markdown-field.js';
+import { todayLocal } from '../src/renderer/lib/dates.js';
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
 
@@ -47,21 +49,33 @@ function typeIntoField(field: HTMLElement, text: string): void {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
 }
 
-/** Ctrl+Enter по корню поля: capture-перехват компоненты (п.1 ТЗ 2026-11-18). */
+/**
+ * Ctrl+Enter по ПОЛЮ: жест сохранения строки — запись реестра `task-row.save`,
+ * которую keymap CM6 разрешает по действующему сочетанию (задача cd8aac0d).
+ */
 function pressCommit(field: HTMLElement): { prevented: boolean; stopped: boolean } {
-  const state = { prevented: false, stopped: false };
-  (field as unknown as ShimElement).emit('keydown', {
-    key: 'Enter',
-    ctrlKey: true,
-    metaKey: false,
-    preventDefault: (): void => {
-      state.prevented = true;
-    },
-    stopPropagation: (): void => {
-      state.stopped = true;
-    },
-  });
-  return state;
+  const content = field.querySelector<HTMLElement>('.cm-content');
+  assert.ok(content, 'поле CM6 смонтировано');
+  const view = EditorView.findFromDOM(content);
+  assert.ok(view, 'вид CM6 найден по DOM');
+  const handled = runScopeHandlers(
+    view,
+    {
+      key: 'Enter',
+      keyCode: 13,
+      code: 'Enter',
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    } as unknown as KeyboardEvent,
+    'editor',
+  );
+  // CM6 гасит действие по умолчанию, когда обработчик вернул `true`, поэтому
+  // общий диспетчер клавиш нажатие уже не берёт.
+  return { prevented: handled, stopped: handled };
 }
 
 /** Минимальный `CustomEvent`: шим не несёт глобального конструктора. */
@@ -104,6 +118,8 @@ function taskRow(overrides: Partial<TaskDTO> = {}): TaskDTO {
 /** Общее состояние теста: подставная сеть, фикстура и смонтированная зона. */
 interface Harness {
   group: ShimElement;
+  /** Спецификация группы «Задачи» (до сборки в `groupSection`). */
+  spec: GroupSpec;
   /** Текущая выдача `GET /tasks` (меняется между «Обновить»). */
   tasks: TaskDTO[];
   /** Кнопки шапки зоны из `GroupSpec.actions`. */
@@ -339,6 +355,7 @@ async function setup(initial: TaskDTO[], extra: SetupExtra = {}): Promise<Harnes
 
   return {
     group,
+    spec,
     tasks,
     headActions: spec.actions ?? [],
     patches,
@@ -570,17 +587,19 @@ describe('зона «Задачи» редактора: точечная пра�
       assert.ok(dateItem, 'пункт «на дату» в подменю');
       dateItem!.click();
       await h.settle();
-      // Диалог даты: день выбирается и подтверждается кликом (как в «Дневнике»).
+      // Диалог даты открыт на «сегодня» (у бессрочной строки якоря нет): день
+      // берём от часов теста, а не из календарной даты прогона (1997dd29).
+      const movedTo = todayLocal();
       const day = (globalThis as unknown as { document: { body: ShimElement } }).document.body
         .querySelectorAll('.cal-day')
-        .find((node) => String(node.getAttribute('title') ?? node.title) === '2026-11-20');
-      assert.ok(day, 'день 2026-11-20 есть в диалоге даты');
+        .find((node) => String(node.getAttribute('title') ?? node.title) === movedTo);
+      assert.ok(day, `день ${movedTo} есть в диалоге даты`);
       day!.emit('click', { detail: 1 });
       day!.emit('click', { detail: 2 });
       await h.settle();
       const op = (h.patches[0]!['ops'] as Array<Record<string, unknown>>)[0]!;
       assert.equal(op['action'], 'set_due');
-      assert.equal(op['date'], '2026-11-20');
+      assert.equal(op['date'], movedTo);
     } finally {
       h.destroy();
     }
@@ -986,6 +1005,26 @@ describe('зона «Задачи» редактора: «Отменить» п�
       assert.equal(rowsOf(h.group).length, 1, 'строки вернулись в зону');
       assert.equal(h.group.hidden, false, 'зона со строками видима');
       assert.equal(undo.hidden, true, 'после отмены кнопка снова скрыта');
+    } finally {
+      h.destroy();
+    }
+  });
+});
+
+describe('зона «Задачи» — группа панели редактора, не панель (af1b8485, 80b15fe0)', () => {
+  beforeEach(() => shimDom());
+
+  it('секция не отдаёт объявление панели, шапка — disclosure, не регион', async () => {
+    const h = await setup([taskRow()]);
+    try {
+      assert.equal(
+        'panel' in h.spec,
+        false,
+        'у группы задач нет объявления панели F6 — F6 редактор мысли проходит одним шагом',
+      );
+      const header = h.group.querySelector('.group-header') as unknown as ShimElement | null;
+      assert.ok(header, 'шапка группы на месте');
+      assert.notEqual(header.getAttribute('role'), 'region', 'шапка группы — кнопка, не регион');
     } finally {
       h.destroy();
     }

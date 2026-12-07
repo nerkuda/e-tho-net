@@ -34,8 +34,7 @@ import { div, el } from '../../lib/dom.js';
 import { errorLine as panelErrorLine, operationError } from '../../lib/ui/messages.js';
 import { etn } from '../../lib/etn.js';
 import { isInBaseLayer } from '../../lib/layer-base.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
-import { modifierChordVariants } from '../../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
 import { notice } from '../../lib/notice.js';
 import { asRealtimeCause, onQueryInvalidated } from '../../lib/live/index.js';
 
@@ -167,15 +166,11 @@ export function buildViewsTab(opts: BuildViewsTabOpts): ViewsTab {
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'viewsTab.down', chord: 'ArrowDown', run: handleNavKey },
-      { command: 'viewsTab.up', chord: 'ArrowUp', run: handleNavKey },
+      binding('viewsTab.down', handleNavKey),
+      binding('viewsTab.up', handleNavKey),
       // Прежний обработчик открывал отбор на Enter НЕЗАВИСИМО от модификаторов —
       // набор выражен привязками (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'viewsTab.open',
-        chord,
-        run: handleNavKey,
-      })),
+      binding('viewsTab.open', handleNavKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

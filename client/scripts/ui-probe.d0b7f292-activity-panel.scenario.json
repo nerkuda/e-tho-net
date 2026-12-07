@@ -1,0 +1,271 @@
+{
+  "name": "d0b7f292-activity-panel",
+  "description": "GUI-проба задачи d0b7f292 (версия 0.17.1): центральная область экрана «activity» объявлена экранной панелью. Проверяет: панель — регион с подписью; круг F6 идёт по панелям активного экрана (полоса переключателей → панель отборов (screen.activity.filters) → screen.activity → редактор → нижняя панель → верхняя строка → цикл) и не заходит в панели других экранов; Enter входит в панель (таблица событий — её tabIndex=0-обёртка lib/ui/table.ts, а не служебные кнопки над ней); первое F6 с элементного уровня возвращает рамку на панель; стрелка ↑ ведёт к соседней панели по геометрии; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d0b7f292-activity-panel.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-view",
+      "expect": "ok",
+      "probe": {
+        "name": "switchView",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[4]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "screen-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.activity'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "entry-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.activity .ui-table') !== null"
+    },
+    {
+      "name": "panel-region",
+      "expect": "screen.activity|region|1|0",
+      "probe": {
+        "name": "panelRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.activity\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0'].join('|'); })()"
+      }
+    },
+    {
+      "name": "filters-region",
+      "expect": "screen.activity.filters|region|1|0|0",
+      "probe": {
+        "name": "filtersRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.activity.filters\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const collapsed = root.parentElement?.classList.contains('fp-hidden') === true; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0', collapsed ? '1' : '0'].join('|'); })()"
+      }
+    },
+    {
+      "name": "escape-reset",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "no-panel-level",
+      "expect": "none",
+      "probe": {
+        "name": "noPanelLevel",
+        "expression": "document.querySelector('.ui-panel-current') === null ? 'none' : 'framed'"
+      }
+    },
+    {
+      "name": "f6-current",
+      "key": "F6"
+    },
+    {
+      "name": "frame-current-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameCurrentToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-filters",
+      "key": "F6"
+    },
+    {
+      "name": "frame-filters",
+      "expect": "screen.activity.filters",
+      "probe": {
+        "name": "frameFilters",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-screen",
+      "key": "F6"
+    },
+    {
+      "name": "frame-screen",
+      "expect": "screen.activity",
+      "probe": {
+        "name": "frameScreen",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-editor",
+      "key": "F6"
+    },
+    {
+      "name": "frame-editor",
+      "expect": "workspace.editor",
+      "probe": {
+        "name": "frameEditor",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-statusbar",
+      "key": "F6"
+    },
+    {
+      "name": "frame-statusbar",
+      "expect": "workspace.status-bar",
+      "probe": {
+        "name": "frameStatusbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-toprow",
+      "key": "F6"
+    },
+    {
+      "name": "frame-toprow",
+      "expect": "workspace.top-row",
+      "probe": {
+        "name": "frameToprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-wrap-toolbar",
+      "key": "F6"
+    },
+    {
+      "name": "frame-toolbar-wrap",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameToolbarWrap",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-filters-again",
+      "key": "F6"
+    },
+    {
+      "name": "frame-filters-again",
+      "expect": "screen.activity.filters",
+      "probe": {
+        "name": "frameFiltersAgain",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-screen-again",
+      "key": "F6"
+    },
+    {
+      "name": "frame-screen-again",
+      "expect": "screen.activity",
+      "probe": {
+        "name": "frameScreenAgain",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "enter-panel",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "focus-inside",
+      "expect": true,
+      "probe": {
+        "name": "focusInside",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"screen.activity\"]'); const active = document.activeElement; return root !== null && active !== null && root.contains(active); })()"
+      }
+    },
+    {
+      "name": "entry-target",
+      "expect": true,
+      "probe": {
+        "name": "entryTarget",
+        "expression": "(() => { const target = document.querySelector('[data-panel-id=\"screen.activity\"] .ui-table'); return target !== null && document.activeElement === target; })()"
+      }
+    },
+    {
+      "name": "f6-from-entry",
+      "key": "F6"
+    },
+    {
+      "name": "frame-screen-back",
+      "expect": "screen.activity",
+      "probe": {
+        "name": "frameScreenBack",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "arrow-up",
+      "key": {
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "keyCode": 38
+      }
+    },
+    {
+      "name": "frame-neighbor-filters",
+      "expect": "screen.activity.filters",
+      "probe": {
+        "name": "frameNeighborFilters",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "escape-level",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "no-frame-after-escape",
+      "expect": "none",
+      "probe": {
+        "name": "noFrameAfterEscape",
+        "expression": "document.querySelector('.ui-panel-current') === null ? 'none' : 'framed'"
+      }
+    }
+  ]
+}

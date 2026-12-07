@@ -53,8 +53,22 @@
 import { div, el, span } from './dom.js';
 import { CALENDAR_MARKER_ORDER, type CalendarMarkerKind } from '@etn/shared';
 import { buildMonthWeeks, firstOfMonth, todayLocal, type CalendarWeek } from './dates.js';
-import { defineKeyContext, pushKeyContext } from './keymap.js';
-import { modifierChordVariants } from './keymap-chords.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  type KeyOverlayHandle,
+} from './keymap.js';
+import {
+  currentCaret,
+  getCurrent,
+  registerCaretContainer,
+  releaseCaret,
+  setCurrent,
+  unregisterCaretContainer,
+} from './ui/current-element.js';
+import { nextCalendarDay, type CalendarNavAction } from './ui/nav-core.js';
 import { uiButton } from './ui/button.js';
 import { fieldInput } from './ui/field.js';
 import { openPopover, type PopoverHandle } from './ui/popover.js';
@@ -225,6 +239,11 @@ export interface MonthCalendarHandle {
    * Некорректное значение трактуется как понедельник (1).
    */
   setFirstDayOfWeek(firstDayOfWeek: number): void;
+  /**
+   * Снять каретку сетки и её регистрацию в реестре окна. Зовётся при закрытии
+   * диалога и размонтировании панели: контейнер не должен переживать узел.
+   */
+  destroy(): void;
 }
 
 /**
@@ -272,6 +291,9 @@ function maxDay(a: string, b: string): string {
 
 /** Счётчик календарей: у каждого свой контекст сочетаний (замыкание года). */
 let yearInputContextSeq = 0;
+
+/** Счётчик календарей: у каждого своя каретка сетки дней и свой контекст. */
+let gridContextSeq = 0;
 
 /** Строит календарь месяца. */
 export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHandle {
@@ -456,6 +478,9 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
   }
 
   function goToday(): void {
+    // Намерение фокуса снимаем ДО перерисовки: удаление узла с фокусом
+    // сбрасывает `gridFocused` (focusout) раньше, чем мы вернём каретку.
+    const hadFocus = gridFocused;
     const d = new Date(`${today}T00:00:00Z`);
     if (!Number.isNaN(d.getTime())) {
       year = d.getUTCFullYear();
@@ -465,6 +490,9 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     notifyMonth();
     render();
     opts.onToday?.();
+    // Действие «Сегодня» переводит каретку и выбор на сегодня (требование
+    // 6423f147); потребитель мог перерисовать сетку — фокус возвращаем.
+    if (today !== '') focusDay(today, hadFocus);
   }
 
   function pickMonth(next: number): void {
@@ -517,6 +545,34 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     monthPopover?.close();
   }
 
+  /**
+   * Слой `Escape` календаря (задача 103d39f5). Пока открыто поле года или идёт
+   * перетаскивание диапазона, `Escape` принадлежит календарю, а не диалогу под
+   * ним: слой регистрируется в общем реестре диспетчера и как открытый позже
+   * оказывается верхним — каркас диалога уступает нажатие ему (ошибка
+   * 9ff6b606). Прежний capture-слушатель `window` опережал диалог порядком
+   * регистрации; теперь приоритет задаёт реестр.
+   */
+  let escapeOverlay: KeyOverlayHandle | null = null;
+  const holdEscapeLayer = (): void => {
+    escapeOverlay ??= pushKeyOverlay({
+      id: 'month-calendar',
+      onEscape: () => {
+        if (yearEditing) {
+          cancelYear();
+          return true;
+        }
+        if (!dragging) return false;
+        finishDrag(null);
+        return true;
+      },
+    });
+  };
+  const releaseEscapeLayer = (): void => {
+    escapeOverlay?.release();
+    escapeOverlay = null;
+  };
+
   /** Открыть поле ввода года вместо кнопки (на том же месте). */
   function openYearInput(): void {
     yearEditing = true;
@@ -525,6 +581,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     yearBtn.style.display = 'none';
     yearInput.focus();
     yearInput.select();
+    holdEscapeLayer();
   }
 
   /** Применить введённый год. */
@@ -545,6 +602,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     yearEditing = false;
     yearInput.style.display = 'none';
     yearBtn.style.display = '';
+    if (!dragging) releaseEscapeLayer();
     notifyMonth();
     render();
   }
@@ -553,14 +611,15 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     yearEditing = false;
     yearInput.style.display = 'none';
     yearBtn.style.display = '';
+    if (!dragging) releaseEscapeLayer();
   }
 
   yearInput.addEventListener('change', commitYear);
   yearInput.addEventListener('blur', commitYear);
   // Клавиатура поля года — через общеклиентский диспетчер (ADR b420b08c,
-  // задача fd3d84f4). Escape гасит регистрируемый ниже capture-слушатель `window`
-  // раньше диспетчера (он должен обогнать capture-Escape каркаса диалога), так
-  // что Escape-ветка здесь — страховка для календаря вне диалога.
+  // задача fd3d84f4). Escape, как правило, разрешается слоем календаря в
+  // реестре диспетчера (он выше любого слоя, открытого раньше), а ветка ниже
+  // остаётся страховкой: поле года живёт и вне модального диалога.
   const yearContextId = `month-calendar-year-${(yearInputContextSeq += 1)}`;
   const handleYearKey = (event: KeyboardEvent): boolean => {
     if (event.key === 'Enter') {
@@ -579,12 +638,8 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
       // Прежний обработчик применял год на `event.key === 'Enter'` НЕЗАВИСИМО
       // от модификаторов — нажатие выражено привязкой на каждое подмножество
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'calendar.year.commit',
-        chord,
-        run: handleYearKey,
-      })),
-      { command: 'calendar.year.cancel', chord: 'Escape', run: handleYearKey },
+      binding('calendar.year.commit', handleYearKey),
+      binding('calendar.year.cancel', handleYearKey),
     ],
   });
   let releaseYearContext: (() => void) | null = null;
@@ -598,30 +653,12 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
   yearInput.addEventListener('focusin', onYearFocusIn as EventListener);
   yearInput.addEventListener('focusout', onYearFocusOut as EventListener);
 
-  // Esc в поле года должен отменить правку года, а НЕ закрыть модальный диалог
-  // (`showDialog` слушает Escape на `window` в capture-фазе). Capture-слушатель
-  // регистрируется при сборке календаря — то есть раньше, чем диалог повесит
-  // свой, — и при открытом поле года гасит нажатие до диалога (приёмка №6, п.5).
-  // Тот же слушатель отменяет активное перетаскивание диапазона (задача
-  // 3054fe86): второго локального перехвата клавиш не заводим (сторож
-  // `guard-keymap-single-point`), а Escape обязан не закрывать диалог.
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key !== 'Escape') return;
-      if (yearEditing) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        cancelYear();
-        return;
-      }
-      if (!dragging) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      finishDrag(null);
-    },
-    true,
-  );
+  // Esc в поле года отменяет правку года, а НЕ закрывает модальный диалог
+  // (`showDialog` слушает Escape в capture-фазе). Пока открыто поле года или
+  // идёт drag, календарь держит слой в общем реестре диспетчера
+  // (`pushKeyOverlay`, задача 103d39f5): открытый позже диалог уступает ему
+  // нажатие — приёмка №6, п.5; отмена drag — задача 3054fe86. Своего
+  // перехвата клавиш календарь не держит (сторож `guard-keymap-single-point`).
 
   function inPeriod(day: string): boolean {
     if (from !== '' && day < from) return false;
@@ -644,6 +681,186 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     // Год, показанный в поле ввода, синхронизируем с текущим.
     if (yearEditing || yearInput.style.display !== 'none') yearInput.value = String(year);
   }
+
+  // --- Каретка сетки дней ----------------------------------------------------
+  // Требование 6423f147 (задача fd6aa128): сетка дней — одна точка остановки
+  // Tab, стрелки ходят по дням, Home/End — к краям недели сети, PgUp/PgDn —
+  // месяцы, Shift+стрелки расширяют период, «Сегодня» — действие реестра.
+  // Механика `roving` и рамка — модуль каретки `lib/ui/current-element.ts`,
+  // правила движения — ядро навигации (`nextCalendarDay`), сочетания — записи
+  // реестра `calendar.*`; своего обработчика стрелок календарь не держит.
+  const gridCaretId = `month-calendar-grid-${(gridContextSeq += 1)}`;
+  let caretDay = (opts.from ?? '').trim() !== '' ? opts.from! : today;
+
+  /** Кнопка дня в текущей сетке (`null` — дня нет среди отрисованных). */
+  function elementOfDay(day: string): HTMLElement | null {
+    return dayCells.find((cell) => cell.day === day)?.el ?? null;
+  }
+
+  /**
+   * Перерегистрировать контейнер каретки после перерисовки сетки: кнопки дней
+   * новые, а механика `roving` (единственный Tab-стоп на текущем дне) —
+   * состояние модуля каретки.
+   */
+  function syncGridCaret(): void {
+    registerCaretContainer({
+      id: gridCaretId,
+      mechanic: 'roving',
+      root: grid,
+      keys: () => dayCells.map((cell) => cell.day),
+      elementOf: elementOfDay,
+    });
+  }
+
+  /**
+   * Первая установка Tab-стопа: последний выбранный день (или сегодня), а не
+   * первый день видимой недели. Позицию окна не занимаем — рамка появится при
+   * входе фокусом; занятую другой панелью каретку не перебиваем.
+   */
+  function initGridCaret(): void {
+    if (getCurrent(gridCaretId) !== null) return;
+    if (currentCaret() !== null) return;
+    setCurrent(gridCaretId, caretDay !== '' ? caretDay : today);
+    releaseCaret();
+  }
+
+  /** Поставить каретку на день; `focus` — перевести DOM-фокус и подвести. */
+  function focusDay(day: string, focus: boolean): void {
+    if (day === '') return;
+    caretDay = day;
+    setCurrent(gridCaretId, day, { focus, scroll: focus });
+    if (!focus) return;
+    // Перерисовка сетки удаляет прежний узел с фокусом, и браузерная «focus
+    // fixup» возвращает фокус в `body` уже ПОСЛЕ обработчика: без догоняющего
+    // фокуса следующее нажатие уходило бы мимо календаря (PgUp/PgDn после
+    // перелистывания месяца — сценарий 4130ca12). Догоняем макрозадачей и
+    // только если фокус всё ещё принадлежит сетке.
+    setTimeout(() => {
+      if (!gridFocused) return;
+      const element = elementOfDay(day);
+      if (element === null) return;
+      const active = (globalThis as { document?: Document }).document?.activeElement ?? null;
+      if (active !== element) element.focus();
+    }, 0);
+  }
+
+  /** Показать месяц дня `day`, если он ушёл за границу отрисованного месяца. */
+  function showDay(day: string): void {
+    const d = new Date(`${day}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) return;
+    const nextYear = d.getUTCFullYear();
+    const nextMonth = d.getUTCMonth() + 1;
+    if (nextYear === year && nextMonth === month) return;
+    year = nextYear;
+    month = nextMonth;
+    closeMonthList();
+    notifyMonth();
+    render();
+  }
+
+  /** Движение каретки: день за границей месяца перелистывает сетку сам. */
+  function moveGridCaret(action: CalendarNavAction): void {
+    const base = caretDay !== '' ? caretDay : from !== '' ? from : today;
+    if (base === '') return;
+    const next = nextCalendarDay(base, action, firstDayOfWeek);
+    showDay(next);
+    focusDay(next, true);
+  }
+
+  /**
+   * Расширение периода от ЗАКРЕПЛЁННОЙ даты (Shift+стрелки): закреплённая —
+   * противоположный край выделения, поэтому каретка двигает вторую границу.
+   * Однодневное выделение растёт от самого дня; диапазон нормализуется.
+   */
+  function extendPeriod(action: CalendarNavAction): void {
+    const base = caretDay !== '' ? caretDay : from !== '' ? from : today;
+    if (base === '') return;
+    const next = nextCalendarDay(base, action, firstDayOfWeek);
+    const anchor = from !== '' && base === from && base !== to ? to : from !== '' ? from : base;
+    from = minDay(anchor, next);
+    to = maxDay(anchor, next);
+    showDay(next);
+    paintSelection();
+    focusDay(next, true);
+    opts.onRangeChange?.(from, to);
+    // Потребитель мог перерисовать сетку (`setSelection`) — вернуть фокус.
+    if (gridFocused) focusDay(next, true);
+  }
+
+  /** Enter на дне: выбор дня тем же путём, что клик. */
+  function selectGridDay(): void {
+    const day = caretDay !== '' ? caretDay : from !== '' ? from : today;
+    if (day === '') return;
+    opts.onPickDay?.(day);
+    if (gridFocused) focusDay(day, true);
+  }
+
+  // Клавиатура сетки — через общеклиентский диспетчер (ADR b420b08c): пока
+  // фокус внутри сетки, её контекст на вершине стека.
+  const gridContextId = `${gridCaretId}-keys`;
+  const handleGridKey = (action: CalendarNavAction) => (): boolean => {
+    moveGridCaret(action);
+    return true;
+  };
+  defineKeyContext({
+    id: gridContextId,
+    bindings: [
+      binding('calendar.day.left', handleGridKey('left')),
+      binding('calendar.day.right', handleGridKey('right')),
+      binding('calendar.day.up', handleGridKey('up')),
+      binding('calendar.day.down', handleGridKey('down')),
+      binding('calendar.day.home', handleGridKey('home')),
+      binding('calendar.day.end', handleGridKey('end')),
+      binding('calendar.month.prev', handleGridKey('monthPrev')),
+      binding('calendar.month.next', handleGridKey('monthNext')),
+      binding('calendar.day.extendLeft', () => {
+        extendPeriod('left');
+        return true;
+      }),
+      binding('calendar.day.extendRight', () => {
+        extendPeriod('right');
+        return true;
+      }),
+      binding('calendar.day.extendUp', () => {
+        extendPeriod('up');
+        return true;
+      }),
+      binding('calendar.day.extendDown', () => {
+        extendPeriod('down');
+        return true;
+      }),
+      binding('calendar.day.select', () => {
+        selectGridDay();
+        return true;
+      }),
+      binding('calendar.today', () => {
+        goToday();
+        return true;
+      }),
+    ],
+  });
+  let releaseGridContext: (() => void) | null = null;
+  /** Фокус клавиатуры внутри сетки: внешняя перерисовка возвращает его. */
+  let gridFocused = false;
+  const onGridFocusIn = (event: Event): void => {
+    gridFocused = true;
+    releaseGridContext ??= pushKeyContext(gridContextId);
+    const target = event.target as HTMLElement | null;
+    const cell = target === null ? undefined : dayCells.find((item) => item.el === target);
+    if (cell !== undefined && cell.day !== caretDay) {
+      caretDay = cell.day;
+      setCurrent(gridCaretId, cell.day);
+    }
+  };
+  const onGridFocusOut = (event: FocusEvent): void => {
+    const next = event.relatedTarget as Node | null;
+    if (next !== null && grid.contains(next)) return;
+    gridFocused = false;
+    releaseGridContext?.();
+    releaseGridContext = null;
+  };
+  grid.addEventListener('focusin', onGridFocusIn as EventListener);
+  grid.addEventListener('focusout', onGridFocusOut as EventListener);
 
   function buildDay(cell: { day: string; inMonth: boolean }): HTMLElement {
     const classes = ['cal-day'];
@@ -727,6 +944,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
       from = day;
       to = day;
       bindWindowDrag();
+      holdEscapeLayer();
       paintSelection();
     });
     button.addEventListener('mousemove', () => {
@@ -747,6 +965,7 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     dragging = false;
     unbindWindowDrag?.();
     unbindWindowDrag = null;
+    if (!yearEditing) releaseEscapeLayer();
     const start = dragStart;
     dragStart = '';
     if (endDay === null) {
@@ -831,33 +1050,64 @@ export function buildMonthCalendar(opts: MonthCalendarOptions): MonthCalendarHan
     closeDayInfo();
     renderHead();
     renderGrid();
+    // Кнопки дней новые — механика каретки (единственный Tab-стоп) применяется
+    // к ним заново; позиция контейнера при этом сохраняется.
+    syncGridCaret();
   }
 
   render();
   root.append(head, grid);
+  initGridCaret();
 
   return {
     root,
     setSelection: (nextFrom, nextTo) => {
+      const hadFocus = gridFocused;
       from = nextFrom;
       to = nextTo;
+      // Каретка следует за выбранным днём, если он есть.
+      if (nextFrom !== '') caretDay = nextFrom;
       render();
+      // Внешняя перерисовка заменила кнопки дней — фокус возвращаем, только
+      // если он был в сетке до перерисовки (иное не должно «тянуть» его из
+      // другой панели).
+      if (hadFocus) focusDay(caretDay, true);
     },
     refresh: () => {
+      const hadFocus = gridFocused;
       render();
+      if (hadFocus) focusDay(caretDay, true);
     },
     showDate: (day) => {
+      const hadFocus = gridFocused;
       const d = new Date(`${day}T00:00:00Z`);
       if (Number.isNaN(d.getTime())) return;
       year = d.getUTCFullYear();
       month = d.getUTCMonth() + 1;
+      caretDay = day;
       closeMonthList();
       render();
+      if (hadFocus) focusDay(day, true);
     },
     getMonth: () => ({ year, month }),
     setFirstDayOfWeek: (next) => {
+      const hadFocus = gridFocused;
       firstDayOfWeek = next >= 1 && next <= 7 ? next : 1;
       render();
+      if (hadFocus) focusDay(caretDay, true);
+    },
+    /**
+     * Снять каретку и снять регистрацию контейнера: календарь закрыт (диалог)
+     * или панель размонтирована. Без этого реестр каретки копил бы мёртвые
+     * контейнеры, а `applyCaretFrame` обходил бы удалённые узлы.
+     */
+    destroy: () => {
+      gridFocused = false;
+      releaseGridContext?.();
+      releaseGridContext = null;
+      grid.removeEventListener('focusin', onGridFocusIn as EventListener);
+      grid.removeEventListener('focusout', onGridFocusOut as EventListener);
+      unregisterCaretContainer(gridCaretId);
     },
   };
 }

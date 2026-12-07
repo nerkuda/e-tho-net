@@ -12,7 +12,8 @@
  *    вкладку (клампы сняты, значение при этом не теряется);
  *  • свёрнутость зоны пишется в `editor_collapsed_groups` (через store, дебаунс
  *    `etn.ui.setState`) и восстанавливается при следующем монтировании;
- *  • пустая зона «Задачи» прячется сама (`etn:zone-visibility`) → сплиттера нет.
+ *  • пустая зона «Задачи» остаётся видимой: панель пуста, раскладка не
+ *    прыгает (уточнение к ошибке `7e99a712`) — зона и сплиттер на месте.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -360,6 +361,53 @@ describe('вкладка «Основное»: две зоны и сплитте
     }
   });
 
+  it('свёрнутая СЛЕДУЮЩАЯ зона делает сплиттер бездействующим (ошибка a869edd7)', async () => {
+    const h = await setup([taskRow()], { commentHeight: 280 });
+    try {
+      const { setGroupExpanded } = await import('../src/renderer/editor/group.js');
+      const { getListClamp } = await import('../src/renderer/editor/list-heights.js');
+      assert.equal(
+        setGroupExpanded(h.groups[1] as unknown as HTMLElement, false),
+        true,
+        'зона «Задачи» свёрнута',
+      );
+
+      // Программный драг (мышь/клавиатура идут тем же путём `plan()`):
+      // бездействие обязано жить в механизме, а не только в CSS-скрытии.
+      const splitter = h.splitter as any;
+      splitter.setPointerCapture = (): void => undefined;
+      splitter.releasePointerCapture = (): void => undefined;
+      const base = {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+        button: 0,
+      };
+      const ev = (extra: Record<string, unknown>): Record<string, unknown> => ({
+        ...base,
+        preventDefault: (): void => undefined,
+        ...extra,
+      });
+      splitter.emit('pointerdown', ev({ buttons: 1, clientX: 10, clientY: 10 }));
+      assert.equal(
+        splitter.classList.contains('dragging'),
+        false,
+        'драг не начинается: делить нечего',
+      );
+      splitter.emit('pointermove', ev({ buttons: 1, clientX: 10, clientY: 50 }));
+      splitter.emit('pointerup', ev({ buttons: 0, clientX: 10, clientY: 50 }));
+      assert.equal(
+        getListClamp('main.comment'),
+        280,
+        'сохранённая высота не перезаписана бездействующим сплиттером',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
   it('свёрнутость зоны пишется в `editor_collapsed_groups` и восстанавливается', async () => {
     const h = await setup([taskRow()]);
     try {
@@ -394,6 +442,36 @@ describe('вкладка «Основное»: две зоны и сплитте
     }
   });
 
+  it('панельный уровень: свёртка с `persist` пишет store и L4 (задача 7a3e8ded)', async () => {
+    const h = await setup([taskRow()]);
+    try {
+      const { store } = await import('../src/renderer/state.js');
+      const { setGroupExpanded } = await import('../src/renderer/editor/group.js');
+      // Действие пользователя с панельного уровня (Space/Ctrl+↑/Enter) —
+      // `persist: true`: свёрнутость должна пережить перерисовку и перезагрузку.
+      assert.equal(
+        setGroupExpanded(h.groups[1] as unknown as HTMLElement, false, { persist: true }),
+        true,
+        'зона задач свёрнута',
+      );
+      assert.equal(
+        store.state.collapsedGroups['main.tasks'],
+        true,
+        'store помнит свёрнутость с панельного уровня',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      const saved = uiStateWrites.find((write) => write.key === 'editor_collapsed_groups');
+      assert.ok(saved, 'свёрнутость с панельного уровня ушла в `editor_collapsed_groups`');
+      assert.equal(
+        JSON.parse(saved!.value)['main.tasks'],
+        true,
+        'в настройке свёрнутость зоны задач',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
   it('сохранённая свёрнутость восстанавливается при монтировании: сплиттера нет', async () => {
     const h = await setup([taskRow()], { collapsedGroups: { permanent: true } });
     try {
@@ -405,15 +483,93 @@ describe('вкладка «Основное»: две зоны и сплитте
     }
   });
 
-  it('пустая зона «Задачи» прячется: сплиттера нет, комментарий занимает вкладку', async () => {
+  it('пустая зона «Задачи» остаётся на месте: панель пуста, раскладка не прыгает', async () => {
     const h = await setup([]);
     try {
+      // Уточнение к ошибке 7e99a712: зона видима ВСЕГДА — нет задач, значит в
+      // панели пусто, а не «панель исчезла и комментарий развернулся».
+      assert.equal(h.groups[1]!.hidden, false, 'зона «Задачи» не скрывается');
+      assert.ok(bodyOf(h.groups[1]!) !== null, 'у пустой зоны есть тело');
+      assert.equal(h.splitter.hidden, false, 'обе зоны раскрыты — сплиттер на месте');
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('смена мысли сохраняет панели, сплиттер и высоты — меняется только содержимое', async () => {
+    const h = await setup([taskRow()], { commentHeight: 280 });
+    try {
+      const { store } = await import('../src/renderer/state.js');
+      const { editorInternals } = await import('../src/renderer/editor/editor.js');
+      const builds = editorInternals.paneBuildCount('main');
+      const commentBody = bodyOf(h.groups[0]!);
+      const tasksBody = bodyOf(h.groups[1]!);
+      assert.ok(commentBody !== null && tasksBody !== null);
+
+      const next = makeThought({ id: 't2', title: 'T2' });
+      store.update({
+        editorTarget: { kind: 'thought', id: 't2', thought: next },
+        focus: makeFocus(next),
+      } as any);
+      await h.settle();
+
       assert.equal(
-        h.groups[1]!.hidden,
-        true,
-        'зону без строк панель скрыла событием etn:zone-visibility',
+        (h.host.children[1] as unknown as ShimElement).querySelector('.main-tab'),
+        h.main,
+        'раскладка зон — тот же узел: вкладка не пересобрана',
       );
-      assert.equal(h.splitter.hidden, true, 'скрытая зона не имеет сплиттера');
+      const groups = (h.main.children as unknown as ShimElement[]).filter((node) =>
+        node.classList.contains('group'),
+      );
+      assert.equal(groups[0], h.groups[0], 'зона «Комментарий» — тот же узел');
+      assert.equal(groups[1], h.groups[1], 'зона «Задачи» — тот же узел');
+      const splitter = (h.main.children as unknown as ShimElement[]).find((node) =>
+        node.classList.contains('row-splitter'),
+      );
+      assert.equal(splitter, h.splitter, 'сплиттер — тот же узел');
+      assert.equal(bodyOf(groups[0]!), commentBody, 'тело комментария — тот же контейнер');
+      assert.equal(bodyOf(groups[1]!), tasksBody, 'тело задач — тот же контейнер');
+      assert.equal(
+        bodyOf(groups[0]!)!.style.height,
+        '280px',
+        'сохранённая высота зоны применена и после смены мысли',
+      );
+      assert.equal(
+        editorInternals.paneBuildCount('main'),
+        builds,
+        'смена мысли не пересобирает вкладку «Основное»',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('смена мысли сохраняет свёрнутость зоны «Задачи»', async () => {
+    const h = await setup([taskRow()]);
+    try {
+      const { store } = await import('../src/renderer/state.js');
+      const { getGroupHandle, setGroupExpanded } = await import('../src/renderer/editor/group.js');
+      assert.equal(
+        setGroupExpanded(h.groups[1] as unknown as HTMLElement, false, { persist: true }),
+        true,
+        'пользователь свернул зону задач',
+      );
+      assert.equal(h.splitter.hidden, true, 'свёрнутая зона прячет сплиттер');
+
+      const next = makeThought({ id: 't2', title: 'T2' });
+      store.update({
+        editorTarget: { kind: 'thought', id: 't2', thought: next },
+        focus: makeFocus(next),
+      } as any);
+      await h.settle();
+
+      assert.equal(
+        getGroupHandle(h.groups[1] as unknown as HTMLElement)!.collapsed(),
+        true,
+        'свёрнутость пережила смену мысли',
+      );
+      assert.equal(bodyOf(h.groups[1]!), null, 'свёрнутая зона без тела');
+      assert.equal(h.splitter.hidden, true, 'сплиттер остаётся недоступным');
     } finally {
       h.destroy();
     }

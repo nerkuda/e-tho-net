@@ -1,0 +1,20 @@
+/*
+ * Рамка области-источника (задача b6f37215, ADR «Рамка области-источника
+ * палитры команд»): декоративное кольцо в подложке модального диалога —
+ * ПОВЕРХ затемнения экрана и ПОД окном диалога.
+ *
+ * Слой абсолютно позиционирован по прямоугольнику контейнера поверхности
+ * (координаты и размеры пишет `source-frame.ts`); `z-index: -1` кладёт его в
+ * стековом контексте подложки (`.dialog-backdrop`, `position: fixed` +
+ * `z-index: 900`) выше её фона-затемнения, но ниже окна. Кольцо — то же
+ * inset-кольцо экранного токена, что у панельной рамки: литералов нет,
+ * снимок `guard-focus-token-usage` учитывает правило.
+ */
+.ui-source-frame {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}

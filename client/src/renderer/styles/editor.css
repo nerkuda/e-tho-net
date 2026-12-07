@@ -231,8 +231,8 @@
 /* --- Tab «Основное» (0.16.1, задача 710b68aa): две сворачиваемые зоны —
    комментарий и панель «Задачи», между ними вертикальный сплиттер. Раскладка
    повторяет `.links-tab`: развёрнутая группа (с телом) делит высоту вкладки,
-   свёрнутая схлопывается до заголовка; пустая панель скрыта атрибутом
-   `hidden` (событие `etn:zone-visibility` из тела панели). ---------------- */
+   свёрнутая схлопывается до заголовка. Пустая панель «Задачи» НЕ прячется
+   (ошибка 7e99a712): зона всегда на месте, без строк она просто пуста. --- */
 
 .main-tab {
   flex: 1 1 auto;
@@ -256,11 +256,6 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-}
-
-/* Пустая зона (панель «Задачи» без строк) не показывается и не держит место. */
-.main-tab > .group[hidden] {
-  display: none;
 }
 
 /* Комментарий растягивается по своей зоне; прокрутку даёт тело группы. */
@@ -1039,6 +1034,15 @@
   background: var(--surface-2);
 }
 
+/* Заголовок группы — точка остановки Tab (замечание заказчика 2026-11-28,
+ * задача 9f500b76): кольцо — цепочка экранного фокуса, как у заголовка панели
+ * (lib/ui/panel-nav.css), литералов нет — снимок guard-focus-token-usage. */
+.group-header:focus-visible {
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
 .group-title {
   font-weight: 600;
 }
@@ -1052,6 +1056,53 @@
 .group-body {
   padding: 8px 10px;
   border-top: 1px solid var(--border);
+}
+
+/* Смена содержимого зоны при переходе на другую мысль (ошибка 7e99a712):
+   сама панель остаётся на месте, содержимое меняется плавно — без «очистилось
+   и собралось заново». */
+.group-body-swap > * {
+  animation: group-body-swap-appear 0.16s ease-out;
+}
+
+@keyframes group-body-swap-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-body-swap > * {
+    animation: none;
+  }
+}
+
+/* Появление чипа значения-связи (ошибка 7e99a712): чип сразу приходит с
+   вычисленными иконкой и оформлением, а появляется плавно. */
+.link-value-field > .prop-ref-cloud {
+  animation: chip-appear 0.16s ease-out;
+}
+
+@keyframes chip-appear {
+  from {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-value-field > .prop-ref-cloud {
+    animation: none;
+  }
 }
 
 .comment-view {
@@ -1959,6 +2010,18 @@ li.task-list-item.is-overdue .wiki-link-date {
   font-size: var(--md-font-size);
 }
 
+/* Каретка поля просмотра постоянного комментария (задача fd1ed139, п. 4 DoD):
+   вход «Перейти в комментарий» ставит текущим элементом сам просмотр, правку не
+   включая. Кольцо — цепочка экранного фокуса, литералов нет (снимок
+   `guard-focus-token-usage`); `:focus`, а не `:focus-visible`: каретка видна
+   всегда, пока окно активно, в том числе после входа из палитры мышью
+   (требование c2e1a8d5 — из отчёта предполёта). */
+.ui-comment .md-field-view:focus {
+  outline: var(--focus-ring-width) solid
+    var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)));
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
 .md-field-area {
   width: 100%;
   min-height: calc(var(--md-line-height) * 5em);
@@ -2004,7 +2067,8 @@ li.task-list-item.is-overdue .wiki-link-date {
 /* Тулбар команд поля комментария (0.12.1, задача 3d6f98cb, ТП1): верхняя
    панель поля, видна только в режиме правки (живёт внутри скрываемой
    `.md-field-area`). Кнопки — словарь lib/ui (`ui-btn--ghost--s`), здесь только
-   раскладка: ряд слева направо, подменю настроек прижато к правому краю. */
+   раскладка: ряд кнопок и подменю слева направо с переносом при нехватке
+   ширины. */
 .md-field-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -2026,10 +2090,6 @@ li.task-list-item.is-overdue .wiki-link-date {
   top: 0;
   z-index: 2;
   background: var(--surface);
-}
-
-.md-field-toolbar__spacer {
-  flex: 1 1 auto;
 }
 
 /* Значки кнопок тулбара — блочные, чтобы не добавляли строчный зазор. */
@@ -2110,6 +2170,14 @@ li.task-list-item.is-overdue .wiki-link-date {
   display: flex;
   align-items: center;
   gap: var(--space-1);
+}
+
+/* Строка панели, скрытая атрибутом `hidden`, исчезает: авторское
+   `display: flex` выше перебивает браузерное `[hidden] { display: none }`
+   (задача d0526b73, грабля d61b0cb9). Без правила строка замены
+   (`replaceRow`, `editor/comment-search.ts`) оставалась видимой при Ctrl+F. */
+.md-field-search__row[hidden] {
+  display: none;
 }
 
 .md-field-search__input {
@@ -2214,6 +2282,13 @@ li.task-list-item.is-overdue .wiki-link-date {
     var(--layer-focus-stripe, var(--focus-accent, var(--accent))) 18%,
     transparent
   );
+}
+
+/* Каретка списка (стандарт b6b2821d, требование cfcafe9c): фокус — на корне
+   списка (одна таб-остановка), текущая строка помечена `is-current`. */
+.attachment-item.is-current,
+.mention-item.is-current {
+  background: var(--bg-active);
 }
 
 .attachment-item .att-title {
@@ -2775,6 +2850,78 @@ li.task-list-item.is-overdue .wiki-link-date {
      полосе. Специфичность правил `.ui-btn--*` выше — гасим padding точечно. */
   padding: 0 !important;
   color: var(--text-dim);
+  /* Ошибка bc213135: треугольник стоит не вплотную к верхнему краю строки-якоря,
+     а с отступом в половину кегля текста-якоря — строго посреди первого слова,
+     и на короткой строке, и на длинной с переносами. Кегль наследуется от текста
+     поля (просмотр — `comment-view`/`md-field-view`, правка — `--md-font-size`
+     редактора), поэтому `em` здесь — доля именно кегля текста. Заголовки
+     масштабированы от базы (h1 2em … h6 0.67em) — им отступ задают классы
+     `--h{1-6}` ниже; списки/цитаты остаются на базовом кегле. */
+  --collapse-base-offset: 0.5em;
+  --collapse-offset: var(--collapse-base-offset);
+  margin-block-start: var(--collapse-offset);
+}
+
+/* Кегль индикатора — кегль текста, а не плотность иконочной кнопки: от него
+   считается `--collapse-offset`. */
+.md-collapse-toggle.ui-btn {
+  font-size: inherit;
+}
+
+.md-collapse-toggle--h1 {
+  --collapse-base-offset: 1em;
+}
+
+.md-collapse-toggle--h2 {
+  --collapse-base-offset: 0.75em;
+}
+
+.md-collapse-toggle--h3 {
+  --collapse-base-offset: 0.585em;
+}
+
+.md-collapse-toggle--h4 {
+  --collapse-base-offset: 0.5em;
+}
+
+.md-collapse-toggle--h5 {
+  --collapse-base-offset: 0.415em;
+}
+
+.md-collapse-toggle--h6 {
+  --collapse-base-offset: 0.335em;
+}
+
+/* Правка, ошибка 9ba4369d: у строки-заголовка верхняя граница элемента гаттера
+   — ВНЕШНИЙ край строки, а зазор заголовка задан ей `padding-block:
+   var(--md-heading-gap)` (правило `.cm-md-h{1-6}` выше) и входит в rect. В
+   просмотре тот же зазор — внешний `margin` (в rect не входит), поэтому
+   компенсация нужна только гаттеру правки. Отступ индикатора от верхнего края
+   ТЕКСТА = полкегля (--collapse-base-offset) + верхний padding строки; в em
+   кегля индикатора (он равен базовому) padding = gap × масштаб уровня из тех же
+   правил. Значения уровней — парные к `.cm-md-h{1-6}`. */
+.cm-md-collapse-gutter .md-collapse-toggle--h1 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 0.67em * 2);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h2 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 0.83em * 1.5);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h3 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 1em * 1.17);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h4 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 1.33em * 1);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h5 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 1.67em * 0.83);
+}
+
+.cm-md-collapse-gutter .md-collapse-toggle--h6 {
+  --collapse-offset: calc(var(--collapse-base-offset) + 2.33em * 0.67);
 }
 
 .md-collapse-toggle .icon {
@@ -2804,7 +2951,9 @@ li.task-list-item.is-overdue .wiki-link-date {
 .md-collapse-rail .md-collapse-toggle {
   position: absolute;
   inset-inline-start: 0;
-  margin: 0;
+  /* Только горизонтальные поля: `margin: 0` сбросил бы верхний отступ
+     индикатора (половина кегля якоря, ошибка bc213135). */
+  margin-inline: 0;
   pointer-events: auto;
 }
 
@@ -3035,4 +3184,13 @@ li.task-list-item.is-overdue .wiki-link-date {
 
 .reminder-preview-empty {
   color: var(--text-faint);
+}
+
+/* Полуфокус ссылок и авто-упоминаний в просмотре комментария (требование
+   b0be323e, задача edf978c4): рамка — тем же состоянием фокуса, что у полей
+   lib/ui (токен кольца, без новых классов). */
+.wiki-link:focus-visible,
+.thought-mention:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: 1px;
 }

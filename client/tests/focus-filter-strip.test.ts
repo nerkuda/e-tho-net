@@ -1519,6 +1519,70 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.equal(strip.hasMoreViewResult(), false);
   });
 
+  it('adb00b04: фоновое обновление просит ТОЛЬКО видимую страницу и не сбрасывает пагинацию', async () => {
+    await setupDefaultPage(250, refIds(100, 0));
+    const first = await strip.runActiveViewIfNeeded(FOCUS_ID);
+    assert.equal(first!.total, 250);
+
+    // Пользователь догрузил страницы 100 и 200 (динамическая пагинация).
+    state.viewRun.response = {
+      data: refIds(100, 1000).map(refItem),
+      meta: {
+        total: 250,
+        limit: 100,
+        offset: 100,
+        directions: {},
+        view: { id: 'v-page', name: 'Страница', scope: 'type', defined_on: TYPE_ID },
+        unresolved: [],
+      },
+    };
+    await strip.loadMoreViewResult(FOCUS_ID);
+    state.viewRun.response = {
+      data: refIds(50, 2000).map(refItem),
+      meta: {
+        total: 250,
+        limit: 100,
+        offset: 200,
+        directions: {},
+        view: { id: 'v-page', name: 'Страница', scope: 'type', defined_on: TYPE_ID },
+        unresolved: [],
+      },
+    };
+    await strip.loadMoreViewResult(FOCUS_ID);
+    const loaded = strip.takeViewResult()!;
+    assert.equal(loaded.items.length, 250);
+
+    // Пользователь смотрит страницу 200: обновляется ТОЛЬКО она.
+    strip.setViewVisibleOffset(200);
+    const callsBefore = state.viewRun.calls.length;
+    const freshId = '00000000-0000-4000-8000-00000000fefe';
+    state.viewRun.response = {
+      data: [refItem(freshId)],
+      meta: {
+        total: 250,
+        limit: 100,
+        offset: 200,
+        directions: {},
+        view: { id: 'v-page', name: 'Страница', scope: 'type', defined_on: TYPE_ID },
+        unresolved: [],
+      },
+    };
+    assert.equal(strip.invalidateViewResultForRealtime(), false, 'обновление идёт в фоне');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(state.viewRun.calls.length, callsBefore + 1, 'один запрос на страницу');
+    assert.deepEqual(
+      state.viewRun.calls[state.viewRun.calls.length - 1]?.opts,
+      { limit: 100, offset: 200 },
+      'запрошена именно видимая страница, а не первая',
+    );
+    const refreshed = strip.takeViewResult()!;
+    assert.equal(refreshed, loaded, 'результат тот же объект — холст не теряет пагинацию');
+    assert.equal(refreshed.items.length, 201, 'остальные загруженные страницы сохранены');
+    assert.equal(refreshed.items[0]?.id, refIds(1, 0)[0], 'первая страница осталась на месте');
+    assert.equal(refreshed.items[refreshed.items.length - 1]?.id, freshId, 'страница 200 заменена');
+  });
+
   it('loadMoreViewResult устаревшей пары не догружает порцию (ff5efa1a)', async () => {
     await setupDefaultPage(250, refIds(100, 0));
     const first = await strip.runActiveViewIfNeeded(FOCUS_ID);
@@ -1786,7 +1850,7 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.equal(state.viewRun.calls.length, 2, 'после realtime-сброса прогон исполняется заново');
   });
 
-  it('6d78ccab круг 3 (регресс): realtime после завершённого прогона гасит кэш, следующий вход — новый POST', async () => {
+  it('adb00b04 (регресс 6d78ccab): realtime держит результат подложкой, фон обновляет видимую страницу', async () => {
     await mountWith([row('v-done', 'Готовый', { isDefault: true })]);
     state.viewRun.response = runResponse('v-done', 'Готовый', [
       refItem('00000000-0000-4000-8000-0000000000d2'),
@@ -1795,16 +1859,24 @@ describe('focus-filter-strip (02ba2ae7; df84de22)', () => {
     assert.ok(first !== null);
     assert.equal(state.viewRun.calls.length, 1);
 
-    // Штатный invoke-путь: событие пришло ПОСЛЕ завершённого прогона. Кэш
-    // результата гасится, статус — idle; полоса требует перерисовки.
-    assert.equal(strip.invalidateViewResultForRealtime(), true);
-    assert.equal(strip.takeViewResult(), null);
-    assert.equal(strip.getViewRunStatus(), 'idle');
+    // Событие после завершённого прогона: прежний результат остаётся на экране
+    // подложкой, статус — ready, немедленная перерисовка холсту не нужна
+    // (иначе зона мигнула бы «Загрузкой…» — ошибка adb00b04).
+    assert.equal(strip.invalidateViewResultForRealtime(), false);
+    assert.notEqual(strip.takeViewResult(), null, 'подложка остаётся в кэше');
+    assert.equal(strip.getViewRunStatus(), 'ready');
 
+    // Фоновое обновление (локальная причина — без окна) запрашивает только
+    // видимую страницу и заменяет её в результате.
     state.viewRun.response = runResponse('v-done', 'Готовый', []);
-    const second = await strip.runActiveViewIfNeeded(FOCUS_ID);
-    assert.ok(second !== null);
-    assert.equal(state.viewRun.calls.length, 2, 'следующий render исполняет отбор заново');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(state.viewRun.calls.length, 2, 'фон исполняет отбор заново');
+    assert.deepEqual(
+      state.viewRun.calls[1]?.opts,
+      { limit: 100, offset: 0 },
+      'запрашивается только видимая страница пагинации',
+    );
+    assert.equal(strip.takeViewResult()?.items.length, 0, 'страница заменена готовым ответом');
   });
 
   // -------------------------------------------------------------------

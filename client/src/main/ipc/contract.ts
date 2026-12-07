@@ -187,6 +187,7 @@ import type {
   LayerEcho,
   LayerDiscardReport,
   LayerMergeReport,
+  LayerPendingConflictsReport,
   ActivityListResult,
   ActivityRollupResult,
   ActivityTruncateResult,
@@ -409,6 +410,13 @@ export interface AppInfo {
   chrome: string;
   /** Node.js runtime version. */
   node: string;
+  /**
+   * ОС клиента — `process.platform` main-процесса (`'darwin'`, `'win32'`,
+   * `'linux'`, …). Renderer не имеет собственного API платформы, поэтому
+   * платформенный вид сочетаний (`Ctrl`/`Meta`) берётся отсюда (ошибка b0a80a89,
+   * ревизия редактора сочетаний 2026-11-28).
+   */
+  platform: string;
 }
 
 /**
@@ -1942,6 +1950,11 @@ export interface EtnApi {
      * 52c776f1) — the source of the per-thought line diff dialog.
      */
     thoughtDiff(networkId: string, layerId: string, thoughtId: string): Promise<LayerThoughtDiff>;
+    /**
+     * Read-only предпросмотр настоящих конфликтов слияния (§8.5, задача
+     * aef43f72): питает индикатор `sb-conflict`. Слой-основа — 422.
+     */
+    conflicts(networkId: string, layerId: string): Promise<LayerPendingConflictsReport>;
   };
   system: {
     /**

@@ -38,7 +38,10 @@ describe('lib/ui/messages: единый вид строк ошибок', () => {
     shimDom();
     const m = await import('../src/renderer/lib/ui/messages.js');
     assert.ok(m.errorLine('x').classList.contains('error-text'), 'errorLine — класс словаря');
-    assert.ok(m.errorParagraph('x').classList.contains('error-text'), 'errorParagraph — класс словаря');
+    assert.ok(
+      m.errorParagraph('x').classList.contains('error-text'),
+      'errorParagraph — класс словаря',
+    );
     assert.ok(m.fieldError('x').classList.contains('field-error'), 'fieldError помечен как поле');
     assert.equal(m.errorLine('текст').textContent, 'текст');
   });
@@ -56,6 +59,22 @@ describe('lib/ui/messages: единый вид строк ошибок', () => {
 });
 
 describe('footerErrorLine: адрес ошибки и кликабельность', () => {
+  it('строка футера — живая область, панельные строки — нет', async () => {
+    shimDom();
+    const m = await import('../src/renderer/lib/ui/messages.js');
+    const footer = m.footerErrorLine();
+    assert.equal(
+      footer.getAttribute('aria-live'),
+      'polite',
+      'ошибка диалога объявляется диктором без переноса фокуса',
+    );
+    assert.equal(footer.getAttribute('role'), null, 'роль не переопределена');
+    // Строки панелей/таблиц не живые: их текст приходит с панелью, не дважды.
+    assert.equal(m.errorLine('x').getAttribute('aria-live'), null);
+    assert.equal(m.errorParagraph('x').getAttribute('aria-live'), null);
+    assert.equal(m.fieldError('x').getAttribute('aria-live'), null);
+  });
+
   it('кликабельна только с адресом и подключённым переходом', async () => {
     shimDom();
     const m = await import('../src/renderer/lib/ui/messages.js');
@@ -117,10 +136,7 @@ describe('каркас диалога: клик по строке ошибки �
         { id: 'b', label: 'Вторая', content: contentPaneB(paneB) },
       ],
       footerError: errorLine as unknown as HTMLElement,
-      buttons: [
-        { label: 'Отмена' },
-        { label: 'Записать', primary: true, keepOpen: true },
-      ],
+      buttons: [{ label: 'Отмена' }, { label: 'Записать', primary: true, keepOpen: true }],
     });
 
     const backdrop = doc.body.children[0] as ShimElement;
@@ -128,7 +144,10 @@ describe('каркас диалога: клик по строке ошибки �
 
     assert.equal(tabs()[1]!.getAttribute('aria-selected'), 'false', 'вторая вкладка неактивна');
 
-    errorLine.show('Ошибка на второй вкладке', { tab: 'b', field: () => fieldInput as unknown as HTMLElement });
+    errorLine.show('Ошибка на второй вкладке', {
+      tab: 'b',
+      field: () => fieldInput as unknown as HTMLElement,
+    });
     errorLine.click();
 
     assert.equal(tabs()[1]!.getAttribute('aria-selected'), 'true', 'клик переключил вкладку');

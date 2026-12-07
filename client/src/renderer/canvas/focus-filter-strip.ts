@@ -45,7 +45,13 @@ import { div, errText } from '../lib/dom.js';
 import { svgIcon } from '../lib/ui/icon.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { showMenuAt, menuAction, menuChoice, MENU_SEPARATOR, type MenuItem } from '../lib/menu.js';
-import { asRealtimeCause, onQueryInvalidated } from '../lib/live/index.js';
+import {
+  asRealtimeCause,
+  isRealtimeCause,
+  onQueryInvalidated,
+  REALTIME_REFETCH_MAX_WAIT_MS,
+  REALTIME_REFETCH_WINDOW_MS,
+} from '../lib/live/index.js';
 import { notice } from '../lib/notice.js';
 import { t } from '../lib/i18n.js';
 import { store } from '../state.js';
@@ -282,6 +288,155 @@ export function takeViewResult(): ViewResult | null {
   return lastResult;
 }
 
+/** Подписчики «фоновый прогон отбора закончен» (ошибка adb00b04): холст по
+ *  этому сигналу перерисовывает нижнюю зону ОДИН раз — с FLIP-переходом, без
+ *  промежуточной очистки («Загрузка…»). */
+const viewResultListeners = new Set<() => void>();
+
+/** Подписаться на готовый фоновый результат отбора; возвращает отписку. */
+export function onViewResultUpdated(listener: () => void): () => void {
+  viewResultListeners.add(listener);
+  return () => {
+    viewResultListeners.delete(listener);
+  };
+}
+
+function notifyViewResultUpdated(): void {
+  for (const listener of [...viewResultListeners]) listener();
+}
+
+/**
+ * Загруженные страницы результата отбора по offset (ошибка adb00b04).
+ * Результат держит плоский `items` для холста, а здесь — те же строки по
+ * страницам: фоновое обновление заменяет ОДНУ страницу (ту, которую видит
+ * пользователь), не сбрасывая пагинацию к началу списка.
+ */
+const viewPages = new WeakMap<ViewResult, Map<number, ThoughtRef[]>>();
+
+function pagesOf(result: ViewResult): Map<number, ThoughtRef[]> {
+  let pages = viewPages.get(result);
+  if (pages === undefined) {
+    pages = new Map([[0, [...result.items]]]);
+    viewPages.set(result, pages);
+  }
+  return pages;
+}
+
+/**
+ * Пересобирает плоский `items` из загруженных страниц (offset по возрастанию)
+ * и обновляет `nextOffset`/`empty`. `exhausted` выставляет вызывающий: у
+ * догрузки он считается по `meta.total` (замечание 4493811f), у фонового
+ * обновления — по тому, докуда дошли страницы.
+ */
+function syncResultItems(result: ViewResult): void {
+  const pages = pagesOf(result);
+  // Страницы за концом списка (total уменьшился после обновления) больше не
+  // описывают результат — выбрасываем, иначе в зоне остались бы лишние строки.
+  for (const offset of [...pages.keys()]) {
+    if (offset > 0 && offset >= result.total) pages.delete(offset);
+  }
+  const offsets = [...pages.keys()].sort((a, b) => a - b);
+  result.items = offsets.flatMap((offset) => pages.get(offset) ?? []);
+  result.nextOffset = (offsets[offsets.length - 1] ?? 0) + VIEW_PAGE_SIZE;
+  result.exhausted = result.nextOffset >= result.total;
+  result.empty = result.items.length === 0 && result.unresolved === null;
+}
+
+/** Страница, в которой лежит видимый пользователю участок списка. */
+let visibleViewOffset = 0;
+
+/**
+ * Холст сообщает полосе, какую страницу пагинации пользователь видит сейчас
+ * (offset, кратный {@link VIEW_PAGE_SIZE}). Фоновое обновление перезапрашивает
+ * именно её — пользователя не швыряет в начало списка (ошибка adb00b04).
+ */
+export function setViewVisibleOffset(offset: number): void {
+  visibleViewOffset =
+    Number.isFinite(offset) && offset > 0
+      ? Math.floor(offset / VIEW_PAGE_SIZE) * VIEW_PAGE_SIZE
+      : 0;
+}
+
+/** Ближайшая загруженная страница не позже видимой (страховка от рассинхрона). */
+function nearestLoadedOffset(result: ViewResult, offset: number): number {
+  let found = 0;
+  for (const loaded of pagesOf(result).keys()) {
+    if (loaded <= offset && loaded > found) found = loaded;
+  }
+  return found;
+}
+
+/** Мысль, к странице которой нужно прокрутить нижнюю зону после обновления. */
+let pendingLocateId: string | null = null;
+
+/** Забрать цель автоперехода (одноразово): холст прокручивает к её строке. */
+export function takeViewLocateTarget(): string | null {
+  const id = pendingLocateId;
+  pendingLocateId = null;
+  return id;
+}
+
+/** Мысль, созданная в ЭТОМ сеансе: показать страницу, на которую она попала. */
+let locateThoughtId: string | null = null;
+/** Потолок поиска страницы созданной мысли (защита от лишних запросов). */
+const VIEW_LOCATE_MAX_PAGES = 10;
+
+/** Результат на экране устарел от события, но остаётся подложкой. */
+let resultStale = false;
+/**
+ * Поколение устаревания: событие, пришедшее ПОКА идёт фоновое обновление, не
+ * должно потеряться — завершившийся прогон не снимает пометку, поставленную
+ * после его старта (иначе второй запрос волны не состоялся бы).
+ */
+let staleVersion = 0;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let refreshMaxTimer: ReturnType<typeof setTimeout> | null = null;
+let backgroundInFlight = false;
+let backgroundController: AbortController | null = null;
+let refreshQueued = false;
+
+function clearRefreshTimers(): void {
+  if (refreshTimer !== null) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+  if (refreshMaxTimer !== null) {
+    clearTimeout(refreshMaxTimer);
+    refreshMaxTimer = null;
+  }
+}
+
+/** Снять отложенное фоновое обновление (смена фокуса/режима/сброс). */
+function cancelScheduledRefresh(): void {
+  clearRefreshTimers();
+  refreshQueued = false;
+}
+
+/**
+ * Поставить фоновое обновление в очередь. Realtime-волна схлопывается тем же
+ * окном, что и перечитывание слоя (`REALTIME_REFETCH_WINDOW_MS`, жёсткий срок
+ * `REALTIME_REFETCH_MAX_WAIT_MS`): мысль + ребро + значение свойства = ОДИН
+ * `views.run` и ОДНА перерисовка (ошибка adb00b04). Локальная мутация идёт
+ * без задержки: свой результат не заставляем ждать.
+ */
+function scheduleViewRefresh(cause?: unknown): void {
+  if (refreshTimer !== null) clearTimeout(refreshTimer);
+  if (isRealtimeCause(cause)) {
+    refreshTimer = setTimeout(runScheduledRefresh, REALTIME_REFETCH_WINDOW_MS);
+    // Жёсткий срок волны — от первого события, поток его не продлевает.
+    if (refreshMaxTimer === null) {
+      refreshMaxTimer = setTimeout(runScheduledRefresh, REALTIME_REFETCH_MAX_WAIT_MS);
+    }
+  } else {
+    refreshTimer = setTimeout(runScheduledRefresh, 0);
+  }
+}
+
+function runScheduledRefresh(): void {
+  clearRefreshTimers();
+  void refreshViewResultInBackground();
+}
+
 /**
  * Есть ли мысль среди строк ТЕКУЩЕГО результата отбора (замечание G2 65286909).
  * Холст по этому признаку решает, переисполнять ли отбор на инвалидацию
@@ -294,27 +449,51 @@ export function isThoughtInViewResult(id: string): boolean {
 }
 
 /**
- * Realtime-путь (ошибка 4fca95c9): вернуть `true`, если активен режим отбора —
- * его результат мог устареть от только что пришедшего события о мыслях/рёбрах/
- * значениях свойств, и холст обязан перерисоваться, иначе `render()` не побежит
- * (результат отбора не входит в ключ перерисовки `canvasRenderKey`) и
- * `runActiveViewIfNeeded` не переисполнит отбор. Сбрасывает кэш, чтобы при
- * задержке рендера нижняя зона не мигнула устаревшими строками.
+ * Realtime-путь (ошибка 4fca95c9, переработан ошибкой adb00b04): отметить
+ * результат активного отбора устаревшим. Содержимое НЕ очищается — прежние
+ * облачка остаются на экране подложкой, пока в фоне не будет готов новый
+ * результат; холст перерисуется один раз по {@link onViewResultUpdated}.
  *
- * Сброс идёт через {@link resetViewRunState}: он не только гасит прогон в
- * полёте и чистит результат, но и СДВИГАЕТ эпоху `runSeq`. Без сдвига ответ,
- * уже доехавший до континуации (abort не успел), при `seq === runSeq` записался
- * бы в `lastResult` после события — и следующий `runActiveViewIfNeeded` отдал
- * бы устаревший результат из кэша без нового POST (замечание верификатора
- * круга 3 к ошибке 6d78ccab; тот же класс, что сброс при смене фокуса).
+ * Возвращает `true`, когда холсту нужна НЕМЕДЛЕННАЯ перерисовка: держать на
+ * экране нечего (первого результата ещё нет), и обычный путь запустит прогон
+ * с честной загрузкой. `false` — обновление пойдёт в фоне; мигать «Загрузкой…»
+ * нельзя (ошибка adb00b04).
+ *
+ * Эпоха `runSeq` сдвигается при сбросе результата: ответ прогона, уже
+ * доехавший до континуации (abort не успел), не должен записаться в
+ * `lastResult` после события (замечание верификатора круга 3 к 6d78ccab).
  *
  * В режиме «Потомки» возвращает `false`: там нижняя зона — сама окрестность
  * фокуса, и её изменения отлавливаются ключом перерисовки.
  */
-export function invalidateViewResultForRealtime(): boolean {
+export function invalidateViewResultForRealtime(cause?: unknown): boolean {
   if (currentMode.kind !== 'view') return false;
-  resetViewRunState();
-  return true;
+  resultStale = true;
+  staleVersion += 1;
+  // Создание мысли в этом сеансе: после обновления открыть её страницу
+  // пагинации (ожидание карточки adb00b04). Точное отличие «этого сеанса» —
+  // `client_id`, но рендереру он недоступен; равенство пользователя — то же
+  // приближение, что у остальных экранов.
+  const realtime = asRealtimeCause(cause);
+  if (realtime !== null && realtime.type === 'thought.created') {
+    const thought = (realtime.data['thought'] ?? {}) as { id?: unknown };
+    const actor = (cause as { actor?: { user_id?: unknown } }).actor;
+    if (typeof thought.id === 'string' && actor?.user_id === store.state.me?.id) {
+      locateThoughtId = thought.id;
+    }
+  }
+  const hasPlaceholder =
+    lastResult !== null &&
+    lastResult.focusId === currentFocusId &&
+    lastResult.viewId === currentMode.viewId;
+  if (!hasPlaceholder) {
+    runSeq += 1;
+    cancelInflightRun();
+    cancelScheduledRefresh();
+    return true;
+  }
+  scheduleViewRefresh(cause);
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -455,6 +634,7 @@ export async function renderStrip(
     currentFocusTitle = '';
     currentFocusTypeId = null;
     effectiveViews = [];
+    resetViewRunState();
     return;
   }
   const focusChanged = focus.focused.id !== currentFocusId;
@@ -738,73 +918,89 @@ function buildAddButton(): HTMLButtonElement {
     // изменений запрещена (задача d9b66617). Кнопку оставляем видимой, чтобы
     // пользователь видел, что функция существует, но сейчас недоступна.
     // Гейт стоит ДО меню/диалога (спека df84de22).
-    if (!isInBaseLayer()) {
-      notice(t('strip.addBaseLayerOnly'), 'info');
-      return;
-    }
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    const typeId = currentFocusTypeId;
-    if (typeId === null) {
+    const permitted = canCreateFocusView();
+    if (!permitted.ok) return;
+    if (permitted.typeId === null) {
       // Безтиповая мысль — добавлять можно только внетиповой отбор.
-      openCreateDialog('thought');
+      createFocusView('thought');
       return;
     }
     const rect = btn.getBoundingClientRect();
     showMenuAt(rect.left, rect.bottom, [
-      menuAction(t('strip.addTypeView'), () => openCreateDialog('type')),
-      menuAction(t('strip.addThoughtView'), () => openCreateDialog('thought')),
+      menuAction(t('strip.addTypeView'), () => createFocusView('type')),
+      menuAction(t('strip.addThoughtView'), () => createFocusView('thought')),
     ]);
   });
-
-  /** Открыть редактор нового отбора выбранного владельца. */
-  function openCreateDialog(owner: ThoughtViewScope): void {
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    const focusId = currentFocusId;
-    if (focusId === null) return;
-    const typeId = currentFocusTypeId;
-    const typeName = typeId === null
-      ? ''
-      : store.state.thoughtTypes.find((row) => row.id === typeId)?.name ?? '';
-    // Детерминированное переключение на новый отбор (ошибка 04da7519):
-    // после сохранения новый отбор сразу становится активным, выбор
-    // персистится, а канвасный render исполняет его через
-    // `runActiveViewIfNeeded`. Кнопку/имя дорисует realtime-событие
-    // `thought-type-view.created` / `thought-custom-view.created`.
-    const onSaved = (savedView: { id: string; name_key: string }): void => {
-      setMode(
-        {
-          kind: 'view',
-          viewId: savedView.id,
-          viewName: savedView.name_key,
-          scope: owner,
-          definedOn: owner === 'type' ? typeId ?? '' : focusId,
-        },
-        true,
-      );
-      persistForCurrentFocus();
-      notifyModeChange();
-    };
-    if (owner === 'type' && typeId !== null) {
-      openViewEditorDialog({
-        networkId,
-        thoughtTypeId: typeId,
-        typeName,
-        view: null,
-        onSaved,
-      });
-    } else {
-      openViewEditorDialog({
-        networkId,
-        ownerThoughtId: focusId,
-        thoughtName: currentFocusTitle,
-        view: null,
-        onSaved,
-      });
-    }
-  }
   return btn;
+}
+
+/**
+ * Можно ли сейчас создать отбор текущей мысли: базовый слой, сеть, текущая
+ * мысль. Уведомление о слое показывается здесь — и кнопке, и команде реестра.
+ */
+function canCreateFocusView(): { ok: boolean; typeId: string | null } {
+  if (!isInBaseLayer()) {
+    notice(t('strip.addBaseLayerOnly'), 'info');
+    return { ok: false, typeId: null };
+  }
+  if (store.state.networkId === null || currentFocusId === null) {
+    return { ok: false, typeId: currentFocusTypeId };
+  }
+  return { ok: true, typeId: currentFocusTypeId };
+}
+
+/**
+ * Открыть редактор нового отбора текущей мысли. Публичная команда: её же
+ * исполняет реестр действий (палитра команд); кнопка «+» использует тот же путь.
+ */
+export function createFocusView(owner: ThoughtViewScope): boolean {
+  const permitted = canCreateFocusView();
+  if (!permitted.ok) return false;
+  const networkId = store.state.networkId;
+  const focusId = currentFocusId;
+  if (networkId === null || focusId === null) return false;
+  if (owner === 'type' && permitted.typeId === null) return false;
+  const typeId = permitted.typeId;
+  const typeName = typeId === null
+    ? ''
+    : store.state.thoughtTypes.find((row) => row.id === typeId)?.name ?? '';
+  // Детерминированное переключение на новый отбор (ошибка 04da7519):
+  // после сохранения новый отбор сразу становится активным, выбор
+  // персистится, а канвасный render исполняет его через
+  // `runActiveViewIfNeeded`. Кнопку/имя дорисует realtime-событие
+  // `thought-type-view.created` / `thought-custom-view.created`.
+  const onSaved = (savedView: { id: string; name_key: string }): void => {
+    setMode(
+      {
+        kind: 'view',
+        viewId: savedView.id,
+        viewName: savedView.name_key,
+        scope: owner,
+        definedOn: owner === 'type' ? typeId ?? '' : focusId,
+      },
+      true,
+    );
+    persistForCurrentFocus();
+    notifyModeChange();
+  };
+  if (owner === 'type' && typeId !== null) {
+    openViewEditorDialog({
+      networkId,
+      thoughtTypeId: typeId,
+      typeName,
+      view: null,
+      onSaved,
+    });
+  } else {
+    openViewEditorDialog({
+      networkId,
+      ownerThoughtId: focusId,
+      thoughtName: currentFocusTitle,
+      view: null,
+      onSaved,
+    });
+  }
+  return true;
 }
 
 /** Кнопка-воронка фильтра типов связей на карте (0.8.1, задача «Фильтр
@@ -1172,7 +1368,25 @@ function formatStripError(err: unknown, fallback: string): string {
 // Mode helpers
 // ---------------------------------------------------------------------------
 
+/** Тот же ли это отбор (у «Потомков» сравнивать больше нечего). */
+function sameStripMode(a: StripMode, b: StripMode): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'children') return true;
+  return b.kind === 'view' && a.viewId === b.viewId;
+}
+
 function setMode(mode: StripMode, fireListeners: boolean): void {
+  if (!sameStripMode(currentMode, mode)) {
+    // Другой отбор: ответ прежнего прогона уже не нужен, а прежний результат
+    // остаётся подложкой до готовности нового (ошибка adb00b04) — зона не
+    // очищается и не мигает «Загрузкой…».
+    runSeq += 1;
+    cancelScheduledRefresh();
+    resultStale = false;
+    locateThoughtId = null;
+    pendingLocateId = null;
+    visibleViewOffset = 0;
+  }
   currentMode = mode;
   if (stripEl === null || buttonsEl === null) return;
   // Repaint the `.active` marker without rebuilding the buttons (a rebuild
@@ -1253,6 +1467,13 @@ function cancelInflightRun(): void {
  *  определения отбора. Результат и статус больше не описывают текущий вид. */
 function resetViewRunState(): void {
   cancelInflightRun();
+  backgroundController?.abort();
+  backgroundController = null;
+  backgroundInFlight = false;
+  cancelScheduledRefresh();
+  resultStale = false;
+  locateThoughtId = null;
+  pendingLocateId = null;
   // Эпоха сдвигается ВСЕГДА, а не только на старте нового прогона: ответ,
   // уже доехавший до континуации (abort не успел, ответ получен), не должен
   // опубликоваться в `lastResult` после сброса — иначе кэш результата
@@ -1336,15 +1557,21 @@ export async function runActiveViewIfNeeded(
   const networkId = pair.networkId;
   const mode = currentMode;
   const key = runKey(networkId, focusId, mode.viewId);
+  const matchesCurrent =
+    lastResult !== null &&
+    lastResult.focusId === focusId &&
+    lastResult.viewId === mode.viewId;
   // Результат этого же фокуса/отбора уже получен — второй POST не нужен
   // (ошибка 6d78ccab, DoD п.2). Пустой/неразрешённый результат тоже `ready`:
   // «нет результата» ≠ «отбор пуст».
-  if (
-    runStatus === 'ready' &&
-    lastResult !== null &&
-    lastResult.focusId === focusId &&
-    lastResult.viewId === mode.viewId
-  ) {
+  if (runStatus === 'ready' && matchesCurrent && !resultStale) {
+    return lastResult;
+  }
+  // Событие/мутация сделали результат устаревшим: он остаётся на экране
+  // подложкой, а обновляется точечно — только видимая страница пагинации
+  // (ошибка adb00b04). Холст перерисуется по onViewResultUpdated.
+  if (matchesCurrent && resultStale) {
+    if (!backgroundInFlight && refreshTimer === null) scheduleViewRefresh();
     return lastResult;
   }
   // Прогон с тем же ключом уже в полёте — ждём его ответ, а не шлём второй.
@@ -1357,9 +1584,12 @@ export async function runActiveViewIfNeeded(
   const seq = ++runSeq;
   runStatus = 'loading';
   lastRunError = null;
-  // Прежний результат больше не описывает текущий вид: индикатор нижней зоны
-  // и холст должны видеть «нет свежего результата», пока идёт прогон.
-  lastResult = null;
+  resultStale = false;
+  // Прежний результат ДРУГОГО отбора того же фокуса остаётся подложкой: зона
+  // не очищается и не мигает «Загрузкой…» до готовности нового (ошибка
+  // adb00b04). Результат чужого фокуса держать нельзя — он нарисует чужие
+  // мысли (ошибка 90811979).
+  if (lastResult !== null && lastResult.focusId !== focusId) lastResult = null;
   // Прочитать определение — только ради кеша признака `keywords` (G3).
   // Сортировку не передаём: исполнитель читает её из определения отбора сам
   // (`readSavedSort` для плоской пары, `ast.sort` для многоуровневой), поэтому
@@ -1406,8 +1636,12 @@ export async function runActiveViewIfNeeded(
         nextOffset: VIEW_PAGE_SIZE,
         exhausted: items.length >= total,
       };
+      // Страницы результата — по offset: фоновое обновление заменит одну, не
+      // сбрасывая пагинацию (ошибка adb00b04).
+      viewPages.set(lastResult, new Map([[0, items]]));
       runStatus = 'ready';
       lastRunError = null;
+      resultStale = false;
       return lastResult;
     } catch (err) {
       // Отмена — не отказ: состояние принадлежит новому прогону, который его
@@ -1418,6 +1652,8 @@ export async function runActiveViewIfNeeded(
       runStatus = 'error';
       lastRunError = formatStripError(err, t('strip.runFailed'));
       notice(lastRunError, 'error');
+      // Результат ПРЕЖНЕГО отбора после отказа нового не показываем: активная
+      // кнопка уже другая, и его строки были бы ложной картинкой.
       lastResult = null;
       return null;
     } finally {
@@ -1485,11 +1721,15 @@ export async function loadMoreViewResult(
     if (seq !== runSeq || lastResult !== result) return lastResult;
     const known = new Set(result.items.map((item) => item.id));
     const fresh = resp.data.filter((item) => item.id !== focusId && !known.has(item.id));
-    // `items`/`total`/`nextOffset`/`exhausted` — поля одного результата; правим
-    // на месте, чтобы `takeViewResult()` отдавал канвасу ту же ссылку.
-    result.items = [...result.items, ...fresh];
+    // Страницы копятся по offset: фоновое обновление заменяет одну страницу,
+    // не теряя остальные загруженные (ошибка adb00b04). Плоский `items`
+    // пересобирается из страниц; ссылка на результат для канваса — та же.
+    pagesOf(result).set(result.nextOffset, fresh);
     result.total = resp.meta.total;
-    result.nextOffset += VIEW_PAGE_SIZE;
+    if (resp.meta.directions !== undefined) {
+      Object.assign(result.directions, resp.meta.directions);
+    }
+    syncResultItems(result);
     // Порции исчерпаны, когда загружены все совпадения (`meta.total`) или
     // сервер вернул пустую страницу. Длина `resp.data` не показатель: первая
     // же страница может быть короче лимита, если сервер исключил контекстную
@@ -1499,6 +1739,162 @@ export async function loadMoreViewResult(
   } catch {
     // Best effort: следующий скролл нижней зоны повторит попытку.
     return result;
+  }
+}
+
+/** Ответ `views.run` для одной страницы (поля, которые читает полоса). */
+interface ViewPageResponse {
+  data: ThoughtRef[];
+  meta: {
+    total: number;
+    directions?: Record<string, { has_incoming: boolean; has_outgoing: boolean }>;
+  };
+}
+
+/** Записать страницу в результат: строки страницы + общий `meta.total`. */
+function storeViewPage(
+  result: ViewResult,
+  offset: number,
+  resp: ViewPageResponse,
+  focusId: string,
+): void {
+  pagesOf(result).set(
+    offset,
+    resp.data.filter((item) => item.id !== focusId),
+  );
+  result.total = resp.meta.total;
+  if (resp.meta.directions !== undefined) {
+    Object.assign(result.directions, resp.meta.directions);
+  }
+  syncResultItems(result);
+}
+
+/** Снимок видимого содержимого: по нему отличаем реальное изменение от эха. */
+function viewResultSignature(result: ViewResult): string {
+  return `${JSON.stringify(result.items)}|${JSON.stringify(result.directions)}|${result.total}`;
+}
+
+/** Найденная страница созданной мысли и признак «уже дозапрошена свежей». */
+interface ViewPageLocation {
+  offset: number;
+  fetched: boolean;
+}
+
+/**
+ * Найти страницу, на которую попала только что созданная мысль. Сначала
+ * смотрим уже загруженные страницы, затем дозапрашиваем по одной — не больше
+ * {@link VIEW_LOCATE_MAX_PAGES}. `null` — мысль в отбор не попала (или глубже
+ * потолка): тогда обновляем видимую страницу, не прыгая.
+ */
+async function locateViewPage(
+  result: ViewResult,
+  networkId: string,
+  focusId: string,
+  mode: { viewName: string },
+  target: string,
+  signal: AbortSignal,
+): Promise<ViewPageLocation | null> {
+  const pages = pagesOf(result);
+  for (const [offset, rows] of pages) {
+    if (rows.some((row) => row.id === target)) return { offset, fetched: false };
+  }
+  const totalPages = Math.min(
+    VIEW_LOCATE_MAX_PAGES,
+    Math.max(1, Math.ceil(Math.max(result.total, 1) / VIEW_PAGE_SIZE)),
+  );
+  for (let page = 0; page < totalPages; page += 1) {
+    const offset = page * VIEW_PAGE_SIZE;
+    if (pages.has(offset)) continue;
+    const resp: ViewPageResponse = await etn.thoughtTypeViews.run(
+      networkId,
+      focusId,
+      mode.viewName,
+      { limit: VIEW_PAGE_SIZE, offset },
+      { signal },
+    );
+    if (signal.aborted) return null;
+    storeViewPage(result, offset, resp, focusId);
+    if (resp.data.some((row) => row.id === target)) return { offset, fetched: true };
+    if (resp.data.length === 0) break;
+  }
+  return null;
+}
+
+/**
+ * Тихое фоновое обновление результата активного отбора (ошибка adb00b04).
+ * Содержимое НЕ очищается: прежние облачка остаются на экране, пока не будет
+ * готов новый результат. Запрашивается только нужное — страница, которую видит
+ * пользователь (или страница только что созданной мысли). После готовности —
+ * один сигнал холсту; он перерисовывает зону FLIP-переходом.
+ */
+async function refreshViewResultInBackground(): Promise<void> {
+  if (currentMode.kind !== 'view' || !resultStale) return;
+  const focusId = currentFocusId;
+  const mode = currentMode;
+  const pair = currentScreenPair();
+  const result = lastResult;
+  if (focusId === null || !isScreenPairCurrent(pair)) return;
+  if (result === null || result.focusId !== focusId || result.viewId !== mode.viewId) {
+    // Подложки нет (первый прогон/смена отбора): обычный путь сам запустит
+    // прогон и нарисует загрузку — держать нечего.
+    return;
+  }
+  if (backgroundInFlight) {
+    refreshQueued = true;
+    return;
+  }
+  backgroundInFlight = true;
+  backgroundController = new AbortController();
+  const controller = backgroundController;
+  const seq = runSeq;
+  const version = staleVersion;
+  const networkId = pair.networkId;
+  const before = viewResultSignature(result);
+  try {
+    const target = locateThoughtId;
+    const location =
+      target !== null
+        ? await locateViewPage(result, networkId, focusId, mode, target, controller.signal)
+        : null;
+    const offset =
+      location !== null ? location.offset : nearestLoadedOffset(result, visibleViewOffset);
+    if (location === null || !location.fetched) {
+      const resp: ViewPageResponse = await etn.thoughtTypeViews.run(
+        networkId,
+        focusId,
+        mode.viewName,
+        { limit: VIEW_PAGE_SIZE, offset },
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      storeViewPage(result, offset, resp, focusId);
+      result.exhausted = result.nextOffset >= result.total;
+    }
+    if (location !== null && target !== null) {
+      visibleViewOffset = location.offset;
+      pendingLocateId = target;
+    }
+    locateThoughtId = null;
+    if (controller.signal.aborted || seq !== runSeq) return;
+    if (!isScreenPairCurrent(pair)) return;
+    if (currentMode.kind !== 'view' || currentMode.viewId !== mode.viewId) return;
+    if (lastResult !== result) return;
+    // Пометку снимаем, только если новых событий с начала прогона не было:
+    // иначе обновление, ушедшее в очередь, обязано состояться.
+    if (staleVersion === version) resultStale = false;
+    // Эхо без изменений не перерисовываем: дергать расклад нечем.
+    if (viewResultSignature(result) === before && pendingLocateId === null) return;
+    notifyViewResultUpdated();
+  } catch {
+    // Фоновое обновление — best effort: прежний результат остаётся на экране,
+    // ошибку не показываем (следующий триггер повторит).
+  } finally {
+    if (backgroundController === controller) backgroundController = null;
+    backgroundInFlight = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      scheduleViewRefresh();
+    }
   }
 }
 
@@ -1552,10 +1948,14 @@ async function refreshStripFromRealtime(resetActiveIfDeleted: boolean): Promise<
   // (создание/удаление/перенос владельца) — кэш `include_effective` гасим;
   // результат активного прогона гасим вместе с ним, чтобы следующий run
   // прочитал новое определение, а не отдал «тот же фокус/отбор» из кэша
-  // (ошибка 6d78ccab, DoD п.2-3).
+  // (ошибка 6d78ccab, DoD п.2-3). Само содержимое держим подложкой: обновление
+  // идёт точечно, без «Загрузки…» и дерганья (ошибка adb00b04).
   invalidateViewDefinitionCache();
   invalidateEffectiveViewsCache();
-  resetViewRunState();
+  runSeq += 1;
+  resultStale = true;
+  staleVersion += 1;
+  cancelScheduledRefresh();
   await renderStrip(
     focus,
     resetActiveIfDeleted ? { resetActiveIfDeleted: true, pair } : { pair },

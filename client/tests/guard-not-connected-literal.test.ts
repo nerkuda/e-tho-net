@@ -63,13 +63,27 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { assertGuardClean, collectViolations, type GuardRule } from './guard-helpers.js';
+
+/** Одноразовые фикстуры прогона: удаляются после файла (ошибка ffe6edd2). */
+const TEMP_DIRS: string[] = [];
+
+after(() => {
+  for (const dir of TEMP_DIRS) rmSync(dir, { recursive: true, force: true });
+});
+
+/** Создать одноразовый каталог фикстуры, который уберётся после прогона файла. */
+function tempFixtureDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED_ROOT = path.resolve(CLIENT_ROOT, '..', 'shared');
@@ -425,7 +439,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('ловит дубль, но пропускает источник и комментарий', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-');
     mkdirSync(path.join(dir, 'src'));
     // Источник: единственное разрешённое место.
     writeFileSync(
@@ -452,7 +466,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('ловит литерал на строке продолжения шаблона, начинающейся с *', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-template-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-template-');
     mkdirSync(path.join(dir, 'src'));
     // Строка продолжения шаблонной строки начинается с `*`: эвристика «первый
     // символ строки» принимала её за JSDoc и пропускала дубль (дыра круга 2).
@@ -475,7 +489,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('регулярка /^https?:\\/\\// не превращает остаток строки в комментарий', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-regex-slash-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-regex-slash-');
     mkdirSync(path.join(dir, 'src'));
     // `\/` + закрывающий `/` дают `//`: без разбора регулярок дубль на той же
     // строке считался комментарием (замечание проверки круга 5).
@@ -493,7 +507,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('регулярка с классом [/*] не открывает блочный комментарий', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-regex-block-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-regex-block-');
     mkdirSync(path.join(dir, 'src'));
     // `/*` внутри класса не открывает блочный комментарий: иначе он тянулся бы
     // до `*/`/EOF и глушил дубль на следующей строке.
@@ -511,7 +525,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('класс [...] закрывается только вне класса: дубль на той же строке ловится', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-regex-class-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-regex-class-');
     mkdirSync(path.join(dir, 'src'));
     // Без учёта класса первый `/` внутри `[///]` преждевременно закрыл бы
     // литерал, и `//` из оставшихся слешей съел бы дубль на той же строке.
@@ -529,7 +543,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('регулярка с кавычками не оставляет лексер в строке: // после неё — комментарий', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-regex-quote-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-regex-quote-');
     mkdirSync(path.join(dir, 'src'));
     // Кавычки внутри класса не должны переводить лексер в строковое состояние:
     // иначе настоящий `//` на следующей строке считался бы кодом (ложное нарушение).
@@ -552,7 +566,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('деление не принимается за регулярку: // после него распознан', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-division-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-division-');
     mkdirSync(path.join(dir, 'src'));
     // `/` после значения — деление; литерал в настоящем `//`-комментарии разрешён.
     writeFileSync(
@@ -574,7 +588,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('постфиксный ++: деление не принимается за регулярку', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-postfix-inc-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-postfix-inc-');
     mkdirSync(path.join(dir, 'src'));
     // `++` после значения — постфиксный: на `6b31c7d1` он перетирал `prev` на
     // оператор, `/ 2` принимался за регулярку, и настоящий `//`-комментарий с
@@ -598,7 +612,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('постфиксный --: деление не принимается за регулярку', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-postfix-dec-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-postfix-dec-');
     mkdirSync(path.join(dir, 'src'));
     // `--` после значения — постфиксный: `/ 2` деление, литерал в блочном
     // комментарии разрешён.
@@ -620,7 +634,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('TS non-null assertion: деление не принимается за регулярку', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-nonnull-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-nonnull-');
     mkdirSync(path.join(dir, 'src'));
     // `!` после значения — non-null assertion, а не префиксный оператор:
     // `/ 2` деление, литерал в `//`-комментарии разрешён.
@@ -642,7 +656,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('регулярка в начале строки после } распознаётся: дубль пойман', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-line-start-regex-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-line-start-regex-');
     mkdirSync(path.join(dir, 'src'));
     // `prev` не сбрасывался на переводе строки: `/` в начале строки после `}`
     // считался делением, `/*` внутри `/[/*]/` открывал блочный комментарий до
@@ -661,7 +675,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('//-комментарий не съедает начало следующей строки: регулярка после него распознаётся', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-after-line-comment-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-after-line-comment-');
     mkdirSync(path.join(dir, 'src'));
     // `// done` потреблял свой `\n`, поэтому сброс `prev` не срабатывал:
     // `/[/*]/` на следующей строке читалась как деление, `/*` открывал
@@ -680,7 +694,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('многострочный /* */ закрывается в середине новой строки: регулярка после него распознаётся', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-after-block-comment-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-after-block-comment-');
     mkdirSync(path.join(dir, 'src'));
     // `*/` в середине новой строки (после `continued`) оставлял `prev`
     // значением прошлой строки (`}`): `/` после комментария читался как
@@ -700,7 +714,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('многострочный /* */ закрывается в начале новой строки: регулярка после него распознаётся', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-after-block-comment-bol-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-after-block-comment-bol-');
     mkdirSync(path.join(dir, 'src'));
     // `*/` первым на строке — граничный случай сброса `prev` в ветке `block`:
     // новая строка начинается там же, где закрывается комментарий.
@@ -718,7 +732,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('однострочный /* */ в середине строки: деление после него не принимается за регулярку', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-midline-block-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-midline-block-');
     mkdirSync(path.join(dir, 'src'));
     // `*/` в середине строки `prev` НЕ сбрасывает: `/ 2` после него — деление,
     // литерал в `//`-комментарии разрешён. Безусловный сброс `prev` в ветке
@@ -743,7 +757,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('не зависит от регистра расширения: литерал в dup-upper.TS ловится', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-ext-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-ext-');
     mkdirSync(path.join(dir, 'src'));
     // Регистр расширения не должен прятать исходник от сторожа.
     writeFileSync(
@@ -760,7 +774,7 @@ describe('guard: строка «Not connected…» — один источник
   });
 
   it('одноимённый client/src/errors.ts — нарушение: источник только в shared', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-guard-not-connected-roots-'));
+    const dir = tempFixtureDir('etn-guard-not-connected-roots-');
     const clientRoot = path.join(dir, 'client');
     const sharedRoot = path.join(dir, 'shared');
     const source = path.join(sharedRoot, 'src', 'errors.ts');

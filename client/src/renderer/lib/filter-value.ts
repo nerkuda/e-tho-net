@@ -2013,6 +2013,9 @@ function entityOperandControl(
           }
         : {}),
       ...(picker !== undefined ? { picker } : {}),
+      // Поле-мысль: Enter по свободному имени ведёт в диалог добавления
+      // (ошибка ff179cda), а не кладёт текст в значение.
+      ...(picker !== undefined && kind === 'thoughts' ? { pickerOnEnter: true } : {}),
     });
     fieldRef = field;
     // Каталог (типы мыслей/связей) известен заранее — запоминаем имена сразу,
@@ -2076,13 +2079,17 @@ function defaultEntityPicker(
   if (kind !== 'thoughts' || networkId === '') return undefined;
   return {
     label: t('valueEditor.title.selectCreateThought'),
-    open: async (managed: readonly string[]): Promise<string[] | null> => {
+    open: async (managed: readonly string[], prefill?: string): Promise<string[] | null> => {
       const { pickThoughtsDialog } = await import('../canvas/add-dialog.js');
+      const typed = prefill?.trim() ?? '';
       const result = await pickThoughtsDialog({
         networkId,
         allowCreate: true,
         allowLinkType: false,
         selectedIds: [...managed],
+        // Enter без вариантов (ошибка ff179cda): имя из поля уже набрано —
+        // диалог открывается с ним, тип и связи пользователь правит сам.
+        ...(typed === '' ? {} : { prefillText: typed }),
         title: t('valueEditor.title.selectCreateThought'),
         applyLabel: t('actions.select'),
       });

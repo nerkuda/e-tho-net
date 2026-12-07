@@ -41,6 +41,17 @@
   background: var(--surface-2);
 }
 
+/* Клавиатурный курсор меню (`keyboard: true`, lib/menu.ts): строка, выбранная
+ * стрелками, обязана быть ВИДНА. До этой правки `aria-selected` выставлялся, но
+ * ничего не рисовал — заказчик видел «по меню стрелками не перейти» (замечание
+ * 2026-11-28, задача c9961d7d). Тон — `--bg-active` («активный» фон контролов
+ * chrome, ступень сильнее `--surface-2` во ВСЕХ темах и обоих режимах): в тёмной
+ * теме `--bg-hover` совпадает с `--surface-2` (у current — #1f2630), и курсор
+ * под мышью был неотличим от hover. Hover остаётся мягче. */
+.menu-item[aria-selected='true'] {
+  background: var(--bg-active);
+}
+
 .menu-item-danger {
   color: var(--danger);
 }
@@ -84,6 +95,23 @@
   font-size: 10px;
 }
 
+/* Основное действующее сочетание действия реестра (требование 3cc99fb8,
+ * ошибка 2029119a): отдельная колонка справа, как в палитре команд и
+ * редакторе сочетаний. Подпись не переносится и не сжимается — длинный текст
+ * пункта обрезается многоточием в `.menu-item-label`. У недоступного пункта
+ * гаснет вместе со строкой (цвет наследуется от `.menu-item-disabled`). */
+.menu-item-chord {
+  flex: none;
+  margin-left: 12px;
+  color: var(--text-faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.menu-item-disabled .menu-item-chord {
+  opacity: 0.7;
+}
+
 .menu-item-checked .menu-item-label::before {
   content: '✓';
   color: var(--accent);
@@ -93,4 +121,3 @@
  * (MenuItem.content) and carry their own font/dim classes — the old
  * `.menu-item.font-* : .menu-item-label` and `.menu-item.dim` rules went with
  * the manual row styling in those bars. */
-

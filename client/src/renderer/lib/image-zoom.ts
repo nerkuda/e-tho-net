@@ -30,7 +30,15 @@ import { etn } from './etn.js';
 import { el } from './dom.js';
 import { createDelayedOpen } from './preview-open-delay.js';
 import { placeAtCursor, watchOutsideTap } from './ui/popover.js';
-import { pushKeyOverlay, type KeyOverlayHandle } from './keymap.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  type KeyCommandHandler,
+  type KeyOverlayHandle,
+} from './keymap.js';
+import { registerImageZoomActions } from './action-registry.js';
 import { store } from '../state.js';
 import { isZoomAnchor, zoomable, type ZoomAnchor } from './zoom-anchor.js';
 
@@ -133,6 +141,9 @@ function measureNaturalSize(url: string): Promise<{ w: number; h: number }> {
 
 let initialized = false;
 
+/** Контекст клавиатуры лупы в диспетчере (записи реестра `imageZoom.*`). */
+const IMAGE_ZOOM_CONTEXT_ID = 'image-zoom';
+
 /** Installs the document-level magnifier (idempotent; called once from boot). */
 export function initImageZoom(): void {
   if (initialized) return;
@@ -147,8 +158,9 @@ export function initImageZoom(): void {
    * Слой `Escape` открытой лупы (ошибка 9ff6b606): диспетчер отдаёт `Escape`
    * верхнему всплывающему слою, поэтому диалог под лупой уступает нажатие —
    * лупа закрывается, диалог остаётся открытым. Безусловного перехвата у лупы
-   * нет: document-слушатель ниже отменяет ещё не показанную лупу и отдаёт
-   * Escape слою через `handleEscape` (закроет, только если лупа — верхний слой).
+   * нет: привязка `imageZoom.close` контекста диспетчера отменяет ещё не
+   * показанную лупу и отдаёт Escape слою через `handleEscape` (закроет, только
+   * если лупа — верхний слой).
    */
   let escapeOverlay: KeyOverlayHandle | null = null;
   let mouseX = 0;
@@ -261,27 +273,42 @@ export function initImageZoom(): void {
     if (current !== null && target !== current) hide();
   });
 
-  // Ctrl pressed while already hovering a picture (no new mouseover fires).
-  // `Escape` показанной лупы обрабатывает её слой в реестре диспетчера:
-  // `handleEscape` закроет лупу только если она верхний слой — иначе нажатие
-  // останется меню/поповеру. Здесь же — отмена ещё НЕ показанной лупы.
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      zoomScheduler.cancel();
-      escapeOverlay?.handleEscape(event);
-      return;
-    }
-    if (event.key === 'Control' && current === null) {
-      const at = document.elementFromPoint(mouseX, mouseY);
-      if (isZoomAnchor(at)) scheduleShow(at);
-    }
+  // Клавиатура лупы — привязки контекста диспетчера (записи реестра
+  // `imageZoom.*`, задача 103d39f5), а не собственные document-слушатели.
+  //  * `imageZoom.show` — Ctrl нажат, когда курсор уже лежит на картинке
+  //    (mousemove тогда не сработает). Обработчик возвращает `false`: тот же
+  //    жест нужен предпросмотру, чтобы тот уступил точку лупе (ошибка d0338c48).
+  //  * `imageZoom.hide` — Ctrl отпущен: гасим и показанную лупу, и ожидание.
+  //  * `imageZoom.close` — Escape (capture): отменяет ещё НЕ показанную лупу и
+  //    отдаёт нажатие слою реестра (`handleEscape` закроет, только если лупа —
+  //    верхний слой). Capture-фаза нужна, чтобы Escape не терялся, когда keymap
+  //    редактора под курсором его погасил (ошибка 9ff6b606).
+  const onShow: KeyCommandHandler = () => {
+    if (current !== null) return false;
+    const at = document.elementFromPoint(mouseX, mouseY);
+    if (isZoomAnchor(at)) scheduleShow(at);
+    return false;
+  };
+  const onHide: KeyCommandHandler = () => {
+    zoomScheduler.cancel();
+    hide();
+    return false;
+  };
+  const onClose: KeyCommandHandler = (event) => {
+    zoomScheduler.cancel();
+    if (escapeOverlay === null) return false;
+    return escapeOverlay.handleEscape(event);
+  };
+  registerImageZoomActions();
+  defineKeyContext({
+    id: IMAGE_ZOOM_CONTEXT_ID,
+    bindings: [
+      binding('imageZoom.show', onShow),
+      binding('imageZoom.hide', onHide),
+      binding('imageZoom.close', onClose),
+    ],
   });
-  document.addEventListener('keyup', (event) => {
-    if (event.key === 'Control') {
-      zoomScheduler.cancel();
-      hide();
-    }
-  });
+  pushKeyContext(IMAGE_ZOOM_CONTEXT_ID);
 
   // Нажатие любой кнопки мыши отменяет ещё не показанную лупу: щелчок не
   // должен «натыкаться» на неё (ошибка 34e61b47, требование лупe не

@@ -1,0 +1,209 @@
+{
+  "name": "ff5ce798-screen-open-names",
+  "description": "Названия команд перехода по экранам (задача ff5ce798, требование ad2229fd): пять действий реестра screen.map/structures/chronicle/publications/activity называются «Открыть …», а не подписями закладок видов workspace.view.* — те же команды видны в палитре команд (Ctrl+F1) и в редакторе сочетаний (Ctrl+F2) с собственными названиями и прежними сочетаниями Alt+Shift+1..5; подписи закладок видов не изменились. Исполнение по названию: поиск «Открыть дневник» (и остальные четыре) в палитре даёт строку нужного действия, Enter переключает вид рабочего стола. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "timeout": 240000,
+  "texts": {
+    "openMap": { "ru": "Открыть карту мыслей", "en": "Open thought map" },
+    "openStructures": { "ru": "Открыть структуры мыслей", "en": "Open thought structures" },
+    "openChronicle": { "ru": "Открыть дневник", "en": "Open diary" },
+    "openPublications": { "ru": "Открыть публикации", "en": "Open publications" },
+    "openActivity": { "ru": "Открыть события", "en": "Open events" },
+    "tabMap": { "ru": "Карта мыслей", "en": "Thought map" },
+    "tabStructures": { "ru": "Структуры мыслей", "en": "Thought structures" },
+    "tabChronicle": { "ru": "Дневник", "en": "Diary" },
+    "tabPublications": { "ru": "Публикации", "en": "Publications" },
+    "tabActivity": { "ru": "События", "en": "Events" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "view-tab-captions-unchanged",
+      "probe": "(() => [...document.querySelectorAll('button.view-tab')].map((b) => b.getAttribute('title')))()",
+      "expect": [
+        "{{text:tabMap}}",
+        "{{text:tabStructures}}",
+        "{{text:tabChronicle}}",
+        "{{text:tabPublications}}",
+        "{{text:tabActivity}}"
+      ]
+    },
+    {
+      "name": "open-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') !== null"
+    },
+    {
+      "name": "palette-screen-command-names",
+      "probe": "(() => { const ids = ['screen.map', 'screen.structures', 'screen.chronicle', 'screen.publications', 'screen.activity']; return ids.map((id) => { const row = document.querySelector(`.command-palette-row[data-key=\"action:${id}\"]`); return { id, title: row?.querySelector('[data-title]')?.textContent ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, available: row?.getAttribute('data-available') ?? null }; }); })()",
+      "expect": [
+        { "id": "screen.map", "title": "{{text:openMap}}", "chords": "Alt+Shift+1", "available": "true" },
+        { "id": "screen.structures", "title": "{{text:openStructures}}", "chords": "Alt+Shift+2", "available": "true" },
+        { "id": "screen.chronicle", "title": "{{text:openChronicle}}", "chords": "Alt+Shift+3", "available": "true" },
+        { "id": "screen.publications", "title": "{{text:openPublications}}", "chords": "Alt+Shift+4", "available": "true" },
+        { "id": "screen.activity", "title": "{{text:openActivity}}", "chords": "Alt+Shift+5", "available": "true" }
+      ]
+    },
+    {
+      "name": "names-differ-from-tab-captions",
+      "probe": "(() => { const pairs = [['screen.map', '{{text:tabMap}}'], ['screen.structures', '{{text:tabStructures}}'], ['screen.chronicle', '{{text:tabChronicle}}'], ['screen.publications', '{{text:tabPublications}}'], ['screen.activity', '{{text:tabActivity}}']]; return pairs.filter(([id, caption]) => document.querySelector(`.command-palette-row[data-key=\"action:${id}\"] [data-title]`)?.textContent === caption).map(([id]) => id); })()",
+      "expect": []
+    },
+    {
+      "name": "search-and-run-chronicle",
+      "eval": {
+        "name": "queryChronicle",
+        "expression": "(() => { const i = document.querySelector('.command-palette-search'); if (i === null) return false; i.focus(); i.value = '{{text:openChronicle}}'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+      }
+    },
+    {
+      "name": "chronicle-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-row[data-key=\"action:screen.chronicle\"]')?.getAttribute('aria-selected') === 'true'"
+    },
+    { "name": "run-chronicle", "key": "Enter" },
+    {
+      "name": "chronicle-opened-by-name",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    { "name": "open-palette-activity", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible-activity",
+      "waitFor": "document.querySelector('.command-palette-search') !== null"
+    },
+    {
+      "name": "query-activity",
+      "eval": {
+        "name": "queryActivity",
+        "expression": "(() => { const i = document.querySelector('.command-palette-search'); if (i === null) return false; i.focus(); i.value = '{{text:openActivity}}'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+      }
+    },
+    {
+      "name": "activity-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-row[data-key=\"action:screen.activity\"]')?.getAttribute('aria-selected') === 'true'"
+    },
+    { "name": "run-activity", "key": "Enter" },
+    {
+      "name": "activity-opened-by-name",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.activity')?.classList.contains('hidden') === false"
+    },
+    { "name": "open-palette-publications", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible-publications",
+      "waitFor": "document.querySelector('.command-palette-search') !== null"
+    },
+    {
+      "name": "query-publications",
+      "eval": {
+        "name": "queryPublications",
+        "expression": "(() => { const i = document.querySelector('.command-palette-search'); if (i === null) return false; i.focus(); i.value = '{{text:openPublications}}'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+      }
+    },
+    {
+      "name": "publications-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-row[data-key=\"action:screen.publications\"]')?.getAttribute('aria-selected') === 'true'"
+    },
+    { "name": "run-publications", "key": "Enter" },
+    {
+      "name": "publications-opened-by-name",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.publications-host')?.classList.contains('hidden') === false"
+    },
+    { "name": "open-palette-structures", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible-structures",
+      "waitFor": "document.querySelector('.command-palette-search') !== null"
+    },
+    {
+      "name": "query-structures",
+      "eval": {
+        "name": "queryStructures",
+        "expression": "(() => { const i = document.querySelector('.command-palette-search'); if (i === null) return false; i.focus(); i.value = '{{text:openStructures}}'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+      }
+    },
+    {
+      "name": "structures-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-row[data-key=\"action:screen.structures\"]')?.getAttribute('aria-selected') === 'true'"
+    },
+    { "name": "run-structures", "key": "Enter" },
+    {
+      "name": "structures-opened-by-name",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    { "name": "open-palette-map", "key": "F1", "modifiers": ["ctrl"] },
+    {
+      "name": "palette-visible-map",
+      "waitFor": "document.querySelector('.command-palette-search') !== null"
+    },
+    {
+      "name": "query-map",
+      "eval": {
+        "name": "queryMap",
+        "expression": "(() => { const i = document.querySelector('.command-palette-search'); if (i === null) return false; i.focus(); i.value = '{{text:openMap}}'; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+      }
+    },
+    {
+      "name": "map-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-row[data-key=\"action:screen.map\"]')?.getAttribute('aria-selected') === 'true'"
+    },
+    { "name": "run-map", "key": "Enter" },
+    {
+      "name": "map-opened-by-name",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null && document.querySelector('.canvas')?.classList.contains('hidden') === false"
+    },
+    { "name": "open-editor", "key": "F2", "modifiers": ["ctrl"] },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:screen.map\"]') !== null"
+    },
+    {
+      "name": "editor-screen-command-names",
+      "probe": "(() => { const ids = ['screen.map', 'screen.structures', 'screen.chronicle', 'screen.publications', 'screen.activity']; return ids.map((id) => { const row = document.querySelector(`.dialog-backdrop .shortcut-editor-row[data-key=\"action:${id}\"]`); return { id, title: row?.querySelector('[data-title]')?.textContent ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null }; }); })()",
+      "expect": [
+        { "id": "screen.map", "title": "{{text:openMap}}", "chords": "Alt+Shift+1" },
+        { "id": "screen.structures", "title": "{{text:openStructures}}", "chords": "Alt+Shift+2" },
+        { "id": "screen.chronicle", "title": "{{text:openChronicle}}", "chords": "Alt+Shift+3" },
+        { "id": "screen.publications", "title": "{{text:openPublications}}", "chords": "Alt+Shift+4" },
+        { "id": "screen.activity", "title": "{{text:openActivity}}", "chords": "Alt+Shift+5" }
+      ]
+    },
+    { "name": "close-editor", "key": "Escape" },
+    {
+      "name": "editor-closed",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    }
+  ]
+}

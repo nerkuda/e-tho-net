@@ -19,6 +19,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 import type { LinkPropertyValues, PropertyValue } from '@etn/shared';
 
 type Entry = PropertyValue | LinkPropertyValues;
@@ -918,7 +919,5 @@ function pressEscape(): void {
       event.defaultPrevented = true;
     },
   };
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }

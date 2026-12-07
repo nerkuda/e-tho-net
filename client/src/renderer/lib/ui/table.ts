@@ -94,8 +94,7 @@
 
 import { div, span } from '../dom.js';
 import { t } from '../i18n.js';
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
-import { modifierChordVariants } from '../keymap-chords.js';
+import { binding, defineKeyContext, isEditableTarget, pushKeyContext } from '../keymap.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
 import { emptyState, type EmptyStateOptions, type StateAction } from './empty-state.js';
 import { FOCUS_ANCHOR_ATTR } from './focus-anchor.js';
@@ -106,6 +105,7 @@ import {
   type NavKeyModifiers,
 } from './nav-core.js';
 import { select, type StateSelector } from './state.js';
+import { registerNavActivation, unregisterNavActivation } from './nav-activation.js';
 import {
   vaadinGridAdapter,
   type GridColumnSpec,
@@ -318,6 +318,13 @@ export interface TableSpec<T> {
   onCopy?: (text: string) => void;
   /** Замена адаптера сетки (тесты подставляют стаб). */
   adapter?: GridTableAdapter;
+  /**
+   * Insert — стандартная команда добавления строки таблицы (решение заказчика
+   * 2026-12-06, задача c2abc15f). Хук не задан — клавиша поглощается таблицей,
+   * чтобы событие не проваливалось в команду панели за ней; в поле ввода
+   * клавиша остаётся платформе (нативная правка не подавляется).
+   */
+  onAdd?: () => void;
 }
 
 /** Публичный дескриптор таблицы. */
@@ -798,6 +805,30 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
   // Клавиатура грида — через общеклиентский диспетчер: пока фокус на обёртке,
   // её контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleTableKey = (key: KeyboardEvent): boolean => {
+    // Insert — стандартная команда добавления строки таблицы (c2abc15f).
+    // Поле ввода отдаёт клавишу платформе; иначе — хук добавления или
+    // поглощение: до команды панели за таблицей клавиша не доходит.
+    if (key.key === 'Insert') {
+      if (isEditableTarget(key.target)) return false;
+      spec.onAdd?.();
+      return true;
+    }
+    // Shift+F10/клавиша ContextMenu — контекст-меню текущей строки
+    // (требование 07ab244c): состав пунктов даёт та же `rowMenu`, что и правый
+    // клик; меню встаёт у нижней кромки таблицы.
+    if (key.key === 'ContextMenu' || (key.key === 'F10' && key.shiftKey === true)) {
+      if (spec.rowMenu === undefined) return false;
+      const data = ordered();
+      const index = nav === 'cell' ? cellCursor.row : currentIndexOf(data);
+      const row = data[index];
+      if (row === undefined) return false;
+      applyCurrent(index, true);
+      const items = spec.rowMenu(row, index) ?? [];
+      if (items.length === 0) return false;
+      const rect = wrapper.getBoundingClientRect();
+      showMenuAt(rect.left, rect.bottom + 2, items);
+      return true;
+    }
     if (key.ctrlKey || key.metaKey) {
       if (key.key === 'c' || key.key === 'C') {
         copy();
@@ -842,27 +873,27 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'table.copy', chord: 'Ctrl+C', run: handleTableKey },
-      { command: 'table.copy.meta', chord: 'Meta+C', run: handleTableKey },
-      { command: 'table.left', chord: 'ArrowLeft', run: handleTableKey },
-      { command: 'table.right', chord: 'ArrowRight', run: handleTableKey },
-      { command: 'table.up', chord: 'ArrowUp', run: handleTableKey },
-      { command: 'table.down', chord: 'ArrowDown', run: handleTableKey },
-      { command: 'table.home', chord: 'Home', run: handleTableKey },
-      { command: 'table.end', chord: 'End', run: handleTableKey },
-      { command: 'table.pageUp', chord: 'PageUp', run: handleTableKey },
-      { command: 'table.pageDown', chord: 'PageDown', run: handleTableKey },
+      binding('table.copy', handleTableKey),
+      binding('table.copy.meta', handleTableKey),
+      binding('table.left', handleTableKey),
+      binding('table.right', handleTableKey),
+      binding('table.up', handleTableKey),
+      binding('table.down', handleTableKey),
+      binding('table.home', handleTableKey),
+      binding('table.end', handleTableKey),
+      binding('table.pageUp', handleTableKey),
+      binding('table.pageDown', handleTableKey),
       // Прежний обработчик активировал строку/ячейку на Enter без Ctrl/Meta
       // (Ctrl/Meta-сочетания, кроме Ctrl+C, уходили глобальным обработчикам
       // ранним `return`); Shift/Alt-варианты выражены привязками
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter', ['Shift', 'Alt']).map((chord) => ({
-        command: 'table.activate',
-        chord,
-        run: handleTableKey,
-      })),
-      { command: 'table.tab', chord: 'Tab', run: handleTableKey },
-      { command: 'table.toggle', chord: 'Space', run: handleTableKey },
+      binding('table.activate', handleTableKey),
+      binding('table.tab', handleTableKey),
+      binding('table.toggle', handleTableKey),
+      // Shift+F10/ContextMenu - меню текущей строки (07ab244c).
+      binding('table.menu', handleTableKey),
+      // Insert — стандартная команда добавления строки таблицы (c2abc15f).
+      binding('list.add', handleTableKey),
     ],
   });
   let releaseContext: (() => void) | null = null;
@@ -873,6 +904,24 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
     releaseContext?.();
     releaseContext = null;
   });
+
+  /**
+   * Активация текущей строки/ячейки тем же путём, что Enter: шов `F2`
+   * (требование 1a4dbd86). Обёртка — единственная остановка Tab таблицы,
+   * поэтому «строка с кареткой» здесь и есть текущая строка/ячейка.
+   */
+  const activateCurrent = (): boolean => {
+    if (nav === 'cell') {
+      if (cellCursor.row < 0) return false;
+      activateCell();
+      return true;
+    }
+    const index = currentIndexOf(ordered());
+    if (index < 0) return false;
+    activate(index);
+    return true;
+  };
+  registerNavActivation(wrapper, activateCurrent);
 
   // --- Сортировка ---
   /** Пересчёт сортировки: режим `cycle` (asc→desc→нет) или `toggle` (desc↔asc). */
@@ -1032,6 +1081,7 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
       } as KeyboardEvent);
     },
     destroy(): void {
+      unregisterNavActivation(wrapper);
       unsubscribe?.();
       unsubscribe = null;
       adapter.destroy();

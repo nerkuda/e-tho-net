@@ -20,8 +20,12 @@ import { errorLine } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { serverLabelOf, store } from '../state.js';
 import { uiButton } from '../lib/ui/button.js';
+import { createListNav } from '../lib/ui/list.js';
 import { fieldInput } from '../lib/ui/field.js';
 import { fieldRow } from '../lib/ui/field.js';
+
+/** Профиль подключения в том виде, в каком его отдаёт main-процесс. */
+type SavedProfile = Awaited<ReturnType<typeof etn.server.listProfiles>>[number];
 
 /**
  * Builds the onboarding screen. The profile list loads asynchronously; form
@@ -45,10 +49,34 @@ export function buildOnboarding(): HTMLElement {
   const profilesTitle = el('h2', 'profiles-title', t('onboarding.sohranennyeServery'));
   profilesTitle.hidden = true;
   const profileList = div('profile-list');
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  profileList.tabIndex = 0;
   const connectError = el('p', 'onboarding-error');
   connectError.hidden = true;
   profilesBox.append(profilesTitle, profileList, connectError);
   card.append(profilesBox);
+
+  /** Сохранённые профили и их строки — для общего ядра навигации. */
+  let profiles: SavedProfile[] = [];
+  const profileRowById = new Map<string, HTMLElement>();
+  const profilesNav = createListNav<SavedProfile>(profileList, {
+    entries: () => profiles,
+    tokenOf: (p) => p.id,
+    elementOf: (p) => profileRowById.get(p.id) ?? null,
+    applyHighlight: (p) => {
+      const currentId = p?.id ?? profiles[0]?.id ?? null;
+      for (const [id, row] of profileRowById) {
+        row.classList.toggle('is-current', id === currentId);
+      }
+    },
+    onActivate: (p) => void connectProfile(p),
+    onClick: (target) => {
+      const row = target.closest?.('.profile-item') as HTMLElement | null;
+      const p = profiles.find((candidate) => profileRowById.get(candidate.id) === row);
+      if (p !== undefined) profilesNav.setCurrent(p);
+    },
+  });
 
   // --- new connection form ---------------------------------------------------
   const formTitle = el('h2', 'form-title', t('onboarding.novoePodklyuchenie'));
@@ -128,10 +156,11 @@ export function buildOnboarding(): HTMLElement {
 
   /** Renders the saved-profile list (async, guarded against screen switches). */
   async function loadProfiles(): Promise<void> {
-    const profiles = await etn.server.listProfiles();
+    profiles = await etn.server.listProfiles();
     if (!root.isConnected) return;
     // Defect e28df893: always start from a clean list — repeated calls (after
     // add/delete) must not leave stale rows behind.
+    profileRowById.clear();
     profileList.replaceChildren();
     for (const p of profiles) {
       const item = div('profile-item' + (p.isActive ? ' active' : ''));
@@ -150,8 +179,10 @@ export function buildOnboarding(): HTMLElement {
       item.addEventListener('click', () => {
         void connectProfile(p);
       });
+      profileRowById.set(p.id, item);
       profileList.append(item);
     }
+    profilesNav.refresh();
     profilesTitle.hidden = profileList.childElementCount === 0;
   }
 

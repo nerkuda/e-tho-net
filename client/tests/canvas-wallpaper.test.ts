@@ -9,9 +9,16 @@
  *
  * jsdom в проекте нет: корень подменяется минимальной заглушкой с картой
  * CSS-переменных и атрибутов.
+ *
+ * Регресс ошибки 9438dd11: цвет вуали — ИСХОДНЫЙ цвет пользователя слоя
+ * (элемент ef8112b0), а не адаптированный фон под ней. Раньше оба брались из
+ * одного токена, и альфа-композит цвета над самим собой был тождественным —
+ * тинт не менял пиксели. Здесь это доказывается арифметикой композита.
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
@@ -102,6 +109,72 @@ describe('applyWallpaperState: картинка включает подложк�
   });
 });
 
+describe('регресс 9438dd11: вуаль меняет пиксели, а не повторяет фон', () => {
+  /** Каналы и альфа из `rgba(r, g, b, a)`. */
+  function parseTint(value: string): { rgb: [number, number, number]; alpha: number } {
+    const match = /rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/.exec(value);
+    assert.ok(match !== null, `не rgba: ${value}`);
+    return {
+      rgb: [Number(match[1]), Number(match[2]), Number(match[3])],
+      alpha: Number(match[4]),
+    };
+  }
+
+  /** Альфа-композит цвета вуали над подложкой (как рисует браузер, в sRGB). */
+  function compositeOver(veil: readonly number[], alpha: number, under: readonly number[]): number[] {
+    return veil.map((channel, index) => Math.round(alpha * channel + (1 - alpha) * under[index]!));
+  }
+
+  /** Максимальная покомпонентная разница двух цветов (пиксельная дельта). */
+  function channelDelta(a: readonly number[], b: readonly number[]): number {
+    return Math.max(...a.map((channel, index) => Math.abs(channel - b[index]!)));
+  }
+
+  it('в слое тинт — исходный цвет пользователя, плотность — от адаптированного фона', () => {
+    const root = fakeRoot();
+    // Адаптированный фон слоя (#7a3b3b) и ИСХОДНЫЙ выбор пользователя (#ff4747)
+    // различаются — ровно так выглядит слой в светлой теме.
+    applyWallpaperState(root, OK_STATE, { color: '#7a3b3b', tint: '#ff4747', in_layer: true });
+    assert.equal(root.vars.get(WALLPAPER_TINT_VAR), 'rgba(255, 71, 71, 0.24)');
+    assert.equal(root.vars.get(WALLPAPER_SCREEN_TINT_VAR), 'rgba(255, 71, 71, 0.14)');
+  });
+
+  it('композит вуали над фоном слоя не тождественен (тинт виден на экранах)', () => {
+    const root = fakeRoot();
+    applyWallpaperState(root, OK_STATE, { color: '#7a3b3b', tint: '#ff4747', in_layer: true });
+    const { rgb: veil, alpha } = parseTint(root.vars.get(WALLPAPER_SCREEN_TINT_VAR) ?? '');
+    const backdrop: [number, number, number] = [0x7a, 0x3b, 0x3b];
+    const painted = compositeOver(veil, alpha, backdrop);
+    // Плотность экранов 0.14 — сдвиг канала ≈ 19 из 255: глазом видно, нулём не бывает.
+    assert.ok(
+      channelDelta(painted, backdrop) >= 15,
+      `вуаль не сдвигает фон: ${painted.join(',')} против ${backdrop.join(',')}`,
+    );
+    // Мутация «источник цвета — сама подложка»: тождественный композит, дельта 0.
+    const tautology = compositeOver(backdrop, alpha, backdrop);
+    assert.equal(channelDelta(tautology, backdrop), 0, 'вуаль цвета подложки обязана быть невидимой');
+  });
+
+  it('тинт карты лежит поверх картинки и меняет её пиксели', () => {
+    const root = fakeRoot();
+    applyWallpaperState(root, OK_STATE, { color: '#0e1116', tint: null, in_layer: false });
+    const { rgb: veil, alpha } = parseTint(root.vars.get(WALLPAPER_TINT_VAR) ?? '');
+    // Средняя точка светлой картинки (avg_luminance 0.95) ≈ rgb(247, 247, 247).
+    const picture: [number, number, number] = [247, 247, 247];
+    const painted = compositeOver(veil, alpha, picture);
+    assert.ok(
+      channelDelta(painted, picture) >= 40,
+      `тинт не виден над картинкой: ${painted.join(',')} против ${picture.join(',')}`,
+    );
+  });
+
+  it('основа: тинт — цвет фона темы (без исходного цвета пользователя)', () => {
+    const root = fakeRoot();
+    applyWallpaperState(root, OK_STATE, { color: '#0e1116', tint: null, in_layer: false });
+    assert.equal(root.vars.get(WALLPAPER_TINT_VAR), 'rgba(14, 17, 22, 0.3)');
+  });
+});
+
 describe('applyWallpaperState: картинки нет', () => {
   it('снимает переменные и атрибут — холст возвращается к цвету и сетке', () => {
     const root = fakeRoot();
@@ -130,5 +203,78 @@ describe('readWallpaperBase: основа — тема, слой — слоя', 
   it('токены не прочитаны — color null (тинт не ставится, картинка показывается)', () => {
     const base = readWallpaperBase(() => '');
     assert.deepEqual(base, { color: null, in_layer: false });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Геометрия подложки: плекс минус док редактора (ошибка 45d0bbbc)
+// ---------------------------------------------------------------------------
+
+/** Тело CSS-правила по точному селектору (в теле нет вложенных фигурных скобок). */
+function cssRuleBody(css: string, selector: string): string | null {
+  const at = css.indexOf(selector);
+  if (at < 0) return null;
+  const open = css.indexOf('{', at);
+  const close = css.indexOf('}', open);
+  if (open < 0 || close < 0) return null;
+  return css.slice(open + 1, close);
+}
+
+/**
+ * Нарушения геометрии подложки холста (ошибка 45d0bbbc, ревизия требований
+ * e6d586d3 / элемента ef8112b0 от 2026-12-02):
+ *   • слой картинки не привязан к вьюпорту (`background-attachment: fixed`):
+ *     при fixed cover считается от ОКНА, а не от видимой области плекса, и не
+ *     пересчитывается при переносе/скрытии редактора и смене его размера;
+ *   • картинка заполняет коробку холста по `cover` с центрированием.
+ */
+export function plexGeometryProblems(css: string): string[] {
+  const problems: string[] = [];
+  const body = cssRuleBody(css, ":root[data-canvas-wallpaper='on'] .canvas");
+  if (body === null) {
+    problems.push("нет правила :root[data-canvas-wallpaper='on'] .canvas");
+    return problems;
+  }
+  const background = /background\s*:\s*([^;]+);/.exec(body)?.[1] ?? '';
+  if (background === '') {
+    problems.push('фон с картинкой: нет объявления background');
+    return problems;
+  }
+  if (!background.includes('var(--canvas-wallpaper-image)')) {
+    problems.push('фон с картинкой не показывает --canvas-wallpaper-image');
+  }
+  if (/\bfixed\b/.test(background)) {
+    problems.push(
+      'слой картинки привязан к вьюпорту (fixed): cover не считается от плекса ' +
+        'и не пересчитывается при изменениях раскладки редактора (ошибка 45d0bbbc)',
+    );
+  }
+  if (!/center\s*\/\s*cover\s+no-repeat/.test(background)) {
+    problems.push('картинка не заполняет коробку холста по center / cover');
+  }
+  return problems;
+}
+
+describe('геометрия подложки: плекс минус док редактора (ошибка 45d0bbbc)', () => {
+  const canvasCss = fs.readFileSync(
+    path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'styles', 'canvas.css'),
+    'utf8',
+  );
+
+  it('картинка живёт на коробке холста: cover от плекса, без привязки к вьюпорту', () => {
+    const problems = plexGeometryProblems(canvasCss);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('сторож краснеет на возврате background-attachment: fixed', () => {
+    const withFixed = canvasCss.replace(
+      'var(--canvas-wallpaper-image) center / cover no-repeat,',
+      'var(--canvas-wallpaper-image) center / cover no-repeat fixed,',
+    );
+    assert.notEqual(withFixed, canvasCss, 'мутация «вернули fixed» не применилась');
+    assert.ok(
+      plexGeometryProblems(withFixed).some((p) => p.includes('привязан к вьюпорту')),
+      'возврат fixed обязан краснить — иначе cover снова считается от окна',
+    );
   });
 });

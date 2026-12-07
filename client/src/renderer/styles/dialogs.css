@@ -231,6 +231,224 @@
   max-height: none;
 }
 
+/* --- Редактор сочетаний клавиш: группы и строки списка (задача 5d756190) ---
+   Заголовки групп крупнее строк действий примерно на 50%, с собственным фоном
+   (не только :hover) и сворачиваемые (компонент `lib/ui/collapsible`: общий
+   `.group-header`/`.group-title`/`.group-caret`); тело группы сдвинуто вправо —
+   визуальная вложенность (решение третьего среза 2026-11-28, п. 6 второго
+   среза). Текущая строка — класс `is-current` (общая конвенция списков), а не
+   инлайн-стиль; жирным показано пользовательское сочетание. */
+.shortcut-editor-group {
+  margin-top: var(--space-3);
+}
+
+.shortcut-editor-group:first-child {
+  margin-top: 0;
+}
+
+.shortcut-editor-group > .group-header {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+
+/* Строка 13px (`--font-size-s`); заголовок 20px — примерно +50%, требование
+   e3bfd7a2/п. 6 второго среза (раньше было 14px, всего +8%). */
+.shortcut-editor-group > .group-header .group-title {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Статический фон заголовка — `--surface-2`; наведение — третий уровень
+   поверхности `--surface-3` (решение заказчика 2026-11-28, четвёртый взгляд):
+   в светлой теме он темнее покоя, в тёмной — светлее, и в обоих режимах
+   отличается от `--bg-hover` (тот в тёмных темах совпадает с `--surface-2`).
+   Токен объявлен в `styles/tokens.css` как производная от темы. */
+.shortcut-editor-group > .group-header:hover {
+  background: var(--surface-3);
+}
+
+/* Текущий заголовок группы — та же подсветка, что у текущей строки списка
+   (ревизия 2026-11-28, п. 1: заголовки входят в стрелочную навигацию). */
+.shortcut-editor-group > .group-header.is-current {
+  background: var(--bg-active);
+}
+
+.shortcut-editor-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-left: var(--space-5);
+}
+
+/* Ряд поиска с массовыми кнопками: поле занимает свободное место, кнопки
+   стоят рядом (ревизия 2026-11-28, п. 3). */
+.shortcut-editor-toolbar .ui-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Строка действия — ДВУХСТРОЧНЫЙ контейнер (ревизия 2026-11-28, п. 2):
+   выделение и наведение принадлежат ему целиком, обе строки подсвечиваются
+   вместе. Внутри — первая строка (`-main`) и подстрока «также». */
+.shortcut-editor-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  font-size: var(--font-size-s);
+}
+
+.shortcut-editor-row:hover {
+  background: var(--bg-hover);
+}
+
+.shortcut-editor-row.is-current {
+  background: var(--bg-active);
+}
+
+.shortcut-editor-main {
+  width: 100%;
+}
+
+/* Название действия — одна строка с многоточием; полный текст дублируется
+   атрибутом `title`, чтобы обрезка не теряла информацию. */
+.shortcut-editor-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shortcut-editor-chord {
+  white-space: nowrap;
+}
+
+.shortcut-editor-chord--custom {
+  font-weight: var(--font-weight-bold);
+}
+
+/* Поле диалога записи сочетания (решение заказчика 2026-11-29): нажатая
+   комбинация показана моноширинным шрифтом по центру — как её увидит пользователь
+   в списке, и легко отличается от обычного ввода. */
+.shortcut-editor-capture-chord {
+  font-family: var(--user-font-mono);
+  text-align: center;
+}
+
+/* Вторая строка строки действия: «также: …» мелким шрифтом, без смешения с
+   основной комбинацией (`Ctrl++` и «также» — разные строки, п. 2).
+   Выравнивание — по ПРАВОМУ краю контейнера (решение заказчика 2026-11-29,
+   финальный взгляд): контейнер — flex-column, поэтому поперечная ось —
+   горизонталь, и прижимает подстроку `align-self: flex-end`; остальные
+   элементы ряда остаются по левому краю. */
+.shortcut-editor-also {
+  overflow: hidden;
+  align-self: flex-end;
+  color: var(--text-dim);
+  font-size: var(--font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Пометки затенения (требование e4e6f170, задача 74ebd295): отдельная строка
+   под «также». Носитель состояния — ТЕКСТ, приглушённый цвет лишь дополняет
+   его; каждая пометка идёт своей строкой по левому краю контейнера. */
+.shortcut-editor-shadow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--font-size-2xs);
+}
+
+/* Скрытая строка пометок обязана исчезать: браузерное `[hidden] { display: none }`
+   имеет user-agent-приоритет, и авторский `display: flex` выше его перебивает —
+   пустой flex-элемент остался бы в раскладке и добавлял по 2px к каждой строке
+   без затенений (грабля `.editor-tab[hidden]`/`button[hidden]`; замечание
+   приёмки к 74ebd295). */
+.shortcut-editor-shadow[hidden] {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- *
+ * Палитра команд (ТП «Палитра команд» 1f6dd64f, задача b2425b36).
+ * Строка повторяет ритм списков диалогов: название и действующее сочетание в
+ * одной строке, пометки состояния (недоступность контекста, затенение) — строкой
+ * ниже приглушённым текстом. Носитель состояния — ТЕКСТ, цвет лишь дополняет.
+ * Раскладка футера — существующий `.dialog-footer-with-error` («сообщение слева,
+ * кнопки справа»): подсказка клавиш и причина отказа стоят на его месте, второго
+ * класса под ту же роль нет.
+ * ---------------------------------------------------------------- */
+.command-palette-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.command-palette-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-s);
+  font-size: var(--font-size-s);
+}
+
+.command-palette-row:hover {
+  background: var(--bg-hover);
+}
+
+.command-palette-row.is-current {
+  background: var(--bg-active);
+}
+
+/* Недоступное в текущем контексте действие остаётся читаемым, но очевидно
+   вторичным: пометка контекста в строке проговаривает причину. */
+.command-palette-row[data-available='false'] .command-palette-title {
+  color: var(--text-dim);
+}
+
+.command-palette-main {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.command-palette-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-chord {
+  white-space: nowrap;
+}
+
+/* Пользовательское сочетание — жирным (решение заказчика 2026-12-05, ошибка
+   34a3bcc7): тот же признак `data-custom`, что у строки редактора сочетаний,
+   без текстовой пометки «изменено». */
+.command-palette-row[data-custom='true'] .command-palette-chord {
+  font-weight: var(--font-weight-bold);
+}
+
+.command-palette-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--font-size-2xs);
+}
+
+/* Пустая строка пометок не занимает места (см. грабли `.editor-tab[hidden]`). */
+.command-palette-notes[hidden] {
+  display: none;
+}
+
 /* Кнопки управления список — ниже обычной компактной кнопки (правило 12):
    ряд над списком не выглядит громоздко рядом с полем поиска. Правило общее
    для ВСЕХ рядов управления (не только внутри `.list-dialog-body`): таблицы
@@ -1138,66 +1356,4 @@ button.ui-btn--icon.trash-act {
 .badge.warn {
   background: var(--warn-soft);
   color: var(--warn-strong);
-}
-
-/* --- Диалог настройки сочетаний клавиш комментария (d534eb35, ТП1) --------- */
-/* Список команд: подпись слева, сочетание и кнопка сброса справа. Коллекция
- * строк обновляется reconcileKeyed (номер строки = команда). */
-.comment-hotkeys-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  height: 100%;
-  min-height: 0;
-}
-
-.comment-hotkeys-hint {
-  margin: 0;
-}
-
-.comment-hotkeys-list {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.comment-hotkeys-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-1) 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.comment-hotkeys-row:last-child {
-  border-bottom: none;
-}
-
-.comment-hotkeys-row__label {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.comment-hotkeys-row__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: 0 0 auto;
-}
-
-.comment-hotkeys-row__chord {
-  min-width: 8em;
-  font-family: var(--md-mono);
-}
-
-.comment-hotkeys-row--recording .comment-hotkeys-row__label {
-  color: var(--accent);
-}
-
-.comment-hotkeys-row--conflict .comment-hotkeys-row__chord {
-  border-color: var(--danger);
-  color: var(--danger);
 }

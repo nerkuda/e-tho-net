@@ -59,6 +59,7 @@ import {
   updateThoughtCustomView,
 } from '../domain/thought-custom-views-service.js';
 import { getEffectiveViewsForThought } from '../domain/thought-type-views-service.js';
+import { getThoughtType } from '../domain/thought-type-service.js';
 import { moveThoughtCustomViewToType } from '../domain/thought-view-transfer.js';
 import { parseViewCreateBody, parseViewUpdateBody } from './thought-type-views.js';
 
@@ -318,6 +319,7 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
             inherited: false,
             own_default: result.view.is_default,
           };
+          const ownerTypeCard = getThoughtType(ndb, result.type_id);
           return {
             result: result.view,
             events: [
@@ -336,6 +338,19 @@ export function createThoughtCustomViewsRoutes(deps: RouteDeps): FastifyPluginAs
                 data: { thought_type_id: result.type_id, view: created },
               },
             ],
+            // Ошибка f0e194a3: перенос создаёт отбор у типа — строка обновления
+            // типа-владельца (внетиповой источник не журналируется).
+            ...(ownerTypeCard === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought-type' as const,
+                      action: 'updated' as const,
+                      type: ownerTypeCard,
+                    },
+                  ],
+                }),
           };
         });
         sendSuccess(reply, moved satisfies CustomViewMoveToTypeResult, {

@@ -1,0 +1,367 @@
+{
+  "name": "bd8c04c7-collapse-markers-zoom",
+  "description": "Ошибка bd8c04c7 (0.17.1): маркеры сворачивания заголовков и списков пересчитываются при смене кегля комментария Ctrl+колесом. Стенд засеивает постоянный комментарий H1–H6 с длинным текстом и пункт с вложенным списком, затем в просмотре и в правке уменьшает кегль на 1 и 3 шага подряд, возвращает его увеличением и замеряет для каждого якоря величину «верх маркера − верх content-box якоря − кегль/2» (0 — правильно; шаг *-numbers печатает числа, шаг *-aligned проверяет |отклонение| ≤ 1px). В конце — повторный замер в просмотре после переключения языка сети на en. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.bd8c04c7-collapse-markers-zoom.scenario.json --out .tmp/bd8c04c7/out",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "seed-comment",
+      "api": {
+        "name": "seed-comment",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "# Уровень один bd8c04c7 с длинным заголовком, который на узкой панели обязательно переносится на вторую строку\n\nТекст раздела первого уровня достаточно длинный, чтобы занять несколько строк в узкой панели комментария и отодвинуть все следующие заголовки вниз по документу.\n\n## Уровень два bd8c04c7 с длинным заголовком для переноса\n\nТекст раздела второго уровня тоже длинный: он нужен, чтобы расстояние между якорями было заметным и ошибка положения маркера накапливалась от заголовка к заголовку.\n\n### Уровень три bd8c04c7 с длинным заголовком для переноса\n\nТекст раздела третьего уровня продолжает документ и сдвигает следующие якоря ещё ниже по вертикали.\n\n#### Уровень четыре bd8c04c7 с длинным заголовком для переноса\n\nТекст раздела четвёртого уровня продолжает документ и сдвигает следующие якоря ещё ниже по вертикали.\n\n##### Уровень пять bd8c04c7 с длинным заголовком для переноса\n\nТекст раздела пятого уровня продолжает документ и сдвигает последний якорь ещё ниже по вертикали.\n\n###### Уровень шесть bd8c04c7 с длинным заголовком для переноса\n\nТекст раздела шестого уровня продолжает документ и завершает его.\n\n- пункт с вложенным списком bd8c04c7\n  - вложенный пункт bd8c04c7\n"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "network-language-ru",
+      "api": {
+        "name": "network-language-ru",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}",
+        "body": {
+          "language": "ru"
+        },
+        "expression": "data.language"
+      },
+      "expect": "ru"
+    },
+    {
+      "name": "language-ru-live",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'ru'"
+    },
+    {
+      "name": "home-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-comment-owner",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "comment-view-visible",
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('Уровень один bd8c04c7') === true"
+    },
+    {
+      "name": "view-baseline-numbers",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { reason: 'нет хоста' };\n  const deltas = {};\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return null;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  for (let level = 1; level <= 6; level += 1) {\n    deltas['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  deltas.nested = check(listItem, 'n#1');\n  return { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n})()"
+    },
+    {
+      "name": "view-baseline-aligned",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { h1: false, h2: false, h3: false, h4: false, h5: false, h6: false, nested: false };\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return false;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.abs(btn.getBoundingClientRect().top - contentTop - target) <= 1;\n  };\n  const out = {};\n  for (let level = 1; level <= 6; level += 1) {\n    out['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  out.nested = check(listItem, 'n#1');\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "view-zoom-out-1",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field-view\");\n  if (!el) return false;\n  for (let i = 0; i < 1; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "view-zoom-1-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '12px'"
+    },
+    {
+      "name": "view-settle-1",
+      "waitFor": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return false;\n  const sig = [...host.querySelectorAll('.md-collapse-toggle')].map((b) => (b.getBoundingClientRect().top + ':' + b.style.top)).join(',') + '|' + [...host.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h) => h.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "view-zoom-1-numbers",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { reason: 'нет хоста' };\n  const deltas = {};\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return null;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  for (let level = 1; level <= 6; level += 1) {\n    deltas['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  deltas.nested = check(listItem, 'n#1');\n  return { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n})()"
+    },
+    {
+      "name": "view-zoom-1-aligned",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { h1: false, h2: false, h3: false, h4: false, h5: false, h6: false, nested: false };\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return false;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.abs(btn.getBoundingClientRect().top - contentTop - target) <= 1;\n  };\n  const out = {};\n  for (let level = 1; level <= 6; level += 1) {\n    out['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  out.nested = check(listItem, 'n#1');\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "view-zoom-out-2-more",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field-view\");\n  if (!el) return false;\n  for (let i = 0; i < 2; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "view-zoom-3-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '10px'"
+    },
+    {
+      "name": "view-settle-3",
+      "waitFor": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return false;\n  const sig = [...host.querySelectorAll('.md-collapse-toggle')].map((b) => (b.getBoundingClientRect().top + ':' + b.style.top)).join(',') + '|' + [...host.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h) => h.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "view-zoom-3-numbers",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { reason: 'нет хоста' };\n  const deltas = {};\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return null;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  for (let level = 1; level <= 6; level += 1) {\n    deltas['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  deltas.nested = check(listItem, 'n#1');\n  return { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n})()"
+    },
+    {
+      "name": "view-zoom-3-aligned",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { h1: false, h2: false, h3: false, h4: false, h5: false, h6: false, nested: false };\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return false;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.abs(btn.getBoundingClientRect().top - contentTop - target) <= 1;\n  };\n  const out = {};\n  for (let level = 1; level <= 6; level += 1) {\n    out['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  out.nested = check(listItem, 'n#1');\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "view-zoom-in-3",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field-view\");\n  if (!el) return false;\n  for (let i = 0; i < 3; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "view-back-13-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '13px'"
+    },
+    {
+      "name": "view-settle-back",
+      "waitFor": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return false;\n  const sig = [...host.querySelectorAll('.md-collapse-toggle')].map((b) => (b.getBoundingClientRect().top + ':' + b.style.top)).join(',') + '|' + [...host.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h) => h.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "view-back-numbers",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { reason: 'нет хоста' };\n  const deltas = {};\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return null;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  for (let level = 1; level <= 6; level += 1) {\n    deltas['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  deltas.nested = check(listItem, 'n#1');\n  return { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n})()"
+    },
+    {
+      "name": "view-back-aligned",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { h1: false, h2: false, h3: false, h4: false, h5: false, h6: false, nested: false };\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return false;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.abs(btn.getBoundingClientRect().top - contentTop - target) <= 1;\n  };\n  const out = {};\n  for (let level = 1; level <= 6; level += 1) {\n    out['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  out.nested = check(listItem, 'n#1');\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "enter-edit",
+      "click": "[data-action=\"edit\"]"
+    },
+    {
+      "name": "edit-mode",
+      "waitFor": "document.querySelector('.md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "edit-baseline-numbers",
+      "probe": "(async () => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return { reason: 'нет редактора' };\n  const words = ['один', 'два', 'три', 'четыре', 'пять', 'шесть'];\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const gutterSig = () => [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const settle = async () => {\n    let prev = '';\n    for (let i = 0; i < 30; i += 1) {\n      await sleep(40);\n      const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + gutterSig();\n      if (sig === prev) return;\n      prev = sig;\n    }\n  };\n  const lines = () => [...root.querySelectorAll('.cm-line')];\n  const content = root.querySelector('.cm-content');\n  const scrollParent = (() => {\n    let el = content ? content.parentElement : null;\n    while (el) {\n      const style = getComputedStyle(el);\n      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;\n      el = el.parentElement;\n    }\n    return null;\n  })();\n  const scrollStep = async (dir) => {\n    if (scrollParent) scrollParent.scrollTop += dir * Math.max(80, scrollParent.clientHeight * 0.6);\n    await settle();\n  };\n  if (content) {\n    content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    content.dispatchEvent(new KeyboardEvent('keyup', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    await settle();\n  }\n  const waitLine = async (needle) => {\n    for (let i = 0; i < 20; i += 1) {\n      const found = lines().find((l) => (l.textContent || '').includes(needle));\n      if (found) return found;\n      await scrollStep(1);\n    }\n    return lines().find((l) => (l.textContent || '').includes(needle)) ?? null;\n  };\n  const measureLine = (line, id) => {\n    const btn = root.querySelector('.cm-md-collapse-gutter .md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!line || !btn) return null;\n    const style = getComputedStyle(line);\n    const contentTop = line.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  const deltas = {};\n  for (let level = 1; level <= 6; level += 1) {\n    const line = await waitLine('Уровень ' + words[level - 1] + ' bd8c04c7');\n    if (!line) { deltas['h' + level] = null; continue; }\n    line.scrollIntoView({ block: 'center' });\n    await settle();\n    deltas['h' + level] = measureLine(line, 'h' + level + '#1');\n  }\n  const nestedLine = await waitLine('пункт с вложенным списком bd8c04c7');\n  if (nestedLine) {\n    nestedLine.scrollIntoView({ block: 'center' });\n    await settle();\n  }\n  deltas.nested = nestedLine ? measureLine(nestedLine, 'n#1') : null;\n  const result = { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n  globalThis.__bd8c04c7deltas = result;\n  return result;\n})()"
+    },
+    {
+      "name": "edit-baseline-aligned",
+      "probe": "(() => {\n  const stored = globalThis.__bd8c04c7deltas;\n  const deltas = stored?.deltas ?? {};\n  const out = {};\n  for (const id of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'nested']) {\n    out[id] = typeof deltas[id] === 'number' && Math.abs(deltas[id]) <= 1;\n  }\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "edit-zoom-out-1",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field--editing .cm-content\");\n  if (!el) return false;\n  for (let i = 0; i < 1; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "edit-zoom-1-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '12px'"
+    },
+    {
+      "name": "edit-settle-1",
+      "waitFor": "(() => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return false;\n  const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "edit-zoom-1-numbers",
+      "probe": "(async () => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return { reason: 'нет редактора' };\n  const words = ['один', 'два', 'три', 'четыре', 'пять', 'шесть'];\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const gutterSig = () => [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const settle = async () => {\n    let prev = '';\n    for (let i = 0; i < 30; i += 1) {\n      await sleep(40);\n      const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + gutterSig();\n      if (sig === prev) return;\n      prev = sig;\n    }\n  };\n  const lines = () => [...root.querySelectorAll('.cm-line')];\n  const content = root.querySelector('.cm-content');\n  const scrollParent = (() => {\n    let el = content ? content.parentElement : null;\n    while (el) {\n      const style = getComputedStyle(el);\n      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;\n      el = el.parentElement;\n    }\n    return null;\n  })();\n  const scrollStep = async (dir) => {\n    if (scrollParent) scrollParent.scrollTop += dir * Math.max(80, scrollParent.clientHeight * 0.6);\n    await settle();\n  };\n  if (content) {\n    content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    content.dispatchEvent(new KeyboardEvent('keyup', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    await settle();\n  }\n  const waitLine = async (needle) => {\n    for (let i = 0; i < 20; i += 1) {\n      const found = lines().find((l) => (l.textContent || '').includes(needle));\n      if (found) return found;\n      await scrollStep(1);\n    }\n    return lines().find((l) => (l.textContent || '').includes(needle)) ?? null;\n  };\n  const measureLine = (line, id) => {\n    const btn = root.querySelector('.cm-md-collapse-gutter .md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!line || !btn) return null;\n    const style = getComputedStyle(line);\n    const contentTop = line.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  const deltas = {};\n  for (let level = 1; level <= 6; level += 1) {\n    const line = await waitLine('Уровень ' + words[level - 1] + ' bd8c04c7');\n    if (!line) { deltas['h' + level] = null; continue; }\n    line.scrollIntoView({ block: 'center' });\n    await settle();\n    deltas['h' + level] = measureLine(line, 'h' + level + '#1');\n  }\n  const nestedLine = await waitLine('пункт с вложенным списком bd8c04c7');\n  if (nestedLine) {\n    nestedLine.scrollIntoView({ block: 'center' });\n    await settle();\n  }\n  deltas.nested = nestedLine ? measureLine(nestedLine, 'n#1') : null;\n  const result = { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n  globalThis.__bd8c04c7deltas = result;\n  return result;\n})()"
+    },
+    {
+      "name": "edit-zoom-1-aligned",
+      "probe": "(() => {\n  const stored = globalThis.__bd8c04c7deltas;\n  const deltas = stored?.deltas ?? {};\n  const out = {};\n  for (const id of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'nested']) {\n    out[id] = typeof deltas[id] === 'number' && Math.abs(deltas[id]) <= 1;\n  }\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "edit-zoom-out-2-more",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field--editing .cm-content\");\n  if (!el) return false;\n  for (let i = 0; i < 2; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "edit-zoom-3-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '10px'"
+    },
+    {
+      "name": "edit-settle-3",
+      "waitFor": "(() => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return false;\n  const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "edit-zoom-3-numbers",
+      "probe": "(async () => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return { reason: 'нет редактора' };\n  const words = ['один', 'два', 'три', 'четыре', 'пять', 'шесть'];\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const gutterSig = () => [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const settle = async () => {\n    let prev = '';\n    for (let i = 0; i < 30; i += 1) {\n      await sleep(40);\n      const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + gutterSig();\n      if (sig === prev) return;\n      prev = sig;\n    }\n  };\n  const lines = () => [...root.querySelectorAll('.cm-line')];\n  const content = root.querySelector('.cm-content');\n  const scrollParent = (() => {\n    let el = content ? content.parentElement : null;\n    while (el) {\n      const style = getComputedStyle(el);\n      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;\n      el = el.parentElement;\n    }\n    return null;\n  })();\n  const scrollStep = async (dir) => {\n    if (scrollParent) scrollParent.scrollTop += dir * Math.max(80, scrollParent.clientHeight * 0.6);\n    await settle();\n  };\n  if (content) {\n    content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    content.dispatchEvent(new KeyboardEvent('keyup', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    await settle();\n  }\n  const waitLine = async (needle) => {\n    for (let i = 0; i < 20; i += 1) {\n      const found = lines().find((l) => (l.textContent || '').includes(needle));\n      if (found) return found;\n      await scrollStep(1);\n    }\n    return lines().find((l) => (l.textContent || '').includes(needle)) ?? null;\n  };\n  const measureLine = (line, id) => {\n    const btn = root.querySelector('.cm-md-collapse-gutter .md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!line || !btn) return null;\n    const style = getComputedStyle(line);\n    const contentTop = line.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  const deltas = {};\n  for (let level = 1; level <= 6; level += 1) {\n    const line = await waitLine('Уровень ' + words[level - 1] + ' bd8c04c7');\n    if (!line) { deltas['h' + level] = null; continue; }\n    line.scrollIntoView({ block: 'center' });\n    await settle();\n    deltas['h' + level] = measureLine(line, 'h' + level + '#1');\n  }\n  const nestedLine = await waitLine('пункт с вложенным списком bd8c04c7');\n  if (nestedLine) {\n    nestedLine.scrollIntoView({ block: 'center' });\n    await settle();\n  }\n  deltas.nested = nestedLine ? measureLine(nestedLine, 'n#1') : null;\n  const result = { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n  globalThis.__bd8c04c7deltas = result;\n  return result;\n})()"
+    },
+    {
+      "name": "edit-zoom-3-aligned",
+      "probe": "(() => {\n  const stored = globalThis.__bd8c04c7deltas;\n  const deltas = stored?.deltas ?? {};\n  const out = {};\n  for (const id of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'nested']) {\n    out[id] = typeof deltas[id] === 'number' && Math.abs(deltas[id]) <= 1;\n  }\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "edit-zoom-in-3",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field--editing .cm-content\");\n  if (!el) return false;\n  for (let i = 0; i < 3; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "edit-back-13-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '13px'"
+    },
+    {
+      "name": "edit-settle-back",
+      "waitFor": "(() => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return false;\n  const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "edit-back-numbers",
+      "probe": "(async () => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return { reason: 'нет редактора' };\n  const words = ['один', 'два', 'три', 'четыре', 'пять', 'шесть'];\n  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n  const gutterSig = () => [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const settle = async () => {\n    let prev = '';\n    for (let i = 0; i < 30; i += 1) {\n      await sleep(40);\n      const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') + '|' + gutterSig();\n      if (sig === prev) return;\n      prev = sig;\n    }\n  };\n  const lines = () => [...root.querySelectorAll('.cm-line')];\n  const content = root.querySelector('.cm-content');\n  const scrollParent = (() => {\n    let el = content ? content.parentElement : null;\n    while (el) {\n      const style = getComputedStyle(el);\n      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1) return el;\n      el = el.parentElement;\n    }\n    return null;\n  })();\n  const scrollStep = async (dir) => {\n    if (scrollParent) scrollParent.scrollTop += dir * Math.max(80, scrollParent.clientHeight * 0.6);\n    await settle();\n  };\n  if (content) {\n    content.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    content.dispatchEvent(new KeyboardEvent('keyup', { key: 'Home', code: 'Home', keyCode: 36, ctrlKey: true, bubbles: true, cancelable: true }));\n    await settle();\n  }\n  const waitLine = async (needle) => {\n    for (let i = 0; i < 20; i += 1) {\n      const found = lines().find((l) => (l.textContent || '').includes(needle));\n      if (found) return found;\n      await scrollStep(1);\n    }\n    return lines().find((l) => (l.textContent || '').includes(needle)) ?? null;\n  };\n  const measureLine = (line, id) => {\n    const btn = root.querySelector('.cm-md-collapse-gutter .md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!line || !btn) return null;\n    const style = getComputedStyle(line);\n    const contentTop = line.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  const deltas = {};\n  for (let level = 1; level <= 6; level += 1) {\n    const line = await waitLine('Уровень ' + words[level - 1] + ' bd8c04c7');\n    if (!line) { deltas['h' + level] = null; continue; }\n    line.scrollIntoView({ block: 'center' });\n    await settle();\n    deltas['h' + level] = measureLine(line, 'h' + level + '#1');\n  }\n  const nestedLine = await waitLine('пункт с вложенным списком bd8c04c7');\n  if (nestedLine) {\n    nestedLine.scrollIntoView({ block: 'center' });\n    await settle();\n  }\n  deltas.nested = nestedLine ? measureLine(nestedLine, 'n#1') : null;\n  const result = { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n  globalThis.__bd8c04c7deltas = result;\n  return result;\n})()"
+    },
+    {
+      "name": "edit-back-aligned",
+      "probe": "(() => {\n  const stored = globalThis.__bd8c04c7deltas;\n  const deltas = stored?.deltas ?? {};\n  const out = {};\n  for (const id of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'nested']) {\n    out[id] = typeof deltas[id] === 'number' && Math.abs(deltas[id]) <= 1;\n  }\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "exit-edit",
+      "click": "[data-action=\"save\"]"
+    },
+    {
+      "name": "back-to-view",
+      "waitFor": "document.querySelector('.md-field--editing') === null && document.querySelector('.ui-comment .md-field-view') !== null"
+    },
+    {
+      "name": "network-language-en",
+      "api": {
+        "name": "network-language-en",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}",
+        "body": {
+          "language": "en"
+        },
+        "expression": "data.language"
+      },
+      "expect": "en"
+    },
+    {
+      "name": "language-en-live",
+      "timeout": 20000,
+      "waitFor": "document.documentElement.lang === 'en' && document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('Уровень один bd8c04c7') === true"
+    },
+    {
+      "name": "en-zoom-out-1",
+      "eval": "(() => {\n  const el = document.querySelector(\".md-field-view\");\n  if (!el) return false;\n  for (let i = 0; i < 1; i += 1) el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: 100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "en-zoom-1-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '12px'"
+    },
+    {
+      "name": "en-settle",
+      "waitFor": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return false;\n  const sig = [...host.querySelectorAll('.md-collapse-toggle')].map((b) => (b.getBoundingClientRect().top + ':' + b.style.top)).join(',') + '|' + [...host.querySelectorAll('h1,h2,h3,h4,h5,h6')].map((h) => h.getBoundingClientRect().top.toFixed(1)).join(',');\n  const st = (globalThis.__etnZoomState ??= { sig: '', since: 0 });\n  if (st.sig !== sig) { st.sig = sig; st.since = performance.now(); return false; }\n  return performance.now() - st.since > 200;\n})()"
+    },
+    {
+      "name": "en-zoom-1-numbers",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { reason: 'нет хоста' };\n  const deltas = {};\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return null;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.round((btn.getBoundingClientRect().top - contentTop - target) * 100) / 100;\n  };\n  for (let level = 1; level <= 6; level += 1) {\n    deltas['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  deltas.nested = check(listItem, 'n#1');\n  return { deltas, base: getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim(), lang: document.documentElement.lang };\n})()"
+    },
+    {
+      "name": "en-zoom-1-aligned",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { h1: false, h2: false, h3: false, h4: false, h5: false, h6: false, nested: false };\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return false;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    return Math.abs(btn.getBoundingClientRect().top - contentTop - target) <= 1;\n  };\n  const out = {};\n  for (let level = 1; level <= 6; level += 1) {\n    out['h' + level] = check(host.querySelector('h' + level), 'h' + level + '#1');\n  }\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  out.nested = check(listItem, 'n#1');\n  return out;\n})()",
+      "expect": {
+        "h1": true,
+        "h2": true,
+        "h3": true,
+        "h4": true,
+        "h5": true,
+        "h6": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "cleanup-language",
+      "api": {
+        "name": "cleanup-language",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}",
+        "body": {
+          "language": null
+        },
+        "expression": "data.language"
+      },
+      "expect": null
+    }
+  ]
+}

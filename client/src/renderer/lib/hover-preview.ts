@@ -81,6 +81,8 @@ import { resolveWikiLinksInDom, searchLegacyWikiTarget } from '../editor/wiki-li
 import { currentScreenPair, isCurrentScreenPair, type ScreenPair } from '../screens/tabs/tab-state.js';
 import { store } from '../state.js';
 import { imageOwnsCtrlPreview } from './zoom-anchor.js';
+import { binding, defineKeyContext, pushKeyContext, type KeyCommandHandler } from './keymap.js';
+import { registerHoverPreviewActions } from './action-registry.js';
 import { t } from './i18n.js';
 
 /** Grace delay before closing the whole chain once the cursor leaves it, ms
@@ -1044,7 +1046,20 @@ function tryScheduleOpen(candidate: HTMLElement): void {
   openScheduler.schedule(candidate);
 }
 
+/**
+ * Показать предпросмотр содержимого триггера ПО КОМАНДЕ (задача 8572ef40,
+ * требование 37e4e6ab): тот же движок и та же цепочка, что у Ctrl+наведения,
+ * но без задержки — команда уже является намерением пользователя. Триггер без
+ * резолвера или без содержимого попап не открывает (общее правило движка).
+ */
+export function openHoverPreviewFor(trigger: HTMLElement): Promise<void> {
+  return doOpen(trigger, depthFor(trigger));
+}
+
 let initialized = false;
+
+/** Контекст клавиатуры движка предпросмотра (записи реестра `hoverPreview.*`). */
+const HOVER_PREVIEW_CONTEXT_ID = 'hover-preview';
 
 /** Installs the document-level hover-preview engine (idempotent; called once
  *  from boot, alongside `initImageZoom`). */
@@ -1115,12 +1130,14 @@ export function initHoverPreview(): void {
   // `Escape` closing the topmost popup, scroll-outside closing and window-blur
   // closing are the shared component's job (`openPopover`); here Escape only
   // cancels a still-pending debounced open.
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      cancelPendingOpen();
-      return;
-    }
-    if (event.key !== 'Control') return;
+  //
+  // Клавиатура движка — привязки контекста диспетчера (записи реестра
+  // `hoverPreview.*`, задача 103d39f5). Жест Ctrl обрабатывается целиком здесь:
+  // событие модификатора не даёт диспетчеру ни одного сочетания, его приносит
+  // `gesture`-привязка. Обработчики возвращают `false` — тот же жест слушает
+  // и лупа (`imageZoom.show`): уступку точки решает общий предикат
+  // `zoom-anchor.ts` (ошибка d0338c48), поэтому жест нельзя «забирать».
+  const onCtrlPressed: KeyCommandHandler = () => {
     const at = document.elementFromPoint(mouseX, mouseY);
     // Курсор уже лежит на картинке-иконке облачка — mousemove не сработает.
     // Точку забирает лупа, поэтому превью комментария закрывается сразу:
@@ -1129,16 +1146,34 @@ export function initHoverPreview(): void {
     if (imageOwnsCtrlPreview(at)) {
       abandonPendingOpen();
       if (pictureTakesOverPoint(true, rootTrigger, at)) closeChain();
-      return;
+      return false;
     }
     const candidate = at instanceof Element ? at.closest<HTMLElement>('[data-hp-kind]') : null;
     if (candidate !== null) tryScheduleOpen(candidate);
-  });
-  document.addEventListener('keyup', (event) => {
+    return false;
+  };
+  const onCtrlReleased: KeyCommandHandler = () => {
     // Releasing Ctrl only cancels a not-yet-opened popup (the debounce is
     // still pending) — an already-open chain is unaffected (task spec).
-    if (event.key === 'Control') cancelPendingOpen();
+    cancelPendingOpen();
+    return false;
+  };
+  const onCancel: KeyCommandHandler = () => {
+    cancelPendingOpen();
+    // `false` — нажатие остаётся слоям выше: Escape показанного попапа
+    // разрешает общий реестр всплывающих слоёв.
+    return false;
+  };
+  registerHoverPreviewActions();
+  defineKeyContext({
+    id: HOVER_PREVIEW_CONTEXT_ID,
+    bindings: [
+      binding('hoverPreview.show', onCtrlPressed),
+      binding('hoverPreview.hide', onCtrlReleased),
+      binding('hoverPreview.cancel', onCancel),
+    ],
   });
+  pushKeyContext(HOVER_PREVIEW_CONTEXT_ID);
 
   // Нажатие ЛЮБОЙ кнопки мыши отменяет ещё не открывшийся предпросмотр
   // (ошибка 34e61b47): Ctrl+click по триггеру (эллипс облачка, ссылка,

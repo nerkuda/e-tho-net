@@ -1,0 +1,220 @@
+{
+  "name": "0dbe8af0-caret-ring-wallpaper",
+  "description": "Задача 0dbe8af0 (ТП 5, замечание заказчика №9): рамка каретки на экране с фоновой картинкой. Стенд: светлая тема retronotes и тёмная current с загруженной картинкой и активным слоем с насыщенным фоном; --layer-focus-ring-screen обязан читаться (≥ 3 : 1) и на фактических подложках (--surface, --surface-2, --layer-bg), и на композите «вуаль --wallpaper-screen-tint над поверхностью». Вуаль берётся из фактической CSS-переменной, контраст считается в странице по WCAG.",
+  "timeout": 300000,
+  "texts": {
+    "userMenuTitle": {
+      "ru": "Меню пользователя",
+      "en": "User menu"
+    },
+    "userMenuSettings": {
+      "ru": "Настройки",
+      "en": "Settings"
+    },
+    "settingsAppearanceSection": {
+      "ru": "Оформление",
+      "en": "Appearance"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "upload-light-wallpaper",
+      "probe": "(async () => { const c = document.createElement('canvas'); c.width = 320; c.height = 180; const ctx = c.getContext('2d'); const g = ctx.createLinearGradient(0, 0, 320, 180); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#e6e6e6'); ctx.fillStyle = g; ctx.fillRect(0, 0, 320, 180); const dataUrl = c.toDataURL('image/jpeg', 0.85); const state = await window.etn.me.uploadWallpaper({ networkId: '{{networkId}}', data_base64: dataUrl.slice(dataUrl.indexOf(',') + 1), mime_type: 'image/jpeg', meta: { width: 320, height: 180, avg_luminance: 0.94 } }); return state.status; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "reload-after-wallpaper",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-after-wallpaper",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-network-open",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "canvas-wallpaper-on",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.documentElement.getAttribute('data-canvas-wallpaper') === 'on'"
+    },
+    {
+      "name": "create-layer",
+      "probe": "(async () => { const created = await window.etn.layers.create('{{networkId}}', { title: 'Проба кольца', colors: { focus_stripe: { dark: '#ffff00', light: '#ffd1dc' }, background: { dark: '#ff4747', light: '#ff4747' } } }); await window.etn.layers.select('{{networkId}}', created.id); return created.id; })()"
+    },
+    {
+      "name": "layer-and-veil-ready",
+      "timeout": 25000,
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--layer-bg').trim() !== '' && getComputedStyle(document.documentElement).getPropertyValue('--wallpaper-screen-tint').trim() !== ''"
+    },
+    {
+      "name": "open-user-menu-light",
+      "click": "button[title^='{{text:userMenuTitle}}'], .top-right button"
+    },
+    {
+      "name": "user-menu-light-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "open-settings-light",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-light-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "appearance-light",
+      "eval": "(() => { const nav = Array.from(document.querySelectorAll('.settings-nav-item')).find((e) => (e.textContent || '').trim() === '{{text:settingsAppearanceSection}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "theme-retronotes-light-selected",
+      "probe": "(() => { const s = Array.from(document.querySelectorAll('.settings-section select')).find((x) => Array.from(x.options).some((o) => o.value === 'retronotes')); if (s === undefined) throw new Error('theme select not found'); s.value = 'retronotes'; s.dispatchEvent(new Event('change', { bubbles: true })); const r = document.querySelector('input[name=\"settings-ui-mode\"][value=\"light\"]'); if (r === null) throw new Error('light mode radio not found'); r.click(); return s.value + '|' + r.checked; })()",
+      "expect": "retronotes|true"
+    },
+    {
+      "name": "apply-light-theme",
+      "eval": "(() => { const buttons = document.querySelectorAll('.settings-footer-buttons button'); if (!buttons[0]) throw new Error('нет кнопки «Применить»'); buttons[0].click(); return true; })()"
+    },
+    {
+      "name": "apply-light-settled",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.settings-footer-buttons button')[0].disabled === true"
+    },
+    {
+      "name": "close-settings-light",
+      "key": "Escape"
+    },
+    {
+      "name": "settings-light-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "retronotes-light-applied",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.dataset.theme === 'retronotes' && document.documentElement.dataset.mode === 'light'"
+    },
+    {
+      "name": "ring-contrast-retronotes-light",
+      "probe": "(() => { const parse = (value) => { const raw = String(value).trim().toLowerCase(); if (raw.startsWith('#')) { const hex = raw.slice(1); const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex; return { rgb: [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)), alpha: 1 }; } const m = /rgba?\\(([^)]+)\\)/.exec(raw); if (m === null) return null; const parts = m[1].split(',').map((p) => Number(p.trim())); return { rgb: parts.slice(0, 3), alpha: parts.length === 4 ? parts[3] : 1 }; }; const mix = (top, bottom) => top.rgb.map((c, i) => Math.round(top.alpha * c + (1 - top.alpha) * bottom.rgb[i])); const lum = (rgb) => { const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]); }; const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }; const root = getComputedStyle(document.documentElement); const v = (name) => root.getPropertyValue(name).trim(); const tint = parse(v('--wallpaper-screen-tint')); const ring = parse(v('--layer-focus-ring-screen')); if (ring === null) return { theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode, wallpaper: document.documentElement.getAttribute('data-canvas-wallpaper'), ok_real: false, ok_veil: false }; const facts = ['--surface', '--surface-2', '--layer-bg'].map((name) => { const base = parse(v(name)); return { real: ratio(ring.rgb, base.rgb), veil: tint === null ? null : ratio(ring.rgb, mix(tint, base)) }; }); const real = facts.map((f) => f.real); const veil = facts.filter((f) => f.veil !== null).map((f) => f.veil); return { theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode, wallpaper: document.documentElement.getAttribute('data-canvas-wallpaper'), ok_real: Math.min(...real) >= 3, ok_veil: veil.length > 0 && Math.min(...veil) >= 3 }; })()",
+      "expect": {
+        "theme": "retronotes",
+        "mode": "light",
+        "wallpaper": "on",
+        "ok_real": true,
+        "ok_veil": true
+      }
+    },
+    {
+      "name": "ring-facts-retronotes-light",
+      "probe": "(() => { const parse = (value) => { const raw = String(value).trim().toLowerCase(); if (raw.startsWith('#')) { const hex = raw.slice(1); const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex; return { rgb: [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)), alpha: 1 }; } const m = /rgba?\\(([^)]+)\\)/.exec(raw); if (m === null) return null; const parts = m[1].split(',').map((p) => Number(p.trim())); return { rgb: parts.slice(0, 3), alpha: parts.length === 4 ? parts[3] : 1 }; }; const mix = (top, bottom) => top.rgb.map((c, i) => Math.round(top.alpha * c + (1 - top.alpha) * bottom.rgb[i])); const lum = (rgb) => { const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]); }; const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }; const root = getComputedStyle(document.documentElement); const v = (name) => root.getPropertyValue(name).trim(); const tint = parse(v('--wallpaper-screen-tint')); const ring = parse(v('--layer-focus-ring-screen')); const facts = ['--surface', '--surface-2', '--layer-bg'].map((name) => { const base = parse(v(name)); return { name, real: Math.round(ratio(ring.rgb, base.rgb) * 100) / 100, veil: tint === null ? null : Math.round(ratio(ring.rgb, mix(tint, base)) * 100) / 100 }; }); return { ring: v('--layer-focus-ring-screen'), tint: v('--wallpaper-screen-tint'), layer_bg: v('--layer-bg'), surface: v('--surface'), surface2: v('--surface-2'), facts }; })()"
+    },
+    {
+      "name": "open-user-menu-dark",
+      "click": "button[title^='{{text:userMenuTitle}}'], .top-right button"
+    },
+    {
+      "name": "user-menu-dark-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "open-settings-dark",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:userMenuSettings}}'); if (row === undefined) throw new Error('settings menu item not found'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "settings-dark-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .settings-nav-item') !== null"
+    },
+    {
+      "name": "appearance-dark",
+      "eval": "(() => { const nav = Array.from(document.querySelectorAll('.settings-nav-item')).find((e) => (e.textContent || '').trim() === '{{text:settingsAppearanceSection}}'); if (nav === undefined) throw new Error('appearance section not found'); nav.click(); return true; })()"
+    },
+    {
+      "name": "theme-current-dark-selected",
+      "probe": "(() => { const s = Array.from(document.querySelectorAll('.settings-section select')).find((x) => Array.from(x.options).some((o) => o.value === 'current')); if (s === undefined) throw new Error('theme select not found'); s.value = 'current'; s.dispatchEvent(new Event('change', { bubbles: true })); const r = document.querySelector('input[name=\"settings-ui-mode\"][value=\"dark\"]'); if (r === null) throw new Error('dark mode radio not found'); r.click(); return s.value + '|' + r.checked; })()",
+      "expect": "current|true"
+    },
+    {
+      "name": "apply-dark-theme",
+      "eval": "(() => { const buttons = document.querySelectorAll('.settings-footer-buttons button'); if (!buttons[0]) throw new Error('нет кнопки «Применить»'); buttons[0].click(); return true; })()"
+    },
+    {
+      "name": "apply-dark-settled",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.settings-footer-buttons button')[0].disabled === true"
+    },
+    {
+      "name": "close-settings-dark",
+      "key": "Escape"
+    },
+    {
+      "name": "settings-dark-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "current-dark-applied",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.dataset.theme === 'current' && document.documentElement.dataset.mode === 'dark'"
+    },
+    {
+      "name": "ring-contrast-current-dark",
+      "probe": "(() => { const parse = (value) => { const raw = String(value).trim().toLowerCase(); if (raw.startsWith('#')) { const hex = raw.slice(1); const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex; return { rgb: [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)), alpha: 1 }; } const m = /rgba?\\(([^)]+)\\)/.exec(raw); if (m === null) return null; const parts = m[1].split(',').map((p) => Number(p.trim())); return { rgb: parts.slice(0, 3), alpha: parts.length === 4 ? parts[3] : 1 }; }; const mix = (top, bottom) => top.rgb.map((c, i) => Math.round(top.alpha * c + (1 - top.alpha) * bottom.rgb[i])); const lum = (rgb) => { const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]); }; const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }; const root = getComputedStyle(document.documentElement); const v = (name) => root.getPropertyValue(name).trim(); const tint = parse(v('--wallpaper-screen-tint')); const ring = parse(v('--layer-focus-ring-screen')); if (ring === null) return { theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode, wallpaper: document.documentElement.getAttribute('data-canvas-wallpaper'), ok_real: false, ok_veil: false }; const facts = ['--surface', '--surface-2', '--layer-bg'].map((name) => { const base = parse(v(name)); return { real: ratio(ring.rgb, base.rgb), veil: tint === null ? null : ratio(ring.rgb, mix(tint, base)) }; }); const real = facts.map((f) => f.real); const veil = facts.filter((f) => f.veil !== null).map((f) => f.veil); return { theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode, wallpaper: document.documentElement.getAttribute('data-canvas-wallpaper'), ok_real: Math.min(...real) >= 3, ok_veil: veil.length > 0 && Math.min(...veil) >= 3 }; })()",
+      "expect": {
+        "theme": "current",
+        "mode": "dark",
+        "wallpaper": "on",
+        "ok_real": true,
+        "ok_veil": true
+      }
+    },
+    {
+      "name": "ring-facts-current-dark",
+      "probe": "(() => { const parse = (value) => { const raw = String(value).trim().toLowerCase(); if (raw.startsWith('#')) { const hex = raw.slice(1); const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex; return { rgb: [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)), alpha: 1 }; } const m = /rgba?\\(([^)]+)\\)/.exec(raw); if (m === null) return null; const parts = m[1].split(',').map((p) => Number(p.trim())); return { rgb: parts.slice(0, 3), alpha: parts.length === 4 ? parts[3] : 1 }; }; const mix = (top, bottom) => top.rgb.map((c, i) => Math.round(top.alpha * c + (1 - top.alpha) * bottom.rgb[i])); const lum = (rgb) => { const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]); }; const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }; const root = getComputedStyle(document.documentElement); const v = (name) => root.getPropertyValue(name).trim(); const tint = parse(v('--wallpaper-screen-tint')); const ring = parse(v('--layer-focus-ring-screen')); const facts = ['--surface', '--surface-2', '--layer-bg'].map((name) => { const base = parse(v(name)); return { name, real: Math.round(ratio(ring.rgb, base.rgb) * 100) / 100, veil: tint === null ? null : Math.round(ratio(ring.rgb, mix(tint, base)) * 100) / 100 }; }); return { ring: v('--layer-focus-ring-screen'), tint: v('--wallpaper-screen-tint'), layer_bg: v('--layer-bg'), surface: v('--surface'), surface2: v('--surface-2'), facts }; })()"
+    }
+  ]
+}

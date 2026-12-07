@@ -1,0 +1,222 @@
+{
+  "name": "1ddc47cd-prompt-dialog-enter",
+  "description": "Задача 1ddc47cd / требование c33960cd: подтверждение модального диалога — Ctrl+Enter, Enter в однострочном поле promptDialog не подтверждает и не закрывает диалог; Esc — отмена без применения; клик по подложке диалог не закрывает; многострочное поле Enter сохраняет как перевод строки. Полка публикаций создаётся только по Ctrl+Enter.",
+  "timeout": 240000,
+  "texts": {
+    "newShelfHint": {
+      "ru": "Создать новую полку",
+      "en": "Create a new shelf",
+      "zh": "创建新书架"
+    },
+    "viewPublications": {
+      "ru": "Публикации",
+      "en": "Publications",
+      "zh": "出版物"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "open-publications",
+      "click": ".toolbar [title=\"{{text:viewPublications}}\"]"
+    },
+    {
+      "name": "publications-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.pub-toolbar') !== null && document.querySelector('.publications-host')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "diag-publications",
+      "probe": "(() => { const host = document.querySelector('.publications-host'); return { has_host: host !== null, hidden: host?.classList.contains('hidden') ?? null, has_toolbar: document.querySelector('.pub-toolbar') !== null, tabs: [...document.querySelectorAll('button.view-tab')].map((b) => b.title) }; })()"
+    },
+    {
+      "name": "shelf-baseline",
+      "eval": "(async () => { const shelves = await window.etn.publications.listShelves('{{networkId}}'); localStorage.setItem('probe.shelfBase', String(shelves.length)); localStorage.setItem('probe.shelfTitles', JSON.stringify(shelves.map((s) => s.title))); return true; })()"
+    },
+    {
+      "name": "open-new-shelf",
+      "click": ".pub-toolbar [title=\"{{text:newShelfHint}}\"]"
+    },
+    {
+      "name": "prompt-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-body input') !== null"
+    },
+    {
+      "name": "prompt-input-focused",
+      "timeout": 5000,
+      "waitFor": "document.activeElement === document.querySelector('.dialog-backdrop .dialog-body input')"
+    },
+    {
+      "name": "type-shelf-name",
+      "text": "shelf-enter-1"
+    },
+    {
+      "name": "press-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "enter-keeps-dialog",
+      "probe": "(async () => { const input = document.querySelector('.dialog-backdrop .dialog-body input'); const shelves = await window.etn.publications.listShelves('{{networkId}}'); const base = Number(localStorage.getItem('probe.shelfBase')); return { open: document.querySelector('.dialog-backdrop') !== null, focused: document.activeElement === input, value: input?.value ?? null, unchanged: shelves.length === base }; })()",
+      "expect": {
+        "open": true,
+        "focused": true,
+        "value": "shelf-enter-1",
+        "unchanged": true
+      }
+    },
+    {
+      "name": "press-ctrl-enter",
+      "key": "Enter",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "prompt-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "shelf-created",
+      "probe": "(async () => { const shelves = await window.etn.publications.listShelves('{{networkId}}'); const base = Number(localStorage.getItem('probe.shelfBase')); return { added: shelves.length - base, found: shelves.some((s) => s.title === 'shelf-enter-1') }; })()",
+      "expect": {
+        "added": 1,
+        "found": true
+      }
+    },
+    {
+      "name": "open-new-shelf-again",
+      "click": ".pub-toolbar [title=\"{{text:newShelfHint}}\"]"
+    },
+    {
+      "name": "prompt-open-again",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-body input') !== null"
+    },
+    {
+      "name": "press-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "escape-closes",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "escape-creates-nothing",
+      "probe": "(async () => { const shelves = await window.etn.publications.listShelves('{{networkId}}'); const base = Number(localStorage.getItem('probe.shelfBase')); return { added: shelves.length - base }; })()",
+      "expect": {
+        "added": 1
+      }
+    },
+    {
+      "name": "open-new-shelf-third",
+      "click": ".pub-toolbar [title=\"{{text:newShelfHint}}\"]"
+    },
+    {
+      "name": "prompt-open-third",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-body input') !== null"
+    },
+    {
+      "name": "click-backdrop",
+      "eval": "(() => { const backdrop = document.querySelector('.dialog-backdrop'); if (backdrop === null) return false; backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "backdrop-keeps-dialog",
+      "probe": "(() => ({ open: document.querySelector('.dialog-backdrop') !== null }))()",
+      "expect": {
+        "open": true
+      }
+    },
+    {
+      "name": "close-third",
+      "key": "Escape"
+    },
+    {
+      "name": "prompt-closed-third",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "open-layer-menu",
+      "eval": "(() => { const button = document.querySelectorAll('.toolbar > button')[0]; if (button === undefined) return false; button.click(); return true; })()"
+    },
+    {
+      "name": "layer-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 2"
+    },
+    {
+      "name": "open-layer-props",
+      "probe": "(() => { const items = document.querySelectorAll('.menu .menu-item'); const target = items[items.length - 1]; if (target === undefined) return 'no-item'; target.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-dialog-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop textarea') !== null"
+    },
+    {
+      "name": "focus-textarea",
+      "eval": "(() => { const area = document.querySelector('.dialog-backdrop textarea'); if (area === null) return false; area.focus(); area.value = 'line1'; area.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "press-enter-textarea",
+      "key": "Enter"
+    },
+    {
+      "name": "textarea-newline",
+      "probe": "(() => { const area = document.querySelector('.dialog-backdrop textarea'); const value = area?.value ?? ''; return { open: document.querySelector('.dialog-backdrop') !== null, newline: value.includes('\\n'), focused: document.activeElement === area }; })()",
+      "expect": {
+        "open": true,
+        "newline": true,
+        "focused": true
+      }
+    },
+    {
+      "name": "cancel-props",
+      "click": ".dialog-backdrop .dialog-footer .ui-btn--secondary"
+    },
+    {
+      "name": "props-dialog-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    }
+  ]
+}

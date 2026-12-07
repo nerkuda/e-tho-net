@@ -167,8 +167,9 @@ export type IconName =
   | 'copy-text'
   | 'split'
   | 'ellipsis'
-  // Значки диалога настройки сочетаний (0.12.1, задача d534eb35, ТП1):
-  // перемещение строк и «замена» — команды из таблицы умолчаний keymap.
+  // Значки команд поля комментария (0.12.1, задача 3d6f98cb, ТП1): поиск
+  // («следующее»/«предыдущее»), перемещение строки и «замена» — команды
+  // поля: контекстное меню и панель поиска.
   | 'arrow-up'
   | 'arrow-down'
   | 'replace'
@@ -249,7 +250,7 @@ const CHROME_ICONS: Record<IconName, IconNode> = {
   'copy-text': ClipboardCopy,
   split: Split,
   ellipsis: Ellipsis,
-  // Диалог настройки сочетаний (0.12.1, задача d534eb35).
+  // Команды поля комментария: поиск, перемещение строки, «замена» (0.12.1).
   'arrow-up': ArrowUp,
   'arrow-down': ArrowDown,
   replace: Replace,

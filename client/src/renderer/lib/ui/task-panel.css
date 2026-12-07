@@ -21,6 +21,10 @@
   height: var(--task-panel-height, auto);
   max-height: var(--task-panel-height, 40vh);
   overflow: auto;
+  /* Подводка строки (`scrollIntoView`) учитывает приклеенную шапку: без
+   * этого строка у верхней границы уезжала ПОД неё (ошибка b2375096).
+   * Высоту шапки измеряет компонента и кладёт в переменную. */
+  scroll-padding-block-start: var(--task-panel-head-height, 0);
   /* Фон полосы панели — «элемент UI», а не часть списка (пункт E ТЗ): в тёмной
    * теме светлее поверхности, в светлой — темнее. Один `color-mix` от цвета
    * текста даёт оба направления без правки файлов тем. */
@@ -166,6 +170,23 @@
 
 .ui-task-section-head:hover {
   color: var(--accent);
+}
+
+/* Выделение заголовков групп и секций — те же узлы навигации списка, что и
+ * строки (ошибка 94c22dcb): стрелки доводят до них каретку. */
+.ui-task-group-head.is-current,
+.ui-task-section-head.is-current,
+.ui-task-flat-head.is-current {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: var(--radius-s);
+}
+
+/* Фокусируемые заголовки (80b15fe0): Tab-стоп показывает кольцо фокуса. */
+.ui-task-group-head:focus-visible,
+.ui-task-section-head:focus-visible,
+.ui-task-flat-head:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 /* Команды группы и строки — только при наведении (спека f76ed829). */

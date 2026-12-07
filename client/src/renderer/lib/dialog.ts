@@ -28,8 +28,18 @@ import { iconButton, uiButton } from './ui/button.js';
 import { fieldInput, fieldRow } from './ui/field.js';
 import { isFooterErrorLine, type ErrorAddress } from './ui/messages.js';
 import { uiTabs, type TabsHandle } from './ui/tabs.js';
+import { createFocusTrap, type FocusTrap } from 'focus-trap';
 import { FOCUS_ANCHOR_ATTR, FOCUS_ANCHOR_SELECTOR } from './ui/focus-anchor.js';
-import { pushKeyOverlay, type KeyOverlayHandle } from './keymap.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  undefineKeyContext,
+  type KeyCommandHandler,
+  type KeyOverlayHandle,
+} from './keymap.js';
+import { registerDialogActions } from './action-registry.js';
 
 /**
  * Роль размера диалога (требование 13464c39 «Стабильные размеры диалога:
@@ -194,6 +204,15 @@ export interface DialogOptions {
    * Несовместим по смыслу с {@link fixedHeight} и {@link tabs}.
    */
   fitContent?: boolean;
+  /**
+   * Декоративный слой подложки: каркас вставляет узел в подложку МЕЖДУ фоном
+   * затемнения и окном диалога (задача b6f37215 — рамка области-источника
+   * палитры команд). Узлом владеет вызывающий: геометрию, `pointer-events` и
+   * снятие наблюдений ведёт компонент слоя (`lib/ui/source-frame.ts`); каркас
+   * только монтирует его и убирает вместе с подложкой. Узел обязан быть
+   * неинтерактивным: клик по подложке мимо окна гасится каркасом.
+   */
+  backdropLayer?: HTMLElement;
   buttons?: DialogButton[];
   /**
    * Sticky custom footer element. When provided, {@link buttons} is ignored:
@@ -211,6 +230,13 @@ export interface DialogOptions {
    * подтверждение задаётся {@link DialogButton.confirm}.
    */
   primaryButton?: HTMLButtonElement;
+  /**
+   * Куда поставить фокус при открытии диалога без `onMount`. По умолчанию —
+   * первое текстовое поле, затем первая кнопка футера. `'confirm'` —
+   * подтверждающая кнопка (`confirm: true` либо primary): так диалог
+   * подтверждения отвечает «Enter — да, Escape — нет» (требование 837badde).
+   */
+  initialFocus?: 'confirm';
   /**
    * Строка ошибки в панели кнопок (футере) — ОБЯЗАТЕЛЬНОЕ место любой ошибки
    * диалога: футер лежит вне тела и не переключается вместе с вкладками,
@@ -401,6 +427,9 @@ export function isCtrlShiftEnterShortcut(event: ShortcutEventLike): boolean {
 /** Per-dialog teardown: focus restore, `onClose`, listener cleanup, DOM removal. */
 const teardowns = new WeakMap<HTMLDivElement, () => void>();
 
+/** Счётчик контекстов диспетчера: у каждого открытого диалога свой id. */
+let dialogContextSeq = 0;
+
 /** Closes the topmost open dialog (no-op when none). */
 export function closeDialog(): void {
   const top = stack[stack.length - 1];
@@ -417,6 +446,16 @@ export function closeDialog(): void {
  */
 export function hasOpenDialog(): boolean {
   return stack.length > 0;
+}
+
+/**
+ * Сколько модальных диалогов открыто сейчас (длина стека). Нужно слоям, которые
+ * сами открывают диалог поверх себя и хотят отличить «вернулся фокус» от
+ * «вернулся фокус, но вложенный диалог ещё открыт» (палитра команд, F2).
+ * Источник тот же — стек `stack`, как у {@link hasOpenDialog}.
+ */
+export function openDialogCount(): number {
+  return stack.length;
 }
 
 /**
@@ -551,10 +590,13 @@ function tabStopRank(node: Element): number | null {
 
 /**
  * Все фокусируемые потомки диалога в НАТИВНОМ порядке табуляции — для ловушки
- * Tab. Положительный `tabindex` идёт впереди нулевого и сортируется по
- * возрастанию; элементы с нулевым рангом — в порядке DOM (`Array.sort` в Node
- * стабильна). Порядок совпадает с браузерной последовательностью фокуса, иначе
- * Tab «перепрыгивал» бы элементы (ошибка ed26b7a3).
+ * Tab и выбора дефолтного элемента. Положительный `tabindex` идёт впереди
+ * нулевого и сортируется по возрастанию; элементы с нулевым рангом — в порядке
+ * DOM (`Array.sort` в Node стабильна). Порядок совпадает с браузерной
+ * последовательностью фокуса, иначе Tab «перепрыгивал» бы элементы (ошибка
+ * ed26b7a3). Реализация своя, а не `tabbable`: в тестовом DOM-шиме у узлов нет
+ * раскладки, и библиотека отбрасывает реальные поля (проверено на 30 тестах
+ * диалогов); `tabbable` работает внутри `focus-trap` на живом клиенте.
  */
 export function collectFocusables(root: Element): HTMLElement[] {
   const out: Array<{ el: HTMLElement; rank: number }> = [];
@@ -599,24 +641,26 @@ function footerButtons(box: Element): HTMLButtonElement[] {
  * может переопределить выбор своим `onMount` — он вызывается после.
  */
 function focusOpenedDialog(backdrop: HTMLElement, box: HTMLElement): void {
+  defaultDialogFocus(backdrop, box).focus();
+}
+
+/**
+ * Дефолтный элемент фокуса диалога: первое текстовое поле → первая кнопка
+ * панели кнопок → любой фокусируемый элемент → сам бокс (`tabindex="-1"`).
+ * Вынесено из {@link focusOpenedDialog}, чтобы та же точка выбора служила
+ * `initialFocus` для `focus-trap` (задача 611d47d1): библиотека и собственный
+ * фолбэк ставят фокус в ОДИН и тот же элемент.
+ */
+function defaultDialogFocus(backdrop: HTMLElement, box: HTMLElement): HTMLElement {
   const text = firstTextField(backdrop);
-  if (text !== null) {
-    text.focus();
-    return;
-  }
+  if (text !== null) return text;
   const buttons = footerButtons(box);
   const firstButton = buttons[0];
-  if (firstButton !== undefined) {
-    firstButton.focus();
-    return;
-  }
+  if (firstButton !== undefined) return firstButton;
   const focusables = collectFocusables(box);
   const firstFocusable = focusables[0];
-  if (firstFocusable !== undefined) {
-    firstFocusable.focus();
-    return;
-  }
-  box.focus();
+  if (firstFocusable !== undefined) return firstFocusable;
+  return box;
 }
 
 /**
@@ -706,6 +750,25 @@ function restoreFocus(
     return;
   }
 }
+
+/**
+ * Поддерживает ли окружение библиотечную фокус-ловушку `focus-trap`.
+ *
+ * В тестовом DOM-шиме селекторный движок узлов неполон (`:not([type=hidden])`
+ * и подобные), и `tabbable` внутри библиотеки не находит реальные поля —
+ * поэтому там работает собственный Tab-цикл реестра (он же покрыт тестами
+ * `dialog-focus-stack`/`dialog-shortcuts`). В живом клиенте (Chromium) ловушку
+ * держит `focus-trap` (задача 611d47d1, решение заказчика по библиотекам:
+ * `tabbable` + `focus-trap`).
+ */
+function supportsFocusTrap(): boolean {
+  const carrier = globalThis as { getComputedStyle?: unknown };
+  const treeWalker = (document as { createTreeWalker?: unknown }).createTreeWalker;
+  return typeof carrier.getComputedStyle === 'function' && typeof treeWalker === 'function';
+}
+
+/** Ловушки фокуса открытых диалогов — стопка LIFO: нижние на паузе. */
+const focusTraps: FocusTrap[] = [];
 
 /**
  * Shows a modal dialog. Returns its close function. Opening while another
@@ -869,6 +932,11 @@ export function showDialog(opts: DialogOptions): () => void {
 
   /** Слой `Escape` этого диалога в реестре диспетчера (ошибка 9ff6b606). */
   let escapeOverlay: KeyOverlayHandle | null = null;
+  /** Снятие контекста клавиатуры диалога (задача 103d39f5). */
+  let releaseDialogKeys: (() => void) | null = null;
+  let dialogContextId: string | null = null;
+  /** Ловушка фокуса этого диалога (`focus-trap`, живой клиент; `null` — шим). */
+  let focusTrap: FocusTrap | null = null;
   /**
    * Единственная точка закрытия диалога: снимает его со стопки, отписывает
    * слушатели, возвращает фокус и зовёт `onClose`, затем убирает подложку из
@@ -902,12 +970,22 @@ export function showDialog(opts: DialogOptions): () => void {
     const index = stack.indexOf(backdrop);
     if (index >= 0) stack.splice(index, 1);
     dialogKeys.delete(backdrop);
-    window.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('keydown', onConfirm);
-    window.removeEventListener('keydown', onShiftEnter);
-    window.removeEventListener('keydown', onCtrlShiftEnter);
-    window.removeEventListener('keydown', onTab);
-    window.removeEventListener('keydown', onArrows);
+    releaseDialogKeys?.();
+    releaseDialogKeys = null;
+    // Снимаем ловушку фокуса до возврата фокуса владельцу: `focus-trap` не
+    // возвращает фокус сам (`returnFocusOnDeactivate: false`), это делает
+    // `restoreFocus` ниже. Ловушка диалога ниже — снимается с паузы.
+    if (focusTrap !== null) {
+      focusTrap.deactivate();
+      const trapIndex = focusTraps.indexOf(focusTrap);
+      if (trapIndex >= 0) focusTraps.splice(trapIndex, 1);
+      focusTraps[focusTraps.length - 1]?.unpause();
+      focusTrap = null;
+    }
+    if (dialogContextId !== null) {
+      undefineKeyContext(dialogContextId);
+      dialogContextId = null;
+    }
     backdrop.removeEventListener('click', onBackdropClick);
     // Возврат фокуса владельцу списка (ошибка 28d69bc6): стрелочная навигация
     // продолжается без повторного клика. Фокус ставим до `onClose` — обработчик
@@ -985,122 +1063,120 @@ export function showDialog(opts: DialogOptions): () => void {
       requestClose();
     },
   });
-  const onKey = (event: KeyboardEvent): void => {
-    // Lower dialogs ignore Escape even though they see the event too —
-    // same-target capture listeners run in registration order. The topmost
-    // dialog is not necessarily the last listener: menus opened in between
-    // register their layers too, so the registry decides whose press it is.
-    if (event.key !== 'Escape' || event.repeat) return;
-    if (stack[stack.length - 1] !== backdrop) return;
-    if (escapeOverlay?.handleEscape(event) !== true) return;
-    // preventDefault marks the press as consumed: the global Escape handler
-    // (app.initKeyboard, bubble phase) must not close the dialog *below*
-    // the one just closed here (L21 fix — Escape over a stacked dialog
-    // closed the whole stack). Key auto-repeat is ignored for the same
-    // reason: a held Escape would otherwise walk the stack down.
+  /**
+   * Шорткаты каркаса — привязки контекста диспетчера (записи реестра
+   * `dialog.*`, задача 103d39f5). Диалог обрабатывает нажатие, только пока он
+   * верхний в стопке: LIFO задаёт порядок контекстов, `isTop` сохраняет прежнее
+   * правило и для программных вызовов.
+   */
+  const isTop = (): boolean => stack[stack.length - 1] === backdrop;
+  const handleEscape: KeyCommandHandler = (event) => {
+    if (event.key !== 'Escape' || event.repeat) return false;
+    if (!isTop()) return false;
+    return escapeOverlay?.handleEscape(event) === true;
   };
-  window.addEventListener('keydown', onKey, true);
-  const onConfirm = (event: KeyboardEvent): void => {
-    // Bubble phase: field-level handlers (batch add, the thought picker,
-    // candidate lists) consume Ctrl+Enter first via
-    // preventDefault; the dialog confirms only a still-unhandled press.
-    if (!isConfirmShortcut(event)) return;
-    if (event.defaultPrevented) return;
-    if (stack[stack.length - 1] !== backdrop) return;
-    if (primaryBtn === null) return;
-    event.preventDefault();
+  const handleConfirm: KeyCommandHandler = (event) => {
+    if (!isConfirmShortcut(event)) return false;
+    if (event.defaultPrevented) return false;
+    if (!isTop() || primaryBtn === null) return false;
     primaryBtn.click();
+    return true;
   };
-  window.addEventListener('keydown', onConfirm);
-
-  const onShiftEnter = (event: KeyboardEvent): void => {
-    if (event.repeat) return;
-    if (event.key !== 'Enter' || !event.shiftKey) return;
+  const handleApply: KeyCommandHandler = (event) => {
+    if (event.repeat) return false;
+    if (event.key !== 'Enter' || !event.shiftKey) return false;
     // Shift+Enter is the «Apply without closing» shortcut used by the unified
-    // settings dialog. Esc closes via onKey (capture); Ctrl+Enter above wins
-    // when both modifiers are held.
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.defaultPrevented) return;
-    if (stack[stack.length - 1] !== backdrop) return;
-    if (opts.extraShortcuts?.shiftEnter === undefined) return;
-    event.preventDefault();
+    // settings dialog. Esc closes via `dialog.close` (capture); Ctrl+Enter
+    // above wins when both modifiers are held.
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (event.defaultPrevented) return false;
+    if (!isTop()) return false;
+    if (opts.extraShortcuts?.shiftEnter === undefined) return false;
     opts.extraShortcuts.shiftEnter();
+    return true;
   };
-  window.addEventListener('keydown', onShiftEnter);
-
-  const onCtrlShiftEnter = (event: KeyboardEvent): void => {
-    if (!isCtrlShiftEnterShortcut(event)) return;
-    if (event.defaultPrevented) return;
-    if (stack[stack.length - 1] !== backdrop) return;
-    if (opts.extraShortcuts?.ctrlShiftEnter === undefined) return;
-    event.preventDefault();
+  /**
+   * «Применить и перейти»: Shift + Ctrl/Meta, Alt допускается — прежний
+   * `isCtrlShiftEnterShortcut` Alt не проверял, поэтому в умолчания записи
+   * `dialog.applyAndFocus` входят варианты и с Alt (круг доработки 103d39f5).
+   */
+  const handleApplyAndFocus: KeyCommandHandler = (event) => {
+    if (!isCtrlShiftEnterShortcut(event)) return false;
+    if (event.defaultPrevented) return false;
+    if (!isTop()) return false;
+    if (opts.extraShortcuts?.ctrlShiftEnter === undefined) return false;
     opts.extraShortcuts.ctrlShiftEnter();
+    return true;
   };
-  window.addEventListener('keydown', onCtrlShiftEnter);
-
   /**
    * Ловушка фокуса верхнего диалога (ошибка 0c45bce8). Tab не покидает
    * верхний диалог: на краях порядок заворачивается внутрь. Виджет, который сам
    * обработал Tab (таблица — переход по ячейкам), помечает событие
    * `preventDefault`, и каркас его не трогает.
    */
-  const onTab = (event: KeyboardEvent): void => {
-    if (event.key !== 'Tab' || event.repeat) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.defaultPrevented) return;
-    if (stack[stack.length - 1] !== backdrop) return;
+  const handleCycleFocus: KeyCommandHandler = (event) => {
+    if (event.key !== 'Tab' || event.repeat) return false;
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (event.defaultPrevented) return false;
+    if (!isTop()) return false;
     const focusables = collectFocusables(box);
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
     if (first === undefined || last === undefined) {
       event.preventDefault();
       box.focus();
-      return;
+      return true;
     }
     const active = (document.activeElement ?? null) as FocusableElement | null;
     if (active === null || active === box || !box.contains(active)) {
       event.preventDefault();
       (event.shiftKey ? last : first).focus();
-      return;
+      return true;
     }
     const index = focusables.indexOf(active as HTMLElement);
-    if (index < 0) return;
+    if (index < 0) return false;
     if (!event.shiftKey && index === focusables.length - 1) {
       event.preventDefault();
       first.focus();
-    } else if (event.shiftKey && index === 0) {
+      return true;
+    }
+    if (event.shiftKey && index === 0) {
       event.preventDefault();
       last.focus();
+      return true;
     }
+    return false;
   };
-  window.addEventListener('keydown', onTab);
-
   /**
    * Стрелки по кнопкам панели кнопок (ошибка 0c45bce8): в диалогах
    * подтверждения Tab и ←/→/↑/↓ одинаково ходят по кнопкам. Перехватываем
    * только когда фокус уже на кнопке футера или на самом боксе диалога —
    * в поле стрелки двигают курсор, и там их трогать нельзя.
+   *
+   * Shift допускается, Ctrl/Meta/Alt — нет: ровно та же семантика, что у
+   * прежнего литерального обработчика, поэтому умолчания `dialog.moveFocus`
+   * перечисляют обе формы каждой стрелки (круг доработки 103d39f5).
    */
-  const onArrows = (event: KeyboardEvent): void => {
-    if (!ARROW_KEYS.has(event.key) || event.repeat) return;
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.defaultPrevented) return;
-    if (stack[stack.length - 1] !== backdrop) return;
+  const handleMoveFocus: KeyCommandHandler = (event) => {
+    if (!ARROW_KEYS.has(event.key) || event.repeat) return false;
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    if (event.defaultPrevented) return false;
+    if (!isTop()) return false;
     const buttons = footerButtons(box);
-    if (buttons.length === 0) return;
+    if (buttons.length === 0) return false;
     const active = (document.activeElement ?? null) as FocusableElement | null;
     const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
     const index = active === null ? -1 : buttons.indexOf(active as HTMLButtonElement);
     if (index < 0) {
-      if (active !== box) return;
+      if (active !== box) return false;
       event.preventDefault();
       (forward ? buttons[0] : buttons[buttons.length - 1])?.focus();
-      return;
+      return true;
     }
     event.preventDefault();
     buttons[(index + (forward ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+    return true;
   };
-  window.addEventListener('keydown', onArrows);
 
   // Клик по подложке мимо тела диалога НЕ ЗАКРЫВАЕТ диалог (правило задачи
   // c9353ce1, отменяющее cc28ee10): модальный диалог закрывают только кнопки,
@@ -1120,9 +1196,39 @@ export function showDialog(opts: DialogOptions): () => void {
   };
   backdrop.addEventListener('click', onBackdropClick);
 
+  // Декоративный слой подложки (рамка области-источника палитры, задача
+  // b6f37215) — ДО окна: в стековом контексте подложки он рисуется поверх
+  // затемнения и под диалогом (`z-index: -1` задаёт сам слой).
+  if (opts.backdropLayer !== undefined) backdrop.append(opts.backdropLayer);
   backdrop.append(box);
   document.body.append(backdrop);
   stack.push(backdrop);
+  // Контекст диалога — привязки каркаса из реестра (задача 103d39f5).
+  // Идентификатор уникален для инстанса: у стопки диалогов у каждого свой
+  // набор замыканий, а приоритет задаёт порядок контекстов (строгий LIFO).
+  registerDialogActions();
+  // Библиотечная фокус-ловушка доступна только в живом окружении (см.
+  // `supportsFocusTrap`); решение принимается ДО регистрации привязок: при
+  // активной ловушке собственный Tab-цикл не регистрируется, иначе Tab
+  // обработали бы двое (двойной шаг фокуса).
+  const usesFocusTrap = supportsFocusTrap();
+  const contextId = `dialog-${(dialogContextSeq += 1)}`;
+  dialogContextId = contextId;
+  defineKeyContext({
+    id: contextId,
+    bindings: [
+      binding('dialog.close', handleEscape),
+      binding('dialog.confirm', handleConfirm),
+      binding('dialog.apply', handleApply),
+      binding('dialog.applyAndFocus', handleApplyAndFocus),
+      // Tab-цикл: в живом клиенте его держит `focus-trap` (ниже), а
+      // реестровый обработчик остаётся фолбэком для тестового DOM-шима, где
+      // библиотека не видит фокусируемых узлов.
+      ...(usesFocusTrap ? [] : [binding('dialog.cycleFocus', handleCycleFocus)]),
+      binding('dialog.moveFocus', handleMoveFocus),
+    ],
+  });
+  releaseDialogKeys = pushKeyContext(contextId);
   if (opts.dedupeKey !== undefined) dialogKeys.set(backdrop, opts.dedupeKey);
   // Фокус — в ТОЛЬКО ЧТО открытый (верхний) диалог. Диалог, объявивший
   // `onMount`, управляет фокусом сам (редакторы, списки с полем поиска) — не
@@ -1130,8 +1236,35 @@ export function showDialog(opts: DialogOptions): () => void {
   // БЕЗ `onMount` (подтверждения, сообщения): иначе при открытии подтверждения
   // над редактором фокус остаётся в редакторе, и Tab ходит по нему — ошибка
   // 0c45bce8.
-  if (opts.onMount === undefined) focusOpenedDialog(backdrop, box);
+  if (opts.onMount === undefined) {
+    // Диалог подтверждения ставит фокус на подтверждающую кнопку, а не на
+    // первую в футере (требование 837badde): Enter — «да», Escape — «нет».
+    // Остальные диалоги сохраняют прежний приоритет (поле → первая кнопка).
+    if (opts.initialFocus === 'confirm' && primaryBtn !== null) primaryBtn.focus();
+    else focusOpenedDialog(backdrop, box);
+  }
   opts.onMount?.(close, box);
+  // Ловушка фокуса библиотекой (задача 611d47d1, решение по библиотекам):
+  // `focus-trap` держит Tab/Shift+Tab внутри диалога и ставит `initialFocus` в
+  // дефолтный элемент диалога — тот же, что выбрал бы собственный цикл. Нижние
+  // диалоги стопки на паузе: пока открыт верхний, фокус принадлежит ему.
+  if (usesFocusTrap) {
+    focusTrap = createFocusTrap(box, {
+      escapeDeactivates: false,
+      clickOutsideDeactivates: false,
+      allowOutsideClick: true,
+      returnFocusOnDeactivate: false,
+      fallbackFocus: box,
+      initialFocus: () =>
+        box.contains(document.activeElement)
+          ? (document.activeElement as HTMLElement)
+          : defaultDialogFocus(backdrop, box),
+      tabbableOptions: { displayCheck: 'none' },
+    });
+    focusTraps[focusTraps.length - 1]?.pause();
+    focusTraps.push(focusTrap);
+    focusTrap.activate();
+  }
   return close;
 }
 
@@ -1146,8 +1279,6 @@ export function promptDialog(title: string, label: string, initial = ''): Promis
     const body = div('form-stack');
     body.append(row);
 
-    /** Закрывающая функция каркаса — нужна обработчику Enter. */
-    let closeSelf: (() => void) | null = null;
     let settled = false;
     /**
      * Единственная точка завершения промиса. Промис обязан резолвиться на
@@ -1160,7 +1291,7 @@ export function promptDialog(title: string, label: string, initial = ''): Promis
       settled = true;
       resolve(value);
     };
-    closeSelf = showDialog({
+    showDialog({
       title,
       size: 's',
       body,
@@ -1175,16 +1306,12 @@ export function promptDialog(title: string, label: string, initial = ''): Promis
       // Esc и × — отмена: контракт «`null` on cancel», ровно как по кнопке
       // «Отмена» (ошибка e0360076).
       onClose: () => finish(null),
+      // Enter в поле — только ввод: диалог подтверждается Ctrl+Enter через
+      // реестр каркаса (требование c33960cd, ошибка 2df24ed4), а не нативным
+      // сабмитом поля.
       onMount: () => {
         input.focus();
         input.select();
-        input.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            finish(input.value);
-            closeSelf?.();
-          }
-        });
       },
     });
   });
@@ -1229,6 +1356,8 @@ export function confirmDialog(
       // Esc и × — отказ: контракт «`false` on cancel», ровно как по кнопке
       // «Отмена» (ошибка e0360076).
       onClose: () => finish(false),
+      // Фокус — на «да»: Enter подтверждает, Escape отменяет (837badde).
+      initialFocus: 'confirm',
     });
   });
 }

@@ -20,6 +20,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 const windowListeners: Array<{ type: string; listener: (event: any) => void }> = [];
 
@@ -81,9 +82,7 @@ function pressEscape(): void {
       event.defaultPrevented = true;
     },
   };
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }
 
 /** Полная очистка стека диалогов между сценариями. */

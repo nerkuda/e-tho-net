@@ -14,6 +14,12 @@
  * - `Ctrl+Shift+Up`/`Down` move the cursor thought one slot up/down inside its
  *   zone — only while that zone is sorted `manual` (same action as the
  *   Ctrl+Shift cloud drag, drag-cloud.ts `reorderZone`);
+ * - `Space` — мысль курсорной рамки в выделение (toggle), тот же список, что
+ *   собирает Ctrl+клик; постраничные переходы выделение не сбрасывают
+ *   (требование 1008cd8f, задача e564bbf4);
+ * - `PageUp`/`PageDown` turn to the previous/next non-empty zone in traversal
+ *   order (`parents → siblings → children`), putting the cursor on its first
+ *   cloud — «постраничный» переход по зонам (requirement 1008cd8f);
  * - `Escape` drops the cursor frame.
  *
  * The cursor is a module-local id; the frame class is re-applied by
@@ -24,13 +30,16 @@
 import { focusFromUi } from '../app.js';
 import { openThoughtInEditor } from '../editor/editor.js';
 import { currentThoughtId } from '../history.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { caretFocusAllowed } from '../lib/caret-focus.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { pickSpatialTarget, shouldDrawCurrentFrame } from '../lib/ui/nav-core.js';
+import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { store } from '../state.js';
+import { toggleSelection } from '../selection/selection.js';
 import { reorderZone } from './drag-cloud.js';
 import { t } from '../lib/i18n.js';
+import { openCloudContextMenu } from '../lib/thought-cloud.js';
 
 /** Frame class applied to the cloud under the keyboard cursor. */
 const CURSOR_CLS = 'kbd-cursor';
@@ -61,14 +70,7 @@ export function pickSpatialCandidate(
   dx: -1 | 0 | 1,
   dy: -1 | 0 | 1,
 ): CloudBox | null {
-  return pickSpatialTarget<CloudBox>(
-    boxes,
-    current,
-    dx,
-    dy,
-    (box) => box.id,
-    current.id,
-  );
+  return pickSpatialTarget<CloudBox>(boxes, current, dx, dy, (box) => box.id, current.id);
 }
 
 let hostEl: HTMLElement | null = null;
@@ -76,6 +78,33 @@ let hostEl: HTMLElement | null = null;
 let cursorId: string | null = null;
 /** Счётчик установок навигации: уникальный id контекста (переустановка хоста). */
 let kbdNavContextSeq = 0;
+/**
+ * Панельный уровень F6: пунктир курсора снят, `syncCanvasCursor` не рисует его и
+ * не возвращает фокус на холст. Позиция `cursorId` при этом цела — при входе в
+ * панель курсор возвращается на прежнее место (требование 7cf92fd8).
+ */
+let panelLevelSuspended = false;
+/**
+ * Признак АКТИВНОЙ каретки (ошибка 6267e254, круг доработки 1): ставится только
+ * явной активацией — стрелкой/Tab/Home/End/PgUp/PgDn (`setCursor`), кликом по
+ * облачку, входом в холст через F6+Enter; снимается панельным уровнем и сбросом
+ * каретки. Наличие класса `.kbd-cursor` в DOM признаком не является: продукт не
+ * снимает пунктир при уходе фокуса в поле, а `syncCanvasCursor` восстанавливает
+ * рамку после панельного уровня — такая рамка адресатом команд мысли быть не
+ * должна. Текущий элемент окна (поле, иной элемент вне холста) проверяется при
+ * чтении адресата (`caretFocusAllowed`).
+ */
+let caretActive = false;
+/** Подписка на панельный уровень ставится один раз (host переустанавливается). */
+let levelWatch: (() => void) | null = null;
+/** Подписка на вход в панель: F6+Enter возвращает каретку в текущий элемент. */
+let enterWatch: (() => void) | null = null;
+
+/** Текущий элемент окна (документ может отсутствовать в тестах без DOM). */
+function activeElementLike(): Element | null {
+  const doc = (globalThis as { document?: Document }).document ?? null;
+  return doc?.activeElement ?? null;
+}
 
 /** Клавиатурная команда карты; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
@@ -86,13 +115,24 @@ function handleHostKey(event: KeyboardEvent): boolean {
     void step(event.shiftKey ? -1 : 1, 0, true);
     return true;
   }
+  // Shift+F10/клавиша ContextMenu — контекст-меню текущего облачка карты
+  // (требование 07ab244c): фокус стоит на хосте, поэтому меню открывает общий
+  // путь облачка — тот же, что у правого клика. Текущее — облачко каретки, без
+  // каретки — мысль в фокусе.
+  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey === true)) {
+    const id = cursorId ?? currentThoughtId();
+    const el = id === null ? null : cloudEl(id);
+    return el === null ? false : openCloudContextMenu(el);
+  }
   if (event.ctrlKey || event.metaKey) {
     if (event.key === 'Enter') {
       focusCursor();
       return true;
     }
-    if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      void reorderCursor(event.key === 'ArrowLeft' ? -1 : 1);
+    // Перестановка в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка
+    // 6c93e893): Ctrl+Shift+←/→ остаются свободными и порядка не меняют.
+    if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      void reorderCursor(event.key === 'ArrowUp' ? -1 : 1);
       return true;
     }
     return false; // other Ctrl-combos (zoom, search) keep their global handlers
@@ -130,6 +170,32 @@ function handleHostKey(event: KeyboardEvent): boolean {
 /** Wires the keyboard navigation onto the canvas host. */
 export function initKbdNav(host: HTMLElement): void {
   hostEl = host;
+  // Панельный уровень: пунктир курсора снимается, пока текущий объект — панель
+  // (требование 7cf92fd8). Подписка переставляется на каждый монтаж холста:
+  // `panelNavInternals.reset` (тесты, смена сети) чистит слушателей уровня.
+  levelWatch?.();
+  levelWatch = onPanelLevelChange((active) => {
+    panelLevelSuspended = active;
+    if (active) {
+      // Каретка ушла на панельный уровень: адресатом команд мысли она больше
+      // не является. Восстановление рамки при выходе (`syncCanvasCursor`)
+      // признак не включает (ошибка 6267e254, круг доработки 1).
+      caretActive = false;
+      clearCursorFrame();
+    } else {
+      syncCanvasCursor();
+    }
+  });
+  // Вход в панель клавиатурой (F6+Enter, прыжок): фокус встал внутри холста —
+  // каретка снова текущий элемент (требование 7cf92fd8). Другие панели фокус в
+  // холст не ставят, поэтому их вход признак не трогает.
+  enterWatch?.();
+  enterWatch = onPanelEnter(() => {
+    const active = activeElementLike();
+    if (cursorId !== null && active !== null && hostEl !== null && hostEl.contains(active)) {
+      caretActive = true;
+    }
+  });
   // The keyboard navigation is active while the focus is inside the host.
   // Plain mouse presses keep the focus on the host itself: without
   // preventDefault the browser would move it onto the pressed cloud (its
@@ -147,27 +213,40 @@ export function initKbdNav(host: HTMLElement): void {
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'canvas.tab', chord: 'Tab', run: handleHostKey },
-      { command: 'canvas.tab.prev', chord: 'Shift+Tab', run: handleHostKey },
+      binding('canvas.tab', handleHostKey),
+      binding('canvas.tab.prev', handleHostKey),
       // Enter: прежний обработчик на Ctrl/Meta+Enter фокусировал курсор, на любом
       // прочем Enter (в т.ч. Shift/Alt) — открывал мысль. Набор модификаторов
-      // выражен привязками, различение — в handleHostKey (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: chord.includes('Ctrl+') || chord.includes('Meta+') ? 'canvas.focusCursor' : 'canvas.open',
-        chord,
-        run: handleHostKey,
-      })),
-      { command: 'canvas.reorderPrev', chord: 'Ctrl+Shift+ArrowLeft', run: handleHostKey },
-      { command: 'canvas.reorderPrev.meta', chord: 'Meta+Shift+ArrowLeft', run: handleHostKey },
-      { command: 'canvas.reorderNext', chord: 'Ctrl+Shift+ArrowRight', run: handleHostKey },
-      { command: 'canvas.reorderNext.meta', chord: 'Meta+Shift+ArrowRight', run: handleHostKey },
-      { command: 'canvas.up', chord: 'ArrowUp', run: handleHostKey },
-      { command: 'canvas.down', chord: 'ArrowDown', run: handleHostKey },
-      { command: 'canvas.left', chord: 'ArrowLeft', run: handleHostKey },
-      { command: 'canvas.right', chord: 'ArrowRight', run: handleHostKey },
-      { command: 'canvas.home', chord: 'Home', run: handleHostKey },
-      { command: 'canvas.end', chord: 'End', run: handleHostKey },
-      { command: 'canvas.escape', chord: 'Escape', run: handleHostKey },
+      // выражен умолчаниями записей реестра, различение — в handleHostKey.
+      binding('canvas.focusCursor', handleHostKey),
+      binding('canvas.open', handleHostKey),
+      binding('canvas.reorderPrev', handleHostKey),
+      binding('canvas.reorderPrev.meta', handleHostKey),
+      binding('canvas.reorderNext', handleHostKey),
+      binding('canvas.reorderNext.meta', handleHostKey),
+      binding('canvas.up', handleHostKey),
+      binding('canvas.down', handleHostKey),
+      binding('canvas.left', handleHostKey),
+      binding('canvas.right', handleHostKey),
+      binding('canvas.home', handleHostKey),
+      binding('canvas.end', handleHostKey),
+      binding('canvas.escape', handleHostKey),
+      // Space и PgUp/PgDn — собственные обработчики, а не разбор `event.key` в
+      // handleHostKey: переназначенное сочетание тоже продолжает работать.
+      binding('canvas.toggleSelection', toggleCursorSelection),
+      binding('canvas.pagePrev', () => {
+        void pageZone(-1);
+        return true;
+      }),
+      binding('canvas.pageNext', () => {
+        void pageZone(1);
+        return true;
+      }),
+      // Shift+F10/клавиша ContextMenu — контекст-меню облачка каретки
+      // (требование 07ab244c): ветка `handleHostKey` без этой привязки была
+      // мёртвой — диспетчер не вызывал обработчик, и клавиша на карте не
+      // открывала меню (обнаружено GUI-сценарием ошибки 2029119a).
+      binding('canvas.menu', handleHostKey),
     ],
   });
   let releaseContext: (() => void) | null = null;
@@ -200,6 +279,35 @@ export function getCanvasCursor(): string | null {
 }
 
 /**
+ * Мысль под каретой карты — адресат команд мысли (ошибка 6267e254, решение
+ * заказчика 2026-12-05, круг доработки 1). Адресатом считается только АКТИВНАЯ
+ * каретка: признак `caretActive` (ставит явная активация), карта — текущий вид,
+ * панельный уровень не активен, текущий элемент окна — холст/облачко/диалог.
+ * Пунктирная рамка в DOM адресатом не является: она остаётся после ухода фокуса
+ * в поле, а `syncCanvasCursor()` возвращает её после панельного уровня.
+ * `getCanvasCursor()` хранит id и после ухода каретки — такой id тоже не
+ * считается, текущей тогда остаётся мысль, открытая в редакторе.
+ */
+export function getCanvasCaretThought(): string | null {
+  if (store.state.activeView !== 'map' || panelLevelSuspended || hostEl === null) return null;
+  if (!caretActive || !caretFocusAllowed(hostEl)) return null;
+  const el = hostEl.querySelector<HTMLElement>(`.cloud.${CURSOR_CLS}`);
+  if (el === null || el.closest('.cloud-ghosts') !== null) return null;
+  return el.dataset['id'] ?? null;
+}
+
+/**
+ * Снять пунктир курсора, сохранив `cursorId`: панельный уровень F6 показывает
+ * одну рамку (панели), курсор вернётся на прежнюю мысль при входе в панель.
+ */
+function clearCursorFrame(): void {
+  if (hostEl === null) return;
+  for (const el of hostEl.querySelectorAll<HTMLElement>(`.${CURSOR_CLS}`)) {
+    el.classList.remove(CURSOR_CLS);
+  }
+}
+
+/**
  * Re-applies the cursor frame after a re-render (the canvas rebuilds clouds on
  * every store change; virtualized zones rebuild them on scroll). A cursor
  * thought scrolled out of the virtualization window simply loses the frame
@@ -208,6 +316,8 @@ export function getCanvasCursor(): string | null {
  */
 export function syncCanvasCursor(): void {
   if (hostEl === null) return;
+  // Панельный уровень: рамку панели не дублируем пунктиром, фокус не отбираем.
+  if (panelLevelSuspended) return;
   for (const el of hostEl.querySelectorAll<HTMLElement>(`.${CURSOR_CLS}`)) {
     el.classList.remove(CURSOR_CLS);
   }
@@ -266,6 +376,11 @@ function boxOf(el: HTMLElement): CloudBox {
  */
 export function setCursor(id: string | null): void {
   cursorId = id;
+  // Явная активация каретки (стрелки, Home/End, PgUp/PgDn, клик по облачку)
+  // ставит признак активной каретки; сброс каретки его снимает. Внутренние
+  // перерисовки зовут `syncCanvasCursor`, а не `setCursor` — рамка сама по себе
+  // признак не включает (ошибка 6267e254, круг доработки 1).
+  caretActive = id !== null;
   syncCanvasCursor();
 }
 
@@ -295,12 +410,7 @@ async function step(dx: -1 | 0 | 1, dy: -1 | 0 | 1, retry: boolean): Promise<voi
   const origin = originBox();
   if (origin === null) return;
   const clouds = visibleClouds();
-  const next = pickSpatialCandidate(
-    clouds.map(boxOf),
-    origin,
-    dx,
-    dy,
-  );
+  const next = pickSpatialCandidate(clouds.map(boxOf), origin, dx, dy);
   if (next !== null) {
     const el = cloudEl(next.id);
     if (el === null) return;
@@ -331,9 +441,7 @@ async function jumpToEdge(toStart: boolean): Promise<void> {
     await scrollZoneToEdge(zone, toStart);
     return;
   }
-  const order = toStart
-    ? (['parents', 'siblings', 'children'] as const)
-    : (['children', 'siblings', 'parents'] as const);
+  const order: readonly MapZoneDir[] = toStart ? MAP_ZONE_ORDER : [...MAP_ZONE_ORDER].reverse();
   for (const dir of order) {
     const zoneEl = hostEl?.querySelector<HTMLElement>(`.zone-${dir}`) ?? null;
     if (zoneEl === null) continue;
@@ -344,8 +452,11 @@ async function jumpToEdge(toStart: boolean): Promise<void> {
 /** Scrolls a zone to its edge and puts the cursor on its first/last rendered
  *  cloud. Returns false when the zone has no clouds at all. */
 async function scrollZoneToEdge(zone: HTMLElement, toStart: boolean): Promise<boolean> {
+  const before = zone.scrollTop;
   zone.scrollTop = toStart ? 0 : zone.scrollHeight;
-  await nextRender();
+  // Зона уже стояла у этого края — окно виртуализации не перерисовывается,
+  // ждать кадр нечего (иначе переход ждал бы rAF, заторможенный в скрытом окне).
+  if (zone.scrollTop !== before) await nextRender();
   const clouds = [...zone.querySelectorAll<HTMLElement>('.cloud')].filter(
     (el) => el.closest('.cloud-ghosts') === null,
   );
@@ -355,6 +466,65 @@ async function scrollZoneToEdge(zone: HTMLElement, toStart: boolean): Promise<bo
   setCursor(id);
   el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   return true;
+}
+
+/** Порядок обхода зон карты — он же порядок Home/End (`jumpToEdge`). */
+export const MAP_ZONE_ORDER = ['parents', 'siblings', 'children'] as const;
+
+/** Зона карты в порядке обхода. */
+export type MapZoneDir = (typeof MAP_ZONE_ORDER)[number];
+
+/**
+ * Кандидаты постраничного перехода между зонами (PgUp/PgDn): соседние зоны от
+ * текущей в направлении `delta` в порядке обхода, без закольцовки. Без якоря
+ * (`current === null`) отсчёт идёт от края: PgDn — с первой зоны, PgUp — с
+ * последней. Якорь вне зон (фокусное облачко) — тоже край по направлению.
+ * Правило чистое, чтобы порядок обхода проверялся без DOM (требование 1008cd8f,
+ * задача e564bbf4).
+ */
+export function pageZoneCandidates(current: string | null, delta: -1 | 1): MapZoneDir[] {
+  const known = (MAP_ZONE_ORDER as readonly string[]).indexOf(current ?? '');
+  const from = known !== -1 ? known : delta === 1 ? -1 : MAP_ZONE_ORDER.length;
+  const out: MapZoneDir[] = [];
+  for (let idx = from + delta; idx >= 0 && idx < MAP_ZONE_ORDER.length; idx += delta) {
+    const dir = MAP_ZONE_ORDER[idx];
+    if (dir !== undefined) out.push(dir);
+  }
+  return out;
+}
+
+/**
+ * Space: мысль курсорной рамки — добавить/убрать в выделении (требование
+ * 1008cd8f, задача e564bbf4). Без рамки действует текущая мысль (цель редактора,
+ * иначе фокусная) — как правый клик по карте. Путь тот же, что у Ctrl+клика:
+ * `selection.toggleSelection`; своего хранилища выделения карта не заводит.
+ */
+function toggleCursorSelection(): boolean {
+  if (store.state.activeView !== 'map') return false;
+  const id = cursorId ?? currentThoughtId();
+  if (id === null) return false;
+  toggleSelection([id]);
+  return true;
+}
+
+/**
+ * PgUp/PgDn: постраничный переход по зонам в порядке обхода — зона сама служит
+ * «страницей» карты (требование 1008cd8f, задача e564bbf4). Переход — в соседнюю
+ * НЕПУСТУЮ зону, каретка встаёт на её первую мысль (прокрутка зоны к началу),
+ * выделение при этом не меняется. Без каретки: PgDn — с первой непустой зоны,
+ * PgUp — с последней; за краем списка зон переход молчит (без закольцовки).
+ */
+async function pageZone(delta: -1 | 1): Promise<void> {
+  if (store.state.activeView !== 'map') return;
+  const focusId = store.state.focus?.focused.id ?? null;
+  const anchorEl =
+    (cursorId !== null ? cloudEl(cursorId) : null) ?? (focusId !== null ? cloudEl(focusId) : null);
+  const currentDir = anchorEl?.closest<HTMLElement>('.zone')?.dataset['dir'] ?? null;
+  for (const dir of pageZoneCandidates(currentDir, delta)) {
+    const zoneEl = hostEl?.querySelector<HTMLElement>(`.zone-${dir}`) ?? null;
+    if (zoneEl === null) continue;
+    if (await scrollZoneToEdge(zoneEl, true)) return;
+  }
 }
 
 /** Enter: same as a single click — open the cursor thought in the editor with

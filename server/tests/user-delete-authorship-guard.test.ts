@@ -84,8 +84,12 @@ interface World {
   outsider: SeededUser;
 }
 
-const TEST_CONFIG_BASE: ServerConfig = {
-  dataDir: '/tmp/etn-test',
+/**
+ * База тестового конфига без `dataDir`: каталог данных одноразовый на каждый
+ * `buildWorld()` и удаляется в `teardown` — фиксированный путь копил сети
+ * между прогонами (ошибка ffe6edd2).
+ */
+const TEST_CONFIG_BASE: Omit<ServerConfig, 'dataDir'> = {
   host: '127.0.0.1',
   port: 0,
   tls: null,

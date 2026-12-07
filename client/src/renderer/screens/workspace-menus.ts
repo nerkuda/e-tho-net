@@ -35,6 +35,10 @@ import { countVisibleProperties } from '../lib/pure.js';
 import { etn } from '../lib/etn.js';
 import { refresh as refreshLockCache } from '../lib/lock-cache.js';
 import { notice } from '../lib/notice.js';
+// Редактор сочетаний — прямой вызов модуля: пункт меню не зависит от
+// внутриредакторных деталей; временный хук удалён задачей 23dc28a6, публичный
+// вход закреплён ADR ee42b3cf.
+import { openShortcutEditor } from '../lib/shortcut-editor.js';
 import { MENU_SEPARATOR, menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
 import { store } from '../state.js';
 import { toggleEditorVisibility } from '../editor/editor.js';
@@ -67,7 +71,11 @@ export interface NetMenuCounts {
 /** Wires the toolbar network menu button (правый край строки меню мыслесети). */
 export function wireNetMenu(handles: WorkspaceHandles): void {
   handles.netMenuButton.addEventListener('click', (event) => {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    // Якорь — сама кнопка (ошибка b0a80a89): «правый край меню по правому краю
+    // кнопки» считает floating-ui, а не зашитая ширина `rect.right - 200`.
+    // Смещение от левого/нижнего края — только фолбэк без раскладки.
+    const button = event.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
     // Счётчики «Корзина (N)» и «Свойства мыслей (N)» (08-ui-spec.md §8.1) —
     // не в store: тянем оба одним параллельным запросом на открытие меню.
     void (async () => {
@@ -83,9 +91,10 @@ export function wireNetMenu(handles: WorkspaceHandles): void {
         if (registry !== null) propertyCount = countVisibleProperties(registry);
       }
       showMenuAt(
-        rect.right - 200,
-        rect.bottom + 4,
+        rect.left,
+        rect.bottom,
         buildNetMenuItems({ properties: propertyCount, trash: trashCount }),
+        { anchor: { element: button, align: 'end' } },
       );
     })();
   });
@@ -415,8 +424,14 @@ async function leaveNetwork(): Promise<void> {
 /** Wires the toolbar user menu button (H18 content; button lives in H1). */
 export function wireUserMenu(handles: WorkspaceHandles): void {
   handles.userMenuButton.addEventListener('click', (event) => {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    showMenuAt(rect.right - 200, rect.bottom + 4, buildUserMenuItems());
+    // Якорь — кнопка в шапке (ошибка b0a80a89): правый край меню по правому
+    // краю кнопки, зазор 4 px — из middleware `lib/menu.ts`, а не из литерала
+    // `rect.right - 200`, который выравнивал меню только при ширине 200 px.
+    const button = event.currentTarget as HTMLElement;
+    const rect = button.getBoundingClientRect();
+    showMenuAt(rect.left, rect.bottom, buildUserMenuItems(), {
+      anchor: { element: button, align: 'end' },
+    });
   });
 }
 
@@ -452,6 +467,10 @@ export function buildUserMenuItems(): MenuItem[] {
     menuAction(t('userMenu.createNetwork'), () => void showCreateNetworkDialog()),
     MENU_SEPARATOR,
     menuAction(t('userMenu.settings'), () => showSettingsDialog('user')),
+    // «Сочетания клавиш» (ревизия 2026-11-28, п. 9): публичный вход рядом с
+    // «Настройками». Прямой вызов модуля — пункт работает независимо от
+    // клавиатурного действия app.shortcutEditor (хук удалён, задача 23dc28a6).
+    menuAction(t('userMenu.shortcuts'), () => openShortcutEditor()),
     // «О программе» (ошибка 0e623d4c): пункт вернулся в меню пользователя —
     // его потеряли при перекомпоновке верхних меню (a0cdd731). Прежняя точка
     // входа на экране списка мыслесетей (`screens/networks.ts`) сохранена,

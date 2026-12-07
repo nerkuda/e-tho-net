@@ -37,11 +37,22 @@ const HOVER_PREVIEW = readFileSync(
   'utf8',
 );
 
-/** Тело функции верхнего уровня по имени (закрывающая скобка в нулевой колонке). */
-function functionBody(source: string, declaration: RegExp): string {
-  const match = declaration.exec(source);
-  assert.ok(match !== null, `тело функции найдено: ${declaration}`);
-  return match[1] ?? '';
+/** Тело функции верхнего уровня по имени — с балансом фигурных скобок. */
+function functionBody(source: string, name: string): string {
+  const start = source.indexOf(`function ${name}(`);
+  assert.notEqual(start, -1, `тело функции найдено: ${name}`);
+  const open = source.indexOf('{', start);
+  assert.notEqual(open, -1, `у ${name} есть тело`);
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  return source.slice(start);
 }
 
 /** Тело без построчных комментариев — пояснение рядом может упоминать имя. */
@@ -58,10 +69,7 @@ const RENDER_BODY_HTML = /renderHtml\(view, permanent\.body_html\);/;
 
 describe('сторож: превью постоянного комментария размечает ссылки (e08159c1)', () => {
   it('resolveCommentContent зовёт wireCommentLinksInDom(view)', () => {
-    const body = functionBody(
-      HOVER_PREVIEW,
-      /async function resolveCommentContent\(trigger: HTMLElement\): Promise<HoverPreviewContent \| null> \{([\s\S]*?)\n\}/,
-    );
+    const body = functionBody(HOVER_PREVIEW, 'resolveCommentContent');
     assert.ok(body !== '', 'тело resolveCommentContent найдено');
     assert.match(
       codeOnly(body),
@@ -71,10 +79,7 @@ describe('сторож: превью постоянного комментари
   });
 
   it('разметка идёт ПОСЛЕ вставки отрендеренного HTML и на том же view', () => {
-    const body = functionBody(
-      HOVER_PREVIEW,
-      /async function resolveCommentContent\(trigger: HTMLElement\): Promise<HoverPreviewContent \| null> \{([\s\S]*?)\n\}/,
-    );
+    const body = functionBody(HOVER_PREVIEW, 'resolveCommentContent');
     const renderAt = RENDER_BODY_HTML.exec(body)?.index ?? -1;
     const wireAt = callIndex(body, 'wireCommentLinksInDom(view);');
     assert.ok(renderAt >= 0, 'renderHtml(view, permanent.body_html) найден');
@@ -85,22 +90,13 @@ describe('сторож: превью постоянного комментари
   });
 
   it('все резолверы, рендерящие body_html, размечают ссылки', () => {
-    const resolvers: Array<[string, RegExp]> = [
-      [
-        'resolveWikiThoughtContent',
-        /async function resolveWikiThoughtContent\(trigger: HTMLElement\): Promise<HoverPreviewContent \| null> \{([\s\S]*?)\n\}/,
-      ],
-      [
-        'resolveWikiLegacyNameContent',
-        /async function resolveWikiLegacyNameContent\(trigger: HTMLElement\): Promise<HoverPreviewContent \| null> \{([\s\S]*?)\n\}/,
-      ],
-      [
-        'resolveCrossNetworkThoughtContent',
-        /async function resolveCrossNetworkThoughtContent\(([\s\S]*?)\n\}/,
-      ],
+    const resolvers = [
+      'resolveWikiThoughtContent',
+      'resolveWikiLegacyNameContent',
+      'resolveCrossNetworkThoughtContent',
     ];
-    for (const [name, declaration] of resolvers) {
-      const body = functionBody(HOVER_PREVIEW, declaration);
+    for (const name of resolvers) {
+      const body = functionBody(HOVER_PREVIEW, name);
       assert.match(codeOnly(body), /wireCommentLinksInDom\(view\);/, `${name} размечает ссылки`);
     }
   });

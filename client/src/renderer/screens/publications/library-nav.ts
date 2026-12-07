@@ -77,6 +77,12 @@ export interface LibraryNavOptions {
    * рамка вместо пунктира на совпавшей книжке (ADR e6d48e09).
    */
   openedKey?: () => string | null;
+  /**
+   * Shift+F10/клавиша ContextMenu на текущей полке/публикации — контекст-меню
+   * (требование 07ab244c): состав пунктов тот же, что по правому клику.
+   * `false` — меню не открыто.
+   */
+  onMenu?: (entity: LibraryEntity, el: HTMLElement | null) => boolean;
 }
 
 /** Публичный дескриптор контроллера. */
@@ -262,6 +268,7 @@ export function attachLibraryNav(root: HTMLElement, opts: LibraryNavOptions): Li
       opts.onToggleShelf(entry.entity.key, collapsed);
       return true;
     },
+    onMenu: (entry) => opts.onMenu?.(entry.entity, findEntityEl(entry.entity)) === true,
     onActivate: (entry) => {
       if (entry.entity.kind === 'shelf') opts.onEditShelf(entry.entity.key);
       else opts.onOpenPublication(entry.entity.key);

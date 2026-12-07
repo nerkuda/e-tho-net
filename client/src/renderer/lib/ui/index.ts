@@ -34,6 +34,10 @@ export type { TabSpec, TabsOptions, TabsHandle } from './tabs.js';
 export { collapsibleSection } from './collapsible.js';
 export type { CollapsibleSpec, CollapsibleSection, CollapsibleClasses } from './collapsible.js';
 
+// Вложенный контрол внутри контейнера с собственной клавиатурой (требование
+// 0d64d860): общее правило disclosure-заголовка и фабрики облачка мысли.
+export { isControlNode, isFromNestedControl } from './nested-control.js';
+
 // Сообщения и строки ошибок — единственный вид строк ошибок клиента
 // (задача e20761c2, требование 397c5a56).
 export {
@@ -255,6 +259,94 @@ export type { NavAction, NavKeyModifiers, NavIndexOptions } from './nav-core.js'
 // Второго разбора клавиш не заводить — правила остаются в nav-core/фасадах.
 export { SEARCH_NAV_CONTEXT_ID, SEARCH_NAV_KEYS, bindSearchNav } from './search-nav.js';
 export type { SearchNavTarget } from './search-nav.js';
+
+// Шов активации контейнеров каретки (задача d4286655, требование 1a4dbd86):
+// F2 исполняет то же действие, что Enter контейнера; вход в панель
+// восстанавливает позицию roving после перерисовки.
+export {
+  activateNavAt,
+  navRovingAt,
+  registerNavActivation,
+  restoreNavRoving,
+  unregisterNavActivation,
+} from './nav-activation.js';
+export type { NavActivate, NavRovingHooks } from './nav-activation.js';
+
+// Навигационная каретка — «текущий элемент окна» (ТП «Навигационная модель»,
+// ADR d99c9d78, element c2e1a8d5, задача 5246bd93): единственный владелец
+// понятия «на этот элемент применятся клавиши». Одна каретка на окно, две
+// механики (roving tabindex / aria-activedescendant), один класс рамки и
+// персист позиции per-контейнер колбэками владельца. Клавиш не заводит —
+// правила остаются в nav-core.ts.
+export {
+  CARET_FRAME_CLASS,
+  applyCaretFrame,
+  clearCaret,
+  currentCaret,
+  currentElementInternals,
+  firstCaretKey,
+  getCurrent,
+  onCaretChange,
+  registerCaretContainer,
+  releaseCaret,
+  restoreCaret,
+  setCurrent,
+  unregisterCaretContainer,
+} from './current-element.js';
+export type {
+  CaretContainerOptions,
+  CaretKey,
+  CaretListener,
+  CaretMechanic,
+  CaretPersist,
+  CaretPosition,
+  SetCurrentOptions,
+} from './current-element.js';
+
+// Панельное дерево рабочего стола (ТП 5, ADR 5480424c, элемент af1b8485,
+// задача 59271539): единственный владелец понятия «панель экрана» — регионы с
+// подписью, pre-order обход с циклом в пределах объявленного экрана, цель входа
+// через каретку `current-element.ts`, заголовок-кнопка у сворачиваемых панелей.
+// Клавиш не перехватывает: F6/Shift+F6 — действия реестра, исполняет диспетчер.
+export {
+  UI_PANEL_CLASS,
+  UI_PANEL_HEADER_CLASS,
+  activePanel,
+  canJumpToPanel,
+  declarePanel,
+  filterPanelsJumpAvailable,
+  hasPanels,
+  jumpToFilterPanels,
+  jumpToPanel,
+  nextPanel,
+  onPanelEnter,
+  panelNavInternals,
+  panelOrder,
+  prevPanel,
+  registerFilterPanelsControl,
+  removePanel,
+} from './panel-nav.js';
+export type {
+  FilterPanelsControl,
+  PanelHandle,
+  PanelId,
+  PanelSpec,
+  PanelTarget,
+} from './panel-nav.js';
+
+// Рамка области-источника — декоративное кольцо поверх затемнения модального
+// диалога (задача b6f37215): элемент живёт в подложке диалога между фоном и
+// окном, геометрия — прямоугольник запомненного контейнера, пересчёт на resize.
+// Не панельная рамка и не рамка каретки — свои классы у `panel-nav.ts` и
+// `current-element.ts`.
+export { SOURCE_FRAME_CLASS, mountSourceFrame, sourceFrameRect } from './source-frame.js';
+export type { SourceFrameHandle, SourceFrameRect } from './source-frame.js';
+
+// Стрелки горизонтальной полосы кнопок (решение заказчика 2026-11-28, задача
+// 02a99e32): ←/→ ходят по кнопкам полосы, ↓ на кнопке-меню раскрывает меню.
+// Клавиши — записи реестра `STRIP_ACTION_DEFS`; своих `keydown` нет.
+export { bindStripNav } from './strip-nav.js';
+export type { StripNavSpec } from './strip-nav.js';
 
 // Диапазонный ползунок — единый фасад (задача ea1b5f14): владелец задаёт
 // границы/шаг/начальное значение и обработчики, фасад владеет разметкой, ARIA

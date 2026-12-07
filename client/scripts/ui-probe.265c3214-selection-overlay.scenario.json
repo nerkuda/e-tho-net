@@ -1,0 +1,427 @@
+{
+  "name": "265c3214-selection-overlay",
+  "description": "Ошибка 265c3214 «Панель выделенных мыслей сжимает холст» (спека e6d586d3/ef8112b0, ревизия 2026-12-02; элемент 2fc9d85c). Проверка ГЕОМЕТРИИ без растровых артефактов: панель выделения — плавающий слой поверх холста, открытие/закрытие НЕ меняет коробку .canvas (следствие — подложка cover не пересчитывается). Для каждого дока редактора (справа/слева/скрыт/сверху/снизу): базовый прямоугольник .canvas при пустом выделении → Ctrl+клик по облачку → панель видна, прямоугольник .canvas тот же, панель перекрывает канву и лежит поверх (elementFromPoint), шов ресайзера на правом краю панели → очистка списка возвращает базовую коробку. На дофиксовой сборке панель — flex-сосед: коробка .canvas сужается на --selection-w и probe красный. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.265c3214-selection-overlay.scenario.json --server-language ru --out .tmp/265c3214/before",
+  "timeout": 300000,
+  "texts": {
+    "editorPosButton": {
+      "ru": "Положение редактора",
+      "en": "Editor position"
+    },
+    "editorPosLeft": {
+      "ru": "Слева",
+      "en": "Left"
+    },
+    "editorPosTop": {
+      "ru": "Сверху",
+      "en": "Top"
+    },
+    "editorPosBottom": {
+      "ru": "Снизу",
+      "en": "Bottom"
+    },
+    "editorPosHide": {
+      "ru": "Скрыть",
+      "en": "Hide"
+    }
+  },
+  "steps": [
+    {
+      "name": "server-language-ru",
+      "api": {
+        "name": "server-language-ru",
+        "method": "PUT",
+        "path": "/admin/settings/language",
+        "body": {
+          "language": "ru"
+        },
+        "expression": "data.language"
+      },
+      "expect": "ru"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.view-switch') !== null && document.querySelector('.canvas') !== null && document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "editor-right-default",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'right'"
+    },
+    {
+      "name": "open-home-editor",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "editor-filled",
+      "timeout": 20000,
+      "waitFor": "(() => { const inp = document.querySelector('.editor-title-input'); return inp !== null && inp.value.length > 0 && !document.querySelector('.editor').classList.contains('hidden'); })()"
+    },
+    {
+      "name": "settle-editor",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "baseline-right",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; window.__base = { canvas: R('.canvas'), editor: R('.editor') }; return { pos: document.querySelector('.workspace-body').dataset.editorPos, canvas_w: Math.round(document.querySelector('.canvas').getBoundingClientRect().width), selection_visible: !document.querySelector('.selection-panel').classList.contains('hidden') }; })()"
+    },
+    {
+      "name": "deselect-all",
+      "probe": "(() => { const host = document.querySelector('.selection-panel'); if (host.classList.contains('hidden')) return 'empty'; const btn = host.querySelector('.selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()"
+    },
+    {
+      "name": "selection-empty-right",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "select-home-right",
+      "probe": "(() => { const c = document.querySelector('[data-id=\"{{homeId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-right",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-right",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "overlay-right",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const p = R('.selection-panel'); const e = R('.editor'); const rs = R('.selection-resizer'); const pe = document.querySelector('.selection-panel'); const b = window.__base; const same = c !== null && b !== null && c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; const overlap = c !== null && p !== null && p.l < c.r - 1 && p.r > c.l + 1 && p.t < c.b - 1 && p.b > c.t + 1; const x = Math.round((Math.max(c.l, p.l) + Math.min(c.r, p.r)) / 2); const y = Math.round((Math.max(c.t, p.t) + Math.min(c.b, p.b)) / 2); const hit = document.elementFromPoint(x, y); const onTop = hit !== null && hit.closest('.selection-panel') !== null; const seam = rs !== null && Math.abs((rs.l + 3) - p.r) <= 1; const pos = document.querySelector('.workspace-body').dataset.editorPos; const clearEditor = pos === 'left' ? p.l >= e.r - 1 : pos === 'right' ? p.r <= e.l + 1 : true; return { canvas_same: same, panel_overlaps: overlap, panel_on_top: onTop, seam_ok: seam, editor_clear: clearEditor, position: getComputedStyle(pe).position }; })()",
+      "expect": {
+        "canvas_same": true,
+        "panel_overlaps": true,
+        "panel_on_top": true,
+        "seam_ok": true,
+        "editor_clear": true,
+        "position": "absolute"
+      }
+    },
+    {
+      "name": "close-right",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-right",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "closed-right-geometry",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const b = window.__base; const same = c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; return { canvas_same: same, hidden: document.querySelector('.selection-panel').classList.contains('hidden') }; })()",
+      "expect": {
+        "canvas_same": true,
+        "hidden": true
+      }
+    },
+    {
+      "name": "open-position-menu-left",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-left-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-left",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosLeft}}'); if (row === undefined) throw new Error('нет пункта «Слева»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-left",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'left'"
+    },
+    {
+      "name": "settle-left",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "baseline-left",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; window.__base = { canvas: R('.canvas'), editor: R('.editor') }; return { pos: document.querySelector('.workspace-body').dataset.editorPos, canvas_w: Math.round(document.querySelector('.canvas').getBoundingClientRect().width) }; })()"
+    },
+    {
+      "name": "select-home-left",
+      "probe": "(() => { const c = document.querySelector('[data-id=\"{{homeId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-left",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-left-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "overlay-left",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const p = R('.selection-panel'); const e = R('.editor'); const rs = R('.selection-resizer'); const pe = document.querySelector('.selection-panel'); const b = window.__base; const same = c !== null && b !== null && c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; const overlap = c !== null && p !== null && p.l < c.r - 1 && p.r > c.l + 1 && p.t < c.b - 1 && p.b > c.t + 1; const x = Math.round((Math.max(c.l, p.l) + Math.min(c.r, p.r)) / 2); const y = Math.round((Math.max(c.t, p.t) + Math.min(c.b, p.b)) / 2); const hit = document.elementFromPoint(x, y); const onTop = hit !== null && hit.closest('.selection-panel') !== null; const seam = rs !== null && Math.abs((rs.l + 3) - p.r) <= 1; const pos = document.querySelector('.workspace-body').dataset.editorPos; const clearEditor = pos === 'left' ? p.l >= e.r - 1 : pos === 'right' ? p.r <= e.l + 1 : true; return { canvas_same: same, panel_overlaps: overlap, panel_on_top: onTop, seam_ok: seam, editor_clear: clearEditor, position: getComputedStyle(pe).position }; })()",
+      "expect": {
+        "canvas_same": true,
+        "panel_overlaps": true,
+        "panel_on_top": true,
+        "seam_ok": true,
+        "editor_clear": true,
+        "position": "absolute"
+      }
+    },
+    {
+      "name": "close-left",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-left",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "closed-left-geometry",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const b = window.__base; const same = c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; return { canvas_same: same, hidden: document.querySelector('.selection-panel').classList.contains('hidden') }; })()",
+      "expect": {
+        "canvas_same": true,
+        "hidden": true
+      }
+    },
+    {
+      "name": "open-position-menu-top",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-top-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-top",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosTop}}'); if (row === undefined) throw new Error('нет пункта «Сверху»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-top",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'top'"
+    },
+    {
+      "name": "settle-top",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "baseline-top",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; window.__base = { canvas: R('.canvas'), editor: R('.editor') }; return { pos: document.querySelector('.workspace-body').dataset.editorPos, canvas_h: Math.round(document.querySelector('.canvas').getBoundingClientRect().height) }; })()"
+    },
+    {
+      "name": "select-home-top",
+      "probe": "(() => { const c = document.querySelector('[data-id=\"{{homeId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-top",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-top-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "overlay-top",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const p = R('.selection-panel'); const e = R('.editor'); const pe = document.querySelector('.selection-panel'); const b = window.__base; const same = c !== null && b !== null && c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; const overlap = c !== null && p !== null && p.l < c.r - 1 && p.r > c.l + 1 && p.t < c.b - 1 && p.b > c.t + 1; const x = Math.round((Math.max(c.l, p.l) + Math.min(c.r, p.r)) / 2); const y = Math.round((Math.max(c.t, p.t) + Math.min(c.b, p.b)) / 2); const hit = document.elementFromPoint(x, y); const onTop = hit !== null && hit.closest('.selection-panel') !== null; const clearEditor = e === null || p.t >= e.b - 1; return { canvas_same: same, panel_overlaps: overlap, panel_on_top: onTop, editor_clear: clearEditor, position: getComputedStyle(pe).position }; })()",
+      "expect": {
+        "canvas_same": true,
+        "panel_overlaps": true,
+        "panel_on_top": true,
+        "editor_clear": true,
+        "position": "absolute"
+      }
+    },
+    {
+      "name": "close-top",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-top",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "closed-top-geometry",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const b = window.__base; const same = c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; return { canvas_same: same, hidden: document.querySelector('.selection-panel').classList.contains('hidden') }; })()",
+      "expect": {
+        "canvas_same": true,
+        "hidden": true
+      }
+    },
+    {
+      "name": "open-position-menu-bottom",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-bottom-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-bottom",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosBottom}}'); if (row === undefined) throw new Error('нет пункта «Снизу»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-bottom",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'bottom'"
+    },
+    {
+      "name": "settle-bottom",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "baseline-bottom",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; window.__base = { canvas: R('.canvas'), editor: R('.editor') }; return { pos: document.querySelector('.workspace-body').dataset.editorPos, canvas_h: Math.round(document.querySelector('.canvas').getBoundingClientRect().height) }; })()"
+    },
+    {
+      "name": "select-home-bottom",
+      "probe": "(() => { const c = document.querySelector('[data-id=\"{{homeId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-bottom",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-bottom-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "overlay-bottom",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const p = R('.selection-panel'); const pe = document.querySelector('.selection-panel'); const b = window.__base; const same = c !== null && b !== null && c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; const overlap = c !== null && p !== null && p.l < c.r - 1 && p.r > c.l + 1 && p.t < c.b - 1 && p.b > c.t + 1; const x = Math.round((Math.max(c.l, p.l) + Math.min(c.r, p.r)) / 2); const y = Math.round((Math.max(c.t, p.t) + Math.min(c.b, p.b)) / 2); const hit = document.elementFromPoint(x, y); const onTop = hit !== null && hit.closest('.selection-panel') !== null; return { canvas_same: same, panel_overlaps: overlap, panel_on_top: onTop, position: getComputedStyle(pe).position }; })()",
+      "expect": {
+        "canvas_same": true,
+        "panel_overlaps": true,
+        "panel_on_top": true,
+        "position": "absolute"
+      }
+    },
+    {
+      "name": "close-bottom",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-bottom",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "closed-bottom-geometry",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const b = window.__base; const same = c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; return { canvas_same: same, hidden: document.querySelector('.selection-panel').classList.contains('hidden') }; })()",
+      "expect": {
+        "canvas_same": true,
+        "hidden": true
+      }
+    },
+    {
+      "name": "open-position-menu-hidden",
+      "click": "button[aria-label='{{text:editorPosButton}}']"
+    },
+    {
+      "name": "position-menu-hidden-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "dock-hidden",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === '{{text:editorPosHide}}'); if (row === undefined) throw new Error('нет пункта «Скрыть»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "docked-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.workspace-body').dataset.editorPos === 'hidden'"
+    },
+    {
+      "name": "settle-hidden",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "baseline-hidden",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; window.__base = { canvas: R('.canvas'), editor: R('.editor') }; return { pos: document.querySelector('.workspace-body').dataset.editorPos, canvas_w: Math.round(document.querySelector('.canvas').getBoundingClientRect().width) }; })()"
+    },
+    {
+      "name": "select-home-hidden",
+      "probe": "(() => { const c = document.querySelector('[data-id=\"{{homeId}}\"]'); if (c === null) return 'no-cloud'; c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true, view: window })); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "selection-visible-hidden",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('[data-panel-id=\"workspace.selection\"] [data-selection-id]').length >= 1 && !document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "settle-hidden-2",
+      "waitFor": "new Promise((r) => setTimeout(r, 250)).then(() => true)"
+    },
+    {
+      "name": "overlay-hidden",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const p = R('.selection-panel'); const rs = R('.selection-resizer'); const pe = document.querySelector('.selection-panel'); const b = window.__base; const same = c !== null && b !== null && c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; const overlap = c !== null && p !== null && p.l < c.r - 1 && p.r > c.l + 1 && p.t < c.b - 1 && p.b > c.t + 1; const x = Math.round((Math.max(c.l, p.l) + Math.min(c.r, p.r)) / 2); const y = Math.round((Math.max(c.t, p.t) + Math.min(c.b, p.b)) / 2); const hit = document.elementFromPoint(x, y); const onTop = hit !== null && hit.closest('.selection-panel') !== null; const seam = rs !== null && Math.abs((rs.l + 3) - p.r) <= 1; return { canvas_same: same, panel_overlaps: overlap, panel_on_top: onTop, seam_ok: seam, position: getComputedStyle(pe).position }; })()",
+      "expect": {
+        "canvas_same": true,
+        "panel_overlaps": true,
+        "panel_on_top": true,
+        "seam_ok": true,
+        "position": "absolute"
+      }
+    },
+    {
+      "name": "close-hidden",
+      "probe": "(() => { const btn = document.querySelector('.selection-panel .selection-header button'); if (btn === null) return 'no-button'; btn.click(); return 'cleared'; })()",
+      "expect": "cleared"
+    },
+    {
+      "name": "closed-hidden",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.selection-panel').classList.contains('hidden')"
+    },
+    {
+      "name": "closed-hidden-geometry",
+      "probe": "(() => { const R = (s) => { const el = document.querySelector(s); if (el === null) return null; const b = el.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; }; const c = R('.canvas'); const b = window.__base; const same = c.l === b.canvas.l && c.t === b.canvas.t && c.r === b.canvas.r && c.b === b.canvas.b; return { canvas_same: same, hidden: document.querySelector('.selection-panel').classList.contains('hidden') }; })()",
+      "expect": {
+        "canvas_same": true,
+        "hidden": true
+      }
+    }
+  ]
+}

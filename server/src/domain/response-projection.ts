@@ -206,6 +206,10 @@ export function omitEmptyContainers<T>(payload: T): T {
  * (в них те же числа), дубль в `properties` недопустим. Скалярные и
  * типизированные свойства-связи сохраняются — их агент не может получить
  * иначе.
+ *
+ * Карточки `etn.thoughts.get`/`resolve` с 0.17.1 (задача 2d48584f) этот
+ * стриппер НЕ применяют: там структурные «Родители»/«Потомки» отдаются
+ * счётчиками `count` (значения не перечисляются).
  */
 export function stripStructuralLinkProperties<T extends { properties?: unknown }>(row: T): T {
   const props = row.properties;
@@ -235,9 +239,11 @@ export function stripStructuralLinkProperties<T extends { properties?: unknown }
  * карточки и в `counters` разделов структуры.
  */
 export const STRUCTURAL_PROPERTIES_NOTE =
-  "The structural link properties \"Parents\"/\"Descendants\" are declared on the root type " +
+  "The network's structural parent/child properties (their keys are the names visible on the " +
+  'thought card — the network\'s own names, not translated field labels) are declared on the root type ' +
   "and are inherited by all thought types — they are not repeated in each type's properties[] " +
-  "entries.";
+  'entries. To link a thought structurally, fill that property with a thought id (several parents — ' +
+  'an array); the mirror property fills automatically.';
 
 /**
  * Сервисные поля привязки свойства в записи `properties[]` каталога

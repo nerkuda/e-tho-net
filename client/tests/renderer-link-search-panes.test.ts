@@ -369,23 +369,17 @@ describe('wireSuggest: отключение поля снимает только
       onPick: () => undefined,
     });
     const winDownCount = (): number => windowListeners.get('mousedown')?.size ?? 0;
-    const winKeyCount = (): number => windowListeners.get('keydown')?.size ?? 0;
     assert.equal(winDownCount(), 1, 'при подключении оконный mousedown-слушатель поставлен');
-    assert.equal(winKeyCount(), 1, 'при подключении оконный keydown-слушатель (Escape) поставлен');
 
     // Панель вкладки отключена от DOM.
     host.replaceChildren();
     assert.equal(input.isConnected, false, 'поле отключено от документа');
-    // Отключение замечает оставшийся оконный keydown-слушатель: capture-перехват
-    // Escape живёт на window и обязан сниматься вместе с виджетом.
-    dispatchWindow('keydown', {
-      key: 'a',
-      repeat: false,
-      stopImmediatePropagation: () => undefined,
-      preventDefault: () => undefined,
-    });
+    // Отключение замечает оставшийся оконный mousedown-слушатель: Escape
+    // выпадашки разрешает общий диспетчер (запись реестра `suggest.close`,
+    // задача 103d39f5), а защита от утечки живёт на единственном оставшемся
+    // оконном слушателе — клике.
+    dispatchWindow('mousedown', { target: null });
     assert.equal(winDownCount(), 0, 'оконный mousedown-слушатель снят (защита от утечки)');
-    assert.equal(winKeyCount(), 0, 'оконный keydown-слушатель снят (защита от утечки)');
     assert.ok(
       (input.listeners['focus']?.length ?? 0) > 0,
       'слушатели самого поля сохранены — их вернуть некому',
@@ -395,10 +389,8 @@ describe('wireSuggest: отключение поля снимает только
     host.append(input);
     input.focus();
     assert.equal(winDownCount(), 1, 'фокус вернул mousedown-слушатель');
-    assert.equal(winKeyCount(), 1, 'фокус вернул keydown-слушатель');
 
     handle.dispose();
     assert.equal(winDownCount(), 0, 'явный dispose снимает mousedown');
-    assert.equal(winKeyCount(), 0, 'явный dispose снимает keydown');
   });
 });

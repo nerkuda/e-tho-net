@@ -30,6 +30,7 @@ import { describe, it, before, beforeEach } from 'node:test';
 import type { FocusResponse, Thought } from '@etn/shared';
 
 import { store } from '../src/renderer/state.js';
+import { REALTIME_REFETCH_WINDOW_MS } from '../src/renderer/lib/live/index.js';
 import { ShimElement } from './dom-shim.js';
 
 type CanvasModule = typeof import('../src/renderer/canvas/canvas.js');
@@ -56,6 +57,14 @@ let currentHost: ShimElement | null = null;
 let viewRows: Array<Record<string, unknown>> = [];
 /** Сколько раз исполнялся отбор (счётчик `thought-type-views.run`). */
 let viewRunCount = 0;
+/** Тела запросов `views.run` (проверка limit/offset фонового обновления). */
+let viewRunBodies: Array<Record<string, unknown> | undefined> = [];
+/** Полное число совпадений отбора (`meta.total`), если тест задаёт его сам. */
+let viewRowsTotal: number | null = null;
+/** Строки страницы по offset — для автоперехода к странице созданной мысли. */
+let viewRowsByOffset: ((offset: number) => Array<Record<string, unknown>>) | null = null;
+/** Управляемая задержка ответа: пока не разрешён — прогон «в полёте». */
+let viewGate: Promise<void> | null = null;
 
 function thought(id: string, title: string): Thought {
   return {
@@ -171,12 +180,21 @@ function installFakeApi(): unknown {
         data: [fullView('v1', 'Актуальные работы', true)],
         meta: { effective: [effectiveRow('v1', 'Актуальные работы', true)] },
       }),
-      run: async () => {
+      run: async (
+        _nid: string,
+        _fid: string,
+        _name: string,
+        body?: { limit?: number; offset?: number },
+      ) => {
         viewRunCount++;
+        viewRunBodies.push(body as Record<string, unknown> | undefined);
+        if (viewGate !== null) await viewGate;
+        const offset = body?.offset ?? 0;
+        const rows = viewRowsByOffset !== null ? viewRowsByOffset(offset) : viewRows;
         return {
-          data: viewRows.map((r) => ({ ...r })),
+          data: rows.map((r) => ({ ...r })),
           meta: {
-            total: viewRows.length,
+            total: viewRowsTotal ?? viewRows.length,
             limit: 50,
             offset: 0,
             directions: {},
@@ -261,6 +279,16 @@ async function settle(times = 25): Promise<void> {
   for (let i = 0; i < times; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/**
+ * Дождаться закрытия realtime-окна полосы (ошибка adb00b04): волна событий
+ * переисполняет отбор ОДИН раз после `REALTIME_REFETCH_WINDOW_MS`, а не на
+ * каждое сообщение.
+ */
+async function waitRealtimeWindow(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, REALTIME_REFETCH_WINDOW_MS + 30));
+  await settle();
+}
+
 function makeHost(): ShimElement {
   const host = new ShimElement('section', 'canvas-host');
   currentHost = host;
@@ -315,7 +343,11 @@ beforeEach(async () => {
   viewRows = [{ id: 'existing', title: 'Старая работа', type_id: TYPE_ID, active: true, marked_for_deletion: false }];
   viewDefinition = JSON.stringify({ criteria: [] });
   viewRunCount = 0;
-  store.update({ networkId: NETWORK_ID, focus: null, canvasZoom: 1, cloudWidth: 180 });
+  viewRunBodies = [];
+  viewRowsTotal = null;
+  viewRowsByOffset = null;
+  viewGate = null;
+  store.update({ networkId: NETWORK_ID, focus: null, canvasZoom: 1, cloudWidth: 180, me: null });
   // Сброс удержанного полосой фокуса: `dispose()` не зовёт `renderStrip(null)`,
   // и следующий тест с тем же FOCUS_ID считался бы «фокус не менялся» — кэш
   // определения отбора (в т.ч. признак `keywords`) не перечитывался бы.
@@ -340,7 +372,7 @@ describe('realtime-обновление нижней зоны в режиме о
     const evt = foreignEvent('thought.created', { thought: thought(WORK_ID, 'Новая задача') }) as any;
     eventRouter.routeRealtimeEvent(evt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(evt);
-    await settle();
+    await waitRealtimeWindow();
 
     assert.ok(
       viewRunCount > beforeRun,
@@ -369,7 +401,7 @@ describe('realtime-обновление нижней зоны в режиме о
     }) as any;
     eventRouter.routeRealtimeEvent(evt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(evt);
-    await settle();
+    await waitRealtimeWindow();
 
     assert.ok(viewRunCount > beforeRun, 'link.created обязан переисполнить активный отбор');
     assert.ok(renderCount() > beforeRender, 'link.created обязан перерисовать холст в режиме отбора');
@@ -399,7 +431,7 @@ describe('realtime-обновление нижней зоны в режиме о
     } as any;
     eventRouter.routeRealtimeEvent(invisibleEvt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(invisibleEvt);
-    await settle();
+    await waitRealtimeWindow();
     assert.equal(viewRunCount, beforeRun, 'правка без полей-признаков отбор не переисполняет');
 
     // 2) «Вход» в отбор (блокер G3): смена типа/актуальности у НЕвидимой мысли
@@ -416,7 +448,7 @@ describe('realtime-обновление нижней зоны в режиме о
     } as any;
     eventRouter.routeRealtimeEvent(entryEvt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(entryEvt);
-    await settle();
+    await waitRealtimeWindow();
     assert.ok(
       viewRunCount > afterInvisible,
       'смена типа/актуальности переисполняет отбор (мысль могла войти)',
@@ -436,7 +468,7 @@ describe('realtime-обновление нижней зоны в режиме о
     } as any;
     eventRouter.routeRealtimeEvent(visibleEvt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(visibleEvt);
-    await settle();
+    await waitRealtimeWindow();
     assert.ok(viewRunCount > beforeVisible, 'правка видимой строки отбора переисполняет отбор');
     dispose();
   });
@@ -466,7 +498,7 @@ describe('realtime-обновление нижней зоны в режиме о
     } as any;
     eventRouter.routeRealtimeEvent(titleEvt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(titleEvt);
-    await settle();
+    await waitRealtimeWindow();
     assert.ok(
       viewRunCount > beforeTitle,
       'правка заголовка при keywords-отборе переисполняет отбор',
@@ -483,7 +515,7 @@ describe('realtime-обновление нижней зоны в режиме о
     } as any;
     eventRouter.routeRealtimeEvent(decoEvt, { networkId: NETWORK_ID });
     realtimeEffects.applyDerivedRealtime(decoEvt);
-    await settle();
+    await waitRealtimeWindow();
     assert.equal(afterTitle, viewRunCount, 'оформление keywords-отбор не переисполняет');
     dispose();
   });
@@ -533,6 +565,100 @@ describe('realtime-обновление нижней зоны в режиме о
       'Локально новое',
       'заголовок облачка на карте обновился локальной правкой',
     );
+    dispose();
+  });
+
+  it('adb00b04: волна событий даёт ОДИН views.run, прежнее содержимое не очищается', async () => {
+    const dispose = await mountWithView();
+    const beforeRun = viewRunCount;
+    const beforeIds = canvas.getZoneEntries('children').map((entry) => entry.id);
+    assert.deepEqual(beforeIds, ['existing'], 'в зоне результат активного отбора');
+
+    // Ответ фонового прогона задерживаем: всё это время старое содержимое
+    // обязано оставаться на экране (никакой «Загрузки…» и очистки).
+    let release: () => void = () => undefined;
+    viewGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    viewRows.push({ id: WORK_ID, title: 'Новая задача', type_id: TYPE_ID, active: true, marked_for_deletion: false });
+
+    const created = { ...foreignEvent('thought.created', { thought: thought(WORK_ID, 'Новая задача') }), seq: 2 } as any;
+    eventRouter.routeRealtimeEvent(created, { networkId: NETWORK_ID });
+    realtimeEffects.applyDerivedRealtime(created);
+    const linked = {
+      ...foreignEvent('link.created', {
+        link: { id: 'l-work', source_id: WORK_ID, target_id: FOCUS_ID, type_id: null, active: true, version: 1 },
+      }),
+      seq: 3,
+    } as any;
+    eventRouter.routeRealtimeEvent(linked, { networkId: NETWORK_ID });
+    realtimeEffects.applyDerivedRealtime(linked);
+
+    // Окно волны ещё не закрылось — ни одного лишнего запроса.
+    assert.equal(viewRunCount, beforeRun, 'до закрытия окна запросов нет');
+    await new Promise((resolve) => setTimeout(resolve, REALTIME_REFETCH_WINDOW_MS + 10));
+    assert.equal(viewRunCount, beforeRun + 1, 'волна схлопнулась в ОДИН views.run');
+
+    // Прогон в полёте (gate) — на экране по-прежнему старые облачка.
+    assert.deepEqual(
+      canvas.getZoneEntries('children').map((entry) => entry.id),
+      beforeIds,
+      'до готовности ответа содержимое зоны не меняется',
+    );
+    const empty = currentHost!.querySelector('.zone-children .zone-empty');
+    assert.ok(
+      !(empty?.textContent ?? '').includes('Загрузка'),
+      'фоновое обновление не показывает «Загрузку…»',
+    );
+
+    release();
+    await settle();
+    assert.ok(
+      canvas.getZoneEntries('children').some((entry) => entry.id === WORK_ID),
+      'готовый результат отбора нарисован',
+    );
+    dispose();
+  });
+
+  it('adb00b04: созданная в этом сеансе мысль открывает свою страницу пагинации', async () => {
+    const ME = '00000000-0000-4000-8000-0000000000aa';
+    const NEW_ID = '00000000-0000-4000-8000-000000000300';
+    store.update({ me: { id: ME, username: 'me', display_name: null, is_admin: false } });
+    const page0 = Array.from({ length: 100 }, (_, i) => ({
+      id: `row-${i}`,
+      title: `Работа ${i}`,
+      type_id: TYPE_ID,
+      active: true,
+      marked_for_deletion: false,
+    }));
+    viewRows = page0;
+    viewRowsTotal = 101;
+    viewRowsByOffset = (offset) =>
+      offset === 100
+        ? [{ id: NEW_ID, title: 'Только что созданная', type_id: TYPE_ID, active: true, marked_for_deletion: false }]
+        : page0;
+    const dispose = await mountWithView();
+    assert.equal(canvas.getZoneEntries('children').length, 100, 'первая страница загружена');
+
+    const evt = {
+      ...foreignEvent('thought.created', { thought: thought(NEW_ID, 'Только что созданная') }),
+      seq: 20,
+      actor: { user_id: ME, client_id: 'c1' },
+    } as any;
+    eventRouter.routeRealtimeEvent(evt, { networkId: NETWORK_ID });
+    realtimeEffects.applyDerivedRealtime(evt);
+    await waitRealtimeWindow();
+
+    assert.ok(
+      viewRunBodies.some((body) => body?.['offset'] === 100),
+      'фон ищет страницу созданной мысли, а не сбрасывает список к началу',
+    );
+    assert.ok(
+      canvas.getZoneEntries('children').some((entry) => entry.id === NEW_ID),
+      'мысль со своей страницы попала в результат',
+    );
+    const zone = currentHost!.querySelector('.zone-children') as ShimElement;
+    assert.ok(zone.scrollTop > 0, 'нижняя зона прокручена к странице созданной мысли');
     dispose();
   });
 });

@@ -171,3 +171,12 @@ export interface ServerLogViolation {
 
 export declare function readScenarioLogRules(file: string): ServerLogRules | null;
 export declare function serverLogViolations(log: string, rules: ServerLogRules): ServerLogViolation[];
+
+/** Флаги стенда, объявленные самим сценарием (верхний ключ `stand`). */
+export interface ScenarioStandFlags {
+  /** Подстрока серверных WS-кадров, которые стенд подавляет (mute-гейт). */
+  muteWsEvent: string;
+}
+
+/** Прочитать объявленные флаги стенда; без ключа `stand` — `null`. */
+export declare function readScenarioStandFlags(file: string): ScenarioStandFlags | null;

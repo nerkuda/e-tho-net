@@ -340,8 +340,14 @@ async function navigateToMention(thought: MentionsScanThought): Promise<void> {
   await openThoughtByRef(full);
 }
 
+/** Точка привязки меню — от мыши или от рамки полуфокусного элемента. */
+interface MenuAnchorPoint {
+  clientX: number;
+  clientY: number;
+}
+
 function showMentionMenu(
-  event: MouseEvent,
+  anchor: MenuAnchorPoint,
   thoughts: MentionsScanThought[],
   matchedText: string,
   onInsertLink: (thought: MentionsScanThought, matchedText: string) => void,
@@ -350,7 +356,7 @@ function showMentionMenu(
     thoughts.length === 1 && thoughts[0] !== undefined
       ? buildActions(thoughts[0], matchedText, onInsertLink)
       : thoughts.map((t) => ({ label: t.title, submenu: buildActions(t, matchedText, onInsertLink) }));
-  showMenuAt(event.clientX, event.clientY, items);
+  showMenuAt(anchor.clientX, anchor.clientY, items);
 }
 
 /** Wraps one resolved span of `unit` in a `.thought-mention` element. */
@@ -378,9 +384,26 @@ function wrapMatch(
   wrapper.appendChild(range.extractContents());
   range.insertNode(wrapper);
 
+  // Полуфокус (требование b0be323e, задача edf978c4): упоминание — точка Tab,
+  // Enter/Space открывают то же меню, что клик (под меню — рамка элемента).
+  wrapper.tabIndex = 0;
+  wrapper.setAttribute('role', 'button');
+  const openMenu = (anchor: MenuAnchorPoint): void => {
+    showMentionMenu(anchor, thoughts, matchedText, onInsertLink);
+  };
+
   wrapper.addEventListener('click', (event) => {
     event.stopPropagation();
-    showMentionMenu(event, thoughts, matchedText, onInsertLink);
+    openMenu(event);
+  });
+
+  wrapper.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = wrapper.getBoundingClientRect();
+    openMenu({ clientX: box.left, clientY: box.bottom });
   });
 }
 

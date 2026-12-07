@@ -70,8 +70,7 @@ import { div, el, setTooltip, span } from './dom.js';
 import { etn } from './etn.js';
 import { notice } from './notice.js';
 import { markThoughtCommentPreview } from './hover-preview.js';
-import { defineKeyContext, pushKeyContext, type KeyBindingDef } from './keymap.js';
-import { modifierChordVariants } from './keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext, type KeyBindingDef } from './keymap.js';
 import { svgIcon, type IconName } from './ui/icon.js';
 import {
   buildLinkEndIcon,
@@ -1159,7 +1158,22 @@ export interface EntityChipFieldOptions {
    * подмножество, возвращает его замену (`null` — отмена); чипы-токены
    * сохраняются.
    */
-  picker?: { label: string; open(managed: readonly string[]): Promise<string[] | null> };
+  picker?: {
+    label: string;
+    /**
+     * Модальный пикер: получает управляемое подмножество и возвращает его
+     * замену (`null` — отмена). `prefill` — набранное имя для предзаполнения
+     * диалога добавления (Enter без вариантов, ошибка ff179cda).
+     */
+    open(managed: readonly string[], prefill?: string): Promise<string[] | null>;
+  };
+  /**
+   * Значения поля — сущности с пикером (`picker`): Enter по набранному имени,
+   * когда подходящий вариант не выбран, открывает пикер с предзаполненным
+   * именем (ошибка ff179cda), а не кладёт сырой текст в значение. Включают
+   * поля-МЫСЛИ (свойство-связь, значения отборов, корни поддеревьев).
+   */
+  pickerOnEnter?: boolean;
   /**
    * Приглашение непустого поля. Поле выбора сущностей едино с полем значения
    * свойства-связи в редакторе мысли (0.10.1, приёмка №2): пусто — `placeholder`
@@ -1344,11 +1358,7 @@ function isThoughtValue(id: string): boolean {
  * нечего (у чипа в фокусе нет меню) — событие уходит по стеку контекстов ниже.
  */
 function thoughtMenuBindings(openFocusedChipMenu: () => boolean): KeyBindingDef[] {
-  const command = 'thoughtChip.menu';
-  return [
-    { command, chord: 'Shift+F10', run: openFocusedChipMenu },
-    { command, chord: 'ContextMenu', run: openFocusedChipMenu },
-  ];
+  return [binding('thoughtChip.menu', openFocusedChipMenu)];
 }
 
 /**
@@ -1433,6 +1443,30 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
     renderChips();
   };
 
+  /**
+   * Пикер с предзаполненным именем (ошибка ff179cda): Enter по набранному
+   * имени без выбранного варианта открывает диалог добавления мысли, а не
+   * кладёт сырой текст в значение. Возвращённый набор сливается с токенами
+   * поля — та же семантика замены управляемых значений, что у кнопки «…».
+   */
+  const pickWithPrefill = (query: string): void => {
+    const picker = opts.picker;
+    const typed = query.trim();
+    if (picker === undefined || typed === '' || disabled) return;
+    // Набранное имя ушло в диалог: поле очищаем до открытия, иначе уход
+    // фокуса в модальное окно озвучил бы «не добавлено» под открытым диалогом.
+    const managed = opts.getValues().filter((value) => !value.startsWith('$'));
+    input.value = '';
+    void picker
+      .open(managed, typed)
+      .then((next) => {
+        if (next === null) return;
+        const kept = opts.getValues().filter((value) => value.startsWith('$'));
+        opts.onChange([...kept, ...next]);
+        renderChips();
+      });
+  };
+
   const mapOptions = (options: EntityOption[]): SuggestEntry[] => {
     for (const opt of options) byId.set(opt.id, opt);
     // Множественный режим: чекбокс строки отражает текущий набор значений
@@ -1485,6 +1519,14 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
   const contextId = `entity-chip-field-${(chipFieldContextSeq += 1)}`;
   const handleCommitKey = (event: KeyboardEvent): boolean => {
     if (event.key !== 'Enter' || event.shiftKey) return false;
+    // Поле-мысль: набранное имя без выбранного варианта ведёт в диалог
+    // добавления (ошибка ff179cda), а не становится сырым значением. Токен
+    // отбора (`$…`) остаётся значением поля — пикер ему не нужен.
+    const typed = input.value.trim();
+    if (opts.pickerOnEnter === true && typed !== '' && !typed.startsWith('$')) {
+      pickWithPrefill(typed);
+      return true;
+    }
     commit(input.value);
     return true;
   };
@@ -1508,11 +1550,7 @@ export function buildEntityChipField(opts: EntityChipFieldOptions): EntityChipFi
   defineKeyContext({
     id: contextId,
     bindings: [
-      ...modifierChordVariants('Enter', ['Ctrl', 'Alt', 'Meta']).map((chord) => ({
-        command: 'entityChip.commit',
-        chord,
-        run: handleCommitKey,
-      })),
+      binding('entityChip.commit', handleCommitKey),
       // Меню чипа-мысли — тот же контекст поля, что и Enter: `Shift+F10` и
       // клавиша `ContextMenu` открывают меню чипа в фокусе.
       ...thoughtMenuBindings(openFocusedChipMenu),
@@ -2130,13 +2168,13 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
    * строки свойств-связей), поэтому запрещённые варианты в диалоге не
    * предлагаются.
    */
-  function openPicker(): void {
+  function openPicker(prefill?: string): void {
     if (disabled) return;
     // Свой пикер вызывающего (например, стандартный `pickThoughtsDialog`) —
     // сильнее встроенного `pickEntitiesModal` (блокер п.19): диалог выбора
     // единственного значения должен совпадать с чип-полем.
     if (opts.picker !== undefined) {
-      void opts.picker.open(current !== null ? [current] : []).then((ids) => {
+      void opts.picker.open(current !== null ? [current] : [], prefill).then((ids) => {
         if (ids === null) return;
         commitValue(ids[0] ?? null);
       });
@@ -2334,6 +2372,11 @@ export function buildEntityCombo(opts: EntityComboOptions): EntityCombo {
   handle = wireSuggest(input, {
     sources,
     minWidth: opts.dropdownMinWidth ?? 0,
+    // Мысль: Enter без подходящих вариантов открывает диалог добавления с
+    // набранным именем (ошибка ff179cda) — значение поля всегда id мысли.
+    ...(opts.kind === 'thoughts' && opts.picker !== undefined
+      ? { onEmptyEnter: (query: string) => openPicker(query) }
+      : {}),
     onPick: (entry) => {
       if (entry.value === CREATE_ROW_ID) {
         void runCreate(lastQuery);

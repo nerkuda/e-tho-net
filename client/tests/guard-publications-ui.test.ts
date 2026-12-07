@@ -522,20 +522,33 @@ describe('guard: рабочая область публикации — шапк
     assert.ok(WS.includes('createListNav'), 'навигация тела строится на createListNav');
     // Своей КАРТЫ навигации стрелками в модуле нет: стрелки появляются только
     // как модификаторный хоткей сдвига блока Ctrl+Shift+↑/↓ (замечание 5
-    // приёмки 5de0332d, по аналогии с упорядочиванием карты мыслей).
-    const reorder = WS.slice(WS.indexOf('const onDocKeydown'), WS.indexOf('docHost.addEventListener'));
-    assert.ok(reorder.includes("'ArrowUp'") && reorder.includes("'ArrowDown'"), 'хоткей сдвига — на стрелках');
-    assert.ok(reorder.includes('ev.ctrlKey') && reorder.includes('ev.shiftKey'), 'стрелки только под Ctrl+Shift');
+    // приёмки 5de0332d, по аналогии с упорядочиванием карты мыслей). После
+    // перевода на диспетчер (задача 103d39f5) сочетание живёт в записи реестра,
+    // а модуль объявляет только привязки и обработчик.
+    const reorder = WS.slice(WS.indexOf('const onMoveBlock'), WS.lastIndexOf('defineKeyContext'));
     assert.ok(
-      !WS.slice(0, WS.indexOf('const onDocKeydown')).includes("'ArrowUp'"),
+      reorder.includes('ArrowUp') && reorder.includes('ArrowDown'),
+      'хоткей сдвига — на стрелках',
+    );
+    assert.ok(
+      WS.includes("binding('publicationDocument.moveBlockUp'") &&
+        WS.includes("binding('publicationDocument.moveBlockDown'"),
+      'обе стрелки — привязки записей реестра',
+    );
+    assert.ok(
+      !WS.slice(0, WS.indexOf('const onMoveBlock')).includes("'ArrowUp'"),
       'до хоткея собственной карты стрелок в модуле нет',
     );
   });
 
   it('Esc просмотр не закрывает; возврат — Ctrl+Backspace (когда поля не правятся)', () => {
-    const keydown = WS.slice(WS.indexOf('const onKeydown'), WS.indexOf('docHost.addEventListener'));
-    assert.ok(!keydown.includes('Escape'), 'Esc больше не закрывает просмотр');
-    assert.ok(keydown.includes("'Backspace'") && keydown.includes('ctrlKey'), 'Ctrl+Backspace закрывает');
-    assert.ok(keydown.includes('isEditingTarget'), 'Ctrl+Backspace молчит, когда правится поле');
+    const back = WS.slice(WS.indexOf('const onBack'), WS.lastIndexOf('defineKeyContext'));
+    assert.ok(!WS.includes("key === 'Escape'"), 'Esc больше не закрывает просмотр');
+    assert.ok(
+      WS.includes("binding('publicationDocument.back'"),
+      'Ctrl+Backspace объявлен привязкой',
+    );
+    assert.ok(back.includes('isEditingTarget'), 'Ctrl+Backspace молчит, когда правится поле');
+    assert.ok(back.includes('isInsideDialog'), 'в открытом диалоге возврат не срабатывает');
   });
 });

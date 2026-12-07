@@ -7,36 +7,47 @@
  * Модуль владеет:
  *  1. **Раскладкой команд** — элемент интерфейса «Тулбар команд поля
  *     комментария» (`1ab005ca`) и «Контекстное меню поля комментария»
- *     (`0562e0e3`): порядок кнопок, подменю, дублирование команд в меню,
- *     подменю настроек только в тулбаре. Сюда же — пункты контекстного меню
- *     блока трансклюзии (элемент `1e0fb0bd`, ТП2): пять команд на общем
- *     словаре пунктов (правка + навигация; меню чипа в просмотре — четыре
- *     навигационные), тела — в `editor/transclusion.ts`.
+ *     (`0562e0e3`): порядок кнопок, подменю, дублирование команд в меню.
+ *     Сюда же — пункты контекстного меню блока трансклюзии (элемент
+ *     `1e0fb0bd`, ТП2): пять команд на общем словаре пунктов (правка +
+ *     навигация; меню чипа в просмотре — четыре навигационные), тела — в
+ *     `editor/transclusion.ts`.
  *  2. **Реестром исполнителей** «команда → обработчик» — точки расширения.
  *     Сами тела команд форматирования приходят задачей `ab0c4470`; команды
  *     «как текст» — ТП2, «разделение» — ТП3. До их регистрации кнопка/пункт
  *     присутствует по макету, но нажатие — no-op (не ошибка).
  *  3. **Подключением к диспетчеру контекстов** `lib/keymap.ts` (ADR
- *     `b420b08c`): контекст `comment-field` со всеми умолчаниями
- *     `COMMENT_KEYMAP_DEFAULTS`. Контекст активен, только пока поле в правке и
- *     в фокусе, поэтому команды доступны лишь в режиме редактирования
- *     (требование `6f8575a5`) и только у текущего элемента.
+ *     `b420b08c`): контекст `comment-field` строится из записей реестра
+ *     действий (`COMMENT_ACTION_DEFS`, задача 631bf35d) через
+ *     `keymap.binding` — умолчаний в этом модуле нет. Контекст активен, только
+ *     пока поле в правке и в фокусе, поэтому команды доступны лишь в режиме
+ *     редактирования (требование `6f8575a5`) и только у текущего элемента.
  *
  * Значки — только через фасад `lib/ui/icon.ts` (требование `c5fedf98`), кнопки —
  * через словарь `lib/ui/button.ts`, пункты меню — через общий словарь
  * `lib/menu.ts` (требование `f9ad4f53`). Строки — из словаря `t()`.
  */
 
+import {
+  COMMENT_ACTION_DEFS,
+  COMMENT_ACTION_SCOPE,
+  COMMENT_CLIPBOARD_ACTION_DEFS,
+  defineActions,
+  getAction,
+} from '../lib/action-registry.js';
 import { div } from '../lib/dom.js';
 import type { MessageKey } from '../lib/i18n.js';
 import { t } from '../lib/i18n.js';
 import {
-  COMMENT_KEYMAP_DEFAULTS,
+  actionEventMatches,
+  binding,
   defineKeyContext,
-  effectiveChord,
+  effectiveChords,
+  getKeymapOverrides,
   pushKeyContext,
   type KeyBindingDef,
 } from '../lib/keymap.js';
+import { clientPlatform, displayChords } from '../lib/chord-label.js';
 import {
   guardMenuFocus,
   MENU_SEPARATOR,
@@ -49,8 +60,8 @@ import { iconButton, setButtonActive, uiButton } from '../lib/ui/button.js';
 import { renderIcon, type IconName } from '../lib/ui/icon.js';
 import type { MdEditor, MdEditorSnapshot } from './md-editor.js';
 
-/** Идентификатор контекста сочетаний поля комментария. */
-export const COMMENT_KEY_CONTEXT_ID = 'comment-field';
+/** Идентификатор контекста сочетаний поля комментария (он же область реестра). */
+export const COMMENT_KEY_CONTEXT_ID = COMMENT_ACTION_SCOPE;
 
 /** Класс корня тулбара (вид — в `styles/editor.css`). */
 export const COMMENT_TOOLBAR_CLASS = 'md-field-toolbar';
@@ -262,13 +273,6 @@ export interface CommentCommandDef {
   id: string;
   labelKey: MessageKey;
   icon: IconName;
-  /**
-   * Показывать действующее сочетание в подписи пункта контекстного меню
-   * (динамически, как у кнопок тулбара). По умолчанию — нет: словарь
-   * `lib/menu.ts` не несёт отдельного поля сочетания, а пункты с сочетанием
-   * перечисляет элемент `0562e0e3` (перемещение строк).
-   */
-  showChordInMenu?: boolean;
 }
 
 /** Команда-лист раскладки. */
@@ -293,9 +297,7 @@ export interface CommentLayoutSeparator {
 
 /** Узел раскладки тулбара/меню. */
 export type CommentLayoutNode =
-  | CommentLayoutCommand
-  | CommentLayoutSubmenu
-  | CommentLayoutSeparator;
+  CommentLayoutCommand | CommentLayoutSubmenu | CommentLayoutSeparator;
 
 /** Описания команд поля комментария (ключ — идентификатор команды). */
 export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Object.freeze({
@@ -386,7 +388,11 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
   },
   'comment.find': { id: 'comment.find', labelKey: 'comment.cmd.find', icon: 'search' },
   'comment.replace': { id: 'comment.replace', labelKey: 'comment.cmd.replace', icon: 'replace' },
-  'comment.findNext': { id: 'comment.findNext', labelKey: 'comment.cmd.findNext', icon: 'arrow-down' },
+  'comment.findNext': {
+    id: 'comment.findNext',
+    labelKey: 'comment.cmd.findNext',
+    icon: 'arrow-down',
+  },
   'comment.findPrevious': {
     id: 'comment.findPrevious',
     labelKey: 'comment.cmd.findPrevious',
@@ -401,17 +407,15 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
     id: 'comment.moveLineUp',
     labelKey: 'comment.cmd.moveLineUp',
     icon: 'arrow-up',
-    showChordInMenu: true,
   },
   'comment.moveLineDown': {
     id: 'comment.moveLineDown',
     labelKey: 'comment.cmd.moveLineDown',
     icon: 'arrow-down',
-    showChordInMenu: true,
   },
   // Сворачивание/разворачивание раздела под кареткой в режиме правки (задача
-  // 558cac34). В тулбар/меню не выносятся — только команды и их настраиваемые
-  // сочетания (диалог сочетаний строится из `COMMENT_KEYMAP_DEFAULTS`).
+  // 558cac34). В тулбар/меню не выносятся — только команды и их сочетания
+  // реестра (`COMMENT_ACTION_DEFS`).
   'comment.fold': {
     id: 'comment.fold',
     labelKey: 'comment.cmd.fold',
@@ -437,11 +441,6 @@ export const COMMENT_COMMANDS: Readonly<Record<string, CommentCommandDef>> = Obj
   },
   'comment.cancel': { id: 'comment.cancel', labelKey: 'comment.cmd.cancel', icon: 'x' },
   'comment.save': { id: 'comment.save', labelKey: 'comment.cmd.save', icon: 'save' },
-  'comment.hotkeysDialog': {
-    id: 'comment.hotkeysDialog',
-    labelKey: 'comment.cmd.hotkeys',
-    icon: 'settings',
-  },
   // Команды контекстного меню блока трансклюзии (ТП2, задача 955478e8;
   // элемент интерфейса `1e0fb0bd`). Тела команд живут в `editor/transclusion.ts`
   // (владелец блока), здесь — только пункты общего словаря. Прежних «Изменить
@@ -500,19 +499,9 @@ const BLOCK_MORE: CommentLayoutSubmenu = {
   ],
 };
 
-/** Подменю настроек поля — правый край тулбара (в контекстном меню нет). */
-export const SETTINGS_SUBMENU_ID = 'comment.submenu.settings';
-const SETTINGS_MORE: CommentLayoutSubmenu = {
-  kind: 'submenu',
-  id: SETTINGS_SUBMENU_ID,
-  labelKey: 'comment.tb.settings',
-  icon: 'settings',
-  items: [{ kind: 'command', id: 'comment.hotkeysDialog' }],
-};
-
 /**
  * Раскладка тулбара слева направо (элемент `1ab005ca`): три кнопки выделения,
- * подменю внутристрочных, кнопки списков, подменю блочных, справа — настройки.
+ * подменю внутристрочных, кнопки списков, подменю блочных.
  */
 export const COMMENT_TOOLBAR_LAYOUT: readonly CommentLayoutNode[] = Object.freeze([
   { kind: 'command', id: 'comment.bold' },
@@ -525,17 +514,17 @@ export const COMMENT_TOOLBAR_LAYOUT: readonly CommentLayoutNode[] = Object.freez
   { kind: 'command', id: 'comment.indentList' },
   { kind: 'command', id: 'comment.outdentList' },
   BLOCK_MORE,
-  SETTINGS_MORE,
 ]);
 
 /**
- * Раскладка контекстного меню (элемент `0562e0e3`): повторяет тулбар без
- * подменю настроек и добавляет команды уровня поля. Команды «как текст» (ТП2)
+ * Раскладка контекстного меню (элемент `0562e0e3`): повторяет команды тулбара
+ * и добавляет команды уровня поля. Команды «как текст» (ТП2)
  * и «разделение» (ТП3) присутствуют как точки расширения — их исполнение
  * регистрируют соответствующие под-проекты. «Переместить строку выше/ниже»
  * (Alt+↑/↓) — в меню, но не в тулбаре (решение пользователя по ошибке
- * `ea97b0a1`, 2026-10-07); сочетание в подписи — динамическое
- * (`commandTitle`/`effectiveChord`), как у кнопок тулбара.
+ * `ea97b0a1`, 2026-10-07). Сочетание у КАЖДОГО пункта показывает общий
+ * механизм меню (`MenuItem.actionId`, требование `3cc99fb8`): отдельной
+ * колонкой справа, основным действующим сочетанием.
  */
 export const COMMENT_MENU_LAYOUT: readonly CommentLayoutNode[] = Object.freeze([
   { kind: 'command', id: 'comment.bold' },
@@ -594,14 +583,20 @@ function layoutToMenuItems(
     if (def === undefined) continue;
     items.push(
       menuAction(
-        // Пункты с сочетанием (элемент `0562e0e3`) несут действующее сочетание
-        // динамически — тем же `commandTitle`, что и кнопка тулбара, поэтому
-        // переопределение в диспетчере сочетаний сразу видно в меню.
-        def.showChordInMenu === true ? commandTitle(node.id, def) : t(def.labelKey),
+        // Подпись — только название: сочетание рисует общий словарь меню
+        // отдельной колонкой по `actionId` (требование `3cc99fb8`), а не
+        // самодельная склейка «Название (сочетание)».
+        t(def.labelKey),
         () => {
           runCommentCommand(node.id, host);
         },
-        { icon: renderIcon(def.icon), disabled: isCommandDisabled(node.id, host) },
+        {
+          icon: renderIcon(def.icon),
+          disabled: isCommandDisabled(node.id, host),
+          // actionId — только у зарегистрированных команд: «разделение»
+          // (ТП3) пока точка расширения без записи реестра, подписи у неё нет.
+          ...(getAction(node.id) === undefined ? {} : { actionId: node.id }),
+        },
       ),
     );
   }
@@ -615,7 +610,7 @@ function isCommandDisabled(id: string, host: CommentCommandHost): boolean {
   return commentCommandState(id, editor.snapshot()).disabled === true;
 }
 
-/** Пункты контекстного меню поля комментария (без подменю настроек). */
+/** Пункты контекстного меню поля комментария в порядке раскладки. */
 export function buildCommentMenuItems(host: CommentCommandHost): MenuItem[] {
   return layoutToMenuItems(COMMENT_MENU_LAYOUT, host);
 }
@@ -669,14 +664,22 @@ export function buildTransclusionMenuItems(
   return items;
 }
 
-/** Подпись команды (кнопки тулбара или пункта меню): название и действующее сочетание. */
+/**
+ * Подпись команды для ПОДСКАЗКИ кнопки тулбара: название и действующее
+ * сочетание. Вид сочетания — общий `formatChord` через `displayChords`
+ * (требование 6f4c3220): раньше подсказка показывала сырую каноническую строку
+ * (`Alt+ArrowUp`). В самом меню сочетание стоит отдельной колонкой и этот
+ * помощник не используется (требование `3cc99fb8`).
+ */
 function commandTitle(id: string, def: CommentCommandDef): string {
   const label = t(def.labelKey);
+  const action = COMMENT_ACTION_DEFS.find((candidate) => candidate.id === id);
+  if (action === undefined) return label;
   // Действующее сочетание: пользовательское переопределение или сочетание из
   // объявленного контекста, иначе — умолчание реестра (контекст объявляется
   // при входе в правку, а тулбар собирается раньше).
-  const chord = effectiveChord(id) ?? COMMENT_KEYMAP_DEFAULTS[id] ?? null;
-  return chord === null ? label : `${label} (${chord})`;
+  const labels = displayChords(effectiveChords(id), clientPlatform(), action.defaultChords);
+  return labels.length === 0 ? label : `${label} (${labels[0]})`;
 }
 
 function openToolbarSubmenu(
@@ -744,9 +747,6 @@ export function buildCommentToolbar(host: CommentCommandHost): HTMLElement {
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', t('comment.toolbar.label'));
   for (const node of COMMENT_TOOLBAR_LAYOUT) {
-    if (node.kind === 'submenu' && node.id === SETTINGS_SUBMENU_ID) {
-      bar.append(div('md-field-toolbar__spacer'));
-    }
     if (node.kind === 'submenu') {
       bar.append(submenuButton(node, host));
     } else if (node.kind === 'command') {
@@ -841,18 +841,71 @@ export function createCommentModeActions(host: CommentCommandHost): CommentModeA
  * ------------------------------------------------------------------ */
 
 /**
- * Объявляет контекст `comment-field` со всеми умолчаниями команд комментария
- * (`COMMENT_KEYMAP_DEFAULTS`, реестр аудита `2ec4058b`). Идемпотентно.
+ * Регистрирует записи реестра команд поля комментария (идемпотентно). Вынесено
+ * отдельно: сочетания CM6-жестов поля берутся из реестра ещё до объявления
+ * контекста (редактор монтируется раньше, чем поле становится текущим
+ * элементом), поэтому записи должны существовать к моменту сборки расширений.
+ */
+export function registerCommentActions(): void {
+  defineActions(COMMENT_ACTION_DEFS);
+  // Стандартные команды буфера — тоже записи реестра (задача 70d8105d); в
+  // таблицу умолчаний `COMMENT_KEYMAP_DEFAULTS` они не входят: CM6-жесты поля
+  // их не перекрывают.
+  defineActions(COMMENT_CLIPBOARD_ACTION_DEFS);
+}
+
+// Реестр должен быть полон уже к первому открытию палитры/редактора сочетаний
+// (требование 9564a82a): регистрируем записи при загрузке модуля команд, не
+// дожидаясь входа в правку. Повторная регистрация идемпотентна.
+registerCommentActions();
+
+/**
+ * Совпадает ли событие с действующим сочетанием команды (реестр + пользовательское
+ * переопределение). Нужно CM6-жестам поля (`Esc`, `Ctrl+Enter`): их привязки в
+ * keymap CodeMirror должны следовать реестру, иначе переопределение не доходило
+ * бы до поля (сценарий 8c504e1c). Реализация общая с диспетчером —
+ * {@link actionEventMatches} (`lib/keymap.ts`).
+ */
+export function commentEventMatches(command: string, event: KeyboardEvent): boolean {
+  return actionEventMatches(command, event);
+}
+
+/**
+ * Стандартные команды буфера остаются на нативном пути, пока пользователь не
+ * переназначил действие (задача 70d8105d): `copy`/`cut` делает браузер, вставку
+ * файлов-вложений и мыслей — `paste`-событие поля (`markdown-field.ts`).
+ * Перехват нативного умолчания сломал бы эти пути. После переназначения
+ * сочетание исполняет команду реестра.
+ */
+const NATIVE_CLIPBOARD_COMMANDS: ReadonlySet<string> = new Set([
+  'comment.copy',
+  'comment.cut',
+  'comment.paste',
+]);
+
+/** Привязка команды буфера: `false` — нажатие принадлежит платформе. */
+function runClipboardCommand(command: string): boolean {
+  if (NATIVE_CLIPBOARD_COMMANDS.has(command) && getKeymapOverrides()[command] === undefined) {
+    return false;
+  }
+  return runCommentCommand(command);
+}
+
+/**
+ * Объявляет контекст `comment-field` записями реестра (`COMMENT_ACTION_DEFS`,
+ * задача 631bf35d): контекст не повторяет умолчания, а ссылается на действия
+ * через {@link binding} (требование f806ea75). Стандартные команды буфера —
+ * записи `COMMENT_CLIPBOARD_ACTION_DEFS` с нативным пропуском по умолчанию.
+ * Идемпотентно.
  */
 export function defineCommentKeyContext(): void {
-  const bindings: KeyBindingDef[] = [];
-  for (const [command, chord] of Object.entries(COMMENT_KEYMAP_DEFAULTS)) {
-    bindings.push({
-      command,
-      chord,
-      run: () => runCommentCommand(command),
-    });
-  }
+  registerCommentActions();
+  const bindings: KeyBindingDef[] = [
+    ...COMMENT_ACTION_DEFS.map((action) => binding(action.id, () => runCommentCommand(action.id))),
+    ...COMMENT_CLIPBOARD_ACTION_DEFS.map((action) =>
+      binding(action.id, () => runClipboardCommand(action.id)),
+    ),
+  ];
   defineKeyContext({ id: COMMENT_KEY_CONTEXT_ID, bindings });
 }
 

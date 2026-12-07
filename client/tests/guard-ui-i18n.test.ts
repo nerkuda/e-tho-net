@@ -21,9 +21,10 @@
  *    (`export { t } from './i18n.js'`, `export { t as tr } from './i18n.js'`,
  *    `export *`) разрешаются транзитивно.
  * 3. **Полнота каталога.** У каждого ключа `ru` непустой русский текст —
- *    «перевод» не может остаться заглушкой. Исключение — закрытый список
- *    имён собственных (`PROPER_NAME_KEYS`: названия наборов тем латиницей),
- *    он же проверяется отдельным тестом.
+ *    «перевод» не может остаться заглушкой. Исключения — закрытый список
+ *    имён собственных (`PROPER_NAME_KEYS`: названия наборов тем латиницей) и
+ *    подписи клавиш/модификаторов (`keymap.mod.*`, `keymap.key.*`: на клавише
+ *    напечатано международное имя). Оба исключения проверяются отдельно.
  * 4. **Ленивое вычисление текста (ошибка ebed42d3).** `t()`/`tp()` не
  *    вызываются на верхнем уровне модуля: такой текст фиксирует язык импорта
  *    и не следует живой смене языка. Текст вычисляется лениво — функцией или
@@ -96,6 +97,16 @@ const MODULE_LEVEL_MARKER = 'i18n: module-level';
  * их содержимое — сами тексты, а не разметка.
  */
 const SCANNED_FILES = (rel: string): boolean => !rel.startsWith('lib/locales/');
+
+/**
+ * Подписи клавиш и модификаторов сочетаний (`keymap.mod.*`, `keymap.key.*`,
+ * задача eb15ec4d): значение — имя, напечатанное на клавише (`Ctrl`, `Enter`,
+ * `F5`), и кириллицы в нём может не быть; локализованные имена (`Пробел`)
+ * остаются русскими. Пустое значение ловит общий фильтр выше, поэтому
+ * исключение не прячет заглушку. Шаблон точный: `keymap.actionUnavailableInField`
+ * под него не попадает.
+ */
+const KEY_LABEL_KEY_RE = /^keymap\.(?:mod|key)\./;
 
 /**
  * Ключи, чьё значение — ИМЯ СОБСТВЕННОЕ, а не перевод: названия наборов тем
@@ -937,7 +948,7 @@ describe('guard: локализация renderer', () => {
       .map(([key]) => key);
     assert.deepEqual(empty, [], `Пустые значения словаря ru: ${empty.join(', ')}`);
     const nonRussian = Object.entries(ru)
-      .filter(([key]) => !PROPER_NAME_KEYS.has(key))
+      .filter(([key]) => !PROPER_NAME_KEYS.has(key) && !KEY_LABEL_KEY_RE.test(key))
       .filter(([, value]) => !/[А-Яа-яЁё]/.test(value))
       .map(([key]) => key);
     assert.deepEqual(nonRussian, [], `Ключи без русского текста: ${nonRussian.join(', ')}`);
@@ -955,6 +966,14 @@ describe('guard: локализация renderer', () => {
     // Исключение не должно расширяться на переведённые ключи: «Стандартная»
     // в него не входит.
     assert.equal(PROPER_NAME_KEYS.has('settings.theme.current'), false);
+  });
+
+  it('исключение подписей клавиш не глотает переведённые ключи', () => {
+    assert.equal(KEY_LABEL_KEY_RE.test('keymap.mod.ctrl'), true);
+    assert.equal(KEY_LABEL_KEY_RE.test('keymap.key.f12'), true);
+    assert.equal(KEY_LABEL_KEY_RE.test('keymap.actionUnavailableInField'), false);
+    assert.equal(KEY_LABEL_KEY_RE.test('keymap.scope.global'), false);
+    assert.match((ru as Record<string, string | undefined>)['keymap.key.space'] ?? '', CYRILLIC);
   });
 
   it('детектор модульных t()/tp() различает импорт и ленивое вычисление', () => {

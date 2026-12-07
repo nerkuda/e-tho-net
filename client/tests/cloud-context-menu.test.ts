@@ -177,10 +177,10 @@ describe('контекстное меню облачка — общий конс
       menu.includes('store.state.networkId !== networkId'),
       'после await ленивого импорта сверяется сеть (класс a3151e33)',
     );
-    // Клавиатурный путь — только привязки общего диспетчера.
+    // Клавиатурный путь — привязки общего диспетчера к записи реестра.
     assert.ok(
-      src.includes("chord: 'Shift+F10'") && src.includes("chord: 'ContextMenu'"),
-      'Shift+F10/ContextMenu — привязки lib/keymap.ts',
+      src.includes("binding('search.cloud.menu'"),
+      'Shift+F10/ContextMenu — привязка записи реестра (lib/keymap.ts)',
     );
   });
 

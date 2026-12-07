@@ -271,15 +271,66 @@ describe('buildLinkValueEditor — всегда чип-режим, поле жи
     assert.ok(start > 0, 'setAndPersist not found');
     const body = src.slice(start, src.indexOf('};', start));
     assert.ok(
-      body.includes('resolveLinkRefs('),
+      body.includes('refreshAfterRefs('),
       'every value change re-resolves missing chip metadata',
     );
+    // Сам резолв живёт в общем помощнике: он же обслуживает первый показ и
+    // снятие значения, чтобы не перерисовывать чипы «пустым» оформлением.
+    const helperStart = src.indexOf('const refreshAfterRefs = (): void => {');
+    assert.ok(helperStart > 0, 'refreshAfterRefs not found');
+    const helper = src.slice(helperStart, src.indexOf('};', helperStart));
+    assert.ok(helper.includes('resolveLinkRefs('), 'missing chip metadata is resolved');
     assert.ok(
       /resolveLinkRefs\([^)]*\)\s*\.then\(\(\)\s*=>\s*\{\s*if\s*\(root\.isConnected\)\s*render\(\);/.test(
-        body,
+        helper,
       ),
       'chips re-render once the resolve settles',
     );
+  });
+
+  it('заранее разрешённые метаданные: чип оформлен в первом показе, повторного resolve нет (7e99a712)', async () => {
+    installShim();
+    const { buildLinkValueEditor } = await import('../src/renderer/editor/value-editor.js');
+    const refs = new Map([
+      [
+        'ta-1',
+        {
+          id: 'ta-1',
+          title: 'Своя мысль',
+          type_id: null,
+          icon: '🚀',
+          icon_kind: 'emoji',
+          icon_attachment_id: null,
+          active: true,
+          marked_for_deletion: false,
+          fg_color: null,
+          bg_color: null,
+          font_bold: true,
+          font_italic: null,
+          font_underline: null,
+          font_strike: null,
+        },
+      ],
+    ]);
+    const editor = buildLinkValueEditor({
+      networkId: 'n1',
+      ownerType: 'thought',
+      ownerId: 't1',
+      definition: baseDefinition as any,
+      values: [edge('ta-1', null)],
+      linkRefs: refs as any,
+      save: async () => true,
+    }) as unknown as ShimElement;
+
+    const cloud = findAllClouds(editor)[0]!;
+    // Иконка и начертание — из переданных метаданных, а не дефолтные: второго
+    // «пустого» показа с последующим наложением оформления быть не должно.
+    assert.equal(cloud.classList.contains('font-bold'), true, 'начертание применено сразу');
+    const icon = cloud.children.find((c) => c.className.split(' ').includes('mini-icon'))!;
+    assert.equal(icon.textContent, '🚀', 'иконка из метаданных в первом показе');
+    const title = cloud.children.find((c) => c.className.split(' ').includes('prc-title'));
+    assert.equal(title?.textContent, 'Своя мысль', 'подпись из метаданных в первом показе');
+    assert.deepEqual(seenResolves, [], 'метаданные уже есть — резолв не нужен');
   });
 });
 

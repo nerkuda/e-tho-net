@@ -1,0 +1,238 @@
+{
+  "name": "02a99e32-round3-blockers",
+  "description": "GUI-проба задачи 02a99e32, круг 3 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): блокеры приёмки круга 2. (1) Меню «флаг напоминаний» с подменю: после наведения мыши на другой пункт корня подменю снято, Enter не исполняет команду снятого пункта и меню остаётся открытым; Escape закрывает. (2) F6 из зоны настроек панели поиска: кнопка настроек не принадлежит объявленной панели (`closest([data-panel-id])` = null), поэтому вход на панельный уровень идёт фолбэком — рамка ставится, DOM-фокус уходит в body, попап результатов скрывается; повторный F6 уводит рамку на следующую панель. F6 из строки ввода ставит рамку именно `workspace.search`. Печать на панельном уровне (шаги key, не text — Input.insertText пишет в поле и при фокусе в body) не попадает в строку поиска. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-round3-blockers.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-reminder",
+      "api": {
+        "name": "seedReminder",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/reminders",
+        "body": {
+          "subject_type": "thought",
+          "subject_id": "{{homeId}}",
+          "kind": "one",
+          "schedule": {
+            "type": "once"
+          },
+          "anchor_at": "2030-01-01T09:00:00.000Z"
+        },
+        "expression": "data.subject_id"
+      },
+      "expect": "{{homeId}}"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "reminder-flag-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const f = document.querySelector('.editor-reminder-flag'); return f !== null && !f.hidden && (f.textContent || '').trim() !== ''; })()"
+    },
+    {
+      "name": "open-reminder-menu",
+      "click": ".editor-reminder-flag"
+    },
+    {
+      "name": "menu-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "menu-rows",
+      "probe": "document.querySelectorAll('.menu > .menu-item').length",
+      "expect": 2
+    },
+    {
+      "name": "menu-to-parent",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "menu-parent-selected",
+      "probe": "document.querySelector('.menu > .menu-item[aria-selected=\"true\"]')?.dataset.hasSubmenu === '1'",
+      "expect": true
+    },
+    {
+      "name": "menu-open-submenu",
+      "key": {
+        "key": "ArrowRight",
+        "code": "ArrowRight",
+        "keyCode": 39
+      }
+    },
+    {
+      "name": "menu-submenu-open",
+      "probe": "document.querySelectorAll('.menu > .menu-sub').length",
+      "expect": 1
+    },
+    {
+      "name": "menu-submenu-down",
+      "key": {
+        "key": "ArrowDown",
+        "code": "ArrowDown",
+        "keyCode": 40
+      }
+    },
+    {
+      "name": "menu-hover-other-row",
+      "probe": "(() => { const row = document.querySelector('.menu > .menu-item'); if (row === null) return 'no-row'; row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, view: window })); return 'hovered'; })()",
+      "expect": "hovered"
+    },
+    {
+      "name": "menu-submenu-dropped",
+      "probe": "document.querySelectorAll('.menu > .menu-sub').length",
+      "expect": 0
+    },
+    {
+      "name": "menu-enter-detached",
+      "key": "Enter"
+    },
+    {
+      "name": "menu-not-executed",
+      "probe": "document.querySelector('.menu') === null ? 'closed' : 'open'",
+      "expect": "open"
+    },
+    {
+      "name": "menu-escape",
+      "key": "Escape"
+    },
+    {
+      "name": "menu-closed",
+      "probe": "document.querySelector('.menu') === null",
+      "expect": true
+    },
+    {
+      "name": "focus-search-input",
+      "probe": "(() => { const i = document.querySelector('.search-input'); if (i === null) return 'no-input'; i.focus(); return 'focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "search-panel-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.search-panel')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "open-search-settings",
+      "probe": "(() => { const b = document.querySelector('.search-settings-toggle'); if (b === null) return 'no-toggle'; b.focus(); b.click(); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "settings-focus-inside-panel",
+      "probe": "(() => { const p = document.querySelector('.search-panel'); const a = document.activeElement; return p !== null && a !== null && p.contains(a); })()",
+      "expect": true
+    },
+    {
+      "name": "f6-from-settings",
+      "key": "F6"
+    },
+    {
+      "name": "search-panel-level",
+      "probe": "(() => { const f = document.querySelector('.ui-panel-current'); const p = document.querySelector('.search-panel'); const row = document.querySelector('.search-row'); window.__frame1 = f?.getAttribute('data-panel-id') ?? '-'; return [String(document.activeElement === document.body), String(p?.classList.contains('hidden') === true), String(row !== null && !row.classList.contains('hidden')), String(window.__frame1 !== '-')].join('|'); })()",
+      "expect": "true|true|true|true"
+    },
+    {
+      "name": "f6-next-from-search",
+      "key": "F6"
+    },
+    {
+      "name": "f6-next-changed-frame",
+      "probe": "(() => { const id = document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'; return id !== window.__frame1 ? 'changed' : 'same'; })()",
+      "expect": "changed"
+    },
+    {
+      "name": "level-reset",
+      "key": "Escape"
+    },
+    {
+      "name": "search-input-for-typing",
+      "click": ".search-input"
+    },
+    {
+      "name": "search-panel-open-again",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.search-panel')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "f6-search-level",
+      "key": "F6"
+    },
+    {
+      "name": "f6-search-level-frame",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.search"
+    },
+    {
+      "name": "type-a",
+      "key": {
+        "key": "a",
+        "code": "KeyA",
+        "keyCode": 65
+      }
+    },
+    {
+      "name": "type-b",
+      "key": {
+        "key": "b",
+        "code": "KeyB",
+        "keyCode": 66
+      }
+    },
+    {
+      "name": "search-value-untouched",
+      "probe": "document.querySelector('.search-input')?.value ?? null",
+      "expect": ""
+    },
+    {
+      "name": "search-level-reset",
+      "key": "Escape"
+    }
+  ]
+}

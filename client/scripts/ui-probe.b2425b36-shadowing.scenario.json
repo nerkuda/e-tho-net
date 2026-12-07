@@ -1,0 +1,124 @@
+{
+  "name": "b2425b36-shadowing",
+  "description": "GUI-сценарий 167b34c3 (задача b2425b36, требование 1ae5c7b8): фокус в поле комментария, Ctrl+F1; запрос «ctrl+f» находит команду поиска в поле (доступна, первая по названию). Затенение проверяется на видимой в палитре редактора глобальной команде app.copyThought: её Ctrl+C перекрыт областью «Поле комментария» (команда «Копировать»), поэтому у строки текстовая пометка keymap.shadowing. Глобальный переход в поиск на карте (panel.jump.search) с d0e9583b показывается только на «Карте» (paletteScreens: ['map']) и в палитре редактора строкой не является. Enter исполняет доступную команду активного места: открывается панель поиска в поле, а не переход на карту.",
+  "timeout": 300000,
+  "texts": {
+    "findTitle": { "ru": "Поиск", "en": "Search" },
+    "shadowNote": {
+      "ru": "перекрыто областью «Поле комментария» (действие «Копировать»)",
+      "en": "shadowed by the “Comment field” area (action “Copy”)"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seeded-thought-cloud",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought", "click": ".cloud[data-id=\"{{thoughtId}}\"]" },
+    {
+      "name": "thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "comment-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('{{seedComment}}') === true"
+    },
+    {
+      "name": "enter-comment-edit",
+      "probe": "(() => { const edit = document.querySelector('.ui-comment [data-action=\"edit\"]'); if (edit !== null) edit.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "comment-focused",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing .cm-content')?.contains(document.activeElement) ?? false"
+    },
+    {
+      "name": "open-palette-from-field",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "focus-search", "click": ".command-palette-search" },
+    { "name": "query-typed", "text": "ctrl+f" },
+    {
+      "name": "field-find-available",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:comment.find\"]')?.dataset.available === 'true'"
+    },
+    {
+      "name": "clear-query-for-shadow",
+      "key": { "key": "a", "code": "KeyA", "keyCode": 65, "modifiers": ["ctrl"] }
+    },
+    { "name": "shadow-query-typed", "text": "ctrl+c" },
+    {
+      "name": "shadow-row-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:app.copyThought\"]') !== null"
+    },
+    {
+      "name": "shadow-note",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:app.copyThought\"]'); const text = row?.querySelector('.command-palette-notes')?.textContent ?? ''; return { present: row !== null, shadowed: text.includes('{{text:shadowNote}}') }; })()",
+      "expect": { "present": true, "shadowed": true }
+    },
+    {
+      "name": "clear-query",
+      "key": { "key": "a", "code": "KeyA", "keyCode": 65, "modifiers": ["ctrl"] }
+    },
+    { "name": "find-query", "text": "{{text:findTitle}}" },
+    {
+      "name": "field-find-first",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-row')?.getAttribute('data-key') === 'action:comment.find'"
+    },
+    { "name": "run-find", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "find-panel-opened",
+      "timeout": 20000,
+      "waitFor": "(() => { const panel = document.querySelector('.md-field-search'); return panel !== null && panel.hidden === false; })()"
+    },
+    {
+      "name": "palette-closed",
+      "probe": "document.querySelectorAll('.command-palette-search').length",
+      "expect": 0
+    },
+    {
+      "name": "editor-still-open",
+      "probe": "document.querySelector('.editor-title-input')?.value",
+      "expect": "{{seedTitle}}"
+    }
+  ]
+}

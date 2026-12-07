@@ -79,9 +79,55 @@ function mouseEvent(init: Partial<FakeMouseEvent> = {}): FakeMouseEvent {
   return e;
 }
 
+/** Событие клавиатуры с флагами, как их читает `wireCloudGestures`. */
+interface FakeKeyEvent {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  isComposing: boolean;
+  defaultPrevented: boolean;
+  propagationStopped: boolean;
+  immediatePropagationStopped: boolean;
+  /** Цель события: вложенный контрол проверяется по ней. */
+  target?: unknown;
+  preventDefault: () => void;
+  stopPropagation: () => void;
+  stopImmediatePropagation: () => void;
+}
+
+function keyEvent(init: Partial<FakeKeyEvent> = {}): FakeKeyEvent {
+  const e: FakeKeyEvent = {
+    key: 'Enter',
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    isComposing: false,
+    defaultPrevented: false,
+    propagationStopped: false,
+    immediatePropagationStopped: false,
+    preventDefault: () => {
+      e.defaultPrevented = true;
+    },
+    stopPropagation: () => {
+      e.propagationStopped = true;
+    },
+    stopImmediatePropagation: () => {
+      e.immediatePropagationStopped = true;
+      e.propagationStopped = true;
+    },
+    ...init,
+  };
+  return e;
+}
+
 /** Устанавливает шим DOM и window.setTimeout (таким, что mock.timers его видит). */
 function installShim(): void {
-  (globalThis as Record<string, unknown>).HTMLElement = class {};
+  // Класс элемента — сам шим: по `instanceof HTMLElement` распознаётся
+  // вложенный контрол внутри облачка (`isFromNestedControl`).
+  (globalThis as Record<string, unknown>).HTMLElement = ShimElement;
   (globalThis as Record<string, unknown>).document = {
     createElement: (tag: string) => new ShimElement(tag),
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
@@ -123,10 +169,23 @@ describe('профили отображения (закрытый перечен
   });
 
   for (const profile of CLOUD_PROFILES) {
-    it(`${profile}: корень несёт data-id, маркер профиля и tabIndex`, () => {
+    it(`${profile}: корень несёт data-id и маркер профиля`, () => {
       const root = cloud(thought(), { profile });
       assert.equal(root.dataset['id'], 't-1');
       assert.ok(root.classList.contains(`cloud-profile-${profile}`));
+    });
+  }
+
+  // Требование cc3747f1 (задача edf978c4): фокусируемое облачко обязано иметь
+  // действие — облачко без действий в Tab-порядок не встаёт.
+  for (const profile of CLOUD_PROFILES) {
+    it(`${profile}: без действий облачко вне Tab-порядка`, () => {
+      const root = cloud(thought(), { profile });
+      assert.equal(root.tabIndex, -1);
+    });
+
+    it(`${profile}: с действием облачко — точка Tab`, () => {
+      const root = cloud(thought(), { profile, actions: { onClick: () => undefined } });
       assert.equal(root.tabIndex, 0);
     });
   }
@@ -721,6 +780,192 @@ describe('канон стиля/значка', () => {
       ),
       'canvas.ts must not re-export the cloud canon',
     );
+  });
+});
+
+describe('клавиатурные жесты облачка (требование 0d64d860)', () => {
+  it('Enter и Space на облачке вне карты — одиночный клик сразу, без задержки', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      const opened: string[] = [];
+      const root = cloud(thought(), {
+        profile: 'tree',
+        actions: { onClick: (id) => opened.push(id) },
+      });
+      const enter = keyEvent();
+      root.fire('keydown', enter);
+      assert.deepEqual(opened, ['t-1'], 'Enter сработал сразу, без тика таймера');
+      assert.equal(enter.defaultPrevented, true, 'прокрутка/сабмит не происходят');
+      assert.equal(enter.immediatePropagationStopped, true, 'вторые обработчики не дублируют');
+
+      const space = keyEvent({ key: ' ' });
+      root.fire('keydown', space);
+      assert.deepEqual(opened, ['t-1', 't-1'], 'Space — тот же одиночный клик');
+      mock.timers.tick(SINGLE_CLICK_DELAY_MS + 10);
+      assert.equal(opened.length, 2, 'отложенный клик из keydown не появляется');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('Ctrl+Enter и Cmd+Enter — действие двойного клика, а не одиночного', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'tree',
+      actions: {
+        onClick: () => calls.push('click'),
+        onDoubleClick: () => calls.push('double'),
+      },
+    });
+    root.fire('keydown', keyEvent({ ctrlKey: true }));
+    root.fire('keydown', keyEvent({ metaKey: true }));
+    assert.deepEqual(calls, ['double', 'double'], 'оба модификатора дают двойной жест');
+  });
+
+  it('Enter отменяет отложенный одиночный клик мыши (двойной активации нет)', () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+      let calls = 0;
+      const root = cloud(thought(), {
+        profile: 'chip',
+        actions: { onClick: () => (calls += 1) },
+      });
+      root.fire('click', mouseEvent());
+      root.fire('keydown', keyEvent());
+      mock.timers.tick(SINGLE_CLICK_DELAY_MS + 10);
+      assert.equal(calls, 1, 'клик мыши погашен, сработал только жест клавиатуры');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('облачко НА карте жестов не получает (навигация холста)', () => {
+    const opened: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'canvas',
+      actions: { onClick: (id) => opened.push(id), onDoubleClick: (id) => opened.push(`d:${id}`) },
+    });
+    root.fire('keydown', keyEvent());
+    root.fire('keydown', keyEvent({ ctrlKey: true }));
+    assert.deepEqual(opened, []);
+  });
+
+  it('узел мини-графа сохраняет свой контракт (жест компонента не подключается)', () => {
+    const opened: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'graph',
+      actions: { onClick: (id) => opened.push(id) },
+    });
+    root.fire('keydown', keyEvent());
+    assert.deepEqual(opened, [], 'клавиатуру узла ведёт editor/mini-graph.ts');
+    assert.equal(root.hasAttribute('data-cloud-keys'), false);
+  });
+
+  it('чип значения без двойного действия: Ctrl+Enter молчит, как двойной клик мыши', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      navigation: false,
+      actions: { onClick: () => calls.push('click') },
+    });
+    root.fire('keydown', keyEvent({ ctrlKey: true }));
+    assert.deepEqual(calls, [], 'navigation:false — двойного действия нет');
+  });
+
+  it('Shift/Alt+Enter и Ctrl+Space чужие: жест не срабатывает', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'tree',
+      actions: { onClick: () => calls.push('click'), onDoubleClick: () => calls.push('double') },
+    });
+    root.fire('keydown', keyEvent({ shiftKey: true }));
+    root.fire('keydown', keyEvent({ altKey: true }));
+    root.fire('keydown', keyEvent({ key: ' ', ctrlKey: true }));
+    assert.deepEqual(calls, []);
+  });
+
+  it('ARIA: вне карты — кнопка с именем мысли, на карте роли нет', () => {
+    const tree = cloud(thought({ title: 'Мысль про жесты' }), {
+      profile: 'tree',
+      actions: { onClick: () => undefined },
+    });
+    assert.equal(tree.getAttribute('role'), 'button');
+    assert.equal(tree.getAttribute('aria-label'), 'Мысль про жесты');
+    assert.equal(tree.getAttribute('data-cloud-keys'), '1');
+
+    const chip = cloud(thought({ title: 'Чип' }), {
+      profile: 'chip',
+      navigation: false,
+      actions: { onClick: () => undefined },
+    });
+    assert.equal(chip.getAttribute('role'), 'button');
+    assert.equal(chip.getAttribute('aria-label'), 'Чип');
+
+    const canvas = cloud(thought(), {
+      profile: 'canvas',
+      actions: { onClick: () => undefined },
+    });
+    assert.equal(canvas.getAttribute('role'), null, 'на карте облачко не кнопка');
+    assert.equal(canvas.hasAttribute('data-cloud-keys'), false);
+  });
+
+  it('Enter/Space из вложенной кнопки чипа не активируют облачко и не гасятся', () => {
+    // Блокер приёмки eb0a132c: «✕» удаления значения — настоящая кнопка внутри
+    // облачка; жест облачка не имеет права её перехватывать.
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      actions: {
+        onClick: () => calls.push('click'),
+        onDoubleClick: () => calls.push('double'),
+      },
+    });
+    const removeButton = document.createElement('button') as unknown as ShimElement;
+    removeButton.classList.add('st-f-clear-inline');
+    root.append(removeButton);
+
+    for (const key of ['Enter', ' ', 'Spacebar']) {
+      const event = keyEvent({ key, target: removeButton });
+      root.fire('keydown', event);
+      assert.equal(event.defaultPrevented, false, `«${key}» с кнопки не гасится жестом`);
+      assert.equal(event.immediatePropagationStopped, false, 'событие доходит до кнопки');
+    }
+    assert.deepEqual(calls, [], 'жест облачка не сработал');
+  });
+
+  it('вложенный контрол распознаётся по роли, tabindex и contenteditable', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      actions: { onClick: () => calls.push('click') },
+    });
+    const roleButton = document.createElement('span') as unknown as ShimElement;
+    roleButton.setAttribute('role', 'button');
+    const tabbable = document.createElement('span') as unknown as ShimElement;
+    tabbable.setAttribute('tabindex', '0');
+    const editable = document.createElement('span') as unknown as ShimElement;
+    editable.setAttribute('contenteditable', 'true');
+    for (const child of [roleButton, tabbable, editable]) {
+      root.append(child);
+      const event = keyEvent({ target: child });
+      root.fire('keydown', event);
+      assert.equal(event.defaultPrevented, false, 'событие остаётся вложенному контролу');
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  it('обычный потомок (подпись) — не контрол: жест облачка работает', () => {
+    const calls: string[] = [];
+    const root = cloud(thought(), {
+      profile: 'chip',
+      actions: { onClick: (id) => calls.push(id) },
+    });
+    const label = document.createElement('span') as unknown as ShimElement;
+    root.append(label);
+    const event = keyEvent({ target: label });
+    root.fire('keydown', event);
+    assert.deepEqual(calls, ['t-1']);
+    assert.equal(event.defaultPrevented, true);
   });
 });
 

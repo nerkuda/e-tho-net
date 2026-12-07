@@ -23,6 +23,8 @@
  * user-меню; подменю работы с мыслесетью переехало в toolbar видов (Q3-bugfix).
  */
 
+import { BASE_LAYER_ID } from '@etn/shared';
+
 import { div, el, setTooltip, span } from '../lib/dom.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
@@ -30,14 +32,28 @@ import { activeServerMaintenanceText } from '../lib/server-maintenance-text.js';
 import { mountStatusMessage, unmountStatusMessage } from '../lib/status-message.js';
 import { initUpdateBanner, createUpdateBannerHost } from '../lib/update-banner.js';
 import { svgIcon } from '../lib/ui/icon.js';
+import { declarePanel, removePanel } from '../lib/ui/panel-nav.js';
+import { bindStripNav } from '../lib/ui/strip-nav.js';
 import { todayLocal } from '../lib/dates.js';
-import { store, getRtStatus, getRtStatusDetail, type RtStatus, type RtStatusDetail } from '../state.js';
+import {
+  store,
+  getRtStatus,
+  getRtStatusDetail,
+  type RtStatus,
+  type RtStatusDetail,
+} from '../state.js';
 import type { ServerMaintenanceDto } from '../../main/ipc/contract.js';
 import { wireNetMenu, wireUserMenu } from './workspace-menus.js';
-import { initLayerOverridesTracking, wireLayerMenu } from './layers.js';
+import {
+  LAYER_ROW_EVENTS,
+  initLayerOverridesTracking,
+  openDiffDialog,
+  wireLayerMenu,
+} from './layers.js';
+import { onRoutedRealtimeEvent } from '../lib/live/event-router.js';
 import { mountCanvas } from '../canvas/canvas.js';
 import { mountHistoryBar } from './history-bar.js';
-import { mountEditor } from '../editor/editor.js';
+import { editorPanelEntryTarget, mountEditor } from '../editor/editor.js';
 import { mountEditorResizer } from './editor-resizer.js';
 import { mountEventAreaResizer } from './event-area-resizer.js';
 import { mountSelectionResizer, mountUsageResizer } from './selection-resizer.js';
@@ -56,6 +72,8 @@ import { mountReminderTodayBadge } from './chronicle/reminder-badge.js';
 import { mountActivity } from './activity/activity.js';
 import { mountPublications } from './publications/publications.js';
 import { setActiveView } from './active-view.js';
+import { paletteSurfaceHost, setPaletteSurfaceHost } from '../lib/palette-surface-host.js';
+import type { PaletteSurface } from '../lib/palette-surface.js';
 import { mountPinnedBar } from './pinned-bar.js';
 import { mountPicker } from './tabs/picker.js';
 import { mountTabStrip } from './tabs/tabs.js';
@@ -266,11 +284,7 @@ export function buildWorkspace(): HTMLElement {
   // и то, и другое.
   const layerMenuButton = uiButton({ role: 'ghost', title: layerMenuLabelFallback() });
   const layerMenuLabel = span(layerMenuLabelFallback(), 'tb-label');
-  layerMenuButton.append(
-    svgIcon('layers'),
-    layerMenuLabel,
-    svgIcon('chevron-down', 12),
-  );
+  layerMenuButton.append(svgIcon('layers'), layerMenuLabel, svgIcon('chevron-down', 12));
 
   // View switcher (L15, 08-ui-spec.md §15.1; задача a0cdd731): ПЕРВАЯ группа
   // строки меню мыслесети — закладки-ярлыки экранов. Класс `view-tab` даёт
@@ -336,7 +350,13 @@ export function buildWorkspace(): HTMLElement {
   // Порядок закладок экранов (ошибка af076f53): «Публикации» — между
   // «Дневником» и «Действиями» (Событиями), а не последней.
   const viewSwitch = div('view-switch');
-  viewSwitch.append(mapViewButton, structuresViewButton, chronicleViewButton, publicationsViewButton, activityViewButton);
+  viewSwitch.append(
+    mapViewButton,
+    structuresViewButton,
+    chronicleViewButton,
+    publicationsViewButton,
+    activityViewButton,
+  );
 
   // Pinned-thoughts panel (L18, 08-ui-spec.md §16): right after the view
   // switcher, visible in both views.
@@ -364,11 +384,23 @@ export function buildWorkspace(): HTMLElement {
   // меню слоя, полоса закреплённых мыслей, меню «Мыслесеть» (прижато вправо —
   // полоса закреплённых растягивается и оттесняет его). Меню «бутерброд» (☰)
   // упразднено: показ/скрытие редактора переехало в меню «Мыслесеть».
-  toolbar.append(
-    viewSwitch,
-    layerMenuButton,
-    pinnedHost,
-    netMenuButton,
+  toolbar.append(viewSwitch, layerMenuButton, pinnedHost, netMenuButton);
+
+  // Стрелки по полосе и ↓ на кнопках-меню (решение заказчика 2026-11-28,
+  // задача 02a99e32): ←/→ переводят фокус по кнопкам полосы (а не Tab), ↓ на
+  // кнопке, раскрывающей меню, открывает его. Сами меню обслуживает
+  // `lib/menu.ts` (профиль по умолчанию у полосных меню).
+  for (const trigger of [netMenuButton, layerMenuButton]) {
+    trigger.dataset['menuTrigger'] = '1';
+  }
+  onWorkspaceTeardown(
+    bindStripNav({
+      root: toolbar,
+      items: () =>
+        Array.from(toolbar.querySelectorAll<HTMLElement>('button, a[href], [tabindex="0"]')),
+      opensMenu: (item) =>
+        item.hasAttribute('data-menu-trigger') || item.classList.contains('pinned-more'),
+    }),
   );
 
   // --- top row (Q3) — tab strip + user menu ----------------------------------
@@ -389,8 +421,9 @@ export function buildWorkspace(): HTMLElement {
   // --- body -------------------------------------------------------------------
   const body = div('workspace-body');
   const selectionHost = div('selection-panel hidden');
-  // Панель использования (спека f7623077): слева, сразу правее панели
-  // выделения (если та скрыта — на её месте), со своей шириной `--usage-w`.
+  // Панель использования (спека f7623077): в потоке, после дока редактора
+  // слева, со своей шириной `--usage-w`. Плавающая панель выделения (ошибка
+  // 265c3214) её не сдвигает, а встаёт сразу правее.
   const usageHost = div('usage-panel hidden');
   // Every view hangs its content host off the body next to the editor. The
   // shared `view-host` marker is the single anchor the dock-order rules
@@ -410,7 +443,9 @@ export function buildWorkspace(): HTMLElement {
   // 50f57b82); its drag is wired in `editor-resizer.ts`.
   const editorResizer = splitterElement('editor-resizer hidden');
   // Draggable splitter between the selection panel and the canvas (08-ui-spec.md
-  // §5). Positioned on the panel's right seam via the --selection-w variable.
+  // §5). Панель — плавающий слой (ошибка 265c3214): шов считается от
+  // `--selection-left` (док редактора слева + панель использования) +
+  // `--selection-w` — правила в `styles/layout.css`.
   const selectionResizer = splitterElement('selection-resizer hidden');
   // Сплиттер панели использования — та же механика (lib/ui/splitter),
   // ширина в `window_layout.u`.
@@ -428,6 +463,29 @@ export function buildWorkspace(): HTMLElement {
     selectionResizer,
     usageResizer,
   );
+
+  // Контейнеры поверхностей палитры команд (задача b6f37215): рамка-источник
+  // повторяет прямоугольник ВСЕЙ области вида (для «Публикаций» — библиотека и
+  // чтение, для «Дневника» — лента и панель задач) либо редактора — тем же
+  // правилом `paletteSurfaceFor`, что и состав палитры. Регистрация — по
+  // «правилу аналогов» `lib/screen-thought-source.ts`; собственного перечня
+  // панелей нет, ключ — общий `PaletteSurface`.
+  const paletteSurfaceHosts: ReadonlyArray<readonly [PaletteSurface, HTMLElement]> = [
+    ['map', canvasHost],
+    ['structures', structuresHost],
+    ['chronicle', chronicleHost],
+    ['activity', activityHost],
+    ['publications', publicationsHost],
+    ['editor', editorHost],
+  ];
+  for (const [surface, host] of paletteSurfaceHosts) setPaletteSurfaceHost(surface, host);
+  onWorkspaceTeardown(() => {
+    for (const [surface, host] of paletteSurfaceHosts) {
+      // Снимаем только собственную регистрацию: пересборка рабочего стола могла
+      // уже поставить контейнер нового кадра.
+      if (paletteSurfaceHost(surface) === host) setPaletteSurfaceHost(surface, null);
+    }
+  });
 
   // Q5: full-body placeholder shown when the active tab is inaccessible
   // (08-ui-spec.md §1.1). It subscribes to the store and toggles visibility on
@@ -459,6 +517,10 @@ export function buildWorkspace(): HTMLElement {
   // клиента («сохранено», «скопировано») справа от индикации сервера. Одно
   // сообщение — новое заменяет предыдущее, TTL — `lib/status-message.ts`.
   const sbMessage = span('', 'sb-item sb-message');
+  // Зона сообщений — живой регион (требование ea1f9ac0): `role="status"` и
+  // `aria-live="polite"`, чтобы смена текста озвучивалась без переноса фокуса.
+  sbMessage.setAttribute('role', 'status');
+  sbMessage.setAttribute('aria-live', 'polite');
   // Zoom indicator (08-ui-spec §11): sits to the LEFT of the history strip,
   // immediately after the connection dot — the old position next to the
   // event area invited the layout to repaint the history chips every time
@@ -490,13 +552,7 @@ export function buildWorkspace(): HTMLElement {
 
   // Status-bar order (замечания заказчика после проверки GUI): zoom, history,
   // splitter, event area (indicator + caption first, flush left), conflict.
-  statusbar.append(
-    zoomLabel,
-    historyHost,
-    eventAreaResizer,
-    eventArea,
-    conflictHost,
-  );
+  statusbar.append(zoomLabel, historyHost, eventAreaResizer, eventArea, conflictHost);
 
   // --- баннер рекомендованной версии клиента (ed068706, задача b57910b5) ----
   // Ненавязчивая полоса над статус-баром. Показом владеет lib/update-banner.ts
@@ -571,17 +627,179 @@ export function buildWorkspace(): HTMLElement {
     }),
   );
   onWorkspaceTeardown(mountSearch({ input: searchInput, host: searchHost }));
-  onWorkspaceTeardown(mountSelection(selectionHost));
+  onWorkspaceTeardown(mountSelection(selectionHost, { caretContainerId: 'workspace.selection' }));
   onWorkspaceTeardown(mountUsagePanel(usageHost, usageResizer));
+
+  // --- экранные панели «Основного» (ТП 5, af1b8485, ADR 5480424c; задача
+  // 1dce11fd) --------------------------------------------------------------
+  // Порядок объявления — порядок обхода F6 (pre-order). Модель «экранных
+  // панелей» (af1b8485, редакция 2026-11-28) включила в состав полосы хрома:
+  // верхняя строка (табы сетей + меню пользователя) — ПЕРВАЯ панель обхода,
+  // нижняя панель (статус-бар) — ПОСЛЕДНЯЯ; прежнее решение 2026-11-25 о
+  // непанельности полос отменено. Полоса вкладок редактора панелью не является —
+  // она внутри панели `workspace.editor` (вкладки — Alt+цифры). Зона «Задачи» —
+  // группа внутри панели редактора, отдельной панелью не является (af1b8485:
+  // дерево экранных панелей плоское, требование 80b15fe0).
+  const panelIds = [
+    'workspace.top-row',
+    'workspace.toolbar',
+    'workspace.search',
+    'workspace.selection',
+    'workspace.canvas',
+    'workspace.editor',
+    'workspace.status-bar',
+  ] as const;
+  declarePanel({
+    id: panelIds[0],
+    labelKey: 'panel.workspace.topRow',
+    root: topRow,
+    // Вход встаёт на активный таб — единственный Tab-стоп полосы (требование
+    // 837badde). Нет вкладок — общее правило цели входа (меню пользователя).
+    firstFocusable: () =>
+      topRow.querySelector<HTMLElement>('.tab[aria-selected="true"]') ??
+      topRow.querySelector<HTMLElement>('.tab'),
+    // Контейнера каретки у полосы нет: «текущий элемент» — DOM-фокус (полоса
+    // ведёт свой roving tabindex), возврат F6 встаёт на `lastFocused`.
+    caretContainerId: null,
+  });
+  declarePanel({ id: panelIds[1], labelKey: 'panel.workspace.toolbar', root: toolbar });
+  declarePanel({
+    id: panelIds[2],
+    labelKey: 'panel.workspace.search',
+    root: searchRow,
+    // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
+    isHidden: () => store.state.activeView !== 'map',
+  });
+  declarePanel({
+    id: panelIds[3],
+    labelKey: 'panel.workspace.selection',
+    root: selectionHost,
+    // Панель выделения присутствует только при непустом списке (§5).
+    isHidden: () => store.state.selection.length === 0,
+  });
+  // Экраны вида: каждый объявляет свою центральную панель сам (задача
+  // d0b7f292). Монтирование стоит здесь, между объявлением панели выделения и
+  // панели холста, потому что порядок объявления — это порядок F6 (dbd411e1):
+  // центральная область экрана идёт после полос хрома и до редактора.
   onWorkspaceTeardown(mountStructures(structuresHost));
   onWorkspaceTeardown(mountChronicle(chronicleHost));
   onWorkspaceTeardown(mountActivity(activityHost));
   onWorkspaceTeardown(mountPublications(publicationsHost));
+  declarePanel({
+    id: panelIds[4],
+    labelKey: 'panel.workspace.canvas',
+    root: canvasHost,
+    // Холст — вид «Карта мыслей»; каретка здесь — существующая курсорная рамка.
+    isHidden: () => store.state.activeView !== 'map',
+  });
+  declarePanel({
+    id: panelIds[5],
+    labelKey: 'panel.workspace.editor',
+    root: editorHost,
+    // Настройка «скрыть редактор» убирает панель из обхода вместе с телом.
+    isHidden: () => store.state.editorPosition === 'hidden',
+    // Цель ПЕРВОГО входа в панель — поле наименования мысли (замечание
+    // заказчика 2026-11-28, задача 9f500b76), а не кнопки шапки редактора.
+    firstFocusable: () => editorPanelEntryTarget(),
+    // Своего контейнера каретки у панели нет: «текущий элемент» активной
+    // вкладки — DOM-фокус (списки вкладок ведут свои `nav-core`), а возврат F6
+    // встаёт на последний узел панели (`lastFocused` в panel-nav). Контейнер
+    // каретки зоны «Задачи» живёт в группе: F6 в неё не заходит, персист
+    // позиции строк — общий механизм `current-element`.
+    caretContainerId: null,
+  });
+  declarePanel({
+    id: panelIds[6],
+    labelKey: 'panel.workspace.statusBar',
+    root: statusbar,
+    // Цель входа — общее правило панели без каретки: последний использованный
+    // элемент, иначе первый фокусируемый (чип истории → «▾N» → сплиттер →
+    // кнопка конфликта; требование ea1f9ac0).
+    caretContainerId: null,
+  });
+  onWorkspaceTeardown(() => {
+    for (const id of panelIds) removePanel(id);
+  });
+
+  // --- настоящие конфликты слоя (задача 7b7524ab, требование 6f8b4f00) ------
+  // Индикатор `sb-conflict` виден при непустом перечне конфликтов слияния
+  // (`LayerPendingConflictsReport.conflicts` — теневые строки с отставшим
+  // `base_version`), а НЕ при перекрытиях `overridden`: перекрытия включают
+  // собственные правки слоя и уже питают бейдж полотна. Кнопка «Показать»
+  // открывает существующий диалог «Отличия слоя» — просмотр без слияния.
+  let conflictsSeq = 0;
+  let conflictsLayerKey = '';
+  let conflictsTimer: number | null = null;
+
+  const setConflictCount = (count: number): void => {
+    conflictHost.classList.toggle('hidden', count === 0);
+  };
+
+  async function refreshConflicts(): Promise<void> {
+    const networkId = store.state.networkId;
+    const layer = store.state.currentLayer;
+    // Слой-основа конфликтов не имеет — маршрут не вызывается (422 — не ошибка).
+    if (networkId === null || layer === null || layer.id === BASE_LAYER_ID) {
+      conflictsSeq += 1;
+      setConflictCount(0);
+      return;
+    }
+    const seq = (conflictsSeq += 1);
+    try {
+      const report = await etn.layers.conflicts(networkId, layer.id);
+      if (seq !== conflictsSeq || store.state.currentLayer?.id !== layer.id) return;
+      setConflictCount(report.conflicts.length);
+    } catch {
+      // Удалённый слой (404) и недоступная сеть — «мёртвую» кнопку не держим:
+      // следующий перезапрос перепроверит.
+      if (seq === conflictsSeq) setConflictCount(0);
+    }
+  }
+
+  /** Перезапрос по прецеденту `refreshLayerOverrides`: дебаунс на волну событий. */
+  function scheduleConflictsRefresh(): void {
+    if (conflictsTimer !== null) window.clearTimeout(conflictsTimer);
+    conflictsTimer = window.setTimeout(() => {
+      conflictsTimer = null;
+      void refreshConflicts();
+    }, 300);
+  }
+
+  showConflictButton.addEventListener('click', () => {
+    const networkId = store.state.networkId;
+    const layer = store.state.currentLayer;
+    if (networkId === null || layer === null) return;
+    void openDiffDialog(networkId, layer.id);
+  });
+
+  const offSelfMutated = etn.realtime.onSelfMutated((payload) => {
+    if (payload.networkId === store.state.networkId) scheduleConflictsRefresh();
+  });
+  const offRoutedEvents = onRoutedRealtimeEvent((evt) => {
+    if (evt.network_id !== store.state.networkId) return;
+    if (evt.type === 'layer.merged' || LAYER_ROW_EVENTS.has(evt.type)) {
+      scheduleConflictsRefresh();
+    }
+  });
+  onWorkspaceTeardown(() => {
+    offSelfMutated();
+    offRoutedEvents();
+    if (conflictsTimer !== null) {
+      window.clearTimeout(conflictsTimer);
+      conflictsTimer = null;
+    }
+  });
 
   /** Re-renders store-driven chrome (labels, indicator, editor position). */
   let lastMapActive = true;
   function refresh(): void {
     const st = store.state;
+    // Смена сети/слоя — новый источник конфликтов: перезапрашиваем перечень.
+    const conflictsKey = `${st.networkId ?? ''}|${st.currentLayer?.id ?? ''}`;
+    if (conflictsKey !== conflictsLayerKey) {
+      conflictsLayerKey = conflictsKey;
+      scheduleConflictsRefresh();
+    }
     const user = st.me?.display_name ?? st.me?.username ?? '—';
     userMenuLabel.textContent = user;
     // The layer menu label is the current layer indicator (S11, §10.3): capped
@@ -590,7 +808,12 @@ export function buildWorkspace(): HTMLElement {
     layerMenuLabel.textContent = truncateLayerMenuLabel(st.currentLayer?.title);
     setTooltip(layerMenuButton, layerMenuTooltip(st.currentLayer?.title));
     const rtStatus = getRtStatus(st);
-    const glyph = statusGlyph(rtStatus, getRtStatusDetail(st), st.serverLabel, st.serverMaintenance);
+    const glyph = statusGlyph(
+      rtStatus,
+      getRtStatusDetail(st),
+      st.serverLabel,
+      st.serverMaintenance,
+    );
     statusLeft.className = `status-light ${glyph.cls}`.trimEnd();
     // One tooltip for the whole indicator block (dot + caption).
     setTooltip(sbStatus, glyph.title);
@@ -603,13 +826,11 @@ export function buildWorkspace(): HTMLElement {
     body.style.setProperty('--editor-h', `${st.editorH}px`);
     body.style.setProperty('--selection-w', `${st.selectionW}px`);
     body.style.setProperty('--usage-w', `${st.usageW}px`);
-    // Шов панели использования: левый док редактора + видимая панель
-    // выделения + ширина панели использования (спека f7623077).
-    const leftPanelsW =
-      (st.editorPosition === 'left' ? st.editorW : 0) +
-      (st.selection.length > 0 ? st.selectionW : 0) +
-      st.usageW;
-    body.style.setProperty('--usage-seam', `${leftPanelsW}px`);
+    // Шов панели использования: левый док редактора + ширина панели
+    // использования (спека f7623077). Панель выделения — плавающий слой
+    // (ошибка 265c3214), в потоке не участвует и шов не сдвигает.
+    const usageSeamW = (st.editorPosition === 'left' ? st.editorW : 0) + st.usageW;
+    body.style.setProperty('--usage-seam', `${usageSeamW}px`);
     // The selection panel (and its resizer) are visible only while the list is
     // non-empty (mountSelection toggles the panel's own hidden class).
     selectionResizer.classList.toggle('hidden', st.selection.length === 0);
@@ -679,8 +900,7 @@ function mountInaccessiblePlaceholder(host: HTMLElement): void {
 
   const update = (): void => {
     const id = store.state.activeTabId;
-    const inaccessible =
-      id !== null && store.state.inaccessibleTabIds.has(id);
+    const inaccessible = id !== null && store.state.inaccessibleTabIds.has(id);
     host.classList.toggle('hidden', !inaccessible);
     if (inaccessible) {
       const tab = store.state.tabs.find((t) => t.tab_id === id);

@@ -25,6 +25,7 @@ import {
   type LinkPropertySide,
   type LinkTypeUpdateInput,
   type PropertyConfig,
+  type PropertyDefinition,
   type PropertyDefinitionInput,
   type IconKind,
   type ThoughtTypeInput,
@@ -33,6 +34,7 @@ import {
 } from '@etn/shared';
 
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
+import type { WriteActivityEntry } from '../domain/write-wrapper.js';
 import {
   openRouteNetworkDb,
   requestBody,
@@ -69,6 +71,7 @@ import {
   getNetworkPropertyByName,
   getTypeProperty,
   listEffectiveTypeProperties,
+  listTypeProperties,
   reorderTypeProperties,
   setTypePropertyDefaultOverride,
   setTypePropertyDescriptionOverride,
@@ -674,87 +677,103 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
           const input = parseAttachBody(requestBody(req), req.id);
           const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
           try {
-            // Resolve `property_id` to a registry property and re-use its
-            // `createTypeProperty` form: the service looks up by name and
-            // skips the registry create when a property of this name already
-            // exists in the layer view.
-            let prop;
-            if (input.mode === 'attach') {
-              const registry = getNetworkProperty(ndb, input.property_id);
-              if (registry === null) {
-                throw new EtnError(
-                  'NOT_FOUND',
-                  `property ${input.property_id} not found`,
-                  { entity: 'property', id: input.property_id },
-                  req.id,
+            // Подключение свойства к типу идёт через обёртку записи
+            // (ошибка c2c5264b, ADR 162d8e7a): проверка реестра и
+            // `createTypeProperty` — в одной транзакции с журналом и
+            // событиями, созданная привязка — результат обёртки.
+            const prop = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
+              // Resolve `property_id` to a registry property and re-use its
+              // `createTypeProperty` form: the service looks up by name and
+              // skips the registry create when a property of this name already
+              // exists in the layer view.
+              let created: PropertyDefinition;
+              if (input.mode === 'attach') {
+                const registry = getNetworkProperty(ndb, input.property_id);
+                if (registry === null) {
+                  throw new EtnError(
+                    'NOT_FOUND',
+                    `property ${input.property_id} not found`,
+                    { entity: 'property', id: input.property_id },
+                    req.id,
+                  );
+                }
+                created = createTypeProperty(
+                  ndb,
+                  ownerType,
+                  id,
+                  {
+                    key: registry.name,
+                    value_type: registry.value_type,
+                    config: registry.config,
+                    description: registry.description,
+                    required: input.required,
+                    position: input.position,
+                    ...(input.side !== undefined ? { side: input.side } : {}),
+                  },
+                  req.auth!.user.id,
+                );
+              } else {
+                // The `{ key, value_type }` form promises to CREATE a registry
+                // property (task 75404197). Reject the request up front when
+                // the name is already taken so the client gets a precise
+                // `details.property_id` to offer «connect the existing one».
+                const existing = getNetworkPropertyByName(ndb, input.key);
+                if (existing !== null) {
+                  throw new EtnError(
+                    'DUPLICATE',
+                    `property "${input.key}" already exists in this network`,
+                    { name: input.key, property_id: existing.id },
+                    req.id,
+                  );
+                }
+                created = createTypeProperty(
+                  ndb,
+                  ownerType,
+                  id,
+                  {
+                    key: input.key,
+                    value_type: input.value_type,
+                    config: input.config,
+                    description: input.description,
+                    required: input.required,
+                    position: input.position,
+                    ...(input.side !== undefined ? { side: input.side } : {}),
+                  },
+                  req.auth!.user.id,
                 );
               }
-              prop = createTypeProperty(
-                ndb,
-                ownerType,
-                id,
-                {
-                  key: registry.name,
-                  value_type: registry.value_type,
-                  config: registry.config,
-                  description: registry.description,
-                  required: input.required,
-                  position: input.position,
-                  ...(input.side !== undefined ? { side: input.side } : {}),
-                },
-                req.auth!.user.id,
-              );
-            } else {
-              // The `{ key, value_type }` form promises to CREATE a registry
-              // property (task 75404197). Reject the request up front when
-              // the name is already taken so the client gets a precise
-              // `details.property_id` to offer «connect the existing one».
-              const existing = getNetworkPropertyByName(ndb, input.key);
-              if (existing !== null) {
-                throw new EtnError(
-                  'DUPLICATE',
-                  `property "${input.key}" already exists in this network`,
-                  { name: input.key, property_id: existing.id },
-                  req.id,
-                );
-              }
-              prop = createTypeProperty(
-                ndb,
-                ownerType,
-                id,
-                {
-                  key: input.key,
-                  value_type: input.value_type,
-                  config: input.config,
-                  description: input.description,
-                  required: input.required,
-                  position: input.position,
-                  ...(input.side !== undefined ? { side: input.side } : {}),
-                },
-                req.auth!.user.id,
-              );
-            }
-            runWrite(ndb, restWriteFx(deps, req, networkId), () => {
               // Подключение свойства к типу — это операция правки типа
               // (требование b0c7a57c): фиксируем в журнале как обновление
               // владельца — самого типа.
               const ownerTypeRow =
                 ownerType === 'thought_type' ? getThoughtType(ndb, id) : getLinkType(ndb, id);
+              const activity: WriteActivityEntry[] = [];
+              // Форма создания (`{ key, value_type }`) заводит и само свойство
+              // реестра — отдельная изменённая сущность со своим снимком, как у
+              // POST /properties (ошибка 4d811a5c). Форма подключения
+              // (`property_id`) свойство не создаёт.
+              if (input.mode === 'create') {
+                activity.push({
+                  kind: 'property',
+                  action: 'created',
+                  property: { id: created.property_id, name: created.key },
+                });
+              }
+              if (ownerTypeRow !== null) {
+                activity.push({
+                  kind: 'type-property',
+                  action: 'updated',
+                  ownerType,
+                  typeId: ownerTypeRow.id,
+                  typeName: typeName(ownerTypeRow),
+                });
+              }
               return {
-                result: undefined,
-                events: [{ type: 'property-definition.created', data: { definition: prop } }],
-                ...(ownerTypeRow === null
-                  ? {}
-                  : {
-                      activity: [
-                        {
-                          kind: 'type-property' as const,
-                          action: 'updated' as const,
-                          typeId: ownerTypeRow.id,
-                          typeName: typeName(ownerTypeRow),
-                        },
-                      ],
-                    }),
+                result: created,
+                events: [
+                  { type: 'property-definition.created', data: { definition: created } },
+                ],
+                ...(activity.length === 0 ? {} : { activity }),
               };
             });
             sendCreated(reply, prop, { request_id: req.id });
@@ -861,6 +880,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },
@@ -892,6 +912,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },
@@ -910,7 +931,50 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
           const { networkId, id } = req.params as TypeIdParams;
           const orderedIds = parseRest(RestOrderedIdsBody, req).ordered_ids as unknown as string[];
           const ndb = openRouteNetworkDb(deps, req, networkId, app.appLogger);
-          const props = reorderTypeProperties(ndb, ownerType, id, orderedIds, req.auth!.user.id);
+          // Реордеринг — правка привязок и авторства типа (ошибка 329b9724,
+          // ADR 162d8e7a): мутация внутри обёртки, событие и строка журнала —
+          // из её результата, как у соседних маршрутов привязок.
+          const props = runWrite(ndb, restWriteFx(deps, req, networkId), () => {
+            const beforePositions = new Map(
+              listTypeProperties(ndb, ownerType, id).map((def) => [def.id, def.position]),
+            );
+            const reordered = reorderTypeProperties(
+              ndb,
+              ownerType,
+              id,
+              orderedIds,
+              req.auth!.user.id,
+            );
+            const ownerTypeRow =
+              ownerType === 'thought_type' ? getThoughtType(ndb, id) : getLinkType(ndb, id);
+            // Событие — на привязку, у которой позиция реально сменилась:
+            // клиент по `property-definition.updated` перечитывает набор
+            // свойств показанного типа (lib/type-definitions.ts). Спека
+            // d819137a: события о привязках — `property-definition.*`.
+            const events = reordered
+              .filter((def) => beforePositions.get(def.id) !== def.position)
+              .map((def) => ({
+                type: 'property-definition.updated' as const,
+                data: { id: def.id, changes: { position: def.position } },
+              }));
+            return {
+              result: reordered,
+              events,
+              ...(ownerTypeRow === null
+                ? {}
+                : {
+                    activity: [
+                      {
+                        kind: 'type-property' as const,
+                        action: 'updated' as const,
+                        ownerType,
+                        typeId: ownerTypeRow.id,
+                        typeName: typeName(ownerTypeRow),
+                      },
+                    ],
+                  }),
+            };
+          });
           sendList(reply, props, props.length, 0, props.length);
         },
       );
@@ -980,6 +1044,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },
@@ -1033,6 +1098,7 @@ export function createTypesRoutes(deps: RouteDeps): FastifyPluginAsync {
                       {
                         kind: 'type-property' as const,
                         action: 'updated' as const,
+                        ownerType,
                         typeId: ownerTypeRow.id,
                         typeName: typeName(ownerTypeRow),
                       },

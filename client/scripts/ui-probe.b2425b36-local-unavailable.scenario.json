@@ -1,0 +1,290 @@
+{
+  "name": "b2425b36-local-unavailable",
+  "description": "GUI-проба ошибки a2163636 (задача b2425b36; решение заказчика 2026-12-05): команда внутренней области «Заголовок мысли» показывается в палитре, только когда каретка стоит в этой области. На карте без каретки в заголовке строк thought.title.save, synonyms.save, task-row.save в списке нет вовсе — прежняя строка «Доступно только в области…» отменена; после открытия мысли и фокуса в поле заголовка палитра показывает thought.title.save доступной, Enter исполняет команду (поле теряет фокус) и закрывает палитру. Переходы «Перейти в ленту записей» и «Перейти в отборы» видны в палитре только на экранах со своей панелью: на карте и «Публикациях» их нет, на «Дневнике» есть обе, на «Структурах» — только отборы. Переход «Перейти к строке поиска» живёт только на «Карте» (решение оркестратора 2026-12-05): на «Дневнике», «Структурах» и «Публикациях» его в палитре нет. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.b2425b36-local-unavailable.scenario.json --server-language ru (и en).",
+  "timeout": 240000,
+  "texts": {
+    "saveTitle": {
+      "ru": "Сохранить",
+      "en": "Save"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "open-palette-map",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-map",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "map-no-area-or-jump-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const hidden = ['thought.title.save','synonyms.save','task-row.save','publication.title.save','panel.jump.feed','panel.jump.filters']; return { leaked: ids.filter((id) => hidden.includes(id)), search: ids.includes('panel.jump.search') }; })()",
+      "expect": {
+        "leaked": [],
+        "search": true
+      }
+    },
+    {
+      "name": "close-map-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "map-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "open-thought-editor",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "title-input-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const input = document.querySelector('.editor .editor-title-input'); return input !== null && input.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "focus-title-input",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка'); input.focus(); if (document.activeElement !== input) throw new Error('фокус не в поле заголовка'); return true; })()"
+    },
+    {
+      "name": "open-palette-title",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-title",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "query-save-title",
+      "click": ".command-palette-search"
+    },
+    {
+      "name": "query-typed",
+      "text": "{{text:saveTitle}}"
+    },
+    {
+      "name": "save-row-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:thought.title.save\"]') !== null"
+    },
+    {
+      "name": "save-row-state",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:thought.title.save\"]'); return { present: row !== null, available: row?.dataset.available ?? null, notes: row?.querySelector('.command-palette-notes')?.textContent ?? null, synonyms: document.querySelector('[data-key=\"action:synonyms.save\"]') !== null }; })()",
+      "expect": {
+        "present": true,
+        "available": "true",
+        "notes": "",
+        "synonyms": false
+      }
+    },
+    {
+      "name": "run-save-title",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "palette-closed-after-run",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "title-field-blurred",
+      "probe": "document.activeElement?.classList?.contains('editor-title-input') ?? false",
+      "expect": false
+    },
+    {
+      "name": "to-chronicle",
+      "key": "3",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-chronicle-panel",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"screen.chronicle\"]'); if (host === null) throw new Error('нет панели «Дневник»'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на панель «Дневник»'); return true; })()"
+    },
+    {
+      "name": "open-palette-chronicle",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-chronicle",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "chronicle-has-jump-commands",
+      "probe": "(() => { const ids = new Set([...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key'))); return { feed: ids.has('action:panel.jump.feed'), filters: ids.has('action:panel.jump.filters'), search: ids.has('action:panel.jump.search') }; })()",
+      "expect": {
+        "feed": true,
+        "filters": true,
+        "search": false
+      }
+    },
+    {
+      "name": "close-chronicle-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "chronicle-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.structures'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-structures-panel",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"screen.structures\"]'); if (host === null) throw new Error('нет панели «Структуры»'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на панель «Структуры»'); return true; })()"
+    },
+    {
+      "name": "open-palette-structures",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-structures",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "structures-jump-composition",
+      "probe": "(() => { const ids = new Set([...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key'))); return { feed: ids.has('action:panel.jump.feed'), filters: ids.has('action:panel.jump.filters'), search: ids.has('action:panel.jump.search') }; })()",
+      "expect": {
+        "feed": false,
+        "filters": true,
+        "search": false
+      }
+    },
+    {
+      "name": "close-structures-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "structures-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "to-publications",
+      "key": "4",
+      "modifiers": [
+        "alt",
+        "shift"
+      ]
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "focus-publications-panel",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"screen.publications\"]'); if (host === null) throw new Error('нет панели «Публикации»'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на панель «Публикации»'); return true; })()"
+    },
+    {
+      "name": "open-palette-publications",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-publications",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "publications-no-jump-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); return ids.filter((id) => id === 'panel.jump.feed' || id === 'panel.jump.filters' || id === 'panel.jump.search'); })()",
+      "expect": []
+    },
+    {
+      "name": "close-publications-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "publications-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    }
+  ]
+}

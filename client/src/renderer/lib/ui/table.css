@@ -128,3 +128,20 @@
     --vaadin-grid-cell-padding: var(--space-1) var(--space-2);
   }
 }
+
+/* Сортируемая шапка (требование fc1bf2ce, задача fd6aa128): ghost-кнопка на
+   всю ячейку, направление сортировки видно по каретке; состояние фокуса —
+   общее у .ui-btn. */
+.ui-table-sort {
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.ui-table-sort[data-sort-dir='asc']::after {
+  content: '▲';
+}
+
+.ui-table-sort[data-sort-dir='desc']::after {
+  content: '▼';
+}

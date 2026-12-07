@@ -113,7 +113,7 @@
     },
     { "name": "focus-id-cloud", "eval": "(() => { const c=window.__ffcProbe.idCloud(); if (!c) return 'no-cloud'; c.focus(); return 'ok'; })()" },
     { "name": "id-cloud-focused", "probe": "document.activeElement === window.__ffcProbe.idCloud()", "expect": true },
-    { "name": "shift-f10", "key": { "key": "F10", "code": "F10", "keyCode": 121, "modifiers": ["shift"] } },
+    { "name": "shift-f10", "key": "F10", "modifiers": ["shift"] },
     {
       "name": "keyboard-menu-open",
       "timeout": 20000,

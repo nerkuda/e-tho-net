@@ -45,6 +45,10 @@ let currentHost: ShimElement | null = null;
 
 /** Строки результата отбора; тест задаёт их до ответа. */
 let viewRows: Array<Record<string, unknown>> = [];
+/** Строки конкретного отбора по имени (смена отбора A→B). */
+let viewRowsByName: Record<string, Array<Record<string, unknown>>> = {};
+/** Эффективный набор отборов фокуса — тест подменяет его для смены отбора. */
+let effectiveViews: Array<Record<string, unknown>> = [];
 /** Управляемая задержка ответа: пока не разрешён — прогон «в полёте». */
 let viewGate: Promise<void> | null = null;
 /** Управляемый отказ прогона. */
@@ -131,21 +135,22 @@ function installFakeApi(): unknown {
     },
     thoughtTypeViews: {
       list: async () => ({
-        data: [effectiveRow('v1', 'Родитель = $thought', true)],
-        meta: { effective: [effectiveRow('v1', 'Родитель = $thought', true)] },
+        data: effectiveViews,
+        meta: { effective: effectiveViews },
       }),
       // Прогон отбора: ответ управляется тестом (задержка/отказ/строки).
-      run: async () => {
+      run: async (_nid: string, _fid: string, name: string) => {
         if (viewGate !== null) await viewGate;
         if (viewError !== null) throw viewError;
+        const rows = viewRowsByName[name] ?? viewRows;
         return {
-          data: viewRows.map((row) => ({ ...row })),
+          data: rows.map((row) => ({ ...row })),
           meta: {
-            total: viewRows.length,
+            total: rows.length,
             limit: 100,
             offset: 0,
             directions: {},
-            view: { id: 'v1', name: 'Родитель = $thought', scope: 'type', defined_on: TYPE_ID },
+            view: { id: 'v1', name, scope: 'type', defined_on: TYPE_ID },
             unresolved: [],
           },
         };
@@ -154,7 +159,7 @@ function installFakeApi(): unknown {
     thoughtCustomViews: {
       list: async () => ({
         data: [],
-        meta: { effective: [effectiveRow('v1', 'Родитель = $thought', true)] },
+        meta: { effective: effectiveViews },
       }),
     },
     comments: { list: async () => [] },
@@ -272,6 +277,8 @@ before(async () => {
 beforeEach(async () => {
   installEtn();
   viewRows = [];
+  viewRowsByName = {};
+  effectiveViews = [effectiveRow('v1', 'Родитель = $thought', true)];
   viewGate = null;
   viewError = null;
   store.update({ networkId: NETWORK_ID, focus: null, canvasZoom: 1, cloudWidth: 180 });
@@ -350,6 +357,57 @@ describe('нижняя зона карты при прогоне отбора (�
     const empty = childrenEmpty(host);
     assert.ok(empty.classList.contains('hidden'), 'пустое состояние скрыто');
     assert.equal(empty.querySelector('.ui-state-loading'), null, 'загрузки больше нет');
+    dispose();
+  });
+
+  it('adb00b04: смена отбора не очищает зону до готовности нового результата', async () => {
+    effectiveViews = [
+      effectiveRow('v1', 'Отбор A', true),
+      effectiveRow('v2', 'Отбор B', false),
+    ];
+    // Ключ — `name_key` строки эффективного набора: его полоса передаёт в run.
+    viewRowsByName = {
+      v1: [{ id: ROW_ID, title: 'Строка A', type_id: TYPE_ID, active: true, marked_for_deletion: false }],
+      v2: [{ id: '00000000-0000-4000-8000-000000000201', title: 'Строка B', type_id: TYPE_ID, active: true, marked_for_deletion: false }],
+    };
+    const host = makeHost();
+    const dispose = canvas.mountCanvas(host as unknown as HTMLElement);
+    sizeDom(host);
+    store.update({ networkId: NETWORK_ID, focus: focusResponse() });
+    await settle();
+
+    const zone = host.querySelector('.zone-children')!;
+    assert.ok(
+      (zone.querySelector('.cloud')?.textContent ?? '').includes('Строка A'),
+      'отбор A нарисован',
+    );
+
+    // Новый отбор B держим в полёте: зона обязана сохранить прежнее содержимое.
+    let release: () => void = () => undefined;
+    viewGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const buttonB = host.querySelector('.canvas-filter-strip-btn[data-view-id="v2"]');
+    assert.ok(buttonB !== null, 'кнопка отбора B есть в полосе');
+    (buttonB as ShimElement).click();
+    await settle(8);
+
+    const empty = childrenEmpty(host);
+    assert.ok(
+      !(empty.textContent ?? '').includes('Загрузка'),
+      'смена отбора не показывает «Загрузку…» поверх готового результата',
+    );
+    assert.ok(
+      (zone.querySelector('.cloud')?.textContent ?? '').includes('Строка A'),
+      'прежнее содержимое остаётся подложкой до готовности нового',
+    );
+
+    release();
+    await settle();
+    assert.ok(
+      (zone.querySelector('.cloud')?.textContent ?? '').includes('Строка B'),
+      'готовый результат нового отбора нарисован',
+    );
     dispose();
   });
 });

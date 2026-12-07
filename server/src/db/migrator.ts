@@ -8,6 +8,12 @@
  * transaction; on failure the transaction rolls back and the row is not
  * recorded, so the next run retries from the same point.
  *
+ * Two processes may open the same database concurrently (for example two
+ * servers on one data directory). The per-file transaction is `BEGIN IMMEDIATE`
+ * and re-checks the bookkeeping row inside the transaction, so a migration
+ * committed by the other process after the initial read is skipped instead of
+ * being re-executed (error cb9d1506).
+ *
  * Idempotency at the checkpoint is the SQL author's responsibility
  * (`CREATE TABLE IF NOT EXISTS`, `INSERT OR IGNORE`); the runner guarantees only
  * that an already-recorded migration is never re-executed.
@@ -99,20 +105,37 @@ export function runMigrations(
     const sql = readFileSync(filePath, 'utf8');
 
     // Single transaction: DDL/DML + bookkeeping row succeed or roll back together.
+    // `immediate` + повторная проверка: параллельный процесс мог зафиксировать
+    // эту же миграцию после нашего чтения списка (ошибка cb9d1506) — тогда DDL
+    // не повторяем. `BEGIN IMMEDIATE` ждёт чужую запись (busy_timeout), а его
+    // снимок видит уже зафиксированные строки `_migrations`.
     const apply = db.transaction(() => {
+      const recorded = db
+        .prepare('SELECT 1 AS applied FROM _migrations WHERE name = ?')
+        .get(file);
+      if (recorded !== undefined) return false;
       db.exec(sql);
       db.prepare('INSERT INTO _migrations (name, applied_at) VALUES (?, ?)').run(
         file,
         new Date().toISOString(),
       );
+      return true;
     });
 
+    let appliedNow: boolean;
     try {
-      apply();
+      appliedNow = apply.immediate();
     } catch (err) {
       throw new MigrationError(`Failed to apply migration "${file}": ${(err as Error).message}`, {
         cause: err,
       });
+    }
+
+    if (!appliedNow) {
+      // Миграцию успел применить параллельный процесс — фиксировать нечего.
+      result.skipped.push(file);
+      log?.info({ migration: file }, 'Database migration already applied by another process');
+      continue;
     }
 
     result.applied.push(file);

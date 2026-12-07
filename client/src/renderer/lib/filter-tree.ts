@@ -63,7 +63,7 @@ import {
 } from '@etn/shared';
 
 import { clear, div, el, setTooltip, span } from './dom.js';
-import { defineKeyContext, pushKeyContext, undefineKeyContext } from './keymap.js';
+import { binding, defineKeyContext, pushKeyContext, undefineKeyContext } from './keymap.js';
 import { registerThoughtDropField } from './thought-drop.js';
 import type { ThoughtDropPayload } from './thought-drop-pure.js';
 import {
@@ -118,6 +118,7 @@ import { svgIcon, type IconName } from './ui/icon.js';
 import { openPopover, type PopoverHandle } from './ui/popover.js';
 import { toggleButton } from './ui/toggle.js';
 import { t } from './i18n.js';
+import { captureFocusWithin } from './focus-keep.js';
 
 // ---------------------------------------------------------------------------
 // Тона вложенности (требование 5ef1bce1)
@@ -1389,26 +1390,10 @@ function defineFilterTreeKeyContext(contextId: string): void {
   defineKeyContext({
     id: contextId,
     bindings: [
-      {
-        command: 'filterTree.moveUp',
-        chord: 'Alt+ArrowUp',
-        run: (event) => runFilterTreeKey('filterTree.moveUp', event),
-      },
-      {
-        command: 'filterTree.moveDown',
-        chord: 'Alt+ArrowDown',
-        run: (event) => runFilterTreeKey('filterTree.moveDown', event),
-      },
-      {
-        command: 'filterTree.outdent',
-        chord: 'Alt+ArrowLeft',
-        run: (event) => runFilterTreeKey('filterTree.outdent', event),
-      },
-      {
-        command: 'filterTree.intoGroup',
-        chord: 'Alt+ArrowRight',
-        run: (event) => runFilterTreeKey('filterTree.intoGroup', event),
-      },
+      binding('filterTree.moveUp', (event) => runFilterTreeKey('filterTree.moveUp', event)),
+      binding('filterTree.moveDown', (event) => runFilterTreeKey('filterTree.moveDown', event)),
+      binding('filterTree.outdent', (event) => runFilterTreeKey('filterTree.outdent', event)),
+      binding('filterTree.intoGroup', (event) => runFilterTreeKey('filterTree.intoGroup', event)),
     ],
   });
 }
@@ -1989,15 +1974,26 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     line.dataset['code'] = issue.code;
     line.dataset['path'] = issue.path;
     const text = span(filterIssueReason(issue), 'ft-issue__text');
-    // Клик по тексту причины = переход к строке (доступная автоправка). Отдельного
-    // локального keydown-перехвата не заводим — в клиенте он един через диспетчер
-    // (сторож `guard-keymap-single-point`); клавиатурная активация — Enter в
-    // поле/списке, а не на подписи причины.
+    // Клик по тексту причины = переход к строке (доступная автоправка), и тот же
+    // переход доступен с клавиатуры (требование b0be323e, задача edf978c4):
+    // фраза — точка Tab, Enter и Space исполняют то же, что клик. Обработчик
+    // привязан к самому элементу (категория «element» сторожа
+    // `guard-keymap-single-point`), глобальных keydown-перехватов нет.
     text.classList.add('ft-issue__text--action');
     setTooltip(text, t('filterTree.pereytiRowOshibkoy'));
-    text.addEventListener('click', () => {
+    const activate = (): void => {
       focus();
       ctx.onFixPath?.(issue.path);
+    };
+    text.tabIndex = 0;
+    text.setAttribute('role', 'button');
+    text.addEventListener('click', activate);
+    text.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      activate();
     });
     line.append(text);
     return line;
@@ -2038,12 +2034,19 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
 
   const render = (): void => {
     const focusPath = chipsInputPathBeforeRender();
+    // Полная перерисовка не должна выбрасывать каретку (ошибка 81b328ce):
+    // живой справочник свойств обновляет дерево в фоне, и без снимка фокус
+    // уходил в body — прыжок Ctrl+Shift+O «не срабатывал», набор в строке
+    // условия обрывался. Частные случаи ниже (чип значения, перенос строки
+    // клавиатурой) ставят фокус точнее и потому идут после.
+    const restoreFocus = captureFocusWithin(root);
     clear(root);
     fixers.clear();
     issueMap = [...(ctx.issues?.() ?? [])];
     const title = ctx.title ?? filterTreeTitle(ctx.profile);
     root.append(el('div', 'ft-title', title));
     root.append(renderGroup([], 0));
+    restoreFocus?.();
     restoreChipsInputFocus(focusPath);
     // Клавиатурный перенос: вернуть фокус строке на её новом месте.
     if (pendingItemFocusPath !== null) {

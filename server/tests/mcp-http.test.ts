@@ -10,6 +10,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -28,6 +30,7 @@ import { SystemDb } from '../src/db/system-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { systemMigrationsDir } from '../src/paths.js';
 import { createServer } from '../src/http/server.js';
+import { handleMcpNodeRequest } from '../src/mcp/http.js';
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
 import { createLogger } from '../src/logger.js';
 import { MCP_TOOL_NAMES, parseSemver } from '@etn/shared';
@@ -316,6 +319,247 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
         payload: { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} },
       });
       assert.equal(bogusSession.statusCode, 404);
+      // Каноническое тело отказа: по нему клиент понимает, что нужен re-initialize.
+      const bogusError = bogusSession.json().error as { code?: string; message?: string };
+      assert.equal(bogusError.code, 'NOT_FOUND');
+      assert.match(bogusError.message ?? '', /re-run initialize/);
+    } finally {
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('DELETE /mcp завершает живую сессию; 404 — только для неизвестной (Fastify-маршрут)', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      const init = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: initializeBody(),
+      });
+      assert.equal(init.statusCode, 200, init.body);
+      const sessionId = init.headers['mcp-session-id'] as string;
+      assert.ok(typeof sessionId === 'string' && sessionId !== '', 'expected Mcp-Session-Id');
+
+      const del = await ctx.app.inject({
+        method: 'DELETE',
+        url: '/mcp',
+        headers: { authorization: `Bearer ${ctx.adminKey}`, 'mcp-session-id': sessionId },
+      });
+      assert.ok(
+        del.statusCode === 200 || del.statusCode === 204,
+        `DELETE живой сессии: ${del.statusCode} ${del.body}`,
+      );
+
+      // Сессия закрыта и забыта: повторный DELETE и POST с тем же id — 404,
+      // закрытый транспорт не переиспользуется.
+      const repeat = await ctx.app.inject({
+        method: 'DELETE',
+        url: '/mcp',
+        headers: { authorization: `Bearer ${ctx.adminKey}`, 'mcp-session-id': sessionId },
+      });
+      assert.equal(repeat.statusCode, 404, repeat.body);
+      assert.equal(repeat.json().error.code, 'NOT_FOUND', repeat.body);
+
+      const reused = await ctx.app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'mcp-session-id': sessionId,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        payload: { jsonrpc: '2.0', id: 21, method: 'tools/list', params: {} },
+      });
+      assert.equal(reused.statusCode, 404, reused.body);
+      assert.equal(reused.json().error.code, 'NOT_FOUND', reused.body);
+
+      const unknown = await ctx.app.inject({
+        method: 'DELETE',
+        url: '/mcp',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'mcp-session-id': '00000000-0000-0000-0000-000000000000',
+        },
+      });
+      assert.equal(unknown.statusCode, 404, unknown.body);
+    } finally {
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('выделенный слушатель ETN_MCP_PORT завершает сессию по DELETE так же, как /mcp', async () => {
+    const ctx = await buildHttpContext();
+    const listener = http.createServer((req, res) => {
+      void handleMcpNodeRequest(ctx.app.mcpHttp, req, res).catch(() => {
+        res.destroy();
+      });
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        listener.once('error', reject);
+        listener.listen(0, '127.0.0.1', () => resolve());
+      });
+      const { port } = listener.address() as AddressInfo;
+      const url = `http://127.0.0.1:${port}/mcp`;
+      const call = async (
+        method: string,
+        headers: Record<string, string>,
+        body?: string,
+      ): Promise<{ status: number; text: string; sessionId: string | null }> => {
+        const res = await fetch(url, { method, headers, body });
+        return {
+          status: res.status,
+          text: await res.text(),
+          sessionId: res.headers.get('mcp-session-id'),
+        };
+      };
+
+      const init = await call(
+        'POST',
+        {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        JSON.stringify(initializeBody()),
+      );
+      assert.equal(init.status, 200, init.text);
+      const sessionId = init.sessionId;
+      assert.ok(sessionId !== null && sessionId !== '', 'expected Mcp-Session-Id');
+
+      const del = await call('DELETE', {
+        authorization: `Bearer ${ctx.adminKey}`,
+        'mcp-session-id': sessionId,
+      });
+      assert.ok(
+        del.status === 200 || del.status === 204,
+        `DELETE живой сессии: ${del.status} ${del.text}`,
+      );
+
+      const repeat = await call('DELETE', {
+        authorization: `Bearer ${ctx.adminKey}`,
+        'mcp-session-id': sessionId,
+      });
+      assert.equal(repeat.status, 404, repeat.text);
+      assert.match(repeat.text, /"code":"NOT_FOUND"/);
+
+      const reused = await call(
+        'POST',
+        {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'mcp-session-id': sessionId,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        JSON.stringify({ jsonrpc: '2.0', id: 22, method: 'tools/list', params: {} }),
+      );
+      assert.equal(reused.status, 404, reused.text);
+      assert.match(reused.text, /"code":"NOT_FOUND"/);
+
+      const unknown = await call('DELETE', {
+        authorization: `Bearer ${ctx.adminKey}`,
+        'mcp-session-id': '00000000-0000-0000-0000-000000000000',
+      });
+      assert.equal(unknown.status, 404, unknown.text);
+    } finally {
+      listener.closeAllConnections();
+      await new Promise<void>((resolve) => listener.close(() => resolve()));
+      await closeHttpContext(ctx);
+    }
+  });
+
+  it('ответ на POST приходит телом того же запроса, а GET SSE-поток пуст (enableJsonResponse)', async () => {
+    const ctx = await buildHttpContext();
+    try {
+      await ctx.app.listen({ host: '127.0.0.1', port: 0 });
+      const address = ctx.app.server.address();
+      assert.ok(address !== null && typeof address !== 'string', 'expected a listening port');
+      const base = `http://127.0.0.1:${address.port}/mcp`;
+
+      const init = await fetch(base, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${ctx.adminKey}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+        },
+        body: JSON.stringify(initializeBody()),
+      });
+      const initText = await init.text();
+      assert.equal(init.status, 200, initText);
+      const sessionId = init.headers.get('mcp-session-id');
+      assert.ok(sessionId !== null && sessionId !== '', 'expected Mcp-Session-Id');
+
+      // Стоячий GET SSE-поток сессии — канал server-initiated сообщений.
+      const abort = new AbortController();
+      const chunks: string[] = [];
+      let readLoop: Promise<void> = Promise.resolve();
+      try {
+        const sse = await fetch(base, {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${ctx.adminKey}`,
+            accept: 'text/event-stream',
+            'mcp-session-id': sessionId,
+          },
+          signal: abort.signal,
+        });
+        assert.equal(sse.status, 200);
+        assert.match(sse.headers.get('content-type') ?? '', /^text\/event-stream/);
+        const reader = sse.body?.getReader();
+        readLoop = (async () => {
+          if (reader === undefined) return;
+          const decoder = new TextDecoder();
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              chunks.push(decoder.decode(value));
+            }
+          } catch {
+            // Поток оборван abort'ом — ожидаемо.
+          }
+        })();
+
+        const call = await fetch(base, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${ctx.adminKey}`,
+            'mcp-session-id': sessionId,
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 7,
+            method: 'tools/call',
+            params: {
+              name: 'etn.thoughts.get',
+              arguments: { network_id: ctx.networkId, thought_id: ctx.homeId },
+            },
+          }),
+        });
+        const callText = await call.text();
+        assert.equal(call.status, 200, callText);
+        assert.match(call.headers.get('content-type') ?? '', /^application\/json/);
+        const payload = JSON.parse(callText) as { id?: unknown; result?: unknown };
+        assert.equal(payload.id, 7, callText);
+        assert.ok('result' in payload, callText);
+
+        // Даём серверу возможность что-то отправить в GET-поток.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      } finally {
+        // Обрыв стоячего потока до закрытия приложения: иначе close() ждёт соединение.
+        abort.abort();
+        await readLoop;
+      }
+      assert.equal(chunks.join(''), '', 'ответы на запросы не должны уходить в GET SSE-поток');
     } finally {
       await closeHttpContext(ctx);
     }

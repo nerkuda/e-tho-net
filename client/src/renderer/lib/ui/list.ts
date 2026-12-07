@@ -12,10 +12,17 @@
  * навешивает на неё ПОСЛЕДОВАТЕЛЬНОСТЬ и КЛАВИАТУРУ.
  *
  * **Ядро — `nav-core.ts`.** Все правила (какие клавиши, границы, Home/End,
- * переход по колонкам ←/→, сворачивание/разворачивание группы Ctrl+↑/↓,
- * активация, отсечка полей ввода) живут в ядре;
+ * PgUp/PgDn, переход по колонкам ←/→, сворачивание/разворачивание группы
+ * Ctrl+↑/↓, активация, отсечка полей ввода) живут в ядре;
  * компонент связывает их с DOM. Свой обработчик стрелок в экране развёрнутого
  * списка не нужен и запрещён сторожем (`guard-list-nav`).
+ *
+ * **Вложенный контрол строки — сам себе Enter.** Если событие пришло с
+ * интерактивного узла внутри строки (кнопка, ссылка, поле, раскрывашка), строка
+ * не активируется и событие не гасится: Enter/Space получает сам контрол
+ * (паттерн `nested-control.ts` — общий с облачком мысли и раскрывашками,
+ * требование 0d64d860). Навигационные клавиши при фокусе на контроле по-прежнему
+ * двигают список.
  *
  * **Адаптер представления** отдаёт компоненту: видимую последовательность
  * сущностей ({@link ListNavAdapter.entries}), их стабильный ключ
@@ -34,6 +41,18 @@
  * {@link ListNavAdapter.onKey}, вызываемый ДО базовых правил: так лента шагает
  * по полям записи и выходит из правки, не заводя второго контроллера.
  *
+ * **Roving-режим — расширение адаптера.** Задан {@link ListNavAdapter.targetOf}
+ * и не выключен {@link ListNavAdapter.roving} — контейнер становится ОДНОЙ
+ * остановкой Tab (требование 6136196f): у текущей строки её узел `tabindex=0`,
+ * у остальных `-1`, прочие фокусируемые узлы строк выведены из Tab-обхода,
+ * DOM-фокус следует за кареткой. `roving: false` — Tab-стопы контейнера не
+ * переписываются: фокусируемость объявленного узла и Tab-обход вложенных
+ * контролов компонент не трогает, стрелки двигают выделение без переноса
+ * DOM-фокуса; `targetOf` тогда нужен ради Enter/Space — нажатие на объявленном
+ * узле активирует строку, а не считается нажатием вложенного контрола. Без
+ * `targetOf` список ведёт только выделение и фокус не переносит (прежнее
+ * поведение).
+ *
  * **Пространственный (2D) режим — расширение ядра.** Для сеточных представлений
  * (полки «книжками», задача 432ab7ba п.2) адаптер включает
  * {@link ListNavAdapter.useSpatialNav} и отдаёт прямоугольники сущностей
@@ -46,17 +65,19 @@
  * ({@link ListNavAdapter.onCollapse}), в том числе в последовательном режиме.
  */
 
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
-import { modifierChordVariants } from '../keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import {
   isEditingTarget as coreIsEditingTarget,
   listTargetIndex,
   nextNavIndex,
   pickSpatialTarget,
   resolveNavAction,
+  type NavAction,
   type NavBox,
   type NavKeyModifiers,
 } from './nav-core.js';
+import { isFromNestedControl } from './nested-control.js';
+import { registerNavActivation, unregisterNavActivation } from './nav-activation.js';
 
 /** Счётчик списков: у каждого свой контекст сочетаний (замыкание навигации). */
 let listContextSeq = 0;
@@ -85,6 +106,26 @@ export interface ListNavAdapter<E> {
   tokenOf(entry: E): string;
   /** DOM-узел сущности (для прокрутки/фокуса); `null`, если узел сейчас не в DOM. */
   elementOf(entry: E): HTMLElement | null;
+  /**
+   * Стоп строки (roving, требование 6136196f): узел, получающий `tabindex=0`,
+   * когда строка текущая. Roving включён (по умолчанию при заданном `targetOf`)
+   * — контейнер становится одной остановкой Tab: у остальных строк и их
+   * фокусируемых потомков `-1`, DOM-фокус следует за кареткой. При
+   * {@link roving}: `false` Tab-стопы не переписываются — узел остаётся таким,
+   * каким его сделал адаптер (в таблице привязок — своим Tab-стопом), а
+   * объявление нужно, чтобы Enter/Space на нём активировал строку, а не
+   * отдавался вложенному контролу. Без него список ведёт только выделение.
+   */
+  targetOf?(entry: E): HTMLElement | null;
+  /**
+   * Управлять Tab-стопами контейнера (roving) — по умолчанию да, если задан
+   * {@link targetOf}. `false` — стоп строки объявлен только как узел фокуса и
+   * Enter-активации: вложенные контролы строки остаются в Tab-обходе, стрелки
+   * ведут выделение без переноса DOM-фокуса (ошибка e13a6c24: таблица
+   * привязок редактора типа держит кнопки и редакторы строки доступными с
+   * клавиатуры по Tab).
+   */
+  roving?: boolean;
   /** Перерисовать выделение под текущую сущность (снять прежнее, подсветить новую). */
   applyHighlight(entry: E | null): void;
   /**
@@ -104,10 +145,32 @@ export interface ListNavAdapter<E> {
   /** Enter — активация текущей сущности. */
   onActivate?(entry: E): void;
   /**
+   * Shift+F10/клавиша ContextMenu — контекст-меню ТЕКУЩЕЙ сущности
+   * (требование 07ab244c). Поверхность только отдаёт вызов своего меню; клавишу
+   * ловит ядро списка, своего обработчика в экране нет. `false` — у сущности
+   * меню нет, клавиша не перехватывается.
+   */
+  onMenu?(entry: E): boolean;
+  /**
+   * Insert — стандартная команда добавления элемента списка (решение заказчика
+   * 2026-12-06, задача c2abc15f). Хук не задан — клавиша поглощается списком,
+   * чтобы событие не проваливалось в команду панели за ним. В поле ввода
+   * клавиша платформе (нативная правка/вставка `Shift+Insert` не ломается).
+   */
+  onAdd?(): void;
+  /**
    * Расширение ядра: обработка клавиши ДО базовых правил (режим полей ленты).
    * Вернула `true` — клавиша обработана, базовые правила не применяются.
    */
   onKey?(key: string, event: ListNavKeyEvent): boolean;
+  /**
+   * Навигационная клавиша (↑/↓, Home/End, PgUp/PgDn, активация, свёртка)
+   * ОБРАБОТАНА списком. Адаптер может перевести фокус в своё поле ввода: после
+   * клика/`Tab` фокус бывает на кнопке строки или заголовке группы, а набор
+   * запроса и клавиатурный маршрут продолжаются в поле (решение заказчика
+   * 2026-11-28, редактор сочетаний `5d756190`). Не задано — поведение прежнее.
+   */
+  onNavKey?(): void;
   /** Клик внутри корня; адаптер сам решает, что сделать текущим. */
   onClick?(target: HTMLElement): void;
   /** Клик вне корня (навигация гаснет — перерисовка не тянет фокус назад). */
@@ -177,7 +240,13 @@ export interface ListNavHandle<E> {
 /** Может ли узел принять программный фокус (иначе фокус ставится на корень). */
 function canReceiveFocus(el: HTMLElement): boolean {
   const tag = (el.tagName ?? '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a') {
+  if (
+    tag === 'input' ||
+    tag === 'textarea' ||
+    tag === 'select' ||
+    tag === 'button' ||
+    tag === 'a'
+  ) {
     return true;
   }
   const tabIndex = el.tabIndex;
@@ -205,19 +274,61 @@ export function createListNav<E>(
 
   const list = (): readonly E[] => adapter.entries();
 
+  /** Контейнер ведёт Tab-стопы строк (roving) — адаптер задал `targetOf`
+   *  и не выключил обход флагом `roving: false`. */
+  const roving = (): boolean => adapter.targetOf !== undefined && adapter.roving !== false;
+
+  /** Tab-стоп сущности; `null` — у сущности своего стопа нет. */
+  const targetOf = (entry: E | null): HTMLElement | null =>
+    entry === null ? null : (adapter.targetOf?.(entry) ?? null);
+
+  /**
+   * Согласовать Tab-обход roving-контейнера с кареткой: у текущей строки её
+   * узел `tabindex=0`, у остальных строк и их фокусируемых потомков `-1`; без
+   * каретки остановкой служит сам корень — первое нажатие стрелки подхватывает
+   * первую строку. Прочие фокусируемые узлы вне строк (пустое состояние) не
+   * трогаются.
+   */
+  const syncRovingTabStops = (): void => {
+    if (!roving()) return;
+    const entries = list();
+    const targets = new Set(
+      entries
+        .map((entry) => targetOf(entry))
+        .filter((node): node is HTMLElement => node !== null),
+    );
+    const currentTarget = targetOf(current);
+    for (const node of targets) node.tabIndex = node === currentTarget ? 0 : -1;
+    // Внутри строки — только её Tab-стоп: поля и кнопки значений достижимы
+    // Enter/F2, тело таблицы остаётся одной остановкой.
+    for (const entry of entries) {
+      const row = adapter.elementOf(entry);
+      if (row === null) continue;
+      const focusables = row.querySelectorAll<HTMLElement>(
+        'a[href], button, input, select, textarea, [contenteditable="true"], [tabindex]',
+      );
+      for (const node of Array.from(focusables)) {
+        if (!targets.has(node)) node.tabIndex = -1;
+      }
+    }
+    root.tabIndex = currentTarget === null ? 0 : -1;
+  };
+
   const indexOf = (entries: readonly E[], entry: E | null): number => {
     if (entry === null) return -1;
     const token = adapter.tokenOf(entry);
     return entries.findIndex((candidate) => adapter.tokenOf(candidate) === token);
   };
 
-  /** Фокус на сущности (по умолчанию — узел, если фокусируем, иначе корень). */
+  /** Фокус на сущности (по умолчанию — её Tab-стоп roving, узел или корень). */
   const focusEntry = (entry: E | null, el: HTMLElement | null): void => {
     if (adapter.focus !== undefined) {
       adapter.focus(entry as E, el);
       return;
     }
-    if (el !== null && canReceiveFocus(el)) el.focus?.();
+    const target = roving() ? targetOf(entry) : null;
+    if (target !== null && canReceiveFocus(target)) target.focus?.();
+    else if (el !== null && canReceiveFocus(el)) el.focus?.();
     else root.focus?.();
   };
 
@@ -231,12 +342,34 @@ export function createListNav<E>(
     if (opts.activate === true) navActive = true;
     adapter.onSelectionChange?.(entry);
     adapter.applyHighlight(entry);
+    syncRovingTabStops();
     if (entry !== null && (opts.reveal === true || opts.focus === true)) {
       const el = adapter.elementOf(entry);
       if (opts.reveal === true) revealEntry(entry, el);
       if (opts.focus === true) focusEntry(entry, el);
     }
     options.onCurrentChange?.(entry);
+  };
+
+  /** Опции клавиатурного перемещения: roving-контейнер ведёт фокус за кареткой. */
+  const moveOptions = (): ListNavSetOptions =>
+    roving() ? { reveal: true, focus: true } : { reveal: true };
+
+  /**
+   * Enter/Space пришёл из вложенного контрола строки? Объявленный стоп
+   * текущей строки (`targetOf`) — это САМА строка, а не вложенный контрол:
+   * Enter на ячейке имени активирует строку (иначе переход в правку значения
+   * не работал бы с клавиатуры). Кнопки и поля внутри строки остаются себе.
+   * Правило не зависит от roving: таблица привязок редактора типа объявляет
+   * стоп без Tab-обхода (`roving: false`), и её ячейка с `[tabindex]` иначе
+   * попадала бы под правило вложенного контрола — Enter не активировал строку
+   * (ошибка e13a6c24, регресс 0854ecb1).
+   */
+  const isNestedRowControl = (target: EventTarget | null): boolean => {
+    const element = target as Element | null;
+    const rowTarget = targetOf(current);
+    if (element !== null && rowTarget !== null && element === rowTarget) return false;
+    return isFromNestedControl(root, target);
   };
 
   const focusNav = (): void => {
@@ -254,23 +387,28 @@ export function createListNav<E>(
     }
     const target = listTargetIndex(indexOf(entries, current), entries.length, delta);
     if (target < 0) return;
-    setCurrent(entries[target] as E, { reveal: true });
+    setCurrent(entries[target] as E, moveOptions());
   };
 
-  /** Home/End — к первой/последней видимой сущности (расчёт края — в ядре). */
-  const moveToEdge = (last: boolean): void => {
+  /**
+   * Границы и перелистывание: Home/End — первая/последняя видимая сущность,
+   * PgUp/PgDn — на страницу (расчёт цели — в ядре `nextNavIndex`; шаг страницы
+   * тот же, что у таблицы, — умолчание ядра).
+   */
+  const moveByAction = (action: 'home' | 'end' | 'pageUp' | 'pageDown'): void => {
     const entries = list();
-    const target = nextNavIndex(last ? 'end' : 'home', indexOf(entries, current), entries.length);
+    const target = nextNavIndex(action, indexOf(entries, current), entries.length, {
+      emptyTarget: 'direction',
+    });
     if (target < 0) {
       setCurrent(null);
       return;
     }
-    setCurrent(entries[target] as E, { reveal: true });
+    setCurrent(entries[target] as E, moveOptions());
   };
 
   /** Пространственный режим включён и адаптер умеет отдавать прямоугольники. */
-  const spatial = (): boolean =>
-    adapter.boxOf !== undefined && adapter.useSpatialNav?.() === true;
+  const spatial = (): boolean => adapter.boxOf !== undefined && adapter.useSpatialNav?.() === true;
 
   /** Прямоугольник сущности (null — сущность не видна / нет геометрии). */
   const boxOfEntry = (entry: E): NavBox | null => adapter.boxOf?.(entry) ?? null;
@@ -311,14 +449,14 @@ export function createListNav<E>(
       // ←/→ без выделения соседа не имеют (не с чем сравнивать) — не наше.
       if (dy === 0) return false;
       const first = entries[0] as E;
-      setCurrent(dy > 0 ? first : (entries[entries.length - 1] as E), { reveal: true });
+      setCurrent(dy > 0 ? first : (entries[entries.length - 1] as E), moveOptions());
       return true;
     }
     const isHead = (entry: E): boolean => adapter.isGroupHead?.(entry) === true;
     if (dy < 0 && isHead(current)) {
       const prevHead = previousGroupHead(current);
       if (prevHead !== null) {
-        setCurrent(prevHead, { reveal: true });
+        setCurrent(prevHead, moveOptions());
         return true;
       }
     }
@@ -337,7 +475,7 @@ export function createListNav<E>(
       { lateral: 'overlap', sameRowOnly: true },
     );
     if (next === null) return false;
-    setCurrent(next.entry, { reveal: true });
+    setCurrent(next.entry, moveOptions());
     return true;
   };
 
@@ -381,7 +519,7 @@ export function createListNav<E>(
       if (key !== null && !groups.includes(key)) groups.push(key);
     }
     if (groups.length === 0) {
-      moveToEdge(last);
+      moveByAction(last ? 'end' : 'home');
       return;
     }
     const currentGroup = current === null ? groups[0]! : groupOf(current);
@@ -402,16 +540,22 @@ export function createListNav<E>(
     const inGroup = entries.filter((entry) => groupOf(entry) === groupKey);
     const items = inGroup.filter((entry) => !isHead(entry));
     const target =
-      items.length === 0
-        ? (inGroup[0] ?? null)
-        : (last ? items[items.length - 1]! : items[0]!);
-    if (target !== null) setCurrent(target, { reveal: true });
+      items.length === 0 ? (inGroup[0] ?? null) : last ? items[items.length - 1]! : items[0]!;
+    if (target !== null) setCurrent(target, moveOptions());
   };
 
   /** Клавиатурная команда списка; `true` — событие обработано (см. диспетчер). */
   const handleKeyDown = (event: KeyboardEvent): boolean => {
     const key = event.key ?? '';
     const target = (event.target ?? null) as HTMLElement | null;
+    // Shift+F10/клавиша ContextMenu — контекст-меню текущей сущности
+    // (требование 07ab244c, конвенция ea469a22): перехватывает ядро списка,
+    // экран лишь передаёт вызов меню через `onMenu`.
+    if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey === true)) {
+      if (current === null || adapter.onMenu === undefined) return false;
+      navActive = true;
+      return adapter.onMenu(current) === true;
+    }
     // Расширение ядра (режим полей «Дневника»): Tab/Escape и правка текста.
     if (adapter.onKey?.(key, event as unknown as ListNavKeyEvent) === true) {
       navActive = true;
@@ -419,6 +563,13 @@ export function createListNav<E>(
     }
     // Поле правки текста: стрелки/Tab/Enter принадлежат редактору.
     if (isEditing(target)) return false;
+    // Insert — добавление элемента списка (c2abc15f). Есть хук — исполняем;
+    // нет — поглощаем: иначе клавиша провалилась бы в команду панели за
+    // списком (например, `thought.addChild` на экране с картой).
+    if (key === 'Insert') {
+      adapter.onAdd?.();
+      return true;
+    }
     // Alt+↑/↓ — сдвиг порядка; навигацию курсора ведёт базовый разбор без Alt.
     // Ctrl+↑/↓ — свёрнутость узла (прежняя роль ←/→, стандарт b6b2821d).
     const action = resolveNavAction(key, {
@@ -426,7 +577,20 @@ export function createListNav<E>(
       ctrlKey: event.ctrlKey === true,
     });
     if (action === null) return false;
+    // Вложенный контрол строки владеет Enter сам (кнопка «Сбросить» в строке
+    // редактора сочетаний и подобные): строку не активируем и событие не
+    // гасим — иначе клавиатурное нажатие кнопки запускало бы активацию строки
+    // (паттерн `nested-control.ts`, требование 0d64d860). Навигационные клавиши
+    // при фокусе на контроле остаются списку.
+    if (action === 'activate' && isNestedRowControl(target)) return false;
     navActive = true;
+    const handled = runNavAction(action, event);
+    if (handled) adapter.onNavKey?.();
+    return handled;
+  };
+
+  /** Базовые правила списка для одного навигационного действия. */
+  const runNavAction = (action: NavAction, event: KeyboardEvent): boolean => {
     const useSpatial = spatial();
     switch (action) {
       case 'up':
@@ -448,11 +612,19 @@ export function createListNav<E>(
       }
       case 'home':
         if (useSpatial) moveGroupEdge(false, event.ctrlKey === true);
-        else moveToEdge(false);
+        else moveByAction('home');
         return true;
       case 'end':
         if (useSpatial) moveGroupEdge(true, event.ctrlKey === true);
-        else moveToEdge(true);
+        else moveByAction('end');
+        return true;
+      case 'pageUp':
+      case 'pageDown':
+        // Перелистывание идёт по видимой последовательности (группы считаются
+        // сущностями, свёрнутые — пропущены); шаг — правило ядра, как у
+        // таблицы. В 2D-режиме страница тоже последовательная: геометрии
+        // «на экран» компонент не знает.
+        moveByAction(action);
         return true;
       case 'collapse':
       case 'expand': {
@@ -469,7 +641,8 @@ export function createListNav<E>(
         }
         return false;
       default:
-        // PgUp/PgDn списком не используются.
+        // Alt+↑/↓ (перестановка строк) и прочие действия ядра вне списка —
+        // событие не перехватываем: им распоряжается владелец/адаптер.
         return false;
     }
   };
@@ -495,36 +668,38 @@ export function createListNav<E>(
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'list.up', chord: 'ArrowUp', run: handleKeyDown },
-      { command: 'list.down', chord: 'ArrowDown', run: handleKeyDown },
-      { command: 'list.left', chord: 'ArrowLeft', run: handleKeyDown },
-      { command: 'list.right', chord: 'ArrowRight', run: handleKeyDown },
+      binding('list.up', handleKeyDown),
+      binding('list.down', handleKeyDown),
+      binding('list.left', handleKeyDown),
+      binding('list.right', handleKeyDown),
       // Ctrl+↑/↓ — свернуть/развернуть текущий узел (группу, полку, тело
       // записи): прежняя роль ←/→ перешла сюда (решение пользователя
       // 2026-10-25, стандарт b6b2821d, задача 15236418).
-      { command: 'list.collapse', chord: 'Ctrl+ArrowUp', run: handleKeyDown },
-      { command: 'list.expand', chord: 'Ctrl+ArrowDown', run: handleKeyDown },
-      { command: 'list.home', chord: 'Home', run: handleKeyDown },
-      { command: 'list.end', chord: 'End', run: handleKeyDown },
-      { command: 'list.home.global', chord: 'Ctrl+Home', run: handleKeyDown },
-      { command: 'list.end.global', chord: 'Ctrl+End', run: handleKeyDown },
+      binding('list.collapse', handleKeyDown),
+      binding('list.expand', handleKeyDown),
+      binding('list.home', handleKeyDown),
+      binding('list.end', handleKeyDown),
+      binding('list.pageUp', handleKeyDown),
+      binding('list.pageDown', handleKeyDown),
+      binding('list.home.global', handleKeyDown),
+      binding('list.end.global', handleKeyDown),
       // Прежний обработчик активировал текущую сущность на Enter независимо от
       // модификаторов, КРОМЕ Alt (`resolveNavAction(key, { altKey })` при Alt даёт
       // null) — набор выражен привязками (`lib/keymap-chords.ts`). Ctrl+Enter
       // по-прежнему сперва отдаётся адаптеру (`adapter.onKey`).
-      ...modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta']).map((chord) => ({
-        command: 'list.activate',
-        chord,
-        run: handleKeyDown,
-      })),
+      binding('list.activate', handleKeyDown),
       // Tab/Shift+Tab/Escape — расширение ядра (`adapter.onKey`, режим полей
       // «Дневника» и Ctrl+Enter-Ctrl-расширения потребителей).
-      { command: 'list.tab', chord: 'Tab', run: handleKeyDown },
-      { command: 'list.tab.prev', chord: 'Shift+Tab', run: handleKeyDown },
-      { command: 'list.escape', chord: 'Escape', run: handleKeyDown },
+      binding('list.tab', handleKeyDown),
+      binding('list.tab.prev', handleKeyDown),
+      binding('list.escape', handleKeyDown),
       // Alt+↑/↓ — сдвиг порядка (разбор в адаптере/ядре); гасим без обработки.
-      { command: 'list.moveUp', chord: 'Alt+ArrowUp', run: handleKeyDown },
-      { command: 'list.moveDown', chord: 'Alt+ArrowDown', run: handleKeyDown },
+      binding('list.moveUp', handleKeyDown),
+      binding('list.moveDown', handleKeyDown),
+      // Shift+F10/ContextMenu - контекст-меню текущей сущности (07ab244c).
+      binding('list.menu', handleKeyDown),
+      // Insert — стандартная команда добавления элемента списка (c2abc15f).
+      binding('list.add', handleKeyDown),
     ],
   });
   let releaseContext: (() => void) | null = null;
@@ -540,6 +715,39 @@ export function createListNav<E>(
   root.addEventListener('click', onClick as EventListener);
   ownerDocument?.addEventListener('click', onDocumentClick as EventListener, true);
 
+  /**
+   * Активация текущей строки тем же путём, что Enter: шов `F2`
+   * (требование 1a4dbd86). Событие из вложенного контрола строки строку не
+   * активирует — контрол владеет Enter сам (общее правило 0d64d860).
+   */
+  const activateCurrent = (from: Element | null): boolean => {
+    if (current === null || adapter.onActivate === undefined) return false;
+    if (isNestedRowControl(from)) return false;
+    navActive = true;
+    adapter.onActivate(current);
+    return true;
+  };
+
+  // Шов F2 и позиция roving для входа в панель (d4286655): контейнер живёт,
+  // пока живёт представление, — регистрация снимается в `destroy`.
+  registerNavActivation(
+    root,
+    () => activateCurrent((ownerDocument?.activeElement ?? null) as Element | null),
+    roving()
+      ? {
+          token: () => (current === null ? null : adapter.tokenOf(current)),
+          restore: (token) => {
+            const found =
+              list().find((candidate) => adapter.tokenOf(candidate) === token) ?? current;
+            if (found === null) return null;
+            setCurrent(found, { reveal: true });
+            return targetOf(found);
+          },
+        }
+      : {},
+  );
+  if (roving()) syncRovingTabStops();
+
   return {
     refresh(): void {
       const entries = list();
@@ -547,6 +755,7 @@ export function createListNav<E>(
         setCurrent(null);
       } else {
         adapter.applyHighlight(current);
+        syncRovingTabStops();
       }
       const active = (ownerDocument?.activeElement ?? null) as HTMLElement | null;
       if (current !== null && navActive && !isEditing(active)) focusNav();
@@ -579,6 +788,7 @@ export function createListNav<E>(
       } as unknown as KeyboardEvent);
     },
     destroy(): void {
+      unregisterNavActivation(root);
       root.removeEventListener('focusin', onFocusIn as EventListener);
       root.removeEventListener('focusout', onFocusOut as EventListener);
       releaseContext?.();

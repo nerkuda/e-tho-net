@@ -51,6 +51,497 @@ export const ru = {
   /** Запись изменений и закрытие редактора (кнопка подтверждения «грязного» закрытия). */
   'actions.save': 'Сохранить',
 
+  // -- Диспетчер сочетаний клавиш (задача 968b24e4) -----------------------
+  /** Программный вызов действия класса «текстовое» при фокусе в поле ввода: действие не исполняется. */
+  'keymap.actionUnavailableInField': 'Действие недоступно в поле ввода.',
+
+  // -- Подписи клавиш и модификаторов сочетаний (задача eb15ec4d) ---------
+  /** Модификаторы в человекочитаемом виде (`lib/chord-label.ts`). */
+  'keymap.mod.ctrl': 'Ctrl',
+  'keymap.mod.alt': 'Alt',
+  'keymap.mod.shift': 'Shift',
+  'keymap.mod.meta': 'Meta',
+  /** Именованные клавиши: подпись по словарю; печатные — по раскладке или канону. */
+  'keymap.key.enter': 'Enter',
+  'keymap.key.escape': 'Esc',
+  'keymap.key.tab': 'Tab',
+  'keymap.key.space': 'Пробел',
+  'keymap.key.backspace': 'Backspace',
+  'keymap.key.delete': 'Delete',
+  'keymap.key.insert': 'Insert',
+  'keymap.key.home': 'Home',
+  'keymap.key.end': 'End',
+  'keymap.key.pageUp': 'PgUp',
+  'keymap.key.pageDown': 'PgDn',
+  'keymap.key.arrowUp': '↑',
+  'keymap.key.arrowDown': '↓',
+  'keymap.key.arrowLeft': '←',
+  'keymap.key.arrowRight': '→',
+  'keymap.key.f1': 'F1',
+  'keymap.key.f2': 'F2',
+  'keymap.key.f3': 'F3',
+  'keymap.key.f4': 'F4',
+  'keymap.key.f5': 'F5',
+  'keymap.key.f6': 'F6',
+  'keymap.key.f7': 'F7',
+  'keymap.key.f8': 'F8',
+  'keymap.key.f9': 'F9',
+  'keymap.key.f10': 'F10',
+  'keymap.key.f11': 'F11',
+  'keymap.key.f12': 'F12',
+
+  // -- Реестр действий: глобальные команды (задача 95424d9c) ---------------
+  /** Название контекста «Глобальные» в реестре действий (редактор сочетаний, палитра). */
+  'action.scope.global': 'Глобальные',
+  /** Название контекста «Панельный уровень» (клавиши выбора панели F6). */
+  'action.scope.panelLevel': 'Панельный уровень',
+  // Команды экранных панелей (задача d08bb4b0): подписи областей в палитре.
+  /** Панель «Карта мыслей». */
+  'action.scope.panelMap': 'Карта мыслей',
+  /** Панель «Структуры». */
+  'action.scope.panelStructures': 'Структуры',
+  /** Панель «Дневник». */
+  'action.scope.panelChronicle': 'Дневник',
+  /** Панель «Публикации». */
+  'action.scope.panelPublications': 'Публикации',
+  /** Панель «События». */
+  'action.scope.panelActivity': 'События',
+  // Команды панелей отбора (ошибка 9bdf8ce3): кнопки футера в палитре.
+  /** Действие «применить отбор» панели отбора. */
+  'action.filter.apply': 'Применить отбор',
+  /** Действие «очистить отбор» панели отбора. */
+  'action.filter.clear': 'Очистить отбор',
+  /** Действие «сохранить отбор» панели отбора. */
+  'action.filter.save': 'Сохранить отбор',
+  /** Действие «сохранённые отборы» панели отбора. */
+  'action.filter.saved': 'Сохранённые отборы',
+  /** Действие «массовые команды отбора» («Команды ▾» панели «Структур»). */
+  'action.filter.commands': 'Массовые команды отбора',
+  /** Название действия «добавить родительскую мысль» (палитра, карта). */
+  'action.thought.addParent': 'Добавить родительскую мысль',
+  /** Название действия «добавить дочернюю мысль» (палитра, карта). */
+  'action.thought.addChild': 'Добавить дочернюю мысль',
+  /** Название действия «закрепить или открепить мысль» (меню мысли). */
+  'action.thought.togglePinned': 'Закрепить или открепить мысль',
+  /** Название действия «вставить мысль» (Ctrl+V на карте и в структурах). */
+  'action.app.pasteThought': 'Вставить мысль',
+  /** Название действия «открыть редактор сочетаний клавиш» (Ctrl+F2). */
+  'action.app.shortcutEditor': 'Редактор сочетаний клавиш',
+  /** Название действия «открыть палитру команд» (Ctrl+F1, ТП 1f6dd64f). */
+  'action.app.commandPalette': 'Палитра команд',
+  /** Название действия палитры «настроить сочетание текущего действия» (F2). */
+  'action.palette.configureShortcut': 'Настроить сочетание',
+  /** Название действия «увеличить масштаб холста». */
+  'action.canvas.zoomIn': 'Увеличить масштаб',
+  /** Название действия «уменьшить масштаб холста». */
+  'action.canvas.zoomOut': 'Уменьшить масштаб',
+  /** Название действия «сбросить масштаб холста» (100 %). */
+  'action.canvas.zoomReset': 'Сбросить масштаб',
+  /** Название действия «следующая панель» (F6 — панельное дерево рабочего стола). */
+  'action.panel.next': 'Следующая панель',
+  /** Название действия «предыдущая панель» (Shift+F6 — панельное дерево рабочего стола). */
+  'action.panel.prev': 'Предыдущая панель',
+  /** Название действия «перейти в редактор» (Ctrl+Shift+E, эквивалент F6+Enter). */
+  'action.panel.jump.editor': 'Перейти в редактор',
+  /** Название действия «перейти в центральную область экрана» (Ctrl+Shift+P). */
+  'action.panel.jump.plex': 'Перейти в центральную область',
+  /** Название действия «перейти в ленту записей» (Ctrl+Shift+L). */
+  'action.panel.jump.feed': 'Перейти в ленту записей',
+  /** Название действия «перейти в поиск на карте» (Ctrl+Shift+F). */
+  'action.panel.jump.search': 'Перейти в поиск на карте',
+  /** Название действия «перейти в отборы» (Ctrl+Shift+O). */
+  'action.panel.jump.filters': 'Перейти в отборы',
+  /** Название действия «перейти в комментарий» (Ctrl+Shift+M, задача fd1ed139). */
+  'action.thought.jumpToComment': 'Перейти в комментарий',
+  /** Название действия «перейти к дневнику текущей мысли» (Ctrl+Shift+D, задача fd1ed139). */
+  'action.thought.jumpToDiary': 'Перейти к дневнику текущей мысли',
+  /** Название действия «открыть карту мыслей» (Alt+Shift+1, задача ff5ce798). */
+  'action.screen.map': 'Открыть карту мыслей',
+  /** Название действия «открыть структуры мыслей» (Alt+Shift+2, задача ff5ce798). */
+  'action.screen.structures': 'Открыть структуры мыслей',
+  /** Название действия «открыть дневник» (Alt+Shift+3, задача ff5ce798). */
+  'action.screen.chronicle': 'Открыть дневник',
+  /** Название действия «открыть публикации» (Alt+Shift+4, задача ff5ce798). */
+  'action.screen.publications': 'Открыть публикации',
+  /** Название действия «открыть события» (Alt+Shift+5, задача ff5ce798). */
+  'action.screen.activity': 'Открыть события',
+  /** Название действия «войти в подсвеченную панель» (Enter на панельном уровне). */
+  'action.panel.enter': 'Войти в панель',
+  /** Название действия «войти в панель с начала Tab-обхода» (Tab на панельном уровне). */
+  'action.panel.enterTab': 'Войти в панель с начала',
+  /** Название действия «войти в панель с конца Tab-обхода» (Shift+Tab на панельном уровне). */
+  'action.panel.enterTabPrev': 'Войти в панель с конца',
+  /** Название действия «вернуть фокус в подсвеченную панель» (Escape на панельном уровне). */
+  'action.panel.escape': 'Вернуться в панель',
+  /** Название действия «свернуть/развернуть подсвеченную панель» (Space на панельном уровне). */
+  'action.panel.toggle': 'Свернуть или развернуть панель',
+  /** Название действия «свернуть подсвеченную панель» (Ctrl+↑ на панельном уровне). */
+  'action.panel.collapse': 'Свернуть панель',
+  /** Название действия «развернуть подсвеченную панель» (Ctrl+↓ на панельном уровне). */
+  'action.panel.expand': 'Развернуть панель',
+  /** Название действия «перейти к панели выше» (стрелка ↑ на панельном уровне). */
+  'action.panel.move.up': 'Панель выше',
+  /** Название действия «перейти к панели ниже» (стрелка ↓ на панельном уровне). */
+  'action.panel.move.down': 'Панель ниже',
+  /** Название действия «перейти к панели слева» (стрелка ← на панельном уровне). */
+  'action.panel.move.left': 'Панель слева',
+  /** Название действия «перейти к панели справа» (стрелка → на панельном уровне). */
+  'action.panel.move.right': 'Панель справа',
+
+  // -- Реестр действий: поля редактирования (задача cd8aac0d) ---------------
+  /** Название контекста «Заголовок мысли» (заголовок и синонимы карточки мысли). */
+  'action.scope.thoughtHeader': 'Заголовок мысли',
+  /** Название контекста «Заголовок публикации» (карточка публикации). */
+  'action.scope.publicationTitle': 'Заголовок публикации',
+  /** Название контекста «Строка задачи» (правка строки задачи в тексте). */
+  'action.scope.taskRow': 'Строка задачи',
+  /** Название действия «сохранить заголовок мысли» (Ctrl+Enter). */
+  'action.thoughtTitle.save': 'Сохранить заголовок',
+  /** Название действия «отменить правку заголовка мысли» (Esc). */
+  'action.thoughtTitle.cancel': 'Отменить правку заголовка',
+  /** Название действия «сохранить синонимы мысли» (Enter). */
+  'action.synonyms.save': 'Сохранить синонимы',
+  /** Название действия «отменить правку синонимов мысли» (Esc). */
+  'action.synonyms.cancel': 'Отменить правку синонимов',
+  /** Название действия «сохранить заголовок публикации» (Ctrl+Enter). */
+  'action.publicationTitle.save': 'Сохранить заголовок публикации',
+  /** Название действия «отменить правку заголовка публикации» (Esc). */
+  'action.publicationTitle.cancel': 'Отменить правку заголовка публикации',
+  /** Название действия «сохранить строку задачи» (Ctrl+Enter). */
+  'action.taskRow.save': 'Сохранить строку задачи',
+  /** Название действия «отменить правку строки задачи» (Esc). */
+  'action.taskRow.cancel': 'Отменить правку строки задачи',
+
+  // -- Реестр действий: механики на диспетчере (задача 103d39f5) ------------
+  /** Название контекста «Диалог» (клавиатура каркаса модального диалога). */
+  'action.scope.dialog': 'Диалог',
+  /** Название контекста «Меню» (клавиатура общего меню). */
+  'action.scope.menu': 'Меню',
+  /** Название контекста «Полоса кнопок» (стрелки по строке меню экрана). */
+  'action.scope.strip': 'Полоса кнопок',
+  /** Название контекста «Выпадающие подсказки». */
+  'action.scope.suggest': 'Выпадающие подсказки',
+  /** Название контекста «Лупа» (Ctrl+hover-увеличение картинки). */
+  'action.scope.imageZoom': 'Лупа',
+  /** Название контекста «Предпросмотр» (Ctrl+hover-предпросмотр содержимого). */
+  'action.scope.hoverPreview': 'Предпросмотр',
+  /** Название контекста «Документ публикации». */
+  'action.scope.publicationDocument': 'Документ публикации',
+  /** Название контекста «Палитра команд» (локальное действие F2 самой палитры). */
+  'action.scope.commandPalette': 'Палитра команд',
+  /** Название действия «закрыть диалог» (Esc). */
+  'action.dialog.close': 'Закрыть диалог',
+  /** Название действия «подтвердить диалог» (Ctrl+Enter). */
+  'action.dialog.confirm': 'Подтвердить',
+  /** Название действия «применить без закрытия» (Shift+Enter). */
+  'action.dialog.apply': 'Применить без закрытия',
+  /** Название действия «применить и перейти к следующему» (Ctrl+Shift+Enter). */
+  'action.dialog.applyAndFocus': 'Применить и перейти к следующему',
+  /** Название действия «обойти элементы диалога» (Tab/Shift+Tab). */
+  'action.dialog.cycleFocus': 'Обойти элементы диалога',
+  /** Название действия «перейти по кнопкам диалога» (стрелки). */
+  'action.dialog.moveFocus': 'Перейти по кнопкам диалога',
+  /** Название действия «закрыть меню» (Esc). */
+  'action.menu.close': 'Закрыть меню',
+  /** Название действия «навигация по меню» (↑/↓/Enter). */
+  'action.menu.navigate': 'Навигация по меню',
+  /** Название действия «соседняя кнопка полосы слева» (←). */
+  'action.strip.left': 'Кнопка полосы слева',
+  /** Название действия «соседняя кнопка полосы справа» (→). */
+  'action.strip.right': 'Кнопка полосы справа',
+  /** Название действия «открыть меню кнопки полосы» (↓). */
+  'action.strip.openMenu': 'Открыть меню кнопки',
+  'action.strip.menu': 'Контекстное меню текущей кнопки',
+  /** Название действия «открыть текущий элемент полосы» (Enter/Space). */
+  'action.strip.activate': 'Открыть текущий элемент полосы',
+  /** Название действия «закрыть элемент полосы» (Delete/Backspace, полоса табов). */
+  'action.strip.close': 'Закрыть вкладку сети',
+  /** Название глобального действия «закрыть активную вкладку» (Ctrl+W). */
+  'action.tabs.closeCurrent': 'Закрыть активную вкладку сети',
+  /** Название контекста «Вкладки контейнера» (Alt+цифры в контейнере). */
+  'action.scope.tabContainer': 'Вкладки контейнера',
+
+  // -- Клавиатура интерфейсных модулей (задача 7a262f49, волна fd3d84f4) ---
+  'action.scope.add-dialog-input': 'Диалог добавления: поле',
+  'action.scope.add-dialog-row': 'Диалог добавления: кандидаты',
+  'action.scope.canvas-nav': 'Навигация по карте',
+  'action.scope.canvas-drag': 'Перетаскивание на карте',
+  'action.scope.attachment-picker': 'Выбор вложения',
+  'action.scope.attachments': 'Панель вложений',
+  'action.scope.chrono-title': 'Заголовок записи хроники',
+  'action.scope.comment-search': 'Поиск в комментарии',
+  'action.scope.entity-chip': 'Чип сущности',
+  'action.scope.filter-form': 'Поле отбора',
+  'action.scope.filter-tree': 'Дерево отбора',
+  'action.scope.month-calendar': 'Календарь месяца',
+  'action.scope.record-search': 'Поиск записи',
+  'action.scope.record-search-panel': 'Панель поиска записи',
+  'action.scope.drag-list': 'Список с перетаскиванием',
+  'action.scope.drag-tree': 'Дерево с перетаскиванием',
+  'action.scope.ui-list': 'Список',
+  'action.scope.search-nav': 'Поиск по списку',
+  'action.scope.splitter': 'Разделитель панелей',
+  'action.scope.ui-table': 'Таблица данных',
+  'action.scope.ui-tabs': 'Вкладки интерфейса',
+  'action.scope.ui-tree': 'Дерево',
+  'action.scope.chronicle-filter': 'Отбор Дневника',
+  'action.scope.record-title': 'Заголовок записи',
+  'action.scope.layers-diff': 'Сравнение слоёв',
+  'action.scope.publications': 'Публикации',
+  'action.scope.structures-nav': 'Навигация по структурам',
+  'action.scope.views-tab': 'Представления типа мысли',
+  'action.scope.global-search': 'Глобальный поиск',
+  'action.scope.search-panel': 'Панель глобального поиска',
+  'action.addDialog.input.down': 'Вниз',
+  'action.addDialog.input.enter': 'Подтвердить',
+  'action.addDialog.row.enter': 'Подтвердить',
+  'action.addDialog.row.down': 'Вниз',
+  'action.addDialog.row.up': 'Вверх',
+  'action.addDialog.row.escape': 'Отмена',
+  'action.canvas.drag.cancel': 'Отмена',
+  'action.canvas.tab': 'Следующий элемент',
+  'action.canvas.tab.prev': 'Предыдущий элемент',
+  'action.canvas.focusCursor': 'Перевести в фокус',
+  'action.canvas.open': 'Открыть',
+  'action.canvas.reorderPrev': 'Переставить раньше',
+  'action.canvas.reorderPrev.meta': 'Переставить раньше',
+  'action.canvas.reorderNext': 'Переставить позже',
+  'action.canvas.reorderNext.meta': 'Переставить позже',
+  'action.canvas.up': 'Вверх',
+  'action.canvas.down': 'Вниз',
+  'action.canvas.left': 'Влево',
+  'action.canvas.right': 'Вправо',
+  'action.canvas.home': 'В начало',
+  'action.canvas.end': 'В конец',
+  'action.canvas.escape': 'Выйти',
+  /** Space: мысль под кареткой карты — в выделение (toggle). */
+  'action.canvas.toggleSelection': 'Добавить/убрать мысль в выделении',
+  /** PgUp/PgDn: постраничный переход по зонам карты. */
+  'action.canvas.pagePrev': 'Предыдущая зона карты',
+  'action.canvas.pageNext': 'Следующая зона карты',
+  'action.canvas.menu': 'Контекстное меню текущего облачка',
+  'action.att.pick.rename.commit': 'Подтвердить',
+  'action.att.pick.rename.cancel': 'Отмена',
+  'action.attachment.rename.commit': 'Подтвердить',
+  'action.attachment.rename.cancel': 'Отмена',
+  'action.chronoTitle.enter': 'Подтвердить',
+  'action.chronoTitle.cancel': 'Отмена',
+  'action.comment.searchNext': 'Следующее совпадение',
+  'action.comment.searchPrevious': 'Предыдущее совпадение',
+  'action.comment.searchClose': 'Закрыть поиск',
+  'action.thoughtChip.menu': 'Контекстное меню',
+  'action.cloud.menu': 'Контекстное меню текущего облачка',
+  'action.entityChip.commit': 'Подтвердить',
+  'action.filterKeywords.enter': 'Подтвердить',
+  'action.filterTree.moveUp': 'Переместить вверх',
+  'action.filterTree.moveDown': 'Переместить вниз',
+  'action.filterTree.outdent': 'Уменьшить уровень',
+  'action.filterTree.intoGroup': 'Вложить в группу',
+  'action.calendar.year.commit': 'Подтвердить',
+  'action.calendar.year.cancel': 'Отмена',
+  'action.calendar.day.left': 'Предыдущий день',
+  'action.calendar.day.right': 'Следующий день',
+  'action.calendar.day.up': 'День выше (неделя назад)',
+  'action.calendar.day.down': 'День ниже (неделя вперёд)',
+  'action.calendar.day.home': 'Первый день недели',
+  'action.calendar.day.end': 'Последний день недели',
+  'action.calendar.month.prev': 'Предыдущий месяц',
+  'action.calendar.month.next': 'Следующий месяц',
+  'action.calendar.day.extendLeft': 'Расширить период влево',
+  'action.calendar.day.extendRight': 'Расширить период вправо',
+  'action.calendar.day.extendUp': 'Расширить период вверх',
+  'action.calendar.day.extendDown': 'Расширить период вниз',
+  'action.calendar.day.select': 'Выбрать день',
+  'action.calendar.today': 'Сегодня',
+  'action.recordSearch.enter': 'Подтвердить',
+  'action.recordSearch.escape': 'Выйти',
+  'action.recordSearch.first': 'Первый',
+  'action.recordSearch.last': 'Последний',
+  'action.recordSearch.up': 'Вверх',
+  'action.recordSearch.down': 'Вниз',
+  'action.recordSearch.panel.escape': 'Отмена',
+  'action.dragList.moveUp': 'Переместить вверх',
+  'action.dragList.moveDown': 'Переместить вниз',
+  'action.dragList.cancel': 'Отмена',
+  'action.dragTree.cancel': 'Отмена',
+  'action.list.up': 'Вверх',
+  'action.list.down': 'Вниз',
+  'action.list.left': 'Влево',
+  'action.list.right': 'Вправо',
+  'action.list.collapse': 'Свернуть',
+  'action.list.expand': 'Развернуть',
+  'action.list.home': 'В начало',
+  'action.list.end': 'В конец',
+  'action.list.pageUp': 'Страница вверх',
+  'action.list.pageDown': 'Страница вниз',
+  'action.list.home.global': 'В начало списка',
+  'action.list.end.global': 'В конец списка',
+  'action.list.activate': 'Выбрать',
+  'action.list.tab': 'Следующий элемент',
+  'action.list.tab.prev': 'Предыдущий элемент',
+  'action.list.escape': 'Выйти',
+  'action.list.moveUp': 'Переместить вверх',
+  'action.list.moveDown': 'Переместить вниз',
+  'action.list.menu': 'Контекстное меню текущего элемента',
+  'action.list.add': 'Добавить элемент списка',
+  'action.listSearch.down': 'Вниз',
+  'action.listSearch.up': 'Вверх',
+  'action.listSearch.home': 'В начало',
+  'action.listSearch.end': 'В конец',
+  'action.listSearch.pageDown': 'Страница вниз',
+  'action.listSearch.pageUp': 'Страница вверх',
+  'action.listSearch.enter': 'Выбрать',
+  'action.listSearch.collapse': 'Свернуть',
+  'action.listSearch.expand': 'Развернуть',
+  'action.splitter.commit': 'Подтвердить',
+  'action.splitter.cancel': 'Отмена',
+  'action.splitter.left': 'Влево',
+  'action.splitter.right': 'Вправо',
+  'action.splitter.up': 'Вверх',
+  'action.splitter.down': 'Вниз',
+  'action.splitter.home': 'В начало',
+  'action.splitter.end': 'В конец',
+  'action.table.copy': 'Копировать',
+  'action.table.copy.meta': 'Копировать',
+  'action.table.left': 'Влево',
+  'action.table.right': 'Вправо',
+  'action.table.up': 'Вверх',
+  'action.table.down': 'Вниз',
+  'action.table.home': 'В начало',
+  'action.table.end': 'В конец',
+  'action.table.pageUp': 'Страница вверх',
+  'action.table.pageDown': 'Страница вниз',
+  'action.table.activate': 'Выбрать',
+  'action.table.tab': 'Следующий элемент',
+  'action.table.toggle': 'Переключить',
+  'action.table.menu': 'Контекстное меню текущей строки',
+  'action.tabs.next': 'Следующий',
+  'action.tabs.prev': 'Предыдущий',
+  'action.tabs.first': 'Первый',
+  'action.tabs.last': 'Последний',
+  'action.tree.copy': 'Копировать',
+  'action.tree.copy.meta': 'Копировать',
+  'action.tree.up': 'Вверх',
+  'action.tree.down': 'Вниз',
+  'action.tree.home': 'В начало',
+  'action.tree.end': 'В конец',
+  'action.tree.pageUp': 'Страница вверх',
+  'action.tree.pageDown': 'Страница вниз',
+  'action.tree.collapse': 'Свернуть',
+  'action.tree.expand': 'Развернуть',
+  'action.tree.collapse.ctrl': 'Свернуть',
+  'action.tree.expand.ctrl': 'Развернуть',
+  'action.tree.toggle': 'Переключить',
+  'action.tree.activate': 'Выбрать',
+  'action.chronicle.apply': 'Применить',
+  'action.recordTitle.commit': 'Подтвердить',
+  'action.recordTitle.cancel': 'Отмена',
+  'action.layers.diff.open': 'Открыть',
+  'action.layers.diff.open.space': 'Открыть',
+  'action.publications.shelf.rename.commit': 'Подтвердить',
+  'action.publications.shelf.rename.cancel': 'Отмена',
+  'action.structures.tab': 'Следующий элемент',
+  'action.structures.tab.prev': 'Предыдущий элемент',
+  'action.structures.parents': 'К родителям',
+  'action.structures.parents.meta': 'К родителям',
+  'action.structures.children': 'К детям',
+  'action.structures.children.meta': 'К детям',
+  'action.structures.up': 'Вверх',
+  'action.structures.down': 'Вниз',
+  'action.structures.right': 'Вправо',
+  'action.structures.left': 'Влево',
+  'action.structures.home': 'В начало',
+  'action.structures.end': 'В конец',
+  'action.structures.open': 'Открыть',
+  'action.structures.escape': 'Выйти',
+  'action.structures.menu': 'Контекстное меню текущего узла',
+  'action.viewsTab.down': 'Вниз',
+  'action.viewsTab.up': 'Вверх',
+  'action.viewsTab.open': 'Открыть',
+  'action.search.enter': 'Подтвердить',
+  'action.search.first': 'Первый',
+  'action.search.last': 'Последний',
+  'action.search.up': 'Вверх',
+  'action.search.down': 'Вниз',
+  'action.search.escape': 'Выйти',
+  'action.search.cloud.menu': 'Контекстное меню',
+  'action.search.panel.escape': 'Отмена',
+  // -- Команды редактора мысли и локальный зум (задача 8572ef40) ------------
+  /** Название контекста «Редактор мысли» (команды открытой в редакторе мысли). */
+  'action.scope.editor': 'Редактор мысли',
+  /** Название контекста «Граф редактора» (зум мини-графа вкладки «Граф»). */
+  'action.scope.editorGraph': 'Граф редактора',
+  /** Название контекста «Поле markdown» (масштаб markdown-текста). */
+  'action.scope.markdownZoom': 'Поле markdown',
+  /** Название команды «перевести мысль в фокус» (активация мысли). */
+  'action.editor.focus': 'Перевести мысль в фокус',
+  /** Название команды «править текущий элемент» (F2). */
+  'action.editor.editCurrent': 'Править текущий элемент',
+  /** Название команды «пометка удаления» (переключить пометку). */
+  'action.editor.toggleTrash': 'Пометка удаления',
+  /** Название команды «пометка актуальности» (переключить). */
+  'action.editor.toggleActive': 'Пометка актуальности',
+  /** Название команды «напоминание» (создание или правка расписания). */
+  'action.editor.reminder': 'Напоминание',
+  /** Название команды «связать с…» (пикер мысли и типа связи). */
+  'action.editor.link': 'Связать с…',
+  /** Название команды «предпросмотр содержимого текущего элемента». */
+  'action.editor.preview': 'Предпросмотр текущего элемента',
+  /** Название команды «увеличить масштаб графа». */
+  'action.editorGraph.zoomIn': 'Увеличить масштаб графа',
+  /** Название команды «уменьшить масштаб графа». */
+  'action.editorGraph.zoomOut': 'Уменьшить масштаб графа',
+  /** Название команды «сбросить масштаб графа» (100 %). */
+  'action.editorGraph.zoomReset': 'Сбросить масштаб графа',
+  /** Название команды «увеличить масштаб текста». */
+  'action.markdownZoom.zoomIn': 'Увеличить масштаб текста',
+  /** Название команды «уменьшить масштаб текста». */
+  'action.markdownZoom.zoomOut': 'Уменьшить масштаб текста',
+  /** Название команды «сбросить масштаб текста» (100 %). */
+  'action.markdownZoom.zoomReset': 'Сбросить масштаб текста',
+  /** Название действия «следующий таб сети» (Ctrl+Tab). */
+  'action.tabs.networkNext': 'Следующая вкладка сети',
+  /** Название действия «предыдущий таб сети» (Ctrl+Shift+Tab). */
+  'action.tabs.networkPrev': 'Предыдущая вкладка сети',
+  /** Название действия «первая вкладка активного контейнера» (Alt+1). */
+  'action.tabs.container1': 'Вкладка контейнера 1',
+  /** Название действия «вторая вкладка активного контейнера» (Alt+2). */
+  'action.tabs.container2': 'Вкладка контейнера 2',
+  /** Название действия «третья вкладка активного контейнера» (Alt+3). */
+  'action.tabs.container3': 'Вкладка контейнера 3',
+  /** Название действия «четвёртая вкладка активного контейнера» (Alt+4). */
+  'action.tabs.container4': 'Вкладка контейнера 4',
+  /** Название действия «пятая вкладка активного контейнера» (Alt+5). */
+  'action.tabs.container5': 'Вкладка контейнера 5',
+  /** Название действия «шестая вкладка активного контейнера» (Alt+6). */
+  'action.tabs.container6': 'Вкладка контейнера 6',
+  /** Название действия «седьмая вкладка активного контейнера» (Alt+7). */
+  'action.tabs.container7': 'Вкладка контейнера 7',
+  /** Название действия «восьмая вкладка активного контейнера» (Alt+8). */
+  'action.tabs.container8': 'Вкладка контейнера 8',
+  /** Название действия «последняя вкладка активного контейнера» (Alt+9). */
+  'action.tabs.containerLast': 'Последняя вкладка контейнера',
+  /** Название действия «закрыть подсказки» (Esc). */
+  'action.suggest.close': 'Закрыть подсказки',
+  /** Название жеста «показать лупу» (нажатие Ctrl). */
+  'action.imageZoom.show': 'Показать лупу',
+  /** Название жеста «скрыть лупу» (отпускание Ctrl). */
+  'action.imageZoom.hide': 'Скрыть лупу',
+  /** Название действия «закрыть/отменить лупу» (Esc). */
+  'action.imageZoom.close': 'Закрыть лупу',
+  /** Название жеста «показать предпросмотр» (нажатие Ctrl). */
+  'action.hoverPreview.show': 'Показать предпросмотр',
+  /** Название жеста «скрыть предпросмотр» (отпускание Ctrl). */
+  'action.hoverPreview.hide': 'Скрыть предпросмотр',
+  /** Название жеста «отменить отложенный предпросмотр» (Esc). */
+  'action.hoverPreview.cancel': 'Отменить предпросмотр',
+  /** Название действия «переместить блок выше» (Ctrl+Shift+↑). */
+  'action.publicationDocument.moveUp': 'Переместить блок выше',
+  /** Название действия «переместить блок ниже» (Ctrl+Shift+↓). */
+  'action.publicationDocument.moveDown': 'Переместить блок ниже',
+  /** Название действия «вернуться к списку публикаций» (Ctrl+Backspace). */
+  'action.publicationDocument.back': 'Вернуться к списку публикаций',
+
   // -- Подтверждение закрытия редактора с изменениями (требование b58f6aad) -
   /** Заголовок подтверждения при закрытии редактора с несохранёнными изменениями. */
   'dialog.unsaved.title': 'Несохранённые изменения',
@@ -456,8 +947,6 @@ export const ru = {
   'comment.tb.inlineMore': 'Прочие внутристрочные',
   /** Подменю тулбара «прочие блочные» команды. */
   'comment.tb.blockMore': 'Прочие блочные',
-  /** Подменю настроек поля на правом краю тулбара. */
-  'comment.tb.settings': 'Настройки поля',
   /** Команда «жирный». */
   'comment.cmd.bold': 'Жирный',
   /** Команда «курсив». */
@@ -530,12 +1019,12 @@ export const ru = {
   'comment.create.error': 'Не удалось создать мысль',
   /** Не найден родитель для новой мысли (ТП3, задача 5f854e7a). */
   'comment.create.noParent': 'родитель не определён',
+  /** Команда «править текущий комментарий» (F2 — пакет конвенций ad2229fd). */
+  'comment.cmd.edit': 'Редактировать',
   /** Команда «отмена правки». */
   'comment.cmd.cancel': 'Отмена',
   /** Команда «сохранить правку». */
   'comment.cmd.save': 'Сохранить',
-  /** Команда подменю настроек «Сочетания клавиш». */
-  'comment.cmd.hotkeys': 'Сочетания клавиш',
   /** Команда «замена в поле». */
   'comment.cmd.replace': 'Замена',
   /** Команда «следующее вхождение». */
@@ -632,24 +1121,139 @@ export const ru = {
   /** Счётчик при отсутствии вхождений. */
   'comment.search.none': 'Нет вхождений',
 
-  // -- Диалог настройки сочетаний клавиш (d534eb35) ------------------------
-  /** Заголовок диалога настройки сочетаний клавиш комментария. */
-  'comment.hotkeys.title': 'Сочетания клавиш комментария',
-  /** Подсказка в верхней части диалога настройки сочетаний. */
-  'comment.hotkeys.hint':
-    'Нажмите на сочетание, чтобы назначить новое. Сочетания сохраняются на сервере и действуют во всех мыслесетях.',
-  /** Состояние перехвата: ждём нажатия сочетания. */
-  'comment.hotkeys.capture': 'Нажмите сочетание…',
-  /** Подсказка кнопки сброса сочетания команды. */
-  'comment.hotkeys.reset': 'Сбросить к умолчанию',
-  /** Кнопка «сбросить все сочетания». */
-  'comment.hotkeys.resetAll': 'Сбросить все',
-  /** Сообщение о конфликте: сочетание занято другой командой. */
-  'comment.hotkeys.conflict': 'Сочетание %1 уже назначено команде «%2». Выберите другое.',
-  /** Уведомление об успешном сохранении сочетаний. */
-  'comment.hotkeys.saved': 'Сочетания сохранены.',
+  /** Название области «Поле комментария» в реестре действий (палитра, редактор сочетаний). */
+  'comment.scope.field': 'Поле комментария',
+
+  // -- Редактор сочетаний клавиш (ТП 3, задача 5d756190) -------------------
+  /** Заголовок диалога редактора сочетаний клавиш. */
+  'shortcutEditor.title': 'Редактор сочетаний клавиш',
+  /** Плейсхолдер и доступное имя поля поиска: название действия или сочетание. */
+  'shortcutEditor.search': 'Поиск по названию или сочетанию',
+  /** Доступное имя списка действий редактора. */
+  'shortcutEditor.list': 'Действия',
+  /** Группа «Навигация по панелям» (решение заказчика 2026-11-28). */
+  'shortcutEditor.group.panelJumps': 'Навигация по панелям',
+  /** Группа «Переходы к мысли» (задача fd1ed139). */
+  'shortcutEditor.group.thoughtJumps': 'Переходы к мысли',
+  /** Группа «Масштаб карты». */
+  'shortcutEditor.group.canvasZoom': 'Масштаб карты',
+  /** Группа «Комментарий: оформление». */
+  'shortcutEditor.group.commentFormat': 'Комментарий: оформление',
+  /** Группа «Комментарий: заголовки и блоки». */
+  'shortcutEditor.group.commentBlocks': 'Комментарий: заголовки и блоки',
+  /** Группа «Комментарий: строки и разделы». */
+  'shortcutEditor.group.commentLines': 'Комментарий: строки и разделы',
+  /** Группа «Комментарий: мысли из текста» (задача 70d8105d). */
+  'shortcutEditor.group.commentThoughts': 'Комментарий: мысли из текста',
+  /** Группа «Комментарий: буфер как текст» (задача 70d8105d). */
+  'shortcutEditor.group.commentTextClipboard': 'Комментарий: буфер как текст',
+  /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8: человеческая формулировка). */
+  'shortcutEditor.group.tabs': 'Переключение вкладок',
+  /** Группа «Экраны и настройки» (задача 70d8105d). */
+  'shortcutEditor.group.screens': 'Экраны и настройки',
+  /** Группа «Текст публикации» (ревизия 2026-11-28, п. 4). */
+  'shortcutEditor.group.publicationDocument': 'Текст публикации',
+  /** Группа «Создание мыслей» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtCreate': 'Создание мыслей',
+  /** Группа «Текущая мысль» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtEdit': 'Текущая мысль',
+  /** Группа «Обслуживание мысли» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtView': 'Обслуживание мысли',
+  /** Группа «Отборы карты» (задача d08bb4b0). */
+  'shortcutEditor.group.mapViews': 'Отборы карты',
+  /** Группа «Публикации» (задача d08bb4b0). */
+  'shortcutEditor.group.publications': 'Публикации',
+  /** Группа «Дневник» (задача d08bb4b0). */
+  'shortcutEditor.group.chronicle': 'Дневник',
+  /** Группа «События» (задача d08bb4b0). */
+  'shortcutEditor.group.activity': 'События',
+  /** Группа команд редактора мысли (требование 1a4dbd86, задача d4286655). */
+  'shortcutEditor.group.editor': 'Команды редактора',
+  /** Подписи строк вкладок: «Вкладка N»; реестр и палитра остаются на «контейнере». */
+  'shortcutEditor.tab.1': 'Вкладка 1',
+  'shortcutEditor.tab.2': 'Вкладка 2',
+  'shortcutEditor.tab.3': 'Вкладка 3',
+  'shortcutEditor.tab.4': 'Вкладка 4',
+  'shortcutEditor.tab.5': 'Вкладка 5',
+  'shortcutEditor.tab.6': 'Вкладка 6',
+  'shortcutEditor.tab.7': 'Вкладка 7',
+  'shortcutEditor.tab.8': 'Вкладка 8',
+  'shortcutEditor.tab.last': 'Последняя вкладка',
+  /** Подстрока остальных вариантов набора сочетаний строки. */
+  'shortcutEditor.also': 'также:',
   /** Заглушка отсутствующего сочетания. */
-  'comment.hotkeys.none': 'Не назначено',
+  'shortcutEditor.chord.none': 'Не назначено',
+  /** Кнопка строки, начинающая назначение сочетания. */
+  'shortcutEditor.record': 'Назначить',
+  /** Подсказка диалога записи: следующее нажатие станет сочетанием. */
+  'shortcutEditor.captureHint': 'Нажмите нужное вам сочетание клавиш. Esc для отмены',
+  /** Заголовок диалога записи сочетания. */
+  'shortcutEditor.capture.title': 'Назначение сочетания',
+  /** Доступное имя поля с нажатой комбинацией. */
+  'shortcutEditor.capture.field': 'Нажатые клавиши',
+  /** Заглушка поля, пока комбинация не нажата. */
+  'shortcutEditor.capture.waiting': 'Нажмите клавиши…',
+  /** Подсказка выключенной кнопки «Применить»: комбинация ещё не нажата. */
+  'shortcutEditor.capture.applyHint': 'Сначала нажмите нужное сочетание',
+  /** Заголовок предупреждения о занятости сочетания. */
+  'shortcutEditor.conflict.title': 'Сочетание занято',
+  /** Предупреждение: кто владелец сочетания и что даст перезапись. */
+  'shortcutEditor.conflict.message':
+    'Сочетание %1 уже назначено действию «%2» в этой области. Перезаписать? Прежний владелец вернётся к сочетанию по умолчанию.',
+  /** Кнопка подтверждения перезаписи сочетания. */
+  'shortcutEditor.conflict.overwrite': 'Перезаписать',
+  /** Отказ: сочетание держится умолчанием владельца, перезапись не поможет. */
+  'shortcutEditor.conflict.blocked':
+    'Сочетание %1 занято сочетанием по умолчанию действия «%2» — перезапись невозможна. Выберите другое сочетание.',
+  /** Уведомление об успешной записи карты переопределений. */
+  'shortcutEditor.saved': 'Сочетания сохранены',
+  /** Подсказка кнопки сброса сочетания строки. */
+  'shortcutEditor.resetRow': 'Сбросить к умолчанию',
+  /** Кнопка сброса всех переопределений в черновике. */
+  'shortcutEditor.resetAll': 'Сбросить все',
+  /** Массовая кнопка: свернуть все группы (ревизия 2026-11-28, п. 3). */
+  'shortcutEditor.collapseAll': 'Свернуть все',
+  /** Массовая кнопка: развернуть все группы. */
+  'shortcutEditor.expandAll': 'Развернуть все',
+  /** Заголовок пустого результата поиска. */
+  'shortcutEditor.emptyTitle': 'Ничего не найдено',
+  /** Подсказка пустого результата поиска. */
+  'shortcutEditor.emptyHint': 'Измените запрос или очистите поле поиска.',
+
+  // -- Палитра команд (ТП 1f6dd64f, задача b2425b36) ------------------------
+  /** Заголовок диалога палитры команд. */
+  'commandPalette.title': 'Палитра команд',
+  /** Поле поиска палитры: ищет по названию и по сочетанию. */
+  'commandPalette.search': 'Найти действие или сочетание',
+  /** Доступное имя списка действий палитры. */
+  'commandPalette.list': 'Действия',
+  /** Кнопка футера палитры. */
+  'commandPalette.close': 'Закрыть',
+  /** Подсказка клавиш в футере палитры; `%1` — действующее сочетание «Настроить». */
+  'commandPalette.footerHint': '↑↓ выбор · Enter выполнить · %1 настроить сочетание · Esc закрыть',
+  /** Причина отказа: Enter на недоступном действии. */
+  'commandPalette.enterUnavailable': 'Действие сейчас недоступно',
+  /** Причина отказа: F2 на команде, чьё сочетание переназначить нельзя (edfbd8c4). */
+  'commandPalette.shortcutNotEditable': 'Для этой команды сочетание клавиш изменить нельзя',
+  /**
+   * Позитивная пометка локального действия вне его места (ревизия элемента
+   * 659a4261, п. 1): «Доступно только в области «Поле комментария»». Слова
+   * «контекст» в интерфейсе нет — пользователь понимает под ним окружение мысли.
+   */
+  'commandPalette.availableOnly': 'Доступно только в области «%1»',
+  'commandPalette.commentEditOnly': 'Доступно только при редактировании комментария',
+  /** Позитивная пометка команды мысли: нужна выбранная мысль (ревизия 659a4261). */
+  'commandPalette.needsThought': 'Доступно при выбранной мысли',
+  /** Позитивная пометка типового отбора: нужна мысль с типом. */
+  'commandPalette.needsThoughtType': 'Доступно при выбранной мысли с типом',
+  /** Заголовок заглушки пустого результата палитры. */
+  'commandPalette.emptyTitle': 'Ничего не найдено',
+  /** Подсказка заглушки пустого результата палитры. */
+  'commandPalette.emptyHint': 'Измените запрос или сочетание.',
+  /** Пометка перекрытого глобального действия: область и перекрывающее действие. */
+  'shortcutEditor.shadow.shadowedBy': 'перекрыто областью «%1» (действие «%2»)',
+  /** Пометка локального действия, перекрывающего глобальное. */
+  'shortcutEditor.shadow.shadows': 'перекрывает глобальное действие «%1»',
 
   // -- Сплиттер ------------------------------------------------------------
   /** Подсказка горизонтального разделителя, меняющего высоту области. */
@@ -668,6 +1272,15 @@ export const ru = {
   'errors.connectionLost': 'нет соединения с сервером',
   /** `INTERNAL` и сырые сетевые ошибки (fetch/ECONN/ETIMEDOUT). */
   'errors.serverUnavailable': 'сервер недоступен, попробуйте позже',
+  /**
+   * Канонический `INTERNAL` с `request_id`: сервер ответил, но запрос не
+   * выполнил (ошибка df6ce440). «Недоступен» здесь лгал бы — код нужен
+   * поддержке, а не пользователю для догадок.
+   */
+  'errors.serverInternal':
+    'внутренняя ошибка сервера (код %1) — попробуйте ещё раз; если повторится, сообщите код разработчикам',
+  /** HTTP 413 (потолок тела/файла) от сервера или прокси (ошибка df6ce440). */
+  'errors.payloadTooLarge': 'файл больше допустимого размера сервера',
   /**
    * `503 SERVER_UPDATING` (задача 479e37ed): сервер штатно обновляется — это НЕ
    * «недоступен». `%1` — рекомендованная пауза `retry_after`, целые секунды.
@@ -1267,6 +1880,8 @@ export const ru = {
   'userMenu.createNetwork': 'Создать мыслесеть',
   /** Объединённый диалог настроек на вкладке «Пользователь». */
   'userMenu.settings': 'Настройки',
+  /** Редактор сочетаний клавиш (ревизия 2026-11-28, п. 9: публичный вход из меню). */
+  'userMenu.shortcuts': 'Сочетания клавиш',
   /** Информационный диалог «О программе» (восстановлен, ошибка 0e623d4c). */
   'userMenu.about': 'О программе',
   /** Отключиться от сервера. */
@@ -1598,6 +2213,10 @@ export const ru = {
   'reminder.groupDismiss': 'Отменить все напоминания по этой группе',
   'reminder.groupDismissQuestion': 'Убрать все вхождения напоминаний группы «%1»?',
   'reminder.groupDismissDone': 'Убрано вхождений: %1',
+  /** Групповая команда панели: пропустить все просроченные вхождения. */
+  'reminder.skipOverdue': 'Пропустить все просроченные…',
+  'reminder.skipOverdueQuestion': 'Пропустить все просроченные вхождения напоминаний? Просроченных вхождений: %1.',
+  'reminder.skipOverdueDone': 'Пропущено вхождений: %1',
   /** Подтверждение массовой команды. */
   'tasks.bulkTitle': 'Массовая команда',
   'tasks.bulkCancelQuestion': 'Отменить задачи в строках: %1? Строки станут обычным текстом.',
@@ -1922,7 +2541,8 @@ export const ru = {
   'publications.page': '%1–%2 из %3',
   /** Контекстное меню публикации. */
   'publications.menu.export': 'Экспортировать',
-  'publications.menu.exportMd': 'Экспорт в Markdown',
+  'publications.menu.exportMdFile': 'Экспорт в Markdown (файл)',
+  'publications.menu.exportMdArchive': 'Экспорт в Markdown (архив)',
   'publications.menu.exportHtml': 'Экспорт в HTML',
   'publications.menu.exportPdf': 'Экспорт в PDF',
   // Тост-уведомления экспорта (задача 77cce0ba, п.4): успех с путём и сбой с
@@ -2254,6 +2874,22 @@ export const ru = {
    * помощник, поэтому второй тост здесь не появляется.
    */
   'editor.focusOnMapFailed': 'Не удалось открыть карту мыслей: %1',
+  /** Заголовок диалога «связать с…» (пикер мыслей). */
+  'editor.command.linkTitle': 'Связать с…',
+  /** Заголовок второго шага «связать с…» — тип создаваемой связи. */
+  'editor.command.linkTypeTitle': 'Тип связи',
+  /** Строка «без типа» в пикере типов связи. */
+  'editor.command.linkNoType': 'Без типа',
+  /** Подтверждение созданной связи. */
+  'editor.command.linkCreated': 'Связь создана.',
+  /** Ошибка создания связи из команды «связать с…». */
+  'editor.command.linkFailed': 'Не удалось создать связь: %1',
+  /** Отказ: мысль нельзя связать с самой собой. */
+  'editor.command.linkSelf': 'Нельзя связать мысль с самой собой.',
+  /** Отказ предпросмотра: под кареткой нет элемента с содержимым. */
+  'editor.command.previewNone': 'Нечего предпросматривать: каретка не на элементе с содержимым.',
+  /** Значение масштаба в строке сообщений (зум графа и markdown-текста). */
+  'editor.command.zoomValue': 'Масштаб: %1 %',
 
   // -- Панель использования (спека f7623077, ошибка aca92904) ---------------
   /** Заголовок панели. */
@@ -2442,6 +3078,23 @@ export const ru = {
   'workspace.tab.noAccessWithId': 'Нет доступа к сети %1',
   'workspace.tab.inaccessible':
     'Сеть, открытая в этом табе, больше не доступна (вы исключены из участников или сеть удалена).',
+  // Экранные панели рабочего стола (af1b8485 ред. 2026-11-28, задача 1dce11fd):
+  // подписи регионов. Верхняя строка и нижняя панель — полосы хрома в обходе F6.
+  'panel.workspace.topRow': 'Верхняя строка',
+  'panel.workspace.toolbar': 'Панель переключателей экранов',
+  'panel.workspace.search': 'Строка поиска',
+  'panel.workspace.selection': 'Выделенные мысли',
+  'panel.workspace.canvas': 'Холст',
+  'panel.workspace.editor': 'Редактор',
+  'panel.workspace.statusBar': 'Нижняя панель',
+  // Центральные области экранов (af1b8485 п. 8, задача d0b7f292): каждое
+  // объявление в своём экранном модуле.
+  'panel.structures': 'Структуры',
+  'panel.chronicle': 'Дневник',
+  'panel.publications': 'Публикации',
+  'panel.publicationsReader': 'Чтение публикации',
+  'panel.activity': 'Активность',
+  'panel.filters': 'Отборы',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
@@ -2767,6 +3420,8 @@ export const ru = {
   'graphTab.graphUnavailableThoughtMoreZagruzhaetsya': 'Граф недоступен — мысль ещё загружается.',
   'graphTab.notSucceededLoadGraph': 'Не удалось загрузить граф: %1',
   'graphTab.uThoughtNoPryamyhLinks': 'У мысли нет прямых связей.',
+  /** Подпись канваса мини-графа для скринридера (фокусируемая точка зума). */
+  'graphTab.zoomCanvasLabel': 'Граф связей: масштаб с клавиатуры',
 
   // -- iconDialog --------------------------------------------------------
   'iconDialog.title.icon': 'Иконка',
@@ -4101,6 +4756,11 @@ export const ru = {
   'tabs.aktivirovat': 'Активировать',
   'tabs.closeTab': 'Закрыть таб',
   'tabs.networkUnavailable': 'Сеть недоступна',
+  /** Доступное имя полосы табов сетей (требование 837badde, задача 1dce11fd). */
+  'tabs.listLabel': 'Вкладки открытых сетей',
+  /** Подтверждение клавиатурного закрытия вкладки (Delete/Backspace, Ctrl+W). */
+  'tabs.closeConfirmTitle': 'Закрыть вкладку сети %1?',
+  'tabs.closeConfirmMessage': 'Вкладка закроется, сеть будет отключена в этом окне.',
 
   // -- thoughtTypes ------------------------------------------------------
   'thoughtTypes.viewsPublikuyutKnopkiPolosyPodThought':

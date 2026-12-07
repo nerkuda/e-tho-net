@@ -36,6 +36,7 @@ import { t } from '../lib/i18n.js';
 import { showOutOfCanvasThoughtMenu } from '../canvas/context-menu.js';
 import { div, el, isConnectionLostError, renderHtml, span } from '../lib/dom.js';
 import { operationError } from '../lib/ui/messages.js';
+import { createListNav } from '../lib/ui/list.js';
 import { etn } from '../lib/etn.js';
 import { markCommentPreview, markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { cachedHomeId, getHomeId } from '../lib/home.js';
@@ -432,6 +433,32 @@ function buildHitListBody(
 ): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('mentions-body');
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  box.tabIndex = 0;
+  /** Видимые строки-упоминания и их узлы — для общего ядра навигации. */
+  let visibleHits: MentionHit[] = [];
+  const mentionRowByKey = new Map<string, HTMLElement>();
+  const mentionKeyOf = (hit: MentionHit): string => `${hit.owner_type}\u0000${hit.owner_id}`;
+  const boxNav = createListNav<MentionHit>(box, {
+    entries: () => visibleHits,
+    tokenOf: mentionKeyOf,
+    elementOf: (hit) => mentionRowByKey.get(mentionKeyOf(hit)) ?? null,
+    applyHighlight: (hit) => {
+      const active =
+        hit === null
+          ? (visibleHits[0] === undefined ? null : mentionKeyOf(visibleHits[0]))
+          : mentionKeyOf(hit);
+      for (const [key, row] of mentionRowByKey) row.classList.toggle('is-current', key === active);
+    },
+    onActivate: (hit) => void open(hit),
+    onClick: (target) => {
+      const row = target.closest?.('.mention-item') as HTMLElement | null;
+      const key = row?.dataset['mentionKey'] ?? '';
+      const hit = visibleHits.find((candidate) => mentionKeyOf(candidate) === key);
+      if (hit !== undefined) boxNav.setCurrent(hit);
+    },
+  });
   let retryStop: (() => void) | null = null;
   let disposed = false;
   /**
@@ -454,6 +481,7 @@ function buildHitListBody(
     retryStop?.();
     retryStop = null;
     dropRecordRows();
+    boxNav.destroy();
   });
   // Слот волны: построенное тело перечитывается на месте, свёрнутое (или
   // пересобранное) — очищает слот через `onBeforeHide` группы.
@@ -512,9 +540,12 @@ function buildHitListBody(
     box
       .closest('.group')
       ?.dispatchEvent(new CustomEvent('etn:set-count', { detail: `(${found})` }));
+    visibleHits = visible;
+    mentionRowByKey.clear();
     box.replaceChildren();
     if (found === 0) {
       box.append(el('p', 'muted', options.empty));
+      boxNav.refresh();
       return;
     }
     // The mentions DTO (§13) carries only the owner/title/snippet/active; the
@@ -570,6 +601,9 @@ function buildHitListBody(
       void resolveWikiIdsInSnippet(hit.snippet, networkId).then((resolved) => {
         if (snippet.isConnected) renderHtml(snippet, resolved);
       });
+      const mentionKey = mentionKeyOf(hit);
+      item.dataset['mentionKey'] = mentionKey;
+      mentionRowByKey.set(mentionKey, item);
       item.append(lead, snippet);
       // Stage 3: no per-indicator icons on an endpoint row — Ctrl+hover shows
       // the owner's (thought or link) permanent comment.
@@ -579,6 +613,7 @@ function buildHitListBody(
     }
     // Строки-записи — ПОДБЛОКОМ после владельческих строк (требование 012b2dc6).
     if (mounted !== null && mounted.visibleCount > 0) box.append(mounted.el);
+    boxNav.refresh();
   }
 
   /** Opens the mentioning entity (thought → focus, link → editor). */
@@ -697,12 +732,35 @@ function publicationRoleLabel(item: PublicationUsageItem): string {
 function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('mentions-body');
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  box.tabIndex = 0;
+  /** Видимые строки-публикации и их узлы — для общего ядра навигации. */
+  let visiblePublications: PublicationUsageItem[] = [];
+  const publicationRowById = new Map<string, HTMLElement>();
+  const publicationNav = createListNav<PublicationUsageItem>(box, {
+    entries: () => visiblePublications,
+    tokenOf: (item) => item.publication_id,
+    elementOf: (item) => publicationRowById.get(item.publication_id) ?? null,
+    applyHighlight: (item) => {
+      const active = item?.publication_id ?? visiblePublications[0]?.publication_id ?? null;
+      for (const [id, row] of publicationRowById) row.classList.toggle('is-current', id === active);
+    },
+    onActivate: (item) => void open(item),
+    onClick: (target) => {
+      const row = target.closest?.('.mention-item') as HTMLElement | null;
+      const id = row?.dataset['publicationId'] ?? '';
+      const item = visiblePublications.find((candidate) => candidate.publication_id === id);
+      if (item !== undefined) publicationNav.setCurrent(item);
+    },
+  });
   let retryStop: (() => void) | null = null;
   let disposed = false;
   lifecycle.onDispose(() => {
     disposed = true;
     retryStop?.();
     retryStop = null;
+    publicationNav.destroy();
   });
   void reload();
 
@@ -731,9 +789,12 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
     box
       .closest('.group')
       ?.dispatchEvent(new CustomEvent('etn:set-count', { detail: `(${total})` }));
+    visiblePublications = items;
+    publicationRowById.clear();
     box.replaceChildren();
     if (items.length === 0) {
       box.append(el('p', 'muted', t('publications.mentions.empty')));
+      publicationNav.refresh();
       return;
     }
     for (const item of items) {
@@ -748,10 +809,13 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
         },
       );
       const role = el('div', 'muted mention-snippet', publicationRoleLabel(item));
+      row.dataset['publicationId'] = item.publication_id;
+      publicationRowById.set(item.publication_id, row);
       row.append(cloud, role);
       row.addEventListener('click', () => void open(item));
       box.append(row);
     }
+    publicationNav.refresh();
     if (hasMore) {
       box.append(el('p', 'muted', t('publications.mentions.more', [items.length, total])));
     }

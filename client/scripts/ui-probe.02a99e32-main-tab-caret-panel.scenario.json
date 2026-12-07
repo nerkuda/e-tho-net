@@ -1,0 +1,282 @@
+{
+  "name": "02a99e32-main-tab-caret-panel",
+  "description": "GUI-проба задачи 02a99e32 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): каретка и группа «Задачи» на вкладке «Основное» (панельное дерево плоское). Проверяется программными ассертами: F6 с элементного уровня ставит рамку ui-panel-current на текущую панель (рамка редактора, DOM-фокус в body, каретка не светится); повторный F6 уходит на следующую панель — зона «Задачи» отдельной панелью не является и в обход не входит (af1b8485, требование 80b15fe0); Space на заголовке группы сворачивает и разворачивает её (aria-expanded=false, тело снято, каретка не светится); рамка каретки на клике по строке — сплошная и контрастна подложке не ниже 3:1 в светлой и тёмной темах. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.02a99e32-main-tab-caret-panel.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка среза 02a99e32.\n\n- [ ] первая задача среза\n- [ ] вторая задача среза\n- [x] выполненная задача среза"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "tasks-declared",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]').length >= 2"
+    },
+    {
+      "name": "focus-comment",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
+        "at": [
+          120,
+          30
+        ]
+      }
+    },
+    {
+      "name": "comment-focused",
+      "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('comment-view') === true)].join('|'); })()",
+      "expect": "workspace.editor|true"
+    },
+    {
+      "name": "f6-frame-editor",
+      "key": "F6"
+    },
+    {
+      "name": "frame-editor-body",
+      "probe": "(() => { const f = document.querySelector('.ui-panel-current'); return [f?.getAttribute('data-panel-id') ?? '-', String(document.activeElement === document.body), document.querySelectorAll('.ui-caret-frame').length].join('|'); })()",
+      "expect": "workspace.editor|true|0"
+    },
+    {
+      "name": "f6-after-editor",
+      "key": "F6"
+    },
+    {
+      "name": "frame-after-editor",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "shift-f6-back-editor",
+      "key": "F6",
+      "modifiers": ["shift"]
+    },
+    {
+      "name": "frame-editor-again",
+      "probe": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'",
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "escape-panel-level",
+      "key": "Escape"
+    },
+    {
+      "name": "focus-group-header",
+      "probe": "(() => { const h = document.querySelector('[data-group-id=\"main.tasks\"] > .group-header'); if (h === null) return 'no-header'; h.focus(); return [String(document.activeElement === h), String(h.tabIndex)].join('|'); })()",
+      "expect": "true|0"
+    },
+    {
+      "name": "space-collapse",
+      "key": " "
+    },
+    {
+      "name": "collapsed-aria",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'false'"
+    },
+    {
+      "name": "collapsed-facts",
+      "probe": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return [String(h?.getAttribute('aria-expanded') ?? '-'), String(g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? -1), String(document.querySelectorAll('.ui-caret-frame').length), document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'].join('|'); })()",
+      "expect": "false|0|0|-"
+    },
+    {
+      "name": "space-expand",
+      "key": " "
+    },
+    {
+      "name": "expanded-aria",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'true'"
+    },
+    {
+      "name": "expanded-facts",
+      "probe": "(() => { const g = document.querySelector('[data-group-id=\"main.tasks\"]'); const h = g?.querySelector(':scope > .group-header'); return [String(h?.getAttribute('aria-expanded') ?? '-'), String((g?.querySelectorAll('.ui-task-row[data-row-key]').length ?? 0) >= 2)].join('|'); })()",
+      "expect": "true|true"
+    },
+    {
+      "name": "install-caret-probe",
+      "expect": "installed",
+      "probe": "(() => { const parse = (v) => { const s = String(v || ''); if (s === '' || s === 'transparent') return null; if (!s.includes('(')) return null; const inner = s.slice(s.indexOf('(') + 1, s.indexOf(')')); const p = inner.split(/[\\s,/]+/).filter((x) => x !== '').map(Number); if (p.length < 3 || p.some(Number.isNaN)) return null; return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; }; const lum = (c) => { const f = (x) => { const y = x / 255; return y <= 0.03928 ? y / 12.92 : Math.pow((y + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); }; const ratio = (a, b) => { const hi = Math.max(lum(a), lum(b)); const lo = Math.min(lum(a), lum(b)); return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100; }; const bgOf = (el) => { let n = el; while (n !== null) { const c = parse(getComputedStyle(n).backgroundColor); if (c !== null && c.a > 0.99) return c; n = n.parentElement; } return { r: 255, g: 255, b: 255, a: 1 }; }; window.__caretFacts = (sel) => { const el = document.querySelector(sel); if (el === null) return null; const cs = getComputedStyle(el); const outline = parse(cs.outlineColor); const bg = bgOf(el); return { frame: el.classList.contains('ui-caret-frame'), outlineStyle: cs.outlineStyle, outlineWidth: cs.outlineWidth, outline: cs.outlineColor, bg: JSON.stringify(bg), ratio: outline === null ? null : ratio(outline, bg) }; }; window.__caretGate = (sel) => { const f = window.__caretFacts(sel); if (f === null) return 'no-el'; if (!f.frame) return 'no-frame'; if (f.outlineStyle !== 'solid') return 'style:' + f.outlineStyle; if (typeof f.ratio !== 'number' || f.ratio < 3) return 'low:' + String(f.ratio); return 'ok'; }; return 'installed'; })()"
+    },
+    {
+      "name": "mode-light",
+      "probe": "(() => { document.documentElement.dataset.mode = 'light'; return 'light'; })()",
+      "expect": "light"
+    },
+    {
+      "name": "settle-light",
+      "waitFor": "new Promise((r) => setTimeout(r, 400)).then(() => true)"
+    },
+    {
+      "name": "focus-comment-before-light-click",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
+        "at": [
+          120,
+          30
+        ]
+      }
+    },
+    {
+      "name": "scroll-row-into-view",
+      "probe": "(() => { document.querySelector('[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]')?.scrollIntoView({ block: 'nearest' }); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "caret-row-click-light",
+      "click": {
+        "selector": "[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]",
+        "at": [
+          220,
+          10
+        ]
+      }
+    },
+    {
+      "name": "caret-frame-on-row-light",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] .ui-caret-frame.ui-task-row') !== null"
+    },
+    {
+      "name": "light-caret-gate",
+      "probe": "window.__caretGate('.ui-caret-frame.ui-task-row')",
+      "expect": "ok"
+    },
+    {
+      "name": "frames-distinct",
+      "probe": "(() => { const caret = document.querySelector('.ui-caret-frame'); if (caret === null) return 'no-caret'; if (caret.closest('.cloud') !== null) return 'caret-on-canvas'; if (getComputedStyle(caret).outlineStyle !== 'solid') return 'caret-not-outline'; const halo = document.querySelector('.halo'); if (halo !== null && (halo === caret || caret.contains(halo) || halo.classList.contains('ui-caret-frame'))) return 'same-element'; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-user-menu",
+      "click": ".top-right button"
+    },
+    {
+      "name": "user-menu-visible",
+      "waitFor": "document.querySelector('.menu-item') !== null"
+    },
+    {
+      "name": "open-settings",
+      "probe": "(async () => { const me = await window.etn.me.get(); const items = [...document.querySelectorAll('.menu-item')]; const index = me.is_admin ? 4 : 2; if (!items[index]) return 'no-item:' + items.length; items[index].click(); return 'clicked:' + index; })()"
+    },
+    {
+      "name": "settings-dialog",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "find-appearance",
+      "probe": "(() => { const navs = [...document.querySelectorAll('.settings-nav-item')]; for (let i = 0; i < navs.length; i += 1) { navs[i].click(); if (document.querySelector('input[name=\"settings-ui-mode\"]') !== null) return 'found:' + i; } return 'none'; })()"
+    },
+    {
+      "name": "appearance-radios",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('input[name=\"settings-ui-mode\"][value=\"dark\"]') !== null"
+    },
+    {
+      "name": "pick-dark",
+      "probe": "(() => { const r = document.querySelector('input[name=\"settings-ui-mode\"][value=\"dark\"]'); if (r === null) return 'no-radio'; r.click(); return 'clicked'; })()",
+      "expect": "clicked"
+    },
+    {
+      "name": "mode-dark",
+      "timeout": 15000,
+      "waitFor": "document.documentElement.dataset.mode === 'dark'"
+    },
+    {
+      "name": "settle-dark",
+      "waitFor": "new Promise((r) => setTimeout(r, 600)).then(() => true)"
+    },
+    {
+      "name": "close-settings",
+      "probe": "(() => { const buttons = [...document.querySelectorAll('.settings-footer-buttons button')]; if (buttons.length < 3) return 'no-buttons'; buttons[2].click(); return 'apply-close'; })()",
+      "expect": "apply-close"
+    },
+    {
+      "name": "settings-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "focus-comment-before-dark-click",
+      "click": {
+        "selector": "[data-panel-id=\"workspace.editor\"] .comment-view",
+        "at": [
+          120,
+          30
+        ]
+      }
+    },
+    {
+      "name": "caret-row-click-dark",
+      "click": {
+        "selector": "[data-group-id=\"main.tasks\"] .ui-task-row[data-row-key]",
+        "at": [
+          220,
+          10
+        ]
+      }
+    },
+    {
+      "name": "caret-frame-on-row-dark",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] .ui-caret-frame.ui-task-row') !== null"
+    },
+    {
+      "name": "dark-caret-gate",
+      "probe": "window.__caretGate('.ui-caret-frame.ui-task-row')",
+      "expect": "ok"
+    },
+    {
+      "name": "mode-light-restore",
+      "probe": "(() => { document.documentElement.dataset.mode = 'light'; return 'light'; })()",
+      "expect": "light"
+    }
+  ]
+}

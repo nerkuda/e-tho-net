@@ -618,3 +618,10 @@
   text-underline-offset: 2px;
 }
 
+
+/* Полуфокус фразы диагностики (требование b0be323e, задача edf978c4): фраза —
+   точка Tab, рамка — существующее состояние фокуса lib/ui. */
+.ft-issue__text--action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: 1px;
+}

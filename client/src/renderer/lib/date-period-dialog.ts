@@ -93,6 +93,8 @@ export interface DatePeriodDialogHandle {
   getValue(): DatePeriodValue;
   /** Текущий режим. */
   getMode(): DatePeriodMode;
+  /** Снять каретку календаря и её регистрацию в реестре окна (fd6aa128). */
+  destroy(): void;
 }
 
 // ---------------------------------------------------------------------------
@@ -189,8 +191,7 @@ export { setPeriodFrom, setPeriodTo };
 function applyBound(base: string, day: string, time: string | null): string {
   if (day.trim() === '') return base;
   const plain = instantToLocalDate(base);
-  let out =
-    plain === '' ? composeInstant(day, time ?? '00:00') : setInstantDate(base, day);
+  let out = plain === '' ? composeInstant(day, time ?? '00:00') : setInstantDate(base, day);
   if (out === '') out = composeInstant(day, time ?? '00:00');
   if (time !== null && out !== '') out = setInstantTime(out, time);
   return out;
@@ -580,6 +581,7 @@ export function buildDatePeriodDialog(opts: DatePeriodDialogOptions = {}): DateP
     root,
     getMode: () => mode,
     getValue: currentValue,
+    destroy: () => calendar.destroy(),
   };
 }
 
@@ -621,9 +623,18 @@ export function openDatePeriodDialog(
       body: dialog.root,
       buttons: [
         { label: t('actions.cancel'), onClick: () => finish(null) },
-        { label: t('datePeriod.label.ok'), primary: true, confirm: true, onClick: () => finish(dialog.getValue()) },
+        {
+          label: t('datePeriod.label.ok'),
+          primary: true,
+          confirm: true,
+          onClick: () => finish(dialog.getValue()),
+        },
       ],
-      onClose: () => finish(null),
+      // Календарь диалога снимает каретку сетки дней со своего закрытия.
+      onClose: () => {
+        dialog.destroy();
+        finish(null);
+      },
     });
   });
 }

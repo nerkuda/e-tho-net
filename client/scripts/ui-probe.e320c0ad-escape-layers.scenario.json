@@ -1,0 +1,54 @@
+{
+  "name": "e320c0ad-escape-layers",
+  "description": "GUI-проба задачи e320c0ad (требование a5ebf4f1): пикер сети — слой общего реестра Escape. Одно нажатие Esc закрывает верхний слой (пикер), карта остаётся; после закрытия реестр пуст — Esc не «съедается». Порядок LIFO двух слоёв доказан юнит-тестом на том же реестре (escape-screen-layers.test.ts).",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas .cloud') !== null"
+    },
+    { "name": "open-picker", "click": ".tab-plus" },
+    {
+      "name": "picker-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.workspace-picker:not(.hidden) .picker-card') !== null"
+    },
+    { "name": "escape-closes-picker", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "picker-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.workspace-picker.hidden') !== null"
+    },
+    {
+      "name": "map-still-visible-after-one-escape",
+      "probe": "(() => ({ pickerHidden: document.querySelector('.workspace-picker')?.classList.contains('hidden') === true, mapVisible: document.querySelector('.canvas.view-host')?.classList.contains('hidden') === false }))()",
+      "expect": { "pickerHidden": true, "mapVisible": true }
+    },
+    {
+      "name": "escape-with-empty-registry",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "workspace-survives-second-escape",
+      "probe": "(() => ({ pickerHidden: document.querySelector('.workspace-picker')?.classList.contains('hidden') === true, mapVisible: document.querySelector('.canvas.view-host')?.classList.contains('hidden') === false, dialogs: document.querySelectorAll('.dialog-backdrop').length }))()",
+      "expect": { "pickerHidden": true, "mapVisible": true, "dialogs": 0 }
+    }
+  ]
+}

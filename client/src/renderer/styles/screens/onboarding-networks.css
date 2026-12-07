@@ -124,6 +124,15 @@
   border-color: var(--accent);
 }
 
+/* Каретка списка (стандарт b6b2821d, требование cfcafe9c): фокус — на корне
+   списка (одна таб-остановка), текущая строка помечена `is-current`. Правило
+   общее для списка сетей, пикера сети и профилей подключения. */
+.network-item.is-current,
+.profile-item.is-current {
+  background: var(--bg-active);
+  border-color: var(--accent);
+}
+
 .network-item .network-name {
   font-weight: 600;
 }

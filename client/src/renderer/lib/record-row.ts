@@ -251,7 +251,7 @@ export function createRecordRow(model: RecordRowModel, options: RecordRowOptions
       }),
     );
     const rect = anchor.getBoundingClientRect();
-    showMenuAt(rect.left, rect.bottom + 2, items, { keyboard: true });
+    showMenuAt(rect.left, rect.bottom + 2, items);
   };
 
   /** Клик по строке (включая период): одна привязка → переход, несколько → список. */
@@ -309,7 +309,7 @@ export function createRecordRow(model: RecordRowModel, options: RecordRowOptions
         return [menuAction(targetLabel(target), () => open(recordTargetRef(target)), { content })];
       });
       const rect = anchor.getBoundingClientRect();
-      showMenuAt(rect.left, rect.bottom + 2, items, { keyboard: true });
+      showMenuAt(rect.left, rect.bottom + 2, items);
     },
   });
 

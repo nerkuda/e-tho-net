@@ -69,15 +69,43 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
     необработанным.
     Клавиатура из поля поиска (первая строка списка) идёт тем же ядром через
     мост `search-nav.ts`: фасад списка отдаёт `handleKey`, мост передаёт ему
-    ↑/↓/Enter и `Ctrl+↑/↓` с модификаторами без второго разбора — фокус
-    остаётся в поле (требование `11ddd910`, стандарт `b6b2821d`). `←/→` из поля
-    поиска НЕ передаются: там они принадлежат каретке (решение записано в
-    карточке моста).
+    ↑/↓, Home/End, PgUp/PgDn и Enter, а также `Ctrl+↑/↓` с модификаторами без
+    второго разбора — фокус остаётся в поле (требование `11ddd910`, стандарт
+    `b6b2821d`, задача `7d3e3818`). `←/→` из поля поиска НЕ передаются: там
+    они принадлежат каретке (решение записано в карточке моста).
 12. **Переупорядочивание строк — только `lib/row-reorder.ts`.** Компонента
     собирает DnD (поверх `drag-list.ts`), `Alt+↑/↓` (действия ядра) и пункты
     меню «Переместить выше/ниже» в один колбэк `onMove(from, to)`. Локальные
     DnD-обработчики и собственные Alt-обработчики перестановки запрещены
     (сторож `guard-row-reorder`, ADR `cce0ce7c`).
+13. **Каретка — ровно одна на активное окно.** Состояние «текущий элемент»
+    держит только `lib/ui/current-element.ts`. Контейнер каретки объявляют
+    фасады `lib/ui/**` и три поверхности со своим roving-списком (панель
+    «Задачи», панель выделения, `lib/month-calendar.ts`); экран не заводит
+    своё состояние «текущий» (`cursorId`/`currentId`) и не ставит
+    `aria-activedescendant`. Курсорная рамка `.kbd-cursor` — только карта
+    (`canvas/kbd-nav.ts`) и дерево «Структур»: по ADR `d99c9d78` п. 4 на карте
+    каретка ИСПОЛНЯЕТСЯ курсорной рамкой, третьего вида рамки нет (сторож
+    `guard-nav-caret`, требования `0a3a15d4`, `85770e64`).
+14. **Панель — регион с подписью.** `role="region"` ставит только
+    `declarePanel` (`panel-nav.ts`); каждый вызов передаёт `labelKey`, подпись
+    берётся из словаря. Декоративных регионов нет; заголовок группы/секции —
+    кнопка disclosure, не регион; свёрнутое тело недостижимо в Tab (inert)
+    (сторожа `guard-panel-nav`, `guard-screen-panels`, требование `cced8e02`).
+15. **Панельный уровень — только `panel-nav.ts`.** Рамку `ui-panel-current`
+    ставит и снимает только фасад, правило — одно в `panel-nav.css`;
+    Enter/Space/Escape/стрелки панельного уровня и прыжки `panel.jump.*` —
+    записи реестра и привязки `binding(...)`, локальных `keydown` в экранах нет
+    (сторож `guard-panel-nav`, ADR `5480424c`). Рамка области-источника
+    палитры (`.ui-source-frame`, `source-frame.ts`) — самостоятельный
+    декоративный слой в подложке диалога, к панельному уровню и каретке не
+    относится и `ui-panel-current` не использует (задача `b6f37215`).
+16. **F6, Ctrl+Tab и Alt+цифры — записи реестра.** Литерал
+    `F6`/`Shift+F6`/`Ctrl+Tab`/`Alt+<цифра>` встречается только в записях
+    реестра (`app.ts`, `lib/action-registry.ts`) и словарях; действия
+    `panel.*` и `tabs.container.*`/`tabs.switch.*` объявлены и привязаны в
+    реестре и контексте (сторожа `guard-keymap-single-point`,
+    `guard-panel-nav`).
 
 ## Каталог компонентов
 
@@ -100,9 +128,13 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
 | `comment.ts` / `comment.css` | `commentShell`, классы `COMMENT_*` | Каркас просмотра/правки комментария: рамка, панель действий, состояния, режим `data-mode` | задача `9cb87c42`, требование `24ca6770` |
 | `splitter.ts` / `splitter.css` | `uiSplitter`, `wireSplitter`, `splitterElement`, `SPLITTER_CLASS` | Разделитель/ресайзер: pointer-drag и гриф; ось/знак/min/max задаёт владелец | задача `50f57b82` |
 | `state.ts` | `select`, `selectMany`, `deepEqual` | Реактивные селекторы поверх store (основа списков) | задача `60fcc702`, требование `628d33ee` |
-| `nav-core.ts` | `NAV_KEY_ACTIONS`, `resolveNavAction`, `nextNavIndex`, `listTargetIndex`, `pickSpatialTarget`, `shouldDrawCurrentFrame`, `isEditingTarget` | **Общее ядро клавиатурной навигации** таблиц и списков: клавиши (включая `←/→` — колонки и `Ctrl+↑/↓` — свёрнутость), границы, Home/End, PgUp/PgDn, отсутствие выделения, выбор пространственной цели, отсечка полей ввода | ADR `fadf99e0`, требование `93115633`, задача `7893e429`, задача `15236418` |
-| `list.ts` | `createListNav` | **Общий компонент списка**: навигация списков (лента «Дневника», библиотека «Публикаций») через ядро; разметку caller рисует keyed-сверкой. `ListNavHandle.handleKey` — программный вход того же обработчика для моста поля поиска | ADR `fadf99e0`, требование `93115633`, задача `7893e429`, ошибка `be095da7` |
-| `search-nav.ts` | `bindSearchNav`, `SearchNavTarget`, `SEARCH_NAV_KEYS`, `SEARCH_NAV_CONTEXT_ID` | **Мост «поле поиска → навигация списка»**: ↑/↓/Enter и `Ctrl+↑/↓` (с модификаторами) из первой строки поиска уходят в `handleKey` штатного списка через общеклиентский диспетчер; своих правил клавиш и локальных `keydown` нет, фокус остаётся в поле. `←/→` намеренно не передаются — каретка поля (решение — карточка моста). Наличие моста у списков с поиском проверяет `guard-list-nav` | требование `11ddd910`, стандарт `b6b2821d`, ошибка `58981cf5`, ADR `fadf99e0`, задача `15236418` |
+| `nav-core.ts` | `NAV_KEY_ACTIONS`, `resolveNavAction`, `nextNavIndex`, `listTargetIndex`, `pickSpatialTarget`, `shouldDrawCurrentFrame`, `isEditingTarget`, `nextCalendarDay`, `CalendarNavAction` | **Общее ядро клавиатурной навигации** таблиц, списков и календарной сетки: клавиши (включая `←/→` — колонки и `Ctrl+↑/↓` — свёрнутость), границы, Home/End, PgUp/PgDn, отсутствие выделения, выбор пространственной цели, отсечка полей ввода; движение каретки календаря — дни стрелками, Home/End — края недели сети, PgUp/PgDn — месяцы с прижатием числа | ADR `fadf99e0`, требование `93115633`, задача `7893e429`, задача `15236418`, требование `6423f147`, задача `fd6aa128` |
+| `list.ts` | `createListNav` | **Общий компонент списка**: навигация списков (лента «Дневника», библиотека «Публикаций») через ядро — ↑/↓, Home/End, PgUp/PgDn, `Ctrl+↑/↓`; разметку caller рисует keyed-сверкой. `ListNavHandle.handleKey` — программный вход того же обработчика для моста поля поиска | ADR `fadf99e0`, требование `93115633`, задача `7893e429`, ошибка `be095da7`, задача `7d3e3818` |
+| `search-nav.ts` | `bindSearchNav`, `SearchNavTarget`, `SEARCH_NAV_KEYS`, `SEARCH_NAV_CONTEXT_ID` | **Мост «поле поиска → навигация списка»**: ↑/↓, Home/End, PgUp/PgDn, Enter и `Ctrl+↑/↓` (с модификаторами) из первой строки поиска уходят в `handleKey` штатного списка через общеклиентский диспетчер; своих правил клавиш и локальных `keydown` нет, фокус остаётся в поле. `←/→` намеренно не передаются — каретка поля (решение — карточка моста). Наличие моста у списков с поиском проверяет `guard-list-nav`, полноту набора — `guard-search-nav-modifiers` | требование `11ddd910`, стандарт `b6b2821d`, ошибка `58981cf5`, ADR `fadf99e0`, задачи `15236418`, `7d3e3818` |
+| `current-element.ts` / `current-element.css` | `registerCaretContainer`, `unregisterCaretContainer`, `setCurrent`, `getCurrent`, `firstCaretKey`, `restoreCaret`, `releaseCaret`, `currentCaret`, `applyCaretFrame`, `clearCaret`, `onCaretChange`, `CARET_FRAME_CLASS`, `currentElementInternals`, типы `Caret*`/`SetCurrentOptions` | **Навигационная каретка — «текущий элемент окна»**: одна позиция `{containerId, key}` на активное окно, две механики контейнера (`roving` tabindex / `aria-activedescendant`), один класс рамки `.ui-caret-frame`, персист позиции per-контейнер колбэками владельца (`ui_state`, L4 / L4+tab), правило двухрамочности через `shouldDrawCurrentFrame`; в `inert`/`aria-hidden`-поддереве (тело свёрнутой панели) рамка не рисуется. Клавиш не заводит — правила в `nav-core.ts`. Зависимости и единственность класса стережёт `guard-caret-module` | ADR `d99c9d78`, element `c2e1a8d5`, требования `0a3a15d4`/`85770e64`/`b369b777`/`e45dfd2a`/`b55a1d87`/`6136196f`/`2699cf7a`/`82b1ab9b`, задачи `5246bd93`/`02a99e32` |
+| `panel-nav.ts` / `panel-nav.css` | `declarePanel`, `removePanel`, `nextPanel`, `prevPanel`, `activePanel`, `canJumpToPanel`, `jumpToPanel`, `panelOrder`, `hasPanels`, `registerFilterPanelsControl`, `filterPanelsJumpAvailable`, `jumpToFilterPanels`, `onPanelEnter`, `panelNavInternals`, классы `UI_PANEL_CLASS`/`UI_PANEL_HEADER_CLASS`, типы `PanelSpec`/`PanelHandle`/`PanelTarget`/`PanelId`/`FilterPanelsControl` | **Панельное дерево рабочего стола** — единственный владелец понятия «панель экрана»: `role="region"` с подписью из i18n, pre-order обход по объявлению (`parentId`) с циклом в пределах экрана, скрытые панели вне обхода (в т.ч. под `.hidden`/`inert`/`aria-hidden`-предком), активная панель — по фокусу (`focusin`), цель входа через каретку `current-element.ts` (текущий элемент → первая строка непустого списка → заголовок → последний узел с фокусом → первый фокусируемый элемент тела, а без объявленного тела — разметки корня → сама панель), заголовок-кнопка (`aria-expanded`/`aria-controls`, Space/Enter) только у сворачиваемых панелей, тело свёрнутой — вне Tab; о программном переходе (F6/Shift+F6) подписчики узнают через `onPanelEnter` — уже после расстановки фокуса. Прямые прыжки `panel.jump.*` (требование `0c1e12f6`, задача `b2238b7c`) входят программно тем же путём, что F6+Enter: `jumpToPanel` (предикат доступности — `canJumpToPanel`), отборы — `jumpToFilterPanels` поверх рукоятки экрана `registerFilterPanelsControl` (`FilterPanelsControl`: `isAvailable`/`show`/`panelId`). Клавиш F6 не перехватывает: действия реестра класса `navigation` в `app.ts`, исполняет `lib/keymap.ts`. Группы/полки/секции панелями не объявляются | ADR `5480424c`, element `af1b8485`, требования `cced8e02`/`dbd411e1`/`7cf92fd8`/`6d842f7c`/`0f4d4571`/`80b15fe0`/`b69d1740`/`3c7e92e6`/`0c1e12f6`, задачи `59271539`/`02a99e32`/`b2238b7c` |
+| `source-frame.ts` / `source-frame.css` | `SOURCE_FRAME_CLASS`, `mountSourceFrame`, `sourceFrameRect`, типы `SourceFrameHandle`/`SourceFrameRect` | **Рамка области-источника** — декоративное кольцо поверх затемнения модального диалога: элемент живёт в подложке диалога между фоном и окном (`z-index: -1`), повторяет прямоугольник запомненного контейнера поверхности, пересчитывается на `resize` окна, `pointer-events: none`, скрыт при нулевой/отсоединённой области. Не панельная рамка (`ui-panel-current`) и не каретка (`.ui-caret-frame`), фокус и клавиши не трогает | ADR «Рамка области-источника палитры команд», задача `b6f37215` |
+| `strip-nav.ts` | `bindStripNav`, тип `StripNavSpec` | **Стрелки горизонтальной полосы кнопок**: ←/→ переводят фокус по кнопкам полосы (без заворота на краях), ↓ на кнопке-меню раскрывает меню штатным кликом; клавиши — записи реестра `STRIP_ACTION_DEFS` (`strip.left`/`strip.right`/`strip.openMenu`), своих `keydown` нет. Меню над полосой читает стрелки само (профиль `keyboard` в `menu.ts`) | задача `02a99e32`, элемент `af1b8485` |
 | `drag-list.ts` / `drag-list.css` | `createDragList`, `dragHandle`, классы `DRAG_*` | **Общий drag-фасад ручного порядка**: сортируемый список поверх `createListNav` — pointer-драг с порогом, клон-призрак, линии вставки, авто-скролл, отмена `Escape` (`cancelOnEscape`) и клавиатурный сдвиг `Alt+↑/↓` (действия ядра `moveUp`/`moveDown`). Группа — «соседи одного родителя»; drag-логика только здесь | задача `d13fd645`, ADR `fadf99e0`, задача `223f7d50` |
 | `drag-tree.ts` / `drag-tree.css` | `createDragTree`, `resolveDragTreeRowTarget`, `DRAG_TREE_OVER_EMPTY_CLASS`, интерфейсы `DragTree*` | **Общий drag-фасад кросс-группового переноса узлов дерева**: pointer-жест с порогом, клон-призрак, авто-скролл, подсветка цели (`before`/`after`/`empty`), `Shift`-признак копирования, отмена `Escape` через `lib/keymap`; цель броска (`groupId`, `index`) резолвит адаптер вызывающего. Нужен там, где контракт `drag-list` («порядок одной группы») недостаточен; цели пересчитываются по точке `pointerup` | задача `31b228f0`, ADR `442e7ff5`, ADR `e538090f` |
 | `keyed-list.ts` | `reconcileKeyed`, `DEFAULT_KEY_ATTR` | Инкрементальная сверка списка по ключу (identity неизменных узлов) | задача `6952c619`, ADR keyed-обновления |
@@ -140,8 +172,10 @@ ADR «Основа lib/ui: готовые Web Components за фасадами»
 прочих экранах (отбор, таблицы, дневник, события, публикации, модалки).
 Потребители берут цвет только цепочкой
 `var(--layer-focus-stripe, var(--focus-accent, var(--accent)))`; мягкий фон
-выделения — `color-mix` от неё. Реестр потребителей и запрет литералов —
-сторож `guard-focus-color-consumers`.
+выделения — `color-mix` от неё. Кольца экранов (в том числе рамка
+навигационной каретки `.ui-caret-frame`) — цепочкой
+`var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)))`.
+Реестр потребителей и запрет литералов — сторож `guard-focus-color-consumers`.
 
 **Шкалы оформления** (требование `0dddd939`, сторож `guard-ui-tokens`):
 
@@ -191,4 +225,12 @@ CSS фасадов. Порядок внутри `register.ts` значим (см
 `guard-ui-discoverability`, `guard-ui-hit-area`, `guard-ui-container`,
 `guard-ui-tokens`, `guard-ui-theme-tokens`, `guard-ui-user-tokens`, `guard-ui-i18n`,
 `guard-ui-licenses`, `guard-ui-dialog`, `guard-ui-icons`, `guard-keyed-lists`,
-`guard-list-nav`, `guard-drag-channel`.
+`guard-list-nav`, `guard-drag-channel`, `guard-caret-module` (навигационная
+каретка: зависимости модуля `current-element.ts`, отсутствие перехвата клавиш,
+единственность класса `.ui-caret-frame`), `guard-nav-caret` (единственный
+владелец контейнера каретки и `aria-activedescendant`, курсорная рамка только
+у карты и дерева), `guard-panel-nav` (регион и подпись панели, рамка панельного
+уровня, клавиши панельного уровня и прыжки — только реестр), `guard-screen-panels`
+(объявление и снятие панелей экранов), `guard-keymap-single-point` (F6/Shift+F6,
+Ctrl+Tab и Alt+цифры — записи реестра; Space/Enter на заголовке панели и группы —
+через диспетчер/элемент-scoped обработчик).

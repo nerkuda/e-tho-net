@@ -184,8 +184,9 @@ export function averageWallpaperColor(luminance: number): [number, number, numbe
  * Считается ОТ ФАКТА, а не обратным ходом из плотности тинта: `imageLuminance` —
  * средняя светлота картинки из её метаданных (`meta.avg_luminance`, считается по
  * пикселям в `lib/wallpaper-image.ts`), `tint` — та самая CSS-переменная вуали,
- * которую рисует браузер (плотность уже включает множитель слоя
- * `WALLPAPER_TINT_LAYER_FACTOR` и округление до сотых). Обратный ход из α ошибался
+ * которую рисует браузер (её ЦВЕТ, а не цвет `base`: в слое это исходный цвет
+ * пользователя — требование ef8112b0, ошибка 9438dd11; плотность уже включает
+ * множитель слоя `WALLPAPER_TINT_LAYER_FACTOR` и округление до сотых). Обратный ход из α ошибался
  * до 0.51 по светлоте в упоре α и не знал про множитель слоя — отсюда провал
  * гарантии 3 : 1 у видимой полосы (дефект круга 2: чёрная картинка под светлым
  * слоем давала фактическую подложку rgb(61, 61, 61) и полосу 1.72 : 1).
@@ -199,14 +200,44 @@ export function wallpaperBackdrop(
   imageLuminance: number | null,
 ): string | null {
   const rgb = parseCssColor(base);
+  // Цвет вуали — из самой CSS-строки тинта: у слоя это исходный цвет
+  // пользователя, а не фактический (адаптированный) фон (ef8112b0, 9438dd11).
+  const veil = tint === null ? null : parseCssColor(tint);
   const alpha = tint === null ? null : parseAlpha(tint);
-  if (rgb === null || alpha === null || imageLuminance === null) return null;
+  if (rgb === null || veil === null || alpha === null || imageLuminance === null) return null;
   if (!Number.isFinite(imageLuminance)) return null;
-  return hexOf(mixColors(rgb, averageWallpaperColor(imageLuminance), alpha));
+  return hexOf(mixColors(veil, averageWallpaperColor(imageLuminance), alpha));
 }
+
+/**
+ * Видимая подложка ЭКРАНА с фоновой картинкой: полупрозрачная вуаль
+ * `--wallpaper-screen-tint` (цвет фона слоя/темы, плотность
+ * `wallpaperScreenTintAlpha`) над поверхностью экрана. Экранные кольца фокуса
+ * (`--layer-focus-ring-screen`) стоят на строках списков и панелях, поэтому их
+ * контраст обязан считаться против этой подложки, а не против чистого
+ * `--surface`/`--surface-2` (задача 0dbe8af0, замечание заказчика №9).
+ *
+ * `tint` — та же CSS-строка `rgba(...)`, которую выставляет
+ * `canvas/wallpaper.ts`; `null` — вуали нет (картинка снята или цвета не
+ * разобраны) — подложка равна поверхности. `null` в результате — поверхность
+ * не разобрана (адаптация не выполняется, действуют фолбэки CSS).
+ */
+export function wallpaperScreenBackdrop(surface: string, tint: string | null): string | null {
+  const rgb = parseCssColor(surface);
+  if (rgb === null) return null;
+  if (tint === null) return hexOf(rgb);
+  const alpha = parseAlpha(tint);
+  if (alpha === null) return null;
+  const veil = parseCssColor(tint);
+  if (veil === null) return null;
+  return hexOf(mixColors(veil, rgb, alpha));
+}
+
 /**
  * Итоговая подложка холста: с картинкой — композит «тинт над картинкой»
- * ({@link wallpaperBackdrop}), без картинки — цвет фона. `imageLuminance` —
+ * (тинт берёт СВОЙ цвет из CSS-строки, поэтому в слое это исходный цвет
+ * пользователя, а не адаптированный фон; ошибка 9438dd11), без картинки —
+ * цвет фона. `imageLuminance` —
  * средняя светлота картинки из метаданных (`null` без картинки). `null` в
  * результате — цвет фона не разобран (адаптация не выполняется, действуют
  * фолбэки CSS).

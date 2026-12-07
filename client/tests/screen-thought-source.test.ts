@@ -17,7 +17,9 @@ import { afterEach, describe, it } from 'node:test';
 import {
   resolveThoughtCopyTarget,
   screenThoughtSource,
+  screenThoughtTitle,
   setScreenThoughtSource,
+  setScreenThoughtTitle,
 } from '../src/renderer/lib/screen-thought-source.js';
 
 describe('resolveThoughtCopyTarget — bug 00275531', () => {
@@ -69,5 +71,19 @@ describe('screenThoughtSource registry', () => {
     assert.equal(screenThoughtSource('structures')?.(), 'x1');
     setScreenThoughtSource('structures', null);
     assert.equal(screenThoughtSource('structures'), undefined);
+  });
+});
+
+describe('screenThoughtTitle registry (ошибка 4c0204f6)', () => {
+  afterEach(() => setScreenThoughtTitle('structures', null));
+
+  it('имя берётся у геттера ТЕКУЩЕГО вида; неизвестное — null', () => {
+    assert.equal(screenThoughtTitle('structures', 'id-1'), null, 'вид ничего не регистрировал');
+    setScreenThoughtTitle('structures', (id) => (id === 'id-1' ? 'Имя из дерева' : null));
+    assert.equal(screenThoughtTitle('structures', 'id-1'), 'Имя из дерева');
+    assert.equal(screenThoughtTitle('structures', 'id-2'), null, 'мысль вне загруженных строк');
+    assert.equal(screenThoughtTitle('map', 'id-1'), null, 'геттер другого вида не применяется');
+    setScreenThoughtTitle('structures', null);
+    assert.equal(screenThoughtTitle('structures', 'id-1'), null, 'регистрация снята');
   });
 });

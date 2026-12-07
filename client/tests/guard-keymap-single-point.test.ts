@@ -16,13 +16,26 @@
  *
  * Категории инвентаря:
  *  - `boundary`   — вне границ задачи fd3d84f4 (каталог `editor/**`).
- *  - `mechanism`  — механизм диспетчера (заморожен) физически не выражает
- *                   событие: capture-фаза (порядок обгона `defaultPrevented`),
- *                   событие без не-модификаторной клавиши (`Ctrl`-press),
- *                   `keyup`, element-scoped `stopPropagation`.
  *  - `element`    — клавиатурный контракт WAI-ARIA самого виджета: событие
  *                   принадлежит его фокусируемому элементу и обрабатывается на
  *                   нём (кандидат на миграцию в волнах fd3d84f4).
+ *  - `mechanism`  — временный capture-слушатель записи сочетания: принимает
+ *                   ЛЮБОЕ нажатие (включая `Tab`) и не выражается списком
+ *                   привязок диспетчера. Единственное исключение, разрешённое
+ *                   задачами 1a12f11f и 103d39f5 (ADR 858243b5, задача
+ *                   665c4cca); запись обязана существовать только в режиме
+ *                   «нажми сочетание».
+ *
+ * Прежняя категория `mechanism` («диспетчер физически не выражает событие»)
+ * закрыта задачей 103d39f5: capture-фаза, `keyup` и модификатор-онли жесты
+ * выражены моделью привязки (`phase`, `event`, `gesture`), а локальные
+ * слушатели механик переведены в контексты диспетчера. Новая запись
+ * `mechanism` СВЕРХ разрешённой записи записи сочетания — повод расширять
+ * модель диспетчера, а не белый список.
+ *
+ * `keyup` проверяется тем же способом, что и `keydown` (хвост верификации
+ * acb882ac): собственный инвентарь и счётчик диспетчера. Диспетчер держит по
+ * слушателю на каждую пару «тип × фаза» — 2 `keydown` и 2 `keyup`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -32,6 +45,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { stripSourceComments } from './guard-helpers.js';
+
 const RENDERER_ROOT = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 const KEYMAP_REL = 'lib/keymap.ts';
 
@@ -39,9 +54,26 @@ const KEYMAP_REL = 'lib/keymap.ts';
 interface LegacyKeydownSite {
   file: string;
   count: number;
-  category: 'boundary' | 'mechanism' | 'element';
+  /** Категория записи: `mechanism` — только временная запись сочетания. */
+  category: 'boundary' | 'element' | 'mechanism';
   reason: string;
 }
+
+/** Легаси-место `keyup` вне диспетчера: путь, число слушателей и обоснование. */
+interface LegacyKeyupSite {
+  file: string;
+  count: number;
+  reason: string;
+}
+
+/**
+ * Единственная разрешённая `mechanism`-запись (задача 665c4cca, ADR 858243b5):
+ * файл временного capture-слушателя записи сочетания и константа обоснования.
+ * Категория `mechanism` в любом другом файле — красный тест: расширять модель
+ * диспетчера, а не белый список.
+ */
+const CAPTURE_LISTENER_FILE = 'lib/shortcut-editor.ts';
+const CAPTURE_LISTENER_REASON = 'временный capture-слушатель записи сочетания';
 
 /**
  * Инвентарь легаси-мест на момент постановки задачи fd3d84f4. Белый список —
@@ -54,19 +86,8 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     file: 'editor/value-editor.ts',
     count: 4,
     category: 'boundary',
-    reason: 'Поля-редакторы значений (CM6/keymap.of, чипы, облачка связей) — задача явно исключает editor/**.',
-  },
-  {
-    file: 'editor/editor.ts',
-    count: 2,
-    category: 'boundary',
-    reason: 'Заголовок и синонимы карточки мысли (CM6-расширения поля) — задача исключает editor/**.',
-  },
-  {
-    file: 'editor/publication-card.ts',
-    count: 1,
-    category: 'boundary',
-    reason: 'Заголовок карточки публикации — задача исключает editor/**.',
+    reason:
+      'Поля-редакторы значений (CM6/keymap.of, чипы, облачка связей) — задача явно исключает editor/**.',
   },
   {
     file: 'editor/mini-graph.ts',
@@ -87,83 +108,77 @@ const LEGACY_KEYDOWN_SITES: readonly LegacyKeydownSite[] = [
     reason:
       'Shift+F10 на фокусируемой ячейке имени строки свойства открывает контекстное меню строки (требование 53701739): клавиатурный контракт WAI-ARIA самого элемента, событие приходит на ячейку с фокусом.',
   },
-  {
-    file: 'editor/comment-hotkeys-dialog.ts',
-    count: 1,
-    category: 'boundary',
-    reason: 'Capture-перехват нажатия для записи сочетания — задача исключает editor/**.',
-  },
-  {
-    file: 'editor/task-row-editor.ts',
-    count: 1,
-    category: 'boundary',
-    reason:
-      'Ctrl+Enter сохранения строки задачи перехватывается в capture-фазе на корне поля — жест обязан обогнать keymap CM6 (п.1 ТЗ 2026-11-18). Каталог editor/** вне границ fd3d84f4.',
-  },
 
-  // --- mechanism: механизм диспетчера не выражает событие -------------------
+  // --- mechanism: единственное разрешённое исключение ----------------------
   {
-    file: 'lib/dialog.ts',
-    count: 7,
-    category: 'mechanism',
-    reason:
-      'Каркас модального диалога: capture-Escape стопки (уступает верхнему слою через реестр `lib/keymap.ts`), Ctrl+Enter/Shift+Enter/Ctrl+Shift+Enter, focus-trap Tab, стрелки по кнопкам. Порядок задаёт capture-фаза и обгон через defaultPrevented; диспетчер — один bubble-слушатель на window и не выражает capture/стопку.',
-  },
-  {
-    file: 'lib/menu.ts',
+    file: CAPTURE_LISTENER_FILE,
     count: 1,
     category: 'mechanism',
-    reason:
-      'Capture-Escape меню: должен опередить редактор под меню (CM6 гасит Escape раньше bubble-диспетчера). Чьё это нажатие, решает реестр слоёв диспетчера — `handleEscape` (ошибка 9ff6b606).',
-  },
-  {
-    file: 'lib/suggest-dropdown.ts',
-    count: 3,
-    category: 'mechanism',
-    reason:
-      'Capture-Escape выпадашки (оконный слушатель; должен опередить редактор поля) плюс element-scoped обработчики поля ввода (↑/↓, Enter, Tab, ←/→). Приоритет Escape решает реестр слоёв диспетчера — `handleEscape`.',
-  },
-  {
-    file: 'screens/publications/workspace.ts',
-    count: 2,
-    category: 'mechanism',
-    reason: 'Capture-слушатель на docHost документа публикации плюс document-слушатель.',
-  },
-  {
-    file: 'lib/hover-preview.ts',
-    count: 1,
-    category: 'mechanism',
-    reason:
-      'Глобальный жест предпросмотра: `Escape`/нажатие `Ctrl` БЕЗ не-модификаторной клавиши (у диспетчера такое событие не даёт ни одного сочетания) плюс парный `keyup`.',
-  },
-  {
-    file: 'lib/image-zoom.ts',
-    count: 1,
-    category: 'mechanism',
-    reason:
-      'Глобальный жест лупы: `Escape` показанной лупы (через `handleEscape` реестра слоёв диспетчера — приоритет верхнего слоя) и нажатие `Ctrl` БЕЗ не-модификаторной клавиши (у диспетчера такое событие не даёт ни одного сочетания) + парный `keyup`.',
-  },
-  {
-    file: 'lib/month-calendar.ts',
-    count: 1,
-    category: 'mechanism',
-    reason:
-      'Capture-Escape поля года (`window`, capture-фаза): должен обогнать capture-Escape каркаса диалога, зарегистрированный позже, и погасить нажатие до него. Диспетчер — один bubble-слушатель на window и capture-порядок не выражает. Поле года (Enter/Escape) переведено на диспетчер (волна 2).',
+    reason: `${CAPTURE_LISTENER_REASON} (ADR 858243b5, задача 665c4cca): существует только в режиме «нажми сочетание» и снимается при назначении, отмене и закрытии диалога; запись принимает любое нажатие, включая Tab, и не выражается списком привязок диспетчера.`,
   },
 
   // --- element: клавиатурный контракт самого виджета ------------------------
   {
-    file: 'lib/filter-tree.ts',
+    file: 'lib/suggest-dropdown.ts',
     count: 1,
     category: 'element',
     reason:
-      'Клавиатурный контракт выпадающего списка редактора отбора (требование заказчика 2026-10-13: стрелки ↑/↓ и Enter в поле живого поиска/по списку): событие принадлежит корню списка ВНУТРИ поповера (element-scoped, гасится до внешних обработчиков) — у диспетчера нет контекста для списка внутри уже открытого поповера.',
+      'Клавиатура поля ввода выпадашки (↑/↓, Enter, Tab/Shift+Tab, ←/→) — событие принадлежит фокусируемому полю; оконный capture-Escape переведён в контекст диспетчера (задача 103d39f5).',
+  },
+  {
+    file: 'editor/wiki-link.ts',
+    count: 1,
+    category: 'element',
+    reason:
+      'Enter/Space на фокусируемой wiki-ссылке и date-чипе в просмотре комментария (требование b0be323e, задача edf978c4): событие принадлежит самому элементу, действие — то же, что клик.',
+  },
+  {
+    file: 'editor/mentions-annotate.ts',
+    count: 1,
+    category: 'element',
+    reason:
+      'Enter/Space на фокусируемом авто-упоминании (требование b0be323e, задача edf978c4): событие принадлежит самому элементу, открывает то же меню упоминания, что клик.',
+  },
+  {
+    file: 'lib/filter-tree.ts',
+    count: 2,
+    category: 'element',
+    reason:
+      'Клавиатурный контракт выпадающего списка редактора отбора (требование заказчика 2026-10-13: стрелки ↑/↓ и Enter в поле живого поиска/по списку): событие принадлежит корню списка ВНУТРИ поповера (element-scoped, гасится до внешних обработчиков) — у диспетчера нет контекста для списка внутри уже открытого поповера. Вторая точка — Enter/Space на фокусируемой фразе диагностики (требование b0be323e, задача edf978c4): событие на самой фразе, действие = её клик.',
+  },
+  {
+    file: 'lib/ui/collapsible.ts',
+    count: 1,
+    category: 'element',
+    reason:
+      'Space/Enter и Ctrl+↑/↓ на заголовке disclosure (WAI-ARIA button, требование 0f4d4571, стандарт b6b2821d): заголовок ПАНЕЛИ (F6) и заголовок ГРУППЫ редактора — фокусируемая кнопка, событие принадлежит ей и обрабатывается на ней; F6/Shift+F6 и Enter/Space/Ctrl+↑↓ панельного уровня — действия реестра, исполняет диспетчер, а не модуль (заголовок панели передаёт Ctrl+↑↓ диспетчеру, у группы — собственные).',
+  },
+  {
+    file: 'lib/thought-cloud.ts',
+    count: 1,
+    category: 'element',
+    reason:
+      'Enter/Space и Ctrl+Enter на облачке мысли (требование 0d64d860): клавиатурный жест объявлен в самом компоненте (`wireCloudGestures`), событие принадлежит фокусируемому узлу-кнопке и обрабатывается на нём (element-scoped, гасится до внешних обработчиков); полосы активацию не дублируют — атрибут `data-cloud-keys` в `strip-nav`.',
   },
 ];
+
+/**
+ * Инвентарь `keyup`-слушателей вне диспетчера (хвост верификации acb882ac).
+ *
+ * `keyup` выражается моделью привязки (`event: 'keyup'` записи действия или
+ * привязки), поэтому собственный слушатель отпускания клавиши вне
+ * `lib/keymap.ts` — такой же обход диспетчера, как локальный `keydown`. Список
+ * пуст: законных мест сейчас нет. Появилось — запись с обоснованием и точным
+ * числом; список обязан сокращаться, устаревшая запись краснит сторож.
+ */
+const LEGACY_KEYUP_SITES: readonly LegacyKeyupSite[] = [];
 
 /** Установка keydown-слушателя: `addEventListener('keydown'` и
  *  `addEventListener?.('keydown'` (optional-chaining у `lib/ui/drag-list`). */
 const KEYDOWN_INSTALL_RE = /addEventListener\??\.?\(\s*['"]keydown['"]/g;
+
+/** Установка keyup-слушателя (`installKeymap`, пара «тип × фаза» — задача acb882ac). */
+const KEYUP_INSTALL_RE = /addEventListener\??\.?\(\s*['"]keyup['"]/g;
 
 /** Рекурсивно собирает `.ts`-файлы под каталогом (posix-пути от корня). */
 function collectTsFiles(dir: string, base = ''): string[] {
@@ -182,19 +197,63 @@ function countKeydownListeners(source: string): number {
   return source.match(KEYDOWN_INSTALL_RE)?.length ?? 0;
 }
 
+/** Число установок keyup-слушателя в исходнике. */
+function countKeyupListeners(source: string): number {
+  return source.match(KEYUP_INSTALL_RE)?.length ?? 0;
+}
+
+/** Установки слушателя одного типа с capture-флагом (`true` или `{ capture: true }`). */
+function countCaptureListeners(source: string, type: 'keydown' | 'keyup'): number {
+  const re = new RegExp(
+    `addEventListener\\??\\.?\\(\\s*['"]${type}['"][^)]*?,\\s*(?:true|\\{\\s*capture:\\s*true\\s*\\})\\s*\\)`,
+    'g',
+  );
+  return source.match(re)?.length ?? 0;
+}
+
 const FILES = collectTsFiles(RENDERER_ROOT);
-const SOURCES = new Map(FILES.map((rel) => [rel, fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')]));
+const SOURCES = new Map(
+  FILES.map((rel) => [rel, fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8')]),
+);
 
 describe('сторож: единственная точка перехвата keydown в клиенте', () => {
-  it('диспетчер владеет единственным слушателем keydown', () => {
+  it('диспетчер владеет по одному слушателю на пару «тип × фаза»', () => {
     const keymap = SOURCES.get(KEYMAP_REL);
     assert.ok(keymap !== undefined, `есть ${KEYMAP_REL}`);
-    assert.equal(
-      countKeydownListeners(keymap),
-      1,
-      'lib/keymap.ts — единственное место установки keydown-слушателя диспетчера',
-    );
+    // Расширенный диспетчер (задача acb882ac): capture-фаза и keyup не
+    // выражались одним bubble-слушателем. Счётчики проверяются по факту, по
+    // каждой паре отдельно: лишний слушатель, потерянная capture-фаза или
+    // второй bubble-слушатель в диспетчере так же краснят сторож, как и
+    // локальный перехват вне инвентаря.
+    const pairs: ReadonlyArray<readonly ['keydown' | 'keyup', number]> = [
+      ['keydown', countKeydownListeners(keymap)],
+      ['keyup', countKeyupListeners(keymap)],
+    ];
+    for (const [type, total] of pairs) {
+      assert.equal(total, 2, `lib/keymap.ts — ${type}: ровно два слушателя (capture + bubble)`);
+      assert.equal(
+        countCaptureListeners(keymap, type),
+        1,
+        `lib/keymap.ts — ${type}: один capture-слушатель`,
+      );
+      assert.equal(
+        total - countCaptureListeners(keymap, type),
+        1,
+        `lib/keymap.ts — ${type}: один bubble-слушатель`,
+      );
+    }
     assert.ok(keymap.includes('installKeymap'), 'диспетчер выставляет installKeymap');
+  });
+
+  it('счётчик фаз отличает capture-слушатель от bubble-слушателя', () => {
+    const probe = [
+      "target.addEventListener('keydown', onKeydownCapture, true);",
+      "target.addEventListener('keydown', onKeydownBubble);",
+      "target.addEventListener('keyup', onKeyupCapture, { capture: true });",
+    ].join('\n');
+    assert.equal(countCaptureListeners(probe, 'keydown'), 1, 'boolean-флаг capture');
+    assert.equal(countCaptureListeners(probe, 'keyup'), 1, 'объект опций capture');
+    assert.equal(countKeydownListeners(probe) - countCaptureListeners(probe, 'keydown'), 1);
   });
 
   it('вне инвентаря нет ни одного локального слушателя keydown', () => {
@@ -241,11 +300,67 @@ describe('сторож: единственная точка перехвата k
   it('каждая запись инвентаря обоснована', () => {
     for (const site of LEGACY_KEYDOWN_SITES) {
       assert.ok(site.reason.trim().length > 0, `${site.file}: обоснование не пустое`);
+      // `mechanism` разрешена только как временная запись сочетания
+      // (задачи 1a12f11f, 103d39f5); прочие механизмы — вне набора.
       assert.ok(
-        ['boundary', 'mechanism', 'element'].includes(site.category),
+        (['boundary', 'element', 'mechanism'] as readonly string[]).includes(site.category),
         `${site.file}: категория из набора`,
       );
     }
+  });
+
+  it('категория mechanism — только у временного capture-слушателя записи сочетания', () => {
+    // Ужесточение по вердикту 665c4cca: прежняя проверка видела лишь вхождение
+    // категории в набор, поэтому `boundary` → `mechanism` в чужом файле
+    // оставался зелёным. Теперь категория привязана к файлу и константе
+    // обоснования (ADR 858243b5, задача 665c4cca).
+    const mechanisms = LEGACY_KEYDOWN_SITES.filter((site) => site.category === 'mechanism');
+    assert.equal(mechanisms.length, 1, 'ровно одна mechanism-запись — запись сочетания');
+    const [capture] = mechanisms as [LegacyKeydownSite];
+    assert.equal(
+      capture.file,
+      CAPTURE_LISTENER_FILE,
+      `mechanism разрешена только ${CAPTURE_LISTENER_FILE}`,
+    );
+    assert.ok(
+      capture.reason.startsWith(CAPTURE_LISTENER_REASON),
+      `обоснование начинается с константы «${CAPTURE_LISTENER_REASON}»`,
+    );
+    const source = SOURCES.get(capture.file);
+    assert.ok(source !== undefined, `есть ${capture.file}`);
+    assert.equal(
+      countCaptureListeners(source, 'keydown'),
+      capture.count,
+      'установок capture-keydown ровно столько, сколько в инвентаре',
+    );
+    assert.ok(
+      source.includes("window.removeEventListener('keydown', onCaptureKey, true)"),
+      'слушатель снимается тем же обработчиком',
+    );
+  });
+
+  it('поля с действиями реестра не держат литеральных жестов (задача cd8aac0d)', () => {
+    // Заголовок/синонимы мысли, заголовок публикации и строка задачи переведены
+    // на записи реестра (`FIELD_ACTION_DEFS`): сочетание живёт в данных, поле
+    // только привязывает обработчик. Литеральная проверка `key` в этих файлах —
+    // возврат «невидимой» обработки мимо реестра.
+    const FIELD_GESTURE_MODULES: readonly string[] = [
+      'editor/editor.ts',
+      'editor/publication-card.ts',
+      'editor/task-row-editor.ts',
+    ];
+    const offenders: string[] = [];
+    for (const rel of FIELD_GESTURE_MODULES) {
+      const source = SOURCES.get(rel);
+      if (source === undefined) {
+        offenders.push(`${rel}: файла нет — обнови список полей с действиями`);
+        continue;
+      }
+      if (/\.key\s*===\s*['"](?:Enter|Escape)['"]/.test(source)) {
+        offenders.push(`${rel}: литеральный жест вместо записи реестра`);
+      }
+    }
+    assert.deepEqual(offenders, [], offenders.join('; '));
   });
 
   it('app.ts не заводит собственный слушатель keydown', () => {
@@ -264,6 +379,65 @@ describe('сторож: единственная точка перехвата k
     const main = SOURCES.get('main.ts');
     assert.ok(main !== undefined, 'есть main.ts');
     assert.ok(main.includes('initKeyboard()'), 'main.ts вызывает initKeyboard');
+  });
+});
+
+describe('сторож: keyup — тоже только через диспетчер (хвост верификации acb882ac)', () => {
+  it('вне инвентаря нет ни одного локального слушателя keyup', () => {
+    const listed = new Map(LEGACY_KEYUP_SITES.map((site) => [site.file, site]));
+    const offenders: string[] = [];
+    for (const [rel, source] of SOURCES) {
+      if (rel === KEYMAP_REL) continue;
+      const count = countKeyupListeners(source);
+      const entry = listed.get(rel);
+      if (entry === undefined) {
+        if (count > 0) offenders.push(`${rel} (${count} шт.)`);
+        continue;
+      }
+      if (count !== entry.count) {
+        offenders.push(
+          `${rel}: в инвентаре ${entry.count}, в коде ${count} — обнови инвентарь ` +
+            '(переведённый слушатель из списка убирают, новый — не добавляют)',
+        );
+      }
+    }
+    assert.deepEqual(
+      offenders,
+      [],
+      `отпускание клавиши выражается привязкой event: 'keyup'; белый список: ${offenders.join('; ')}`,
+    );
+  });
+
+  it('в инвентаре нет устаревших записей', () => {
+    const stale: string[] = [];
+    for (const site of LEGACY_KEYUP_SITES) {
+      const source = SOURCES.get(site.file);
+      if (source === undefined) {
+        stale.push(`${site.file}: файла нет`);
+        continue;
+      }
+      if (countKeyupListeners(source) === 0) {
+        stale.push(`${site.file}: слушателей не осталось — убери из инвентаря`);
+      }
+    }
+    assert.deepEqual(stale, [], `устаревшие записи белого списка: ${stale.join('; ')}`);
+  });
+
+  it('каждая запись инвентаря keyup обоснована', () => {
+    for (const site of LEGACY_KEYUP_SITES) {
+      assert.ok(site.reason.trim().length > 0, `${site.file}: обоснование не пустое`);
+      assert.ok(site.count > 0, `${site.file}: число слушателей положительное`);
+    }
+  });
+
+  it('счётчик keyup видит установку слушателя и не считает keydown', () => {
+    const probe = [
+      "target.addEventListener('keyup', onKeyupBubble);",
+      "target.addEventListener?.('keyup', onKeyupCapture, true);",
+      "target.addEventListener('keydown', onKeydown);",
+    ].join('\n');
+    assert.equal(countKeyupListeners(probe), 2, 'два keyup-слушателя, keydown не в счёт');
+    assert.equal(countKeydownListeners(probe), 1);
   });
 });
 
@@ -289,8 +463,12 @@ const ESCAPE_OVERLAY_MODULES: readonly string[] = [
   'lib/ui/popover.ts',
   'lib/suggest-dropdown.ts',
   'lib/image-zoom.ts',
+  'lib/month-calendar.ts',
   'editor/comment-search.ts',
   'editor/markdown-field.ts',
+  // Слои экранов (требование a5ebf4f1, задача e320c0ad): пикер сети и меню
+  // переполнения вкладок ▾N закрываются тем же реестром, что меню и диалоги.
+  'screens/tabs/picker.ts',
 ];
 
 describe('сторож: слои Escape — в общем диспетчере (ADR b420b08c)', () => {
@@ -350,6 +528,111 @@ describe('сторож: слои Escape — в общем диспетчере (
       offenders,
       [],
       'приоритет Escape разрешает только lib/keymap.ts (ADR b420b08c)',
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Ctrl+Tab и Alt+цифры — только записи реестра (задача f7a733e6).
+ *
+ * Правила, которых не было в этом стороже:
+ *  • литерал готового сочетания `Ctrl+Tab`/`Ctrl+Shift+Tab`/`Alt+<цифра>`
+ *    встречается только в записях реестра (`app.ts`, `lib/action-registry.ts`):
+ *    сравнение `event.key === 'Ctrl+Tab'` в экране — перехват мимо реестра;
+ *  • идентификаторы действий `tabs.container.*`/`tabs.switch.*` объявлены и
+ *    привязаны только в реестре `app.ts` и контексте `lib/tab-containers.ts`.
+ *
+ * Сам перехват мимо реестра невозможен без локального `keydown`-слушателя —
+ * это держит основная проверка инвентаря выше (белый список закрыт). Здесь
+ * закрывается вторая лазейка: обработчик, который ловит сочетание по строке
+ * клавиши на уже разрешённом слушателе.
+ * ------------------------------------------------------------------ */
+
+/** Готовое сочетание как литерал: `'Ctrl+Tab'`, `'Alt+3'`, `'Ctrl+Shift+Tab'`. */
+const TAB_CHORD_LITERAL = /['"`](?:Ctrl\+Shift\+Tab|Ctrl\+Tab|Alt\+[1-9])['"`]/;
+
+/** Файлы записей реестра: здесь литерал сочетания — объявление, не перехват. */
+const TAB_CHORD_REGISTRY_FILES = new Set(['app.ts', 'lib/action-registry.ts']);
+
+/** Нарушения правила «литерал Ctrl+Tab/Alt+цифры — только запись реестра». */
+function tabChordLiteralProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, source] of sources) {
+    if (TAB_CHORD_REGISTRY_FILES.has(rel)) continue;
+    if (TAB_CHORD_LITERAL.test(stripSourceComments(source))) {
+      problems.push(`${rel}: литерал Ctrl+Tab/Alt+цифры вне записи реестра`);
+    }
+  }
+  return problems;
+}
+
+/** Действия навигации по вкладкам: id в объявлении реестра или привязке контекста. */
+const TAB_ACTION_ID =
+  /(?:id\s*:\s*|binding\(\s*)[`'"](tabs\.(?:container|switch)\.[A-Za-z0-9.${} +]+)[`'"]/g;
+
+/** Файлы, где живут записи и привязки вкладок: реестр и контекст. */
+const TAB_ACTION_FILES = new Set(['app.ts', 'lib/tab-containers.ts']);
+
+/** Нарушения правила «действия вкладок — только реестр и контекст». */
+function tabActionOwnerProblems(sources: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [rel, source] of sources) {
+    if (TAB_ACTION_FILES.has(rel)) continue;
+    for (const match of stripSourceComments(source).matchAll(TAB_ACTION_ID)) {
+      problems.push(
+        `${rel}: действие ${match[1]!} — только реестр app.ts и контекст tab-containers`,
+      );
+    }
+  }
+  return problems;
+}
+
+describe('сторож: Ctrl+Tab и Alt+цифры — только записи реестра', () => {
+  it('литерал сочетания живёт только в записях реестра', () => {
+    const problems = tabChordLiteralProblems(SOURCES);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('действия вкладок объявлены и привязаны в реестре и контексте', () => {
+    const problems = tabActionOwnerProblems(SOURCES);
+    assert.deepEqual(problems, [], problems.join('\n'));
+  });
+
+  it('детекторы краснеют на ручном перехвате сочетания и на втором объявлении действия', () => {
+    assert.deepEqual(
+      tabChordLiteralProblems(
+        new Map([
+          ['app.ts', "defaultChords: ['Ctrl+Tab'],"],
+          ['lib/action-registry.ts', "['tabs.switch.next', 'Ctrl+Shift+Tab'],"],
+        ]),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      tabChordLiteralProblems(
+        new Map([['screens/evil.ts', "if (event.key === 'Ctrl+Tab') cycle();"]]),
+      ),
+      ['screens/evil.ts: литерал Ctrl+Tab/Alt+цифры вне записи реестра'],
+    );
+    assert.deepEqual(
+      tabChordLiteralProblems(new Map([['screens/evil.ts', "if (e.key === 'Alt+3') pick(3);"]])),
+      ['screens/evil.ts: литерал Ctrl+Tab/Alt+цифры вне записи реестра'],
+    );
+
+    assert.deepEqual(
+      tabActionOwnerProblems(
+        new Map([
+          ['app.ts', 'id: `tabs.container.${slot + 1}`,'],
+          ['lib/tab-containers.ts', 'binding(`tabs.container.${slot + 1}`, run),'],
+        ]),
+      ),
+      [],
+    );
+    assert.deepEqual(
+      tabActionOwnerProblems(new Map([['screens/evil.ts', "binding('tabs.switch.next', run),"]])),
+      [
+        'screens/evil.ts: действие tabs.switch.next — только реестр app.ts и контекст tab-containers',
+      ],
     );
   });
 });

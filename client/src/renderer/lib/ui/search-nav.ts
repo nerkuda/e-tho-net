@@ -8,13 +8,20 @@
  * на фокусе самого списка — стрелки и Enter в поле поиска молча пропадали
  * (ошибка 58981cf5: «в пикере свойств нет клавиатурной навигации»).
  *
- * **Что здесь.** Только ПЕРЕДАЧА нажатий: ↑/↓/Enter из поля поиска уходят в
- * штатный обработчик списка ({@link SearchNavTarget.handleKey}) без второго
- * разбора клавиш и без собственных правил границ/активации — они остаются в
- * `nav-core`/фасаде (стандарт b6b2821d, ADR fadf99e0). Фокус остаётся в поле
+ * **Что здесь.** Только ПЕРЕДАЧА нажатий: полный клавиатурный набор списка
+ * (↑/↓, Home/End, PgUp/PgDn, Enter) из поля поиска уходит в штатный обработчик
+ * списка ({@link SearchNavTarget.handleKey}) без второго разбора клавиш и без
+ * собственных правил границ/активации — они остаются в `nav-core`/фасаде
+ * (стандарт b6b2821d, ADR fadf99e0, задача 7d3e3818). Фокус остаётся в поле
  * поиска: набор запроса продолжается, а выделение и прокрутка списка видны.
  * Escape и прочие клавиши не перехватываются — ими распоряжаются поле и
  * каркас диалога.
+ *
+ * **Home/End и PgUp/PgDn (решение задачи 7d3e3818 по замечанию на срезе
+ * элемента 2b84929e).** Эти клавиши передаются списку: из первой строки
+ * поиска пользователь получает весь набор навигации списка — в том числе в
+ * диалогах, где список один и фокус постоянно живёт в поиске. В однострочном
+ * поле они не правят текст запроса; ←/→ по-прежнему остаются каретке.
  *
  * **←/→ и Ctrl+↑/↓ (решение задачи 15236418, для карточки компонента).**
  * ←/→ НЕ передаются: в поле поиска это клавиши каретки, и перехват ломал бы
@@ -36,25 +43,37 @@
  * общего механизма списков, его наличие проверяет сторож `guard-list-nav`.
  */
 
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 import type { NavKeyModifiers } from './nav-core.js';
 
 /** Идентификатор контекста моста — один на клиент. */
 export const SEARCH_NAV_CONTEXT_ID = 'list-search-nav';
 
 /**
- * Клавиши, передаваемые списку: выделение, выбор и свёрнутость узла.
- * ←/→ сюда НЕ входят — в поле поиска они принадлежат каретке (см. выше).
+ * Клавиши, передаваемые списку: выделение, границы, перелистывание, выбор и
+ * свёрнутость узла. ←/→ сюда НЕ входят — в поле поиска они принадлежат
+ * каретке (см. выше).
  */
-export const SEARCH_NAV_KEYS = ['ArrowDown', 'ArrowUp', 'Enter', 'Ctrl+ArrowDown', 'Ctrl+ArrowUp'] as const;
+export const SEARCH_NAV_KEYS = [
+  'ArrowDown',
+  'ArrowUp',
+  'Home',
+  'End',
+  'PageDown',
+  'PageUp',
+  'Enter',
+  'Ctrl+ArrowDown',
+  'Ctrl+ArrowUp',
+] as const;
 
 /** Цель моста — список, который обработает нажатие своим штатным механизмом. */
 export interface SearchNavTarget {
   /**
    * Обработать клавишу так же, как при фокусе на списке (↑/↓ двигают текущую
-   * строку с прокруткой, Enter активирует её, Ctrl+↑/↓ сворачивают узел).
-   * `modifiers` — модификаторы исходного нажатия: без них `Ctrl+↓` в фасаде
-   * не отличить от обычного «вниз». `false` — клавиша списку не принадлежит.
+   * строку с прокруткой, Home/End — границы, PgUp/PgDn — страница, Enter
+   * активирует, Ctrl+↑/↓ сворачивают узел). `modifiers` — модификаторы
+   * исходного нажатия: без них `Ctrl+↓` в фасаде не отличить от обычного
+   * «вниз». `false` — клавиша списку не принадлежит.
    */
   handleKey: (key: string, modifiers?: NavKeyModifiers) => boolean;
 }
@@ -79,24 +98,33 @@ function ensureContext(): void {
   defineKeyContext({
     id: SEARCH_NAV_CONTEXT_ID,
     bindings: [
-      { command: 'listSearch.down', chord: 'ArrowDown', run: handleSearchNav },
-      { command: 'listSearch.up', chord: 'ArrowUp', run: handleSearchNav },
+      binding('listSearch.down', handleSearchNav),
+      binding('listSearch.up', handleSearchNav),
+      // Границы и перелистывание списка — из поля поиска теми же правилами
+      // ядра, что и при фокусе на списке (задача 7d3e3818): `Home`/`End` —
+      // первый/последний элемент, `PageDown`/`PageUp` — страница видимого
+      // списка. В однострочном поле эти клавиши текст запроса не правят.
+      binding('listSearch.home', handleSearchNav),
+      binding('listSearch.end', handleSearchNav),
+      binding('listSearch.pageDown', handleSearchNav),
+      binding('listSearch.pageUp', handleSearchNav),
       // Только «голый» Enter: Ctrl/Alt/Meta/Shift+Enter остаются каркасу
       // диалога и полю (подтверждение, вставка) — модификаторные привязки
       // здесь не размножаем (`lib/keymap-chords.ts`).
-      { command: 'listSearch.enter', chord: 'Enter', run: handleSearchNav },
+      binding('listSearch.enter', handleSearchNav),
       // Свёрнутость узла/полки доступна прямо из поиска (задача 15236418):
       // Ctrl-стрелки в поле не управляют кареткой.
-      { command: 'listSearch.collapse', chord: 'Ctrl+ArrowUp', run: handleSearchNav },
-      { command: 'listSearch.expand', chord: 'Ctrl+ArrowDown', run: handleSearchNav },
+      binding('listSearch.collapse', handleSearchNav),
+      binding('listSearch.expand', handleSearchNav),
     ],
   });
 }
 
 /**
- * Связывает поле поиска со списком: пока фокус в поле, ↑/↓/Enter исполняет
- * штатный обработчик списка. Возвращает функцию снятия моста (снимает также
- * контекст со стека, если поле было в фокусе).
+ * Связывает поле поиска со списком: пока фокус в поле, навигационные клавиши
+ * списка (↑/↓, Home/End, PgUp/PgDn, Enter) исполняет его штатный обработчик.
+ * Возвращает функцию снятия моста (снимает также контекст со стека, если поле
+ * было в фокусе).
  */
 export function bindSearchNav(
   search: HTMLInputElement,

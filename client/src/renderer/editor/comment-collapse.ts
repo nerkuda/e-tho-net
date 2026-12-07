@@ -79,12 +79,14 @@ import {
   Decoration,
   EditorView,
   GutterMarker,
+  ViewPlugin,
   gutter,
   type DecorationSet,
 } from '@codemirror/view';
 import { TRANSCLUSION_BLOCK_CLASS, TRANSCLUSION_SOURCE_ATTR } from '@etn/markdown';
 
 import { t } from '../lib/i18n.js';
+import { MD_FONT_SIZE_CHANGED_EVENT } from './md-zoom.js';
 import { iconButton } from '../lib/ui/button.js';
 import { svgIcon } from '../lib/ui/icon.js';
 
@@ -282,6 +284,17 @@ function walkElements(
   step(root);
 }
 
+/**
+ * Уровень заголовка-якоря для отступа индикатора (ошибка bc213135): треугольник
+ * центрируется по первому слову, а кегль заголовка масштабирован от базового
+ * (h1 2em … h6 0.67em). Класс `md-collapse-toggle--h{1-6}` задаёт CSS
+ * отступ-половину этого кегля; вложенные списки и цитаты — базовый кегль.
+ */
+function addAnchorLevelClass(btn: HTMLElement, sectionId: string): void {
+  const level = /^h([1-6])#/.exec(sectionId);
+  if (level !== null) btn.classList.add(`md-collapse-toggle--h${level[1]}`);
+}
+
 /** id мысли-источника блока трансклюзии (`data-transclusion-source`), либо `null`. */
 function transclusionSourceId(node: HTMLElement): string | null {
   // Реальный DOM отдаёт camelCase-ключ `transclusionSource`; DOM-шим тестов
@@ -345,7 +358,16 @@ interface ViewRecord {
   state: CommentCollapseState;
   anchor: HTMLElement;
   button: HTMLButtonElement;
+  /** Элементы, скрываемые телом раздела (для поиска раздела под кареткой). */
+  hide: HTMLElement[];
 }
+
+/**
+ * Разделы, которыми `decorateCommentView` разметил конкретный хост. Нужны
+ * клавиатурному пути Ctrl+↑/↓ в просмотре (задача 155b521c): по узлу каретки
+ * находим раздел и переключаем то же состояние, что и кнопка-индикатор.
+ */
+const viewRecords = new WeakMap<HTMLElement, ViewRecord[]>();
 
 /** Отписка от наблюдения за переразметкой хоста (async-контент). */
 const hostWatchers = new WeakMap<HTMLElement, () => void>();
@@ -456,13 +478,20 @@ export function decorateCommentView(
       apply();
     });
     btn.dataset.collapseId = section.id;
+    addAnchorLevelClass(btn, section.id);
     // Ключ области сворачивания (путь вставки; пусто — своё поле): id разделов
     // позиционные и повторяются между блоками трансклюзий — различает их область.
     btn.dataset.collapseScope = scopeKey;
     // Двойной клик по индикатору не должен переводить поле в правку.
     btn.addEventListener('dblclick', (event) => event.stopPropagation());
     rail.append(btn);
-    const record: ViewRecord = { id: section.id, state: sectionState, anchor: section.anchor, button: btn };
+    const record: ViewRecord = {
+      id: section.id,
+      state: sectionState,
+      anchor: section.anchor,
+      button: btn,
+      hide: section.hide,
+    };
     records.push(record);
     for (const element of section.hide) {
       const list = owners.get(element);
@@ -552,6 +581,7 @@ export function decorateCommentView(
   };
 
   decorateScope(view, state, basePath);
+  viewRecords.set(host, records);
   apply();
 
   // Переразметка при асинхронном изменении содержимого (mermaid, картинки):
@@ -573,9 +603,69 @@ export function decorateCommentView(
     observer.observe(host, { childList: true, subtree: true });
     offs.push(() => observer.disconnect());
   }
+  // Смена кегля (Ctrl+колесо, `--md-font-size`) меняет высоты всех строк выше
+  // якоря: `top` маркеров, посчитанный от старого layout, сам не обновится, и
+  // ошибка растёт от якоря к якорю (ошибка bd8c04c7). `md-zoom` уведомляет
+  // синхронно после установки переменной — здесь просто пересчитываем.
+  const doc = (globalThis as { document?: Document }).document;
+  if (doc !== undefined && typeof doc.addEventListener === 'function') {
+    const onFontSize = (): void => relayout();
+    doc.addEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize);
+    offs.push(() => doc.removeEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize));
+  }
   hostWatchers.set(host, () => {
     for (const off of offs) off();
   });
+}
+
+/** Результат поиска раздела просмотра под кареткой. */
+export interface CommentViewSectionHit {
+  /** Позиционный id раздела (`h2#1`, `n#2`) — тот же, что у кнопки-индикатора. */
+  id: string;
+  /** Состояние своей области: поля-контейнера или блока трансклюзии. */
+  state: CommentCollapseState;
+}
+
+/** Лежит ли узел внутри элемента (по цепочке `parentNode`, включая шим). */
+function nodeInside(element: HTMLElement, node: Node): boolean {
+  let current: Node | null = node;
+  while (current !== null) {
+    if (current === (element as unknown as Node)) return true;
+    const holder = current as {
+      parentNode?: Node | null;
+      parent?: Node | null;
+    };
+    current = holder.parentNode ?? holder.parent ?? null;
+  }
+  return false;
+}
+
+/**
+ * Раздел просмотра под узлом каретки (задача 155b521c, требование 219fbabf):
+ * среди размеченных `decorateCommentView` разделов берётся самый вложенный —
+ * последний совпавший в порядке разметки (собственные разделы поля, вложенные
+ * пункты, затем разделы блоков трансклюзий). `null` — узел вне разделов: текст
+ * до первого заголовка, пустой комментарий или поле без свёртки. Состояние
+ * возвращается той области, которой раздел принадлежит, — переключение идёт
+ * тем же путём, что клик по кнопке-индикатору.
+ */
+export function commentViewSectionAt(
+  view: HTMLElement,
+  target: Node | null,
+): CommentViewSectionHit | null {
+  if (target === null) return null;
+  const records = viewRecords.get(view);
+  if (records === undefined) return null;
+  let hit: ViewRecord | null = null;
+  for (const record of records) {
+    if (
+      nodeInside(record.anchor, target) ||
+      record.hide.some((element) => nodeInside(element, target))
+    ) {
+      hit = record;
+    }
+  }
+  return hit === null ? null : { id: hit.id, state: hit.state };
 }
 
 // ---------------------------------------------------------------------------
@@ -820,6 +910,7 @@ class CollapseGutterMarker extends GutterMarker {
       });
     });
     btn.dataset.collapseId = this.id;
+    addAnchorLevelClass(btn, this.id);
     return btn;
   }
 }
@@ -922,6 +1013,35 @@ function commentCollapseGutter(): Extension {
 }
 
 /**
+ * Переизмерение редактора при смене кегля markdown-полей (ошибка bd8c04c7).
+ * `--md-font-size` меняет высоты строк без DOM-мутаций внутри редактора, и
+ * CodeMirror о новой геометрии не узнаёт: маркеры гаттера остаются на `top`,
+ * посчитанных от старого layout (ошибка растёт вниз по документу).
+ * `requestMeasure` перечитывает высоты видимых строк и перекладывает гаттер по
+ * новой карте высот; уведомление шлёт `md-zoom.applyMdZoom`.
+ */
+function fontSizeRemeasure(): Extension {
+  return ViewPlugin.fromClass(
+    class {
+      private readonly off: (() => void) | null;
+      constructor(readonly view: EditorView) {
+        const doc = (globalThis as { document?: Document }).document;
+        if (doc === undefined || typeof doc.addEventListener !== 'function') {
+          this.off = null;
+          return;
+        }
+        const onFontSize = (): void => view.requestMeasure();
+        doc.addEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize);
+        this.off = () => doc.removeEventListener(MD_FONT_SIZE_CHANGED_EVENT, onFontSize);
+      }
+      destroy(): void {
+        this.off?.();
+      }
+    },
+  );
+}
+
+/**
  * Расширение редактора: набор свёрнутых разделов поля (инициализируется из
  * локального состояния) плюс запись переключений в то же состояние.
  */
@@ -929,6 +1049,7 @@ export function commentCollapseExtension(state: CommentCollapseState): Extension
   return [
     collapseSetField.init(() => new Set(state.all())),
     collapseDecoField,
+    fontSizeRemeasure(),
     commentCollapseGutter(),
     EditorView.updateListener.of((update) => {
       for (const tr of update.transactions) {

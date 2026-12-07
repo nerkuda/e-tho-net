@@ -1,0 +1,113 @@
+{
+  "name": "7d3e3818-search-nav-keys",
+  "description": "Расширенный набор моста search-nav (задача 7d3e3818, элемент 2b84929e): из поля поиска списочного диалога в список уходят PgUp/PgDn (страница) и Home/End (границы), работают они тем же ядром nav-core. Стенд: контекстное меню мысли → «Изменить тип» → модальный пикер типов (дерево lib/ui/tree + поле поиска на мосту); засеяно 20 типов, чтобы страница отличалась от строки. Пробы — индекс текущей строки дерева (dataset.treeId) и фокус в поле поиска, без локалезависимых подписей. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.7d3e3818-search-nav-keys.scenario.json --out .tmp/7d3e3818/out",
+  "timeout": 150000,
+  "texts": {
+    "editType": { "ru": "Изменить тип", "en": "Change type" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "seed-thought-types",
+      "timeout": 30000,
+      "eval": "(() => { const ps = []; for (let i = 1; i <= 20; i++) { ps.push(window.etn.types.createThoughtType('{{networkId}}', { name: 'Nav type ' + String(i).padStart(2, '0') })); } return Promise.all(ps).then((r) => r.length); })()"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "map-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "open-thought-menu",
+      "eval": "(() => { const el = document.querySelector('[data-id=\"{{thoughtId}}\"] .cloud') || document.querySelector('[data-id=\"{{thoughtId}}\"]'); if (!el) throw new Error('нет облачка засеянной мысли'); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 })); return true; })()"
+    },
+    {
+      "name": "thought-menu-visible",
+      "timeout": 8000,
+      "waitFor": "document.querySelectorAll('.menu-item').length > 0"
+    },
+    {
+      "name": "pick-change-type",
+      "eval": "(() => { const rows = Array.from(document.querySelectorAll('.menu-item')); const row = rows.find((e) => (e.textContent || '').includes('{{text:editType}}')); if (!row) throw new Error('нет пункта «Изменить тип»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "type-picker-open",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.dialog-box .st-f-picker-list') !== null && document.querySelectorAll('.dialog-box .ui-tree-row').length >= 20"
+    },
+    {
+      "name": "install-nav-helpers",
+      "eval": "(() => { window.__nav7d = { rows: () => [...document.querySelectorAll('.dialog-box .ui-tree-row')], current: () => (document.querySelector('.dialog-box .ui-tree-row--current')?.dataset?.treeId ?? null), first: () => (window.__nav7d.rows()[0]?.dataset?.treeId ?? null), last: () => { const r = window.__nav7d.rows(); return r.length > 0 ? r[r.length - 1].dataset.treeId : null; }, index: () => { const id = window.__nav7d.current(); return window.__nav7d.rows().findIndex((r) => r.dataset.treeId === id); }, focusInSearch: () => !!(document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('st-f-search')) }; window.__nav7d.before = window.__nav7d.index(); return { rows: window.__nav7d.rows().length, before: window.__nav7d.before }; })()"
+    },
+    { "name": "focus-search", "click": ".dialog-box .st-f-search" },
+    {
+      "name": "search-focused",
+      "probe": "window.__nav7d.focusInSearch()",
+      "expect": true
+    },
+    { "name": "pagedown-from-search", "key": "PageDown" },
+    {
+      "name": "pagedown-moved-on-page",
+      "probe": "(() => { const now = window.__nav7d.index(); const before = window.__nav7d.before; return now > before && now >= 9; })()",
+      "expect": true
+    },
+    {
+      "name": "pagedown-focus-stays",
+      "probe": "window.__nav7d.focusInSearch()",
+      "expect": true
+    },
+    { "name": "end-from-search", "key": "End" },
+    {
+      "name": "end-is-last-row",
+      "probe": "(() => window.__nav7d.current() === window.__nav7d.last())()",
+      "expect": true
+    },
+    {
+      "name": "end-focus-stays",
+      "probe": "window.__nav7d.focusInSearch()",
+      "expect": true
+    },
+    { "name": "home-from-search", "key": "Home" },
+    {
+      "name": "home-is-first-row",
+      "probe": "(() => window.__nav7d.current() === window.__nav7d.first())()",
+      "expect": true
+    },
+    { "name": "pagedown-again", "key": "PageDown" },
+    {
+      "name": "pagedown-again-moved",
+      "probe": "window.__nav7d.index()",
+      "expect": 10
+    },
+    { "name": "pageup-from-search", "key": "PageUp" },
+    {
+      "name": "pageup-is-first-row",
+      "probe": "window.__nav7d.index()",
+      "expect": 0
+    },
+    {
+      "name": "focus-and-rows-stable",
+      "probe": "(() => ({ focus: window.__nav7d.focusInSearch(), rows: window.__nav7d.rows().length >= 20 }))()",
+      "expect": { "focus": true, "rows": true }
+    }
+  ]
+}

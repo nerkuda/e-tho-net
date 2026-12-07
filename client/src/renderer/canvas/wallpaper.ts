@@ -3,12 +3,17 @@
  * элемент ef8112b0, требование e6d586d3, сценарий 3fe62610).
  *
  * Слои канвы снизу вверх:
- *   1. картинка пользователя — `cover`, привязана к окну (`background-attachment:
- *      fixed`): панорамирование и зум карты её не двигают;
- *   2. тинт — полупрозрачный слой цвета фона темы (в основе) либо цвета фона
- *      слоя с повышенной прозрачностью (в слое); плотность тинта растёт с
- *      расхождением светлоты картинки и фона (метаданные `avg_luminance`) и
- *      НЕ забивает картинку: 0.25–0.55 (этап 2, задача 80324150);
+ *   1. картинка пользователя — `cover` от ВИДИМОЙ области плекса (коробка
+ *      `.canvas` между строкой поиска и нижней панелью, минус док редактора);
+ *      привязана к холсту, а не к вьюпорту, поэтому панорамирование и зум карты
+ *      её не двигают, а перенос/скрытие редактора и изменение его размера
+ *      пересчитывают cover (ошибка 45d0bbbc);
+ *   2. тинт — полупрозрачный слой цвета фона темы (в основе) либо ИСХОДНОГО
+ *      цвета пользователя слоя с повышенной прозрачностью (в слое; требование
+ *      ef8112b0: из `layers.colors`, до адаптации, см. ошибку 9438dd11);
+ *      плотность тинта растёт с расхождением светлоты картинки и ФАКТИЧЕСКОГО
+ *      фона (метаданные `avg_luminance`) и НЕ забивает картинку: 0.12–0.30
+ *      (этап 2, задача 80324150);
  *   3. контент (облачка, связи, полоса фокуса) — поверх.
  *
  * Сетка: в состоянии «картинка есть» её в фоне НЕТ (radial-gradient входит в
@@ -31,6 +36,7 @@ import {
   wallpaperTintAlpha,
   wallpaperTintColor,
 } from '../lib/wallpaper-image.js';
+import { currentLayerColors } from '../lib/layer-colors.js';
 import {
   getWallpaperState,
   refreshWallpaper,
@@ -71,8 +77,16 @@ export interface WallpaperRootTarget {
 
 /** Эффективный цвет фона холста: слой («повышенная прозрачность») или тема. */
 export interface WallpaperBase {
-  /** Цвет фона в `#rrggbb`/`rgb()` или `null`, если токен не прочитан. */
+  /** Фактический фон подложки (`--layer-bg`/`--bg`); от его светлоты — плотность. */
   color: string | null;
+  /**
+   * Цвет ТИНТА — ИСХОДНЫЙ цвет пользователя (требование ef8112b0: «оригинальный
+   * цвет пользователя до адаптации»). `null` — тинт красится фактическим фоном
+   * (основа: цвет фона темы). В слое цвет адаптированного фона подгоняется под
+   * текст, поэтому тинт именно ИСХОДНЫМ цветом, иначе вуаль над фоном слоя —
+   * тождественный композит (ошибка 9438dd11).
+   */
+  tint?: string | null;
   /** Активен слой с собственными цветами — тинт прозрачнее. */
   in_layer: boolean;
 }
@@ -95,7 +109,12 @@ export function applyWallpaperState(
   }
   root.style.setProperty(WALLPAPER_IMAGE_VAR, `url("${state.data_url}")`);
   const rgb = base.color === null ? null : parseCssColor(base.color);
-  if (rgb === null) {
+  // Цвет вуали — исходный цвет пользователя слоя (ef8112b0), а светлота для её
+  // плотности — фактического фона: адаптированный фон и тинт не совпадают, и
+  // композит перестаёт быть тождественным (ошибка 9438dd11).
+  const tintSource = base.tint === null || base.tint === undefined ? null : parseCssColor(base.tint);
+  const tintRgb = tintSource ?? rgb;
+  if (rgb === null || tintRgb === null) {
     // Цвет токена не распознан — показываем картинку без вуали, но сетку всё
     // равно скрываем: картинка есть.
     root.style.removeProperty(WALLPAPER_TINT_VAR);
@@ -105,13 +124,16 @@ export function applyWallpaperState(
     const baseLuminance = relativeLuminance(rgb[0], rgb[1], rgb[2]);
     root.style.setProperty(
       WALLPAPER_TINT_VAR,
-      wallpaperTintColor(rgb, wallpaperTintAlpha(imageLuminance, baseLuminance, base.in_layer)),
+      wallpaperTintColor(
+        tintRgb,
+        wallpaperTintAlpha(imageLuminance, baseLuminance, base.in_layer),
+      ),
     );
     // Тот же цвет, но слабее — фон остальных экранов (этап 2).
     root.style.setProperty(
       WALLPAPER_SCREEN_TINT_VAR,
       wallpaperTintColor(
-        rgb,
+        tintRgb,
         wallpaperScreenTintAlpha(imageLuminance, baseLuminance, base.in_layer),
       ),
     );
@@ -138,19 +160,33 @@ let wired = false;
 let lastAppliedKey = '';
 
 /**
+ * Цвет тинта активного слоя — ИСХОДНЫЙ цвет пользователя (требование
+ * ef8112b0: «оригинальный цвет пользователя до адаптации»). На экран идёт
+ * адаптированный `--layer-bg`, и вуаль над ним исходным цветом меняет пиксели,
+ * а не повторяет фон (ошибка 9438dd11). `null` — основа или слоя нет.
+ */
+function layerTintSource(): string | null {
+  const s = store.state;
+  const colors = currentLayerColors(s.layers, s.currentLayer);
+  return colors === null ? null : colors.background[s.theme];
+}
+
+/**
  * Пересчитать подложку по текущему состоянию картинки, теме и слою. Дешёвая
  * проверка подписи: store меняется на каждое действие пользователя, а
- * переменные подложки зависят только от картинки (её хеша) и фона темы/слоя.
+ * переменные подложки зависят только от картинки (её хеша), фона темы/слоя и
+ * исходного цвета пользователя (цвет тинта).
  */
 export function refreshWallpaperBackdrop(): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const styles = typeof getComputedStyle === 'function' ? getComputedStyle(root) : null;
-  const base = readWallpaperBase((name) => (styles === null ? '' : styles.getPropertyValue(name)));
+  const read = readWallpaperBase((name) => (styles === null ? '' : styles.getPropertyValue(name)));
+  const base: WallpaperBase = { ...read, tint: layerTintSource() };
   const state = getWallpaperState();
   const key =
     state.status === 'ok'
-      ? `ok|${state.content_hash}|${base.color ?? ''}|${String(base.in_layer)}`
+      ? `ok|${state.content_hash}|${base.color ?? ''}|${String(base.in_layer)}|${base.tint ?? ''}`
       : 'none';
   if (key === lastAppliedKey) return;
   lastAppliedKey = key;

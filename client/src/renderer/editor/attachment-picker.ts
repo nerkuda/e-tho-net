@@ -29,8 +29,7 @@ import { div, errText, span } from '../lib/dom.js';
 import { etn } from '../lib/etn.js';
 import { chooseImageFile } from '../lib/image-source.js';
 import { t } from '../lib/i18n.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { iconButton, uiButton } from '../lib/ui/button.js';
 import { fieldInput } from '../lib/ui/field.js';
@@ -273,24 +272,16 @@ export function attachmentPickerSourceTab(opts: AttachmentPickerOptions): Resour
         defineKeyContext({
           id: contextId,
           bindings: [
-            ...modifierChordVariants('Enter').map((chord) => ({
-              command: 'att.pick.rename.commit',
-              chord,
-              run: (event: KeyboardEvent) => {
+            binding('att.pick.rename.commit', (event: KeyboardEvent) => {
                 if (event.key !== 'Enter') return false;
                 void commit();
                 return true;
-              },
-            })),
-            {
-              command: 'att.pick.rename.cancel',
-              chord: 'Escape',
-              run: (event: KeyboardEvent) => {
+              }),
+            binding('att.pick.rename.cancel', (event: KeyboardEvent) => {
                 if (event.key !== 'Escape') return false;
                 restore();
                 return true;
-              },
-            },
+              }),
           ],
         });
         releaseRename = pushKeyContext(contextId);

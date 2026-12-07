@@ -44,7 +44,7 @@ import {
   updateLayer,
 } from '../domain/layer-service.js';
 import { mergeLayer, mergeLayerThought, type MergeSelection } from '../domain/merge-service.js';
-import { discardLayerThought } from '../domain/merge-service.js';
+import { discardLayerThought, listPendingMergeConflicts } from '../domain/merge-service.js';
 import {
   layerDiffDoc,
   layerThoughtDiff,
@@ -56,6 +56,7 @@ import { BRANCHABLE_TABLES } from '../db/layer-chain.js';
 import type { BranchableTable } from '../db/layer-write.js';
 import { closeNetworkDb, openNetworkDb } from '../db/network-db.js';
 import {
+  LayersConflicts,
   LayersCreate,
   LayersDelete,
   LayersDiff,
@@ -537,6 +538,22 @@ export function createLayersRoutes(deps: RouteDeps): FastifyPluginAsync {
           reply,
           layerThoughtDiff(layerNdb, targetNdb, layer, target, input.thought_id),
         );
+      },
+    );
+
+    // --- Upcoming merge conflicts (задача aef43f72, 13-layers.md §8.5):
+    // read-only предпросмотр для индикатора статус-бара `sb-conflict`. Тот же
+    // домен, что у MCP-действия `layers.conflicts` (второго расчёта нет):
+    // `conflicts` — строки с отставшим `base_version`, `overridden` — все
+    // теневые строки. Слой-основа даёт 422, неизвестный слой — 404; побочных
+    // записей и событий нет.
+    app.get(
+      '/networks/:networkId/layers/:layerId/conflicts',
+      { preHandler: [app.authPreHandler, requireNetworkMember()] },
+      async (req: FastifyRequest, reply) => {
+        const input = parseRest(LayersConflicts, req);
+        const ndb = openRouteNetworkDbBase(deps, input.network_id, app.appLogger);
+        sendSuccess(reply, listPendingMergeConflicts(ndb, input.layer_id));
       },
     );
   };

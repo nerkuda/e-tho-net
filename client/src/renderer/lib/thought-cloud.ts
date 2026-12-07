@@ -41,12 +41,14 @@ import { store } from '../state.js';
 import { div, el, renderHighlightedText, setTooltip, span } from './dom.js';
 import { noteFocusOrigin } from './focus-origin.js';
 import { renderLibraryIcon, svgIcon } from './ui/icon.js';
+import { isFromNestedControl } from './ui/nested-control.js';
 import { renderDefaultThoughtIcon } from './ui/thought-default-icon.js';
 import { adaptThoughtColors } from './adaptive-context.js';
 import { contrastText } from './pure.js';
 import { resolveThoughtTypeVisual } from './type-tree.js';
 import { logUiEvent } from './ui-log.js';
 import { t } from './i18n.js';
+import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 
 // ---------------------------------------------------------------------------
 // Канон стиля и значка (перенесён из canvas/canvas.ts)
@@ -291,15 +293,78 @@ export interface ThoughtCloudActions {
 }
 
 /**
+ * Атрибут корня облачка «клавиатурные жесты компонента подключены» (требование
+ * `0d64d860`). По нему полосы (`lib/ui/strip-nav`) узнают, что `Enter`/`Space`
+ * уже обработаны element-scoped `keydown` облачка, и не кликают его повторно —
+ * один путь действия без двойной активации.
+ */
+export const CLOUD_KEYS_ATTR = 'data-cloud-keys';
+
+/* ------------------------------------------------------------------ *
+ * Shift+F10/ContextMenu — контекст-меню текущего облачка (требование
+ * 07ab244c, конвенция ea469a22). Клавишу ловит контекст реестра действий
+ * `cloud-chip-menu` (единый для всех облачков): он находит обработчик
+ * облачка, на котором стоит фокус, и открывает ЕГО меню — то же, что правый
+ * клик. Своих keydown-обработчиков F10 облачка не заводят.
+ * ------------------------------------------------------------------ */
+
+/** Обработчики меню облачков: элемент → открыть меню (то же, что правый клик). */
+const cloudMenuHandlers = new WeakMap<HTMLElement, () => void>();
+/** Однократная регистрация контекста (модуль живёт всё время работы окна). */
+let cloudMenuContextRegistered = false;
+
+/** Ближайшее облачко с меню (фокус может стоять на вложенной кнопке). */
+function cloudMenuHandlerOf(node: Element | null): (() => void) | null {
+  let cursor: Element | null = node;
+  while (cursor !== null) {
+    const handler = cloudMenuHandlers.get(cursor as HTMLElement);
+    if (handler !== undefined) return handler;
+    cursor = cursor.parentElement;
+  }
+  return null;
+}
+
+/** `Shift+F10`/`ContextMenu` в контексте облачка: `false` — меню не открыто. */
+function handleCloudMenuKey(): boolean {
+  const doc = (globalThis as { document?: Document }).document;
+  const handler = cloudMenuHandlerOf(doc?.activeElement ?? null);
+  if (handler === null) return false;
+  handler();
+  return true;
+}
+
+/**
+ * Открыть контекст-меню облачка программно (клавиатура поверхностей, у которых
+ * фокус стоит на хосте, а не на облачке: карта, «Структуры»). `false` — у
+ * облачка меню нет.
+ */
+export function openCloudContextMenu(root: HTMLElement): boolean {
+  const handler = cloudMenuHandlers.get(root);
+  if (handler === undefined) return false;
+  handler();
+  return true;
+}
+
+/**
  * Монтирует единые жесты облачка на готовый элемент: одиночный клик
  * (отложенный — двойной клик успевает отменить его), двойной клик
  * (игнорируется с модификаторами), Ctrl/Cmd+клик и контекстное меню.
  * Вызывающий подставляет только действия своей области.
+ *
+ * `options.keyboard` (по умолчанию включено) добавляет клавиатурные жесты
+ * компонента (требование `0d64d860`): `Enter`/`Space` без модификаторов —
+ * действие одиночного клика СРАЗУ (мимо {@link deferSingleClick}), `Ctrl+Enter`/
+ * `Cmd+Enter` — действие двойного клика (тот `onDoubleClick`, что и у мыши:
+ * фабрика уже подставила {@link doubleClickFocusOnMap} там, где он положен).
+ * Слушатель element-scoped — клавиатурный контракт самого фокусируемого узла
+ * (категория `element` белого списка `guard-keymap-single-point`). Профиль
+ * `canvas` жестов не получает: там клавиатуру ведёт навигация холста.
  */
 export function wireCloudGestures(
   root: HTMLElement,
   id: string,
   actions: ThoughtCloudActions,
+  options: { keyboard?: boolean } = {},
 ): void {
   let pendingClick: { cancel: () => void } | null = null;
   root.addEventListener('click', (event) => {
@@ -338,6 +403,67 @@ export function wireCloudGestures(
     event.preventDefault();
     actions.onContextMenu(event, id);
   });
+  if (actions.onContextMenu !== undefined) {
+    // Меню по клавише открывается тем же путём, что правый клик: обработчик
+    // поверхности получает событие с координатами нижней кромки облачка.
+    cloudMenuHandlers.set(root, () => {
+      const rect = root.getBoundingClientRect();
+      const coords = { clientX: rect.left, clientY: rect.bottom };
+      const MouseEventCtor = typeof MouseEvent === 'function' ? MouseEvent : null;
+      const event =
+        MouseEventCtor === null
+          ? (Object.assign(coords, {
+              preventDefault: () => undefined,
+              stopPropagation: () => undefined,
+            }) as unknown as MouseEvent)
+          : new MouseEventCtor('contextmenu', { ...coords, bubbles: false, cancelable: true });
+      actions.onContextMenu?.(event, id);
+    });
+    if (!cloudMenuContextRegistered) {
+      cloudMenuContextRegistered = true;
+      defineKeyContext({
+        id: 'cloud-chip-menu',
+        bindings: [binding('cloud.menu', handleCloudMenuKey)],
+      });
+    }
+    let releaseCloudContext: (() => void) | null = null;
+    root.addEventListener('focusin', () => {
+      releaseCloudContext ??= pushKeyContext('cloud-chip-menu');
+    });
+    root.addEventListener('focusout', () => {
+      releaseCloudContext?.();
+      releaseCloudContext = null;
+    });
+  }
+  if (options.keyboard !== false) {
+    // Клавиатурные жесты компонента (требование 0d64d860): Enter/Space — как
+    // одиночный клик, Ctrl/Cmd+Enter — как двойной. `stopImmediatePropagation`
+    // обязателен: у того же узла могут быть свои keydown-обработчики домена
+    // (чип значения свойства в `editor/value-editor.ts`) — иначе облачко
+    // активируется дважды.
+    root.addEventListener('keydown', (event) => {
+      if (event.isComposing === true || event.shiftKey || event.altKey) return;
+      const enter = event.key === 'Enter';
+      const space = event.key === ' ' || event.key === 'Spacebar';
+      if (!enter && !space) return;
+      // Ctrl/Cmd+Enter — двойной жест; Ctrl/Cmd+Space не наш.
+      if ((event.ctrlKey || event.metaKey) && !enter) return;
+      // Событие из вложенного контрола («✕» удаления чипа, кнопка в облачке
+      // действия) принадлежит ему: жест не активируем и событие не гасим —
+      // иначе клавиатурное удаление значения открывало бы мысль (блокер
+      // приёмки eb0a132c). Правило общее с disclosure-заголовком.
+      if (isFromNestedControl(root, event.target)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pendingClick?.cancel();
+      pendingClick = null;
+      if (event.ctrlKey || event.metaKey) {
+        actions.onDoubleClick?.(id);
+        return;
+      }
+      actions.onClick?.(id);
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -657,7 +783,17 @@ export function createThoughtCloud(
     root.classList.add(CLOUD_WIDTH_CONTAINER_CLASS);
   }
   root.dataset['id'] = input.id;
-  root.tabIndex = 0;
+  // Фокусируемость = наличие действия (требование cc3747f1, задача edf978c4):
+  // облачко без обработчиков — только отображение, в Tab-порядок не встаёт.
+  const interactive = options.actions !== undefined;
+  root.tabIndex = interactive ? 0 : -1;
+  // Вне карты облачко — фокусируемый узел-кнопка с именем мысли (требование
+  // 0d64d860): клавиатура и скринридер видят его как кнопку. На карте роль
+  // ведёт навигация холста, ARIA-кнопкой облачко там не объявляется.
+  if (profile !== 'canvas' && interactive) {
+    root.setAttribute('role', 'button');
+    root.setAttribute('aria-label', input.title);
+  }
 
   // Состояние: неактуальная и помеченная на удаление читаются как «блёклая»
   // (08-ui-spec.md §2.2) — метка корзины поверх отличает вторую.
@@ -719,12 +855,18 @@ export function createThoughtCloud(
       (options.navigation ?? true) &&
       profile !== 'canvas' &&
       options.actions.onDoubleClick === undefined;
+    // Клавиатурный жест — только у профилей вне карты со списковой семантикой:
+    // `canvas` ведёт навигация холста, `graph` (мини-граф связей) имеет
+    // собственный контракт Enter/Space в `editor/mini-graph.ts`.
+    const keyboard = profile === 'tree' || profile === 'chip';
+    if (keyboard) root.setAttribute(CLOUD_KEYS_ATTR, '1');
     wireCloudGestures(
       root,
       input.id,
       navigationDoubleClick
         ? { ...options.actions, onDoubleClick: doubleClickFocusOnMap }
         : options.actions,
+      { keyboard },
     );
   }
   return root;

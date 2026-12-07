@@ -335,6 +335,38 @@ describe('lib/ui/tree: флажок, клик, клавиатура', () => {
     assert.deepEqual(events.activated, ['a'], 'Enter активировал строку');
   });
 
+  it('PgUp/PgDn — перелистывание видимых строк, Home/End — границы', async () => {
+    // Шаг страницы — правило ядра `nextNavIndex` (умолчание 10), как у
+    // таблицы и списка: дерево отдаёт видимую последовательность строк.
+    const T = await treeModule();
+    const host = new ShimElement('div');
+    const items: Item[] = Array.from({ length: 25 }, (_, i) => ({
+      id: `n${i + 1}`,
+      parentId: null,
+    }));
+    const tree = T.createTree<Item>({
+      items,
+      expandAll: true,
+      renderContent: () => textNode('x'),
+    });
+    host.append(tree.root as unknown as ShimElement);
+    const root = tree.root as unknown as ShimElement;
+
+    press(root, key('PageDown'));
+    assert.equal(tree.getCurrentId(), 'n11', 'PgDn — на страницу от первой строки');
+    press(root, key('PageDown'));
+    assert.equal(tree.getCurrentId(), 'n21', 'PgDn — следующая страница');
+    press(root, key('PageUp'));
+    assert.equal(tree.getCurrentId(), 'n11', 'PgUp — страница назад');
+    press(root, key('End'));
+    assert.equal(tree.getCurrentId(), 'n25', 'End — последняя строка');
+    press(root, key('Home'));
+    assert.equal(tree.getCurrentId(), 'n1', 'Home — первая строка');
+    // Мост поля поиска идёт тем же обработчиком.
+    assert.equal(tree.handleKey('PageDown'), true);
+    assert.equal(tree.getCurrentId(), 'n11', 'handleKey PgDn — та же страница');
+  });
+
   it('модификаторный Enter (Ctrl/Shift/Alt/Meta) активирует строку, как прежде', async () => {
     const T = await treeModule();
     const host = new ShimElement('div');

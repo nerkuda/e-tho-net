@@ -137,9 +137,13 @@ import {
   loadPersistedStrip,
   mountFilterStrip,
   onModeChange as onStripModeChange,
+  onViewResultUpdated,
   renderStrip as renderFilterStrip,
   runActiveViewIfNeeded,
+  setViewVisibleOffset,
+  takeViewLocateTarget,
   takeViewResult,
+  VIEW_PAGE_SIZE,
   type ViewResult,
 } from './focus-filter-strip.js';
 import { queryKeys } from '../lib/live/query-keys.js';
@@ -387,6 +391,10 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
   // Keep the unsubscribe handle — the listener must not survive a remount
   // (ошибка 37b713de).
   stripModeUnsubscribe = onStripModeChange(() => {
+    // Смена отбора — полная перерисовка содержимого нижней зоны: применяем ту
+    // же FLIP-технику, что и для карты (ошибка adb00b04). Снимок старой
+    // раскладки снимет сам render().
+    requestZoneAnimation();
     scheduleRender();
   });
   // Load the persisted strip map once per tab mount (the strip module owns
@@ -533,7 +541,7 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
   //    синонимы), но только если активный отбор реально использует `keywords`.
   // Правка мысли вне окрестности, вне отбора и без этих полей лишний
   // `views.run` не запускает.
-  const invalidationUnsubscribe = onQueryInvalidated((prefix) => {
+  const invalidationUnsubscribe = onQueryInvalidated((prefix, _keys, cause) => {
     if (host?.isConnected !== true) return;
     const ownFocusId = store.state.focus?.focused.id;
     const touchesCanvas =
@@ -543,7 +551,19 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
       (ownFocusId !== undefined && prefix === queryKeys.focus(ownFocusId)) ||
       (prefix.startsWith('focus:@') && isThoughtInViewResult(prefix.slice('focus:@'.length)));
     if (!touchesCanvas) return;
-    if (invalidateViewResultForRealtime()) requestCanvasRepaint();
+    // Режим отбора: результат обновляется В ФОНЕ, холст перерисует его готовым
+    // ответом — одним FLIP-переходом, без очистки и «Загрузки…» (ошибка
+    // adb00b04). Немедленная перерисовка нужна только когда держать на экране
+    // нечего (первого результата ещё нет).
+    if (invalidateViewResultForRealtime(cause)) requestCanvasRepaint();
+  });
+  // Фоновое обновление результата отбора готово: одна перерисовка с
+  // FLIP-переходом — оставшиеся облачка плавно переезжают, лишние исчезают,
+  // новые появляются (ошибка adb00b04).
+  const viewResultUnsubscribe = onViewResultUpdated(() => {
+    if (host?.isConnected !== true) return;
+    requestZoneAnimation();
+    scheduleRender();
   });
   // The focus band follows the focus row, whose position depends on the zone
   // shares and the host size — re-anchor it on resizes too (L12).
@@ -571,6 +591,7 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
     storeUnsubscribe?.();
     storeUnsubscribe = null;
     invalidationUnsubscribe();
+    viewResultUnsubscribe();
     wallpaperUnsubscribe();
     lockBadgeUnsubscribe?.();
     lockBadgeUnsubscribe = null;
@@ -980,12 +1001,20 @@ async function render(): Promise<void> {
     const cached = takeViewResult();
     const cachedFresh =
       cached !== null && cached.focusId === focus.focused.id && cached.viewId === stripMode.viewId;
-    if (!cachedFresh) paintChildrenZonePhase('loading');
+    // Прежний результат ДРУГОГО отбора того же фокуса — подложка: пока идёт
+    // прогон нового, зона не очищается и не мигает «Загрузкой…» (adb00b04).
+    const cachedPlaceholder = cached !== null && cached.focusId === focus.focused.id;
+    if (!cachedFresh && !cachedPlaceholder) paintChildrenZonePhase('loading');
     // Run the view against the focused thought (no-op if already cached).
     // The mode change listener also calls `render()`; this call may execute
     // repeatedly during a mode toggle, and the strip's run de-duplication and
     // cancellation keep stale responses from overwriting fresh ones.
     viewResult = await runActiveViewIfNeeded(focus.focused.id, pair);
+    // Прогон отменён/устарел, а подложка есть — оставляем её на экране, чтобы
+    // зона не мигнула пустотой. Ошибку прогона показываем отдельной фазой.
+    if (viewResult === null && cachedPlaceholder && getViewRunStatus() !== 'error') {
+      viewResult = cached;
+    }
   }
 
   // --- Rebuild + transition: one synchronous task, one paint --------------
@@ -1025,6 +1054,10 @@ async function render(): Promise<void> {
         viewResult !== null ? 'idle' : getViewRunStatus() === 'error' ? 'error' : 'loading';
       setZoneAsViewResult(true, viewResult);
       renderZone('children', viewResultToZoneEntries(viewResult, focus));
+      // Автопереход к странице только что созданной мысли (ошибка adb00b04):
+      // полоса нашла её страницу пагинации — прокручиваем нижнюю зону к строке.
+      const locateId = takeViewLocateTarget();
+      if (locateId !== null) revealViewResultEntry(locateId);
     }
     lastFocusId = focus.focused.id;
     lastNetworkId = store.state.networkId;
@@ -1470,6 +1503,9 @@ function renderFocusRow(focus: FocusResponse): void {
       // describe) — the dblclick action is intentionally absent.
       onCtrlClick: (id) => selectionHooks?.onCloudClick(id),
       onContextMenu: (event, id) => {
+        // Правый клик делает мысль под меню текущей кареткой карты (ошибка
+        // 2029119a, требование 3cc99fb8): пункт меню и его сочетание — одна мысль.
+        setCursor(id);
         showThoughtContextMenu(event, { id, title: thought.title, dir: 'siblings' });
       },
       onTrashBadgeClick: (id) => {
@@ -1790,6 +1826,34 @@ async function maybeLoadMoreZone(
     return;
   }
   await appendNextZonePage(dir);
+}
+
+/**
+ * Показать строку результата отбора, пришедшую в фоне (ошибка adb00b04):
+ * прокручивает нижнюю зону к строке, чтобы автоматически открылась страница
+ * пагинации с только что созданной мыслью. Высоты ещё не измеренных строк —
+ * оценка; следующий проход раскладки уточнит позицию.
+ */
+function revealViewResultEntry(id: string): void {
+  const zone = zones?.['children'];
+  if (zone === undefined) return;
+  const entries = zoneData.get('children') ?? [];
+  const index = entries.findIndex((entry) => entry.id === id);
+  if (index < 0) return;
+  const grid = zoneGridOf('children');
+  if (grid === null) return;
+  const geom = cloudGeom(store.state.cloudWidth, store.state.cloudGap, store.state.canvasZoom);
+  const estimate = cloudHeight(
+    store.state.cloudWidth,
+    store.state.canvasZoom,
+    CLOUD_TITLE_LINES_MIN,
+  );
+  const heights = rowHeights.get('children') ?? [];
+  const row = Math.floor(index / grid.cols);
+  let top = 0;
+  for (let i = 0; i < row; i += 1) top += (heights[i] ?? estimate) + geom.gap;
+  zone.scrollTop = Math.max(0, top);
+  renderZoneContent('children');
 }
 
 /**
@@ -2617,6 +2681,13 @@ function renderZonePass(dir: 'parents' | 'siblings' | 'children'): ZonePassResul
   let endRow = startRow;
   const windowBottom = zone.scrollTop + zone.clientHeight;
   while (endRow < rows && prefix[endRow]! < windowBottom) endRow++;
+  // Видимая страница пагинации результата отбора: фоновое обновление
+  // перезапрашивает именно её, не сбрасывая список к началу (ошибка adb00b04).
+  // Строка результата — одна мысль, поэтому индекс видимой строки, умноженный
+  // на число колонок, и есть первый видимый элемент плоского `items`.
+  if (dir === 'children' && isChildrenViewResult()) {
+    setViewVisibleOffset(Math.floor((startRow * cols) / VIEW_PAGE_SIZE) * VIEW_PAGE_SIZE);
+  }
   startRow = Math.max(0, startRow - OVERSCAN_ROWS);
   endRow = Math.min(rows, endRow + OVERSCAN_ROWS);
 
@@ -2792,6 +2863,9 @@ function buildCloud(
         onCtrlClick: (id) => selectionHooks?.onCloudClick(id),
         onContextMenu: (event, id) => {
           event.stopPropagation();
+          // Та же каретка, что у Shift+F10 и правого клика по фокусному
+          // облачку (ошибка 2029119a, требование 3cc99fb8).
+          setCursor(id);
           showThoughtContextMenu(event, {
             id,
             title: entry.ref?.title ?? entry.id,

@@ -147,6 +147,24 @@ export function pickNeighborTab(tabs: TabDto[], closedIndex: number): TabDto | n
   return tabs[closedIndex + 1] ?? null;
 }
 
+/**
+ * Соседняя вкладка сети по циклу (требование d62078ac, задача 7cf99a14):
+ * `direction = 1` — следующая, `-1` — предыдущая; после последней — первая и
+ * наоборот. Активной вкладки в списке нет (ещё не выбрана) — цикл начинается с
+ * края: вперёд — с первой, назад — с последней. `null` — вкладок меньше двух:
+ * Ctrl+Tab при одном табе не перехватывается.
+ */
+export function pickCycledTab(
+  tabs: readonly TabDto[],
+  activeTabId: string | null,
+  direction: 1 | -1,
+): TabDto | null {
+  if (tabs.length < 2) return null;
+  const current = tabs.findIndex((tab) => tab.tab_id === activeTabId);
+  const start = current < 0 ? (direction === 1 ? -1 : 0) : current;
+  return tabs[(start + direction + tabs.length) % tabs.length] ?? null;
+}
+
 /** Drops a tab by id (after `etn.tabs.close`). */
 export function removeTab(tabId: string): void {
   store.update({

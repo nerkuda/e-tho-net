@@ -44,7 +44,7 @@ import { loadRecentValues, recordRecentValue } from '../../editor/recent-values.
 import { resolveFirstDayOfWeek } from '../../lib/dates.js';
 import { div, fmtDate } from '../../lib/dom.js';
 import { etn } from '../../lib/etn.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
 import {
   buildKeywordsSection,
   type FilterFormContext,
@@ -70,7 +70,7 @@ import {
 } from '../../lib/filter-diagnostics.js';
 import { canonicalFilterTree } from '../../lib/filter-canonical.js';
 import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-editor.js';
-import type { FilterFooterButtonSpec } from '../../lib/filter-footer.js';
+import { filterSaveRequest, type FilterFooterButtonSpec } from '../../lib/filter-footer.js';
 import { matchesKeyPrefix, onQueryInvalidated, queryKeys } from '../../lib/live/index.js';
 import { propertyCatalogueWithSides, reloadPropertyCatalogue } from '../../lib/property-catalogue.js';
 import {
@@ -84,6 +84,11 @@ import {
   type SavedFilterRow,
 } from '../../lib/saved-filter-controller.js';
 import { segmentedControl } from '../../lib/ui/segmented.js';
+import { captureFocusWithin } from '../../lib/focus-keep.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../../lib/filter-panel-commands.js';
 import type { SuggestEntry, SuggestSource } from '../../lib/suggest-dropdown.js';
 import { getRtStatus, store } from '../../state.js';
 import {
@@ -1069,6 +1074,12 @@ export function mountChronicleFilterPanel(
     catalogueSignature = ok ? initialSignature : '';
     renderPanel();
   });
+  registerFilterPanelCommands('chronicle', {
+    apply: () => actions.apply(),
+    clear: () => clearFilter(),
+    save: () => saveFilter(filterSaveRequest(filterName, savedFilterName)),
+    openSaved: () => openSavedPicker(),
+  });
   return panel;
 }
 
@@ -1078,6 +1089,7 @@ export function mountChronicleFilterPanel(
  * вызывается ни разу, и реестр `lib/keymap` растёт с каждой пересборкой вида.
  */
 export function unmountChronicleFilterPanel(): void {
+  unregisterFilterPanelCommands('chronicle');
   editor?.destroy();
   editor = null;
   unsubscribeFirstDayOfWeek?.();
@@ -1119,6 +1131,8 @@ function orderControl(): HTMLElement {
 /** Собирает и перерисовывает панель из текущего состояния. */
 function renderPanel(): void {
   if (!mounted || panel === null) return;
+  // Пересборка не должна выбрасывать каретку из панели (ошибка 81b328ce).
+  const restoreFocus = captureFocusWithin(panel);
   // Пересборка = размонтирование прежнего редактора: снять подписки и
   // клавиатурные контексты дерева, иначе реестр `lib/keymap` копит объявления.
   editor?.destroy();
@@ -1180,6 +1194,7 @@ function renderPanel(): void {
     buttons: { extra: footerExtraButtons() },
   });
   panel.append(editor.root);
+  restoreFocus?.();
 }
 
 /** Кнопки места: выбор сохранённого отбора. */
@@ -1282,10 +1297,7 @@ export function wireChronicleApplyShortcut(
   defineKeyContext({
     id: contextId,
     bindings: [
-      {
-        command: 'chronicle.apply',
-        chord: 'Ctrl+Enter',
-        run: (event) => {
+      binding('chronicle.apply', (event) => {
           if (event.defaultPrevented) return false;
           // Редактор комментария (в том числе поле правки строки задачи) сам
           // владеет `Ctrl+Enter` (0.16.1, задача cfb8cb72, пункт 1): глобальное
@@ -1293,8 +1305,7 @@ export function wireChronicleApplyShortcut(
           if (isFeedRecordEditorTarget(event.target as HTMLElement | null)) return false;
           onApply();
           return true;
-        },
-      },
+        }),
     ],
   });
   let releaseContext: (() => void) | null = null;

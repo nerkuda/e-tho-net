@@ -1,0 +1,408 @@
+{
+  "name": "c2abc15f-insert-add",
+  "description": "GUI-сценарий задачи c2abc15f (решения заказчика 2026-12-06): Insert — добавление мысли вниз, Shift+Insert — вверх; Insert — стандартная команда добавления в списках и таблицах. Проверки: (1) на карте Insert и Shift+Insert открывают диалог добавления с направлением «вниз к …» / «вверх к …»; (2) Insert в поле поиска карты и в редакторе комментария не создаёт мысль и не подавляет нативное поведение поля, Shift+Insert в поле остаётся текстовой вставкой (событие не перехвачено, диалога нет); (3) при открытом меню мысли и при открытом поповере Insert не исполняет команду мысли, после закрытия слоя — снова исполняет; Insert в дереве «Структур» открывает добавление дочерней мысли; (4) Insert на ленте «Дневника» создаёт хроно-запись (подтверждение по БД стенда); (5) список без хука добавления (вкладка «Упоминания» редактора) поглощает Insert: событие подавлено, мысль не создана; (6) переназначение через редактор сочетаний: после назначения thought.addChild = Ctrl+Alt+J мысль добавляется новым сочетанием, а Insert больше не срабатывает. Сценарий языко-независимый (классы, data-атрибуты, словарь texts), гоняется с --server-language ru и en.",
+  "timeout": 360000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought", "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]" },
+    {
+      "name": "thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); if (host === null) throw new Error('нет панели холста'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на холст'); return true; })()"
+    },
+
+    { "name": "insert-child", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "child-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "child-direction",
+      "probe": "(() => { const title = document.querySelector('.dialog-title')?.textContent ?? ''; return { down: title.includes('{{text:childDirection}}'), dialogs: document.querySelectorAll('.dialog-box').length }; })()",
+      "expect": { "down": true, "dialogs": 1 }
+    },
+    { "name": "close-child", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "child-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+
+    {
+      "name": "shift-insert-parent",
+      "key": { "key": "Insert", "code": "Insert", "keyCode": 45, "modifiers": ["shift"] }
+    },
+    {
+      "name": "parent-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "parent-direction",
+      "probe": "(() => { const title = document.querySelector('.dialog-title')?.textContent ?? ''; return { up: title.includes('{{text:parentDirection}}'), dialogs: document.querySelectorAll('.dialog-box').length }; })()",
+      "expect": { "up": true, "dialogs": 1 }
+    },
+    { "name": "close-parent", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "parent-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+
+    {
+      "name": "arm-key-listener",
+      "eval": "(() => { window.__p2406 = { insert: null, shiftInsert: null }; window.addEventListener('keydown', (event) => { if (event.key !== 'Insert') return; const fact = { prevented: event.defaultPrevented, inField: !!(event.target && event.target.closest && event.target.closest('input, textarea, [contenteditable=\"true\"], .cm-content')) }; if (event.shiftKey) window.__p2406.shiftInsert = fact; else window.__p2406.insert = fact; }, false); return true; })()"
+    },
+    { "name": "click-search-field", "click": ".search-input" },
+    {
+      "name": "search-field-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.classList?.contains('search-input') === true"
+    },
+    { "name": "insert-in-search-field", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "search-field-insert-fact",
+      "probe": "(() => ({ fact: window.__p2406.insert, dialogs: document.querySelectorAll('.dialog-box').length }))()",
+      "expect": { "fact": { "prevented": false, "inField": true }, "dialogs": 0 }
+    },
+    {
+      "name": "shift-insert-in-search-field",
+      "key": { "key": "Insert", "code": "Insert", "keyCode": 45, "modifiers": ["shift"] }
+    },
+    {
+      "name": "search-field-shift-insert-fact",
+      "probe": "(() => ({ fact: window.__p2406.shiftInsert, dialogs: document.querySelectorAll('.dialog-box').length }))()",
+      "expect": { "fact": { "prevented": false, "inField": true }, "dialogs": 0 }
+    },
+    {
+      "name": "leave-search",
+      "eval": "(() => { document.querySelector('.search-input')?.blur?.(); const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); host?.focus?.(); return document.activeElement === host; })()"
+    },
+
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const button = document.querySelector('[data-action=\"edit\"]'); if (button === null) throw new Error('нет кнопки правки комментария'); button.click(); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing') !== null"
+    },
+    {
+      "name": "click-comment-editor",
+      "click": ".md-field--editing .cm-content"
+    },
+    { "name": "insert-in-comment-editor", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "comment-editor-insert-fact",
+      "probe": "(() => ({ fact: window.__p2406.insert, dialogs: document.querySelectorAll('.dialog-box').length, editing: document.querySelector('.md-field--editing') !== null }))()",
+      "expect": { "fact": { "prevented": false, "inField": true }, "dialogs": 0, "editing": true }
+    },
+    { "name": "exit-comment-edit", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "comment-edit-exited",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.md-field--editing') === null"
+    },
+
+    { "name": "to-structures", "key": "2", "modifiers": ["alt", "shift"] },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    { "name": "structures-jump-tree", "key": "P", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "structures-tree-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    { "name": "structures-caret-first", "key": "ArrowDown" },
+    {
+      "name": "structures-caret-set",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures .kbd-cursor') !== null"
+    },
+    {
+      "name": "open-sort-menu",
+      "eval": "(() => { const button = document.querySelector('.structures .fs-add'); if (button === null) throw new Error('нет кнопки добавления ключа сортировки'); button.click(); return true; })()"
+    },
+    {
+      "name": "popover-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ft-choice-popover') !== null"
+    },
+    {
+      "name": "blur-to-body",
+      "eval": "(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); return { popover: document.querySelector('.ft-choice-popover') !== null, active: document.activeElement?.tagName ?? null }; })()"
+    },
+    { "name": "insert-over-popover", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "popover-insert-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, popover: document.querySelector('.ft-choice-popover') !== null }))()",
+      "expect": { "dialogs": 0, "popover": true }
+    },
+    { "name": "close-popover", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "popover-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ft-choice-popover') === null"
+    },
+    {
+      "name": "insert-on-structures-after-popover",
+      "key": { "key": "Insert", "code": "Insert", "keyCode": 45 }
+    },
+    {
+      "name": "structures-add-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "structures-add-direction",
+      "probe": "(() => { const title = document.querySelector('.dialog-title')?.textContent ?? ''; return title.includes('{{text:childDirection}}'); })()",
+      "expect": true
+    },
+    {
+      "name": "close-structures-add",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "structures-add-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+
+    { "name": "to-map", "key": "1", "modifiers": ["alt", "shift"] },
+    {
+      "name": "map-visible-again",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-canvas-for-menu",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); host?.focus?.(); return document.activeElement === host; })()"
+    },
+    { "name": "open-map-menu", "key": "F10", "modifiers": ["shift"] },
+    {
+      "name": "map-menu-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.menu > .menu-item').length > 0"
+    },
+    { "name": "insert-over-menu", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "menu-insert-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, menuOpen: document.querySelectorAll('.menu > .menu-item').length > 0 }))()",
+      "expect": { "dialogs": 0, "menuOpen": true }
+    },
+    { "name": "close-map-menu", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "map-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    { "name": "insert-after-menu", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "map-add-after-menu",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "close-map-add-after-menu",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "map-add-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+
+    {
+      "name": "open-mentions-tab",
+      "eval": "(() => { const tab = [...document.querySelectorAll('.editor-tab')][3]; if (tab === undefined) throw new Error('нет вкладки упоминаний'); tab.click(); return true; })()"
+    },
+    {
+      "name": "mentions-tab-built",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.tab-pane-root .links-tab') !== null"
+    },
+    {
+      "name": "expand-mentions-group",
+      "eval": "(() => { const header = document.querySelector('.links-tab .group-header'); if (header === null) throw new Error('нет групп упоминаний'); header.click(); return true; })()"
+    },
+    {
+      "name": "mentions-tab-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.tab-pane-root .mentions-body') !== null"
+    },
+    {
+      "name": "focus-mentions-list",
+      "eval": "(() => { const box = document.querySelector('.tab-pane-root .mentions-body'); if (box === null) throw new Error('нет списка упоминаний'); box.focus(); return document.activeElement === box; })()"
+    },
+    { "name": "insert-in-mentions-list", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "mentions-list-insert-fact",
+      "probe": "(() => ({ dialogs: document.querySelectorAll('.dialog-box').length, fact: window.__p2406.insert }))()",
+      "expect": { "dialogs": 0, "fact": { "prevented": true, "inField": false } }
+    },
+
+    { "name": "to-chronicle", "key": "3", "modifiers": ["alt", "shift"] },
+    {
+      "name": "chronicle-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.chron-feed-wrap') !== null && document.querySelector('.chronicle')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "focus-chronicle-feed",
+      "eval": "(() => { const feed = document.querySelector('.chron-feed-wrap'); if (feed === null) throw new Error('нет ленты дневника'); feed.focus(); return document.activeElement === feed; })()"
+    },
+    { "name": "insert-in-chronicle-feed", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "chronicle-record-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.diary-record').length >= 1"
+    },
+    {
+      "name": "chronicle-record-in-db",
+      "api": {
+        "name": "chronicle-record-in-db",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/chronicle/query",
+        "body": { "limit": 50 },
+        "expression": "Array.isArray(data) ? data.length : -1"
+      },
+      "expect": 1
+    },
+    { "name": "exit-chronicle-edit", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "chronicle-edit-exited",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.diary-record input') === null"
+    },
+
+    { "name": "to-map-for-reassign", "key": "1", "modifiers": ["alt", "shift"] },
+    {
+      "name": "map-for-reassign",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.canvas')?.classList.contains('hidden') === false"
+    },
+    { "name": "open-thought-for-reassign", "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]" },
+    {
+      "name": "thought-opened-for-reassign",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    { "name": "open-shortcut-editor", "key": "F2", "modifiers": ["ctrl"] },
+    {
+      "name": "shortcut-editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length > 0"
+    },
+    {
+      "name": "start-add-child-capture",
+      "eval": "(() => { const button = document.querySelector('[data-record=\"thought.addChild\"]'); if (button === null) throw new Error('нет строки thought.addChild'); button.click(); return true; })()"
+    },
+    {
+      "name": "capture-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-capture-chord]') !== null"
+    },
+    { "name": "capture-new-chord", "key": "j", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "capture-chord-pending",
+      "probe": "(() => { const field = document.querySelector('[data-capture-chord]'); const dialogs = [...document.querySelectorAll('.dialog-box')]; return { value: field?.value ?? null, captureDialogs: dialogs.length }; })()",
+      "expect": { "value": "Ctrl+Alt+J", "captureDialogs": 2 }
+    },
+    {
+      "name": "apply-capture",
+      "eval": "(() => { const dialogs = [...document.querySelectorAll('.dialog-box')]; const top = dialogs[dialogs.length - 1]; const button = top?.querySelector('.ui-btn--primary'); if (button === null || button === undefined) throw new Error('нет кнопки применения'); button.click(); return true; })()"
+    },
+    {
+      "name": "capture-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-capture-chord]') === null"
+    },
+    {
+      "name": "save-shortcuts",
+      "eval": "(() => { const dialogs = [...document.querySelectorAll('.dialog-box')]; const top = dialogs[dialogs.length - 1]; const button = top?.querySelector('.ui-btn--primary'); if (button === null || button === undefined) throw new Error('нет кнопки сохранения'); button.click(); return true; })()"
+    },
+    {
+      "name": "shortcut-editor-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length === 0"
+    },
+    {
+      "name": "focus-canvas-after-reassign",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); host?.focus?.(); return document.activeElement === host; })()"
+    },
+    {
+      "name": "reassigned-chord-adds",
+      "key": "j",
+      "modifiers": ["ctrl", "alt"]
+    },
+    {
+      "name": "reassigned-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "reassigned-dialog-direction",
+      "probe": "(() => { const title = document.querySelector('.dialog-title')?.textContent ?? ''; return title.includes('{{text:childDirection}}'); })()",
+      "expect": true
+    },
+    {
+      "name": "close-reassigned-dialog",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "reassigned-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+    { "name": "press-insert-after-reassign", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "insert-replaced",
+      "probe": "(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); return { dialogs: document.querySelectorAll('.dialog-box').length }; })()",
+      "expect": { "dialogs": 0 }
+    }
+  ],
+  "texts": {
+    "childDirection": {
+      "ru": "вниз к",
+      "en": "down to"
+    },
+    "parentDirection": {
+      "ru": "вверх к",
+      "en": "up to"
+    }
+  }
+}

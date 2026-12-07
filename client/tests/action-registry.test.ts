@@ -1,0 +1,640 @@
+/**
+ * Тесты реестра действий (`lib/action-registry.ts`, ADR `be74c7f2`, задача
+ * b5f5cee9, ТП «Реестр действий и исполнитель», версия 0.17.1).
+ *
+ * Проверяются контракты модели и API, на которые опираются диспетчер,
+ * редактор сочетаний и палитра команд:
+ *  - заполнение умолчаний, класс только у глобальных действий, i18n-ключи
+ *    названия действия и названия контекста у каждой записи (требования
+ *    9fbc6041, 238aa693);
+ *  - несколько умолчаний одного действия (требование 64b86346);
+ *  - занятость в пределах области и отсутствие конфликта между областями,
+ *    исключение жестов из занятости (требование fcdb8447);
+ *  - доступность по состоянию без аргумента-события (требование c066e494);
+ *  - падение на дубль id и на неканонические сочетания, жестовое сочетание
+ *    без признака жеста (требование 9564a82a).
+ */
+
+import assert from 'node:assert/strict';
+import { beforeEach, describe, it } from 'node:test';
+
+import {
+  GLOBAL_ACTION_SCOPE,
+  actionRegistryInternals,
+  actionsForScope,
+  allActions,
+  chordConflicts,
+  chordShadowing,
+  defineAction,
+  defineActions,
+  getAction,
+  isActionAvailable,
+  type ActionDef,
+} from '../src/renderer/lib/action-registry.js';
+import { GLOBAL_CONTEXT_ID } from '../src/renderer/lib/keymap.js';
+
+/** Глобальное действие-фикстура: клавиатурная команда приложения. */
+function globalDef(overrides: Partial<ActionDef> = {}): ActionDef {
+  return {
+    id: 'app.example',
+    titleKey: 'listActions.edit',
+    scopeTitleKey: 'comment.cmd.bold',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+F1'],
+    ...overrides,
+  };
+}
+
+/** Локальное действие-фикстура: команда контекста поля комментария. */
+function localDef(overrides: Partial<ActionDef> = {}): ActionDef {
+  return {
+    id: 'comment.example',
+    titleKey: 'comment.cmd.italic',
+    scopeTitleKey: 'comment.cmd.underline',
+    scope: 'comment-field',
+    defaultChords: ['Ctrl+B'],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  actionRegistryInternals.reset();
+});
+
+describe('модель записи действия', () => {
+  it('заполняет умолчания и замораживает запись', () => {
+    const action = defineAction(globalDef({ id: 'app.activate' }));
+    assert.equal(action.id, 'app.activate');
+    assert.equal(action.event, 'keydown');
+    assert.equal(action.phase, 'bubble');
+    assert.equal(action.gesture, false);
+    assert.deepEqual(action.defaultChords, ['Ctrl+F1']);
+    assert.ok(Object.isFrozen(action), 'запись неизменяема');
+    assert.ok(Object.isFrozen(action.defaultChords), 'набор умолчаний неизменяем');
+  });
+
+  it('хранит i18n-ключи названия действия и названия контекста', () => {
+    defineActions([
+      globalDef({ id: 'app.activate', scopeTitleKey: 'comment.cmd.bold' }),
+      localDef({ id: 'comment.italic' }),
+    ]);
+    for (const action of allActions()) {
+      assert.ok(action.titleKey.length > 0, `titleKey у ${action.id}`);
+      assert.ok(action.scopeTitleKey.length > 0, `scopeTitleKey у ${action.id}`);
+      assert.ok(!/\s/.test(action.titleKey), 'titleKey — ключ, а не литерал');
+      assert.ok(!/\s/.test(action.scopeTitleKey), 'scopeTitleKey — ключ, а не литерал');
+    }
+  });
+
+  it('у глобального действия есть класс, у локального — нет', () => {
+    const globalAction = defineAction(globalDef({ id: 'app.activate', class: 'text' }));
+    assert.equal(globalAction.class, 'text');
+    const localAction = defineAction(localDef({ id: 'comment.italic' }));
+    assert.equal(localAction.class, undefined);
+    assert.throws(() => defineAction(globalDef({ id: 'app.noclass', class: undefined })), /класс/);
+    assert.throws(() => defineAction(localDef({ id: 'comment.classed', class: 'text' })), /класс/);
+    assert.throws(
+      () => defineAction(globalDef({ id: 'app.badclass', class: 'other' as never })),
+      /класс/,
+    );
+  });
+
+  it('сохраняет тип события и фазу перехвата расширенного диспетчера', () => {
+    const action = defineAction(
+      globalDef({ id: 'canvas.magnifier', event: 'keyup', phase: 'capture' }),
+    );
+    assert.equal(action.event, 'keyup');
+    assert.equal(action.phase, 'capture');
+    assert.throws(
+      () => defineAction(globalDef({ id: 'app.badEvent', event: 'keypress' as never })),
+      /тип события/,
+    );
+    assert.throws(
+      () => defineAction(globalDef({ id: 'app.badPhase', phase: 'late' as never })),
+      /фаза/,
+    );
+  });
+
+  it('отвергает записи без обязательных ключей и с битым id', () => {
+    assert.throws(() => defineAction(globalDef({ id: 'example' })), /id/);
+    assert.throws(() => defineAction(globalDef({ id: '' })), /id/);
+    assert.throws(() => defineAction(globalDef({ id: 'app.activate', titleKey: '' })), /titleKey/);
+    assert.throws(
+      () => defineAction(globalDef({ id: 'app.activate', titleKey: 'Редактировать' })),
+      /titleKey/,
+    );
+    assert.throws(
+      () => defineAction(globalDef({ id: 'app.activate', scopeTitleKey: 'Глобальные' })),
+      /scopeTitleKey/,
+    );
+    assert.throws(() => defineAction(globalDef({ id: 'app.activate', scope: ' ' })), /scope/);
+  });
+});
+
+describe('канонизация и жесты', () => {
+  it('отвергает неканонические сочетания', () => {
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: ['ctrl+b'] })),
+      /не канонично/,
+    );
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: ['Alt+up'] })),
+      /не канонично/,
+    );
+  });
+
+  it('отвергает пустой набор и дубли в наборе умолчаний', () => {
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: [] })),
+      /непустым/,
+    );
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: ['Ctrl+B', 'Ctrl+B'] })),
+      /повторяется/,
+    );
+    assert.throws(
+      () =>
+        defineAction(
+          localDef({ id: 'comment.bold', defaultChords: ['Ctrl+Shift+8', 'Ctrl+Shift+Digit8'] }),
+        ),
+      /повторяется/,
+      'эквивалентные формы клавиши — тоже дубль',
+    );
+  });
+
+  it('жест без признака gesture отвергается как неразбираемое сочетание', () => {
+    assert.throws(
+      () => defineAction(globalDef({ id: 'canvas.magnifier', defaultChords: ['Ctrl'] })),
+      /признака gesture/,
+    );
+  });
+
+  it('жестовая привязка состоит только из модификаторов в каноническом порядке', () => {
+    const gesture = defineAction(
+      globalDef({ id: 'canvas.magnifier', defaultChords: ['Ctrl'], gesture: true }),
+    );
+    assert.equal(gesture.gesture, true);
+    assert.deepEqual(gesture.defaultChords, ['Ctrl']);
+    defineAction(globalDef({ id: 'canvas.preview', defaultChords: ['Ctrl+Shift'], gesture: true }));
+    assert.throws(
+      () =>
+        defineAction(
+          globalDef({ id: 'canvas.bad1', defaultChords: ['Shift+Ctrl'], gesture: true }),
+        ),
+      /не канонично/,
+    );
+    assert.throws(
+      () => defineAction(globalDef({ id: 'canvas.bad4', defaultChords: ['ctrl'], gesture: true })),
+      /модификаторов/,
+    );
+    assert.throws(
+      () =>
+        defineAction(globalDef({ id: 'canvas.bad2', defaultChords: ['Ctrl+B'], gesture: true })),
+      /модификаторов/,
+    );
+    assert.throws(
+      () => defineAction(globalDef({ id: 'canvas.bad3', defaultChords: [], gesture: true })),
+      /непустым/,
+    );
+  });
+});
+
+describe('регистрация', () => {
+  it('идемпотентна для той же записи и падает на дубль id с другими данными', () => {
+    const first = defineAction(localDef({ id: 'comment.bold', defaultChords: ['Ctrl+B'] }));
+    const again = defineAction(localDef({ id: 'comment.bold', defaultChords: ['Ctrl+B'] }));
+    assert.equal(again, first, 'повторная регистрация той же записи — no-op');
+    assert.equal(allActions().length, 1, 'дубля в реестре нет');
+    assert.equal(getAction('comment.bold'), first);
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: ['Ctrl+Alt+B'] })),
+      /уже зарегистрировано/,
+    );
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', titleKey: 'comment.cmd.bold' })),
+      /уже зарегистрировано/,
+    );
+  });
+
+  it('читает действия по области и в порядке регистрации', () => {
+    defineActions([
+      localDef({ id: 'comment.bold' }),
+      globalDef({ id: 'app.activate' }),
+      localDef({ id: 'comment.italic', defaultChords: ['Ctrl+I'] }),
+    ]);
+    assert.deepEqual(
+      allActions().map((action) => action.id),
+      ['comment.bold', 'app.activate', 'comment.italic'],
+    );
+    assert.deepEqual(
+      actionsForScope('comment-field').map((action) => action.id),
+      ['comment.bold', 'comment.italic'],
+    );
+    assert.deepEqual(
+      actionsForScope(GLOBAL_ACTION_SCOPE).map((action) => action.id),
+      ['app.activate'],
+    );
+    assert.deepEqual(actionsForScope('unknown-scope'), []);
+    assert.equal(getAction('comment.missing'), undefined);
+  });
+
+  it('глобальная область реестра — базовый контекст диспетчера', () => {
+    assert.equal(GLOBAL_ACTION_SCOPE, GLOBAL_CONTEXT_ID);
+  });
+
+  it('обновляет предикат enabled при повторной регистрации (последний выигрывает)', () => {
+    defineAction(localDef({ id: 'comment.bold', enabled: () => true }));
+    assert.equal(isActionAvailable('comment.bold'), true);
+    const updated = defineAction(localDef({ id: 'comment.bold', enabled: () => false }));
+    assert.equal(allActions().length, 1, 'дубля в реестре нет');
+    assert.equal(getAction('comment.bold'), updated);
+    assert.equal(isActionAvailable('comment.bold'), false, 'новый предикат вытеснил прежний');
+    // Повторная регистрация без предиката снимает ограничение.
+    defineAction(localDef({ id: 'comment.bold' }));
+    assert.equal(getAction('comment.bold')?.enabled, undefined);
+    assert.equal(isActionAvailable('comment.bold'), true);
+  });
+
+  it('батч атомарен: падение в середине не оставляет следов', () => {
+    defineAction(localDef({ id: 'comment.existing', defaultChords: ['Ctrl+E'] }));
+    assert.throws(
+      () =>
+        defineActions([
+          localDef({ id: 'comment.first', defaultChords: ['Ctrl+1'] }),
+          localDef({ id: 'comment.broken', defaultChords: ['ctrl+2'] }),
+          localDef({ id: 'comment.last', defaultChords: ['Ctrl+3'] }),
+        ]),
+      /не канонично/,
+    );
+    assert.deepEqual(
+      allActions().map((action) => action.id),
+      ['comment.existing'],
+      'реестр остался в состоянии до вызова',
+    );
+    assert.equal(getAction('comment.first'), undefined);
+    assert.equal(getAction('comment.last'), undefined);
+  });
+
+  it('батч атомарен и при дубле id внутри набора', () => {
+    assert.throws(
+      () =>
+        defineActions([
+          localDef({ id: 'comment.first', defaultChords: ['Ctrl+1'] }),
+          localDef({ id: 'comment.first', defaultChords: ['Ctrl+2'] }),
+        ]),
+      /уже зарегистрировано/,
+    );
+    assert.deepEqual(allActions(), []);
+  });
+
+  it('батч откатывает уже применённое обновление enabled', () => {
+    // Замечание верификации b5f5cee9: падение в СЕРЕДИНЕ регистрации после
+    // успешного обновления `enabled` первого действия (второй экземпляр
+    // resolveAction не ловит — набор уже нормализован) возвращает прежний
+    // предикат, иначе реестр остаётся в промежуточном состоянии.
+    const original = (): boolean => true;
+    const replacement = (): boolean => false;
+    defineAction(localDef({ id: 'comment.existing', enabled: original }));
+    assert.equal(isActionAvailable('comment.existing'), true);
+    assert.equal(getAction('comment.existing')?.enabled, original);
+
+    assert.throws(
+      () =>
+        defineActions([
+          // Успешное обновление: предикат уже вытеснен.
+          localDef({ id: 'comment.existing', enabled: replacement }),
+          localDef({ id: 'comment.other', defaultChords: ['Ctrl+1'] }),
+          // Дубль id внутри набора — падение после двух успешных записей.
+          localDef({ id: 'comment.other', defaultChords: ['Ctrl+2'] }),
+        ]),
+      /уже зарегистрировано/,
+    );
+
+    assert.equal(getAction('comment.existing')?.enabled, original, 'прежний предикат вернулся');
+    assert.equal(isActionAvailable('comment.existing'), true, 'действие снова доступно');
+    assert.equal(getAction('comment.other'), undefined, 'новая запись батча не осталась');
+    assert.deepEqual(
+      allActions().map((action) => action.id),
+      ['comment.existing'],
+      'реестр — ровно в состоянии до вызова',
+    );
+  });
+
+  it('выдачи реестра заморожены', () => {
+    defineAction(localDef({ id: 'comment.bold' }));
+    defineAction(globalDef({ id: 'app.activate' }));
+    assert.ok(Object.isFrozen(allActions()), 'allActions — неизменяемый снимок');
+    assert.ok(Object.isFrozen(actionsForScope('comment-field')), 'actionsForScope заморожен');
+    assert.ok(Object.isFrozen(actionsForScope('unknown-scope')), 'пустая выдача заморожена');
+    assert.ok(Object.isFrozen(chordConflicts('comment-field')), 'chordConflicts заморожен');
+  });
+});
+
+describe('несколько умолчаний', () => {
+  it('сохраняет порядок умолчаний и не считает их конфликтом внутри действия', () => {
+    const zoom = defineAction(
+      globalDef({
+        id: 'canvas.zoomIn',
+        class: 'navigation',
+        defaultChords: ['Ctrl+=', 'Ctrl+Shift+=', 'Meta+='],
+      }),
+    );
+    assert.deepEqual(zoom.defaultChords, ['Ctrl+=', 'Ctrl+Shift+=', 'Meta+=']);
+    assert.deepEqual(chordConflicts(GLOBAL_ACTION_SCOPE), [], 'одно действие — не конфликт');
+  });
+});
+
+describe('занятость сочетаний', () => {
+  it('одно сочетание у двух действий одной области — конфликт', () => {
+    defineActions([
+      localDef({ id: 'comment.bold', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.bookmark', defaultChords: ['Ctrl+K', 'Ctrl+B'] }),
+    ]);
+    const conflicts = chordConflicts('comment-field');
+    assert.equal(conflicts.length, 1);
+    assert.deepEqual(conflicts[0]?.actions, ['comment.bold', 'comment.bookmark']);
+    assert.equal(conflicts[0]?.chord, 'Ctrl+B');
+  });
+
+  it('совпадение сочетаний в разных областях — затенение, а не конфликт', () => {
+    defineActions([
+      globalDef({ id: 'app.find', defaultChords: ['Ctrl+F'] }),
+      localDef({ id: 'comment.find', defaultChords: ['Ctrl+F'] }),
+    ]);
+    assert.deepEqual(chordConflicts(GLOBAL_ACTION_SCOPE), []);
+    assert.deepEqual(chordConflicts('comment-field'), []);
+  });
+
+  it('сравнивает эквивалентные формы клавиши (раскладка)', () => {
+    defineActions([
+      localDef({ id: 'comment.bulletList', defaultChords: ['Ctrl+Shift+8'] }),
+      localDef({ id: 'comment.eighth', defaultChords: ['Ctrl+Shift+Digit8'] }),
+    ]);
+    const conflicts = chordConflicts('comment-field');
+    assert.equal(conflicts.length, 1);
+    assert.deepEqual(conflicts[0]?.actions, ['comment.bulletList', 'comment.eighth']);
+  });
+
+  it('объединяет конфликт в группу из трёх действий', () => {
+    defineActions([
+      localDef({ id: 'comment.one', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.two', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.three', defaultChords: ['Ctrl+B'] }),
+    ]);
+    const conflicts = chordConflicts('comment-field');
+    assert.equal(conflicts.length, 1);
+    assert.deepEqual(conflicts[0]?.actions, ['comment.one', 'comment.three', 'comment.two']);
+  });
+
+  it('цепочку сочетаний не склеивает: каждое сочетание — своя запись конфликта', () => {
+    defineActions([
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+B', 'Ctrl+I'] }),
+      localDef({ id: 'comment.c', defaultChords: ['Ctrl+I'] }),
+    ]);
+    const conflicts = chordConflicts('comment-field');
+    assert.deepEqual(conflicts, [
+      { chord: 'Ctrl+B', actions: ['comment.a', 'comment.b'] },
+      { chord: 'Ctrl+I', actions: ['comment.b', 'comment.c'] },
+    ]);
+  });
+
+  it('результат конфликтов не зависит от порядка регистрации', () => {
+    const forward = [
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+B', 'Ctrl+I'] }),
+      localDef({ id: 'comment.c', defaultChords: ['Ctrl+I'] }),
+    ];
+    defineActions(forward);
+    const first = chordConflicts('comment-field');
+    actionRegistryInternals.reset();
+    defineActions([...forward].reverse());
+    const second = chordConflicts('comment-field');
+    assert.deepEqual(second, first);
+    assert.deepEqual(second, [
+      { chord: 'Ctrl+B', actions: ['comment.a', 'comment.b'] },
+      { chord: 'Ctrl+I', actions: ['comment.b', 'comment.c'] },
+    ]);
+  });
+
+  it('жесты в занятости не участвуют', () => {
+    defineActions([
+      globalDef({ id: 'canvas.magnifier', defaultChords: ['Ctrl'], gesture: true }),
+      globalDef({ id: 'canvas.preview', defaultChords: ['Ctrl'], gesture: true }),
+      globalDef({ id: 'app.find', defaultChords: ['Ctrl+F'] }),
+    ]);
+    assert.deepEqual(chordConflicts(GLOBAL_ACTION_SCOPE), []);
+  });
+
+  it('резолвер сочетаний учитывает заменённую основную и варианты «также»', () => {
+    // Решение заказчика 2026-11-28: занятость считается по ДЕЙСТВУЮЩИМ
+    // сочетаниям — редактор передаёт резолвер с частичной заменой основной.
+    defineActions([
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+B', 'Meta+B'] }),
+      localDef({ id: 'comment.d', defaultChords: ['Ctrl+B'] }),
+      localDef({ id: 'comment.e', defaultChords: ['Ctrl+Alt+B'] }),
+    ]);
+    assert.deepEqual(chordConflicts('comment-field'), [
+      { chord: 'Ctrl+B', actions: ['comment.a', 'comment.d'] },
+    ]);
+
+    const resolved = chordConflicts('comment-field', (action) =>
+      action.id === 'comment.a' ? ['Ctrl+Alt+B', 'Meta+B'] : action.defaultChords,
+    );
+    assert.deepEqual(
+      resolved,
+      [{ chord: 'Ctrl+Alt+B', actions: ['comment.a', 'comment.e'] }],
+      'конфликт — по заменённой основной; прежнее умолчание больше не конфликтует',
+    );
+  });
+});
+
+describe('затенение между областями (552da9eb, e4e6f170)', () => {
+  it('локальное действие перекрывает глобальное с тем же нажатием', () => {
+    defineActions([
+      globalDef({ id: 'panel.jump.search', defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'] }),
+      localDef({
+        id: 'comment.globalSearch',
+        scopeTitleKey: 'comment.scope.field',
+        defaultChords: ['Ctrl+Shift+F'],
+      }),
+    ]);
+    assert.deepEqual(chordShadowing(), [
+      {
+        chord: 'Ctrl+Shift+F',
+        shadowedActionId: 'panel.jump.search',
+        byActionId: 'comment.globalSearch',
+        byScopeTitleKey: 'comment.scope.field',
+      },
+    ]);
+  });
+
+  it('привязки разных фаз и типов события не конкурируют', () => {
+    defineActions([
+      globalDef({ id: 'panel.enter', defaultChords: ['Enter'] }),
+      localDef({ id: 'dialog.confirm', defaultChords: ['Enter'], phase: 'capture' }),
+    ]);
+    assert.deepEqual(chordShadowing(), []);
+  });
+
+  it('жесты не участвуют, а действующие сочетания берутся из резолвера', () => {
+    defineActions([
+      globalDef({ id: 'app.find', defaultChords: ['Ctrl+F'] }),
+      localDef({ id: 'comment.find', defaultChords: ['Ctrl+G'] }),
+      localDef({ id: 'comment.gesture', defaultChords: ['Ctrl'], gesture: true }),
+    ]);
+    assert.deepEqual(chordShadowing(), [], 'умолчания не совпадают');
+    const pairs = chordShadowing((action) =>
+      action.id === 'comment.find' ? ['Ctrl+F'] : action.defaultChords,
+    );
+    assert.deepEqual(
+      pairs.map((pair) => [pair.shadowedActionId, pair.byActionId]),
+      [['app.find', 'comment.find']],
+      'частичная замена основной учитывается',
+    );
+  });
+
+  it('сравнивает эквивалентные формы клавиши (раскладка)', () => {
+    defineActions([
+      globalDef({ id: 'app.eighth', defaultChords: ['Ctrl+Shift+8'] }),
+      localDef({ id: 'comment.eighth', defaultChords: ['Ctrl+Shift+Digit8'] }),
+    ]);
+    assert.deepEqual(
+      chordShadowing().map((pair) => [pair.shadowedActionId, pair.byActionId]),
+      [['app.eighth', 'comment.eighth']],
+      'Ctrl+Shift+8 и Ctrl+Shift+Digit8 — одно нажатие',
+    );
+  });
+
+  it('результат не зависит от порядка регистрации и заморожен', () => {
+    defineActions([
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+F'] }),
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+F'] }),
+      globalDef({ id: 'app.find', defaultChords: ['Ctrl+F'] }),
+    ]);
+    const pairs = chordShadowing();
+    assert.deepEqual(
+      pairs.map((pair) => pair.byActionId),
+      ['comment.a', 'comment.b'],
+    );
+    assert.ok(Object.isFrozen(pairs), 'выдача заморожена');
+  });
+});
+
+describe('доступность по состоянию', () => {
+  it('без предиката доступно, с предикатом решает состояние', () => {
+    defineAction(globalDef({ id: 'app.always' }));
+    let open = true;
+    defineAction(globalDef({ id: 'app.sometimes', enabled: () => open }));
+    assert.equal(isActionAvailable('app.always'), true);
+    assert.equal(isActionAvailable('app.sometimes'), true);
+    open = false;
+    assert.equal(isActionAvailable('app.sometimes'), false);
+    assert.equal(isActionAvailable(getAction('app.sometimes') as ActionDef), false);
+  });
+
+  it('предикат вызывается без аргумента-события', () => {
+    const calls: number[] = [];
+    defineAction(
+      globalDef({
+        id: 'app.probe',
+        enabled: (...args: unknown[]) => {
+          calls.push(args.length);
+          return true;
+        },
+      }),
+    );
+    isActionAvailable('app.probe');
+    assert.deepEqual(calls, [0], 'enabled не получает события клавиатуры');
+  });
+
+  it('для незарегистрированного id ограничений нет', () => {
+    assert.equal(isActionAvailable('legacy.unregistered'), true);
+  });
+});
+
+describe('API достаточно для редактора сочетаний и палитры', () => {
+  it('отдаёт группы, классы, умолчания, доступность и ключи контекста', () => {
+    const editable = false;
+    defineActions([
+      globalDef({
+        id: 'app.commandPalette',
+        titleKey: 'listActions.edit',
+        scopeTitleKey: 'comment.cmd.bold',
+        class: 'navigation',
+        defaultChords: ['Ctrl+F1'],
+      }),
+      globalDef({
+        id: 'comment.save',
+        titleKey: 'comment.cmd.italic',
+        scopeTitleKey: 'comment.cmd.underline',
+        class: 'text',
+        defaultChords: ['Ctrl+Enter', 'Meta+Enter'],
+        enabled: () => editable,
+      }),
+      localDef({
+        id: 'comment.bold',
+        titleKey: 'comment.cmd.bold',
+        scopeTitleKey: 'comment.cmd.underline',
+        scope: 'comment-field',
+        defaultChords: ['Ctrl+B'],
+      }),
+    ]);
+
+    const rows = allActions().map((action) => ({
+      id: action.id,
+      titleKey: action.titleKey,
+      scope: action.scope,
+      scopeTitleKey: action.scopeTitleKey,
+      class: action.class ?? null,
+      chords: [...action.defaultChords],
+      available: isActionAvailable(action),
+    }));
+
+    assert.deepEqual(rows, [
+      {
+        id: 'app.commandPalette',
+        titleKey: 'listActions.edit',
+        scope: 'global',
+        scopeTitleKey: 'comment.cmd.bold',
+        class: 'navigation',
+        chords: ['Ctrl+F1'],
+        available: true,
+      },
+      {
+        id: 'comment.save',
+        titleKey: 'comment.cmd.italic',
+        scope: 'global',
+        scopeTitleKey: 'comment.cmd.underline',
+        class: 'text',
+        chords: ['Ctrl+Enter', 'Meta+Enter'],
+        available: false,
+      },
+      {
+        id: 'comment.bold',
+        titleKey: 'comment.cmd.bold',
+        scope: 'comment-field',
+        scopeTitleKey: 'comment.cmd.underline',
+        class: null,
+        chords: ['Ctrl+B'],
+        available: true,
+      },
+    ]);
+
+    // Группировка по названию контекста (редактор сочетаний, страница «Горячие клавиши»).
+    const groups = new Map<string, string[]>();
+    for (const action of allActions()) {
+      const group = groups.get(action.scopeTitleKey);
+      if (group === undefined) groups.set(action.scopeTitleKey, [action.id]);
+      else group.push(action.id);
+    }
+    assert.deepEqual(
+      [...groups.entries()],
+      [
+        ['comment.cmd.bold', ['app.commandPalette']],
+        ['comment.cmd.underline', ['comment.save', 'comment.bold']],
+      ],
+    );
+  });
+});

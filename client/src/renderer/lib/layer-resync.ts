@@ -181,11 +181,89 @@ export function zoneStateFromFocus(response: FocusResponse): {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Записи порядка зоны (`user_focus_order`): одна очередь на зону
+// ---------------------------------------------------------------------------
+//
+// Порядок зоны пишут ДВА вида путей: инициализация (зона только что переведена
+// в ручную сортировку — выше) и явные перестановки пользователя (Ctrl+Shift+↑/↓
+// на карте, перетаскивание облачка, «Изменить порядок» в меню, выбор ручной
+// сортировки). Обе записи — полная замена `user_focus_order` зоны, поэтому без
+// согласования они гоняются: отложенная инициализация, посчитанная по старому
+// снимку фокуса, приходит ПОСЛЕ быстрой перестановки и откатывает её
+// (ошибка 9f2bbf95).
+//
+// Согласование — здесь, в одном месте: (1) записи одной зоны идут строго по
+// очереди, (2) зона, которую пользователь переставил явно, инициализацией
+// больше не трогается — явная запись уже проставила позиции всем соседям.
+
+/** Направление зоны, порядок которой можно писать. */
+export type ZoneOrderDir = 'parents' | 'children';
+
+/** Очередь записей `user_focus_order` по зоне (`network|focus|dir`). */
+const zoneOrderQueues = new Map<string, Promise<unknown>>();
+
+/** Зоны, порядок которых пользователь уже переставлял явно. */
+const explicitZoneOrders = new Set<string>();
+
+/** Ключ зоны для очередей и признака явной перестановки. */
+function zoneOrderKey(networkId: string, focusId: string, dir: ZoneOrderDir): string {
+  return `${networkId}|${focusId}|${dir}`;
+}
+
+/** Поставить запись порядка зоны в конец очереди этой зоны. */
+function enqueueZoneOrderWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = zoneOrderQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  zoneOrderQueues.set(
+    key,
+    next.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return next;
+}
+
+/**
+ * Записать порядок зоны по ЯВНОЙ команде пользователя (перестановка, drag,
+ * пункты меню, выбор ручной сортировки). Ошибка записи пробрасывается
+ * вызывающему — у явных путей свой обработчик (диалог/уведомление).
+ */
+export async function setZoneOrderExplicit(
+  networkId: string,
+  focusId: string,
+  dir: ZoneOrderDir,
+  orderedIds: readonly string[],
+): Promise<void> {
+  const key = zoneOrderKey(networkId, focusId, dir);
+  // Признак ставится синхронно: инициализация, стоящая в очереди или ещё не
+  // начатая, обязана увидеть его до своей записи.
+  explicitZoneOrders.add(key);
+  await enqueueZoneOrderWrite(key, () =>
+    etn.thoughts.setFocusOrder(networkId, focusId, { dir, ordered_ids: [...orderedIds] }),
+  );
+}
+
+/**
+ * Сброс согласования записей порядка (только для тестов: модули состояния
+ * между кейсами не пересоздаются).
+ */
+export function resetZoneOrderTrackingForTests(): void {
+  zoneOrderQueues.clear();
+  explicitZoneOrders.clear();
+}
+
 /**
  * Initialise `user_focus_order` for any `manual`-sorted zone whose neighbours
  * all came back with `manual_position === null`. Best-effort — if it fails
  * the user can still reorder manually and the next refresh will see the
  * now-existing positions.
+ *
+ * Запись идёт в очередь зоны и перепроверяет признак явной перестановки перед
+ * отправкой: быстрая перестановка пользователя (ошибка 9f2bbf95) не теряется —
+ * либо инициализация уступает ей, либо обе записи встают в очередь в порядке
+ * вызовов.
  */
 export async function ensureManualPositionsInitialized(
   networkId: string,
@@ -201,8 +279,18 @@ export async function ensureManualPositionsInitialized(
     if (!allUnpositioned) continue;
     const ordered_ids = zoneOrder[dir];
     if (ordered_ids.length === 0) continue;
+    const key = zoneOrderKey(networkId, focusId, dir);
+    if (explicitZoneOrders.has(key)) continue;
     try {
-      await etn.thoughts.setFocusOrder(networkId, focusId, { dir, ordered_ids });
+      await enqueueZoneOrderWrite(key, async () => {
+        // Пока ждали очередь, пользователь успел переставить зону — явная
+        // запись уже расставила позиции, снимок инициализации устарел.
+        if (explicitZoneOrders.has(key)) return;
+        await etn.thoughts.setFocusOrder(networkId, focusId, {
+          dir,
+          ordered_ids: [...ordered_ids],
+        });
+      });
     } catch {
       // Best-effort — see the docstring above.
     }

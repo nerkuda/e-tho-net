@@ -13,9 +13,11 @@ import type {
   OntologyWriteResult,
 } from '@etn/shared';
 import {
+  createsLinkTypeForProperty,
   getLinkPropertyByLinkTypeId,
   getNetworkProperty,
   getTypeProperty,
+  linkPropertyLinkTypeId,
 } from '../../domain/property-service.js';
 import { OntologyWrite } from '../../contracts.js';
 import { getThoughtType } from '../../domain/thought-type-service.js';
@@ -120,6 +122,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                 type: 'thought-type.updated',
                 data: { id: item.id, version: item.version, changes: {} },
               });
+              // Ошибка ee1146c9: обновление — тоже изменение сущности сети,
+              // строка журнала обязательна (требование b0c7a57c; REST PATCH
+              // пишет её тем же снимком).
+              activity.push({ kind: 'thought-type', action: 'updated', type: thoughtType });
             }
           }
           for (const item of written.link_types) {
@@ -148,6 +154,9 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                 type: 'link-type.updated',
                 data: { id: item.id, version: item.version, changes: {} },
               });
+              // Ошибка ee1146c9: строка журнала на обновлённый тип связи —
+              // как у REST PATCH (требование b0c7a57c).
+              activity.push({ kind: 'link-type', action: 'updated', type: linkType });
               // Имя пары следует за типом: если оно реально изменилось —
               // отдельное событие реестра и запись в журнале активности.
               if (item.property_id !== null) {
@@ -164,13 +173,33 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
               }
             }
           }
-          for (const item of written.properties) {
+          // Входные элементы `properties[]` — тот же порядок, что у
+          // `written.properties` (writeOntology идёт по resolvedProperties
+          // 1:1); нужен факт автосоздания парного типа связи для журнала.
+          const rawProperties = args.properties ?? [];
+          for (const [index, item] of written.properties.entries()) {
             if (item.action === 'unchanged') continue;
             const prop = getNetworkProperty(ndb, item.id);
             if (prop === null) continue;
             if (item.action === 'created') {
               events.push({ type: 'property-registry.created', data: { property: prop } });
               activity.push({ kind: 'property', action: 'created', property: prop });
+              // Свойство-связь создаёт и парный тип связи (единый жизненный
+              // цикл, требование 09f692ff): побочно созданная сущность — своя
+              // `created`-строка, паритет с секцией `link_types[]` (ошибка
+              // a55ce14f, требование b0c7a57c).
+              if (
+                createsLinkTypeForProperty({
+                  value_type: rawProperties[index]?.value_type,
+                  config: rawProperties[index]?.config ?? null,
+                })
+              ) {
+                const pairTypeId = linkPropertyLinkTypeId(prop.config);
+                const pairType = pairTypeId === null ? null : getLinkType(ndb, pairTypeId);
+                if (pairType !== null) {
+                  activity.push({ kind: 'link-type', action: 'created', type: pairType });
+                }
+              }
             } else {
               events.push({
                 type: 'property-registry.updated',
@@ -181,6 +210,9 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   changes: {},
                 },
               });
+              // Ошибка ee1146c9: обновление свойства реестра — строка журнала
+              // (требование b0c7a57c, паритет с PATCH /properties/{id}).
+              activity.push({ kind: 'property', action: 'updated', property: prop });
             }
           }
           for (const item of written.type_properties) {
@@ -209,17 +241,26 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
               type: 'property-definition.created',
               data: { definition: definitionPayload },
             });
+            // Ошибка f0e194a3: вид и имя — ТИПА-владельца, а не свойства
+            // (паритет с REST): `link type "<имя>"` / `thought type "<имя>"`.
+            const ownerTypeName =
+              defRow.owner_type === 'link_type'
+                ? (getLinkType(ndb, defRow.owner_id)?.name_forward ?? defRow.owner_id)
+                : (getThoughtType(ndb, defRow.owner_id)?.name ?? defRow.owner_id);
             activity.push({
               kind: 'type-property',
               action: 'updated',
-              typeId: definitionPayload.owner_id,
-              typeName: definitionPayload.key,
+              ownerType: defRow.owner_type,
+              typeId: defRow.owner_id,
+              typeName: ownerTypeName,
             });
           }
 
           // ---- type_views events (задача c1fa71d4, 0.7.3) -------------
           // По одному событию `thought-type-view.{created,updated,deleted}` на
           // изменённую сущность; `unchanged` пропускаем (идемпотентный upsert).
+          // Журнал активности (ошибка f0e194a3): строка обновления ТИПА-владельца
+          // — вид `type_view` в ActivityEntityType не вводится (b0aa157f).
           for (const item of written.type_views) {
             if (item.action === 'unchanged') continue;
             if (item.action === 'created') {
@@ -238,6 +279,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   },
                 },
               });
+              const ownerType = getThoughtType(ndb, viewRow.thought_type_id);
+              if (ownerType !== null) {
+                activity.push({ kind: 'thought-type', action: 'updated', type: ownerType });
+              }
             } else if (item.action === 'updated') {
               const viewRow = getThoughtTypeView(ndb, item.id);
               if (viewRow === null) continue;
@@ -256,6 +301,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   },
                 },
               });
+              const ownerType = getThoughtType(ndb, viewRow.thought_type_id);
+              if (ownerType !== null) {
+                activity.push({ kind: 'thought-type', action: 'updated', type: ownerType });
+              }
             } else {
               // deleted
               const snapshot = deletedViewSnapshots.get(item.id);
@@ -267,6 +316,10 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
                   ...(snapshot !== undefined ? { view: snapshot } : {}),
                 },
               });
+              const ownerType = getThoughtType(ndb, item.thought_type_id);
+              if (ownerType !== null) {
+                activity.push({ kind: 'thought-type', action: 'updated', type: ownerType });
+              }
             }
           }
 

@@ -111,6 +111,7 @@ import { bindWikiCreateContext } from '../../lib/wiki-create-context.js';
 import { operationError } from '../../lib/ui/messages.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { splitterElement, wireSplitter, type SplitterPlan } from '../../lib/ui/splitter.js';
+import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { TABLE_ROW_KEY_ATTR } from '../../lib/ui/table.js';
 import { shouldLoadMore, type ZonePagingCounters } from '../../lib/zone-paging.js';
 import { store } from '../../state.js';
@@ -890,6 +891,27 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     // минимальную рабочую высоту отбора и не выдавливает его содержимое.
     resultsMinSize: () => filterPanelReserve(frameHost.clientHeight, addBarHeight()),
   });
+  // Панель отборов — частично глобальная экранная панель (af1b8485 п. 6,
+  // задача 49c66a95). Скрытие каркасом (`fp-hidden`) убирает панель с экрана
+  // целиком, оставляя кнопку разворачивания; скрытая выпадает из обхода, иначе
+  // F6 рисовал бы рамку на скрытом узле (см. «Структуры»).
+  const filtersPanel = declarePanel({
+    id: 'screen.chronicle.filters',
+    labelKey: 'panel.filters',
+    root: filterArea,
+    caretContainerId: null,
+    isHidden: () => frameHost.classList.contains('fp-hidden'),
+  });
+  // Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6, задача
+  // b2238b7c): каркас показывает скрытую панель, вход исполняет `jumpToPanel`.
+  const releaseFiltersControl = registerFilterPanelsControl({
+    isAvailable: () => store.state.activeView === 'chronicle',
+    show: () => {
+      filterFrame.setHidden(false);
+      return true;
+    },
+    panelId: () => 'screen.chronicle.filters',
+  });
 
   // Строка поиска дневниковых записей — переиспользуемый компонент
   // (`lib/record-search.ts`): мини-синтаксис keywords, выпадающий список
@@ -961,6 +983,23 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
       if (editor !== undefined) void editRecordDates(editor.row);
     },
     onAddThought: (id) => void pickAndAttach(id),
+    // Insert на ленте — новая запись дневника (решение заказчика 2026-12-06,
+    // задача c2abc15f): стандартная команда добавления в списке.
+    onAdd: () => createChronicleRecord(),
+    // Shift+F10/клавиша ContextMenu на текущей записи/дне (требование
+    // 07ab244c, сценарий 41ff1b1c): состав пунктов — тот же, что у правого
+    // клика (пункты записи/дня), меню встаёт у нижней кромки элемента.
+    onMenu: (entity, card) => {
+      const rect = card.getBoundingClientRect();
+      if (entity.kind === 'day') {
+        showMenuAt(rect.left, rect.bottom + 2, dayMenuItems(entity.key));
+        return true;
+      }
+      const row = cardEditors.get(card)?.row ?? rows.find((item) => item.id === entity.key);
+      if (row === undefined) return false;
+      showMenuAt(rect.left, rect.bottom + 2, recordMenuItems(row));
+      return true;
+    },
   });
 
   // Панель «Задачи и напоминания» — НАД лентой, вне блоков дней; при любом
@@ -997,7 +1036,7 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   });
   tasksSplitter.hidden = true;
   tasksPanel?.destroy();
-  tasksPanel = mountTasksPanel(tasksHost, {
+  const tasksHandle = mountTasksPanel(tasksHost, {
     getPeriod: () => currentFromTo(),
     openDay: (day) => void openChronicleDay(day),
     // «Открыть источник» строки: хроно-строка ведёт в свою запись (правка на
@@ -1027,6 +1066,54 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     onPanelCollapsed: (collapsed) => {
       tasksSplitter.hidden = collapsed;
     },
+  });
+  tasksPanel = tasksHandle;
+  // «Задачи и напоминания» — отдельная экранная панель «Дневника» (af1b8485
+  // п. 8, задача dadb0706): сворачиваемая, заголовок — штатная кнопка панели
+  // (`lib/ui/collapsible`), тело — список задач. Объявлена ДО ленты: порядок
+  // объявления — порядок F6, поэтому обход идёт «Задачи → лента». Свёрнутость
+  // читается у панели, запись в L4 делает её `setPanelCollapsed`; Enter на
+  // свёрнутой — разворот и вход (двухуровневая модель, требование 6d842f7c).
+  const tasksHeader = tasksHandle.panelHeader();
+  const tasksBody = tasksHandle.panelBody();
+  const tasksScreenPanel = declarePanel({
+    id: 'chronicle.tasks',
+    labelKey: 'tasks.panelTitle',
+    root: tasksHandle.panelRoot(),
+    ...(tasksHeader !== null ? { header: tasksHeader } : {}),
+    ...(tasksBody !== null ? { body: tasksBody } : {}),
+    collapsible: true,
+    // Вход Enter идёт в строку задач, а не в кнопку сворачивания: заголовок
+    // остаётся в полном Tab-обходе, но не перехватывает первый вход.
+    headerInteractive: false,
+    getCollapsed: () => tasksPanel?.panelCollapsed() ?? false,
+    setCollapsed: (collapsed) => {
+      tasksPanel?.setPanelCollapsed(collapsed);
+    },
+    caretContainerId: null,
+    // Цель входа — текущая строка списка (метка `.is-current` — память панели),
+    // иначе первая строка, иначе тело панели.
+    firstFocusable: () => {
+      const bodyEl = tasksPanel?.panelBody() ?? null;
+      return (
+        bodyEl?.querySelector<HTMLElement>('.is-current .ui-task-row-text') ??
+        bodyEl?.querySelector<HTMLElement>('.ui-task-row-text') ??
+        bodyEl ??
+        tasksHandle.panelRoot()
+      );
+    },
+  });
+  // Центральная область «Дневника» — лента записей — экранная панель (задача
+  // d0b7f292, элемент af1b8485). Цель входа — сам хост ленты: он Tab-стоп и
+  // владелец клавиатурного курсора `feed-nav.ts`, поэтому Enter/F6 возвращают в
+  // ленту. На других экранах хост скрыт классом `.hidden` — панель выпадает
+  // из обхода (требование dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.chronicle',
+    labelKey: 'panel.chronicle',
+    root: feedWrap,
+    caretContainerId: null,
+    firstFocusable: () => feedWrap,
   });
 
   main.append(addBar, tasksHost, tasksSplitter, feedWrap);
@@ -1111,6 +1198,10 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
   });
 
   return () => {
+    releaseFiltersControl();
+    filtersPanel.remove();
+    tasksScreenPanel.remove();
+    screenPanel.remove();
     unmountChronicleFilterPanel();
     unsubscribe();
     trashUnsub();
@@ -1118,6 +1209,9 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     feedNav = null;
     tasksPanel?.destroy();
     tasksPanel = null;
+    // Календарь снимает каретку сетки дней и её регистрацию (fd6aa128).
+    calendar?.destroy();
+    calendar = null;
     host = null;
   };
 }
@@ -1754,6 +1848,14 @@ async function insertCreatedRecord(row: ChronicleRow): Promise<void> {
 }
 
 /**
+ * «Добавить запись» из палитры команд на панели «Дневник»: тот же путь, что у
+ * кнопки `diary.addRecord` (задача `d08bb4b0`).
+ */
+export function createChronicleRecord(): void {
+  void addRecord();
+}
+
+/**
  * «Добавить»: СРАЗУ создаёт обычную хроно-запись (привязки — HOME и, при
  * drop-жесте, указанные мысли; дата — `clamp(сегодня, период)`, текущее время),
  * без заголовка и текста. Карточка встаёт на место локально и открывается в
@@ -1857,6 +1959,14 @@ function setAllDaysCollapsed(collapsed: boolean): void {
  * Секция дня ленты: заголовок-кнопка сворачивания + пустой список записей.
  * Список наполняется отдельным (внутренним) keyed-проходом `renderFeed`.
  */
+/** Пункты контекст-меню дня — единый состав для правого клика и Shift+F10. */
+function dayMenuItems(day: string): MenuItem[] {
+  return [
+    menuAction(t('diary.collapseDayRecords'), () => setDayRecordsCollapsed(day, true)),
+    menuAction(t('diary.expandDayRecords'), () => setDayRecordsCollapsed(day, false)),
+  ];
+}
+
 function buildDaySection(day: string): HTMLElement {
   const section = div('diary-day');
   section.dataset['day'] = day;
@@ -1873,10 +1983,7 @@ function buildDaySection(day: string): HTMLElement {
   // Контекстное меню группы дня: обе команды записей дня доступны всегда.
   head.addEventListener('contextmenu', (event: MouseEvent) => {
     event.preventDefault();
-    showMenuAt(event.clientX, event.clientY, [
-      menuAction(t('diary.collapseDayRecords'), () => setDayRecordsCollapsed(day, true)),
-      menuAction(t('diary.expandDayRecords'), () => setDayRecordsCollapsed(day, false)),
-    ]);
+    showMenuAt(event.clientX, event.clientY, dayMenuItems(day));
   });
   head.prepend(svgIcon('chevron-down', 18));
   const list = div('diary-day-list');

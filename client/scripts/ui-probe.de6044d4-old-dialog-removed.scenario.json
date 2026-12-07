@@ -1,0 +1,125 @@
+{
+  "name": "de6044d4-old-dialog-removed",
+  "description": "Задача de6044d4 (требование 463a8ab3, ТП 3 1efb393c, версия 0.17.1): старый диалог настройки сочетаний комментария выведен из продукта. Сценарий 7a8a3042: в тулбаре поля комментария нет подменю настроек и команды comment.hotkeysDialog; Ctrl+F2 открывает «Редактор сочетаний клавиш»; ранее переназначенная команда комментария (comment.bold → Ctrl+Alt+B из keymap_overrides) продолжает действовать в поле и видна в редакторе помеченной как пользовательская. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "timeout": 240000,
+  "texts": {
+    "editorTitle": {
+      "ru": "Редактор сочетаний клавиш",
+      "en": "Keyboard shortcuts editor"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.cloud') !== null"
+    },
+    {
+      "name": "seed-overrides",
+      "api": {
+        "name": "seed-overrides",
+        "method": "PUT",
+        "path": "/users/me/settings/keymap_overrides",
+        "body": { "value": { "comment.bold": "Ctrl+Alt+B" } },
+        "expression": "data.value['comment.bold']"
+      },
+      "expect": "Ctrl+Alt+B"
+    },
+    {
+      "name": "schedule-reload",
+      "probe": "(() => { window.__etnReload = true; setTimeout(() => location.reload(), 120); return 'scheduled'; })()",
+      "expect": "scheduled"
+    },
+    {
+      "name": "reloaded",
+      "timeout": 90000,
+      "waitFor": "window.__etnReload === undefined && performance.now() > 400 && document.querySelectorAll('button.view-tab').length >= 3 && document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "session-restored",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    { "name": "open-thought", "click": "[data-id=\"{{thoughtId}}\"].cloud" },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "comment-visible",
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('{{seedComment}}') === true"
+    },
+    { "name": "enter-edit", "click": ".ui-comment [data-action=\"edit\"]" },
+    {
+      "name": "edit-mode",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    {
+      "name": "toolbar-without-settings",
+      "probe": "(() => { const bar = document.querySelector('.ui-comment .md-field-toolbar'); const commands = [...(bar?.querySelectorAll('[data-command]') ?? [])].map((b) => b.getAttribute('data-command')); return { settingsSubmenu: bar?.querySelector('[data-submenu=\"comment.submenu.settings\"]') !== null, hotkeysCommand: bar?.querySelector('[data-command=\"comment.hotkeysDialog\"]') !== null, hasBold: commands.includes('comment.bold'), commands: commands.length }; })()",
+      "expect": {
+        "settingsSubmenu": false,
+        "hotkeysCommand": false,
+        "hasBold": true,
+        "commands": 8
+      }
+    },
+    { "name": "select-all", "key": "a", "modifiers": ["ctrl"] },
+    { "name": "override-chord", "key": "b", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "override-chord-works",
+      "probe": "document.querySelector('.md-field--editing')?.textContent?.includes('**') ?? false",
+      "expect": true
+    },
+    { "name": "cancel-edit", "key": "Escape" },
+    {
+      "name": "view-mode",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    {
+      "name": "open-editor",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]') !== null"
+    },
+    {
+      "name": "editor-title",
+      "probe": "document.querySelector('.dialog-backdrop .dialog-title')?.textContent ?? null",
+      "expect": "{{text:editorTitle}}"
+    },
+    {
+      "name": "override-visible-in-editor",
+      "probe": "(() => { const row = document.querySelector('.dialog-backdrop [data-key=\"action:comment.bold\"]'); return { custom: row?.getAttribute('data-custom') ?? null, chords: row?.querySelector('[data-chords]')?.textContent ?? null, legacyCommandRow: document.querySelector('.dialog-backdrop [data-key=\"action:comment.hotkeysDialog\"]') !== null }; })()",
+      "expect": {
+        "custom": "true",
+        "chords": "Ctrl+Alt+B",
+        "legacyCommandRow": false
+      }
+    },
+    { "name": "close-editor", "key": "Escape" },
+    {
+      "name": "editor-closed",
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    }
+  ]
+}

@@ -22,6 +22,7 @@ import { etn } from '../lib/etn.js';
 import { store } from '../state.js';
 import type { NetworkListItem } from '@etn/shared';
 import { uiButton } from '../lib/ui/button.js';
+import { createListNav } from '../lib/ui/list.js';
 
 /** Role badge text (owner/member). */
 function roleBadge(role: string): HTMLElement {
@@ -76,9 +77,31 @@ export function buildNetworks(): HTMLElement {
   card.append(userLine);
 
   const list = div('networks-list');
+  // Таб-вход один: фокус на корне списка, каретка — класс `is-current`
+  // на текущей строке (стандарт b6b2821d, требование cfcafe9c).
+  list.tabIndex = 0;
   const errorLine = errorParagraph();
   errorLine.hidden = true;
   card.append(list, errorLine);
+
+  /** Текущий набор сетей и строки по id — для общего ядра навигации. */
+  let networks: NetworkListItem[] = [];
+  const rowById = new Map<string, HTMLElement>();
+  const nav = createListNav<NetworkListItem>(list, {
+    entries: () => networks,
+    tokenOf: (net) => net.id,
+    elementOf: (net) => rowById.get(net.id) ?? null,
+    applyHighlight: (net) => {
+      const currentId = net?.id ?? networks[0]?.id ?? null;
+      for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
+    },
+    onActivate: (net) => void open(net.id),
+    onClick: (target) => {
+      const row = target.closest?.('.network-item') as HTMLElement | null;
+      const net = networks.find((candidate) => rowById.get(candidate.id) === row);
+      if (net !== undefined) nav.setCurrent(net);
+    },
+  });
 
   root.append(card);
 
@@ -98,10 +121,13 @@ export function buildNetworks(): HTMLElement {
   }
 
   /** Renders network rows (name / role / members / owner). */
-  function renderList(networks: NetworkListItem[]): void {
+  function renderList(items: NetworkListItem[]): void {
+    networks = items;
+    rowById.clear();
     list.replaceChildren();
     if (networks.length === 0) {
       list.append(el('p', 'muted', t('networks.uVasPokaNoNetworksSozdayte')));
+      nav.refresh();
       return;
     }
     for (const net of networks) {
@@ -115,8 +141,10 @@ export function buildNetworks(): HTMLElement {
       meta.append(roleBadge(net.role), span(`👥 ${net.members_count}`));
       item.append(meta);
       item.addEventListener('click', () => void open(net.id));
+      rowById.set(net.id, item);
       list.append(item);
     }
+    nav.refresh();
   }
 
   /** Opens a network; errors are shown inline. */

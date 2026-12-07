@@ -28,6 +28,7 @@ import {
   keymap,
   tooltips,
   type DecorationSet,
+  type KeyBinding,
 } from '@codemirror/view';
 
 import { findMatches } from './text-search.js';
@@ -63,6 +64,15 @@ export interface MdEditorCallbacks {
   onEscape?: () => void;
   /** Ctrl/Cmd+Enter: commit the edit and return to the view. */
   onCommit?: () => void;
+  /**
+   * Событие — действующее сочетание ОТМЕНЫ правки (реестр действий с учётом
+   * переопределения). Проверяется на каждом нажатии, поэтому переназначение,
+   * принятое во время правки, сразу доходит до поля (сценарий 8c504e1c). Не
+   * задан — прежняя статическая привязка `Escape` (вложенные редакторы блоков).
+   */
+  isCancelChord?(event: KeyboardEvent): boolean;
+  /** Событие — действующее сочетание СОХРАНЕНИЯ правки (реестр + переопределение). */
+  isCommitChord?(event: KeyboardEvent): boolean;
   /**
    * Focus left the editor (commit point of the field). Получает событие
    * `focusout`, чтобы поле могло отличить уход фокуса наружу от перехода на
@@ -397,6 +407,61 @@ function scrollCaretIntoView(
 export const mdEditorInternals = { scrollCaretIntoView };
 
 /**
+ * Жесты выхода из правки: `Escape` — отмена, `Ctrl/Cmd+Enter` — сохранение.
+ *
+ * Поле комментария передаёт предикаты действующих сочетаний из реестра действий
+ * (задача 631bf35d): тогда жест следует реестру, переопределение, принятое во
+ * время правки, сразу доходит до поля, а прежнее сочетание перестаёт
+ * срабатывать. Предикаты независимы: передан только один — второй жест остаётся
+ * прежней статической привязкой (API не теряет жест молча). Вложенные редакторы
+ * блоков предикатов не передают — у них обе статические привязки, их порядок
+ * задаёт blockEditorHost.
+ */
+export function mdEditorGestureKeymap(cb: MdEditorCallbacks): Extension {
+  const bindings: KeyBinding[] = [];
+  // Без предиката отмены — прежний статический `Escape`; автодополнение
+  // закрывается первым (проверка `completionStatus` до вызова поля).
+  if (cb.isCancelChord === undefined) {
+    bindings.push({
+      key: 'Escape',
+      run: (v) => {
+        if (completionStatus(v.state) === 'active') return false;
+        cb.onEscape?.();
+        return true;
+      },
+    });
+  }
+  // Без предиката сохранения — прежний статический `Mod-Enter`.
+  if (cb.isCommitChord === undefined) {
+    bindings.push({
+      key: 'Mod-Enter',
+      run: () => {
+        cb.onCommit?.();
+        return true;
+      },
+    });
+  }
+  // Есть хотя бы один предикат — жест разбирается на каждом нажатии (`any`).
+  if (cb.isCancelChord !== undefined || cb.isCommitChord !== undefined) {
+    bindings.push({
+      any: (v, event) => {
+        if (cb.isCommitChord?.(event) === true) {
+          cb.onCommit?.();
+          return true;
+        }
+        if (cb.isCancelChord?.(event) === true) {
+          if (completionStatus(v.state) === 'active') return false;
+          cb.onEscape?.();
+          return true;
+        }
+        return false;
+      },
+    });
+  }
+  return keymap.of(bindings);
+}
+
+/**
  * Стек расширений markdown-редактора: язык с wiki-ссылками и трансклюзиями,
  * автокомплит (мысли и разделы источников), live preview, свёрнутость разделов,
  * клавиатурные контексты поля (`lib/keymap` через `wikiLinkLegacyActions`),
@@ -422,27 +487,10 @@ export function mdEditorExtensions(
     // Контекст владельца строк для тихой подсказки задачи (ошибка f720cfff):
     // фасет несёт само поле, live preview читает его при сборке декораций.
     taskHintContext.of(cb.taskHintContext ?? DEFAULT_TASK_HINT_CONTEXT),
-    // Esc cancels the edit (unless the autocomplete dropdown is open —
-    // then the completion keymap closes it first). Ctrl/Cmd+Enter
-    // commits and returns to the view (M10).
-    keymap.of([
-      {
-        key: 'Escape',
-        run: (v) => {
-          if (completionStatus(v.state) === 'active') return false;
-          cb.onEscape?.();
-          return true;
-        },
-      },
-      {
-        key: 'Mod-Enter',
-        run: () => {
-          cb.onCommit?.();
-          return true;
-        },
-      },
-      indentWithTab,
-    ]),
+    // Esc/Ctrl+Enter — жесты выхода из правки: статические привязки либо
+    // предикаты сочетаний из реестра действий (mdEditorGestureKeymap).
+    mdEditorGestureKeymap(cb),
+    keymap.of([indentWithTab]),
     history(),
     drawSelection(),
     // Прокрутка каретки к видимой в контейнере панели, а не в самом поле

@@ -43,8 +43,7 @@ import { etn } from '../lib/etn.js';
 import { ICON_MAX_BYTES, dataUrlBytes, makeIconPreview } from '../lib/image-preview.js';
 import { menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { requireNetworkId } from '../app.js';
 import { onReconnected } from '../state.js';
 import { firstPickedThoughtId, pickThoughtsDialog, pickedThoughtIds } from '../canvas/add-dialog.js';
@@ -326,6 +325,54 @@ function buildAttachmentsTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): H
 }
 
 /**
+ * Открыватель диалога «Добавить вложение» СОБРАННОЙ панели «Вложения» (ошибка
+ * c0e28ac8): регистрируется панелью вкладки редактора на сборке и снимается на
+ * её dispose. Нужен программному входу команды `thought.addAttachment`, когда
+ * вкладка уже собрана/показана, — диалог тот же (`openAddDialog` панели), без
+ * повторной сборки и без второго экземпляра формы. У публикации (панель без
+ * `lifecycle`) регистрации нет: программный вход ведёт только мысль/связь.
+ */
+let addDialogOpener: {
+  ownerType: AttachmentOwnerType;
+  ownerId: string;
+  open: () => void;
+} | null = null;
+
+/** Регистрирует (`open` задан) или снимает открыватель панели этого владельца. */
+function setAddDialogOpener(
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+  open: (() => void) | null,
+): void {
+  if (open === null) {
+    // Снимает только СВОЙ открыватель: панель прежней сборки не должна гасить
+    // открыватель уже собранной новой (dispose старой идёт до её сборки).
+    if (addDialogOpener?.ownerType === ownerType && addDialogOpener.ownerId === ownerId) {
+      addDialogOpener = null;
+    }
+    return;
+  }
+  addDialogOpener = { ownerType, ownerId, open };
+}
+
+/**
+ * Открыть диалог добавления вложения у ПОКАЗАННОЙ панели «Вложения» этого
+ * владельца (ошибка c0e28ac8). `false` — панель не собрана (или собрана для
+ * другого владельца): отложенный запрос остаётся ждать показа вкладки.
+ */
+export function openAttachmentsAddDialog(
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+): boolean {
+  const opener = addDialogOpener;
+  if (opener === null || opener.ownerType !== ownerType || opener.ownerId !== ownerId) {
+    return false;
+  }
+  opener.open();
+  return true;
+}
+
+/**
  * Строит панель «Вложения» для ЛЮБОГО вида владельца (мысль / связь /
  * публикация, 0.11.1, задача b02ef1cf): общий список, drag&drop, диалог
  * добавления и встроенный просмотрщик. Мысле-специфичные пункты меню
@@ -341,6 +388,11 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   const lifecycle = opts.lifecycle;
   const networkId = requireNetworkId();
   const root = div('attachments-tab');
+  // Программный вход «Добавить вложение» (ошибка c0e28ac8): панель вкладки
+  // редактора отдаёт каркасу свой открыватель — диалог тот же, что у кнопки
+  // «Добавить вложение» (общий `openAddDialog` ниже). Регистрация до объявления
+  // функции работает через подъём объявления.
+  if (lifecycle !== undefined) setAddDialogOpener(ownerType, ownerId, openAddDialog);
   /**
    * Гаснет ключ списка вложений владельца (кэш-путь слоя, G4): подписчики —
    * эта панель и бейдж вкладки — перечитывают набор. Своего realtime-эха у
@@ -376,6 +428,35 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   let selectedId: string | null = null;
   /** Row elements of the current list, by attachment id. */
   const rowById = new Map<string, HTMLElement>();
+  /** Текущий набор вложений — для общего ядра навигации (строки в rowById). */
+  let attachments: Attachment[] = [];
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  list.tabIndex = 0;
+  const listNav = createListNav<Attachment>(list, {
+    entries: () => attachments,
+    tokenOf: (attachment) => attachment.id,
+    elementOf: (attachment) => rowById.get(attachment.id) ?? null,
+    applyHighlight: (attachment) => {
+      const currentId = attachment?.id ?? attachments[0]?.id ?? null;
+      for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
+    },
+    onActivate: (attachment) => selectAttachment(attachment),
+    // Shift+F10/клавиша ContextMenu на текущей строке (требование 07ab244c):
+    // тот же состав пунктов, что у правого клика, меню встаёт у строки.
+    onMenu: (attachment) => {
+      const row = rowById.get(attachment.id);
+      if (row === undefined) return false;
+      const rect = row.getBoundingClientRect();
+      showAttachmentMenu(attachment, { clientX: rect.left, clientY: rect.bottom });
+      return true;
+    },
+    onClick: (target) => {
+      const row = target.closest?.('.attachment-item') as HTMLElement | null;
+      const attachment = attachments.find((candidate) => rowById.get(candidate.id) === row);
+      if (attachment !== undefined) listNav.setCurrent(attachment);
+    },
+  });
   /** Старт inline-переименования строки, по id вложения (пункт меню «Переименовать»). */
   const renameById = new Map<string, () => void>();
   /** Счётчик правок заголовка: уникальный id контекста клавиатуры. */
@@ -472,14 +553,17 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     disposed = true;
     retryStop?.();
     retryStop = null;
+    listNav.destroy();
+    // Открыватель принадлежал этой сборке панели (ошибка c0e28ac8).
+    setAddDialogOpener(ownerType, ownerId, null);
   });
 
   /** Renders the attachment list. */
   async function reload(): Promise<void> {
     list.replaceChildren(el('span', 'muted', t('common.loading')));
-    let attachments: Attachment[];
+    let items: Attachment[];
     try {
-      attachments = await etn.attachments.list(networkId, ownerType, ownerId);
+      items = await etn.attachments.list(networkId, ownerType, ownerId);
     } catch (err) {
       if (disposed) return;
       list.replaceChildren(operationError(err));
@@ -496,7 +580,8 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     if (disposed) return;
     // Записи вложений — в нормализованный кэш слоя: по ним роутер разрешает
     // владельца событий `attachment.updated/deleted`, несущих только id.
-    for (const attachment of attachments) commitEntity('attachment', attachment.id, attachment);
+    attachments = items;
+    for (const attachment of items) commitEntity('attachment', attachment.id, attachment);
     onCountChange?.();
     // Незавершённая правка заголовка гибнет вместе со строками — снимаем её
     // контекст клавиатуры, чтобы он не остался на стеке диспетчера.
@@ -505,16 +590,18 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     list.replaceChildren();
     rowById.clear();
     renameById.clear();
-    if (attachments.length === 0) {
+    if (items.length === 0) {
       list.append(el('p', 'muted', t('attachments.attachmentsNo')));
+      listNav.refresh();
       return;
     }
-    for (const attachment of attachments) {
+    for (const attachment of items) {
       const item = buildAttachmentItem(attachment);
       if (attachment.id === selectedId) item.classList.add('selected');
       rowById.set(attachment.id, item);
       list.append(item);
     }
+    listNav.refresh();
   }
 
   /** Builds the preview square of one attachment row. */
@@ -660,24 +747,16 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
     defineKeyContext({
       id: contextId,
       bindings: [
-        ...modifierChordVariants('Enter').map((chord) => ({
-          command: 'attachment.rename.commit',
-          chord,
-          run: (event: KeyboardEvent) => {
+        binding('attachment.rename.commit', (event: KeyboardEvent) => {
             if (event.key !== 'Enter') return false;
             void commit();
             return true;
-          },
-        })),
-        {
-          command: 'attachment.rename.cancel',
-          chord: 'Escape',
-          run: (event: KeyboardEvent) => {
+          }),
+        binding('attachment.rename.cancel', (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return false;
             restore();
             return true;
-          },
-        },
+          }),
       ],
     });
     releaseRenameContext = pushKeyContext(contextId);
@@ -999,7 +1078,10 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   }
 
   /** Builds the attachment context menu at the cursor position (L1, L7). */
-  function showAttachmentMenu(attachment: Attachment, event: MouseEvent): void {
+  function showAttachmentMenu(
+    attachment: Attachment,
+    event: { clientX: number; clientY: number },
+  ): void {
     const items: MenuItem[] = [];
     const hasTarget =
       (attachment.kind === 'file' && attachment.file_path !== null) ||

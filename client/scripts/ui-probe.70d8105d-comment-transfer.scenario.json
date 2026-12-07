@@ -1,0 +1,120 @@
+{
+  "name": "70d8105d-comment-transfer",
+  "description": "Живая проверка переноса команды поля комментария в реестр действий (задача 70d8105d): «Создать мысль из выделенного» вызывается НОВЫМ сочетанием реестра Ctrl+Alt+Enter (до задачи команда жила вне реестра, умолчания не имела). Ожидание — диалог выбора/создания мысли (команда дошла до прежнего тела через запись реестра), текст комментария не меняется, отмена правки возвращает просмотр, тело комментария в БД не изменилось. Сценарий языко-независимый: классы и data-атрибуты, тексты — из переменных стенда.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "comment-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('{{seedComment}}') === true"
+    },
+    {
+      "name": "enter-edit",
+      "click": "[data-action=\"edit\"]"
+    },
+    {
+      "name": "edit-mode",
+      "timeout": 20000,
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='edit']\") !== null"
+    },
+    {
+      "name": "select-all",
+      "key": { "key": "a", "code": "KeyA", "keyCode": 65, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "selection-present",
+      "probe": "(document.querySelector('.md-field--editing')?.textContent ?? '').includes('{{seedComment}}')",
+      "expect": true
+    },
+    {
+      "name": "create-from-selection",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl", "alt"] }
+    },
+    {
+      "name": "pick-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null"
+    },
+    {
+      "name": "close-pick-dialog",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "pick-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "editor-text-intact",
+      "probe": "(document.querySelector('.md-field--editing')?.textContent ?? '').includes('{{seedComment}}')",
+      "expect": true
+    },
+    {
+      "name": "cancel-edit",
+      "click": "[data-action=\"cancel\"]"
+    },
+    {
+      "name": "view-mode-back",
+      "timeout": 20000,
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null"
+    },
+    {
+      "name": "comment-in-db",
+      "api": {
+        "name": "comment-in-db",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/comments",
+        "expression": "(Array.isArray(data) ? data : data.items).find((c) => c.kind === 'permanent').body_md"
+      },
+      "expect": "{{seedComment}}"
+    }
+  ]
+}

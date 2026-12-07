@@ -12,14 +12,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 
 import { assertGuardClean, collectViolations, formatViolations } from './guard-helpers.js';
 
 const FORBIDDEN = /(?:from\s+|require\s*\(\s*)['"]electron['"]/;
 
+/** Одноразовые фикстуры прогона: удаляются после файла (ошибка ffe6edd2). */
+const TEMP_DIRS: string[] = [];
+
+after(() => {
+  for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function makeFixture(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-guard-test-'));
+  TEMP_DIRS.push(dir);
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'clean.ts'), 'export const ok = 1;\n');
   // Однострочный импорт: ловится построчным pattern.

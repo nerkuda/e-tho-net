@@ -29,7 +29,16 @@ import {
   resolveNavAction,
   shouldDrawCurrentFrame,
 } from '../src/renderer/lib/ui/nav-core.js';
-import { createListNav, type ListNavAdapter, type ListNavHandle } from '../src/renderer/lib/ui/list.js';
+import {
+  createListNav,
+  type ListNavAdapter,
+  type ListNavHandle,
+} from '../src/renderer/lib/ui/list.js';
+import {
+  activateNavAt,
+  navRovingAt,
+  restoreNavRoving,
+} from '../src/renderer/lib/ui/nav-activation.js';
 import { bindSearchNav, SEARCH_NAV_KEYS } from '../src/renderer/lib/ui/search-nav.js';
 
 // Клавиатура списка идёт через диспетчер контекстов: стек между тестами чист.
@@ -58,7 +67,11 @@ describe('nav-core: чистая математика навигации', () =>
     assert.equal(resolveNavAction('ArrowDown', { altKey: true }), 'moveDown');
     assert.equal(resolveNavAction('ArrowLeft', { ctrlKey: true }), 'left', 'Ctrl не меняет ←');
     assert.equal(resolveNavAction('ArrowUp', { ctrlKey: true, shiftKey: true }), 'collapse');
-    assert.equal(resolveNavAction('ArrowUp', { altKey: true, ctrlKey: true }), 'moveUp', 'Alt приоритетнее');
+    assert.equal(
+      resolveNavAction('ArrowUp', { altKey: true, ctrlKey: true }),
+      'moveUp',
+      'Alt приоритетнее',
+    );
   });
 
   it('nextNavIndex: стрелки, границы, Home/End, PgUp/PgDn, без текущей строки', () => {
@@ -234,7 +247,9 @@ describe('nav-core: пространственная навигация', () => 
 });
 
 /** Хелпер: список боксов для точечной проверки метрики. */
-function itemsWith(...boxes: Array<{ key: string; x: number; y: number; w: number; h: number }>): Array<{
+function itemsWith(
+  ...boxes: Array<{ key: string; x: number; y: number; w: number; h: number }>
+): Array<{
   key: string;
   x: number;
   y: number;
@@ -254,7 +269,9 @@ interface GroupedEntry {
 }
 
 /** Список из групп с элементами: DOM-контракт `.grp[data-group]` + `.it[data-item]`. */
-function buildList(spec: Array<{ group: string; items: string[]; collapsed?: boolean }>): ShimElement {
+function buildList(
+  spec: Array<{ group: string; items: string[]; collapsed?: boolean }>,
+): ShimElement {
   const root = new ShimElement('div', 'list-root');
   for (const group of spec) {
     const section = new ShimElement('div', 'grp');
@@ -297,7 +314,9 @@ function mount(root: ShimElement): { nav: ListNavHandle<GroupedEntry>; spy: NavS
       return (section?.querySelector('.grp-head') as unknown as HTMLElement) ?? null;
     }
     for (const section of sections()) {
-      const found = section.querySelectorAll('.it').find((n) => n.getAttribute('data-item') === entry.key);
+      const found = section
+        .querySelectorAll('.it')
+        .find((n) => n.getAttribute('data-item') === entry.key);
       if (found !== undefined) return found as unknown as HTMLElement;
     }
     return null;
@@ -351,12 +370,17 @@ function pressMods(root: ShimElement, key: string, mods: Record<string, boolean>
 
 function currentKey(root: ShimElement): string | null {
   const el = root.querySelectorAll('.current')[0];
-  return el === undefined ? null : (el.getAttribute('data-item') ?? el.parent?.getAttribute('data-group') ?? null);
+  return el === undefined
+    ? null
+    : (el.getAttribute('data-item') ?? el.parent?.getAttribute('data-group') ?? null);
 }
 
 describe('lib/ui/list: навигация компонента списка', () => {
   it('↓ идёт группа → её элементы → следующая группа; границы не заворачивают', () => {
-    const root = buildList([{ group: 'g1', items: ['a', 'b'] }, { group: 'g2', items: ['c'] }]);
+    const root = buildList([
+      { group: 'g1', items: ['a', 'b'] },
+      { group: 'g2', items: ['c'] },
+    ]);
     const { nav } = mount(root);
     press(root, 'ArrowDown');
     assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
@@ -383,17 +407,48 @@ describe('lib/ui/list: навигация компонента списка', ()
     press(root, 'ArrowDown');
     assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
     press(root, 'ArrowDown');
-    assert.deepEqual(nav.current(), { kind: 'group', key: 'g2' }, 'элементы свёрнутой группы пропущены');
+    assert.deepEqual(
+      nav.current(),
+      { kind: 'group', key: 'g2' },
+      'элементы свёрнутой группы пропущены',
+    );
     nav.destroy();
   });
 
   it('Home/End — к границам видимого списка', () => {
-    const root = buildList([{ group: 'g1', items: ['a'] }, { group: 'g2', items: ['b'] }]);
+    const root = buildList([
+      { group: 'g1', items: ['a'] },
+      { group: 'g2', items: ['b'] },
+    ]);
     const { nav } = mount(root);
     press(root, 'End');
     assert.deepEqual(nav.current(), { kind: 'item', key: 'b' });
     press(root, 'Home');
     assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
+    nav.destroy();
+  });
+
+  it('PgUp/PgDn — перелистывание на страницу, границы не заворачиваются', () => {
+    // Шаг страницы — правило ядра (`nextNavIndex`, умолчание 10), как у таблицы.
+    const items = Array.from({ length: 25 }, (_, i) => `i${String(i + 1).padStart(2, '0')}`);
+    const root = buildList([{ group: 'g1', items }]);
+    const { nav } = mount(root);
+    // Без выделения PgDn встаёт на конец первой страницы (index 9: группа + 8).
+    assert.equal(nav.handleKey('PageDown'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i09' });
+    assert.equal(nav.handleKey('PageDown'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i19' });
+    assert.equal(nav.handleKey('PageUp'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i09' });
+    assert.equal(nav.handleKey('End'), true);
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i25' });
+    assert.equal(nav.handleKey('Home'), true);
+    assert.deepEqual(nav.current(), { kind: 'group', key: 'g1' });
+    // Нажатие на самом списке идёт теми же привязками контекста.
+    press(root, 'End');
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i25' });
+    press(root, 'PageUp');
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'i15' });
     nav.destroy();
   });
 
@@ -414,8 +469,16 @@ describe('lib/ui/list: навигация компонента списка', ()
     assert.equal(spy.collapses.length, 2, '←/→ свёрнутость не меняют');
     // Лист (элемент группы) свёрнутости не имеет: Ctrl+↑ и Ctrl+↓ — не наши.
     press(root, 'ArrowDown'); // текущая — элемент a
-    assert.equal(nav.handleKey('ArrowUp', { ctrlKey: true }), false, 'Ctrl+↑ на листе не перехвачен');
-    assert.equal(nav.handleKey('ArrowDown', { ctrlKey: true }), false, 'Ctrl+↓ на листе не перехвачен');
+    assert.equal(
+      nav.handleKey('ArrowUp', { ctrlKey: true }),
+      false,
+      'Ctrl+↑ на листе не перехвачен',
+    );
+    assert.equal(
+      nav.handleKey('ArrowDown', { ctrlKey: true }),
+      false,
+      'Ctrl+↓ на листе не перехвачен',
+    );
     assert.equal(spy.collapses.length, 2, 'лист свёрнутость не меняет');
     nav.destroy();
   });
@@ -509,6 +572,29 @@ describe('lib/ui/list: навигация компонента списка', ()
     nav.destroy();
   });
 
+  it('Enter на вложенном контроле строки не активирует строку (nested-control)', () => {
+    // Кнопка внутри строки (кнопка «Сбросить» редактора сочетаний) владеет
+    // Enter сама: список не активирует строку и не гасит событие, чтобы клик
+    // кнопки сработал (круг доработки 5d756190, паттерн nested-control).
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    const root = buildList([{ group: 'g1', items: ['a'] }]);
+    const row = root
+      .querySelectorAll('.it')
+      .find((node) => node.getAttribute('data-item') === 'a')!;
+    const button = new ShimElement('button', 'row-action');
+    row.append(button);
+    const { nav, spy } = mount(root);
+    press(root, 'ArrowDown'); // текущая — группа
+    press(root, 'ArrowDown'); // текущая — строка a
+    press(root, 'Enter', button);
+    assert.deepEqual(spy.activations, [], 'Enter на кнопке строку не активирует');
+    // Enter на самой строке активирует её по-прежнему.
+    press(root, 'Enter');
+    assert.deepEqual(spy.activations, ['item:a'], 'строке без вложенного фокуса Enter принадлежит');
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+    nav.destroy();
+  });
+
   it('в поле ввода стрелки навигацию не двигают', () => {
     const root = buildList([{ group: 'g1', items: ['a'] }]);
     const { nav } = mount(root);
@@ -541,7 +627,9 @@ describe('lib/ui/list: навигация компонента списка', ()
     assert.equal(currentKey(root), 'a');
 
     // Полная перерисовка: узлы заменены новыми, выделения на них нет.
-    root.replaceChildren(buildList([{ group: 'g1', items: ['a', 'b'] }]).children[0] as ShimElement);
+    root.replaceChildren(
+      buildList([{ group: 'g1', items: ['a', 'b'] }]).children[0] as ShimElement,
+    );
     assert.equal(currentKey(root), null);
     nav.refresh();
     assert.equal(currentKey(root), 'a', 'выделение переприменено по ключу');
@@ -555,6 +643,296 @@ describe('lib/ui/list: навигация компонента списка', ()
 });
 
 // ---------------------------------------------------------------------------
+// Roving-режим и шов F2 (требования 6136196f, 1a4dbd86, задача d4286655)
+// ---------------------------------------------------------------------------
+
+/**
+ * Строка roving-списка: у неё есть ячейка-стоп `.it-name` (как имя свойства в
+ * таблице свойств) и вложенная кнопка `.it-action` (как меню/значение строки).
+ * `elementOf` отдаёт всю строку, `targetOf` — только ячейку имени.
+ */
+interface RovingEntry {
+  kind: 'group' | 'item';
+  key: string;
+}
+
+function buildRovingList(spec: Array<{ group: string; items: string[] }>): ShimElement {
+  const root = new ShimElement('div', 'roving-root');
+  for (const group of spec) {
+    const section = new ShimElement('div', 'grp');
+    section.setAttribute('data-group', group.group);
+    const head = new ShimElement('button', 'grp-head');
+    section.append(head);
+    for (const item of group.items) {
+      const node = new ShimElement('div', 'it');
+      node.setAttribute('data-item', item);
+      const name = new ShimElement('span', 'it-name');
+      const action = new ShimElement('button', 'it-action');
+      node.append(name, action);
+      section.append(node);
+    }
+    root.append(section);
+  }
+  return root;
+}
+
+function mountRoving(root: ShimElement): {
+  nav: ListNavHandle<RovingEntry>;
+  activations: string[];
+} {
+  const activations: string[] = [];
+  const sections = (): ShimElement[] => root.querySelectorAll('.grp');
+  const groupKey = (section: ShimElement): string => section.getAttribute('data-group') ?? '';
+  const entries = (): RovingEntry[] => {
+    const out: RovingEntry[] = [];
+    for (const section of sections()) {
+      out.push({ kind: 'group', key: groupKey(section) });
+      for (const node of section.querySelectorAll('.it')) {
+        out.push({ kind: 'item', key: node.getAttribute('data-item') ?? '' });
+      }
+    }
+    return out;
+  };
+  const elementOf = (entry: RovingEntry): HTMLElement | null => {
+    if (entry.kind === 'group') {
+      const section = sections().find((s) => groupKey(s) === entry.key);
+      return (section?.querySelector('.grp-head') as unknown as HTMLElement) ?? null;
+    }
+    for (const section of sections()) {
+      const found = section
+        .querySelectorAll('.it')
+        .find((n) => n.getAttribute('data-item') === entry.key);
+      if (found !== undefined) return found as unknown as HTMLElement;
+    }
+    return null;
+  };
+  const targetOf = (entry: RovingEntry): HTMLElement | null => {
+    if (entry.kind === 'group') return elementOf(entry);
+    const row = elementOf(entry) as unknown as ShimElement | null;
+    return (row?.querySelector('.it-name') as unknown as HTMLElement) ?? null;
+  };
+  const nav = createListNav<RovingEntry>(root as unknown as HTMLElement, {
+    entries,
+    tokenOf: (entry) => `${entry.kind}\u0000${entry.key}`,
+    elementOf,
+    targetOf,
+    applyHighlight: () => undefined,
+    onActivate: (entry) => activations.push(`${entry.kind}:${entry.key}`),
+  });
+  return { nav, activations };
+}
+
+/** Name-ячейка строки или заголовок группы по ключу. */
+function stopOf(root: ShimElement, key: string): ShimElement {
+  const direct = root
+    .querySelectorAll('.it')
+    .find((node) => node.getAttribute('data-item') === key)
+    ?.querySelector('.it-name');
+  if (direct !== undefined && direct !== null) return direct;
+  return root
+    .querySelectorAll('.grp')
+    .find((section) => section.getAttribute('data-group') === key)!
+    .querySelector('.grp-head')!;
+}
+
+describe('lib/ui/list: roving — одна остановка Tab и шов F2 (6136196f, 1a4dbd86)', () => {
+  it('без каретки остановка — корень; каретка ведёт Tab-стоп строки и фокус', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a', 'b'] }]);
+    const { nav } = mountRoving(root);
+    // До каретки: тело — одна остановка, все стопы строк/групп вне Tab.
+    assert.equal(root.tabIndex, 0, 'без каретки Таб-стоп — корень тела');
+    assert.equal(stopOf(root, 'g1').tabIndex, -1);
+    assert.equal(stopOf(root, 'a').tabIndex, -1);
+    assert.equal(stopOf(root, 'b').tabIndex, -1);
+
+    press(root, 'ArrowDown');
+    assert.equal(root.tabIndex, -1, 'корень уступает стоп каретке');
+    assert.equal(stopOf(root, 'g1').tabIndex, 0, 'стоп текущей группы');
+    assert.equal(stopOf(root, 'a').tabIndex, -1);
+
+    press(root, 'ArrowDown');
+    assert.equal(stopOf(root, 'a').tabIndex, 0, 'стоп текущей строки');
+    assert.equal(stopOf(root, 'g1').tabIndex, -1);
+    assert.equal(stopOf(root, 'b').tabIndex, -1);
+    // Вложенные контролы строк выведены из Tab-обхода: Enter ведёт значения.
+    const rowA = root
+      .querySelectorAll('.it')
+      .find((node) => node.getAttribute('data-item') === 'a')!;
+    assert.equal(rowA.querySelector('.it-action')!.tabIndex, -1, 'кнопка строки вне Tab');
+    assert.equal(rowA.querySelector('.it-name')!.focused, true, 'DOM-фокус за кареткой');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+
+  it('Enter на Tab-стопе строки активирует её; кнопка внутри остаётся себе', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a'] }]);
+    const { nav, activations } = mountRoving(root);
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+    press(root, 'Enter', stopOf(root, 'a'));
+    assert.deepEqual(activations, ['item:a'], 'Enter на имени активирует строку');
+    const action = stopOf(root, 'a').parent!.querySelector('.it-action')!;
+    press(root, 'Enter', action);
+    assert.deepEqual(activations, ['item:a'], 'Enter на кнопке строку не активирует');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+
+  it('шов F2 активирует строку так же, как Enter; пропавший узел не активирует', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    const doc: { activeElement: ShimElement | null; addEventListener: () => void; removeEventListener: () => void } = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    (globalThis as { document?: unknown }).document = doc;
+    const root = buildRovingList([{ group: 'g1', items: ['a'] }]);
+    const { nav, activations } = mountRoving(root);
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+
+    doc.activeElement = stopOf(root, 'a');
+    assert.equal(activateNavAt(doc.activeElement as unknown as Element), true, 'F2 на имени активирует строку');
+    assert.deepEqual(activations, ['item:a']);
+
+    // Фокус на вложенной кнопке: активация принадлежит ей, строка молчит.
+    const action = stopOf(root, 'a').parent!.querySelector('.it-action')!;
+    doc.activeElement = action;
+    assert.equal(activateNavAt(action as unknown as Element), false, 'вложенный контрол — не строка');
+    assert.deepEqual(activations, ['item:a'], 'повторной активации нет');
+
+    // Узел вне зарегистрированного контейнера — шов молчит.
+    const outside = new ShimElement('div', 'outside');
+    doc.activeElement = outside;
+    assert.equal(activateNavAt(outside as unknown as Element), false, 'вне списка активации нет');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+
+  it('позиция roving восстанавливается по стабильному ключу после перерисовки', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a', 'b'] }]);
+    const { nav } = mountRoving(root);
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+    const record = navRovingAt(stopOf(root, 'a') as unknown as Element);
+    assert.ok(record !== null, 'позиция каретки читается с узла');
+    assert.equal(record!.token, 'item\u0000a');
+
+    // Полная перерисовка: узлы новые, но ключ строки тот же — `refresh`
+    // переприменяет каретку и её Tab-стоп (устойчивость roving по ключу).
+    root.replaceChildren(
+      buildRovingList([{ group: 'g1', items: ['a', 'b'] }]).children[0] as ShimElement,
+    );
+    nav.refresh();
+    assert.equal(stopOf(root, 'a').tabIndex, 0, 'refresh вернул стоп по стабильному ключу');
+    assert.equal(root.tabIndex, -1, 'корень по-прежнему уступает каретке');
+    assert.deepEqual(nav.current(), { kind: 'item', key: 'a' }, 'каретка та же');
+
+    // Явное восстановление позиции (шов входа, требование c3aeba74): тот же
+    // ключ → Tab-стоп; исчезнувший ключ откатывается к текущей строке.
+    const restored = restoreNavRoving(record!.root, record!.token);
+    assert.equal(restored, stopOf(root, 'a') as unknown as HTMLElement, 'тот же ключ строки');
+    assert.equal(stopOf(root, 'a').tabIndex, 0, 'восстановленный узел — Tab-стоп');
+    assert.equal(stopOf(root, 'b').tabIndex, -1);
+    const fallback = restoreNavRoving(record!.root, 'item\u0000missing');
+    assert.equal(fallback, stopOf(root, 'a') as unknown as HTMLElement, 'пропавший ключ — текущая');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Стоп строки без roving (ошибка e13a6c24): таблица привязок редактора типа
+// объявляет ячейку имени как узел фокуса/активации, но оставляет кнопки и
+// редакторы строки в Tab-обходе.
+// ---------------------------------------------------------------------------
+
+describe('lib/ui/list: стоп строки без roving (e13a6c24)', () => {
+  it('Enter на объявленном стопе активирует строку; вложенные контролы остаются в Tab', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a'] }]);
+    const activations: string[] = [];
+    const sections = (): ShimElement[] => root.querySelectorAll('.grp');
+    const groupKey = (section: ShimElement): string => section.getAttribute('data-group') ?? '';
+    const entries = (): RovingEntry[] => {
+      const out: RovingEntry[] = [];
+      for (const section of sections()) {
+        out.push({ kind: 'group', key: groupKey(section) });
+        for (const node of section.querySelectorAll('.it')) {
+          out.push({ kind: 'item', key: node.getAttribute('data-item') ?? '' });
+        }
+      }
+      return out;
+    };
+    const elementOf = (entry: RovingEntry): HTMLElement | null => {
+      if (entry.kind === 'group') {
+        const section = sections().find((s) => groupKey(s) === entry.key);
+        return (section?.querySelector('.grp-head') as unknown as HTMLElement) ?? null;
+      }
+      for (const section of sections()) {
+        const found = section
+          .querySelectorAll('.it')
+          .find((n) => n.getAttribute('data-item') === entry.key);
+        if (found !== undefined) return found as unknown as HTMLElement;
+      }
+      return null;
+    };
+    const targetOf = (entry: RovingEntry): HTMLElement | null => {
+      if (entry.kind === 'group') return elementOf(entry);
+      const row = elementOf(entry) as unknown as ShimElement | null;
+      return (row?.querySelector('.it-name') as unknown as HTMLElement) ?? null;
+    };
+    const nav = createListNav<RovingEntry>(root as unknown as HTMLElement, {
+      entries,
+      tokenOf: (entry) => `${entry.kind}\u0000${entry.key}`,
+      elementOf,
+      targetOf,
+      roving: false,
+      applyHighlight: () => undefined,
+      onActivate: (entry) => activations.push(`${entry.kind}:${entry.key}`),
+    });
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+
+    press(root, 'Enter', stopOf(root, 'a'));
+    assert.deepEqual(activations, ['item:a'], 'Enter на стопе строки активирует её');
+
+    // roving выключен: Tab-стопы не переписываются, вложенная кнопка остаётся
+    // в Tab-обходе (в таблице привязок это ✎/✕/чекбокс/редактор дефолта).
+    assert.notEqual(stopOf(root, 'a').tabIndex, -1, 'стоп строки не гасится');
+    const action = stopOf(root, 'a').parent!.querySelector('.it-action')!;
+    assert.equal(action.tabIndex, 0, 'вложенная кнопка остаётся в Tab-обходе');
+    press(root, 'Enter', action);
+    assert.deepEqual(activations, ['item:a'], 'Enter на кнопке строки по-прежнему её не активирует');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Мост «поле поиска → навигация списка» (задача 15236418): ←/→ НЕ передаются
 // (каретка поля), Ctrl+↑/↓ передаются с модификаторами (свёрнутость из поиска).
 // ---------------------------------------------------------------------------
@@ -562,7 +940,8 @@ describe('lib/ui/list: навигация компонента списка', ()
 describe('lib/ui/search-nav: передача клавиш и модификаторов', () => {
   interface Forwarded {
     key: string;
-    modifiers: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean } | undefined;
+    modifiers:
+      { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean } | undefined;
   }
 
   function mountBridge(): { input: ShimElement; calls: Forwarded[]; unbind: () => void } {
@@ -593,27 +972,58 @@ describe('lib/ui/search-nav: передача клавиш и модификат
     return handled;
   }
 
-  it('↑/↓/Enter и Ctrl+↑/↓ уходят в handleKey; модификаторы не теряются', () => {
+  it('полный набор списка уходит в handleKey; модификаторы не теряются', () => {
     const { input, calls, unbind } = mountBridge();
     assert.equal(dispatch(input, 'ArrowDown'), true);
     assert.equal(dispatch(input, 'ArrowUp'), true);
+    assert.equal(dispatch(input, 'Home'), true);
+    assert.equal(dispatch(input, 'End'), true);
+    assert.equal(dispatch(input, 'PageDown'), true);
+    assert.equal(dispatch(input, 'PageUp'), true);
     assert.equal(dispatch(input, 'Enter'), true);
     assert.equal(dispatch(input, 'ArrowDown', { ctrlKey: true }), true);
     assert.equal(dispatch(input, 'ArrowUp', { ctrlKey: true }), true);
     assert.deepEqual(
       calls.map((call) => call.key),
-      ['ArrowDown', 'ArrowUp', 'Enter', 'ArrowDown', 'ArrowUp'],
+      [
+        'ArrowDown',
+        'ArrowUp',
+        'Home',
+        'End',
+        'PageDown',
+        'PageUp',
+        'Enter',
+        'ArrowDown',
+        'ArrowUp',
+      ],
       'Ctrl+↑/↓ доходят той же клавишей, а не теряются',
     );
     assert.equal(calls[0]?.modifiers?.ctrlKey, false, 'обычная ↓ — без Ctrl');
-    assert.equal(calls[3]?.modifiers?.ctrlKey, true, 'Ctrl+↓ — с Ctrl (иначе фасад прочтёт как ↓)');
-    assert.equal(calls[4]?.modifiers?.ctrlKey, true, 'Ctrl+↑ — с Ctrl');
+    assert.equal(calls[7]?.modifiers?.ctrlKey, true, 'Ctrl+↓ — с Ctrl (иначе фасад прочтёт как ↓)');
+    assert.equal(calls[8]?.modifiers?.ctrlKey, true, 'Ctrl+↑ — с Ctrl');
     // ←/→ не входят в набор моста: в поле это клавиши каретки.
-    assert.deepEqual([...SEARCH_NAV_KEYS], ['ArrowDown', 'ArrowUp', 'Enter', 'Ctrl+ArrowDown', 'Ctrl+ArrowUp']);
+    assert.deepEqual(
+      [...SEARCH_NAV_KEYS],
+      [
+        'ArrowDown',
+        'ArrowUp',
+        'Home',
+        'End',
+        'PageDown',
+        'PageUp',
+        'Enter',
+        'Ctrl+ArrowDown',
+        'Ctrl+ArrowUp',
+      ],
+    );
     assert.equal(dispatch(input, 'ArrowLeft'), false, '← полю, не списку');
     assert.equal(dispatch(input, 'ArrowRight'), false, '→ полю, не списку');
-    assert.equal(calls.length, 5, '←/→ до списка не дошли');
+    assert.equal(calls.length, 9, '←/→ до списка не дошли');
     unbind();
-    assert.equal(dispatch(input, 'ArrowDown'), false, 'после снятия моста клавиши не перехватываются');
+    assert.equal(
+      dispatch(input, 'ArrowDown'),
+      false,
+      'после снятия моста клавиши не перехватываются',
+    );
   });
 });

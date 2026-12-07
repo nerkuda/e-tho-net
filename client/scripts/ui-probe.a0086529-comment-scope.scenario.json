@@ -1,0 +1,208 @@
+{
+  "name": "a0086529-comment-scope",
+  "description": "GUI-проба ошибки a0086529 и регресса 79118079: команды области комментария в палитре (Ctrl+F1) по поверхности и режиму. Плекс без редактора и плекс с показанным редактором, но фокусом на холсте — команд нет вовсе; редактор с фокусом, комментарий в просмотре — строки видны недоступными с подписью «Доступно только при редактировании комментария»; в правке — доступны. Дополнительно (ошибка de2d7435, решение 2026-12-05): в любом состоянии списка нет команд-механизмов — панельного уровня (panel.*) и отмен по Escape (thought.title.cancel, synonyms.cancel, publication.title.cancel, task-row.cancel, comment.cancel).",
+  "timeout": 240000,
+  "texts": {
+    "commentEditOnly": {
+      "ru": "Доступно только при редактировании комментария",
+      "en": "Available only while editing the comment"
+    }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "hide-editor-plexus",
+      "eval": "(() => { const editor = document.querySelector('.editor'); if (editor === null) throw new Error('нет панели редактора'); editor.classList.add('hidden'); return true; })()"
+    },
+    {
+      "name": "open-palette-plexus",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-plexus",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "plexus-no-comment-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); return ids.filter((id) => id.startsWith('comment.')); })()",
+      "expect": []
+    },
+    {
+      "name": "plexus-no-mechanism-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
+      "expect": []
+    },
+    {
+      "name": "close-plexus-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "plexus-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "restore-editor",
+      "eval": "(() => { const editor = document.querySelector('.editor'); editor?.classList.remove('hidden'); const cloud = document.querySelector('.canvas .cloud'); if (cloud === null) throw new Error('нет облачка на карте'); cloud.click(); return true; })()"
+    },
+    {
+      "name": "comment-field-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null; })()"
+    },
+    {
+      "name": "focus-editor",
+      "eval": "(() => { const input = document.querySelector('.editor .editor-title-input'); if (input === null) throw new Error('нет поля заголовка редактора'); input.focus(); if (document.activeElement?.closest?.('.editor') === null) throw new Error('фокус не в редакторе'); return true; })()"
+    },
+    {
+      "name": "open-palette-view",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-view",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "view-comment-row-unavailable",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.bold\"]'); if (row === null) return { present: false }; return { present: true, available: row.dataset.available ?? null, note: row.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "expect": {
+        "present": true,
+        "available": "false",
+        "note": "{{text:commentEditOnly}}"
+      }
+    },
+    {
+      "name": "view-no-mechanism-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
+      "expect": []
+    },
+    {
+      "name": "close-view-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "view-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "focus-restored-to-editor",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest?.('.editor') !== null"
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const host = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); if (host === null) throw new Error('нет панели холста'); host.focus(); if (document.activeElement !== host) throw new Error('фокус не встал на холст'); return true; })()"
+    },
+    {
+      "name": "open-palette-canvas",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-canvas",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "canvas-no-comment-commands",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')).filter((id) => id.startsWith('comment.')))()",
+      "expect": []
+    },
+    {
+      "name": "close-canvas-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "canvas-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "enter-comment-edit-by-dblclick",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null"
+    },
+    {
+      "name": "open-palette-edit",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-edit",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "edit-comment-row-available",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.bold\"]'); return { present: row !== null, available: row?.dataset.available ?? null }; })()",
+      "expect": {
+        "present": true,
+        "available": "true"
+      }
+    },
+    {
+      "name": "edit-no-mechanism-commands",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
+      "expect": []
+    }
+  ]
+}

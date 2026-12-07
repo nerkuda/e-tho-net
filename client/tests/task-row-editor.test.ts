@@ -6,7 +6,8 @@
  * получает поле фабрикой, поэтому клавиатурный контракт строки обязан быть
  * проверен здесь, а не через заглушку списка.
  *  • `Ctrl+Enter`/`Cmd+Enter` — ЕДИНОЕ сохранение (и однострочной, и
- *    многострочной строки): жест гасится в capture-фазе на корне поля, текст
+ *    многострочной строки): жест объявлен записью реестра `task-row.save` и
+ *    разрешается keymap CM6 по ДЕЙСТВУЮЩЕМУ сочетанию (задача cd8aac0d), текст
  *    берётся у поля, отказ экрана оставляет правку открытой;
  *  • `Enter` — перевод строки/продолжение списка, а не сохранение;
  *  • `Tab`/`Shift+Tab` — отступ/сдвиг строки (подзадача/повышение), правка НЕ
@@ -25,6 +26,12 @@ import { before, describe, it } from 'node:test';
 import { EditorView, runScopeHandlers } from '@codemirror/view';
 
 import { ShimElement } from './dom-shim.js';
+import {
+  TASK_ROW_ACTION_SCOPE,
+  actionsForScope,
+  getAction,
+} from '../src/renderer/lib/action-registry.js';
+import { dispatchKeyEvent, runAction, setKeymapOverrides } from '../src/renderer/lib/keymap.js';
 
 /** Дождаться промисов сохранения (микрозадачи + запись). */
 async function flush(): Promise<void> {
@@ -146,22 +153,44 @@ function press(
   );
 }
 
-/** Ctrl/Cmd+Enter по КОРНЮ поля — capture-перехват компоненты правки. */
-function pressCommit(root: HTMLElement, meta = false): { prevented: boolean; stopped: boolean } {
-  const state = { prevented: false, stopped: false };
-  (root as unknown as ShimElement).emit('keydown', {
-    key: 'Enter',
-    keyCode: 13,
-    ctrlKey: !meta,
-    metaKey: meta,
-    preventDefault: (): void => {
-      state.prevented = true;
+/**
+ * Ctrl/Cmd+Enter через keymap CM6: жест-сохранение строки сверяется с
+ * действующим сочетанием записи `task-row.save` (задача cd8aac0d).
+ */
+function pressCommit(root: HTMLElement, meta = false): boolean {
+  return press(root, 'Enter', 13, meta ? { metaKey: true } : { ctrlKey: true });
+}
+
+/** Нажатие для ОБЩЕГО диспетчера сочетаний (оконный путь, не keymap CM6). */
+function keyEvent(init: {
+  key: string;
+  code: string;
+  keyCode?: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+}): KeyboardEvent {
+  const event = {
+    type: 'keydown',
+    key: init.key,
+    code: init.code,
+    keyCode: init.keyCode ?? 0,
+    ctrlKey: init.ctrlKey ?? false,
+    metaKey: init.metaKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    altKey: init.altKey ?? false,
+    repeat: false,
+    target: null,
+    defaultPrevented: false,
+    preventDefault(): void {
+      event.defaultPrevented = true;
     },
-    stopPropagation: (): void => {
-      state.stopped = true;
+    stopPropagation(): void {
+      /* событие не путешествует по DOM в тесте */
     },
-  });
-  return state;
+  };
+  return event as unknown as KeyboardEvent;
 }
 
 const { createTaskRowEditor } = await import('../src/renderer/editor/task-row-editor.js');
@@ -246,13 +275,13 @@ describe('правка строки задачи компонентой комм
     }
   });
 
-  it('Ctrl+Enter сохраняет текст поля и закрывает правку (capture до keymap CM6)', async () => {
+  it('Ctrl+Enter сохраняет текст поля и закрывает правку (жест реестра `task-row.save`)', async () => {
     const field = openField('- [ ] задача');
     try {
       type(field.root, '- [ ] задача — сделано');
-      const commit = pressCommit(field.root);
-      assert.equal(commit.prevented, true, 'жест погашен до действия CM6 по умолчанию');
-      assert.equal(commit.stopped, true, 'событие не всплывает до общего диспетчера клавиш');
+      const handled = pressCommit(field.root);
+      assert.equal(handled, true, 'жест обработан keymap CM6 по действующему сочетанию');
+      assert.equal(field.closed, 0, 'запись асинхронна — правка закрывается после неё');
       await flush();
       assert.deepEqual(field.saved, ['- [ ] задача — сделано'], 'сохранён текст ИЗ ПОЛЯ');
       assert.equal(field.closed, 1, 'успешное сохранение закрывает правку');
@@ -366,6 +395,126 @@ describe('правка строки задачи компонентой комм
       );
       assert.deepEqual(field.saved, [], 'ни один из жестов не пишет источник');
       assert.equal(field.closed, 0, 'правка открыта после отступов');
+    } finally {
+      field.dispose();
+    }
+  });
+});
+
+describe('жесты строки задачи — записи реестра области `task-row` (задача cd8aac0d)', () => {
+  it('сохранение и отмена объявлены записями реестра области', () => {
+    assert.deepEqual(
+      actionsForScope(TASK_ROW_ACTION_SCOPE).map((action) => action.id),
+      ['task-row.save', 'task-row.cancel'],
+      'обе записи — в области строки задачи',
+    );
+    assert.equal(
+      getAction('task-row.save')?.phase,
+      'capture',
+      'сохранение объявлено capture-фазой',
+    );
+    assert.deepEqual(getAction('task-row.save')?.defaultChords, ['Ctrl+Enter', 'Meta+Enter']);
+    assert.deepEqual(getAction('task-row.cancel')?.defaultChords, ['Escape']);
+  });
+
+  it('палитра: runAction сохраняет строку через контекст поля', async () => {
+    const field = openField('- [ ] задача');
+    try {
+      type(field.root, '- [ ] задача — из палитры');
+      assert.equal(runAction('task-row.save'), true, 'действие исполнено тем же обработчиком');
+      await flush();
+      assert.deepEqual(field.saved, ['- [ ] задача — из палитры'], 'текст взят у поля');
+      assert.equal(field.closed, 1, 'успешное сохранение закрывает правку');
+    } finally {
+      field.dispose();
+    }
+  });
+
+  it('переопределение `task-row.save` вытесняет умолчание и в поле', async () => {
+    const field = openField('- [ ] задача');
+    try {
+      setKeymapOverrides({ 'task-row.save': 'Ctrl+Alt+Y' });
+      type(field.root, '- [ ] задача — переопределено');
+      pressCommit(field.root);
+      await flush();
+      assert.deepEqual(field.saved, [], 'прежнее сочетание больше не сохраняет строку');
+      assert.equal(field.closed, 0, 'правка остаётся открытой');
+      // Поле могло получить действие CM6 по умолчанию для Mod-Enter
+      // (`insertBlankLine`) — текст возвращаем к правке перед новым жестом.
+      type(field.root, '- [ ] задача — переопределено');
+      assert.equal(
+        press(field.root, 'y', 89, { ctrlKey: true, altKey: true }),
+        true,
+        'новое сочетание разобрано keymap поля',
+      );
+      await flush();
+      assert.deepEqual(field.saved, ['- [ ] задача — переопределено'], 'новое сочетание сохраняет');
+      assert.equal(field.closed, 1, 'правка закрыта');
+    } finally {
+      setKeymapOverrides({});
+      field.dispose();
+    }
+  });
+
+  it('переопределение `task-row.cancel` вытесняет Esc и не уводит отмену в comment.cancel', () => {
+    // Блокер круга 1: поле правки — markdown-компонента, и область комментария
+    // (`comment.cancel` = Esc) стояла в стеке ВЫШЕ записей строки задачи.
+    // После переопределения `task-row.cancel` прежний Esc проваливался в
+    // `comment.cancel` и закрывал правку, обходя настройку (требование 64b86346).
+    const field = openField('- [ ] задача');
+    try {
+      setKeymapOverrides({ 'task-row.cancel': 'Ctrl+Alt+Escape' });
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27 })),
+        false,
+        'прежний Esc больше не принят нажатием',
+      );
+      assert.equal(field.closed, 0, 'правка осталась ОТКРЫТОЙ после старого Esc');
+      assert.equal(
+        dispatchKeyEvent(
+          keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27, ctrlKey: true, altKey: true }),
+        ),
+        true,
+        'новое сочетание разобрано диспетчером',
+      );
+      assert.equal(field.closed, 1, 'новое сочетание закрывает правку');
+      assert.deepEqual(field.saved, [], 'отмена ничего не записывает');
+    } finally {
+      setKeymapOverrides({});
+      field.dispose();
+    }
+  });
+
+  it('умолчание: Esc по-прежнему отменяет правку строки без записи', () => {
+    const field = openField('- [ ] задача');
+    try {
+      type(field.root, '- [ ] задача — не сохранять');
+      assert.equal(
+        dispatchKeyEvent(keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27 })),
+        true,
+        'Esc разобран слоем правки',
+      );
+      assert.equal(field.closed, 1, 'правка закрыта');
+      assert.deepEqual(field.saved, [], 'отмена не пишет строку');
+    } finally {
+      field.dispose();
+    }
+  });
+
+  it('кнопка «Сохранить» под полем пишет строку, а не закрывает её молча', async () => {
+    // Второй эффект блокера: `runFieldCommand('comment.save')` (кнопка режима)
+    // обходил `exitGestures.onSave` и закрывал правку БЕЗ записи.
+    const field = openField('- [ ] задача');
+    try {
+      type(field.root, '- [ ] задача — из кнопки');
+      const actions = field.root.querySelector<HTMLElement>('.md-field-actions');
+      assert.ok(actions !== null, 'кнопки режима под полем есть');
+      const save = actions.querySelector<HTMLElement>('[data-action="save"]');
+      assert.ok(save !== null, 'кнопка «Сохранить» найдена');
+      save.click();
+      await flush();
+      assert.deepEqual(field.saved, ['- [ ] задача — из кнопки'], 'текст поля записан');
+      assert.equal(field.closed, 1, 'кнопка закрывает правку после записи');
     } finally {
       field.dispose();
     }

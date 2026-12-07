@@ -1,0 +1,317 @@
+{
+  "name": "b6f37215-palette-source-frame",
+  "description": "Задача b6f37215 «Палитра команд: панель-источник подсвечивается рамкой, пока палитра открыта» (сценарий 58870a2c, редакция 2; ADR «Рамка области-источника палитры команд»). Проверяется декоративная рамка `.ui-source-frame` в подложке палитры: элемент лежит между затемнением и окном диалога (`position: absolute`, `z-index: -1`, `pointer-events: none`), повторяет прямоугольник области вида (карта, «Структуры», редактор) и снимается при закрытии; кольцо читается в светлой и тёмной темах; диалог записи сочетания (F2) поверх палитры рамку не снимает; панельный уровень F6 не затрагивается. Языкового текста у рамки нет — прогон ru. Запуск: npm -w @etn/server run build && npm -w @etn/client run build && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.b6f37215-palette-source-frame.scenario.json --server-language ru",
+  "timeout": 300000,
+  "texts": {
+    "structures": { "ru": "Структуры мыслей", "en": "Thought structures" },
+    "map": { "ru": "Карта мыслей", "en": "Thought map" },
+    "settingsTitle": { "ru": "Настройки", "en": "Settings" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "seeded-thought-cloud",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "install-helpers",
+      "probe": "(() => {\n  window.__sf = {\n    dialogs: () => [...document.querySelectorAll('.dialog-backdrop')],\n    palette: () => [...document.querySelectorAll('.dialog-backdrop')].find((b) => b.querySelector('.command-palette-search') !== null) ?? null,\n    state: (sel) => {\n      const backdrops = window.__sf.dialogs();\n      const backdrop = window.__sf.palette();\n      const top = backdrops[backdrops.length - 1] ?? null;\n      const frame = backdrop === null ? null : backdrop.querySelector('.ui-source-frame');\n      const box = backdrop === null ? null : backdrop.querySelector('.dialog-box');\n      const kids = backdrop === null ? [] : [...backdrop.children];\n      const host = document.querySelector(sel);\n      const fr = frame === null ? null : frame.getBoundingClientRect();\n      const hr = host === null ? null : host.getBoundingClientRect();\n      const cs = frame === null ? null : getComputedStyle(frame);\n      const d = document.createElement('div');\n      d.style.setProperty('color', 'var(--layer-focus-ring-screen, var(--focus-accent, var(--accent)))');\n      document.body.append(d);\n      const chain = getComputedStyle(d).color;\n      d.remove();\n      const close = (a, b) => Math.abs(a - b) <= 1;\n      return {\n        dialogs: backdrops.length,\n        frame: frame !== null,\n        topHasFrame: top !== null && top !== backdrop && top.querySelector('.ui-source-frame') !== null,\n        parentBackdrop: frame !== null && frame.parentElement === backdrop,\n        underWindow: frame !== null && box !== null && kids.indexOf(frame) < kids.indexOf(box),\n        hidden: frame === null ? null : frame.hidden,\n        geometry: fr !== null && hr !== null && close(fr.left, hr.left) && close(fr.top, hr.top) && close(fr.width, hr.width) && close(fr.height, hr.height),\n        position: cs === null ? null : cs.position,\n        zIndex: cs === null ? null : cs.zIndex,\n        pointerEvents: cs === null ? null : cs.pointerEvents,\n        outlineStyle: cs === null ? null : cs.outlineStyle,\n        outlineWidth: cs === null ? null : cs.outlineWidth,\n        colorOk: cs !== null && cs.outlineColor === chain,\n        backdropPosition: backdrop === null ? null : getComputedStyle(backdrop).position,\n        backdropZ: backdrop === null ? null : getComputedStyle(backdrop).zIndex,\n        dimmed: backdrop !== null && getComputedStyle(backdrop).backgroundColor !== 'rgba(0, 0, 0, 0)',\n        mode: document.documentElement.dataset.mode ?? null\n      };\n    },\n    pickTab: (title) => { const b = document.querySelector('button.view-tab[title=\"' + title + '\"]'); if (b === null) return 'no-tab'; b.click(); return 'ok'; }\n  };\n  return 'ok';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-palette-map",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "map-frame-light",
+      "probe": "window.__sf.state('.canvas')",
+      "expect": {
+        "dialogs": 1,
+        "frame": true,
+        "topHasFrame": false,
+        "parentBackdrop": true,
+        "underWindow": true,
+        "hidden": false,
+        "geometry": true,
+        "position": "absolute",
+        "zIndex": "-1",
+        "pointerEvents": "none",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "colorOk": true,
+        "backdropPosition": "fixed",
+        "backdropZ": "900",
+        "dimmed": true,
+        "mode": "light"
+      }
+    },
+    {
+      "name": "set-dark",
+      "probe": "(() => { document.documentElement.dataset.mode = 'dark'; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "map-frame-dark",
+      "probe": "window.__sf.state('.canvas')",
+      "expect": {
+        "dialogs": 1,
+        "frame": true,
+        "topHasFrame": false,
+        "parentBackdrop": true,
+        "underWindow": true,
+        "hidden": false,
+        "geometry": true,
+        "position": "absolute",
+        "zIndex": "-1",
+        "pointerEvents": "none",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "colorOk": true,
+        "backdropPosition": "fixed",
+        "backdropZ": "900",
+        "dimmed": true,
+        "mode": "dark"
+      }
+    },
+    {
+      "name": "restore-light",
+      "probe": "(() => { document.documentElement.dataset.mode = 'light'; return document.documentElement.dataset.mode; })()",
+      "expect": "light"
+    },
+    { "name": "close-palette-map", "key": "Escape" },
+    {
+      "name": "palette-closed-map",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "no-frame-traces",
+      "probe": "document.querySelectorAll('.ui-source-frame').length",
+      "expect": 0
+    },
+    {
+      "name": "switch-structures",
+      "probe": "window.__sf.pickTab('{{text:structures}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures') !== null && document.querySelector('.structures').classList.contains('hidden') === false"
+    },
+    {
+      "name": "open-palette-structures",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-structures",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "structures-frame",
+      "probe": "window.__sf.state('.structures')",
+      "expect": {
+        "dialogs": 1,
+        "frame": true,
+        "topHasFrame": false,
+        "parentBackdrop": true,
+        "underWindow": true,
+        "hidden": false,
+        "geometry": true,
+        "position": "absolute",
+        "zIndex": "-1",
+        "pointerEvents": "none",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "colorOk": true,
+        "backdropPosition": "fixed",
+        "backdropZ": "900",
+        "dimmed": true,
+        "mode": "light"
+      }
+    },
+    { "name": "close-palette-structures", "key": "Escape" },
+    {
+      "name": "palette-closed-structures",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "switch-map",
+      "probe": "window.__sf.pickTab('{{text:map}}')",
+      "expect": "ok"
+    },
+    {
+      "name": "map-visible-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelector('.canvas').classList.contains('hidden') === false"
+    },
+    { "name": "open-thought", "click": ".cloud[data-id=\"{{thoughtId}}\"]" },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input') !== null && document.querySelector('.editor').classList.contains('hidden') === false"
+    },
+    { "name": "focus-editor", "click": ".editor-title-input" },
+    {
+      "name": "open-palette-editor",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-editor",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "editor-frame",
+      "probe": "window.__sf.state('.editor')",
+      "expect": {
+        "dialogs": 1,
+        "frame": true,
+        "topHasFrame": false,
+        "parentBackdrop": true,
+        "underWindow": true,
+        "hidden": false,
+        "geometry": true,
+        "position": "absolute",
+        "zIndex": "-1",
+        "pointerEvents": "none",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "colorOk": true,
+        "backdropPosition": "fixed",
+        "backdropZ": "900",
+        "dimmed": true,
+        "mode": "light"
+      }
+    },
+    { "name": "query-settings", "text": "{{text:settingsTitle}}" },
+    {
+      "name": "settings-current",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('[data-key=\"action:app.settings\"]') !== null"
+    },
+    {
+      "name": "capture-over-palette",
+      "key": "F2"
+    },
+    {
+      "name": "capture-dialog-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 2"
+    },
+    {
+      "name": "frame-survives-capture",
+      "probe": "window.__sf.state('.editor')",
+      "expect": {
+        "dialogs": 2,
+        "frame": true,
+        "topHasFrame": false,
+        "parentBackdrop": true,
+        "underWindow": true,
+        "hidden": false,
+        "geometry": true,
+        "position": "absolute",
+        "zIndex": "-1",
+        "pointerEvents": "none",
+        "outlineStyle": "solid",
+        "outlineWidth": "2px",
+        "colorOk": true,
+        "backdropPosition": "fixed",
+        "backdropZ": "900",
+        "dimmed": true,
+        "mode": "light"
+      }
+    },
+    { "name": "close-capture", "key": "Escape" },
+    {
+      "name": "capture-closed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1"
+    },
+    {
+      "name": "frame-after-capture",
+      "probe": "window.__sf.state('.editor').frame",
+      "expect": true
+    },
+    { "name": "close-palette-editor", "key": "Escape" },
+    {
+      "name": "palette-closed-editor",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "no-frame-traces-after-editor",
+      "probe": "document.querySelectorAll('.ui-source-frame').length",
+      "expect": 0
+    },
+    { "name": "enter-panel-level", "key": "F6" },
+    {
+      "name": "panel-level-active",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.ui-panel-current') !== null"
+    },
+    {
+      "name": "open-palette-panel-level",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-panel-level",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "both-frames",
+      "probe": "({ frame: window.__sf.state('.editor').frame, hidden: window.__sf.state('.editor').hidden, panelLevel: document.querySelector('.ui-panel-current') !== null })",
+      "expect": { "frame": true, "hidden": false, "panelLevel": true }
+    },
+    { "name": "close-palette-panel-level", "key": "Escape" },
+    {
+      "name": "palette-closed-panel-level",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "panel-level-survives",
+      "probe": "({ panelLevel: document.querySelector('.ui-panel-current') !== null, frames: document.querySelectorAll('.ui-source-frame').length })",
+      "expect": { "panelLevel": true, "frames": 0 }
+    },
+    { "name": "leave-panel-level", "key": "Escape" },
+    {
+      "name": "panel-level-left",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.ui-panel-current') === null"
+    }
+  ]
+}

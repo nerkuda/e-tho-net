@@ -1,0 +1,130 @@
+{
+  "name": "70d8105d-screens",
+  "description": "Переходы по экранам и настройки действиями реестра (задача 70d8105d, требование ad2229fd: Alt+Shift+1..5 — Карта, Структуры, Дневник, Публикации, События; Ctrl+, — настройки). Проверяется живое исполнение: активный вид рабочего стола переключается нажатием, видимость хостов совпадает с видом, Ctrl+, открывает «Все настройки» на разделе «Пользователь» (первый пункт навигации, 5 разделов). Сценарий языко-независимый: селекторы по классам и структуре, без локализованных литералов.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.cloud') !== null"
+    },
+    {
+      "name": "initial-view",
+      "probe": "(() => { const hosts = { map: '.canvas', structures: '.structures', chronicle: '.chronicle', activity: '.activity', publications: '.publications-host' }; return Object.fromEntries(Object.entries(hosts).map(([key, sel]) => { const el = document.querySelector(sel); return [key, el !== null && !el.classList.contains('hidden')]; })); })()",
+      "expect": {
+        "map": true,
+        "structures": false,
+        "chronicle": false,
+        "activity": false,
+        "publications": false
+      }
+    },
+    {
+      "name": "to-chronicle",
+      "key": { "key": "3", "code": "Digit3", "keyCode": 51, "modifiers": ["alt", "shift"] }
+    },
+    {
+      "name": "chronicle-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.chronicle')?.classList.contains('hidden') === false && document.querySelector('.canvas')?.classList.contains('hidden') === true"
+    },
+    {
+      "name": "to-activity",
+      "key": { "key": "5", "code": "Digit5", "keyCode": 53, "modifiers": ["alt", "shift"] }
+    },
+    {
+      "name": "activity-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.activity')?.classList.contains('hidden') === false && document.querySelector('.chronicle')?.classList.contains('hidden') === true"
+    },
+    {
+      "name": "to-publications",
+      "key": { "key": "4", "code": "Digit4", "keyCode": 52, "modifiers": ["alt", "shift"] }
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.publications-host')?.classList.contains('hidden') === false && document.querySelector('.activity')?.classList.contains('hidden') === true"
+    },
+    {
+      "name": "to-structures",
+      "key": { "key": "2", "code": "Digit2", "keyCode": 50, "modifiers": ["alt", "shift"] }
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.publications-host')?.classList.contains('hidden') === true"
+    },
+    {
+      "name": "to-map",
+      "key": { "key": "1", "code": "Digit1", "keyCode": 49, "modifiers": ["alt", "shift"] }
+    },
+    {
+      "name": "map-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas')?.classList.contains('hidden') === false && document.querySelector('.structures')?.classList.contains('hidden') === true"
+    },
+    {
+      "name": "active-view-tab",
+      "probe": "document.querySelectorAll('button.view-tab.ui-btn--active').length",
+      "expect": 1
+    },
+    {
+      "name": "open-settings",
+      "key": { "key": ",", "code": "Comma", "keyCode": 188, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "settings-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav .settings-nav-item') !== null"
+    },
+    {
+      "name": "settings-sections",
+      "probe": "(() => { const items = [...document.querySelectorAll('.settings-nav .settings-nav-item')]; return { count: items.length, activeIndex: items.findIndex((el) => el.getAttribute('aria-current') === 'page') }; })()",
+      "expect": { "count": 5, "activeIndex": 0 }
+    },
+    {
+      "name": "close-settings",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "settings-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav') === null"
+    }
+  ]
+}

@@ -1,0 +1,154 @@
+{
+  "name": "aeb254bf-no-keyboard-api",
+  "description": "GUI-проба сценария aeb254bf (задача 5b8677d5): Keyboard API недоступен — подписи сочетаний остаются каноническими en-именами (Ctrl+W, Ctrl+Shift+Q, Ctrl+ArrowUp), пустых подписей и ошибок нет, действия исполняются как обычно. navigator.keyboard убирается до первого форматирования; после — Ctrl+Shift+O переводит фокус в панель отборов.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "remove-keyboard-api",
+      "probe": "(() => { Object.defineProperty(navigator, 'keyboard', { configurable: true, get: () => undefined }); return typeof navigator.keyboard; })()",
+      "expect": "undefined"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "no-keyboard-fact",
+      "probe": "(() => ({ keyboard: typeof navigator.keyboard, layout: typeof navigator.keyboard?.getLayoutMap }))()",
+      "expect": {
+        "keyboard": "undefined",
+        "layout": "undefined"
+      }
+    },
+    {
+      "name": "open-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null && document.querySelectorAll('.command-palette-row').length > 0"
+    },
+    {
+      "name": "palette-close-chord",
+      "probe": "document.querySelector('[data-key=\"action:tabs.closeCurrent\"] [data-chords]')?.textContent ?? null",
+      "expect": "Ctrl+W"
+    },
+    {
+      "name": "palette-any-layout-names",
+      "probe": "[...document.querySelectorAll('.command-palette-row [data-chords]')].filter((el) => (el.textContent ?? '').trim() === '').length",
+      "expect": 0
+    },
+    {
+      "name": "palette-close",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "palette-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 0"
+    },
+    {
+      "name": "open-editor",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length > 0"
+    },
+    {
+      "name": "editor-en-chords",
+      "probe": "[...document.querySelectorAll('.shortcut-editor-row [data-chords]')].filter((el) => (el.textContent ?? '').trim() === '').length",
+      "expect": 0
+    },
+    {
+      "name": "editor-quote-chord",
+      "probe": "[...document.querySelectorAll('.shortcut-editor-row [data-chords]')].some((el) => (el.textContent ?? '').includes('Ctrl+Shift+Q'))",
+      "expect": true
+    },
+    {
+      "name": "editor-close",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "editor-closed",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.shortcut-editor-row').length === 0"
+    },
+    {
+      "name": "to-structures",
+      "key": "2",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false"
+    },
+    {
+      "name": "filters-jump",
+      "key": {
+        "key": "O",
+        "code": "KeyO",
+        "keyCode": 79,
+        "modifiers": ["ctrl", "shift"]
+      }
+    },
+    {
+      "name": "filters-focused",
+      "timeout": 30000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures.filters\"]') !== null"
+    },
+    {
+      "name": "filters-fact",
+      "probe": "document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null",
+      "expect": "screen.structures.filters"
+    }
+  ]
+}

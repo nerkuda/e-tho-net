@@ -51,21 +51,33 @@ function typeIntoField(field: HTMLElement, text: string): void {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
 }
 
-/** Ctrl+Enter по корню поля: capture-перехват компоненты (п.1 ТЗ 2026-11-18). */
+/**
+ * Ctrl+Enter по ПОЛЮ: жест сохранения строки — запись реестра `task-row.save`,
+ * которую keymap CM6 разрешает по действующему сочетанию (задача cd8aac0d).
+ */
 function pressCommit(field: HTMLElement): { prevented: boolean; stopped: boolean } {
-  const state = { prevented: false, stopped: false };
-  (field as unknown as ShimElement).emit('keydown', {
-    key: 'Enter',
-    ctrlKey: true,
-    metaKey: false,
-    preventDefault: (): void => {
-      state.prevented = true;
-    },
-    stopPropagation: (): void => {
-      state.stopped = true;
-    },
-  });
-  return state;
+  const content = field.querySelector<HTMLElement>('.cm-content');
+  assert.ok(content, 'поле CM6 смонтировано');
+  const view = EditorView.findFromDOM(content);
+  assert.ok(view, 'вид CM6 найден по DOM');
+  const handled = runScopeHandlers(
+    view,
+    {
+      key: 'Enter',
+      keyCode: 13,
+      code: 'Enter',
+      ctrlKey: true,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    } as unknown as KeyboardEvent,
+    'editor',
+  );
+  // CM6 гасит действие по умолчанию, когда обработчик вернул `true`, поэтому
+  // общий диспетчер клавиш нажатие уже не берёт.
+  return { prevented: handled, stopped: handled };
 }
 
 /** Период ленты, который отдаёт экран (`deps.getPeriod`). */
@@ -1018,7 +1030,10 @@ describe('панель задач: даты бессрочных строк (о�
       h.hover(h.menuItem(tMoveRow));
       h.menuItem(tMoveDate).click();
       await h.settle();
-      h.pickDay('2026-11-20');
+      // Диалог открыт на «сегодня» (у бессрочной строки якоря нет): день
+      // берём от часов теста, а не из календарной даты прогона (1997dd29).
+      const movedTo = todayLocalOfScreen();
+      h.pickDay(movedTo);
       await h.settle();
       assert.equal(h.calls.patch.length, 1, 'команда ушла один раз');
       const op = (h.calls.patch[0]!['ops'] as Array<Record<string, unknown>>)[0]!;
@@ -1026,7 +1041,7 @@ describe('панель задач: даты бессрочных строк (о�
         comment_id: 'c9',
         line_no: 0,
         action: 'set_due',
-        date: '2026-11-20',
+        date: movedTo,
         expected_revision: 1,
       });
     } finally {

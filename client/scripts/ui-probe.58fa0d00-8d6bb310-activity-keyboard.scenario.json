@@ -1,0 +1,199 @@
+{
+  "name": "58fa0d00-8d6bb310-activity-keyboard",
+  "description": "События без мыши (детальный сценарий 8d6bb310): Alt+Shift+5 — лента, прыжок в таблицу Ctrl+Shift+P, каретка по строкам ↑/↓, края Home/End, страница PgUp/PgDn, Tab до кнопки сортировки заголовка, Enter — цикл возрастание → убывание → без сортировки с сохранением фокуса, каретка остаётся на той же строке после перестроения, Shift+F10 на строке (у строк журнала нет действий — меню не открывается), Ctrl+Shift+O — панель отбора. Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.58fa0d00-8d6bb310-activity-keyboard.scenario.json --scenario-seed client/scripts/ui-probe.58fa0d00-screens-seed.mjs",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "to-activity",
+      "key": "5",
+      "modifiers": ["alt", "shift"]
+    },
+    {
+      "name": "activity-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.activity .ui-table') !== null"
+    },
+    {
+      "name": "feed-rendered",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.activity vaadin-grid-cell-content').length > 0"
+    },
+    {
+      "name": "feed-not-empty",
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); return Array.isArray(g?.items) && g.items.length > 0; })()",
+      "expect": true
+    },
+    {
+      "name": "jump-table",
+      "key": "P",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "table-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.activity\"]') !== null"
+    },
+    {
+      "name": "cursor-start",
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); window.__actRows = g?.items ?? []; window.__act0 = g?.activeItem?.id ?? null; return window.__act0; })()"
+    },
+    {
+      "name": "down-1",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "cursor-moved",
+      "expect": true,
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); window.__act1 = g?.activeItem?.id ?? null; return window.__act1 !== null && window.__act1 !== window.__act0; })()"
+    },
+    {
+      "name": "up-1",
+      "key": "ArrowUp"
+    },
+    {
+      "name": "cursor-back",
+      "expect": true,
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); return (g?.activeItem?.id ?? null) === window.__act0; })()"
+    },
+    {
+      "name": "home",
+      "key": "Home"
+    },
+    {
+      "name": "cursor-first",
+      "expect": true,
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); return (g?.activeItem?.id ?? null) === (window.__actRows[0]?.id ?? null); })()"
+    },
+    {
+      "name": "end",
+      "key": "End"
+    },
+    {
+      "name": "cursor-last",
+      "expect": true,
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); return (g?.activeItem?.id ?? null) === (window.__actRows[window.__actRows.length - 1]?.id ?? null); })()"
+    },
+    {
+      "name": "page-up",
+      "key": "PageUp"
+    },
+    {
+      "name": "cursor-in-list",
+      "expect": true,
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); const id = g?.activeItem?.id ?? null; return id !== null && window.__actRows.some((row) => row.id === id); })()"
+    },
+    {
+      "name": "sort-focus",
+      "expect": "focused",
+      "probe": "(() => { const b = document.querySelector('.activity .ui-table-sort[data-sort-key=\"time\"]'); if (b === null) return 'no-button'; b.focus(); return b === document.activeElement ? 'focused' : 'not-focused'; })()"
+    },
+    {
+      "name": "sort-state-start",
+      "probe": "(() => { const b = document.querySelector('.activity .ui-table-sort[data-sort-key=\"time\"]'); window.__sortStates = [b?.dataset.sortDir ?? null]; return window.__sortStates[0]; })()"
+    },
+    {
+      "name": "sort-enter-1",
+      "key": "Enter"
+    },
+    {
+      "name": "sort-state-1",
+      "expect": true,
+      "probe": "(() => { const b = document.querySelector('.activity .ui-table-sort[data-sort-key=\"time\"]'); window.__sortStates.push(b?.dataset.sortDir ?? null); return window.__sortStates[1] !== window.__sortStates[0]; })()"
+    },
+    {
+      "name": "sort-focus-kept",
+      "probe": "(() => { const a = document.activeElement; return a !== null && a.getAttribute('data-sort-key') === 'time'; })()",
+      "expect": true
+    },
+    {
+      "name": "sort-enter-2",
+      "key": "Enter"
+    },
+    {
+      "name": "sort-state-2",
+      "expect": true,
+      "probe": "(() => { const b = document.querySelector('.activity .ui-table-sort[data-sort-key=\"time\"]'); window.__sortStates.push(b?.dataset.sortDir ?? null); return window.__sortStates[2] !== window.__sortStates[1]; })()"
+    },
+    {
+      "name": "sort-enter-3",
+      "key": "Enter"
+    },
+    {
+      "name": "sort-state-3",
+      "expect": true,
+      "probe": "(() => { const b = document.querySelector('.activity .ui-table-sort[data-sort-key=\"time\"]'); window.__sortStates.push(b?.dataset.sortDir ?? null); return window.__sortStates[3] !== window.__sortStates[2]; })()"
+    },
+    {
+      "name": "sort-aria",
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); const light = document.querySelector('.activity .ui-table-sort[data-sort-key=\"time\"]'); const shadow = g?.shadowRoot; const cell = shadow?.querySelector('th[aria-sort], [aria-sort]') ?? null; const values = [light?.getAttribute('aria-sort') ?? null, cell?.getAttribute('aria-sort') ?? null]; return values.some((value) => value !== null && value !== ''); })()",
+      "expect": true
+    },
+    {
+      "name": "cursor-after-sort",
+      "expect": true,
+      "probe": "(() => { const g = document.querySelector('.activity vaadin-grid'); const id = g?.activeItem?.id ?? null; return id !== null && window.__actRows.some((row) => row.id === id); })()"
+    },
+    {
+      "name": "row-menu",
+      "key": "F10",
+      "modifiers": ["shift"]
+    },
+    {
+      "name": "row-menu-fact",
+      "probe": "(() => document.querySelectorAll('.menu').length)()",
+      "expect": 0
+    },
+    {
+      "name": "jump-filters",
+      "key": "O",
+      "modifiers": ["ctrl", "shift"]
+    },
+    {
+      "name": "filters-focused",
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.activity.filters\"]') !== null"
+    },
+    {
+      "name": "filters-panel-fact",
+      "probe": "(() => ({ panel: document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? null, visible: document.querySelector('.activity')?.classList.contains('fp-hidden') === false }))()",
+      "expect": {
+        "panel": "screen.activity.filters",
+        "visible": true
+      }
+    }
+  ]
+}

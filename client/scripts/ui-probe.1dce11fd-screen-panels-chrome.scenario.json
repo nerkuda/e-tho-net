@@ -1,0 +1,443 @@
+{
+  "name": "1dce11fd-screen-panels-chrome",
+  "description": "GUI-проба задачи 1dce11fd (версия 0.17.1): экранные панели хрома. Сценарии приёмки cca74e9a (верхняя строка — tablist, roving tabindex, стрелки, Enter, закрытие Delete/Ctrl+W с подтверждением) и af1e715a (нижняя панель — последняя в обходе, вход на чип истории, Enter открывает мысль). Проверяет порядок обхода F6: редактор → нижняя панель (последняя) → верхняя строка (цикл замкнулся на первой); ARIA-вкладки; модальное подтверждение закрытия; фокус-стабильность; цель входа нижней панели — чип истории. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.1dce11fd-screen-panels-chrome.scenario.json --scenario-seed client/scripts/ui-probe.1dce11fd-seed.mjs",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "tablist-role",
+      "probe": {
+        "name": "tablistRole",
+        "expression": "(() => { const strip = document.querySelector('.tab-strip'); const label = strip?.getAttribute('aria-label') ?? ''; return [strip?.getAttribute('role') ?? '-', label.length > 0 ? 'labelled' : 'unlabelled'].join('|'); })()"
+      },
+      "expect": "tablist|labelled"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "home-opened",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
+    },
+    {
+      "name": "search-second-thought",
+      "click": ".search-input"
+    },
+    {
+      "name": "search-second-thought-typed",
+      "text": "{{secondThoughtTitle}}"
+    },
+    {
+      "name": "search-hit-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.search-hit .cloud') !== null"
+    },
+    {
+      "name": "open-second-thought",
+      "probe": "(() => { const cloud = document.querySelector('.search-hit .cloud'); if (cloud === null) return 'no-hit'; cloud.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "second-thought-opened",
+      "timeout": 40000,
+      "waitFor": "(() => { window.__secondTitle = '{{secondThoughtTitle}}'; return document.querySelector('.editor-title-input')?.value === window.__secondTitle; })()"
+    },
+    {
+      "name": "open-picker",
+      "click": ".tab-plus"
+    },
+    {
+      "name": "picker-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.workspace-picker:not(.hidden) .network-item') !== null"
+    },
+    {
+      "name": "open-second-network",
+      "probe": "(() => { const item = [...document.querySelectorAll('.workspace-picker .network-item')].find((e) => (e.textContent || '').includes('{{nameB}}')); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "two-tabs",
+      "timeout": 40000,
+      "waitFor": {
+        "expression": "document.querySelectorAll('.tab-strip .tab[data-tab-id]').length === 2",
+        "frames": 60
+      }
+    },
+    {
+      "name": "back-to-first-tab",
+      "probe": "(() => { const tabs = document.querySelectorAll('.tab-strip .tab[data-tab-id]'); if (tabs.length < 2) return 'no-tabs'; tabs[0].click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "workspace-a-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
+    },
+    {
+      "name": "escape-reset",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "no-panel-level",
+      "probe": {
+        "name": "noPanelLevel",
+        "expression": "document.querySelector('.ui-panel-current') === null ? 'none' : 'framed'"
+      },
+      "expect": "none"
+    },
+    {
+      "name": "f6-enter-first",
+      "key": "F6"
+    },
+    {
+      "name": "frame-top-row",
+      "probe": {
+        "name": "frametoprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.top-row"
+    },
+    {
+      "name": "f6-step-toolbar",
+      "key": "F6"
+    },
+    {
+      "name": "frame-toolbar",
+      "probe": {
+        "name": "frametoolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.toolbar"
+    },
+    {
+      "name": "f6-step-search",
+      "key": "F6"
+    },
+    {
+      "name": "frame-search",
+      "probe": {
+        "name": "framesearch",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.search"
+    },
+    {
+      "name": "f6-step-canvas",
+      "key": "F6"
+    },
+    {
+      "name": "frame-canvas",
+      "probe": {
+        "name": "framecanvas",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.canvas"
+    },
+    {
+      "name": "f6-step-editor",
+      "key": "F6"
+    },
+    {
+      "name": "frame-editor",
+      "probe": {
+        "name": "frameeditor",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "f6-step-statusbar",
+      "key": "F6"
+    },
+    {
+      "name": "frame-status-bar",
+      "probe": {
+        "name": "framestatusbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "f6-step-wrap",
+      "key": "F6"
+    },
+    {
+      "name": "frame-top-row",
+      "probe": {
+        "name": "frametoprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.top-row"
+    },
+    {
+      "name": "enter-toprow",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "focus-on-active-tab",
+      "probe": {
+        "name": "focusOnActiveTab",
+        "expression": "(() => { const a = document.activeElement; const role = a?.getAttribute('role') ?? '-'; const sel = a?.getAttribute('aria-selected') ?? '-'; const stop = [...document.querySelectorAll('.tab-strip > *')].filter((e) => e.tabIndex === 0).length; return [role, sel, String(stop)].join('|'); })()"
+      },
+      "expect": "tab|true|1"
+    },
+    {
+      "name": "arrow-right",
+      "key": {
+        "key": "ArrowRight",
+        "code": "ArrowRight",
+        "keyCode": 39
+      }
+    },
+    {
+      "name": "focus-next-tab",
+      "probe": {
+        "name": "focusNextTab",
+        "expression": "(() => { const a = document.activeElement; const tabs = [...document.querySelectorAll('.tab-strip .tab[data-tab-id]')]; const idx = tabs.indexOf(a); return [a?.getAttribute('role') ?? '-', String(idx), a?.getAttribute('aria-selected') ?? '-'].join('|'); })()"
+      },
+      "expect": "tab|1|false"
+    },
+    {
+      "name": "enter-activate-tab",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "tab-activated",
+      "timeout": 40000,
+      "waitFor": "document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.getAttribute('aria-selected') === 'true'"
+    },
+    {
+      "name": "delete-tab",
+      "key": {
+        "key": "Delete",
+        "code": "Delete",
+        "keyCode": 46
+      }
+    },
+    {
+      "name": "confirm-dialog-visible",
+      "probe": {
+        "name": "confirmDialogVisible",
+        "expression": "document.querySelector('.dialog-backdrop') !== null ? 'open' : 'closed'"
+      },
+      "expect": "open"
+    },
+    {
+      "name": "escape-cancel",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "dialog-closed-tabs-alive",
+      "probe": {
+        "name": "dialogClosed",
+        "expression": "(() => { const open = document.querySelector('.dialog-backdrop') !== null; const n = document.querySelectorAll('.tab-strip .tab[data-tab-id]').length; return [String(open), String(n)].join('|'); })()"
+      },
+      "expect": "false|2"
+    },
+    {
+      "name": "delete-tab-again",
+      "key": {
+        "key": "Delete",
+        "code": "Delete",
+        "keyCode": 46
+      }
+    },
+    {
+      "name": "confirm-close",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "tab-closed-focus-neighbor",
+      "timeout": 40000,
+      "waitFor": {
+        "expression": "document.querySelectorAll('.tab-strip .tab[data-tab-id]').length === 1 && document.activeElement?.getAttribute('role') === 'tab'",
+        "frames": 60
+      }
+    },
+    {
+      "name": "f6-back-to-chrome",
+      "key": "F6"
+    },
+    {
+      "name": "frame-top-row",
+      "probe": {
+        "name": "frametoprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.top-row"
+    },
+    {
+      "name": "escape-return-inside",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "focus-inside-toprow",
+      "probe": {
+        "name": "focusInsideToprow",
+        "expression": "(() => { const f = document.querySelector('.ui-panel-current'); const a = document.activeElement; return [f === null ? 'no-frame' : 'frame', a?.closest('.tab-strip') !== null ? 'strip' : (a?.tagName ?? '-')].join('|'); })()"
+      },
+      "expect": "no-frame|strip"
+    },
+    {
+      "name": "f6-history-enter",
+      "key": "F6"
+    },
+    {
+      "name": "frame-top-row",
+      "probe": {
+        "name": "frametoprow",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.top-row"
+    },
+    {
+      "name": "f6-history-toolbar",
+      "key": "F6"
+    },
+    {
+      "name": "f6-history-search",
+      "key": "F6"
+    },
+    {
+      "name": "f6-history-canvas",
+      "key": "F6"
+    },
+    {
+      "name": "f6-history-editor",
+      "key": "F6"
+    },
+    {
+      "name": "f6-history-statusbar",
+      "key": "F6"
+    },
+    {
+      "name": "frame-status-bar",
+      "probe": {
+        "name": "framestatusbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.status-bar"
+    },
+    {
+      "name": "enter-statusbar",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "focus-on-history-chip",
+      "probe": {
+        "name": "focusOnHistoryChip",
+        "expression": "(() => { const a = document.activeElement; if (a === null) return '-'; const inBar = a.closest('.history-bar') !== null; const chip = a.classList.contains('history-cloud'); return [String(inBar), String(chip)].join('|'); })()"
+      },
+      "expect": "true|true"
+    },
+    {
+      "name": "remember-chip-title",
+      "eval": "(() => { const a = document.activeElement; window.__chipTitle = (a?.querySelector('.cloud-title')?.textContent || a?.textContent || '').trim(); window.__editorTitleBefore = document.querySelector('.editor-title-input')?.value || ''; return window.__chipTitle.length > 0 ? 'ok' : 'empty'; })()"
+    },
+    {
+      "name": "chip-arrow-right",
+      "key": {
+        "key": "ArrowRight",
+        "code": "ArrowRight",
+        "keyCode": 39
+      }
+    },
+    {
+      "name": "second-chip-focused",
+      "probe": {
+        "name": "secondChipFocused",
+        "expression": "(() => { const a = document.activeElement; const inBar = a?.closest('.history-bar') !== null; const kind = a?.classList.contains('history-cloud') === true ? 'chip' : a?.classList.contains('history-more') === true ? 'more' : 'other'; return [String(inBar), kind].join('|'); })()"
+      },
+      "expect": "true|chip"
+    },
+    {
+      "name": "remember-second-chip",
+      "eval": "(() => { const a = document.activeElement; window.__chipTitle = (a?.querySelector('.prc-title')?.textContent || a?.textContent || '').trim(); return window.__chipTitle; })()"
+    },
+    {
+      "name": "activate-chip",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "chip-opened-thought",
+      "timeout": 40000,
+      "waitFor": "(() => { const a = document.activeElement; if (a === null || a.closest('.history-bar') !== null) return false; return (document.querySelector('.editor-title-input')?.value || '') === window.__chipTitle; })()"
+    }
+  ]
+}

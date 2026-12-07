@@ -1,0 +1,137 @@
+{
+  "name": "fd7a27f7-palette-memory",
+  "description": "GUI-сценарий db46d086 (задача fd7a27f7, элемент 659a4261): палитра команд помнит последнюю ДЕЙСТВИТЕЛЬНО исполненную команду в пределах сеанса. Ctrl+F1 открывает палитру, поиск и Enter исполняют «Настройки», диалог настроек закрывается Escape. Повторное Ctrl+F1 с пустым запросом выделяет именно исполненную команду (не первую строку), строка подведена в видимую область, фокус в поле поиска, поле пустое. F2 с редактором сочетаний поверх палитры и закрытие редактора выделение не меняют. Enter исполняет команду повторно без поиска. На дофиксовой сборке шаг выбора падает: выделена первая строка. Сценарий языко-независимый (texts ru+en), гоняется с --server-language ru и en.",
+  "timeout": 240000,
+  "texts": {
+    "settingsTitle": { "ru": "Настройки", "en": "Settings" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "stay-on-map",
+      "eval": "(() => { const editor = document.querySelector('.editor'); if (editor === null) throw new Error('нет панели редактора'); editor.classList.add('hidden'); return true; })()"
+    },
+    {
+      "name": "open-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "focus-search", "click": ".command-palette-search" },
+    { "name": "type-settings", "text": "{{text:settingsTitle}}" },
+    {
+      "name": "single-settings-row",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.command-palette-row').length === 1 && document.querySelector('.command-palette-row')?.getAttribute('data-key') === 'action:app.settings'"
+    },
+    {
+      "name": "run-settings",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13 }
+    },
+    {
+      "name": "settings-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav .settings-nav-item') !== null"
+    },
+    {
+      "name": "close-settings",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "settings-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav') === null && document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "reopen-palette",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "selection-on-last-run",
+      "probe": "(() => { const input = document.querySelector('.command-palette-search'); const rows = [...document.querySelectorAll('.command-palette-row')]; const current = rows.find((row) => row.getAttribute('aria-selected') === 'true'); const wrap = document.querySelector('.list-dialog-body .admin-table-wrap'); const rr = current === undefined ? null : current.getBoundingClientRect(); const wr = wrap === null ? null : wrap.getBoundingClientRect(); return { key: current?.getAttribute('data-key') ?? null, notFirst: rows[0]?.getAttribute('data-key') !== 'action:app.settings', announced: input !== null && current !== undefined && input.getAttribute('aria-activedescendant') === current.id, inside: rr !== null && wr !== null && rr.top >= wr.top - 1 && rr.bottom <= wr.bottom + 1, focused: document.activeElement === input, query: input?.value ?? null }; })()",
+      "expect": {
+        "key": "action:app.settings",
+        "notFirst": true,
+        "announced": true,
+        "inside": true,
+        "focused": true,
+        "query": ""
+      }
+    },
+    {
+      "name": "configure-shortcut",
+      "key": "F2"
+    },
+    {
+      "name": "editor-over-palette",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 2"
+    },
+    {
+      "name": "close-editor",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "editor-closed-palette-kept",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 1 && document.querySelector('.command-palette-search') !== null"
+    },
+    {
+      "name": "selection-survives-editor",
+      "probe": "(() => { const input = document.querySelector('.command-palette-search'); const current = [...document.querySelectorAll('.command-palette-row')].find((row) => row.getAttribute('aria-selected') === 'true'); return { key: current?.getAttribute('data-key') ?? null, focused: document.activeElement === input, query: input?.value ?? null }; })()",
+      "expect": {
+        "key": "action:app.settings",
+        "focused": true,
+        "query": ""
+      }
+    },
+    {
+      "name": "run-remembered",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13 }
+    },
+    {
+      "name": "settings-opened-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav .settings-nav-item') !== null && document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "close-settings-again",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "settings-closed-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.settings-nav') === null"
+    }
+  ]
+}

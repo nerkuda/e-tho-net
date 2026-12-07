@@ -42,6 +42,8 @@ import { operationError } from '../../lib/ui/messages.js';
 import { loadingState } from '../../lib/ui/empty-state.js';
 import { createTable, type TableHandle } from '../../lib/ui/table.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
+import { captureFocusWithin } from '../../lib/focus-keep.js';
+import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { etn } from '../../lib/etn.js';
 import { resolveThoughtRefs } from '../../lib/thought-ref-batch.js';
 import { formatDateTime } from '../../lib/metadata.js';
@@ -57,6 +59,11 @@ import {
   type SavedFilterController,
   type SavedFilterRow,
 } from '../../lib/saved-filter-controller.js';
+import { filterSaveRequest } from '../../lib/filter-footer.js';
+import {
+  registerFilterPanelCommands,
+  unregisterFilterPanelCommands,
+} from '../../lib/filter-panel-commands.js';
 import { resolve, ensureLoaded, subscribe as subscribeUsers } from '../../lib/users.js';
 import { store } from '../../state.js';
 import { FILTER_AST_VERSION, UI_STATE_KEY, type FilterAst } from '@etn/shared';
@@ -416,6 +423,29 @@ export function mountActivity(hostEl: HTMLElement): () => void {
     maxSizeTop: 600,
     legacySize: () => panelWidth,
   });
+  // Панель отборов — экранная панель (af1b8485 п. 6, задача 49c66a95): есть на
+  // экранах, где смонтирован каркас. Скрытие каркасом (`fp-hidden`) убирает
+  // панель с экрана целиком (display:none), оставляя плавающую кнопку
+  // разворачивания, — поэтому скрытая панель из обхода выпадает: рамку F6 на
+  // невидимом узле не рисуем. Вход в развёрнутую панель — общее правило
+  // двухуровневой модели (первый фокусируемый элемент тела).
+  const filtersPanel = declarePanel({
+    id: 'screen.activity.filters',
+    labelKey: 'panel.filters',
+    root: panel,
+    caretContainerId: null,
+    isHidden: () => hostEl.classList.contains('fp-hidden'),
+  });
+  // Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6, задача
+  // b2238b7c): каркас показывает скрытую панель, вход исполняет `jumpToPanel`.
+  const releaseFiltersControl = registerFilterPanelsControl({
+    isAvailable: () => store.state.activeView === 'activity',
+    show: () => {
+      activityFrame?.setHidden(false);
+      return true;
+    },
+    panelId: () => 'screen.activity.filters',
+  });
 
   firstDayOfWeekSeen = resolveFirstDayOfWeek(store.state.network?.first_day_of_week);
   // Контроллер личных отборов создаётся ДО панели: футер обращается к нему
@@ -423,6 +453,12 @@ export function mountActivity(hostEl: HTMLElement): () => void {
   savedFilters = createSavedFilterController({ ...savedFilterControllerOptions() });
   wireSavedFiltersToLayer();
   mountFilterPanel(panel);
+  registerFilterPanelCommands('activity', {
+    apply: () => void applyQuery(),
+    clear: () => clearActivityFilter(),
+    save: () => void savedFilters?.save(filterSaveRequest(filterName, savedFilterName)),
+    openSaved: () => void savedFilters?.openPicker(),
+  });
   // Maintenance commands + pager live inside the results column so destructive
   // actions stay visibly apart from the table.
   const toolbar = div('activity-toolbar');
@@ -474,6 +510,20 @@ export function mountActivity(hostEl: HTMLElement): () => void {
     }),
   );
   results.append(tableWrapEl, pager);
+  // Центральная область «Событий» — лента журнала — экранная панель (задача
+  // d0b7f292, элемент af1b8485). Цель входа — таблица событий (её
+  // `tabIndex=0`-обёртка `lib/ui/table.ts`), а не кнопки служебной панели над
+  // ней; пока таблица не построена, общее правило панели берёт первый
+  // фокусируемый. Панель отбора — отдельная задача 49c66a95. На других экранах
+  // хост скрыт классом `.hidden` — панель выпадает из обхода (dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.activity',
+    labelKey: 'panel.activity',
+    root: results,
+    caretContainerId: null,
+    firstFocusable: () => activityTable?.element ?? null,
+  });
+
 
   // Restore the view when the network opens with `active_view = 'activity'`.
   const unsubscribe = store.subscribe(() => {
@@ -520,6 +570,10 @@ export function mountActivity(hostEl: HTMLElement): () => void {
   const unsubscribeUsers = subscribeUsers(() => repaintNames());
 
   return () => {
+    unregisterFilterPanelCommands('activity');
+    releaseFiltersControl();
+    filtersPanel.remove();
+    screenPanel.remove();
     filterEditor?.destroy();
     filterEditor = null;
     unsubscribe();
@@ -547,6 +601,8 @@ let filterEditor: FilterEditorHandle | null = null;
  * (`occurred_at_ms DESC`).
  */
 function mountFilterPanel(area: HTMLElement): void {
+  // Пересборка не должна выбрасывать каретку из панели (ошибка 81b328ce).
+  const restoreFocus = captureFocusWithin(area);
   const data: FilterTreeData = {
     registry: new Map(),
     linkTypes: store.state.linkTypes,
@@ -633,6 +689,7 @@ function mountFilterPanel(area: HTMLElement): void {
   });
   filterEditor = editor;
   area.replaceChildren(editor.root);
+  restoreFocus?.();
 }
 
 /**
@@ -1329,6 +1386,22 @@ function showSnapshotDialog(row: ActivityRow): void {
 // ---------------------------------------------------------------------------
 // Maintenance commands — «Свернуть до даты…» / «Обрезать до даты…»
 // ---------------------------------------------------------------------------
+
+/**
+ * «Свернуть до даты…» из палитры команд на панели «События»: тот же путь, что
+ * у кнопки тулбара (задача `d08bb4b0`).
+ */
+export function rollupActivityJournal(): void {
+  void rollupDialog();
+}
+
+/**
+ * «Обрезать до даты…» из палитры команд: диалог подтверждения — прежний
+ * (деструктивное действие без подтверждения не выполняется).
+ */
+export function truncateActivityJournal(): void {
+  void truncateDialog();
+}
 
 /** Shows a date picker dialog and, after confirmation, sends the destructive
  *  request. Toasts the resulting `{ removed, kept }` counts. */

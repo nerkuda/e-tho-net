@@ -24,6 +24,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 // Клавиатура поля года идёт через диспетчер контекстов: стек между тестами чист.
 beforeEach(() => keymap.keymapInternals.reset());
@@ -54,16 +55,24 @@ function installShim(): { body: ShimElement; pressEscape: () => void } {
   };
   return {
     body,
+    // Esc идёт тем же путём, что из окна: через диспетчер (задача 103d39f5).
+    // Каркас диалога и слой календаря больше не держат capture-слушателей.
     pressEscape: () => {
-      const event = {
+      pressThroughDispatcher({
+        type: 'keydown',
         key: 'Escape',
+        code: 'Escape',
+        repeat: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        metaKey: false,
         defaultPrevented: false,
         preventDefault() {
-          this.defaultPrevented = true;
+          (this as { defaultPrevented: boolean }).defaultPrevented = true;
         },
         stopImmediatePropagation: () => undefined,
-      };
-      for (const handler of [...keyHandlers]) handler(event);
+      });
     },
   };
 }

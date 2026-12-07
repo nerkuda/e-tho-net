@@ -2198,6 +2198,14 @@ function buildStagedPropertySection(opts: {
     entries: () => ownDraft,
     tokenOf: (row) => row.id,
     elementOf: (row) => ownRowNodes.get(row.id)?.tr ?? null,
+    // Tab-стоп строки — ячейка имени (требование 6136196f, ошибка e13a6c24):
+    // без объявления ядро списка принимало `[tabindex]`-ячейку за вложенный
+    // контрол (правило 0854ecb1) и Enter строку не активировал — переход в
+    // редактор значения «По умолчанию» был недостижим с клавиатуры.
+    // `roving: false` сохраняет прежний Tab-обход таблицы: кнопки и редакторы
+    // строки остаются доступны по Tab, стрелки ведут выделение.
+    targetOf: (row) => ownRowNodes.get(row.id)?.nameCell ?? null,
+    roving: false,
     applyHighlight: (row) => {
       const id = row === null ? null : row.id;
       for (const [rowId, node] of ownRowNodes) {

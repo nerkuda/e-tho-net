@@ -19,13 +19,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 
 import {
+  buildOverflowButton,
   recomputeOverflow,
   type StripElements,
   type TabLayout,
 } from '../src/renderer/screens/tabs/tab-overflow.js';
+import { menuAction } from '../src/renderer/lib/menu.js';
+import { dispatchKeyEvent, keymapInternals } from '../src/renderer/lib/keymap.js';
+import { ShimElement } from './dom-shim.js';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
 
 const TABS_SRC = resolve(
   import.meta.dirname,
@@ -122,7 +128,18 @@ function buildStrip(opts: {
     opts.accessoryWidth === undefined
       ? undefined
       : { getBoundingClientRect: () => ({ width: opts.accessoryWidth }) as DOMRect };
-  const overflow = { hidden: true, textContent: '', title: '' };
+  // Фейк кнопки `[▾N]` обязан отвечать на те же вызовы, что и DOM-кнопка:
+  // `title` и `aria-label` (доступное имя, требование 837badde).
+  const overflowAttrs: Record<string, string> = {};
+  const overflow = {
+    hidden: true,
+    textContent: '',
+    title: '',
+    setAttribute: (name: string, value: string) => {
+      overflowAttrs[name] = value;
+    },
+    getAttribute: (name: string) => overflowAttrs[name] ?? null,
+  };
 
   const elements = {
     root,
@@ -208,6 +225,12 @@ describe('recomputeOverflow — режим content (вкладки редакт�
       'elements.hidden — хвост allItems',
     );
     assert.equal(strip.elements.overflowButton?.textContent, `▾${strip.elements.hidden.length}`);
+    // Доступное имя кнопки, а не только title (требование 837badde).
+    assert.equal(
+      strip.elements.overflowButton?.getAttribute?.('aria-label'),
+      strip.elements.overflowButton?.title,
+      'доступное имя «▾N» совпадает с подсказкой',
+    );
   });
 
   it('minWidth работает как пол для коротких заголовков', () => {
@@ -430,5 +453,119 @@ describe('выбор режима раскладки по полосе', () => {
       2,
       'both call sites pass the layout explicitly',
     );
+  });
+});
+
+/**
+ * `[▾N]` панели вкладок редактора открывается ОБЩИМ меню (`lib/menu.ts`) с
+ * клавиатурным профилем (задача c9961d7d).
+ *
+ * До правки кнопка строила самодельные `div`-строки: заказчик кликал `▾N`,
+ * жал стрелки и Enter — и ничего не происходило («стрелками по меню не
+ * переместиться»). Тест держит связку «кнопка → меню общего словаря»: если
+ * кто-то вернёт самодельный дропдаун, ↓/Enter перестанут выбирать вкладку и
+ * прогон покраснеет.
+ */
+describe('buildOverflowButton — `▾N` на общем меню (задача c9961d7d)', () => {
+  let shimBody: ShimElement;
+
+  /** Минимальное окружение окна: body, размеры, узел фокуса, слушатели. */
+  function installMenuShim(): void {
+    shimBody = new ShimElement('body');
+    (globalThis as any).HTMLElement = ShimElement;
+    (globalThis as any).document = {
+      createElement: (tag: string) => new ShimElement(tag),
+      createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
+      documentElement: Object.assign(new ShimElement('html'), { clientWidth: 1200 }),
+      body: shimBody,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      querySelector: () => null,
+      activeElement: null,
+    };
+    const win = ((globalThis as any).window ??= {}) as Record<string, unknown>;
+    win.innerWidth = 1200;
+    win.innerHeight = 800;
+    win.addEventListener = (): void => undefined;
+    win.removeEventListener = (): void => undefined;
+  }
+
+  /** Клавиша идёт тем же путём, что из окна: capture, затем bubble. */
+  function keydown(key: string): { handled: boolean } {
+    const event = {
+      type: 'keydown',
+      key,
+      code: key === ' ' ? 'Space' : key,
+      target: shimBody,
+      repeat: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      defaultPrevented: false,
+      preventDefault: (): void => undefined,
+      stopImmediatePropagation: (): void => undefined,
+    };
+    const handled =
+      dispatchKeyEvent(event as unknown as KeyboardEvent, 'capture') ||
+      dispatchKeyEvent(event as unknown as KeyboardEvent, 'bubble');
+    return { handled };
+  }
+
+  /** Корень открытого меню на body (или `null`). */
+  function menuRoot(): ShimElement | null {
+    return shimBody.querySelector('.menu') as ShimElement | null;
+  }
+
+  /** Подсветка строк меню (`aria-selected`). */
+  function selected(root: ShimElement): boolean[] {
+    return root
+      .querySelectorAll(':scope > .menu-item')
+      .map((row) => row.getAttribute('aria-selected') === 'true');
+  }
+
+  beforeEach(() => {
+    installMenuShim();
+    keymapInternals.reset();
+  });
+
+  /** `▾N` с двумя скрытыми вкладками и словарными строками. */
+  function overflowButton(chosen: string[]): HTMLButtonElement {
+    const button = new ShimElement('button') as unknown as HTMLButtonElement;
+    shimBody.append(button as unknown as ShimElement);
+    return buildOverflowButton(button, () => ['Свойства', 'Граф'], {
+      toMenuItem: (title) => menuAction(title, () => chosen.push(title)),
+    });
+  }
+
+  it('клик по `▾N` открывает меню: ↓ двигает подсветку, Enter выбирает вкладку', () => {
+    const chosen: string[] = [];
+    const clone = overflowButton(chosen);
+    clone.click();
+
+    const root = menuRoot();
+    assert.ok(root !== null, 'клик по `▾N` открывает меню');
+    assert.equal(
+      root.getAttribute('role'),
+      'listbox',
+      'меню — список выбора, а не голый div-список',
+    );
+    assert.deepEqual(selected(root), [true, false], 'стартовая подсветка на первой строке');
+
+    assert.equal(keydown('ArrowDown').handled, true, '↓ принадлежит меню');
+    assert.deepEqual(selected(root), [false, true], '↓ перемещает подсветку');
+
+    assert.equal(keydown('Enter').handled, true, 'Enter принадлежит меню');
+    assert.deepEqual(chosen, ['Граф'], 'Enter открывает подсвеченную скрытую вкладку');
+    assert.equal(menuRoot(), null, 'выбор закрывает меню');
+  });
+
+  it('повторный клик по `▾N` закрывает открытое меню', () => {
+    const clone = overflowButton([]);
+    clone.click();
+    assert.ok(menuRoot() !== null, 'меню открыто');
+
+    clone.click();
+    assert.equal(menuRoot(), null, 'клик по кнопке переключает меню');
   });
 });

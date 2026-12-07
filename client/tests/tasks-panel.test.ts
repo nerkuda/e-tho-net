@@ -95,6 +95,7 @@ interface Calls {
   bulk: Array<{ command: string; filter: unknown; shift?: unknown }>;
   reminderActions: string[];
   reminderGroupDismiss: string[];
+  reminderGroupSkipOverdue: string[];
   days: string[];
   rawLines: number;
   /** Высоты панели, записанные экраном (пункт B ТЗ 2026-11-17). */
@@ -209,6 +210,7 @@ function mount(
     bulk: [],
     reminderActions: [],
     reminderGroupDismiss: [],
+    reminderGroupSkipOverdue: [],
     days: [],
     rawLines: 0,
     panelHeights: [],
@@ -247,6 +249,9 @@ function mount(
     },
     reminderGroupDismiss: (title, rows) => {
       calls.reminderGroupDismiss.push(`${title}:${rows.map((row) => row.key).join(',')}`);
+    },
+    reminderGroupSkipOverdue: (rows) => {
+      calls.reminderGroupSkipOverdue.push(rows.map((row) => row.key).join(','));
     },
     pickDate: async () => '2026-11-20',
     pickDateTime: async () => '2026-11-20T12:00:00.000Z',
@@ -558,6 +563,178 @@ describe('панель задач: секции, строки и счётчик�
     assert.deepEqual(calls.reminderGroupDismiss, [
       `14.11.2026:${rows.map((row) => row.key).join(',')}`,
     ]);
+    destroy();
+  });
+
+  it('меню «⋮» группы «Напоминания периода» открывается и адресует все вхождения (f3fc6756)', () => {
+    // Форма снимка — как у живой панели после 0.16.1 (пункт 6): напоминания
+    // идут ОДНИМ плоским списком без подгрупп, поэтому единственная групповая
+    // команда собирается из строк секции, а не из заголовков подгрупп.
+    const rows: ReminderPanelRow[] = [
+      {
+        key: 'r1:2026-11-14T09:00:00.000Z',
+        reminderId: 'r1',
+        subjectType: 'thought',
+        subjectId: 't1',
+        title: 'Мысль',
+        moment: '2026-11-14T09:00:00.000Z',
+        occurrenceAt: '2026-11-14T09:00:00.000Z',
+        status: 'active',
+        repeat: 'однократно',
+        day: '2026-11-14',
+      },
+      {
+        key: 'r2:2026-11-14T10:00:00.000Z',
+        reminderId: 'r2',
+        subjectType: 'thought',
+        subjectId: 't2',
+        title: 'Вторая',
+        moment: '2026-11-14T10:00:00.000Z',
+        occurrenceAt: '2026-11-14T10:00:00.000Z',
+        status: 'active',
+        repeat: 'ежегодно 8 марта',
+        day: '2026-11-14',
+      },
+    ];
+    const { host, calls, render, destroy } = mount([]);
+    render(
+      panelView([], {
+        reminderCount: rows.length,
+        reminderSections: [{ key: 'reminders', title: '', flat: true, subgroups: [], rows }],
+      }),
+    );
+    const group = host.querySelector('.ui-task-group-reminders') as unknown as ShimElement;
+    assert.ok(group, 'группа «Напоминания периода» построена');
+    const menuButton = group.querySelector('.ui-task-group-menu') as unknown as ShimElement;
+    assert.ok(menuButton, 'у шапки группы напоминаний есть кнопка «⋮»');
+    menuButton.emit('click', {
+      target: menuButton,
+      currentTarget: menuButton,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    });
+    const body = (globalThis as unknown as { document: { body: ShimElement } }).document.body;
+    const item = body
+      .querySelectorAll('.menu-item')
+      .find((node) => node.flatText().includes(t('reminder.groupDismiss')));
+    assert.ok(item, 'клик по «⋮» открывает меню с командой группы');
+    item!.click();
+    assert.deepEqual(calls.reminderGroupDismiss, [
+      `${t('tasks.remindersGroupTitle')}:${rows.map((row) => row.key).join(',')}`,
+    ]);
+    destroy();
+  });
+
+  it('меню «⋮» напоминаний: «Пропустить все просроченные…» адресует только просроченные (f3fc6756)', () => {
+    // Возврат заказчика 2026-12-06: команда — коллективное «Убрать вхождение»
+    // для всех просроченных; непросроченные строки не передаются действию.
+    const base = {
+      reminderId: 'r1',
+      subjectType: 'thought' as const,
+      subjectId: 't1',
+      title: 'Мысль',
+      status: 'active' as const,
+      repeat: 'ежедневно',
+      day: '2026-11-14',
+    };
+    const rows: ReminderPanelRow[] = [
+      {
+        ...base,
+        key: 'r1:2026-11-12T09:00:00.000Z',
+        moment: '2026-11-12T09:00:00.000Z',
+        occurrenceAt: '2026-11-12T09:00:00.000Z',
+        overdue: true,
+      },
+      {
+        ...base,
+        key: 'r1:2026-11-13T09:00:00.000Z',
+        moment: '2026-11-13T09:00:00.000Z',
+        occurrenceAt: '2026-11-13T09:00:00.000Z',
+        overdue: true,
+      },
+      {
+        ...base,
+        key: 'r1:2026-11-14T09:00:00.000Z',
+        moment: '2026-11-14T09:00:00.000Z',
+        occurrenceAt: '2026-11-14T09:00:00.000Z',
+        overdue: false,
+      },
+    ];
+    const { host, calls, render, destroy } = mount([]);
+    render(
+      panelView([], {
+        reminderCount: rows.length,
+        reminderSections: [{ key: 'reminders', title: '', flat: true, subgroups: [], rows }],
+      }),
+    );
+    const group = host.querySelector('.ui-task-group-reminders') as unknown as ShimElement;
+    const menuButton = group.querySelector('.ui-task-group-menu') as unknown as ShimElement;
+    menuButton.emit('click', {
+      target: menuButton,
+      currentTarget: menuButton,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    });
+    const body = (globalThis as unknown as { document: { body: ShimElement } }).document.body;
+    const items = body.querySelectorAll('.menu-item');
+    assert.ok(
+      items.some((node) => node.flatText().includes(t('reminder.groupDismiss'))),
+      'действующая команда группы остаётся',
+    );
+    const skip = items.find((node) => node.flatText().includes(t('reminder.skipOverdue')));
+    assert.ok(skip, 'пункт «Пропустить все просроченные…» есть при просроченных вхождениях');
+    skip!.click();
+    assert.deepEqual(calls.reminderGroupSkipOverdue, [
+      rows
+        .filter((row) => row.overdue === true)
+        .map((row) => row.key)
+        .join(','),
+    ]);
+    destroy();
+  });
+
+  it('меню «⋮» напоминаний: просроченных нет — пункта «Пропустить…» нет (f3fc6756)', () => {
+    const rows: ReminderPanelRow[] = [
+      {
+        key: 'r1:2026-11-14T09:00:00.000Z',
+        reminderId: 'r1',
+        subjectType: 'thought',
+        subjectId: 't1',
+        title: 'Мысль',
+        moment: '2026-11-14T09:00:00.000Z',
+        occurrenceAt: '2026-11-14T09:00:00.000Z',
+        status: 'active',
+        repeat: 'однократно',
+        day: '2026-11-14',
+        overdue: false,
+      },
+    ];
+    const { host, render, destroy } = mount([]);
+    render(
+      panelView([], {
+        reminderCount: rows.length,
+        reminderSections: [{ key: 'reminders', title: '', flat: true, subgroups: [], rows }],
+      }),
+    );
+    const group = host.querySelector('.ui-task-group-reminders') as unknown as ShimElement;
+    const menuButton = group.querySelector('.ui-task-group-menu') as unknown as ShimElement;
+    menuButton.emit('click', {
+      target: menuButton,
+      currentTarget: menuButton,
+      preventDefault: (): void => undefined,
+      stopPropagation: (): void => undefined,
+    });
+    const body = (globalThis as unknown as { document: { body: ShimElement } }).document.body;
+    const items = body.querySelectorAll('.menu-item');
+    assert.ok(
+      items.some((node) => node.flatText().includes(t('reminder.groupDismiss'))),
+      'действующая команда группы остаётся',
+    );
+    assert.equal(
+      items.find((node) => node.flatText().includes(t('reminder.skipOverdue'))),
+      undefined,
+      'при отсутствии просроченных пункт не показывается',
+    );
     destroy();
   });
 
@@ -1342,6 +1519,7 @@ function mountHeadless(
     bulk: [],
     reminderActions: [],
     reminderGroupDismiss: [],
+    reminderGroupSkipOverdue: [],
     days: [],
     rawLines: 0,
     panelHeights: [],
@@ -1373,6 +1551,7 @@ function mountHeadless(
     },
     reminderAction: () => undefined,
     reminderGroupDismiss: () => undefined,
+    reminderGroupSkipOverdue: () => undefined,
     pickDate: async () => null,
     pickDateTime: async () => null,
     openDay: (day) => {
@@ -1840,6 +2019,7 @@ describe('панель задач: высота панели (пункт B)', ()
         bulk: () => undefined,
         reminderAction: () => undefined,
         reminderGroupDismiss: () => undefined,
+        reminderGroupSkipOverdue: () => undefined,
         pickDate: async () => null,
         pickDateTime: async () => null,
         openDay: () => undefined,
@@ -2039,6 +2219,92 @@ describe('панель задач: чекбоксы подчинённого б�
 // ---------------------------------------------------------------------------
 // План тестирования 7e12f589 (0.16.1, задача 0161068d): добор покрытия панели.
 // ---------------------------------------------------------------------------
+
+describe('панель задач: группы и секции — узлы навигации (ошибка 94c22dcb)', () => {
+  /** Нажатие из списка: focusin кладёт его контекст на вершину диспетчера. */
+  function press(host: ShimElement, key: string, mods: Record<string, boolean> = {}): void {
+    host.emit('focusin', {});
+    keymap.dispatchKeyEvent({
+      key,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      ...mods,
+      target: host,
+      preventDefault: (): void => undefined,
+    } as unknown as KeyboardEvent);
+    host.emit('focusout', {});
+  }
+
+  it('стрелки выделяют заголовок группы и секции, Ctrl+↑/↓ сворачивают секцию', () => {
+    const h = mount([taskRow()]);
+    const panel = h.host.querySelector('.ui-task-panel') as unknown as ShimElement;
+    try {
+      press(panel, 'ArrowDown');
+      assert.ok(
+        h.host.querySelector('.ui-task-group-head.is-current') !== null,
+        'первая остановка — заголовок группы «Задачи»',
+      );
+      press(panel, 'ArrowDown');
+      assert.ok(
+        h.host.querySelector('.ui-task-section-head.is-current') !== null,
+        'вторая — заголовок секции',
+      );
+      press(panel, 'ArrowDown');
+      assert.ok(
+        h.host.querySelector('[data-row-key].is-current') !== null,
+        'третья — строка задачи',
+      );
+      press(panel, 'ArrowUp');
+      // Ctrl+↑ — свернуть секцию, Ctrl+↓ — развернуть (nav-core, b6b2821d).
+      press(panel, 'ArrowUp', { ctrlKey: true });
+      assert.equal(
+        h.host.querySelectorAll('[data-row-key]').length,
+        0,
+        'Ctrl+↑ свернул секцию: строки ушли из хода и из DOM',
+      );
+      press(panel, 'ArrowDown', { ctrlKey: true });
+      assert.equal(
+        h.host.querySelectorAll('[data-row-key]').length,
+        1,
+        'Ctrl+↓ развернул секцию обратно',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+
+  it('Ctrl+↑/↓ сворачивает многострочную строку задачи', () => {
+    const child = { key: 'c1:1', lineNo: 1, text: 'пункт', depth: 1, checkbox: true };
+    const h = mount([taskRow({ hasChildren: true, children: [child] })], {
+      loadRawBlock: async () => ({ text: '- [ ] пункт', start: 0, end: 1 }),
+      renderBlock: (node, blockText) => {
+        node.textContent = blockText;
+      },
+    });
+    const panel = h.host.querySelector('.ui-task-panel') as unknown as ShimElement;
+    try {
+      press(panel, 'ArrowDown');
+      press(panel, 'ArrowDown');
+      press(panel, 'ArrowDown');
+      assert.ok(h.host.querySelector('[data-row-key].is-current') !== null, 'каретка на строке');
+      press(panel, 'ArrowDown', { ctrlKey: true });
+      assert.ok(
+        h.host.querySelector('.ui-task-row-children') !== null,
+        'Ctrl+↓ развернул подчинённый блок строки',
+      );
+      press(panel, 'ArrowUp', { ctrlKey: true });
+      assert.equal(
+        h.host.querySelector('.ui-task-row-children'),
+        null,
+        'Ctrl+↑ свернул подчинённый блок строки',
+      );
+    } finally {
+      h.destroy();
+    }
+  });
+});
 
 describe('панель задач: кнопки строки видны при наведении и фокусе (план 7e12f589)', () => {
   it('`.ui-task-row-actions` скрыт базово и показывается на `:hover`/`:focus-within`', () => {

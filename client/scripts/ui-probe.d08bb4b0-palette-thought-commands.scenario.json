@@ -1,0 +1,145 @@
+{
+  "name": "d08bb4b0-palette-thought-commands",
+  "description": "GUI-сценарий задачи d08bb4b0 (ревизия элемента 659a4261 п. 3): команды текущей мысли и панелей зарегистрированы в реестре и видны палитре на своей панели. Проверки: на карте палитра содержит thought.addParent/addChild/toggleActive/changeType/changeIcon/addAttachment/showEvents/togglePinned/delete и filter.newTyped/newCustom; типовой отбор недоступен у мысли без типа и несёт ПОЗИТИВНУЮ пометку «Доступно при выбранной мысли с типом»; Enter на «Смотреть события» исполняет прежнее тело (вид переключается на «События», фильтр по мысли); палитра на «Публикациях» показывает свои команды и НЕ показывает команды карты; механизмы клавиатуры в списке не участвуют. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.d08bb4b0-palette-thought-commands.scenario.json --server-language ru|en.",
+  "timeout": 240000,
+  "texts": {
+    "needsType": {
+      "ru": "Доступно при выбранной мысли с типом",
+      "en": "Available with a thought that has a type"
+    },
+    "showEvents": { "ru": "Смотреть события", "en": "View events" },
+    "activityView": { "ru": "События", "en": "Events" },
+    "publicationsView": { "ru": "Публикации", "en": "Publications" },
+    "publicationRow": { "ru": "Публикация", "en": "Publication" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "map-palette-open",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "map-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "thought-commands-present",
+      "probe": "(() => { const ids = new Set([...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key'))); const wanted = ['thought.addParent', 'thought.addChild', 'thought.toggleActive', 'thought.changeType', 'thought.changeIcon', 'thought.addAttachment', 'thought.showEvents', 'thought.togglePinned', 'thought.delete', 'filter.newTyped', 'filter.newCustom']; return wanted.filter((id) => !ids.has('action:' + id)); })()",
+      "expect": []
+    },
+    {
+      "name": "mechanisms-hidden",
+      "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const present = (prefix) => ids.some((id) => id.startsWith(prefix)); return { menu: present('menu.'), dialog: present('dialog.'), strip: present('strip.'), publicationDocument: present('publicationDocument.') }; })()",
+      "expect": { "menu": false, "dialog": false, "strip": false, "publicationDocument": false }
+    },
+    {
+      "name": "typed-filter-unavailable",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:filter.newTyped\"]'); return { available: row?.dataset.available ?? null, note: row?.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "expect": { "available": "false", "note": "{{text:needsType}}" }
+    },
+    { "name": "close-map-palette", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "map-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "reopen-for-run",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "run-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    { "name": "focus-run-search", "click": ".command-palette-search" },
+    { "name": "query-show-events", "text": "{{text:showEvents}}" },
+    {
+      "name": "show-events-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:thought.showEvents\"]') !== null"
+    },
+    {
+      "name": "show-events-available",
+      "probe": "document.querySelector('[data-key=\"action:thought.showEvents\"]')?.dataset.available",
+      "expect": "true"
+    },
+    { "name": "run-show-events", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "activity-opened",
+      "timeout": 30000,
+      "waitFor": "(() => { const tab = document.querySelector('button.view-tab.ui-btn--active'); return tab !== null && tab.getAttribute('title') === '{{text:activityView}}'; })()"
+    },
+    {
+      "name": "palette-closed-after-run",
+      "probe": "document.querySelectorAll('.command-palette-search').length",
+      "expect": 0
+    },
+    {
+      "name": "switch-publications",
+      "eval": "(() => { const tab = [...document.querySelectorAll('button.view-tab')].find((b) => b.getAttribute('title') === '{{text:publicationsView}}'); if (tab === undefined) throw new Error('нет закладки публикаций'); tab.click(); return true; })()"
+    },
+    {
+      "name": "publications-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.publications-host'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "publications-palette-open",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "publications-palette-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "publications-composition",
+      "probe": "(() => { const ids = new Set([...document.querySelectorAll('.command-palette-row')].map((row) => row.getAttribute('data-key'))); return { own: ids.has('action:publication.create') && ids.has('action:publication.createShelf'), mapThought: ids.has('action:thought.addParent'), mapFilter: ids.has('action:filter.newCustom') }; })()",
+      "expect": { "own": true, "mapThought": false, "mapFilter": false }
+    },
+    {
+      "name": "publications-search-row",
+      "probe": "(() => { const input = document.querySelector('.command-palette-search'); input.focus(); return true; })()"
+    },
+    { "name": "publications-query", "text": "{{text:publicationRow}}" },
+    {
+      "name": "publication-row-found",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:publication.create\"]') !== null"
+    },
+    {
+      "name": "close-publications-palette",
+      "key": { "key": "Escape", "code": "Escape", "keyCode": 27 }
+    },
+    {
+      "name": "publications-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    }
+  ]
+}

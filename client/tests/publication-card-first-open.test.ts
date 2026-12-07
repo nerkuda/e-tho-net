@@ -287,3 +287,93 @@ describe('карточка публикации: перечитывание ре
     assert.equal(probe.md, 'Изменено извне', 'реальная правка перечитана');
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * Отмена правки заголовка: запись реестра `publication.title.cancel`
+ * (задача cd8aac0d, круг 1 приёмки).
+ * ------------------------------------------------------------------ */
+
+/** Нажатие для общего диспетчера сочетаний (оконный путь). */
+function keyEvent(init: {
+  key: string;
+  code: string;
+  keyCode?: number;
+  ctrlKey?: boolean;
+}): KeyboardEvent {
+  const event = {
+    type: 'keydown',
+    key: init.key,
+    code: init.code,
+    keyCode: init.keyCode ?? 0,
+    ctrlKey: init.ctrlKey ?? false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    repeat: false,
+    target: null,
+    defaultPrevented: false,
+    preventDefault(): void {
+      event.defaultPrevented = true;
+    },
+    stopPropagation(): void {
+      /* событие не путешествует по DOM в тесте */
+    },
+  };
+  return event as unknown as KeyboardEvent;
+}
+
+describe('карточка публикации: Esc отменяет правку заголовка', () => {
+  let scrollBox: ShimElement;
+  /** Сколько раз ушёл `publications.update`: отмена не должна писать. */
+  let updateCalls = 0;
+
+  beforeEach(async () => {
+    installShim();
+    scrollBox = new ShimElement('div');
+    store.update({ networkId: NETWORK_ID });
+    updateCalls = 0;
+    const win = (globalThis as any).window as Record<string, any>;
+    win.etn.publications.update = async () => {
+      updateCalls += 1;
+      return publication();
+    };
+    const keymap = await import('../src/renderer/lib/keymap.js');
+    keymap.keymapInternals.reset();
+    const mod = await cardModule();
+    mod.publicationCardInternals.resetTab();
+  });
+
+  afterEach(async () => {
+    const mod = await cardModule();
+    mod.disposePublicationCard();
+  });
+
+  it('Esc возвращает сохранённый заголовок и убирает его из очереди правок', async () => {
+    const mod = await cardModule();
+    stubSummaryField(mod);
+    const pub = publication();
+    mod.showPublicationTarget({ scrollBox: scrollBox as unknown as HTMLElement }, pub.id, pub);
+
+    const title = scrollBox.querySelector('#pub-card-title') as unknown as ShimElement;
+    assert.ok(title !== null, 'поле заголовка в шапке карточки есть');
+    assert.equal(title.value, 'Руководство КТ4', 'поле держит сохранённый заголовок');
+
+    title.value = 'Новый заголовок';
+    title.emit('input'); // карточка ставит заголовок в очередь правок
+    title.focus(); // контекст записи активен, пока поле в фокусе
+
+    const { dispatchKeyEvent } = await import('../src/renderer/lib/keymap.js');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'Escape', code: 'Escape', keyCode: 27 })),
+      true,
+      'Esc — жест записи publication.title.cancel',
+    );
+    assert.equal(title.value, 'Руководство КТ4', 'отмена вернула сохранённый заголовок');
+    assert.equal(title.focused, false, 'фокус отпущен');
+
+    // Debounce записи (400 мс) истекает уже с пустой очередью: заголовок из неё
+    // убран, поэтому PATCH не уходит.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    assert.equal(updateCalls, 0, 'отменённый заголовок не отправлен на сервер');
+  });
+});

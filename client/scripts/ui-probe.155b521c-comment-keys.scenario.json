@@ -1,0 +1,288 @@
+{
+  "name": "155b521c-comment-keys",
+  "description": "GUI-проба задачи 155b521c (требования 219fbabf, 2d32fa15, b8a8420f): клавиатура правки постоянного комментария. Программные ассерты: F2 из просмотра входит в правку на позиции первого видимого блока (каретка = data-md-start этого блока, выделения нет); F6 в правке не снимает панельный уровень и не уводит фокус из CM6; F2 в правке не открывает диалог и оставляет правку; Tab в правке делает отступ строки списка ровно один раз и не уводит фокус; Ctrl+Enter сохраняет и возвращает просмотр с прежней прокруткой и фокусом без выделения; Esc отменяет и тоже возвращает прокрутку/фокус; Ctrl+↑/↓ в просмотре сворачивает и разворачивает раздел под первым видимым блоком; после выхода F6 снова работает. Самодостаточен: длинный комментарий заводится шагом api на HOME. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.155b521c-comment-keys.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-long-comment",
+      "api": {
+        "name": "seededComment",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Вступление стенда 155b521c: клавиатура правки комментария.\n\n## Раздел 01\n\nАбзац раздела 01. Он достаточно длинный, чтобы поле просмотра прокручивалось: строка проверяет первый видимый блок и позицию входа F2.\n\n- Пункт списка для Tab\n\n## Раздел 02\n\nАбзац раздела 02. Текст нужен только для высоты просмотра.\n\n## Раздел 03\n\nАбзац раздела 03. Текст нужен только для высоты просмотра.\n\n## Раздел 04\n\nАбзац раздела 04. Текст нужен только для высоты просмотра.\n\n## Раздел 05\n\nАбзац раздела 05. Текст нужен только для высоты просмотра.\n\n## Раздел 06\n\nАбзац раздела 06. Текст нужен только для высоты просмотра.\n\n## Раздел 07\n\nАбзац раздела 07. Текст нужен только для высоты просмотра.\n\n## Раздел 08\n\nАбзац раздела 08. Текст нужен только для высоты просмотра.\n\n## Раздел 09\n\nАбзац раздела 09. Текст нужен только для высоты просмотра.\n\n## Раздел 10\n\nАбзац раздела 10. Текст нужен только для высоты просмотра.\n\n## Раздел 11\n\nАбзац раздела 11. Текст нужен только для высоты просмотра.\n\n## Раздел 12\n\nАбзац раздела 12. Текст нужен только для высоты просмотра.\n\n## Раздел 13\n\nАбзац раздела 13. Текст нужен только для высоты просмотра.\n\n## Раздел 14\n\nАбзац раздела 14. Текст нужен только для высоты просмотра.\n\n## Раздел 15\n\nАбзац раздела 15. Текст нужен только для высоты просмотра.\n\n## Раздел 16\n\nАбзац раздела 16. Последний абзац стенда.\n"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "comment-view-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('Раздел 16') === true"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__commentView = () => document.querySelector('.ui-comment .md-field-view'); window.__commentEditing = () => document.querySelector('.ui-comment .md-field--editing') !== null; window.__cm = () => { const c = document.querySelector('.ui-comment .md-field--editing .cm-content'); return c?.cmTile?.root?.view ?? null; }; window.__poll = async (fn, tries = 120) => { for (let i = 0; i < tries; i += 1) { const value = fn(); if (value !== null && value !== undefined && value !== false) return value; await new Promise((resolve) => setTimeout(resolve, 25)); } return fn(); }; return true; })()"
+    },
+    {
+      "name": "scroll-middle",
+      "eval": "(() => { const v = window.__commentView(); if (v === null) return false; v.scrollTop = Math.round((v.scrollHeight - v.clientHeight) * 0.45); return v.scrollTop > 0; })()"
+    },
+    {
+      "name": "scroll-has-position",
+      "probe": "window.__commentView().scrollTop > 0",
+      "expect": true
+    },
+    {
+      "name": "focus-view",
+      "click": ".ui-comment .md-field-view"
+    },
+    {
+      "name": "view-focused",
+      "probe": "document.activeElement === window.__commentView()",
+      "expect": true
+    },
+    {
+      "name": "expected-entry",
+      "probe": "(() => { const v = window.__commentView(); const vr = v.getBoundingClientRect(); const blocks = [...v.querySelectorAll('[data-md-start]')]; const first = blocks.find((b) => { const r = b.getBoundingClientRect(); return r.top >= vr.top && r.top < vr.bottom; }) ?? blocks[0]; window.__expected = { start: Number(first.getAttribute('data-md-start')), scrollTop: v.scrollTop, blockText: first.textContent.trim() }; return window.__expected; })()"
+    },
+    {
+      "name": "not-editing-before",
+      "probe": "window.__commentEditing()",
+      "expect": false
+    },
+    {
+      "name": "f2-from-view",
+      "key": "F2"
+    },
+    {
+      "name": "editing-opened",
+      "timeout": 15000,
+      "waitFor": "window.__commentEditing() && window.__cm() !== null"
+    },
+    {
+      "name": "caret-at-first-visible",
+      "probe": "(() => { const view = window.__cm(); const content = document.querySelector('.ui-comment .md-field--editing .cm-content'); const sel = view.state.selection.main; return { head: sel.head, empty: sel.empty, activeInEditor: content !== null && (content === document.activeElement || content.contains(document.activeElement)), expected: window.__expected.start }; })()"
+    },
+    {
+      "name": "caret-position-ok",
+      "probe": "(() => { const view = window.__cm(); const sel = view.state.selection.main; return sel.head === window.__expected.start && sel.empty; })()",
+      "expect": true
+    },
+    {
+      "name": "panel-before-f6",
+      "probe": "(() => { window.__panelBefore = document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null; return window.__panelBefore; })()"
+    },
+    {
+      "name": "f6-in-edit",
+      "key": "F6"
+    },
+    {
+      "name": "f6-muted",
+      "probe": "(() => { const content = document.querySelector('.ui-comment .md-field--editing .cm-content'); return { panel: document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null, expectedPanel: window.__panelBefore, activeInEditor: content !== null && (content === document.activeElement || content.contains(document.activeElement)), editing: window.__commentEditing() }; })()"
+    },
+    {
+      "name": "f6-same-panel",
+      "probe": "(() => (document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? null) === window.__panelBefore)()",
+      "expect": true
+    },
+    {
+      "name": "f6-focus-stays",
+      "probe": "(() => { const content = document.querySelector('.ui-comment .md-field--editing .cm-content'); return content !== null && (content === document.activeElement || content.contains(document.activeElement)); })()",
+      "expect": true
+    },
+    {
+      "name": "f2-in-edit",
+      "key": "F2"
+    },
+    {
+      "name": "f2-swallowed",
+      "probe": "(() => ({ editing: window.__commentEditing(), dialogs: document.querySelectorAll('.dialog-box').length }))()",
+      "expect": {
+        "editing": true,
+        "dialogs": 0
+      }
+    },
+    {
+      "name": "put-caret-on-list",
+      "eval": "(() => { const view = window.__cm(); if (view === null) return false; const at = view.state.doc.toString().indexOf('- Пункт списка для Tab'); if (at < 0) return false; view.dispatch({ selection: { anchor: at + 2 } }); view.focus(); return true; })()"
+    },
+    {
+      "name": "caret-on-list",
+      "probe": "(() => { const view = window.__cm(); if (view === null) return false; const at = view.state.doc.toString().indexOf('- Пункт списка для Tab'); return at >= 0 && view.state.selection.main.head === at + 2; })()",
+      "expect": true
+    },
+    {
+      "name": "tab-indent",
+      "key": "Tab"
+    },
+    {
+      "name": "indent-once",
+      "probe": "(() => { const view = window.__cm(); if (view === null) return null; return view.state.doc.toString().split('\\n').find((line) => line.includes('Пункт списка для Tab')) ?? null; })()",
+      "expect": "  - Пункт списка для Tab"
+    },
+    {
+      "name": "tab-focus-stays",
+      "probe": "(() => { const content = document.querySelector('.ui-comment .md-field--editing .cm-content'); return content !== null && (content === document.activeElement || content.contains(document.activeElement)); })()",
+      "expect": true
+    },
+    {
+      "name": "ctrl-enter-save",
+      "key": "Enter",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "view-after-save",
+      "timeout": 20000,
+      "waitFor": "window.__commentEditing() === false && window.__commentView() !== null"
+    },
+    {
+      "name": "scroll-restored-after-save",
+      "probe": "(() => { const v = window.__commentView(); return Math.abs(v.scrollTop - window.__expected.scrollTop) <= 2; })()",
+      "expect": true
+    },
+    {
+      "name": "focus-restored-after-save",
+      "probe": "(() => { const v = window.__commentView(); return document.activeElement === v; })()",
+      "expect": true
+    },
+    {
+      "name": "selection-empty-after-save",
+      "probe": "(() => { const sel = window.getSelection(); return sel === null || sel.rangeCount === 0 || sel.isCollapsed; })()",
+      "expect": true
+    },
+    {
+      "name": "f2-again",
+      "key": "F2"
+    },
+    {
+      "name": "editing-again",
+      "waitFor": "window.__commentEditing() && window.__cm() !== null"
+    },
+    {
+      "name": "escape-cancel",
+      "key": "Escape"
+    },
+    {
+      "name": "view-after-escape",
+      "timeout": 20000,
+      "waitFor": "window.__commentEditing() === false && window.__commentView() !== null"
+    },
+    {
+      "name": "scroll-restored-after-escape",
+      "probe": "(() => { const v = window.__commentView(); return Math.abs(v.scrollTop - window.__expected.scrollTop) <= 2; })()",
+      "expect": true
+    },
+    {
+      "name": "focus-restored-after-escape",
+      "probe": "(() => { const v = window.__commentView(); return document.activeElement === v; })()",
+      "expect": true
+    },
+    {
+      "name": "selection-empty-after-escape",
+      "probe": "(() => { const sel = window.getSelection(); return sel === null || sel.rangeCount === 0 || sel.isCollapsed; })()",
+      "expect": true
+    },
+    {
+      "name": "pin-heading-top",
+      "eval": "(() => { const v = window.__commentView(); const h = [...v.querySelectorAll('h2[data-md-start]')].find((el) => el.textContent.includes('Раздел 07')); if (h === undefined) return false; const vr = v.getBoundingClientRect(); const hr = h.getBoundingClientRect(); v.scrollTop += Math.round(hr.top - vr.top); return true; })()"
+    },
+    {
+      "name": "heading-first-visible",
+      "probe": "(() => { const v = window.__commentView(); const vr = v.getBoundingClientRect(); const first = [...v.querySelectorAll('[data-md-start]')].find((b) => { const r = b.getBoundingClientRect(); return r.top >= vr.top && r.top < vr.bottom; }); return first?.textContent?.includes('Раздел 07') === true; })()",
+      "expect": true
+    },
+    {
+      "name": "no-collapsed-before",
+      "probe": "document.querySelectorAll('.ui-comment .md-collapse-toggle.is-collapsed').length",
+      "expect": 0
+    },
+    {
+      "name": "ctrl-up-view",
+      "key": "ArrowUp",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "section-collapsed-in-view",
+      "probe": "(() => ({ collapsed: document.querySelectorAll('.ui-comment .md-collapse-toggle.is-collapsed').length > 0, editing: window.__commentEditing() }))()",
+      "expect": {
+        "collapsed": true,
+        "editing": false
+      }
+    },
+    {
+      "name": "ctrl-down-view",
+      "key": "ArrowDown",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "section-expanded-in-view",
+      "probe": "document.querySelectorAll('.ui-comment .md-collapse-toggle.is-collapsed').length",
+      "expect": 0
+    },
+    {
+      "name": "f6-after-exit",
+      "key": "F6"
+    },
+    {
+      "name": "panel-level-works-again",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.ui-panel-current') !== null"
+    },
+    {
+      "name": "focus-left-comment",
+      "probe": "(() => { const current = document.querySelector('.ui-panel-current'); return current !== null && document.activeElement?.closest?.('.ui-comment') === null; })()",
+      "expect": true
+    }
+  ]
+}

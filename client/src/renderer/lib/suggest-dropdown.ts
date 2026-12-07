@@ -11,8 +11,8 @@
  * |-------------------------------------|----------|---------------------------------------------|
  * | история последних значений (до 10)  | `empty`  | поле пустое, пользователь ещё не печатал    |
  * | результаты живого поиска            | `typed`  | введён хотя бы один символ                  |
- * | закрытый список `config.options`    | `typed`  | при вводе (сужается по фрагменту); полный   |
- * |                                     |          | список — вручную через `handle.open()`; у    |
+ * | список рекомендуемых вариантов       | `typed`  | при вводе (сужается по фрагменту); полный   |
+ * | `config.options`                     |          | список — вручную через `handle.open()`; у    |
  * |                                     |          | свойства со списком — сразу при входе в поле |
  * |                                     |          | (`showAllUntilEdited`)                       |
  * | произвольный список                 | `always` | при любом содержимом поля                   |
@@ -28,9 +28,10 @@
  * `lib/keymap.ts`; ADR `b420b08c`). `Escape` разрешается диспетчером: верхний
  * слой (список, меню, поповер) получает нажатие первым, каркас диалога под ним
  * уступает — поэтому одного Esc достаточно, чтобы закрыть только список
- * (ошибка 9ff6b606). Дополнительно выпадашка ставит оконный capture-слушатель
- * `keydown`: он опережает редактор CM6 под списком, но чьё это нажатие, решает
- * слой через `handleEscape` — не-верхний слой нажатие не трогает и не глушит.
+ * (ошибка 9ff6b606). Esc описан привязкой `suggest.close` контекста диспетчера
+ * в фазе `capture` (запись реестра, задача 103d39f5): она опережает keymap CM6
+ * под списком, но чьё это нажатие, решает слой через `handleEscape` —
+ * не-верхний слой нажатие не трогает и не глушит.
  *
  * Модуль не подключает себя к полям — подключение делает веха 4 (задача
  * 77e7cafd). Потолок истории «10 значений» — дело источника
@@ -50,7 +51,15 @@
 import type { LinkStyle } from '@etn/shared';
 
 import { div, el, positionBodyDropdown, span } from './dom.js';
-import { pushKeyOverlay, type KeyOverlayHandle } from './keymap.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+  undefineKeyContext,
+  type KeyOverlayHandle,
+} from './keymap.js';
+import { registerSuggestActions } from './action-registry.js';
 import { choiceControl } from './ui/choice-row.js';
 import { svgIcon, type IconName } from './ui/icon.js';
 import { buildLinkEndIcon, type LinkEndIconSpec } from './property-list.js';
@@ -187,6 +196,13 @@ export interface WireSuggestOptions {
    */
   pickFirstOnEnter?: boolean;
   /**
+   * Enter по непустому тексту, когда у списка НЕТ строк (подходящих вариантов
+   * нет): обработчик вызывающего открывает диалог добавления. Поле-мысль
+   * предзаполняет в нём набранное имя (ошибка ff179cda). Событие потребляется;
+   * без обработчика Enter остаётся свободным — прежнее поведение.
+   */
+  onEmptyEnter?: (query: string) => void;
+  /**
    * Нижняя граница ширины списка, px (по умолчанию нет — список не уже поля и
    * не шире 320px). Поле «Свойство связи» просит список заметно шире узкого
    * поля ввода, иначе имена сторон и пары связи не помещаются (ошибка
@@ -256,6 +272,9 @@ function navIndex(cursor: number | null, count: number, delta: 1 | -1): number |
 
 /** Порог близости к нижней границе списка, px: ближе — догружаем порцию. */
 const SUGGEST_SCROLL_THRESHOLD_PX = 48;
+
+/** Счётчик контекстов диспетчера: у каждой открытой выпадашки свой id. */
+let suggestContextSeq = 0;
 
 /** Опции сборки одной строки списка (см. {@link buildSuggestRow}). */
 export interface SuggestRowOptions {
@@ -415,6 +434,9 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
    * (`handleEscape`).
    */
   let escapeOverlay: KeyOverlayHandle | null = null;
+  /** Снятие контекста клавиатуры выпадашки (задача 103d39f5). */
+  let releaseSuggestKeys: (() => void) | null = null;
+  let suggestContextId: string | null = null;
   /** Строки в порядке отображения (заголовки групп не считаются). */
   let rows: HTMLElement[] = [];
   /** Вариант каждой строки — параллельно {@link rows}. */
@@ -483,6 +505,12 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     }
     escapeOverlay?.release();
     escapeOverlay = null;
+    releaseSuggestKeys?.();
+    releaseSuggestKeys = null;
+    if (suggestContextId !== null) {
+      undefineKeyContext(suggestContextId);
+      suggestContextId = null;
+    }
     rows = [];
     rowEntries = [];
     cursor = null;
@@ -624,6 +652,27 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
           return true;
         },
       });
+      if (releaseSuggestKeys === null) {
+        // Контекст живёт вместе с открытым списком: Escape закрывает его через
+        // слой реестра (приоритет LIFO), capture-фаза обгоняет keymap CM6 под
+        // выпадашкой — прежний `window`-слушатель переведён в диспетчер
+        // (задача 103d39f5).
+        registerSuggestActions();
+        const contextId = `suggest-${(suggestContextSeq += 1)}`;
+        suggestContextId = contextId;
+        defineKeyContext({
+          id: contextId,
+          bindings: [
+            binding('suggest.close', (event) => {
+              if (event.repeat) return false;
+              if (escapeOverlay?.handleEscape(event) !== true) return false;
+              event.stopImmediatePropagation();
+              return true;
+            }),
+          ],
+        });
+        releaseSuggestKeys = pushKeyContext(contextId);
+      }
     } else {
       box.scrollTop = prevScroll;
     }
@@ -698,13 +747,11 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     if (windowWired) return;
     windowWired = true;
     window.addEventListener('mousedown', onWinDown, true);
-    window.addEventListener('keydown', onWinKey, true);
   };
   const unwireWindow = (): void => {
     if (!windowWired) return;
     windowWired = false;
     window.removeEventListener('mousedown', onWinDown, true);
-    window.removeEventListener('keydown', onWinKey, true);
   };
 
   /** Клик мимо (вне поля и списка) закрывает список. */
@@ -724,37 +771,6 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     close();
   };
 
-  /**
-   * Esc: пока список открыт и выше него нет другого слоя, нажатие принадлежит
-   * списку. Приоритет решает диспетчер: `escapeOverlay.handleEscape` вернёт
-   * `false`, если над списком открыт поповер/меню, — тогда нажатие не глушится.
-   * Capture-фаза нужна, чтобы опередить редактор CM6 под выпадашкой.
-   */
-  const onWinKey = (event: KeyboardEvent): void => {
-    if (!input.isConnected) {
-      // Поле выпало из DOM при открытом списке (перерисованный редактор,
-      // закрытый диалог, отключённая панель кэшированной вкладки): мёртвый
-      // список закрываем и `Escape` поглощаем сами. Иначе то же нажатие
-      // обработает диалог, зарегистрированный позже, — двойное действие
-      // (ошибка 9ff6b606). `handleEscape` делает это, когда выпадашка ещё
-      // верхний слой; если над ней уже диалог, снимаем мёртвый слой и гасим
-      // событие явно. Открытого списка нет (`escapeOverlay === null`) — нажатие
-      // не наше: не поглощаем, оно достанется диалогу или меню.
-      if (event.key === 'Escape' && !event.repeat && escapeOverlay !== null) {
-        if (escapeOverlay.handleEscape(event) !== true) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        }
-      }
-      unwireWindow();
-      close();
-      return;
-    }
-    if (event.key !== 'Escape' || event.repeat) return;
-    if (escapeOverlay === null || !escapeOverlay.handleEscape(event)) return;
-    event.stopImmediatePropagation();
-  };
-
   const onFocus = (): void => {
     focused = true;
     // Поле вернулось в документ (панель кэшированной вкладки подключена
@@ -770,7 +786,27 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     close();
   };
   const onKey = (event: KeyboardEvent): void => {
-    if (list === null) return;
+    if (list === null) {
+      // Список закрыт: вариантов нет либо ответ пуст. Для поля-мысли Enter по
+      // набранному имени — повод открыть диалог добавления (ошибка ff179cda);
+      // без обработчика Enter остаётся свободным (прежнее поведение).
+      if (
+        event.key === 'Enter' &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        opts.onEmptyEnter !== undefined
+      ) {
+        const typed = input.value.trim();
+        // Токен отбора (`$…`) — значение поля, а не имя мысли: Enter оставляем
+        // обработчику поля, диалог добавления не открываем.
+        if (typed !== '' && !typed.startsWith('$')) {
+          event.preventDefault();
+          opts.onEmptyEnter(typed);
+        }
+      }
+      return;
+    }
     if (event.key === 'Tab') {
       // Tab — не клавиша списка: подсказка закрывается, а фокус уходит дальше
       // обычным порядком диалога. Нажатие НЕ гасим (`preventDefault` отменил бы
@@ -839,7 +875,16 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
     if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey) {
       // Enter (и Ctrl+Enter) выбирает выделенную строку — как и остальные
       // выпадашки клиента; без выделения побеждает первая выбираемая.
-      if (rowEntries.length === 0) return;
+      if (rowEntries.length === 0) {
+        // Вариантов нет: у поля-мысли это повод открыть диалог добавления с
+        // набранным именем (ошибка ff179cda), а не оставить ввод без реакции.
+        const typed = input.value.trim();
+        // Токен отбора (`$…`) диалог добавления не открывает (см. ветку выше).
+        if (typed === '' || typed.startsWith('$') || opts.onEmptyEnter === undefined) return;
+        event.preventDefault();
+        opts.onEmptyEnter(typed);
+        return;
+      }
       const index = cursor ?? (opts.pickFirstOnEnter === false ? null : firstSelectable());
       if (index === null) return;
       const entry = rowEntries[index];
@@ -864,7 +909,6 @@ export function wireSuggest(input: HTMLInputElement, opts: WireSuggestOptions): 
   input.addEventListener('keydown', onKey);
   input.addEventListener('blur', onBlur);
   window.addEventListener('mousedown', onWinDown, true);
-  window.addEventListener('keydown', onWinKey, true);
 
   const dispose = (): void => {
     close();
@@ -903,7 +947,7 @@ export function searchSuggestSource(opts: {
 }
 
 /**
- * Стандартный источник «закрытый список config.options»: активен при вводе,
+ * Стандартный источник «список рекомендуемых вариантов config.options»: активен при вводе,
  * сужается по фрагменту без учёта регистра (то же правило, что у прежнего
  * пикера вариантов); полный список — через `handle.open()` (кнопка ▾).
  *

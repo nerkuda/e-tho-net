@@ -68,8 +68,9 @@ export function registerNetworksReadTools(mcp: McpServer, rt: McpRuntime): void 
         'a string, or `null` when not set — so an agent knows them before any create/update. ' +
         'Structure comes from `type_roles.table_of_contents`: active thoughts of that type ' +
         'with permanent-comment previews (600 chars, `truncated`+`comment_id` → `etn.comments.get`), ' +
-        'property values (the structural link properties "Parents"/"Children" are summarized by `counters` ' +
-        'and not repeated), neighbour counters (`deletion_blocks` too), `thought_types`. ' +
+        'property values (the structural parent/child link properties are summarized by `counters` ' +
+        'and not repeated; their keys are the network names visible on the thought card), ' +
+        'neighbour counters (`deletion_blocks` too), `thought_types`. ' +
         '`include_examples: true` adds `examples`. Carries `type_roles`, ' +
         '`first_day_of_week` (ISO 1=Mon…7=Sun — the `$weekStart`/`$weekEnd` setting, parity ' +
         'with `GET /networks/:id`) and ' +

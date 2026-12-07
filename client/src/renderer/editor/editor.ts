@@ -76,11 +76,11 @@ import {
   withDraftFieldWrite,
 } from '../drafts.js';
 import { clear, div, el, errText, setTooltip, span } from '../lib/dom.js';
-import { buildEntityCombo } from '../lib/entity-picker.js';
+import { buildEntityCombo, pickEntitiesModal } from '../lib/entity-picker.js';
 import { etn } from '../lib/etn.js';
 import { svgIcon } from '../lib/ui/icon.js';
-import { showMenuAt, type MenuItem } from '../lib/menu.js';
-import { createReminderFlag } from './reminder-flag.js';
+import { menuAction, showMenuAt, type MenuItem } from '../lib/menu.js';
+import { createReminderFlag, type ReminderFlagHandle } from './reminder-flag.js';
 import { notice } from '../lib/notice.js';
 import { logUiEvent } from '../lib/ui-log.js';
 import { resolveLinkTypeVisual, typeChainOf } from '../lib/type-tree.js';
@@ -121,14 +121,23 @@ import {
   type TypeChangeFacts,
 } from '../lib/type-definitions.js';
 import { patchFocusEdge, store } from '../state.js';
-import { groupSection, setCollapseChangeHandler, type GroupSpec } from './group.js';
+import {
+  groupSection,
+  getGroupHandle,
+  rebindGroupBody,
+  setCollapseChangeHandler,
+  setGroupActions,
+  type GroupSpec,
+} from './group.js';
 import { rowSplitter } from './splitter.js';
 import { applyTabGroupClamp, setClampRoot } from './list-heights.js';
 import { registerCommentSections } from './comments.js';
+import { isCommentFieldFocused } from './comment-source.js';
 import { registerEditorTasksSection } from './tasks-panel.js';
-import { registerAttachmentsTab } from './attachments.js';
+import { openAttachmentsAddDialog, registerAttachmentsTab } from './attachments.js';
 import { registerPropertiesGroup } from './properties.js';
 import { registerLinksTab } from './links-tab.js';
+import { registerTabContainer } from '../lib/tab-containers.js';
 import { registerGraphTab } from './graph-tab.js';
 import { registerMetadataTab } from './metadata-tab.js';
 import {
@@ -138,13 +147,23 @@ import {
 } from '../screens/tabs/tab-overflow.js';
 import { showIconDialog, type IconPickOutcome, type IconPickResult } from './icon-dialog.js';
 import {
+  commitMarkdownField,
   editMarkdownField,
   focusMarkdownFieldAt,
+  focusMarkdownFieldEditor,
   focusMarkdownFieldSelection,
   focusMarkdownFieldTaskLine,
   type MdSourceSelection,
 } from './markdown-field.js';
 import { commentFocusStep } from './comment-focus.js';
+import { bindFieldActionKeys, bindFocusKeyContext } from './field-keys.js';
+import { EDITOR_ACTION_SCOPE, registerEditorActions } from '../lib/action-registry.js';
+import { isEditableTarget } from '../lib/keymap.js';
+import { hasOpenDialog } from '../lib/dialog.js';
+import { activateNavAt, navRovingAt, restoreNavRoving } from '../lib/ui/nav-activation.js';
+import { openHoverPreviewFor } from '../lib/hover-preview.js';
+import { ensureLink, throwOnFailures } from '../lib/link-ops.js';
+import { SYNONYMS_ACTION_SCOPE, THOUGHT_TITLE_ACTION_SCOPE } from '../lib/action-registry.js';
 import { showLinkStyleDialog, showThoughtStyleDialog } from './style-dialog.js';
 import { showThoughtTypeEditor } from '../screens/type-manager.js';
 import { openPropertyManagerEditor } from '../screens/property-manager.js';
@@ -175,13 +194,7 @@ export interface EditorContext {
 
 /** Editor tab ids (08-ui-spec.md §6.3, задача 8ab775d9). */
 export type EditorTabId =
-  | 'main'
-  | 'properties'
-  | 'attachments'
-  | 'links'
-  | 'chrono'
-  | 'graph'
-  | 'metadata';
+  'main' | 'properties' | 'attachments' | 'links' | 'chrono' | 'graph' | 'metadata';
 
 /**
  * Lifecycle of ONE cached editor pane. A pane is detached from the DOM while
@@ -210,10 +223,7 @@ export interface TabPaneLifecycle {
 }
 
 /** Builds the content of one tab for the current entity. */
-export type TabContentBuilder = (
-  ctx: EditorContext,
-  lifecycle: TabPaneLifecycle,
-) => HTMLElement;
+export type TabContentBuilder = (ctx: EditorContext, lifecycle: TabPaneLifecycle) => HTMLElement;
 
 /** Resolves a tab's `(N)` badge count for the current entity. */
 export type TabCountLoader = (ctx: EditorContext) => Promise<number | undefined>;
@@ -430,9 +440,14 @@ export function openLinkInEditor(link: Link): void {
  * click on the thought already targeted (loaded or still in flight) is now a
  * no-op: same for re-clicking the focused thought while the editor already
  * follows the focus.
+ *
+ * Опции открытия (задача 3054fe86, ошибка c0e28ac8) применяются и к мысли,
+ * которая уже показана: команда «Добавить вложение» переводит на «Вложения» и
+ * открывает диалог даже у уже открытой мысли (прежний no-op не оставляет её
+ * без видимого результата).
  */
-export function openThoughtInEditor(id: string): void {
-  openThoughtTarget(id, { force: false });
+export function openThoughtInEditor(id: string, options: ThoughtEditorOpenOptions = {}): void {
+  openThoughtTarget(id, { force: false }, options);
 }
 
 /**
@@ -544,13 +559,62 @@ export function showEditorMainTab(): void {
 }
 
 /**
+ * Поставить отложенные переходы по опциям открытия мысли (задача 3054fe86,
+ * ошибка c0e28ac8). Один источник для {@link openThoughtTarget} и
+ * {@link setThoughtEditorTarget}: без `tab`/`revealPropertyId` обычный заход
+ * снимает переходы другого действия; `attachmentAdd` без `tab` выбирает
+ * «Вложения».
+ */
+function armOpenOptions(ownerId: string, options: ThoughtEditorOpenOptions): void {
+  const attachmentAdd = options.attachmentAdd === true;
+  pendingEditorReveal = {
+    ownerId,
+    tab: options.tab ?? (attachmentAdd ? 'attachments' : 'properties'),
+  };
+  pendingPropertyReveal =
+    options.revealPropertyId !== undefined
+      ? { ownerType: 'thought', ownerId, propertyId: options.revealPropertyId }
+      : null;
+  pendingAttachmentAdd = attachmentAdd ? { ownerType: 'thought', ownerId } : null;
+}
+
+/**
+ * Применить опции открытия к УЖЕ показанной мысли (no-op-пути входа): переход
+ * на вкладку и диалог добавления вложения обязаны состояться даже когда цель
+ * не менялась (ошибка c0e28ac8). Загруженность контекста и показ вкладки
+ * проверяет сам {@link applyPendingAttachmentAdd}; при мысли в загрузке запрос
+ * доживёт до отрисовки payload.
+ */
+function applyOpenOptionsNow(): void {
+  const live = currentEditorContext();
+  if (live === null || live.ownerType !== 'thought') return;
+  applyPendingEditorReveal(live);
+  applyPendingAttachmentAdd(live);
+}
+
+/**
  * Общее тело {@link openThoughtInEditor} и программного входа
  * {@link openRecordInEditor}. `force` обходит ОБА молчаливых no-op повторного
  * открытия (фокус и уже открытая та же мысль); публичный
  * `openThoughtInEditor` сохраняет прежнее no-op-поведение.
+ *
+ * `openOptions` — разовые действия после показа мысли (вкладка, строка свойства,
+ * диалог добавления вложения, задача 3054fe86 / ошибка c0e28ac8). Они ставятся
+ * отложенными ДО смены цели и применяются отрисовкой загруженного контекста;
+ * no-op-пути применяют их к уже показанной мысли сразу — иначе команда по
+ * открытой мысли молчала бы.
  */
-function openThoughtTarget(id: string, options: { force: boolean }): void {
+function openThoughtTarget(
+  id: string,
+  options: { force: boolean },
+  openOptions: ThoughtEditorOpenOptions = {},
+): void {
   const { force } = options;
+  const optionsGiven =
+    openOptions.tab !== undefined ||
+    openOptions.revealPropertyId !== undefined ||
+    openOptions.attachmentAdd === true;
+  if (optionsGiven) armOpenOptions(id, openOptions);
   const focusId = store.state.focus?.focused.id ?? null;
   // Программный вход по уже открытой мысли: переустановка цели сбросила бы её
   // payload и запустила лишнее перечитывание сущности, а с ним — пересборку
@@ -564,6 +628,7 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
       live.thought !== null
     ) {
       if (store.state.selectedLinkId !== null) store.update({ selectedLinkId: null });
+      if (optionsGiven) applyOpenOptionsNow();
       return;
     }
   }
@@ -577,6 +642,7 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
       // Метка в журнале нужна, чтобы такой клик не путали с зависанием
       // (ошибка 1656ef58: «клик без ответа» не имел пояснения).
       logUiEvent('ui.focus.noop', { id });
+      if (optionsGiven) applyOpenOptionsNow();
       return;
     }
     // Following the focus again: the halo/current-thought pointer is the
@@ -589,11 +655,13 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
       structuresActiveThoughtId: null,
       structuresActiveThought: null,
     });
+    if (optionsGiven) applyOpenOptionsNow();
     return;
   }
   const current = store.state.editorTarget;
   if (!force && current !== null && current.kind === 'thought' && current.id === id) {
     if (store.state.selectedLinkId !== null) store.update({ selectedLinkId: null });
+    if (optionsGiven) applyOpenOptionsNow();
     return;
   }
   // Visit history (0.5.5): the thought that WAS current leaves for the front
@@ -629,7 +697,10 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
     .then((thought) => {
       const target = store.state.editorTarget;
       if (target?.kind === 'thought' && target.id === id) {
-        store.update({ editorTarget: { kind: 'thought', id, thought }, structuresActiveThought: thought });
+        store.update({
+          editorTarget: { kind: 'thought', id, thought },
+          structuresActiveThought: thought,
+        });
       }
     })
     .catch(() => {
@@ -642,6 +713,15 @@ function openThoughtTarget(id: string, options: { force: boolean }): void {
         // целью: иначе «нависший» pending применился бы при следующем штатном
         // заходе в её «Дневник» (замечание приёмки П2, задача 666d1d00).
         dropPendingRecordFor(id);
+        // Так же снимаются разовые опции открытия этой мысли (ошибка
+        // c0e28ac8): иначе диалог вложения всплыл бы при следующем заходе.
+        dropPendingAttachmentAddFor(id);
+        if (pendingEditorReveal !== null && pendingEditorReveal.ownerId === id) {
+          pendingEditorReveal = null;
+        }
+        if (pendingPropertyReveal !== null && pendingPropertyReveal.ownerId === id) {
+          pendingPropertyReveal = null;
+        }
         store.update(previous);
       }
     });
@@ -666,10 +746,34 @@ export interface ThoughtEditorOpenOptions {
    * «Свойства»). Показ завершает собственное перечитывание строк панели.
    */
   revealPropertyId?: string;
+  /**
+   * Открыть штатный диалог добавления вложения после показа вкладки «Вложения»
+   * (ошибка c0e28ac8, решение заказчика 2026-12-05). Без `tab` вкладка
+   * выбирается «Вложения». Это единая последовательность команды
+   * `thought.addAttachment` для всех её входов: палитра, меню облачка карты,
+   * дерево «Структур», меню шапки редактора.
+   */
+  attachmentAdd?: boolean;
 }
 
 /** Отложенный программный переход на вкладку (задача 3054fe86). */
 let pendingEditorReveal: { ownerId: string; tab: EditorTabId } | null = null;
+
+/**
+ * Отложенный программный запрос диалога «Добавить вложение» (ошибка c0e28ac8).
+ * Снимается вкладкой «Вложения» после показа загруженного владельца (открыватель
+ * регистрирует сама панель, `attachments.ts`), неудачным открытием или уходом к
+ * другой сущности — иначе «нависший» запрос открыл бы диалог при следующем
+ * заходе в эту мысль.
+ */
+let pendingAttachmentAdd: { ownerType: 'thought' | 'link'; ownerId: string } | null = null;
+
+/** Снять отложенный запрос диалога вложения, если он принадлежит этой мысли. */
+function dropPendingAttachmentAddFor(ownerId: string): void {
+  if (pendingAttachmentAdd !== null && pendingAttachmentAdd.ownerId === ownerId) {
+    pendingAttachmentAdd = null;
+  }
+}
 
 /**
  * Отложенный показ строки свойства (задача 3054fe86): его забирает таблица
@@ -706,18 +810,22 @@ export async function setThoughtEditorTarget(
   thought: Thought,
   options: ThoughtEditorOpenOptions = {},
 ): Promise<void> {
-  if (options.tab !== undefined || options.revealPropertyId !== undefined) {
-    pendingEditorReveal = { ownerId: thought.id, tab: options.tab ?? 'properties' };
-    pendingPropertyReveal =
-      options.revealPropertyId !== undefined
-        ? { ownerType: 'thought', ownerId: thought.id, propertyId: options.revealPropertyId }
-        : null;
+  await noteThoughtWillOpen(thought.id);
+  // Опции ставятся ПОСЛЕ ожидания истории и ДО смены цели: render, случившийся
+  // на ожидании, ещё показывает прежнюю сущность и снял бы запрос вложения как
+  // «чужой» (ошибка c0e28ac8); между постановкой и store.update паузы нет.
+  if (
+    options.tab !== undefined ||
+    options.revealPropertyId !== undefined ||
+    options.attachmentAdd === true
+  ) {
+    armOpenOptions(thought.id, options);
   } else {
     // Обычный заход в мысль снимает отложенный переход другого действия.
     pendingEditorReveal = null;
     pendingPropertyReveal = null;
+    pendingAttachmentAdd = null;
   }
-  await noteThoughtWillOpen(thought.id);
   logUiEvent('ui.editor.opened', { id: thought.id, kind: 'thought' });
   store.update({
     editorTarget: { kind: 'thought', id: thought.id, thought },
@@ -732,7 +840,9 @@ export async function setThoughtEditorTarget(
     liveRenderedKey.ownerId === thought.id &&
     String(liveRenderedKey.version ?? '') === String(thought.version)
   ) {
-    applyPendingEditorReveal(currentEditorContext());
+    const ctx = currentEditorContext();
+    applyPendingEditorReveal(ctx);
+    applyPendingAttachmentAdd(ctx);
   }
 }
 
@@ -788,6 +898,8 @@ function persistCollapsed(): void {
 
 let host: HTMLElement | null = null;
 let scrollBox: HTMLElement | null = null;
+/** Отписка контейнера вкладок редактора от реестра Alt+цифр (задача 7cf99a14). */
+let releaseTabContainer: (() => void) | null = null;
 let positionButton: HTMLButtonElement | null = null;
 let titleEl: HTMLElement | null = null;
 let lastSignature = '';
@@ -1039,7 +1151,19 @@ export function refreshTabCount(id: EditorTabId): void {
 /** Mounts the editor into the workspace editor host. */
 export function mountEditor(editorHost: HTMLElement): void {
   host = editorHost;
+  // Адресат команды «Напоминание» — флаг шапки текущей панели: перемонтирование
+  // оставляет прежний флаг в оторванном DOM (задача 8572ef40).
+  headerReminderFlag = null;
   host.replaceChildren();
+  // Alt+цифры: вкладки редактора — контейнер вкладок (требование 31980c9d,
+  // задача 7cf99a14). Перерегистрация на каждое монтирование: корень — новый
+  // host, отписка прежнего снимается, чтобы реестр не копил мёртвые корни.
+  releaseTabContainer?.();
+  releaseTabContainer = registerTabContainer({
+    root: () => host,
+    count: () => (renderCtx === null ? 0 : tabsFor(renderCtx).length),
+    activate: activateEditorTabByIndex,
+  });
 
   const header = div('editor-header');
   titleEl = span('', 'editor-title');
@@ -1056,6 +1180,12 @@ export function mountEditor(editorHost: HTMLElement): void {
   // Carries the saved list max-heights as --clamp-* variables (ee745368).
   setClampRoot(scrollBox);
   host.append(header, scrollBox);
+  // Команды открытой в редакторе мысли (задача 8572ef40, требование 37e4e6ab):
+  // область `editor` активна, пока фокус внутри панели; уход каретки за её
+  // пределы возвращает сочетания глобальным действиям (552da9eb). Корень
+  // перемонтирования — новый host, поэтому прежняя привязка снимается.
+  releaseEditorCommands?.();
+  releaseEditorCommands = bindEditorCommands(host);
 
   // `mountEditor` re-runs on every network open (`showScreen` rebuilds the
   // whole workspace) and replaces `scrollBox` with a brand-new element every
@@ -1076,6 +1206,8 @@ export function mountEditor(editorHost: HTMLElement): void {
   reflowOverflow = null;
   // Новый каркас не наследует отложенный выбор записи прежнего (задача 666d1d00).
   resetPendingRecord();
+  // Память входа принадлежит прежнему каркасу: его узлы откреплены.
+  tabEntryMemory.clear();
   headerRetarget = null;
   headerShapeKey = null;
   releaseHeaderLockSync();
@@ -1113,6 +1245,9 @@ export function mountEditor(editorHost: HTMLElement): void {
     registerCommentSections();
     // Панель «Задачи» — вторая зона вкладки «Основное» (0.16.1, задача 710b68aa).
     registerEditorTasksSection();
+    // «Основное» перепривязывается к новой мысли без пересборки зон (ошибка
+    // 7e99a712): панели «Комментарий»/«Задачи» и сплиттер остаются на месте.
+    registerTabRetarget('main', retargetMainPane);
     registerAttachmentsTab();
     registerLinksTab();
     registerGraphTab();
@@ -1130,7 +1265,10 @@ export function mountEditor(editorHost: HTMLElement): void {
     onQueryInvalidated((prefix) => {
       const ctx = renderCtx;
       if (ctx === null) return;
-      if (prefix !== queryKeys.attachmentsAll() && prefix !== queryKeys.attachments(ctx.ownerType, ctx.ownerId)) {
+      if (
+        prefix !== queryKeys.attachmentsAll() &&
+        prefix !== queryKeys.attachments(ctx.ownerType, ctx.ownerId)
+      ) {
         return;
       }
       refreshTabCount('attachments');
@@ -1235,6 +1373,347 @@ export function mountEditor(editorHost: HTMLElement): void {
   void render();
 }
 
+/* ------------------------------------------------------------------ *
+ * Команды редактора мысли в реестре действий (задача 8572ef40, требования
+ * 37e4e6ab «команды редактора исполняются через реестр» и 8866647b «локальный
+ * зум»). Собственных слушателей у редактора нет: контекст `editor` объявлен
+ * привязками записей реестра, а действия исполняет диспетчер (`lib/keymap.ts`)
+ * — и с клавиатуры, и из палитры (`runAction` идёт тем же путём).
+ * ------------------------------------------------------------------ */
+
+/** Снятие контекста команд с прежнего корня (перемонтирование редактора). */
+let releaseEditorCommands: (() => void) | null = null;
+
+/** Флаг напоминаний открытой шапки — адресат команды «Напоминание». */
+let headerReminderFlag: ReminderFlagHandle | null = null;
+
+/** Последний элемент редактора, получавший фокус — «текущий элемент» команд. */
+let lastEditorFocus: HTMLElement | null = null;
+
+/**
+ * Цель входа в панель по вкладкам (требование c3aeba74, задача d4286655):
+ * последний активный элемент активной вкладки. Память живёт до смены сущности
+ * (пересборка каркаса) и переживает перерисовку вкладки: живой узел входа
+ * проверяется на экране, откреплённый восстанавливается позицией roving или
+ * заголовком свёрнутой группы, иначе — поле наименования.
+ */
+interface EditorEntryMemory {
+  /** Узел, державший фокус (живая ссылка — пока он на экране). */
+  element: HTMLElement | null;
+  /** Группа ближайшего предка шапки/тела — для ветви «тело свёрнуто». */
+  groupId: string | null;
+  /** Позиция roving контейнера: корень и ключ текущей строки. */
+  roving: { root: HTMLElement; token: string } | null;
+}
+
+/** Память входа по вкладкам редактора. */
+const tabEntryMemory = new Map<EditorTabId, EditorEntryMemory>();
+
+/** Ближайшая группа (её корень несёт `data-group-id`), `null` — вне группы. */
+function entryGroupIdOf(node: HTMLElement | null): string | null {
+  const root = node?.closest('[data-group-id]') ?? null;
+  return root?.getAttribute('data-group-id') ?? null;
+}
+
+/** Запомнить элемент фокуса активной вкладки (память входа в панель). */
+function rememberEditorFocus(node: HTMLElement): void {
+  tabEntryMemory.set(shownTab, {
+    element: node,
+    groupId: entryGroupIdOf(node),
+    roving: navRovingAt(node),
+  });
+}
+
+/** Текущая мысль-адресат команд редактора; `null` — адресовать нечего. */
+function editorCommandTarget(): { networkId: string; thought: Thought } | null {
+  const networkId = store.state.networkId;
+  const ctx = currentEditorContext();
+  if (networkId === null || ctx === null || ctx.ownerType !== 'thought') return null;
+  if (ctx.thought === null) return null;
+  return { networkId, thought: ctx.thought };
+}
+
+/**
+ * «В фокус»: мысль редактора становится фокусом холста и показывается карта
+ * (тот же путь, что у пункта меню «Действия ▾» — `focusOnMapFromMenu`).
+ */
+function editorCommandFocus(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  void import('../screens/active-view.js')
+    .then(({ focusThoughtOnMap }) => focusOnMapFromMenu(focusThoughtOnMap, target.thought.id))
+    .catch((error: unknown) => {
+      // Тот же отказ, что у меню: штатный отказ показывает помощник, сбой
+      // загрузки экрана — этот обработчик (ошибка 53d21e82).
+      console.error('[editor] не удалось открыть карту мыслей', error); // i18n: technical — диагностика для разработчика
+      notice(t('editor.focusOnMapFailed', errText(error)), 'error');
+    });
+  return true;
+}
+
+/**
+ * «Пометка удаления»: двухфазный диалог пометки/восстановления — тот же, что у
+ * пункта меню мысли (S13). Диалог грузится лениво: `trash.ts` уже импортирует
+ * этот модуль (`reflectThoughtUpdate`), статический импорт замкнул бы цикл.
+ */
+function editorCommandTrash(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  if (!canSave()) {
+    offlineNotice();
+    return true;
+  }
+  void import('../trash.js').then(({ openThoughtDeleteDialog }) =>
+    openThoughtDeleteDialog(target.networkId, {
+      id: target.thought.id,
+      title: target.thought.title,
+    }),
+  );
+  return true;
+}
+
+/**
+ * «Пометка актуальности»: тот же путь сохранения, что у отметки «Актуально» в
+ * шапке (`saveThought`), поэтому состояние видно сразу и версия сверяется.
+ */
+function editorCommandActive(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  if (target.thought.is_protected && target.thought.is_root) {
+    notice(t('contextMenu.homeThoughtCannotDeaktivirovat'));
+    return true;
+  }
+  void saveThought({ active: !target.thought.active });
+  return true;
+}
+
+/** «Напоминание»: редактор существующего расписания или создание первого. */
+function editorCommandReminder(): boolean {
+  // Адресат — флаг шапки ОТКРЫТОЙ мысли: без контекста мысли команде нечего
+  // открывать (связь и пустая панель напоминаний не имеют).
+  const flag = editorCommandTarget() === null ? null : headerReminderFlag;
+  if (flag === null) return false;
+  flag.openEditor();
+  return true;
+}
+
+/** Sentinel «без типа» второго шага «связать с…» (не совпадает с UUID типа). */
+const LINK_NO_TYPE_ID = '\u0000no-link-type';
+
+/**
+ * «Связать с…»: общий пикер сущностей выбирает мысль, затем тип связи (со
+ * строкой «Без типа»); ребро source→target создаётся пакетной операцией
+ * `link_parents` без drag (сценарий 379fe3e6, шаг 6).
+ */
+async function linkWithPicker(target: { networkId: string; thought: Thought }): Promise<void> {
+  const picked = await pickEntitiesModal({
+    networkId: target.networkId,
+    kind: 'thoughts',
+    title: t('editor.command.linkTitle'),
+    single: true,
+    allowEmpty: false,
+  });
+  const targetId = picked?.[0];
+  if (targetId === undefined) return;
+  if (targetId === target.thought.id) {
+    notice(t('editor.command.linkSelf'));
+    return;
+  }
+  const types = await pickEntitiesModal({
+    networkId: target.networkId,
+    kind: 'link-types',
+    title: t('editor.command.linkTypeTitle'),
+    single: true,
+    allowEmpty: true,
+    extraOptions: [{ id: LINK_NO_TYPE_ID, title: t('editor.command.linkNoType') }],
+  });
+  if (types === null) return;
+  const typeId = types[0] === LINK_NO_TYPE_ID ? null : (types[0] ?? null);
+  try {
+    throwOnFailures(await ensureLink(target.networkId, target.thought.id, targetId, typeId));
+    notice(t('editor.command.linkCreated'), 'success');
+    // Своё realtime-эхо приходит асинхронно (B1): состав связей, граф и
+    // счётчики вкладки обновляем сразу.
+    scheduleRefresh();
+    invalidateGraphTab();
+  } catch (err) {
+    notice(t('editor.command.linkFailed', errText(err)), 'error');
+  }
+}
+
+/** Обработчик «Связать с…»: запускает пикер и сразу освобождает клавиатуру. */
+function editorCommandLink(): boolean {
+  const target = editorCommandTarget();
+  if (target === null) return false;
+  void linkWithPicker(target);
+  return true;
+}
+
+/**
+ * «Предпросмотр текущего элемента»: попап содержимого элемента с фокусом
+ * (Tab-стопы комментария и списков — облачка, ссылки, date-чипы, упоминания).
+ * Где показывать нечего — строка сообщений с причиной (требование 37e4e6ab).
+ */
+function editorCommandPreview(): boolean {
+  const active = document.activeElement;
+  // Сначала фокус, затем последний элемент, державший фокус в панели: команду
+  // исполняют и из палитры, где фокус уже в её поле поиска.
+  const candidates: Array<Element | null> = [
+    active instanceof Element && host !== null && host.contains(active) ? active : null,
+    lastEditorFocus,
+  ];
+  for (const candidate of candidates) {
+    const trigger = candidate?.closest<HTMLElement>('[data-hp-kind]') ?? null;
+    if (trigger === null) continue;
+    void openHoverPreviewFor(trigger);
+    return true;
+  }
+  notice(t('editor.command.previewNone'));
+  return true;
+}
+
+/** Поле ввода/выбора — F2 в нём ничего не переключает (оно уже в правке). */
+function isEditorInputField(node: HTMLElement | null): boolean {
+  if (node === null) return false;
+  if (isEditableTarget(node)) return true;
+  return (node.tagName ?? '').toLowerCase() === 'select';
+}
+
+/**
+ * «Править текущий» (требование 1a4dbd86, задача d4286655): F2 исполняет
+ * действие правки элемента с фокусом. Строки списков и таблиц активируются
+ * швом контейнера (`activateNavAt` — то же, что Enter); поля ввода уже в правке,
+ * заголовок группы и кнопка вкладки живут Space/Enter. Нажатие всегда
+ * поглощается, чтобы не уйти глобальным командам; под модальным диалогом команда
+ * молчит (`false` — событие не гасится).
+ */
+function editorCommandEditCurrent(): boolean {
+  // Модальность: действие локальное, `modalBlocked` диспетчера его не ловит.
+  if (hasOpenDialog()) return false;
+  // F2 внутри поля комментария — собственное назначение поля (требования
+  // b8a8420f и 2d32fa15): в просмотре `comment.edit` входит в правку «на той же
+  // позиции», в правке поглощается. Признак — фокус в поле-комментарии ЛЮБОГО
+  // режима, а не только правки: фокус всплывает от поля к панели редактора, и её
+  // контекст ложится выше по стеку — без уступки F2 проваливается сюда.
+  if (isCommentFieldFocused()) return false;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (active === null) return false;
+  if (isEditorInputField(active)) return true;
+  if (active.closest('.group-header') !== null) return true;
+  if (active.closest('.editor-tab') !== null) return true;
+  activateNavAt(active);
+  return true;
+}
+
+/** Тела команд редактора: id записи реестра → исполнение. */
+const EDITOR_COMMAND_HANDLERS: Readonly<Record<string, () => boolean>> = Object.freeze({
+  'editor.focus': editorCommandFocus,
+  'editor.editCurrent': editorCommandEditCurrent,
+  'editor.toggleTrash': editorCommandTrash,
+  'editor.toggleActive': editorCommandActive,
+  'editor.reminder': editorCommandReminder,
+  'editor.link': editorCommandLink,
+  'editor.preview': editorCommandPreview,
+});
+
+/**
+ * Объявляет контекст `editor` и держит его, пока фокус внутри панели. Записи
+ * реестра нужны палитре и редактору сочетаний ещё до входа в панель, поэтому
+ * регистрация идёт здесь же (идемпотентно).
+ */
+function bindEditorCommands(root: HTMLElement): () => void {
+  registerEditorActions();
+  root.addEventListener('focusin', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLElement) {
+      lastEditorFocus = target;
+      rememberEditorFocus(target);
+    }
+  });
+  return bindFocusKeyContext(
+    EDITOR_ACTION_SCOPE,
+    root,
+    Object.entries(EDITOR_COMMAND_HANDLERS).map(([actionId, run]) => ({ actionId, run })),
+  );
+}
+
+/**
+ * Тестовый шов команд редактора (задача 8572ef40): карта «id записи → тело» и
+ * привязка контекста, без монтирования всей панели.
+ */
+export const editorCommandInternals = {
+  handlers: EDITOR_COMMAND_HANDLERS,
+  bind: bindEditorCommands,
+};
+
+/**
+ * Начало жизни тела вкладки: сбрасывает подписки предыдущей сборки. Вынесено
+ * из {@link buildTabPane}, потому что перепривязка «Основного» собирает новые
+ * тела на месте, не пересобирая сам узел вкладки.
+ */
+function beginPaneLifecycle(id: EditorTabId): TabPaneLifecycle {
+  disposePane(id);
+  const disposers = new Set<() => void>();
+  paneDisposers.set(id, disposers);
+  const showCallbacks = new Set<() => void>();
+  paneShowCallbacks.set(id, showCallbacks);
+  return {
+    onDispose: (callback) => {
+      disposers.add(callback);
+    },
+    onShow: (callback) => {
+      showCallbacks.add(callback);
+    },
+  };
+}
+
+/** Секции вкладки «Основное» для контекста — общий путь сборки и перепривязки. */
+function buildMainSpecs(ctx: EditorContext, lifecycle: TabPaneLifecycle): GroupSpec[] {
+  return mainSectionBuilders
+    .map((section) => section(ctx, lifecycle))
+    .filter((spec): spec is GroupSpec => spec !== null);
+}
+
+/**
+ * Смена содержимого тела группы с короткой анимацией (ошибка 7e99a712):
+ * пользователь видит плавную замену, а не мигание «очистилось → собралось».
+ * Класс снимается по таймеру; `prefers-reduced-motion` гасит анимацию в CSS.
+ */
+function animateBodySwap(body: HTMLElement): void {
+  body.classList.remove('group-body-swap');
+  body.classList.add('group-body-swap');
+  window.setTimeout(() => body.classList.remove('group-body-swap'), 200);
+}
+
+/**
+ * Построенное состояние вкладки «Основное»: раскладка зон и перепривязка
+ * содержимого при смене мысли. Группы, сплиттер и их свёрнутость НЕ
+ * пересобираются — меняются только тела (ошибка 7e99a712).
+ */
+interface MainPaneState {
+  /** Перепривязать вкладку к новой сущности; `false` — раскладка не совпала. */
+  retarget(ctx: EditorContext, lifecycle: TabPaneLifecycle): boolean;
+}
+
+const mainPaneStates = new WeakMap<HTMLElement, MainPaneState>();
+
+/**
+ * Хук перепривязки «Основного»: в отличие от остальных вкладок, здесь нельзя
+ * заменять содержимое целиком — панели «Комментарий»/«Задачи» должны остаться
+ * на месте в своём состоянии (свёрнутость, высота, сплиттер).
+ */
+function retargetMainPane(pane: HTMLElement, ctx: EditorContext): void {
+  const state = mainPaneStates.get(pane);
+  if (state === undefined) {
+    pane.replaceChildren(...buildTabPane('main').children);
+    return;
+  }
+  const lifecycle = beginPaneLifecycle('main');
+  if (!state.retarget(ctx, lifecycle)) {
+    pane.replaceChildren(...buildTabPane('main').children);
+  }
+}
+
 /**
  * Builds one tab's pane content against the CURRENT `renderCtx` (not a
  * closure-captured one — `invalidateMainPane` may rebuild the «Комментарий» pane
@@ -1245,19 +1724,7 @@ function buildTabPane(id: EditorTabId): HTMLElement {
   const ctx = renderCtx;
   // Every build starts a fresh lifecycle: a rebuild of the same tab (stale
   // pane, invalidatePanes) must not keep the previous pane's subscriptions.
-  disposePane(id);
-  const disposers = new Set<() => void>();
-  paneDisposers.set(id, disposers);
-  const showCallbacks = new Set<() => void>();
-  paneShowCallbacks.set(id, showCallbacks);
-  const lifecycle: TabPaneLifecycle = {
-    onDispose: (callback) => {
-      disposers.add(callback);
-    },
-    onShow: (callback) => {
-      showCallbacks.add(callback);
-    },
-  };
+  const lifecycle = beginPaneLifecycle(id);
   const pane = div('tab-pane fixed');
   paneBuildCounts.set(id, (paneBuildCounts.get(id) ?? 0) + 1);
   if (ctx === null) return pane;
@@ -1268,9 +1735,7 @@ function buildTabPane(id: EditorTabId): HTMLElement {
     // верхние секции (как было до 0.8.1), вернётся прежняя компоновка
     // «top + splitter + bottom»; сейчас — одиночная секция (комментарий) на
     // всю высоту.
-    const specs = mainSectionBuilders
-      .map((section) => section(ctx, lifecycle))
-      .filter((spec): spec is GroupSpec => spec !== null);
+    const specs = buildMainSpecs(ctx, lifecycle);
     if (specs.length === 0) {
       pane.append(el('p', 'muted', t('editor.noSoderzhimogo')));
       return pane;
@@ -1288,14 +1753,33 @@ function buildTabPane(id: EditorTabId): HTMLElement {
         wrap.append(body);
       }
       pane.append(wrap);
+      let generation = 0;
+      mainPaneStates.set(pane, {
+        retarget: (nextCtx, nextLifecycle): boolean => {
+          const next = buildMainSpecs(nextCtx, nextLifecycle);
+          if (next.length !== 1) return false;
+          generation += 1;
+          const mine = generation;
+          const content = next[0]!.buildBody();
+          void Promise.resolve(content).then((node) => {
+            // Поколение: устаревшая сборка прошлой цели не должна лечь в живое
+            // тело. Скрытая вкладка обновляется тоже — иначе при показе она
+            // осталась бы с содержимым прежней мысли.
+            if (mine !== generation) return;
+            wrap.replaceChildren(node);
+            animateBodySwap(wrap);
+          });
+          return true;
+        },
+      });
       return pane;
     }
     // «Основное» мысли (0.16.1, элемент 6083ab57): две сворачиваемые зоны —
-    // комментарий и панель «Задачи» (`main.tasks`), между ними вертикальный
+    // комментарий и зона «Задачи» (`main.tasks`), между ними вертикальный
     // сплиттер. Сплиттер и фиксированная высота действуют, ТОЛЬКО когда обе
-    // зоны раскрыты и панель непуста; единственная раскрытая зона занимает
-    // вкладку целиком. У связи сюда не попадаем: у неё одна секция
-    // (комментарий) и группы задач нет.
+    // зоны раскрыты (пустая зона «Задачи» при этом остаётся видимой);
+    // единственная раскрытая зона занимает вкладку целиком. У связи сюда не
+    // попадаем: у неё одна секция (комментарий) и группы задач нет.
     const root = div('main-tab');
     const groups = specs.map((spec) => groupSection(spec));
     const bodyOf = (group: HTMLElement): HTMLElement | null =>
@@ -1307,7 +1791,16 @@ function buildTabPane(id: EditorTabId): HTMLElement {
     groups.forEach((group, index) => {
       if (index > 0) {
         const previous = groups[index - 1]!;
-        const splitter = rowSplitter(() => bodyOf(previous), {
+        // Разделитель бездействует, пока раскрыты не ОБЕ соседние зоны
+        // (ошибка a869edd7): цель драга — тело верхней зоны, но если нижняя
+        // свёрнута, делить нечего — иначе перетаскивание меняло высоту
+        // «Комментария» и писало её в L4 при отсутствующем разделителе.
+        // CSS-контракт `.ui-splitter[hidden]` убирает полосу из наведения и
+        // Tab; эта проверка закрывает программный/клавиатурный путь.
+        const splitter = rowSplitter(() => {
+          const previousBody = bodyOf(previous);
+          return previousBody !== null && bodyOf(group) !== null ? previousBody : null;
+        }, {
           min: 50,
           persistKey: clampKeys[index - 1]!,
         });
@@ -1322,10 +1815,42 @@ function buildTabPane(id: EditorTabId): HTMLElement {
       for (const splitter of splitters) splitter.hidden = !allOpen;
     };
     for (const group of groups) group.addEventListener('etn:toggled', () => relayout());
-    // Пустая панель «Задачи» скрывает свою зону (событие из тела панели):
-    // комментарий остаётся один и занимает вкладку.
-    root.addEventListener('etn:zone-visibility', () => relayout());
     relayout();
+    // Перепривязка «Основного» к другой мысли: группы, сплиттер, свёрнутость и
+    // высоты остаются на месте, подменяются только тела зон (ошибка 7e99a712).
+    // Быстрые клики по мыслям отменяют незавершённую подмену прошлой мысли —
+    // поколение тела не даёт устаревшему содержимому лечь в живую зону.
+    let bodyGeneration = 0;
+    mainPaneStates.set(pane, {
+      retarget: (nextCtx, nextLifecycle): boolean => {
+        const next = buildMainSpecs(nextCtx, nextLifecycle);
+        if (next.length !== groups.length) return false;
+        bodyGeneration += 1;
+        const generation = bodyGeneration;
+        next.forEach((spec, index) => {
+          const group = groups[index];
+          if (group === undefined) return;
+          rebindGroupBody(group, spec);
+          setGroupActions(group, spec.actions ?? []);
+          const handle = getGroupHandle(group);
+          const body = handle?.body ?? null;
+          // Свёрнутая зона ничего не строит: новое тело соберётся из
+          // перепривязанного построителя при раскрытии.
+          if (body === null) return;
+          const content = spec.buildBody();
+          void Promise.resolve(content).then((node) => {
+            if (generation !== bodyGeneration) return;
+            // Тело могло быть пересобрано сворачиванием/раскрытием, пока шла
+            // сборка: кладём содержимое только в то тело, для которого строили.
+            if (handle?.body !== body) return;
+            body.replaceChildren(node);
+            animateBodySwap(body);
+          });
+        });
+        relayout();
+        return true;
+      },
+    });
     pane.append(root);
     return pane;
   }
@@ -1389,6 +1914,21 @@ function activateEditorTab(id: EditorTabId): void {
 }
 
 /**
+ * Alt+цифра: вкладка редактора по номеру (требование 31980c9d, задача 7cf99a14).
+ * Набор вкладок — текущей сущности (у связи три, у мысли семь), поэтому номера
+ * за пределами набора молчат. Фокус и проверки — `lib/tab-containers.ts`;
+ * каретка после перехода — первый фокусируемый элемент открывшейся вкладки
+ * (то же правило цели входа, что у клавиатурной активации кнопки вкладки).
+ */
+function activateEditorTabByIndex(index: number): void {
+  if (renderCtx === null) return;
+  const def = tabsFor(renderCtx)[index];
+  if (def === undefined) return;
+  activateEditorTab(def.id);
+  focusFirstElementInActivePane();
+}
+
+/**
  * Применить отложенный программный переход (задача 3054fe86) ПОСЛЕ отрисовки
  * вкладок нужного владельца: «Свойства» нельзя собирать под прежнюю сущность.
  * Кэш вкладки сбрасывается, чтобы её перечитывание увидело запрос строки
@@ -1403,6 +1943,26 @@ function applyPendingEditorReveal(ctx: EditorContext | null): void {
   if (pendingPropertyReveal !== null) invalidatePanes(['properties']);
   activeTab = pending.tab;
   displayTab(pending.tab);
+}
+
+/**
+ * Применить отложенный запрос диалога «Добавить вложение» ПОСЛЕ показа вкладки
+ * «Вложения» нужного владельца (ошибка c0e28ac8). Диалог открывает сама
+ * собранная панель вложений (её открыватель), поэтому запрос снимается только
+ * при успехе; ждём ЗАГРУЖЕННЫЙ контекст — диалог должен встать над карточкой
+ * мысли, а не над плейсхолдером загрузки. Уход к другой сущности отменяет
+ * запрос: «нависший» диалог не должен всплыть при следующем заходе.
+ */
+function applyPendingAttachmentAdd(ctx: EditorContext | null): void {
+  const pending = pendingAttachmentAdd;
+  if (pending === null || ctx === null) return;
+  if (ctx.ownerType !== pending.ownerType || ctx.ownerId !== pending.ownerId) {
+    pendingAttachmentAdd = null;
+    return;
+  }
+  if (!ctxLoaded(ctx) || shownTab !== 'attachments') return;
+  if (!openAttachmentsAddDialog(pending.ownerType, pending.ownerId)) return;
+  pendingAttachmentAdd = null;
 }
 
 /**
@@ -1706,11 +2266,18 @@ function buildTrashTitleMark(thought: Thought): HTMLElement {
 /** Updates the panel title text + trash marker for the current context. */
 function updateTitleEl(ctx: EditorContext | null): void {
   if (titleEl === null) return;
+  // Владелец панели для правил видимости палитры (задача 8572ef40): команды
+  // редактора мысли не должны попадать в палитру редактора связи — там другой
+  // набор вкладок и этих команд нет. Признак ставится в единственной точке, где
+  // известен контекст панели.
+  if (host !== null) host.dataset['editorOwner'] = ctx === null ? '' : ctx.ownerType;
   clear(titleEl);
   if (ctx !== null && ctx.ownerType === 'thought' && ctx.thought?.marked_for_deletion === true) {
     titleEl.append(buildTrashTitleMark(ctx.thought));
   }
-  titleEl.append(ctx === null ? '' : ctx.ownerType === 'link' ? t('editor.link') : t('editor.thought'));
+  titleEl.append(
+    ctx === null ? '' : ctx.ownerType === 'link' ? t('editor.link') : t('editor.thought'),
+  );
 }
 
 /**
@@ -1877,11 +2444,7 @@ async function render(): Promise<void> {
       renderCtx = null;
     }
     titleEl.textContent = t('publication.card.title');
-    showPublicationTarget(
-      { scrollBox },
-      pubTarget.id,
-      pubTarget.publication,
-    );
+    showPublicationTarget({ scrollBox }, pubTarget.id, pubTarget.publication);
     return;
   }
   if (lastPublicationSignature !== '') {
@@ -1908,6 +2471,7 @@ async function render(): Promise<void> {
     // Цель та же: дешёвый путь. Отложенный переход (задача 3054fe86) обязан
     // примениться и здесь — например, повторный клик по тому же свойству.
     applyPendingEditorReveal(ctx);
+    applyPendingAttachmentAdd(ctx);
     return;
   }
 
@@ -1958,9 +2522,7 @@ async function render(): Promise<void> {
           ownerId: ctx.ownerId,
           layerId: store.state.currentLayer?.id ?? null,
           version:
-            ctx.ownerType === 'thought'
-              ? (ctx.thought?.version ?? '')
-              : (ctx.link?.version ?? ''),
+            ctx.ownerType === 'thought' ? (ctx.thought?.version ?? '') : (ctx.link?.version ?? ''),
           typeId: ctxTypeId(ctx),
         };
 
@@ -1977,6 +2539,7 @@ async function render(): Promise<void> {
   if (sameOwner && ctxLoaded(prevCtx) && ctxLoaded(ctx)) {
     patchHeader(ctx);
     applyPendingEditorReveal(ctx);
+    applyPendingAttachmentAdd(ctx);
     return;
   }
   // Another entity of the same kind, or the loading→loaded transition of the
@@ -2009,6 +2572,8 @@ function renderRetarget(ctx: EditorContext): void {
   // доставки payload, его ещё не применяла; применяет сборка из загруженного
   // контекста (этот же retarget её и делает).
   resetPendingRecord(ctx.ownerId);
+  // Другая сущность — другая память входа (требование c3aeba74).
+  tabEntryMemory.clear();
   // A new binding for the reused tab strip: bump the epoch so any count loader
   // still in flight for the PREVIOUS entity drops its result (task 90b2256e).
   renderEpoch += 1;
@@ -2034,6 +2599,7 @@ function renderRetarget(ctx: EditorContext): void {
   refreshTabCounts(ctx);
   displayTab(shownTab);
   applyPendingEditorReveal(ctx);
+  applyPendingAttachmentAdd(ctx);
 
   // Different entity → different content: no scroll to preserve.
   scrollBox.scrollTop = 0;
@@ -2137,6 +2703,8 @@ function renderFull(ctx: EditorContext | null): void {
   window.dispatchEvent(new Event('etn:editor-rebuild'));
 
   clear(scrollBox);
+  // Каркас собран заново — цель входа прежних вкладок больше не на экране.
+  tabEntryMemory.clear();
   tabCountSpans.clear();
   headerEl = null;
   tabBarEl = null;
@@ -2199,7 +2767,18 @@ function renderFull(ctx: EditorContext | null): void {
         });
       }
     }
-    tab.addEventListener('click', () => activateEditorTab(def.id));
+    tab.addEventListener('click', (event) => {
+      activateEditorTab(def.id);
+      // Tab+Enter/Space на кнопке вкладки (замечание заказчика 2026-11-28,
+      // задача 9f500b76): вкладка открывается, а фокус уходит на её первый
+      // элемент — на кнопке вкладки он не остаётся. Ветка только для
+      // клавиатурной активации: у неё `detail === 0` и кнопка в фокусе;
+      // программный `.click()` (переходы редактора) фокус не перехватывает,
+      // указатель — тоже (своя ветка ниже по DOM-порядку не нужна).
+      if (event.detail === 0 && document.activeElement === tab) {
+        focusFirstElementInActivePane();
+      }
+    });
     tabButtons.set(def.id, tab);
     tabBar.append(tab);
   }
@@ -2232,18 +2811,6 @@ function renderFull(ctx: EditorContext | null): void {
   // указывает на отсоединённую ноду, второй вызов привязал бы обработчик к
   // невидимому клону. Observer ограничиваем только пересчётом раскладки —
   // `recomputeOverflow` сам обновляет видимость и текст `[▾N]`.
-  const renderEditorOverflowRow = (item: EditorTabDef, close: () => void): HTMLElement => {
-    const row = el('div', 'tab-overflow-row');
-    const label = el('span', 'tab-overflow-label', item.title);
-    label.style.cursor = 'pointer';
-    label.addEventListener('click', (e) => {
-      e.stopPropagation();
-      activateEditorTab(item.id);
-      close();
-    });
-    row.append(label);
-    return row;
-  };
   function reflowEditorOverflow(): void {
     // Раскладка по содержимому: ширина кнопки — по заголовку (см.
     // EDITOR_TAB_MIN_W_PX). Счётчик «(N)» приходит асинхронно и расширяет
@@ -2271,11 +2838,13 @@ function renderFull(ctx: EditorContext | null): void {
   // заполнит `hidden` реальными элементами, и обработчик должен читать их
   // на момент клика, а не пустой снимок из замыкания.
   reflowEditorOverflow();
-  stripElements.overflowButton = buildOverflowButton(
-    overflowBtn,
-    () => stripElements.hidden,
-    renderEditorOverflowRow,
-  );
+  stripElements.overflowButton = buildOverflowButton(overflowBtn, () => stripElements.hidden, {
+    // Строки `▾N` — пункты общего меню (`lib/menu.ts`): стрелки ↑/↓, Enter/Space,
+    // ARIA-роли и закрытие по уходу фокуса приходят из одного места. Прежний
+    // самодельный дропдаун клавиатурой не управлялся — заказчик сообщил
+    // «стрелками по меню не переместиться» (задача c9961d7d).
+    toMenuItem: (item) => menuAction(item.title, () => activateEditorTab(item.id)),
+  });
 
   // --- tab panes (lazily built, cached for this render) ---------------------
   const paneHost = div('tab-pane-root');
@@ -2294,6 +2863,7 @@ function renderFull(ctx: EditorContext | null): void {
   // предпочтение в L4 не перезаписывается.
   displayInitialTab(tabs);
   applyPendingEditorReveal(ctx);
+  applyPendingAttachmentAdd(ctx);
 
   if (refocus !== null) restoreEditorFocus(refocus, scrollBox);
 }
@@ -2323,11 +2893,239 @@ function restoreEditorFocus(prev: HTMLElement, root: HTMLElement): void {
   next.focus();
 }
 
+/** Селектор фокусируемых узлов тела вкладки (первый элемент при Tab+Enter). */
+const PANE_FOCUSABLE_SELECTOR =
+  'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Первый доступный фокусируемый узел активной вкладки редактора. Нужен
+ * клавиатурной активации вкладки (Tab+Enter/Space): фокус переходит с кнопки
+ * вкладки на её первый элемент (замечание заказчика 2026-11-28, задача
+ * 9f500b76). Скрытые и `inert`-узлы пропускаются — Tab в них не ведёт.
+ */
+function focusFirstElementInActivePane(): void {
+  const pane = paneHostEl?.querySelector<HTMLElement>(':scope > .tab-pane') ?? null;
+  if (pane !== null) {
+    for (const node of Array.from(pane.querySelectorAll<HTMLElement>(PANE_FOCUSABLE_SELECTOR))) {
+      if (node.tabIndex < 0) continue;
+      if (node.hasAttribute('disabled') || node.hasAttribute('inert')) continue;
+      if (node.hidden || node.closest('.hidden') !== null || node.closest('[inert]') !== null) {
+        continue;
+      }
+      node.focus();
+      return;
+    }
+  }
+  // У открывшейся вкладки нет остановок Tab — каретка остаётся на её кнопке,
+  // чтобы Tab продолжал обход панели (ошибка 8358e821).
+  tabButtons.get(shownTab)?.focus();
+}
+
+/**
+ * Цель входа F6 в панель редактора (замечание заказчика 2026-11-28, задача
+ * 9f500b76; память по вкладкам — требование c3aeba74, задача d4286655).
+ * Экран передаёт колбэк панели (`declarePanel.firstFocusable`), сама панель
+ * порядок ветвей не меняет. Порядок:
+ *  1) память активной вкладки: позиция roving её контейнера (переживает
+ *     перерисовку строк) или тот же живой узел на экране;
+ *  2) тело свёрнутой группы, где был фокус → её заголовок;
+ *  3) поле наименования;
+ *  4) редактор связи без наименования → первый фокусируемый заголовок группы.
+ * `null` — панель выберет первый фокусируемый узел своим порядком.
+ */
+export function editorPanelEntryTarget(): HTMLElement | null {
+  if (scrollBox === null) return null;
+  const pane = activeEditorPane();
+  const memory = tabEntryMemory.get(shownTab) ?? null;
+  if (memory !== null) {
+    const remembered = rememberedEntryTarget(memory, pane);
+    if (remembered !== null) return remembered;
+  }
+  const title = visibleEditorTitle();
+  if (title !== null) return title;
+  return firstGroupHeaderInPane(pane);
+}
+
+/** Тело активной вкладки редактора (первый `.tab-pane` хоста вкладок). */
+function activeEditorPane(): HTMLElement | null {
+  return paneHostEl?.querySelector<HTMLElement>(':scope > .tab-pane') ?? null;
+}
+
+/** Поле наименования мысли на экране (`null` — редактор связи или скрыто). */
+function visibleEditorTitle(): HTMLElement | null {
+  if (scrollBox === null) return null;
+  const title = scrollBox.querySelector<HTMLElement>('.editor-title-input');
+  if (title === null || title.isConnected === false) return null;
+  if (title.hidden || title.closest('.hidden') !== null) return null;
+  return title;
+}
+
+/** Узел на экране: подключён, не скрыт и не в `inert`-поддереве. */
+function isEntryNodeVisible(node: HTMLElement): boolean {
+  if (node.isConnected === false) return false;
+  if (node.hidden === true) return false;
+  if (node.closest('.hidden') !== null) return false;
+  if (node.closest('[inert]') !== null) return false;
+  if (node.closest('[aria-hidden="true"]') !== null) return false;
+  return true;
+}
+
+/** Узел отключён: `disabled` или `aria-disabled` — остановкой Tab не является. */
+function isEntryNodeDisabled(node: HTMLElement): boolean {
+  return node.hasAttribute('disabled') || node.getAttribute('aria-disabled') === 'true';
+}
+
+/** Узел может принять вход: виден, не отключён и является остановкой Tab. */
+function canEnterNode(node: HTMLElement | null): node is HTMLElement {
+  return (
+    node !== null &&
+    isEntryNodeVisible(node) &&
+    !isEntryNodeDisabled(node) &&
+    node.tabIndex >= 0
+  );
+}
+
+/** Корень группы с `groupId` в активной вкладке (свёрнутая группа тоже в DOM). */
+function groupRootInPane(pane: HTMLElement | null, groupId: string): HTMLElement | null {
+  if (pane === null) return null;
+  for (const node of Array.from(pane.querySelectorAll<HTMLElement>('[data-group-id]'))) {
+    if (node.getAttribute('data-group-id') === groupId) return node;
+  }
+  return null;
+}
+
+/** Первый фокусируемый заголовок группы активной вкладки (редактор связи). */
+function firstGroupHeaderInPane(pane: HTMLElement | null): HTMLElement | null {
+  if (pane === null) return null;
+  for (const node of Array.from(pane.querySelectorAll<HTMLElement>('.group-header'))) {
+    if (canEnterNode(node)) return node;
+  }
+  return null;
+}
+
+/**
+ * Цель входа по памяти вкладки. Позиция roving восстанавливается у того же
+ * контейнера (получает текущую строку и её Tab-стоп); живой узел входа
+ * проверяется на экране; фокус из тела свёрнутой группы ведёт на её заголовок.
+ * `null` — восстановить нечего, вызывающий откатывается к полю наименования.
+ */
+function rememberedEntryTarget(
+  memory: EditorEntryMemory,
+  pane: HTMLElement | null,
+): HTMLElement | null {
+  const roving = memory.roving;
+  if (roving !== null && roving.root.isConnected !== false) {
+    // Контейнер перерисован внутри той же вкладки: строка могла смениться, но
+    // шапка/панель та же — принимаем любой живой корень.
+    if (pane === null || pane.contains(roving.root)) {
+      const restored = restoreNavRoving(roving.root, roving.token);
+      if (canEnterNode(restored)) return restored;
+    }
+  }
+  if (canEnterNode(memory.element)) return memory.element;
+  if (memory.groupId !== null) {
+    const groupRoot = groupRootInPane(pane, memory.groupId);
+    const handle = groupRoot === null ? null : getGroupHandle(groupRoot);
+    if (handle !== null && handle.collapsed() && canEnterNode(handle.header)) {
+      return handle.header;
+    }
+  }
+  return null;
+}
+
 /** id мысли, открытой в редакторе (override редактора, иначе фокус). */
 function shownThoughtId(): string {
   const target = store.state.editorTarget;
   if (target !== null && target.kind === 'thought') return target.id;
   return store.state.focus?.focused.id ?? '';
+}
+
+/**
+ * Поле постоянного комментария вкладки «Основное» у ОТРИСОВАННОЙ мысли
+ * (`.main-tab .ui-comment .md-field`). Вкладка «Дневник» тоже несёт поле
+ * комментария — тело записи (`chrono-tab.ts`), поэтому запрос ограничен
+ * «Основным»: иначе готовность новой цели увидела бы чужое поле (задача
+ * fd1ed139). Ступени ищутся по отдельности — одна простая форма селектора.
+ */
+function mainCommentField(): HTMLElement | null {
+  if (scrollBox === null) return null;
+  const mainTab = scrollBox.querySelector<HTMLElement>('.main-tab');
+  if (mainTab === null) return null;
+  const shell = mainTab.querySelector<HTMLElement>('.ui-comment');
+  if (shell === null) return null;
+  const field = shell.querySelector<HTMLElement>('.md-field');
+  return field !== null && field.isConnected !== false ? field : null;
+}
+
+/**
+ * Таблица записей вкладки «Дневник» (обёртка `.ui-table`) у отрисованной мысли:
+ * текущий элемент входа «Перейти к дневнику текущей мысли», в том числе при
+ * отсутствии записей — пустое состояние живёт ВНУТРИ видимой обёртки (решение
+ * заказчика 2026-12-06, п. 5 DoD fd1ed139).
+ */
+function diaryTableOfRenderedThought(): HTMLElement | null {
+  if (scrollBox === null) return null;
+  const chrono = scrollBox.querySelector<HTMLElement>('.chrono-tab');
+  if (chrono === null) return null;
+  const table = chrono.querySelector<HTMLElement>('.ui-table');
+  return table !== null && table.isConnected !== false ? table : null;
+}
+
+/** Что делает вход в редактор в момент готовности цели. */
+interface EditorRevealHooks {
+  /** Цель смонтирована у отрисованной мысли (поле/таблица). */
+  ready: () => boolean;
+  /** Показать вкладку/развернуть группу; `false` — сейчас не вышло, повторить. */
+  activate: () => boolean;
+  /** Поставить DOM-фокус на цель. */
+  focus: () => void;
+}
+
+/**
+ * Общее ожидание входа в редактор (задача fd1ed139, п. 4 и 7 DoD): тот же
+ * порядок шагов, что у фокусировки постоянного комментария, — сверка ВЛАДЕЛЬЦА
+ * отрисованной панели (`editor/comment-focus.ts`; дефекты холодной смены мысли
+ * ea1b5f14/77cce0ba), затем активация вкладки/группы, затем готовность цели.
+ * Ожидание идёт по состоянию панели: новый вход отменяется, когда редактор уже
+ * ведёт к другой сущности (`cancelled`) — без молчаливого тайм-аута. `deadlineMs`
+ * сохранён только для прежнего входа {@link focusEditorComment}: его публичное
+ * поведение не меняется.
+ */
+function waitForEditorReveal(
+  thoughtId: string,
+  hooks: EditorRevealHooks,
+  options: { deadlineMs?: number; cancelled?: () => boolean } = {},
+): void {
+  const deadline = options.deadlineMs === undefined ? null : Date.now() + options.deadlineMs;
+  let activated = false;
+  const tick = (): void => {
+    if (scrollBox === null) return;
+    if (options.cancelled?.() === true) return;
+    // Владелец ОТРИСОВАННОЙ панели (не `editorTarget`): при холодной смене
+    // мысли панель держит предыдущую сущность, пока грузится новая, и цель
+    // старой мысли не должна приниматься за целевую (блокер 4 ea1b5f14).
+    const renderedOwnerId =
+      renderCtx !== null && renderCtx.ownerType === 'thought' ? renderCtx.ownerId : null;
+    const step = commentFocusStep({
+      renderedOwnerId,
+      thoughtId,
+      hasField: hooks.ready(),
+      activated,
+    });
+    if (step === 'wait') {
+      if (deadline === null || Date.now() < deadline) window.setTimeout(tick, 50);
+      return;
+    }
+    if (step === 'activate') {
+      if (hooks.activate()) activated = true;
+      // Активация вкладки/группы могла пересобрать панель — даём тик и
+      // перезапрашиваем цель уже у подтверждённой мысли.
+      window.setTimeout(tick, 0);
+      return;
+    }
+    hooks.focus();
+  };
+  window.setTimeout(tick, 0);
 }
 
 /**
@@ -2339,6 +3137,10 @@ function shownThoughtId(): string {
  * re-render rebuilds the comment section, whose fetch is asynchronous) and
  * switches it into edit mode — CodeMirror mounts focused with the caret at
  * the end.
+ *
+ * Ожидание и активация — общее ядро {@link waitForEditorReveal}; прежний вход
+ * сохраняет свой путь активации (клик по первой кнопке вкладки, запись
+ * предпочтения) и предельное время ожидания.
  */
 function focusEditorComment(
   thoughtId: string,
@@ -2346,67 +3148,183 @@ function focusEditorComment(
   selection?: MdSourceSelection,
   taskLine?: number,
 ): void {
-  const deadline = Date.now() + 8000;
-  let activated = false;
-  const tick = (): void => {
-    if (scrollBox === null) return;
-    // Владелец ОТРИСОВАННОЙ панели (не `editorTarget`): при холодной смене
-    // мысли панель держит предыдущую сущность, пока грузится новая, и поле
-    // старой мысли не должно приниматься за целевое (блокер 4 ea1b5f14).
-    const renderedOwnerId =
-      renderCtx !== null && renderCtx.ownerType === 'thought' ? renderCtx.ownerId : null;
-    const field =
-      scrollBox?.querySelector<HTMLElement>('.ui-comment .md-field') ?? null;
-    const step = commentFocusStep({
-      renderedOwnerId,
-      thoughtId,
-      hasField: field !== null && field.isConnected !== false,
-      activated,
-    });
-    if (step === 'wait') {
-      if (Date.now() < deadline) window.setTimeout(tick, 50);
-      return;
-    }
-    if (step === 'activate') {
-      if (shownTab !== 'main') {
-        // The first tab button is «Комментарий» — click reuses the regular lazy
-        // pane activation instead of duplicating it here. Пока панель занята
-        // карточкой публикации, кнопок вкладок нет — НЕ помечаем активацию
-        // выполненной, чтобы повторить попытку после отрисовки мысли (иначе
-        // вкладка «Свойства» не переключилась бы, задача 77cce0ba, п.3).
-        const commentTab = scrollBox.querySelector<HTMLButtonElement>('.editor-tab');
-        if (commentTab !== null) {
+  /** Поле, подтверждённое последней проверкой готовности. */
+  let field: HTMLElement | null = null;
+  waitForEditorReveal(
+    thoughtId,
+    {
+      ready: () => {
+        field = scrollBox?.querySelector<HTMLElement>('.ui-comment .md-field') ?? null;
+        return field !== null && field.isConnected !== false;
+      },
+      activate: () => {
+        if (scrollBox === null) return false;
+        let activated = false;
+        if (shownTab !== 'main') {
+          // The first tab button is «Комментарий» — click reuses the regular lazy
+          // pane activation instead of duplicating it here. Пока панель занята
+          // карточкой публикации, кнопок вкладок нет — НЕ помечаем активацию
+          // выполненной, чтобы повторить попытку после отрисовки мысли (иначе
+          // вкладка «Свойства» не переключилась бы, задача 77cce0ba, п.3).
+          const commentTab = scrollBox.querySelector<HTMLButtonElement>('.editor-tab');
+          if (commentTab !== null) {
+            activated = true;
+            commentTab.click();
+          }
+        } else {
           activated = true;
-          commentTab.click();
         }
-      } else {
-        activated = true;
-      }
-      // The comment group is the bottom section of the tab; when collapsed,
-      // expand it (a click toggles — click only when persisted state says so).
-      if (activated && store.state.collapsedGroups['permanent'] === true) {
-        scrollBox
-          .querySelector<HTMLElement>(
-            '.main-tab > .group[data-group-id="permanent"] > .group-header',
-          )
-          ?.click();
-      }
-      // Активация вкладки/группы могла пересобрать панель — даём тик и
-      // перезапрашиваем поле уже у подтверждённой мысли.
-      window.setTimeout(tick, 0);
-      return;
-    }
-    // step === 'focus': поле нужной мысли смонтировано.
-    // С точным диапазоном — `focusMarkdownFieldSelection` сам включает правку и
-    // выделяет переданный диапазон источника (двойной клик в ленте публикаций,
-    // задача 59774016); с текстом — вход по вхождению (задача 189da39e); без
-    // офсета — обычный вход в правку (каретка в конец).
-    if (taskLine !== undefined) focusMarkdownFieldTaskLine(field!, taskLine);
-    else if (selection !== undefined) focusMarkdownFieldSelection(field!, selection);
-    else if (findText !== undefined && findText !== '') focusMarkdownFieldAt(field!, findText);
-    else editMarkdownField(field!);
-  };
-  window.setTimeout(tick, 0);
+        // The comment group is the bottom section of the tab; when collapsed,
+        // expand it (a click toggles — click only when persisted state says so).
+        if (activated && store.state.collapsedGroups['permanent'] === true) {
+          scrollBox
+            .querySelector<HTMLElement>(
+              '.main-tab > .group[data-group-id="permanent"] > .group-header',
+            )
+            ?.click();
+        }
+        return activated;
+      },
+      focus: () => {
+        if (field === null) return;
+        // step === 'focus': поле нужной мысли смонтировано. С точным диапазоном
+        // — `focusMarkdownFieldSelection` сам включает правку и выделяет
+        // переданный диапазон источника (двойной клик в ленте публикаций,
+        // задача 59774016); с текстом — вход по вхождению (задача 189da39e);
+        // без офсета — обычный вход в правку (каретка в конец).
+        if (taskLine !== undefined) focusMarkdownFieldTaskLine(field, taskLine);
+        else if (selection !== undefined) focusMarkdownFieldSelection(field, selection);
+        else if (findText !== undefined && findText !== '') focusMarkdownFieldAt(field, findText);
+        else editMarkdownField(field);
+      },
+    },
+    { deadlineMs: 8000 },
+  );
+}
+
+/**
+ * Показывает скрытый настройкой редактор в последней видимой позиции
+ * (`lastEditorPosition`, через `setEditorPosition`) до перехода команд
+ * «Перейти в комментарий»/«Перейти к дневнику» (решение заказчика 2026-12-06,
+ * п. 3 DoD fd1ed139). Экран не переключается.
+ */
+function showEditorIfHidden(): void {
+  if (store.state.editorPosition !== 'hidden') return;
+  void setEditorPosition(store.state.lastEditorPosition);
+}
+
+/**
+ * Завершает штатным жестом незакрытые правки панели, если отрисована ДРУГАЯ
+ * мысль, чем адресат перехода (п. 6 DoD fd1ed139). Текст правки уходит в запись
+ * ДО смены сущности: пересборка панели под нового владельца потеряла бы поле
+ * вместе с незаписанным текстом. Тем же жестом закрывается и правка тела записи
+ * «Дневника» — класс дефекта общий.
+ */
+function finishOpenEditorEditsBeforeSwitch(thoughtId: string): void {
+  if (renderCtx !== null && renderCtx.ownerType === 'thought' && renderCtx.ownerId === thoughtId) {
+    return;
+  }
+  if (scrollBox === null) return;
+  for (const field of scrollBox.querySelectorAll<HTMLElement>('.md-field--editing')) {
+    commitMarkdownField(field);
+  }
+}
+
+/**
+ * Ожидание перехода ещё ведёт к этой мысли? Отмена по СОСТОЯНИЮ редактора:
+ * пользователь открыл другую сущность или фокус ушёл — владелец, которого ждёт
+ * цикл, уже не появится (п. 4 DoD fd1ed139 — ожидание без молчаливого
+ * тайм-аута).
+ */
+function editorRevealStillWanted(thoughtId: string): boolean {
+  const target = store.state.editorTarget;
+  if (target !== null) return target.kind === 'thought' && target.id === thoughtId;
+  return (store.state.focus?.focused.id ?? null) === thoughtId;
+}
+
+/**
+ * «Перейти в комментарий» (задача fd1ed139, п. 3–4 DoD). Панельный уровень F6
+ * снимает вызывающий (`app.ts`, тем же путём, что `jumpToPanel`). Здесь:
+ * открывается мысль, при скрытом редакторе он показывается в последней видимой
+ * позиции, вкладка «Основное» активируется каналом отображения БЕЗ записи
+ * `EDITOR_ACTIVE_TAB` (разовый переход, прецедент `openRecordInEditor`),
+ * свёрнутая группа «Комментарий» разворачивается, текущим элементом становится
+ * поле просмотра постоянного комментария. В правку вход не переводит; уже
+ * открытую правку не отменяет и не коммитит, каретку не двигает — фокус уходит
+ * в её редактор.
+ */
+export function revealThoughtCommentInEditor(id: string): void {
+  finishOpenEditorEditsBeforeSwitch(id);
+  showEditorIfHidden();
+  openThoughtInEditor(id);
+  waitForEditorReveal(
+    id,
+    {
+      ready: () => mainCommentField() !== null,
+      activate: () => {
+        if (scrollBox === null || paneHostEl === null) return false;
+        if (shownTab !== 'main') {
+          // Разовый переход: канал отображения, предпочтение вкладки не пишется.
+          displayTab('main');
+        }
+        // Группа «Комментарий» — нижняя секция вкладки; свёрнутую разворачиваем
+        // (клик переключает — жмём только по сохранённому состоянию).
+        if (store.state.collapsedGroups['permanent'] === true) {
+          scrollBox
+            .querySelector<HTMLElement>(
+              '.main-tab > .group[data-group-id="permanent"] > .group-header',
+            )
+            ?.click();
+        }
+        return true;
+      },
+      focus: () => {
+        const field = mainCommentField();
+        if (field === null) return;
+        // Уже открытая правка: фокус — в её редактор, без отмены/коммита и без
+        // переноса каретки (п. 3 DoD).
+        if (focusMarkdownFieldEditor(field)) return;
+        // Просмотр: режим редактирования НЕ включается; кольцо каретки рисует
+        // правило `.ui-comment .md-field-view:focus` (п. 4 DoD).
+        field.querySelector<HTMLElement>('.md-field-view')?.focus();
+      },
+    },
+    { cancelled: () => !editorRevealStillWanted(id) },
+  );
+}
+
+/**
+ * «Перейти к дневнику текущей мысли» (задача fd1ed139, п. 5 DoD): открывает
+ * мысль, при скрытом редакторе показывает его в последней видимой позиции и
+ * активирует вкладку «Дневник» без записи `EDITOR_ACTIVE_TAB`. Текущий элемент —
+ * таблица записей `.ui-table` (та же и при отсутствии записей). Запись, открытая
+ * в правке, фокус не теряет.
+ */
+export function revealThoughtDiaryInEditor(id: string): void {
+  finishOpenEditorEditsBeforeSwitch(id);
+  showEditorIfHidden();
+  openThoughtInEditor(id);
+  waitForEditorReveal(
+    id,
+    {
+      ready: () => diaryTableOfRenderedThought() !== null,
+      activate: () => {
+        if (paneHostEl === null) return false;
+        if (shownTab !== 'chrono') displayTab('chrono');
+        return true;
+      },
+      focus: () => {
+        if (shownTab !== 'chrono') return;
+        // Запись уже правится — фокус не перехватываем, правка продолжается.
+        const chrono = scrollBox?.querySelector<HTMLElement>('.chrono-tab') ?? null;
+        if (chrono !== null && chrono.querySelector('.md-field--editing') !== null) {
+          return;
+        }
+        diaryTableOfRenderedThought()?.focus();
+      },
+    },
+    { cancelled: () => !editorRevealStillWanted(id) },
+  );
 }
 
 /**
@@ -2458,7 +3376,12 @@ async function openPositionMenu(): Promise<void> {
     onClick: () => void setEditorPosition(p.value),
   }));
   const rect = positionButton.getBoundingClientRect();
-  showMenuAt(rect.right - 140, rect.bottom + 4, items);
+  // Якорь — кнопка позиции (ошибка b0a80a89): правый край меню по правому краю
+  // кнопки, зазор 4 px задаёт middleware фабрики. Литерал `rect.right - 140`
+  // выравнивал меню только при его ширине 140 px.
+  showMenuAt(rect.left, rect.bottom, items, {
+    anchor: { element: positionButton, align: 'end' },
+  });
 }
 
 /** Sets the editor position and persists it (L4). */
@@ -2742,7 +3665,10 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
   setTooltip(iconBox, t('contextMenu.editIcon'));
   iconBox.addEventListener('click', () => void changeThoughtIcon(thought));
 
-  const titleArea = fieldTextarea({ extraClass: 'editor-title-input', bare: true }) as HTMLTextAreaElement;
+  const titleArea = fieldTextarea({
+    extraClass: 'editor-title-input',
+    bare: true,
+  }) as HTMLTextAreaElement;
   titleArea.value = thought.title;
   titleArea.maxLength = 400;
   titleArea.rows = 1;
@@ -2844,13 +3770,29 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
     );
   };
   titleArea.addEventListener('blur', commitTitle);
-  // Enter inserts a newline; Ctrl/Cmd+Enter commits.
-  titleArea.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      e.preventDefault();
-      titleArea.blur();
-    }
-  });
+  // Ctrl/Cmd+Enter — сохранить (blur-коммит), Esc — отменить правку заголовка.
+  // Жест объявлен записью реестра (`thought.title.save`/`thought.title.cancel`),
+  // контекст активен, пока поле в фокусе (задача cd8aac0d).
+  bindFieldActionKeys(THOUGHT_TITLE_ACTION_SCOPE, titleArea, [
+    {
+      actionId: 'thought.title.save',
+      run: () => {
+        titleArea.blur();
+        return true;
+      },
+    },
+    {
+      actionId: 'thought.title.cancel',
+      run: () => {
+        // Отмена: вернуть сохранённый заголовок и выйти. Blur-коммит увидит
+        // равенство и не отправит PATCH (черновик поля снимается им же).
+        titleArea.value = thought.title;
+        resizeTitle();
+        titleArea.blur();
+        return true;
+      },
+    },
+  ]);
 
   const settingsBtn = iconButton({
     icon: svgIcon('settings', 14),
@@ -2877,12 +3819,26 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
     void saveThought({ synonyms });
   };
   synonymsInput.addEventListener('blur', commitSynonyms);
-  synonymsInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      synonymsInput.blur();
-    }
-  });
+  // Enter — сохранить синонимы (blur-коммит), Esc — отменить правку. Записи
+  // реестра `synonyms.save`/`synonyms.cancel`, контекст — на время фокуса.
+  bindFieldActionKeys(SYNONYMS_ACTION_SCOPE, synonymsInput, [
+    {
+      actionId: 'synonyms.save',
+      run: () => {
+        synonymsInput.blur();
+        return true;
+      },
+    },
+    {
+      actionId: 'synonyms.cancel',
+      run: () => {
+        // Отмена: вернуть сохранённый список; blur-коммит увидит равенство.
+        synonymsInput.value = thought.synonyms.join(', ');
+        synonymsInput.blur();
+        return true;
+      },
+    },
+  ]);
   box.append(synonymsInput);
 
   /**
@@ -2967,6 +3923,9 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
     thoughtId: thought.id,
     thoughtTitle: thought.title,
   });
+  // Адресат команды реестра «Напоминание» (задача 8572ef40): команда открывает
+  // тот же редактор, что и меню флага, — второго пути создания нет.
+  headerReminderFlag = reminderFlag;
 
   row.append(typeCombo.root, activeLabel, reminderFlag.root, actionsBtn);
   box.append(row);
@@ -3015,10 +3974,7 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
  * (ошибка 53d21e82). Второго тоста на штатный отказ фокуса нет: его уже
  * показал помощник.
  */
-function focusOnMapFromMenu(
-  focusOnMap: (id: string) => Promise<void>,
-  thoughtId: string,
-): void {
+function focusOnMapFromMenu(focusOnMap: (id: string) => Promise<void>, thoughtId: string): void {
   if (!canSave()) {
     offlineNotice();
     return;
@@ -3036,8 +3992,9 @@ function focusOnMapFromMenu(
  * команд. Отличия контекста:
  *
  * - команды открытия нет — мысль уже открыта в редакторе;
- * - «Добавить вложение» ведёт не в редактор (он и так открыт), а на вкладку
- *   «Вложения» этой мысли;
+ * - «Добавить вложение» ведёт на вкладку «Вложения» этой мысли и сразу
+ *   открывает диалог добавления — та же последовательность, что у палитры,
+ *   меню облачка и дерева «Структур» (ошибка c0e28ac8);
  * - «В фокус» ставит мысль в фокус холста И показывает экран «Карта мыслей»
  *   (общий помощник `focusThoughtOnMap`) — иначе команда с другого экрана
  *   («Структуры», «Хроника», «События») не даёт видимого результата.
@@ -3063,16 +4020,12 @@ async function openThoughtActionsMenu(thought: Thought, anchor: HTMLButtonElemen
     {
       hideOpenCommand: true,
       focusHandler: () => focusOnMapFromMenu(focusThoughtOnMap, thought.id),
-      attachmentHandler: (id) => {
-        // Мысль уже открыта в редакторе: «Добавить вложение» ведёт прямо на её
-        // вкладку «Вложения». Для чужой мысли (или если вкладки нет — например,
-        // редактор показывает связь) открываем её в редакторе, как на холсте.
-        if (id === thought.id && tabButtons.has('attachments')) {
-          activateEditorTab('attachments');
-          return;
-        }
-        openThoughtInEditor(id);
-      },
+      // «Добавить вложение» — та же последовательность, что у всех входов
+      // команды (ошибка c0e28ac8): мысль показывается в редакторе, активна
+      // вкладка «Вложения», открыт диалог добавления. Для уже открытой мысли
+      // это делает no-op-путь `openThoughtInEditor` с опциями.
+      attachmentHandler: (id) =>
+        openThoughtInEditor(id, { tab: 'attachments', attachmentAdd: true }),
     },
   );
 }
@@ -3193,7 +4146,10 @@ function buildThoughtHeaderLoading(thoughtId: string): HTMLElement {
   iconBox.append(svgIcon('loader', 18));
   topRow.append(iconBox);
 
-  const titleArea = fieldTextarea({ extraClass: 'editor-title-input', bare: true }) as HTMLTextAreaElement;
+  const titleArea = fieldTextarea({
+    extraClass: 'editor-title-input',
+    bare: true,
+  }) as HTMLTextAreaElement;
   titleArea.value = t('editor.loading', thoughtId.slice(0, 8));
   titleArea.maxLength = 400;
   titleArea.rows = 1;
@@ -3222,7 +4178,11 @@ function buildLinkHeaderLoading(linkId: string): HTMLElement {
   headerShapeKey = 'link|@loading';
   const box = div('editor-fields');
   const row = div('editor-header-row');
-  const placeholder = el('span', 'muted editor-icon-loading', t('editor.loadingLink', linkId.slice(0, 8)));
+  const placeholder = el(
+    'span',
+    'muted editor-icon-loading',
+    t('editor.loadingLink', linkId.slice(0, 8)),
+  );
   row.append(placeholder);
   box.append(row);
   return box;
@@ -3230,6 +4190,9 @@ function buildLinkHeaderLoading(linkId: string): HTMLElement {
 
 /** Builds the link header form (type + active). */
 function buildLinkHeader(initial: Link): HTMLElement {
+  // Команда «Напоминание» адресует флаг шапки мысли: в редакторе связи его
+  // нет, и прежний адресат не должен пережить смену сущности (задача 8572ef40).
+  headerReminderFlag = null;
   // Same in-place retarget contract as the thought header (task 90b2256e):
   // handlers read the current `link`, `applyLink` mutates values only.
   let link = initial;
@@ -3407,4 +4370,27 @@ export const editorInternals = {
    * перечитывает список. Кнопки вкладок снаружи недоступны.
    */
   activateTab: (id: EditorTabId): void => activateEditorTab(id),
+  /**
+   * Тестовый шов входов «Перейти в комментарий»/«Перейти к дневнику текущей
+   * мысли» (задача fd1ed139): подменяет DOM-корень панели, владельца
+   * отрисованной сущности, хост вкладок и показанную вкладку, не монтируя весь
+   * каркас рабочего стола. `null` — сброс в пустое состояние. Нужен юнит-кейсам
+   * режимных условий входа (скрытый редактор, вкладка без записи
+   * `EDITOR_ACTIVE_TAB`, фокус просмотра/таблицы, несохранённая правка);
+   * реальный путь монтирования проверяет сценарий стенда.
+   */
+  setRevealPanelForTest: (
+    slice: {
+      scrollBox: HTMLElement | null;
+      renderCtx: EditorContext | null;
+      paneHost: HTMLElement | null;
+      shownTab: EditorTabId;
+    } | null,
+  ): void => {
+    if (slice === null) tabEntryMemory.clear();
+    scrollBox = slice?.scrollBox ?? null;
+    renderCtx = slice?.renderCtx ?? null;
+    paneHostEl = slice?.paneHost ?? null;
+    shownTab = slice?.shownTab ?? 'main';
+  },
 };

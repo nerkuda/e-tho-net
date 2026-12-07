@@ -1,0 +1,198 @@
+{
+  "name": "ff179cda-enter-create",
+  "description": "Ошибка ff179cda (0.17.1): Enter в поле значения свойства-связи по набранному имени, для которого живой поиск не даёт вариантов, открывает штатный диалог «Выбрать или создать мысли» с предзаполненным именем; созданная в диалоге мысль попадает в значение поля. Стенд засеивает свойство-связь «Связь ff179cda» (api), добавляет его в карточку мысли через пикер, набирает уникальное имя, ждёт пустой список подсказок, жмёт Enter. До правки Enter не давал реакции (диалог не открывался). После применения диалога проверяется чип в поле и значение свойства на сервере (id созданной мысли резолвится в её имя). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.ff179cda-enter-create.scenario.json",
+  "timeout": 120000,
+  "texts": {
+    "dialogTitle": { "ru": "Выбрать или создать мысли", "en": "Select or create thoughts" }
+  },
+  "steps": [
+    {
+      "name": "seed-link-property",
+      "api": {
+        "name": "seed-link-property",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/properties",
+        "body": {
+          "name": "Связь ff179cda",
+          "value_type": "link",
+          "name_forward": "Связь ff179cda",
+          "name_reverse": "Связь ff179cda обр."
+        },
+        "expression": "data.name"
+      },
+      "expect": "Связь ff179cda"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "editor-tabs-visible",
+      "waitFor": "document.querySelectorAll('.editor-tab').length > 0"
+    },
+    {
+      "name": "open-properties-tab",
+      "probe": "(() => { const tab=[...document.querySelectorAll('.editor-tab')][1]; if(!tab) return 'no-tab'; tab.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "outside-group-expanded",
+      "waitFor": "document.querySelector('.prop-outside-add') !== null && document.querySelector('.properties-outside-body') !== null"
+    },
+    {
+      "name": "outside-badge-loaded",
+      "waitFor": "(() => { const header=document.querySelector('[data-group-id=\"properties.outside\"] > .group-header'); return (header?.querySelector('.ui-badge')?.textContent ?? '') === '(0)'; })()"
+    },
+    {
+      "name": "open-property-picker",
+      "click": ".prop-outside-add"
+    },
+    {
+      "name": "property-picker-visible",
+      "waitFor": "(() => { const grid=document.querySelector('.property-list vaadin-grid'); const items=grid?.items ?? []; return items.length === 2 && items[0].side === 'source' && items[1].side === 'target'; })()"
+    },
+    {
+      "name": "filter-source-side",
+      "click": ".property-list-search"
+    },
+    {
+      "name": "filter-source-side-typed",
+      "text": "Связь ff179cda"
+    },
+    {
+      "name": "filter-source-side-input",
+      "eval": "(() => { document.querySelector('.property-list-search')?.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "source-side-filtered",
+      "waitFor": "(() => { const items=document.querySelector('.property-list vaadin-grid')?.items ?? []; return items.length === 2 && items[0].name === 'Связь ff179cda' && items[0].side === 'source'; })()"
+    },
+    {
+      "name": "focus-picker-grid",
+      "probe": "(() => { const table=document.querySelector('.property-list .ui-table'); table?.focus(); return document.activeElement === table; })()",
+      "expect": true
+    },
+    {
+      "name": "select-source",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "choose-source",
+      "key": "Enter"
+    },
+    {
+      "name": "link-row-appeared",
+      "waitFor": "document.querySelector('.properties-outside-body')?.textContent?.includes('Связь ff179cda') === true"
+    },
+    {
+      "name": "focus-link-input",
+      "probe": "(() => { const row=[...document.querySelectorAll('.properties-outside-body tr')].find((r)=>r.textContent.includes('Связь ff179cda')); const input=row?.querySelector('input.link-value-add'); if(!input) return 'no-input'; input.focus(); return document.activeElement === input ? 'ok' : 'not-focused'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "type-free-name",
+      "text": "Придуманная ff179cda-мысль"
+    },
+    {
+      "name": "type-free-name-input",
+      "eval": "(() => { document.activeElement?.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "no-suggestions",
+      "waitFor": "(async () => { await new Promise((r) => setTimeout(r, 700)); return document.querySelectorAll('.type-combo-item').length === 0; })()"
+    },
+    {
+      "name": "press-enter",
+      "key": "Enter"
+    },
+    {
+      "name": "create-dialog-opened",
+      "waitFor": "document.querySelector('.dialog-title')?.textContent?.trim() === '{{text:dialogTitle}}'"
+    },
+    {
+      "name": "dialog-prefilled",
+      "probe": "(() => { const title=document.querySelector('.dialog-title')?.textContent?.trim() ?? null; const area=document.querySelector('.dialog-body textarea'); return { title, value: area?.value ?? null }; })()",
+      "expect": {
+        "title": "{{text:dialogTitle}}",
+        "value": "Придуманная ff179cda-мысль"
+      }
+    },
+    {
+      "name": "no-chip-before-apply",
+      "probe": "(() => { const row=[...document.querySelectorAll('.properties-outside-body tr')].find((r)=>r.textContent.includes('Связь ff179cda')); const input=row?.querySelector('input.link-value-add'); return { chips: row?.querySelectorAll('.prop-ref-cloud').length ?? -1, input: input?.value ?? null }; })()",
+      "expect": {
+        "chips": 0,
+        "input": ""
+      }
+    },
+    {
+      "name": "thought-not-created-yet",
+      "waitFor": "(async () => { const hits = await window.etn.thoughts.findDuplicates('{{networkId}}', 'Придуманная ff179cda-мысль', [], [], 'search'); return hits.length === 0; })()"
+    },
+    {
+      "name": "apply-dialog",
+      "probe": "(() => { const btn=document.querySelector('.dialog-footer .ui-btn--primary'); if(!btn) return 'no-button'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "dialog-closed",
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+    {
+      "name": "chip-appeared",
+      "waitFor": "document.querySelector('.properties-outside-body')?.textContent?.includes('Придуманная ff179cda-мысль') === true"
+    },
+    {
+      "name": "value-saved-as-thought-link",
+      "waitFor": "(async () => { const vs = await window.etn.properties.get('{{networkId}}', 'thought', '{{thoughtId}}'); const v = vs.find((x) => x.property_name === 'Связь ff179cda' && Array.isArray(x.values)); return v !== undefined && v.values.length === 1 && v.values[0].target_title === 'Придуманная ff179cda-мысль'; })()"
+    },
+    {
+      "name": "field-state",
+      "probe": "(() => { const row=[...document.querySelectorAll('.properties-outside-body tr')].find((r)=>r.textContent.includes('Связь ff179cda')); const chips=[...(row?.querySelectorAll('.prop-ref-cloud') ?? [])].map((c)=>(c.textContent ?? '').replace('✕','').trim()); const input=row?.querySelector('input.link-value-add'); return { chips, input: input?.value ?? null }; })()",
+      "expect": {
+        "chips": ["Придуманная ff179cda-мысль"],
+        "input": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+{
+  "name": "b0a80a89-user-menu-anchor",
+  "description": "Ошибка b0a80a89: меню пользователя и меню «Мыслесеть» открываются у вызвавшей кнопки, а не в стороне. Проба: правый край меню совпадает с правым краем кнопки (align end, допуск 1 px на округление), меню ниже кнопки на зазор 4 px и внутри окна. До фикса координата бралась как rect.right - 200, поэтому правый край уезжал на |ширина меню - 200|. Проверки — по DOM-классам и геометрии, без подписей интерфейса.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": {
+        "expression": "document.querySelector(\"input[placeholder^='http']\") !== null",
+        "frames": 2
+      }
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": {
+        "expression": "document.querySelectorAll('.networks-list .network-item').length > 0",
+        "frames": 2
+      }
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 90000,
+      "waitFor": {
+        "expression": "document.querySelector('.top-right button') !== null && document.querySelector('.toolbar button[data-menu-trigger=\"1\"]') !== null",
+        "frames": 3
+      }
+    },
+    {
+      "name": "open-user-menu",
+      "click": ".top-right button"
+    },
+    {
+      "name": "user-menu-visible",
+      "timeout": 15000,
+      "waitFor": {
+        "expression": "document.querySelector('body > .menu') !== null",
+        "frames": 2
+      }
+    },
+    {
+      "name": "user-menu-geometry",
+      "probe": {
+        "name": "userMenuGeometry",
+        "expression": "(() => { const btn = document.querySelector('.top-right button'); const menu = document.querySelector('body > .menu'); if (btn === null || menu === null) return null; const b = btn.getBoundingClientRect(); const m = menu.getBoundingClientRect(); return { rightDiff: Math.round(Math.abs(m.right - b.right) * 10) / 10, topGap: Math.round(m.top - b.bottom), menuWidth: Math.round(m.width), buttonWidth: Math.round(b.width) }; })()"
+      }
+    },
+    {
+      "name": "user-menu-anchor",
+      "probe": {
+        "name": "userMenuAnchor",
+        "expression": "(() => { const btn = document.querySelector('.top-right button'); const menu = document.querySelector('body > .menu'); if (btn === null || menu === null) return null; const b = btn.getBoundingClientRect(); const m = menu.getBoundingClientRect(); return { rightAligned: Math.abs(m.right - b.right) <= 1, topGap: Math.round(m.top - b.bottom), inWindow: m.right <= window.innerWidth + 1 && m.left >= -1 }; })()"
+      },
+      "expect": {
+        "rightAligned": true,
+        "topGap": 4,
+        "inWindow": true
+      }
+    },
+    {
+      "name": "close-user-menu",
+      "key": "Escape"
+    },
+    {
+      "name": "user-menu-closed",
+      "timeout": 15000,
+      "waitFor": {
+        "expression": "document.querySelector('body > .menu') === null",
+        "frames": 2
+      }
+    },
+    {
+      "name": "open-net-menu",
+      "probe": {
+        "name": "openNetMenu",
+        "expression": "(() => { const list = [...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const btn = list[list.length - 1]; if (btn === undefined) return 'no-trigger'; btn.click(); return 'clicked'; })()"
+      },
+      "expect": "clicked"
+    },
+    {
+      "name": "net-menu-visible",
+      "timeout": 15000,
+      "waitFor": {
+        "expression": "document.querySelector('body > .menu') !== null",
+        "frames": 2
+      }
+    },
+    {
+      "name": "net-menu-geometry",
+      "probe": {
+        "name": "netMenuGeometry",
+        "expression": "(() => { const list = [...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const btn = list[list.length - 1]; const menu = document.querySelector('body > .menu'); if (btn === undefined || menu === null) return null; const b = btn.getBoundingClientRect(); const m = menu.getBoundingClientRect(); return { rightDiff: Math.round(Math.abs(m.right - b.right) * 10) / 10, topGap: Math.round(m.top - b.bottom), menuWidth: Math.round(m.width), buttonWidth: Math.round(b.width) }; })()"
+      }
+    },
+    {
+      "name": "net-menu-anchor",
+      "probe": {
+        "name": "netMenuAnchor",
+        "expression": "(() => { const list = [...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const btn = list[list.length - 1]; const menu = document.querySelector('body > .menu'); if (btn === undefined || menu === null) return null; const b = btn.getBoundingClientRect(); const m = menu.getBoundingClientRect(); return { rightAligned: Math.abs(m.right - b.right) <= 1, topGap: Math.round(m.top - b.bottom), inWindow: m.right <= window.innerWidth + 1 && m.left >= -1 }; })()"
+      },
+      "expect": {
+        "rightAligned": true,
+        "topGap": 4,
+        "inWindow": true
+      }
+    }
+  ]
+}

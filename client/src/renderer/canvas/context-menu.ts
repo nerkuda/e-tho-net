@@ -52,15 +52,21 @@ import {
   showMenuAt,
   type MenuItem,
 } from '../lib/menu.js';
+import { setMenuAddressee } from '../lib/menu-addressee.js';
 import { notice } from '../lib/notice.js';
 import { isPinned, togglePinned } from '../pinned/pins.js';
-import { reflectLinkUpdate, reflectThoughtUpdate } from '../editor/editor.js';
+import {
+  openThoughtInEditor,
+  reflectLinkUpdate,
+  reflectThoughtUpdate,
+} from '../editor/editor.js';
 import { applyCommentTemplateIfEmpty } from '../lib/comment-template.js';
 import { errText } from '../lib/dom.js';
 import { showExportEtnxDialog } from '../import-export/export-dialog.js';
 import { showImportEtnxDialog } from '../import-export/import-dialog.js';
 import { openLinkDeleteDialog, openThoughtDeleteDialog } from '../trash.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
+import { setZoneOrderExplicit } from '../lib/layer-resync.js';
 import { openThoughtMergeDialog } from '../screens/layer-thought-merge.js';
 
 /** Run an `.etnx` export for a single thought (phase P, task P7). The polling
@@ -302,7 +308,12 @@ export interface ThoughtMenuOptions {
   hideSelectionCommand?: boolean;
   /** Куда открывать мысль вне холста. Без обработчика — фокус холста. */
   openHandler?: (id: string) => void;
-  /** Куда ведёт «Добавить вложение» (редактор: вкладка «Вложения» мысли). */
+  /**
+   * Переопределить назначение «Добавить вложение». По умолчанию команда ведёт
+   * единой последовательностью (ошибка c0e28ac8): мысль открывается или
+   * показывается в редакторе, активна вкладка «Вложения», открыт диалог
+   * добавления. Свой обработчик нужен только контексту с особым назначением.
+   */
   attachmentHandler?: (id: string) => void;
   findOnMapHandler?: (id: string) => void;
   /**
@@ -344,6 +355,9 @@ export function showThoughtContextMenu(
   const networkId = store.state.networkId;
   if (networkId === null) return;
   showMenuAt(event.clientX, event.clientY, buildThoughtMenuItems(networkId, target, opts));
+  // Мысль под меню становится адресатом команд реестра, пока меню открыто
+  // (ошибка 2029119a, требование 3cc99fb8): сочетание и пункт — на одну мысль.
+  setMenuAddressee(target.id);
 }
 
 /**
@@ -361,6 +375,8 @@ export function showThoughtMenuUnder(
   if (networkId === null) return;
   const rect = anchor.getBoundingClientRect();
   showMenuAt(rect.left, rect.bottom + 2, buildThoughtMenuItems(networkId, target, opts));
+  // Тот же адресат, что у меню по правому клику (ошибка 2029119a).
+  setMenuAddressee(target.id);
 }
 
 /** Родитель-якорь «налево (родственник)»: id и имя для подписи диалога. */
@@ -549,11 +565,17 @@ export function buildThoughtMenuItems(
       ? []
       : [
           menuSubmenu(t('addDialog.applyLabel.add'), [
-            menuAction(t('contextMenu.upParent'), () =>
-              openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'parent' }),
+            menuAction(
+              t('contextMenu.upParent'),
+              () =>
+                openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'parent' }),
+              { actionId: 'thought.addParent' },
             ),
-            menuAction(t('contextMenu.downChild'), () =>
-              openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'child' }),
+            menuAction(
+              t('contextMenu.downChild'),
+              () =>
+                openAddDialog({ anchorId: target.id, anchorTitle: target.title, direction: 'child' }),
+              { actionId: 'thought.addChild' },
             ),
             menuAction(
               t('contextMenu.leftSibling'),
@@ -570,7 +592,11 @@ export function buildThoughtMenuItems(
             ),
           ]),
         ]),
-    menuAction(t('contextMenu.editActive'), () => void toggleActive(networkId, target.id)),
+    menuAction(
+      t('contextMenu.editActive'),
+      () => void toggleThoughtActive(networkId, target.id),
+      { actionId: 'thought.toggleActive' },
+    ),
     // Submenu is enabled only while the zone is sorted «ручной» (08-ui-spec.md
     // §2.7). Siblings never accept manual order (§6.2); for parents/children
     // each row self-gates on its own position condition so the user gets a
@@ -601,20 +627,34 @@ export function buildThoughtMenuItems(
       ],
       { disabled: !canReorder },
     ),
-    menuAction(t('contextMenu.editType'), () => void pickTypeForThought(networkId, target.id)),
-    menuAction(t('contextMenu.editIcon'), () => void changeIcon(networkId, target.id)),
-    // In the structures view (L15) both commands open the editor without
-    // switching the canvas focus; on the canvas they focus the thought.
-    // В редакторе мысль уже открыта — контекст ведёт на вкладку «Вложения».
-    menuAction(t('contextMenu.addAttachment'), () => {
-      if (opts.attachmentHandler !== undefined) opts.attachmentHandler(target.id);
-      else if (opts.openHandler !== undefined) opts.openHandler(target.id);
-      else focusFromUi(target.id);
-    }),
+    menuAction(
+      t('contextMenu.editType'),
+      () => void pickTypeForThought(networkId, target.id),
+      { actionId: 'thought.changeType' },
+    ),
+    menuAction(
+      t('contextMenu.editIcon'),
+      () => void changeThoughtIcon(networkId, target.id),
+      { actionId: 'thought.changeIcon' },
+    ),
+    // «Добавить вложение» — единая последовательность для всех входов команды
+    // (ошибка c0e28ac8): мысль открывается/показывается в редакторе, активна
+    // вкладка «Вложения», открыт диалог добавления. Прежние ветки «только фокус»
+    // и «открыть без вкладки» давали разные результаты на разных поверхностях.
+    menuAction(
+      t('contextMenu.addAttachment'),
+      () => {
+        if (opts.attachmentHandler !== undefined) opts.attachmentHandler(target.id);
+        else openThoughtInEditor(target.id, { tab: 'attachments', attachmentAdd: true });
+      },
+      { actionId: 'thought.addAttachment' },
+    ),
     MENU_SEPARATOR,
     ...(opts.hideOpenCommand === true
       ? []
       : [
+          // In the structures view (L15) this command opens the editor without
+          // switching the canvas focus; on the canvas it focuses the thought.
           menuAction(opts.openLabel ?? t('contextMenu.openEditor'), () => {
             if (opts.openHandler !== undefined) opts.openHandler(target.id);
             else focusFromUi(target.id);
@@ -628,30 +668,31 @@ export function buildThoughtMenuItems(
     // entity_id. Формулировка пункта — заказчика (ошибка 56ab2902):
     // «Смотреть события», строка только из словаря. Lazy import: active-view
     // уже тянет activity, обратный статический импорт замкнул бы цикл.
-    menuAction(t('thoughtMenu.activityForEntity'), () => {
-      void (async () => {
-        const { showActivityForEntity } = await import('../screens/activity/activity.js');
-        // Сначала отложенный фильтр, потом переключение вида: инициализация
-        // ленты иначе успела бы перезаписать его сохранённым снимком.
-        showActivityForEntity(target.id, target.title);
-        const { setActiveView } = await import('../screens/active-view.js');
-        setActiveView('activity');
-      })();
-    }),
+    menuAction(
+      t('thoughtMenu.activityForEntity'),
+      () => void showThoughtEvents(target.id, target.title),
+      { actionId: 'thought.showEvents' },
+    ),
     menuAction(t('contextMenu.export'), () => void exportSingleThought(networkId, target.id)),
     menuAction(t('contextMenu.import'), () => void importToThought(networkId, target.id)),
     ...(opts.findOnMapHandler !== undefined
       ? [
           // Structures-only command (L23, 08-ui-spec.md §15.8): jump to the
           // map view with this thought focused.
-          menuAction(t('contextMenu.findMapThoughts'), () => opts.findOnMapHandler?.(target.id)),
+          menuAction(
+            t('contextMenu.findMapThoughts'),
+            () => opts.findOnMapHandler?.(target.id),
+            { actionId: 'thought.findOnMap' },
+          ),
         ]
       : []),
     // Pinned-thoughts command (L18, 08-ui-spec.md §16): available in every
     // thought menu — the canvas, the selection panel, the structures tree,
     // the history chips and the pinned panel itself.
-    menuAction(isPinned(target.id) ? t('contextMenu.unpinThought') : t('contextMenu.pinThought'), () =>
-      void togglePinned(target.id),
+    menuAction(
+      isPinned(target.id) ? t('contextMenu.unpinThought') : t('contextMenu.pinThought'),
+      () => void togglePinned(target.id),
+      { actionId: 'thought.togglePinned' },
     ),
     ...selectionItem,
     menuAction(t('listActions.copy'), () => void copyThought(target, networkId)),
@@ -681,7 +722,7 @@ export function buildThoughtMenuItems(
     menuAction(
       trashed ? t('contextMenu.deleteRestore') : t('actions.delete'),
       () => void deleteThought(networkId, target),
-      { danger: true },
+      { danger: true, actionId: 'thought.delete' },
     ),
   ];
 }
@@ -696,7 +737,7 @@ const CLEAR_TYPE_ID = '\u0000clear';
  * «Изменить тип»: одиночный выбор типа общим пикером (значки, цвета,
  * иерархия с раскрытием, живой поиск) плюс строка «Без типа» — снять тип.
  */
-async function pickTypeForThought(networkId: string, thoughtId: string): Promise<void> {
+export async function pickTypeForThought(networkId: string, thoughtId: string): Promise<void> {
   const picked = await pickEntitiesModal({
     networkId,
     kind: 'thought-types',
@@ -717,8 +758,8 @@ async function pickTypeForThought(networkId: string, thoughtId: string): Promise
   await changeType(networkId, thoughtId, id === CLEAR_TYPE_ID ? null : id);
 }
 
-/** Toggles the active flag. */
-async function toggleActive(networkId: string, id: string): Promise<void> {
+/** Toggles the active flag. Публичная команда: её же исполняет реестр (палитра). */
+export async function toggleThoughtActive(networkId: string, id: string): Promise<void> {
   try {
     const thought = await etn.thoughts.get(networkId, id);
     if (thought.is_protected && thought.is_root) {
@@ -755,8 +796,11 @@ async function changeType(networkId: string, id: string, typeId: string | null):
   }
 }
 
-/** Prompts for a new emoji icon. */
-async function changeIcon(networkId: string, id: string): Promise<void> {
+/**
+ * Prompts for a new emoji icon. Публичная команда: её же исполняет реестр
+ * действий (палитра команд).
+ */
+export async function changeThoughtIcon(networkId: string, id: string): Promise<void> {
   const current = await etn.thoughts.get(networkId, id).catch(() => null);
   const value = await promptDialog(t('contextMenu.editIcon'), t('contextMenu.emodzi'), current?.icon ?? '');
   if (value === null) return;
@@ -911,6 +955,20 @@ export async function deleteThought(
 }
 
 /**
+ * «Смотреть события»: переход в ленту «События» с отбором по сущности
+ * (сценарий 7a1a354b, шаг 3). Публичная команда — её же исполняет реестр
+ * действий (палитра команд).
+ */
+export async function showThoughtEvents(id: string, title: string): Promise<void> {
+  const { showActivityForEntity } = await import('../screens/activity/activity.js');
+  // Сначала отложенный фильтр, потом переключение вида: инициализация ленты
+  // иначе успела бы перезаписать его сохранённым снимком.
+  showActivityForEntity(id, title);
+  const { setActiveView } = await import('../screens/active-view.js');
+  setActiveView('activity');
+}
+
+/**
  * Moves a thought to the given slot in its zone's manual order
  * (08-ui-spec.md §2.6, §2.7). Called by the «Изменить порядок» submenu rows
  * for the four actions — make-first, shift-back, shift-forward, make-last —
@@ -935,7 +993,9 @@ async function moveInZone(
   ids.splice(index, 1);
   ids.splice(clamped, 0, id);
   try {
-    await etn.thoughts.setFocusOrder(networkId, focus.focused.id, { dir, ordered_ids: ids });
+    // Точка согласования порядка зоны (`lib/layer-resync.ts`, ошибка 9f2bbf95):
+    // явная перестановка не должна быть перезаписана отложенной инициализацией.
+    await setZoneOrderExplicit(networkId, focus.focused.id, dir, ids);
     await etn.thoughts.setFocusPreferences(networkId, focus.focused.id, {
       dir,
       sort: 'manual',
@@ -1055,10 +1115,9 @@ async function setZoneSort(
     if (sort === 'manual' && (dir === 'parents' || dir === 'children')) {
       const currentOrder = store.state.zoneOrder[dir];
       if (currentOrder.length > 0) {
-        await etn.thoughts.setFocusOrder(networkId, focusId, {
-          dir,
-          ordered_ids: currentOrder,
-        });
+        // Та же точка согласования, что у явных перестановок: порядок зоны
+        // пишется через очередь (`lib/layer-resync.ts`, ошибка 9f2bbf95).
+        await setZoneOrderExplicit(networkId, focusId, dir, currentOrder);
       }
     }
     await etn.thoughts.setFocusPreferences(networkId, focusId, {
@@ -1131,7 +1190,8 @@ async function commitOrder(dir: OrderableDir, ids: string[]): Promise<void> {
   const focus = store.state.focus;
   if (focus === null) return;
   try {
-    await etn.thoughts.setFocusOrder(networkId, focus.focused.id, { dir, ordered_ids: ids });
+    // Порядок зоны — через общую очередь записей (ошибка 9f2bbf95).
+    await setZoneOrderExplicit(networkId, focus.focused.id, dir, ids);
     await etn.thoughts.setFocusPreferences(networkId, focus.focused.id, {
       dir,
       sort: 'manual',

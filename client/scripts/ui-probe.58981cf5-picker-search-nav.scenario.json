@@ -102,6 +102,50 @@
    "click": ".property-list-search"
   },
   {
+   "name": "picker-end-from-search",
+   "key": "End"
+  },
+  {
+   "name": "picker-end-selected",
+   "probe": "(() => { const grid=document.querySelector('.property-list vaadin-grid'); return { activeName: grid && grid.activeItem ? grid.activeItem.name : null }; })()",
+   "expect": {
+    "activeName": "Приоритет"
+   }
+  },
+  {
+   "name": "picker-home-from-search",
+   "key": "Home"
+  },
+  {
+   "name": "picker-home-selected",
+   "probe": "(() => { const grid=document.querySelector('.property-list vaadin-grid'); return { activeName: grid && grid.activeItem ? grid.activeItem.name : null }; })()",
+   "expect": {
+    "activeName": "Заметка"
+   }
+  },
+  {
+   "name": "picker-pagedown-from-search",
+   "key": "PageDown"
+  },
+  {
+   "name": "picker-pagedown-selected",
+   "probe": "(() => { const grid=document.querySelector('.property-list vaadin-grid'); return { activeName: grid && grid.activeItem ? grid.activeItem.name : null }; })()",
+   "expect": {
+    "activeName": "Приоритет"
+   }
+  },
+  {
+   "name": "picker-pageup-from-search",
+   "key": "PageUp"
+  },
+  {
+   "name": "picker-pageup-selected",
+   "probe": "(() => { const grid=document.querySelector('.property-list vaadin-grid'); return { activeName: grid && grid.activeItem ? grid.activeItem.name : null }; })()",
+   "expect": {
+    "activeName": "Заметка"
+   }
+  },
+  {
    "name": "picker-search-type",
    "text": "Приоритет"
   },
@@ -150,11 +194,15 @@
    "timeout": 20000
   },
   {
-   "name": "picker-active-is-table",
-   "probe": "(() => { const a=document.activeElement; return { isTable: !!(a && a.classList && a.classList.contains('ui-table')) }; })()",
+   "name": "picker-active-is-search",
+   "probe": "(() => { const a=document.activeElement; return { isSearch: !!(a && a.classList && a.classList.contains('property-list-search')) }; })()",
    "expect": {
-    "isTable": true
+    "isSearch": true
    }
+  },
+  {
+   "name": "picker-focus-table",
+   "eval": "(() => { const t=document.querySelector('.property-list .ui-table'); if (!t) return false; t.focus(); return document.activeElement === t; })()"
   },
   {
    "name": "picker-table-arrow",

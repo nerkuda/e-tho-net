@@ -18,6 +18,7 @@
 import { EditorView } from '@codemirror/view';
 import type { Attachment, Comment, MentionsScanThought } from '@etn/shared';
 import {
+  MD_SOURCE_START_ATTR,
   parseTransclusions,
   renderMarkdown,
   sourceOffsetFromCaret,
@@ -52,7 +53,11 @@ import {
   MENU_SEPARATOR,
   type MenuItem,
 } from '../lib/menu.js';
-import { pushKeyOverlay, type KeyOverlayHandle } from '../lib/keymap.js';
+import {
+  actionEventMatches,
+  pushKeyOverlay,
+  type KeyOverlayHandle,
+} from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { isInsidePopover, watchOutsideTap } from '../lib/ui/popover.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
@@ -62,6 +67,8 @@ import {
   buildCommentToolbar,
   createCommentModeActions,
   enterCommentEdit,
+  pushCommentCommandHost,
+  registerCommentActions,
   type CommentCommandHost,
 } from './comment-commands.js';
 import { commentFieldKeymapExtension } from './comment-format.js';
@@ -70,6 +77,7 @@ import { showInsertImageDialog, type InsertResourceResult } from './insert-image
 import {
   collapseScopeExtension,
   commentCollapseExtension,
+  commentViewSectionAt,
   createCommentCollapseState,
   decorateCommentView,
   transclusionCollapseOwnerKey,
@@ -102,13 +110,16 @@ import {
 } from './transclusion.js';
 import { NestedEditorStore, blockEditorStoreFacet } from './transclusion-nested.js';
 import { resolveWikiLinksInDom } from './wiki-link-resolver.js';
+import { wireWikiLinkKeys } from './wiki-link.js';
 import {
   buildCommentPasteLinks,
   getClipboard,
   systemClipboardMatchesText,
 } from '../canvas/clipboard.js';
 import { store } from '../state.js';
-import { wireMdZoomWheel } from './md-zoom.js';
+import { applyMdZoomAction, persistMdZoom, wireMdZoomWheel } from './md-zoom.js';
+import { bindFocusKeyContext } from './field-keys.js';
+import { MARKDOWN_ZOOM_SCOPE } from '../lib/action-registry.js';
 
 /** Owner entity for pasted-image attachments ('thought' | 'link' | 'publication'). */
 export interface AttachmentsOwner {
@@ -151,6 +162,13 @@ interface MarkdownFieldHandle {
    * если поле не в правке.
    */
   cancel(): void;
+  /**
+   * Переводит DOM-фокус в редактор УЖЕ ОТКРЫТОЙ правки, не двигая каретку и не
+   * коммитя текст: вход «Перейти в комментарий», когда поле уже правится
+   * (задача fd1ed139, п. 3 DoD). `false` — поле не в правке, фокусировать
+   * нечего.
+   */
+  focusEditor(): boolean;
   /**
    * Записывает правку и возвращает просмотр (Ctrl+Enter/«Записать» из группы
    * единой правки, когда жест пришёл из заголовка). Ничего не делает, если поле
@@ -583,6 +601,124 @@ export function isBlankViewSelection(view: HTMLElement): boolean {
 }
 
 /**
+ * Начало НЕПУСТОГО текстового выделения просмотра (задача 155b521c,
+ * требование 219fbabf): при выделении через несколько разделов действия идут
+ * на раздел в начале. Пустое, пробельное или внешнее выделение считается
+ * отсутствующим — `null`. Сравнение концов — по порядку документа; шим без
+ * `compareDocumentPosition` оставляет якорь выделения.
+ */
+export function commentViewSelectionStart(view: HTMLElement): Node | null {
+  const doc = (view.ownerDocument ?? (globalThis as { document?: Document }).document) as
+    | Document
+    | undefined;
+  const selection = doc?.getSelection?.() ?? null;
+  if (selection === null || selection.rangeCount === 0) return null;
+  if (isBlankViewSelection(view)) return null;
+  const anchor = selection.anchorNode;
+  const focus = selection.focusNode;
+  if (anchor === null || focus === null) return null;
+  if (!view.contains(anchor) || !view.contains(focus)) return null;
+  if (anchor === focus) return anchor;
+  const cmp = (anchor as unknown as { compareDocumentPosition?: (other: Node) => number })
+    .compareDocumentPosition;
+  const position = typeof cmp === 'function' ? cmp.call(anchor, focus) : 0;
+  // DOCUMENT_POSITION_FOLLOWING (4): focus идёт после anchor — начало у anchor.
+  return (position & 4) !== 0 ? anchor : focus;
+}
+
+/** Верхний/самый внешний блок трансклюзии для узла просмотра; `null` — вне блоков. */
+function outermostTransclusionElement(node: Node | null): HTMLElement | null {
+  if (node === null) return null;
+  const start =
+    node.nodeType === 1 ? (node as HTMLElement) : (node.parentElement as HTMLElement | null);
+  if (start === null) return null;
+  let outer: HTMLElement | null = null;
+  let current: HTMLElement | null = start;
+  while (current !== null) {
+    if (typeof current.classList?.contains === 'function' && current.classList.contains(TRANSCLUSION_BLOCK_CLASS)) {
+      outer = current;
+    }
+    current = current.parentElement ?? null;
+  }
+  return outer;
+}
+
+/**
+ * Первый видимый блок просмотра (задача 155b521c, требование 2d32fa15): блок,
+ * верхняя граница которого попадает в видимую часть поля; поле не видно или не
+ * прокручено — первый блок. Блоки — элементы разметки единого рендерера
+ * `data-md-start`; вложенный блок трансклюзии считается своим внешним блоком
+ * (ошибка 23570aef) — вызывающий поднимается к нему сам. `null` — блоков нет
+ * (пустой комментарий/плейсхолдер).
+ */
+export function firstVisibleCommentBlock(view: HTMLElement): HTMLElement | null {
+  const blocks = Array.from(
+    view.querySelectorAll<HTMLElement>(`[${MD_SOURCE_START_ATTR}]`),
+  );
+  const first = blocks[0] ?? null;
+  if (first === null) return null;
+  const rect = view.getBoundingClientRect();
+  if (rect.height <= 0) return first;
+  const win = (globalThis as { window?: { innerHeight?: number } }).window;
+  const viewport = typeof win?.innerHeight === 'number' ? win.innerHeight : 0;
+  const visibleTop = Math.max(rect.top, 0);
+  const visibleBottom = Math.min(
+    rect.top + rect.height,
+    viewport > 0 ? viewport : rect.top + rect.height,
+  );
+  if (visibleBottom <= visibleTop) return first;
+  for (const block of blocks) {
+    const top = block.getBoundingClientRect().top;
+    if (top >= visibleTop && top < visibleBottom) return block;
+  }
+  return first;
+}
+
+/**
+ * Узел-каретка просмотра для Ctrl+↑/↓: начало непустого выделения; без
+ * выделения — первый видимый блок (вложенная трансклюзия — её внешний блок).
+ * `null` — ни выделения, ни блоков: раздел не определяется.
+ */
+export function commentViewSectionPoint(view: HTMLElement): Node | null {
+  const start = commentViewSelectionStart(view);
+  if (start !== null) return start;
+  const block = firstVisibleCommentBlock(view);
+  if (block === null) return null;
+  return outermostTransclusionElement(block) ?? block;
+}
+
+/**
+ * Позиция входа F2 «Правка на той же позиции» (требование 2d32fa15): непустое
+ * выделение — диапазон исходника через `sourceMap`/`viewMap`; иначе первый
+ * видимый блок — схлопнутая каретка на его позиции. Вложенный блок
+ * трансклюзии даёт позицию ВНЕШНЕЙ ссылки в `md` (ошибка 23570aef). `undefined`
+ * — позиции нет (пустой комментарий, разметки нет): поле входит в правку
+ * прежним запасным путём (каретка в конец).
+ */
+export function commentViewEntrySelection(
+  view: HTMLElement,
+  viewMap: ViewOffsetMap | null,
+  md: string,
+): MdSourceSelection | undefined {
+  if (commentViewSelectionStart(view) !== null) {
+    const range = viewSelectionToSourceRange(view, viewMap);
+    if (range !== undefined) return range;
+  }
+  const block = firstVisibleCommentBlock(view);
+  if (block === null) return undefined;
+  const outer = outermostTransclusionElement(block);
+  if (outer !== null) {
+    const refStart = outerRefStartFromDom(outer, md);
+    return refStart === null ? undefined : { anchor: refStart, head: refStart };
+  }
+  const raw = block.getAttribute(MD_SOURCE_START_ATTR);
+  const start = raw === null ? Number.NaN : Number.parseInt(raw, 10);
+  if (!Number.isFinite(start)) return undefined;
+  const source = viewMap === null ? start : mapViewOffsetToSource(viewMap, start);
+  return source === null ? undefined : { anchor: source, head: source };
+}
+
+/**
  * Узлы выделения документа просмотра, оба конца которого внутри поля.
  * `null` — выделения нет или оно выходит за пределы поля.
  */
@@ -824,6 +960,21 @@ export function createMarkdownField(opts: {
    */
   placeholder?: string;
   /**
+   * Доступное имя ПРОСМОТРА поля (задача fd1ed139, п. 4 DoD). Задаётся только
+   * полю постоянного комментария: переход «Перейти в комментарий» делает
+   * просмотр текущим элементом, и экранный диктор обязан назвать поле. Прочие
+   * потребители фабрики (сводка публикации, просмотр вложения, записи дневника)
+   * имени не получают — «Текст комментария» для них неверен.
+   */
+  viewAriaLabel?: string;
+  /**
+   * Просмотр — остановка Tab (требование c3aeba74, задача d4286655). Задаётся
+   * только полю постоянного комментария панели редактора: его просмотр входит в
+   * Tab-обход вкладки. Прочие поля остаются фокусируемыми по клику и
+   * программно, но не удлиняют Tab-обход (прежнее поведение фабрики).
+   */
+  viewTabStop?: boolean;
+  /**
    * Контекст владельца строк для тихой подсказки задачи (ошибка f720cfff, ТЗ
    * 2026-11-17 пункт A): хроно-вкладка записи и карточка Дневника передают
    * период записи (`owner: 'chronological'`), постоянный комментарий мысли —
@@ -840,6 +991,30 @@ export function createMarkdownField(opts: {
    */
   sourceMapView?: boolean;
   minRows?: number;
+  /**
+   * Жесты выхода из правки из реестра действий (задача cd8aac0d): id записей
+   * «сохранить»/«отменить» и обработчики. Нажатие сверяется с ДЕЙСТВУЮЩИМ
+   * сочетанием записи, поэтому пользовательское переопределение доходит до поля
+   * и во время правки, а прежнее сочетание перестаёт срабатывать. Не задано —
+   * статические `Escape`/`Mod-Enter` поля (прочие markdown-поля); поле
+   * комментария получает свои записи неявно (область `comment-field`).
+   *
+   * Поле с этой опцией в область `comment-field` НЕ входит: жесты его выхода —
+   * переданные записи. Иначе умолчания `comment.save`/`comment.cancel` (их
+   * контекст лежит выше в стеке) перехватывали бы прежние `Ctrl+Enter`/`Esc`
+   * даже после переопределения записей поля (блокер приёмки cd8aac0d).
+   * Хост команд (тулбар, поиск, кнопки режима) остаётся активным.
+   */
+  exitGestures?: {
+    /** Запись реестра «сохранить правку» (`comment.save`, `task-row.save`). */
+    saveActionId: string;
+    /** Запись реестра «отменить правку» (`comment.cancel`, `task-row.cancel`). */
+    cancelActionId: string;
+    /** Сохранить правку (вместо выхода в просмотр по умолчанию). */
+    onSave: () => void;
+    /** Отменить правку; по умолчанию — `finishEdit(true)`. */
+    onCancel?: () => void;
+  };
   /**
    * Узлы, удерживающие правку ГРУППЫ, а не только самого поля (ТП «Дневник без
    * псевдослота»): общий контроллер единой правки передаёт сюда карточку/
@@ -867,10 +1042,16 @@ export function createMarkdownField(opts: {
     registerCommentField(root, { getCommentId: opts.commentContext.getCommentId });
   }
   const view = div('md-field-view comment-view');
-  // Просмотр фокусируем по клику (но не добавляем в порядок табуляции): поле —
-  // текущий элемент для сочетаний, поэтому Ctrl+F открывает поиск и в
-  // просмотре (элемент b8eabc22, требование d72ea6eb).
-  view.tabIndex = -1;
+  // Просмотр фокусируем по клику; в Tab-обход входит только поле постоянного
+  // комментария, которому владелец явно назначил остановку (требование
+  // c3aeba74, задача d4286655): поле — текущий элемент для сочетаний, поэтому
+  // Ctrl+F открывает поиск и в просмотре (элемент b8eabc22, требование
+  // d72ea6eb). Доступное имя ставит только владелец, которому оно подходит
+  // (поле постоянного комментария): переход «Перейти в комментарий» делает
+  // просмотр текущим элементом, и экранный диктор обязан назвать поле (задача
+  // fd1ed139, п. 4 DoD).
+  view.tabIndex = opts.viewTabStop === true ? 0 : -1;
+  if (opts.viewAriaLabel !== undefined) view.setAttribute('aria-label', opts.viewAriaLabel);
   const area = div('md-field-area');
   area.tabIndex = -1;
   area.setAttribute('aria-label', t('markdownField.textKommentariya'));
@@ -988,6 +1169,25 @@ export function createMarkdownField(opts: {
     );
 
   /**
+   * Ctrl+↑/↓ в ПРОСМОТРЕ (задача 155b521c, требование 219fbabf): раздел под
+   * кареткой просмотра переключается в том же состоянии `comment-collapse`,
+   * что и кнопка-индикатор; повторное нажатие идемпотентно. `false` — раздела
+   * нет (текст до первого заголовка, пустой комментарий): событие не
+   * перехватывается. В правке сюда не приходим — там CM6-путь
+   * `toggleCollapseAtCaret` под кареткой редактора.
+   */
+  const toggleCommentViewSection = (mode: 'fold' | 'unfold'): boolean => {
+    const section = commentViewSectionAt(view, commentViewSectionPoint(view));
+    if (section === null) return false;
+    const next = mode === 'fold';
+    if (section.state.isCollapsed(section.id) !== next) {
+      section.state.setCollapsed(section.id, next);
+      decorateCommentView(view, collapseState, collapseScopeFor);
+    }
+    return true;
+  };
+
+  /**
    * Панель поиска и замены поля (0.12.1, задача 045f98db): открывается по
    * Ctrl+F и в просмотре, и в правке, замена — только в правке.
    */
@@ -1003,6 +1203,80 @@ export function createMarkdownField(opts: {
   });
 
   /**
+   * Снимок прокрутки просмотра на входе в правку и флаг возврата (задача
+   * 155b521c, требование b8a8420f): после Ctrl+Enter/Esc просмотр обязан
+   * остаться на той же экранной позиции, фокус — в поле просмотра, без
+   * программного выделения. Клик вне поля (явный жест выхода) фокус не
+   * возвращает — флаг ставит только `finishEdit`.
+   */
+  let editScrollSnapshot: { element: HTMLElement; top: number } | null = null;
+  let restoreViewAfterEdit = false;
+
+  /** Скроллер просмотра: сам `.md-field-view` в fill-оболочке либо предок. */
+  const captureViewScroll = (): { element: HTMLElement; top: number } => {
+    let node: HTMLElement | null = view;
+    while (node !== null) {
+      const computed = (globalThis as { getComputedStyle?: (el: Element) => CSSStyleDeclaration })
+        .getComputedStyle;
+      const overflow = computed === undefined ? '' : computed(node).overflowY;
+      if (
+        (overflow === 'auto' || overflow === 'scroll') &&
+        node.scrollHeight > node.clientHeight
+      ) {
+        return { element: node, top: node.scrollTop };
+      }
+      node = node.parentElement;
+    }
+    return { element: view, top: view.scrollTop };
+  };
+
+  /**
+   * Снимает выделение, оставшееся в скрытой области правки. CodeMirror после
+   * `applyEdit` (Tab/Shift+Tab) оставляет выделение на изменённой строке; после
+   * `showView` область скрыта, но `window.getSelection()` продолжает указывать
+   * внутрь неё — возврат в просмотр обязан не оставлять программного выделения
+   * (требование b8a8420f). Чужое выделение вне поля не трогаем.
+   */
+  const clearFieldSelection = (): void => {
+    const doc = (globalThis as { document?: Document }).document;
+    const selection = doc?.getSelection?.() ?? null;
+    if (selection === null || selection.rangeCount === 0) return;
+    const anchor = selection.anchorNode;
+    if (anchor !== null && root.contains(anchor)) selection.removeAllRanges();
+  };
+
+  /**
+   * Переводит фокус в просмотр без программного выделения и без прокрутки.
+   * `preventScroll` обязателен: позицию восстанавливает снимок, а фокус иначе
+   * подтянул бы поле к началу.
+   */
+  const focusViewElement = (): void => {
+    clearFieldSelection();
+    const target = view as HTMLElement & { focus?: (options?: FocusOptions) => void };
+    if (typeof target.focus !== 'function') return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
+    }
+  };
+
+  /**
+   * Возвращает прокрутку просмотра и фокус в поле (без выделения) после
+   * перерисовки `paintView`. Только поле комментария: прочие markdown-поля
+   * жест выхода не меняют.
+   */
+  const applyViewRestore = (): void => {
+    if (!restoreViewAfterEdit) return;
+    restoreViewAfterEdit = false;
+    if (opts.commentContext === undefined) return;
+    const snapshot = editScrollSnapshot;
+    editScrollSnapshot = null;
+    if (snapshot !== null) snapshot.element.scrollTop = snapshot.top;
+    focusViewElement();
+  };
+
+  /**
    * Явный выход из правки — Ctrl+Enter, кнопка «Записать», Esc (в т.ч. из
    * вложенного блока). Единое правило (ошибки `ea9c76d3`/`e2c6c66c`/`0cb75868`):
    * решение о коммите принимается ЗДЕСЬ, а не по `focusout`; `blur()` только
@@ -1011,9 +1285,32 @@ export function createMarkdownField(opts: {
    */
   const finishEdit = (cancel: boolean): void => {
     cancelled = cancel;
+    restoreViewAfterEdit = true;
     commitOrRevert();
     editor?.blur();
+    // `blur()` редактора снимает фокус в body ПОСЛЕ `applyViewRestore`:
+    // `commitOrRevert` уже вернул фокус в просмотр, но `contentDOM.blur()`
+    // обнуляет `activeElement`. Поэтому фокус в поле возвращается ещё раз —
+    // уже после отпускания редактора (требование b8a8420f).
+    if (!editing && opts.commentContext !== undefined) focusViewElement();
   };
+
+  /**
+   * Жесты выхода из правки по реестру действий (задача cd8aac0d). Поле
+   * комментария получает записи области `comment-field` неявно (её контекст
+   * активен при правке), строка задачи передаёт записи области `task-row`
+   * опцией. Без опции и без контекста комментария — статические жесты CM6
+   * (прочие markdown-поля).
+   */
+  const exitGestures: NonNullable<typeof opts.exitGestures> | null =
+    opts.exitGestures ??
+    (opts.commentContext !== undefined
+      ? {
+          saveActionId: 'comment.save',
+          cancelActionId: 'comment.cancel',
+          onSave: () => finishEdit(false),
+        }
+      : null);
 
   /**
    * Хост команд поля (ТП1 «Команды редактирования комментария», задача
@@ -1072,20 +1369,42 @@ export function createMarkdownField(opts: {
       }
       if (command === 'comment.findNext') return search.next();
       if (command === 'comment.findPrevious') return search.previous();
-      if (command === 'comment.edit') {
-        // Вход в правку кнопкой под полем — тот же путь, что и двойной клик
-        // (элемент a0e5bc2e). Действует в просмотре; в правке не нужен.
+      // Ctrl+↑/↓ в просмотре (задача 155b521c, требование 219fbabf): сворачивают
+      // и разворачивают раздел под кареткой просмотра. В правке — не наша ветка:
+      // CM6-путь `comment.fold`/`comment.unfold` действует под кареткой редактора.
+      if (command === 'comment.fold') {
         if (editing) return false;
-        showEdit();
+        return toggleCommentViewSection('fold');
+      }
+      if (command === 'comment.unfold') {
+        if (editing) return false;
+        return toggleCommentViewSection('unfold');
+      }
+      if (command === 'comment.edit') {
+        // Вход в правку кнопкой под полем или F2 — один путь (элемент a0e5bc2e).
+        // F2 в правке поглощается контекстом поля (`true`): иначе событие
+        // проваливается в `editor.editCurrent` (требование b8a8420f).
+        if (editing) return true;
+        // «Та же позиция» (требование 2d32fa15): выделение или первый видимый
+        // блок; пустой комментарий — прежний запасной путь (каретка в конец).
+        showEdit(undefined, commentViewEntrySelection(view, viewMap, currentMd));
         return true;
       }
       if (!editing || editor === null) return false;
       if (command === 'comment.cancel') {
-        finishEdit(true);
+        // Отмена — через собственный жест выхода поля, если он объявлен
+        // (`exitGestures.onCancel`): у поля комментария это тот же
+        // `finishEdit(true)`, у прочих полей — их отмена.
+        if (exitGestures?.onCancel === undefined) finishEdit(true);
+        else exitGestures.onCancel();
         return true;
       }
       if (command === 'comment.save') {
-        finishEdit(false);
+        // Сохранение — через собственный жест выхода поля: строка задачи пишет
+        // себя сама (`submit`); иначе «Сохранить» под полем закрывала бы правку
+        // БЕЗ записи (замечание приёмки cd8aac0d).
+        if (exitGestures === null) finishEdit(false);
+        else exitGestures.onSave();
         return true;
       }
       return false;
@@ -1108,7 +1427,19 @@ export function createMarkdownField(opts: {
    * панель поиска (требование d72ea6eb).
    */
   const activateFieldKeys = (): void => {
-    releaseCommentKeys ??= enterCommentEdit(commandHost);
+    if (releaseCommentKeys !== null) return;
+    // Поле с СОБСТВЕННЫМИ записями выхода (`exitGestures`, строка задачи) в
+    // область `comment-field` не входит: её умолчания `comment.save`/`comment.cancel`
+    // (Ctrl+Enter/Esc) стоят в стеке выше записей поля, и после переопределения
+    // `task-row.cancel` прежний Esc проваливался в `comment.cancel` — правка
+    // закрывалась вопреки настройке (блокер приёмки cd8aac0d, требование
+    // 64b86346). Жесты выхода такого поля идут через `exitGestures` (keymap CM6)
+    // и контекст самого поля. Хост команд остаётся активным: тулбар, поиск и
+    // кнопки режима по-прежнему адресуют это поле.
+    releaseCommentKeys =
+      opts.exitGestures !== undefined
+        ? pushCommentCommandHost(commandHost)
+        : enterCommentEdit(commandHost);
   };
   /** Снимает контекст сочетаний поля. */
   const deactivateFieldKeys = (): void => {
@@ -1135,8 +1466,16 @@ export function createMarkdownField(opts: {
     // Фокус исчез без перехода (`relatedTarget = null`: снятие вложенного
     // редактора из DOM при выходе из блока, программный `blur()`) — это НЕ
     // решение о выходе: коммитить нельзя, иначе навигация стрелками через блок
-    // уводила поле в просмотр (ошибки `ea9c76d3`/`e2c6c66c`).
-    if (!isDomNode(next)) return;
+    // уводила поле в просмотр (ошибки `ea9c76d3`/`e2c6c66c`). Контекст сочетаний
+    // при этом всё равно снимается: фокуса в поле нет, и оставлять его команды
+    // активными нельзя — после Alt+цифры они поглощают Tab уже на другой
+    // вкладке (ошибка 8358e821). Возврат фокуса в поле снова включит контекст
+    // через `focusin`.
+    if (!isDomNode(next)) {
+      deactivateFieldKeys();
+      search.leaveKeys();
+      return;
+    }
     deactivateFieldKeys();
     search.leaveKeys();
     // Фокус ушёл из поля целиком на реальный внешний узел. Если правка была
@@ -1152,6 +1491,27 @@ export function createMarkdownField(opts: {
   // Жест — общий помощник (`wireMdZoomWheel`), тот же у статичных просмотров.
   const networkId = requireNetworkId();
   wireMdZoomWheel(root, networkId);
+
+  // Клавиатурный масштаб текста (требование 8866647b, задача 8572ef40):
+  // Ctrl+Alt+=/Ctrl+Alt+-/Ctrl+Alt+0 (ошибка 029452f3) меняют масштаб ТОЛЬКО
+  // пока каретка внутри поля — область `markdown-zoom` затеняет глобальный зум
+  // холста (552da9eb), уход каретки возвращает жест холсту. Значение
+  // объявляется в строке сообщений и сохраняется тем же помощником, что у
+  // Ctrl+колеса.
+
+  /** Один шаг клавиатурного масштаба: значение объявлено и сохранено. */
+  const mdZoomTo = (action: 'in' | 'out' | 'reset'): boolean => {
+    const next = applyMdZoomAction(action);
+    persistMdZoom(networkId, next);
+    notice(t('editor.command.zoomValue', [String(Math.round(next * 100))]));
+    return true;
+  };
+
+  bindFocusKeyContext(MARKDOWN_ZOOM_SCOPE, root, [
+    { actionId: 'markdownZoom.zoomIn', run: () => mdZoomTo('in') },
+    { actionId: 'markdownZoom.zoomOut', run: () => mdZoomTo('out') },
+    { actionId: 'markdownZoom.zoomReset', run: () => mdZoomTo('reset') },
+  ]);
 
   const excludeThoughtId = (): string | undefined =>
     resolveMentionsExcludeThoughtId(
@@ -1229,6 +1589,10 @@ export function createMarkdownField(opts: {
       // `wiki-link-deleted` class) lazily at hover time, well after that
       // promise settles.
       wireCommentLinksInDom(view);
+      // Полуфокус ссылок и date-чипов в просмотре (требование b0be323e, задача
+      // edf978c4): ссылка — точка Tab, Enter/Space = клик. Ставится после
+      // разметки, до декораций; идемпотентно.
+      wireWikiLinkKeys(view);
       // Сворачивание разделов комментария (0.12.1, задача 634f1412): индикаторы
       // и восстановление свёрнутости в просмотре. Блоки трансклюзий — своим
       // состоянием на путь вставки (ТП2, задача 1b405a92, требование e04d84f7).
@@ -1276,6 +1640,9 @@ export function createMarkdownField(opts: {
       const ph = el('div', 'md-field-placeholder', opts.placeholder);
       view.append(ph);
     }
+    // Возврат прокрутки/фокуса после явного выхода из правки (задача 155b521c):
+    // делается после отрисовки, когда высоты просмотра восстановлены.
+    applyViewRestore();
   };
 
   const renderView = (): void => {
@@ -1560,18 +1927,36 @@ export function createMarkdownField(opts: {
     settleSourceDraftMirrors();
     const store = nestedStore;
     cancelled = false;
+    // Записи реестра команд комментария нужны до сборки расширений: сочетания
+    // CM6-жестов (`Esc`, `Ctrl+Enter`) берутся из реестра с переопределениями.
+    registerCommentActions();
     editor = createMdEditor(currentMd, {
       // Контекст владельца строк — тихая подсказка задачи (ошибка f720cfff).
       ...(opts.taskHintContext !== undefined ? { taskHintContext: opts.taskHintContext } : {}),
       onInput: (md) => opts.onInput?.(md),
       onEscape: () => {
-        finishEdit(true);
+        if (exitGestures?.onCancel === undefined) finishEdit(true);
+        else exitGestures.onCancel();
       },
       // Ctrl+Enter (M10): явный коммит — решение принимаем сами, а не по
-      // focusout (единое правило выхода).
+      // focusout (единое правило выхода). С записями реестра обработчик даёт
+      // владелец поля (строка задачи сохраняет себя сама).
       onCommit: () => {
-        finishEdit(false);
+        if (exitGestures === null) finishEdit(false);
+        else exitGestures.onSave();
       },
+      // Жесты CM6 следуют реестру действий: переназначение записи отмены или
+      // сохранения меняет привязку и во время правки (сценарий 8c504e1c). У
+      // прочих markdown-полей предикатов нет — прежние статические
+      // `Escape`/`Mod-Enter`.
+      ...(exitGestures !== null
+        ? {
+            isCancelChord: (event: KeyboardEvent) =>
+              actionEventMatches(exitGestures.cancelActionId, event),
+            isCommitChord: (event: KeyboardEvent) =>
+              actionEventMatches(exitGestures.saveActionId, event),
+          }
+        : {}),
       onBlur: (event) => {
         // Фокус ушёл на элемент самого поля (панель поиска и т.п.) или в группу
         // единой правки (заголовок записи) — правка остаётся открытой; коммит
@@ -1681,8 +2066,7 @@ export function createMarkdownField(opts: {
     // редактирования комментария», задача 3d6f98cb) плюс «Вставить текст
     // шаблона из типа мысли» (08-ui-spec.md §6.4) и «Вставить ссылку на
     // публикацию…» (0.11.1, задача 3275fd8d, требование 7f583ef9). Раскладка
-    // команд повторяет тулбар; подменю настроек поля в меню нет (элемент
-    // 0562e0e3).
+    // команд повторяет тулбар, без служебных подменю (элемент 0562e0e3).
     editor.dom.addEventListener('contextmenu', (event) => {
       if (editor === null) return;
       const items: MenuItem[] = buildCommentMenuItems(commandHost);
@@ -1794,15 +2178,31 @@ export function createMarkdownField(opts: {
   ): void => {
     // Чужой захват: правка не начинается, текст остаётся доступен в просмотре.
     if (!editing && opts.beforeEdit !== undefined && !opts.beforeEdit()) return;
+    if (!editing) {
+      // Вход с просмотра: запоминаем экранную позицию чтения и снимаем чужой
+      // флаг возврата (клик вне поля фокус не возвращает).
+      editScrollSnapshot = captureViewScroll();
+      restoreViewAfterEdit = false;
+    }
     if (md !== undefined) currentMd = md;
     view.classList.add('hidden');
     area.classList.remove('hidden');
     editing = true;
     // `Escape` принадлежит правке: верхний слой реестра диспетчера отменяет её
-    // (то же, что делает CM6, когда фокус доходит до поля).
+    // (то же, что делает CM6, когда фокус доходит до поля). В поле комментария
+    // слой уважает реестр действий: отменяет только ДЕЙСТВУЮЩЕЕ сочетание
+    // `comment.cancel` (иначе переопределение не вытесняло бы умолчание — слой
+    // разбирается раньше контекстов). Прочие markdown-поля не входят в область
+    // `comment-field` — у них `Esc` отменяет как раньше (задача 631bf35d).
     editEscapeOverlay ??= pushKeyOverlay({
       id: 'markdown-edit',
-      onEscape: () => finishEdit(true),
+      onEscape: (event) => {
+        if (exitGestures !== null && !actionEventMatches(exitGestures.cancelActionId, event)) {
+          return false;
+        }
+        finishEdit(true);
+        return true;
+      },
     });
     root.classList.add('md-field--editing');
     modeActions.setEditing(true);
@@ -1957,6 +2357,13 @@ export function createMarkdownField(opts: {
     commit: () => {
       if (editing) finishEdit(false);
     },
+    focusEditor: () => {
+      // Только фокус: каретка и незаписанный текст остаются как есть (вход
+      // «Перейти в комментарий» по уже правящемуся полю, задача fd1ed139).
+      if (!editing || editor === null) return false;
+      editor.focus();
+      return true;
+    },
     focusStart: () => {
       if (!editing || editor === null) {
         showEdit();
@@ -1996,6 +2403,10 @@ export function createMarkdownField(opts: {
     },
     dispose: () => {
       detachOutsidePointer();
+      // Поле снимают вместе с экраном/панелью — его контекст и хост команд не
+      // должны пережить поле (иначе следующий Esc/палитра адресовали бы
+      // уничтоженное поле).
+      deactivateFieldKeys();
       detachTaskCheckboxes?.();
       detachTaskCheckboxes = null;
       // Поле снимают вместе с экраном/диалогом — слой `Escape` правки не должен
@@ -2060,6 +2471,15 @@ export function cancelMarkdownFieldEdit(root: HTMLElement): void {
  */
 export function commitMarkdownField(root: HTMLElement): void {
   handles.get(root)?.commit();
+}
+
+/**
+ * Переводит DOM-фокус в редактор УЖЕ ОТКРЫТОЙ правки, не двигая каретку и не
+ * коммитя текст: вход «Перейти в комментарий», когда постоянный комментарий уже
+ * правится (задача fd1ed139, п. 3 DoD). `false` — поле не в правке.
+ */
+export function focusMarkdownFieldEditor(root: HTMLElement): boolean {
+  return handles.get(root)?.focusEditor() ?? false;
 }
 
 /**

@@ -1,0 +1,267 @@
+{
+  "name": "a869edd7-main-splitter-hidden",
+  "description": "Ошибка a869edd7 (0.17.1): сплиттер высоты между «Комментарием» и «Задачами» на вкладке «Основное» ОТСУТСТВУЕТ, если свёрнута хотя бы одна из соседних групп. Политика: computed display === 'none' и высота 0; Tab с заголовка «Комментария» идёт сразу на заголовок «Задач»; перетаскивание в прежней границе не меняет высоту и L4 editor_list_heights.main.comment; обратное разворачивание возвращает сохранённую высоту; при обеих свёрнутых полосы между заголовками нет; после перезагрузки клиента свёрнутость и отсутствие сплиттера сохраняются. Селекторы языко-независимы (data-group-id). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a869edd7-main-splitter-hidden.scenario.json",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seed-tasks",
+      "api": {
+        "name": "seed-tasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка среза a869edd7.\n\n- [ ] первая задача среза\n- [ ] вторая задача среза"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "home-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "main-tab-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.main-tab > .row-splitter') !== null && document.querySelector('[data-group-id=\"permanent\"] > .group-body') !== null && document.querySelector('[data-group-id=\"main.tasks\"] > .group-body') !== null"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { const NET = '{{networkId}}'; const H = { splitter: () => document.querySelector('.main-tab > .row-splitter'), group: (id) => document.querySelector('[data-group-id=\"' + id + '\"]'), header: (id) => { const g = H.group(id); return g ? g.querySelector(':scope > .group-header') : null; }, body: (id) => { const g = H.group(id); return g ? g.querySelector(':scope > .group-body') : null; }, expanded: (id) => { const h = H.header(id); return h !== null && h.getAttribute('aria-expanded') === 'true'; }, display: () => { const s = H.splitter(); return s ? getComputedStyle(s).display : 'absent'; }, height: () => { const s = H.splitter(); return s ? Math.round(s.getBoundingClientRect().height) : -1; }, hidden: () => { const s = H.splitter(); return s ? s.hidden : null; }, remember: () => { const s = H.splitter(); if (!s) return null; const r = s.getBoundingClientRect(); H.point = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; return H.point; }, commentHeight: () => { const b = H.body('permanent'); return b ? Math.round(b.getBoundingClientRect().height) : -1; }, tasksHeight: () => { const b = H.body('main.tasks'); return b ? Math.round(b.getBoundingClientRect().height) : -1; }, l4: async () => { const raw = await window.etn.ui.getState(NET, 'editor_list_heights'); if (!raw) return {}; try { return JSON.parse(raw); } catch (e) { return {}; } }, drag: (dy, atRemembered) => { let x; let y; if (atRemembered && H.point) { x = H.point.x; y = H.point.y; } else { const s = H.splitter(); if (!s) return 'no-splitter'; const r = s.getBoundingClientRect(); x = Math.round(r.left + r.width / 2); y = Math.round(r.top + r.height / 2); } const target = document.elementFromPoint(x, y); if (!target) return 'no-target'; const orig = Element.prototype.setPointerCapture; Element.prototype.setPointerCapture = function() {}; const base = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 }; target.dispatchEvent(new PointerEvent('pointerdown', Object.assign({}, base, { buttons: 1, clientX: x, clientY: y }))); for (let k = 1; k <= 6; k += 1) target.dispatchEvent(new PointerEvent('pointermove', Object.assign({}, base, { buttons: 1, clientX: x, clientY: y + Math.round(dy * k / 6) }))); target.dispatchEvent(new PointerEvent('pointerup', Object.assign({}, base, { buttons: 0, clientX: x, clientY: y + dy }))); Element.prototype.setPointerCapture = orig; return target.className; } }; window.__a869 = H; return 'ok'; })()"
+    },
+    {
+      "name": "helpers-installed",
+      "probe": "typeof window.__a869.drag",
+      "expect": "function"
+    },
+    {
+      "name": "open-state",
+      "probe": "(() => { const H = window.__a869; return { display: H.display(), hidden: H.hidden(), commentExpanded: H.expanded('permanent'), tasksExpanded: H.expanded('main.tasks'), commentBody: H.body('permanent') !== null, tasksBody: H.body('main.tasks') !== null }; })()",
+      "expect": {
+        "display": "flex",
+        "hidden": false,
+        "commentExpanded": true,
+        "tasksExpanded": true,
+        "commentBody": true,
+        "tasksBody": true
+      }
+    },
+    {
+      "name": "remember-point",
+      "probe": "window.__a869.remember()"
+    },
+    {
+      "name": "remember-base-height",
+      "probe": "(() => { window.__a869Base = window.__a869.commentHeight(); return window.__a869Base; })()"
+    },
+    {
+      "name": "drag-when-open",
+      "probe": "window.__a869.drag(40, false).includes('row-splitter')",
+      "expect": true
+    },
+    {
+      "name": "drag-height-changed",
+      "waitFor": "(() => { const H = window.__a869; return H.commentHeight() !== window.__a869Base; })()"
+    },
+    {
+      "name": "l4-after-drag",
+      "timeout": 10000,
+      "waitFor": "(async () => { const v = await window.__a869.l4(); return v['main.comment'] !== undefined; })()"
+    },
+    {
+      "name": "drag-saved",
+      "probe": "(async () => { const H = window.__a869; const v = await H.l4(); window.__a869Saved = v['main.comment']; window.__a869Visible = H.commentHeight(); return { saved: window.__a869Saved, visible: window.__a869Visible }; })()"
+    },
+    {
+      "name": "collapse-tasks",
+      "probe": "(() => { const H = window.__a869; const h = H.header('main.tasks'); if (!h) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse-tasks",
+      "key": " "
+    },
+    {
+      "name": "tasks-collapsed-aria",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'false'"
+    },
+    {
+      "name": "tasks-collapsed-splitter",
+      "probe": "(() => { const H = window.__a869; return { display: H.display(), height: H.height(), commentBody: H.body('permanent') !== null, tasksBody: H.body('main.tasks') !== null }; })()",
+      "expect": {
+        "display": "none",
+        "height": 0,
+        "commentBody": true,
+        "tasksBody": false
+      }
+    },
+    {
+      "name": "comment-height-before-drag",
+      "probe": "window.__a869.commentHeight()"
+    },
+    {
+      "name": "l4-before-drag",
+      "probe": "(async () => { const v = await window.__a869.l4(); return v['main.comment']; })()"
+    },
+    {
+      "name": "drag-at-old-boundary",
+      "probe": "window.__a869.drag(40, true)"
+    },
+    {
+      "name": "drag-settle",
+      "eval": "new Promise((resolve) => setTimeout(() => resolve(true), 600))"
+    },
+    {
+      "name": "height-unchanged-after-drag",
+      "probe": "window.__a869.commentHeight()",
+      "expectFrom": "comment-height-before-drag"
+    },
+    {
+      "name": "l4-unchanged-after-drag",
+      "probe": "(async () => { const v = await window.__a869.l4(); return v['main.comment']; })()",
+      "expectFrom": "l4-before-drag"
+    },
+    {
+      "name": "expand-tasks",
+      "probe": "(() => { const H = window.__a869; const h = H.header('main.tasks'); if (!h) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-expand-tasks",
+      "key": " "
+    },
+    {
+      "name": "tasks-expanded-aria",
+      "waitFor": "document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'true'"
+    },
+    {
+      "name": "height-restored",
+      "probe": "(async () => { const H = window.__a869; const v = await H.l4(); return { display: H.display(), height: H.commentHeight(), saved: v['main.comment'] }; })()"
+    },
+    {
+      "name": "height-restored-exact",
+      "probe": "(() => { const H = window.__a869; return Math.abs(H.commentHeight() - window.__a869Visible) <= 1; })()",
+      "expect": true
+    },
+    {
+      "name": "collapse-comment",
+      "probe": "(() => { const H = window.__a869; const h = H.header('permanent'); if (!h) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse-comment",
+      "key": " "
+    },
+    {
+      "name": "comment-collapsed-aria",
+      "waitFor": "document.querySelector('[data-group-id=\"permanent\"] > .group-header')?.getAttribute('aria-expanded') === 'false'"
+    },
+    {
+      "name": "comment-collapsed-splitter",
+      "probe": "(() => { const H = window.__a869; return { display: H.display(), height: H.height(), commentBody: H.body('permanent') !== null, tasksBody: H.body('main.tasks') !== null }; })()",
+      "expect": {
+        "display": "none",
+        "height": 0,
+        "commentBody": false,
+        "tasksBody": true
+      }
+    },
+    {
+      "name": "tab-from-comment-header",
+      "key": "Tab"
+    },
+    {
+      "name": "tab-lands-on-tasks-header",
+      "probe": "(() => { const H = window.__a869; const t = H.header('main.tasks'); return document.activeElement === t; })()",
+      "expect": true
+    },
+    {
+      "name": "collapse-tasks-both",
+      "probe": "(() => { const H = window.__a869; const h = H.header('main.tasks'); if (!h) return 'no-header'; h.focus(); return document.activeElement === h ? 'focused' : 'not-focused'; })()",
+      "expect": "focused"
+    },
+    {
+      "name": "space-collapse-tasks-both",
+      "key": " "
+    },
+    {
+      "name": "both-collapsed-aria",
+      "waitFor": "document.querySelector('[data-group-id=\"permanent\"] > .group-header')?.getAttribute('aria-expanded') === 'false' && document.querySelector('[data-group-id=\"main.tasks\"] > .group-header')?.getAttribute('aria-expanded') === 'false'"
+    },
+    {
+      "name": "both-collapsed-splitter",
+      "probe": "(() => { const H = window.__a869; return { display: H.display(), height: H.height(), commentBody: H.body('permanent') !== null, tasksBody: H.body('main.tasks') !== null }; })()",
+      "expect": {
+        "display": "none",
+        "height": 0,
+        "commentBody": false,
+        "tasksBody": false
+      }
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { window.__a869Reload = 'pending'; setTimeout(() => location.reload(), 120); return 'scheduled'; })()"
+    },
+    {
+      "name": "workspace-after-reload",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.workspace') !== null && document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home-after-reload",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "main-tab-after-reload",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.main-tab > .row-splitter') !== null"
+    },
+    {
+      "name": "collapsed-persisted",
+      "probe": "(() => { const exp = (id) => { const g = document.querySelector('[data-group-id=\"' + id + '\"]'); return g ? g.querySelector(':scope > .group-header')?.getAttribute('aria-expanded') : '-'; }; const s = document.querySelector('.main-tab > .row-splitter'); return { comment: exp('permanent'), tasks: exp('main.tasks'), display: s ? getComputedStyle(s).display : 'absent', height: s ? Math.round(s.getBoundingClientRect().height) : -1 }; })()",
+      "expect": {
+        "comment": "false",
+        "tasks": "false",
+        "display": "none",
+        "height": 0
+      }
+    }
+  ]
+}

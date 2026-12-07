@@ -43,6 +43,7 @@ import {
   contrastRatio,
   parseAlpha,
   wallpaperBackdrop,
+  wallpaperScreenBackdrop,
 } from '../src/renderer/lib/adaptive-color.js';
 import {
   hslToRgb,
@@ -160,7 +161,7 @@ function actualBackdrop(baseColor: string, imageLuminance: number, inLayer: bool
   assert.ok(alpha !== null, `тинт не разобран: ${tint}`);
   const under = averageColor(imageLuminance);
   const composite = base.map((channel, i) => Math.round(alpha * channel + (1 - alpha) * under[i]!));
-  return `rgb(${composite.join(", ")})`;
+  return `rgb(${composite.join(', ')})`;
 }
 
 // ---------------------------------------------------------------------------
@@ -206,6 +207,19 @@ describe('адаптация цветов: арифметика и модель 
     // Обратный ход из α (прежняя модель) давал 0.5 светлоты картинки и светлую
     // подложку — на ней чёрная полоса «читалась» и не адаптировалась (1.72 : 1).
     assert.notEqual(wallpaperBackdrop('#ffffff', tint, 0), actualBackdrop('#ffffff', 0.5, true));
+  });
+
+  it('вуаль экрана: композит над поверхностью, без вуали — сама поверхность', () => {
+    // Фактический случай из замера стенда (retronotes light, слой #ff4747):
+    // rgba(255, 71, 71, 0.14) над --surface #f9f6ee — композит (250, 222, 215).
+    assert.equal(wallpaperScreenBackdrop('#f9f6ee', 'rgba(255, 71, 71, 0.14)'), '#faded7');
+    // Вуали нет — подложка равна поверхности (картинка снята).
+    assert.equal(wallpaperScreenBackdrop('#f9f6ee', null), '#f9f6ee');
+    assert.equal(wallpaperScreenBackdrop('#f9f6ee', 'rgba(255, 71, 71, 0)'), '#f9f6ee');
+    assert.equal(wallpaperScreenBackdrop('#f9f6ee', 'rgba(255, 71, 71, 1)'), '#ff4747');
+    // Неразборчивые входы — null: адаптация не выполняется, действуют фолбэки.
+    assert.equal(wallpaperScreenBackdrop('transparent', 'rgba(255, 71, 71, 0.14)'), null);
+    assert.equal(wallpaperScreenBackdrop('#f9f6ee', 'transparent'), null);
   });
 
   it('полоса полупрозрачна: видимый цвет — композит с подложкой, контраст ниже «в цвете»', () => {
@@ -498,7 +512,10 @@ describe('диапазон полосы: узкий первым, полный �
     const backdrop = 'rgb(116, 116, 116)';
     const adapted = adaptiveBandColor('#ffd1dc', backdrop);
     assert.notEqual(adapted, '#ffffff', `пастель уехала в чистый белый: ${adapted}`);
-    assert.ok(narrowReach('#ffd1dc', backdrop) >= FRAME_CONTRAST_MIN, 'проба выбрана неверно: узкий диапазон недостижим');
+    assert.ok(
+      narrowReach('#ffd1dc', backdrop) >= FRAME_CONTRAST_MIN,
+      'проба выбрана неверно: узкий диапазон недостижим',
+    );
     const [hue, sat, light] = rgbToHsl(rgb(adapted));
     assert.ok(
       light >= ADAPT_LIGHT_MIN - 1e-9 && light <= ADAPT_LIGHT_MAX + 1e-9,

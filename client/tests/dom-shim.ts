@@ -895,12 +895,40 @@ export class ShimElement {
   }
 
   focus(): void {
+    // Фокус окна: `document.activeElement` — единственный активный узел
+    // (требование 7cf92fd8: панельный уровень переводит фокус в body). Раньше
+    // шим ставил только флаг `focused`, и «фокус в body» был непроверяем.
+    // `document.activeElement` шим ведёт лишь по согласию документа: тест,
+    // которому важна подмена фокуса, ставит `activeElementTracking: true`
+    // (см. `panel-nav.test.ts`). Иначе фокус отрисованного, но не подключённого
+    // к документу узла перебивал бы activeElement, выставленный другим тестом.
     this.focused = true;
+    const doc = (
+      globalThis as {
+        document?: { activeElement?: unknown; activeElementTracking?: boolean };
+      }
+    ).document;
+    if (doc !== undefined && doc !== null && doc.activeElementTracking === true) {
+      doc.activeElement = this;
+    }
     this.emit('focus');
   }
 
   blur(): void {
     this.focused = false;
+    const doc = (
+      globalThis as {
+        document?: { activeElement?: unknown; activeElementTracking?: boolean };
+      }
+    ).document;
+    if (
+      doc !== undefined &&
+      doc !== null &&
+      doc.activeElementTracking === true &&
+      doc.activeElement === this
+    ) {
+      doc.activeElement = null;
+    }
     this.emit('blur');
   }
 
@@ -940,6 +968,10 @@ export class ShimElement {
   }
 
   closest(selector: string): ShimElement | null {
+    // Начинаем с САМОГО узла, как `Element.closest` в DOM: совпадение по
+    // родителю начиная с `parent` теряло случай «узел сам подходит под
+    // селектор» (например, `button.closest('button')`).
+    if (this.matchesSelector(selector)) return this;
     let current: ShimElement | null = this.parent;
     while (current !== null) {
       // Тот же предикат, что у `querySelectorAll`: классы, `#id`, тег и
@@ -1003,6 +1035,12 @@ export class ShimElement {
    *  и их составные формы (`.a.b[data-x="v"]` — продукт ищет облачко так:
    *  `querySelector('.cloud[data-id="…"]')`). */
   private matchesSelector(selector: string): boolean {
+    // Список селекторов (`button, a[href], input`) совпадает по ЛЮБОЙ части,
+    // как `Element.matches` в DOM: без этого `closest('button, a[href]')`
+    // молча не находил нечего.
+    if (selector.includes(',')) {
+      return selector.split(',').some((part) => this.matchesSelector(part.trim()));
+    }
     // Отделяем часть-атрибут (может сопровождать класс/тег): `.cloud[data-id="x"]`.
     let rest = selector;
     const bracket = rest.indexOf('[');
@@ -1011,6 +1049,15 @@ export class ShimElement {
       const inner = rest.slice(bracket + 1, close < 0 ? undefined : close);
       if (!this.matchesAttribute(inner)) return false;
       rest = rest.slice(0, bracket) + (close < 0 ? '' : rest.slice(close + 1));
+    }
+    // Составная форма «тег + класс/ид» (`span.wiki-link`): продукт ищет
+    // ссылки в просмотре комментария именно так (`wireWikiLinkKeys`).
+    const dot = rest.indexOf('.');
+    const hash = rest.indexOf('#');
+    const compound = dot > 0 ? dot : hash > 0 ? hash : -1;
+    if (compound > 0) {
+      if (this.tagName.toLowerCase() !== rest.slice(0, compound).toLowerCase()) return false;
+      rest = rest.slice(compound);
     }
     if (rest.startsWith('.')) {
       return rest

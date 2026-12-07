@@ -1,0 +1,96 @@
+{
+  "name": "bfe89e22-arrow-left-from-editor",
+  "description": "GUI-проба ошибки bfe89e22 (версия 0.17.1): на панельном уровне стрелка ← из закреплённого справа редактора должна выбирать плекс (workspace.canvas), а не строку поиска (workspace.search). Шаги: вход, открытие своей мысли (редактор справа), фокус в поле наименования редактора, F6 (рамка редактора), проба прямоугольников панелей (доказательство корня: центры/края), ← , проба панели под рамкой. Ожидание после фикса — workspace.canvas. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.bfe89e22-arrow-left-from-editor.scenario.json",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "editor-title-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
+    },
+    {
+      "name": "focus-editor-title",
+      "click": "[data-panel-id=\"workspace.editor\"] .editor-title-input"
+    },
+    {
+      "name": "focus-inside-editor",
+      "probe": {
+        "name": "focusInsideEditor",
+        "expression": "document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "f6-frame-editor",
+      "key": "F6"
+    },
+    {
+      "name": "frame-on-editor",
+      "probe": {
+        "name": "frameOnEditor",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.editor"
+    },
+    {
+      "name": "panel-geometry",
+      "probe": {
+        "name": "panelGeometry",
+        "expression": "(() => { const ids = ['workspace.toolbar','workspace.search','workspace.selection','workspace.canvas','workspace.editor']; return ids.map(id => { const el = document.querySelector('[data-panel-id=\"' + id + '\"]'); if (el === null) return id + ':none'; const r = el.getBoundingClientRect(); return id + ':' + [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(','); }).join(' | '); })()"
+      }
+    },
+    {
+      "name": "arrow-left",
+      "key": { "key": "ArrowLeft", "code": "ArrowLeft", "keyCode": 37 }
+    },
+    {
+      "name": "frame-after-left",
+      "probe": {
+        "name": "frameAfterLeft",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      },
+      "expect": "workspace.canvas"
+    }
+  ]
+}

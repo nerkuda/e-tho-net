@@ -41,6 +41,14 @@ import {
   setTooltip,
 } from '../../lib/dom.js';
 import { wireCommentLinksInDom } from '../../lib/hover-preview.js';
+import {
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  undefineKeyContext,
+  type KeyCommandHandler,
+} from '../../lib/keymap.js';
+import { registerPublicationDocumentActions } from '../../lib/action-registry.js';
 import { t } from '../../lib/i18n.js';
 import { etn } from '../../lib/etn.js';
 import { linkEntryMatchesPick } from '../../lib/link-entry-match.js';
@@ -250,6 +258,9 @@ export function resolveOpenPage(
 // ---------------------------------------------------------------------------
 // Фабрика рабочей области
 // ---------------------------------------------------------------------------
+
+/** Счётчик контекстов диспетчера: у каждого смонтированного экрана свой id. */
+let keysContextSeq = 0;
 
 /**
  * Монтирует рабочую область в `host` и возвращает дескриптор. Состояние живёт
@@ -755,33 +766,52 @@ export function mountPublicationWorkspace(
   /**
    * Ctrl+Shift+↑/↓ — сдвиг текущего блока документа на слот вверх/вниз в
    * группе соседей (пункт 5 требования, по аналогии с упорядочиванием карты
-   * мыслей). Слушатель — в фазе перехвата: ядро навигации списка трактует
-   * `ArrowUp/Down` независимо от модификаторов и иначе увело бы курсор.
+   * мыслей). Привязка — в фазе перехвата: ядро навигации списка трактует
+   * стрелки для свёрнутости узла и иначе увело бы курсор. Событие берётся
+   * только из тела документа (прежний слушатель висел на `docHost`).
    */
-  const onDocKeydown = (ev: KeyboardEvent): void => {
-    if (!ev.ctrlKey || !ev.shiftKey) return;
-    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+  const onMoveBlock: KeyCommandHandler = (ev) => {
+    if (ev.repeat) return false;
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return false;
+    const target = ev.target;
+    if (!(target instanceof Node) || !docHost.contains(target)) return false;
     const entry = docNav.current();
-    if (entry === null || (entry.kind !== 'section' && entry.kind !== 'text')) return;
+    if (entry === null || (entry.kind !== 'section' && entry.kind !== 'text')) return false;
     const block = navBlocks.find((candidate) => candidate.key === entry.key);
-    if (block === undefined) return;
-    ev.preventDefault();
+    if (block === undefined) return false;
+    // Событие не должно дойти до элементов документа под ним (прежнее
+    // `stopPropagation` слушателя на `docHost`); `preventDefault` диспетчер
+    // зовёт сам, когда привязка обработала нажатие.
     ev.stopPropagation();
     void moveBlock(block, ev.key === 'ArrowUp' ? -1 : 1);
+    return true;
   };
-  const onKeydown = (ev: KeyboardEvent): void => {
-    // Esc просмотр НЕ закрывает (задача b51dbca4): возврат — «Назад» или
-    // Ctrl+Backspace, когда никакие поля не редактируются.
-    if (ev.key !== 'Backspace' || ev.ctrlKey !== true) return;
-    if (publicationId === null) return;
-    if (isInsideDialog(document.activeElement)) return;
-    if (isEditingTarget(document.activeElement)) return;
-    ev.preventDefault();
+  /**
+   * Ctrl+Backspace — возврат к списку публикаций. Esc просмотр НЕ закрывает
+   * (задача b51dbca4): возврат — «Назад» или это сочетание, когда никакие поля
+   * не редактируются. Привязка контекста диспетчера (запись реестра
+   * `publicationDocument.back`, задача 103d39f5).
+   */
+  const onBack: KeyCommandHandler = (ev) => {
+    if (ev.repeat) return false;
+    if (publicationId === null) return false;
+    if (isInsideDialog(document.activeElement)) return false;
+    if (isEditingTarget(document.activeElement)) return false;
     opts.onClose();
+    return true;
   };
+  registerPublicationDocumentActions();
+  const keysContextId = `publication-document-${(keysContextSeq += 1)}`;
+  defineKeyContext({
+    id: keysContextId,
+    bindings: [
+      binding('publicationDocument.moveBlockUp', onMoveBlock),
+      binding('publicationDocument.moveBlockDown', onMoveBlock),
+      binding('publicationDocument.back', onBack),
+    ],
+  });
+  const releaseKeysContext = pushKeyContext(keysContextId);
   docHost.addEventListener('scroll', onDocScroll);
-  docHost.addEventListener('keydown', onDocKeydown, { capture: true });
-  document.addEventListener('keydown', onKeydown);
   // Выделение текста в ленте подсвечивает его раздел в оглавлении (ошибка
   // d79f7254): обратная связь к прокрутке/клику по оглавлению.
   document.addEventListener('selectionchange', onSelectionChange);
@@ -2715,8 +2745,8 @@ export function mountPublicationWorkspace(
     workspaceLayerUnsub();
     editorHighlightUnsub();
     docHost.removeEventListener('scroll', onDocScroll);
-    docHost.removeEventListener('keydown', onDocKeydown, { capture: true });
-    document.removeEventListener('keydown', onKeydown);
+    releaseKeysContext();
+    undefineKeyContext(keysContextId);
     document.removeEventListener('selectionchange', onSelectionChange);
     docNav.destroy();
     docDrag.destroy();

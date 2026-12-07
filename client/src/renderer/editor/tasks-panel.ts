@@ -15,9 +15,10 @@
  * «Задачи», счётчики и кнопки «Обновить»/«⋮» отдаёт компонента, а зона кладёт
  * их в свою шапку.
  *
- * **Пустая зона.** Комментарий занимает вкладку целиком: пустая панель скрывает
- * группу (`hidden`), раскладку зон пересчитывает редактор по событию
- * `etn:zone-visibility`.
+ * **Пустая зона.** Зона видима ВСЕГДА (уточнение к ошибке 7e99a712): нет
+ * задач — панель пуста, но остаётся на месте со своей шапкой и сплиттером.
+ * Скрывать/показывать группу при загрузке нельзя — это и давало прыжок
+ * раскладки при смене мысли.
  */
 
 import { div, errText } from '../lib/dom.js';
@@ -25,9 +26,16 @@ import { etn } from '../lib/etn.js';
 import { t } from '../lib/i18n.js';
 import { notice } from '../lib/notice.js';
 import type { TaskPanelRow } from '../lib/ui/task-panel.js';
-import { taskZoneVisible } from '../lib/ui/task-panel-model.js';
 import { mountTaskList } from '../lib/ui/task-list.js';
+import {
+  onCaretChange,
+  registerCaretContainer,
+  setCurrent,
+  unregisterCaretContainer,
+} from '../lib/ui/current-element.js';
 import { requireNetworkId } from '../app.js';
+import { store } from '../state.js';
+import { createEditorCaretPersist } from './caret-persist.js';
 import { createTaskRowEditor } from './task-row-editor.js';
 import {
   openLinkInEditor,
@@ -41,6 +49,14 @@ import {
 import type { GroupSpec } from './group.js';
 import { renderTaskBlock } from './task-lines-view.js';
 import { renderMarkdownWithWikiLinks } from './wiki-link-resolver.js';
+
+/**
+ * Идентификатор контейнера каретки строк зоны «Задачи» (элемент af1b8485).
+ * Значение — прежний id панели: персист позиций строк в L4 переживает переход
+ * на модель «группа внутри панели редактора». Панелью зона НЕ является
+ * (требование 80b15fe0): F6 в группу не заходит, вход — Tab внутри редактора.
+ */
+export const EDITOR_TASKS_CARET_ID = 'workspace.editor.tasks';
 
 /**
  * Регистрирует секцию `main.tasks` вкладки «Основное» (только мысль, только
@@ -81,13 +97,48 @@ export function createEditorTasksSection(
     },
     actions: {
       openRowSource: (row) => void openSource(row),
-      onViewState: (state) => syncZone(host, taskZoneVisible(state)),
     },
     // Правка строки — компонента редактирования комментария (0.16.1, задача
     // cfb8cb72, пункт 1); реализация — в слое редактора.
     createRowEditor: createTaskRowEditor,
+    // Стрелки/клик списка двигают и каретку окна: «текущая строка задач» —
+    // это одна позиция модуля каретки (элемент af1b8485, задача 02a99e32).
+    onCurrentRowChange: (token) => {
+      if (token !== null) setCurrent(EDITOR_TASKS_CARET_ID, token);
+    },
   });
-  lifecycle.onDispose(() => list.destroy());
+  // Контейнер строк зоны: механика `roving` — единственная точка остановки Tab
+  // на текущей строке, корень группы Tab не ловит. Позиция строки хранится в L4
+  // (`ui_state`, требование 2699cf7a): вернулись Tab'ом в строку или
+  // перезапустили клиент — каретка на прежней строке (задача 9f500b76,
+  // «задачи — образец»).
+  // Ключ — L4+tab: суффикс `: <tabId>` даёт `storageKeyOf` модуля каретки, а
+  // вкладку передаём явно. Источник — `store.state.activeTabId`: `openNetwork`
+  // публикует сеть/вкладку/экран ОДНИМ обновлением до монтирования рабочего
+  // стола (`app.ts`), а смена вкладки пересобирает рабочее место (секция
+  // строится заново и регистрируется с новым tabId). `null` — вкладка ещё не
+  // создана (сбой списка вкладок): ключ без суффикса, позиция общая.
+  const caretPersist = createEditorCaretPersist(requireNetworkId());
+  caretPersist.load();
+  registerCaretContainer({
+    id: EDITOR_TASKS_CARET_ID,
+    tabId: store.state.activeTabId,
+    mechanic: 'roving',
+    root: host,
+    keys: () => list.caretKeys(),
+    elementOf: (key) => list.caretElement(key),
+    persist: caretPersist.persist,
+  });
+  // Вход в строку (Tab/клик в группе) ставит каретку строкой — подсветка списка подтягивается.
+  const stopCaretSync = onCaretChange((position) => {
+    if (position?.containerId !== EDITOR_TASKS_CARET_ID) return;
+    if (position.key !== null) list.setCurrentRow(position.key);
+  });
+  lifecycle.onDispose(() => {
+    stopCaretSync();
+    unregisterCaretContainer(EDITOR_TASKS_CARET_ID);
+    list.destroy();
+  });
   return {
     id: 'main.tasks',
     title: t('editor.title.tasks'),
@@ -135,17 +186,6 @@ async function openSource(row: TaskPanelRow): Promise<void> {
   } catch (err) {
     notice(t('tasks.errorOpenSource', [errText(err)]), 'error');
   }
-}
-
-/**
- * Синхронизировать видимость зоны `main.tasks`: пустая панель не показывается
- * (комментарий занимает вкладку), раскладку пересчитывает редактор по событию.
- */
-function syncZone(host: HTMLElement, visible: boolean): void {
-  const group = host.closest<HTMLElement>('.group');
-  if (group === null || group.hidden === !visible) return;
-  group.hidden = !visible;
-  group.dispatchEvent(new CustomEvent('etn:zone-visibility', { bubbles: true }));
 }
 
 /**

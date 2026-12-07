@@ -83,6 +83,14 @@ export interface FilterPanelFrameHandle {
   apply(): void;
   /** Показывает/скрывает панель (сохраняет состояние локально). */
   setHidden(hidden: boolean): void;
+  /**
+   * Переключает видимость панели — то же, что нажатие плавающей кнопки
+   * «скрыть/показать» (задача 16df318c): экран включает глобальное действие
+   * (Ctrl+Shift+O) без собственных keydown-обработчиков.
+   */
+  toggle(): void;
+  /** Текущая скрытость панели (сразу отражает `toggle`/`setHidden`). */
+  isHidden(): boolean;
   /** Текущее положение панели. */
   placement(): FilterPanelPlacement;
 }
@@ -211,10 +219,16 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
     renderToggle(placement);
   };
 
-  toggle.addEventListener('click', () => {
-    state = { ...state, hidden: !state.hidden };
+  const setHidden = (hidden: boolean): void => {
+    state = { ...state, hidden };
     apply();
     persist();
+  };
+
+  // Кнопка, программный `setHidden` и `toggle()` меняют скрытость одной
+  // функцией — состояние, DOM и сохранение не расходятся.
+  toggle.addEventListener('click', () => {
+    setHidden(!state.hidden);
   });
 
   // Перетаскивание границы ведёт общий компонент `lib/ui/splitter`
@@ -272,10 +286,10 @@ export function mountFilterPanelFrame(opts: FilterPanelFrameOptions): FilterPane
   return {
     apply,
     placement: currentPlacement,
-    setHidden: (hidden: boolean) => {
-      state = { ...state, hidden };
-      apply();
-      persist();
+    setHidden,
+    toggle: () => {
+      setHidden(!state.hidden);
     },
+    isHidden: () => state.hidden,
   };
 }

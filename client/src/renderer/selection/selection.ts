@@ -17,12 +17,14 @@
 
 import { focusFromUi, scheduleRefresh, requireNetworkId } from '../app.js';
 import { t } from '../lib/i18n.js';
-import {
-  setAddToSelectionHook,
-  showOutOfCanvasThoughtMenu,
-} from '../canvas/context-menu.js';
+import { setAddToSelectionHook, showOutOfCanvasThoughtMenu } from '../canvas/context-menu.js';
 import { buildMultiThoughtSnapshot, type SnapshotDeps } from '../canvas/clipboard.js';
-import { getRef, invalidateRef, onThoughtRefInvalidated, setSelectionClickHooks } from '../canvas/canvas.js';
+import {
+  getRef,
+  invalidateRef,
+  onThoughtRefInvalidated,
+  setSelectionClickHooks,
+} from '../canvas/canvas.js';
 // Строки панели выделенных рисует общая фабрика облачка мысли (профиль `chip`):
 // значок, цвета, начертание, бледность и метка корзины — как в любом списке.
 import { createThoughtCloud } from '../lib/thought-cloud.js';
@@ -43,14 +45,36 @@ import { select } from '../lib/ui/state.js';
 import { planSelectionRows, selectionRowTitles } from '../lib/pure.js';
 import { pickLinkType, pickThoughtType, showSelectionPropertiesDialog } from './dialogs.js';
 import { openThoughtDeleteDialog, openThoughtGroupDeleteDialog } from '../trash.js';
-import { THOUGHT_RESOLVE_MAX_IDS, type ExportEtnxOptions, type ExportFormat, type ExportRequest, type ThoughtRef } from '@etn/shared';
+import {
+  THOUGHT_RESOLVE_MAX_IDS,
+  type ExportEtnxOptions,
+  type ExportFormat,
+  type ExportRequest,
+  type ThoughtRef,
+} from '@etn/shared';
 import { uiButton } from '../lib/ui/button.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { openMergeDialog } from '../screens/layer-thought-merge.js';
+import {
+  applyCaretFrame,
+  currentCaret,
+  getCurrent,
+  onCaretChange,
+  registerCaretContainer,
+  setCurrent,
+  unregisterCaretContainer,
+} from '../lib/ui/current-element.js';
+import { createListNav, type ListNavHandle } from '../lib/ui/list.js';
 
 /** Panel chrome the selection module renders into. */
 let host: HTMLElement | null = null;
 let listHost: HTMLElement | null = null;
+/**
+ * Стрелочная навигация строк (общее ядро списков `lib/ui/list.ts` →
+ * `nav-core.ts`, решение заказчика 2026-11-28, задача 02a99e32). `null` —
+ * панель не смонтирована.
+ */
+let nav: ListNavHandle<string> | null = null;
 /** Rendered rows keyed by thought id; updated by difference, never rebuilt whole. */
 const rows = new Map<string, SelectionRowEntry>();
 /** Last rendered id order — the source of the diff plan. */
@@ -109,7 +133,10 @@ interface SelectionRowEntry {
  *  teardown handle that releases the narrow selection subscription — otherwise
  *  every workspace remount adds another live subscriber on the `selection`
  *  slice (ошибка 37b713de). */
-export function mountSelection(selectionHost: HTMLElement): () => void {
+export function mountSelection(
+  selectionHost: HTMLElement,
+  options: { caretContainerId?: string } = {},
+): () => void {
   host = selectionHost;
   host.replaceChildren();
 
@@ -135,6 +162,57 @@ export function mountSelection(selectionHost: HTMLElement): () => void {
   }
   listHost = div('selection-list');
   host.append(header, menuBar, listHost);
+
+  // Каретка панели выделения (элемент af1b8485, задача 02a99e32): текущая
+  // строка списка — та же позиция окна; механика `roving` — Tab входит в
+  // текущую строку, корень Tab не ловит.
+  const caretContainerId = options.caretContainerId ?? 'workspace.selection';
+  registerCaretContainer({
+    id: caretContainerId,
+    mechanic: 'roving',
+    root: listHost,
+    keys: () => rowOrder,
+    elementOf: (id) => rows.get(id)?.el ?? null,
+  });
+  // Стрелки по строкам: правила (↑/↓, Home/End, Enter-активация) живут в общем
+  // ядре списков, здесь — только связь с кареткой окна (решение заказчика
+  // 2026-11-28, задача 02a99e32; образец — панель задач).
+  nav = createListNav<string>(
+    listHost,
+    {
+      entries: () => rowOrder,
+      tokenOf: (id) => id,
+      elementOf: (id) => rows.get(id)?.el ?? null,
+      // Подсветку строки рисует рамка каретки окна, не список.
+      applyHighlight: () => undefined,
+      onClick: (target) => {
+        const rowEl = target.closest?.('[data-selection-id]') as HTMLElement | null;
+        const id = rowEl?.dataset['selectionId'];
+        if (id !== undefined) setCurrent(caretContainerId, id);
+      },
+      onActivate: (id) => focusFromUi(id),
+    },
+    {
+      onCurrentChange: (id) => {
+        if (id === null) return;
+        // Каретка уже здесь (переход пришёл от неё же) — цикла не заводим.
+        if (
+          currentCaret()?.containerId === caretContainerId &&
+          getCurrent(caretContainerId) === id
+        ) {
+          return;
+        }
+        setCurrent(caretContainerId, id);
+      },
+    },
+  );
+  // Каретка сменилась извне (F6, клик по строке) — список встаёт на ту же строку.
+  const stopCaretSync = onCaretChange((position) => {
+    if (position?.containerId !== caretContainerId) return;
+    if (position.key !== null && nav !== null && nav.token() !== position.key) {
+      nav.setCurrent(position.key);
+    }
+  });
 
   // A remount replaces the panel: drop the row bookkeeping of the previous host.
   rows.clear();
@@ -192,6 +270,10 @@ export function mountSelection(selectionHost: HTMLElement): () => void {
 
   return () => {
     unsubscribeSelection();
+    stopCaretSync();
+    nav?.destroy();
+    nav = null;
+    unregisterCaretContainer(caretContainerId);
     host = null;
   };
 }
@@ -246,6 +328,8 @@ function render(): void {
     // замечание верификатора).
     forgetResolveAttempts(rowOrder);
     rowOrder = [];
+    applyCaretFrame();
+    nav?.refresh();
     return;
   }
   const title = host.querySelector('.selection-title');
@@ -282,6 +366,12 @@ function render(): void {
   }
   rowOrder = [...ids];
   void resolveRows(ids);
+  // Строки пересобраны (узлы новые) — каретка окна показывает рамку на текущей
+  // строке панели; владелец зовёт repaint после своей отрисовки (контракт
+  // `current-element.ts`, замечание приёмки 02a99e32).
+  applyCaretFrame();
+  // Навигация переприменяет текущую сущность по ключу после перерисовки строк.
+  nav?.refresh();
 }
 
 /**
@@ -310,37 +400,36 @@ function buildRow(id: string, ref: ThoughtRef | null, title: string): HTMLElemen
   // Строка — фабричное мини-облачко (профиль `chip`): значок, цвета мысли,
   // бледность неактуальной и метка корзины. Неразрешённое имя — пустая строка
   // либо прежняя подпись, но НИКОГДА не id (ошибка 3a64e680).
-  const item = createThoughtCloud(
-    ref ?? { id, title },
-    {
-      profile: 'chip',
-      // Ширина — по строке панели выбранных: имя обрезается многоточием
-      // по ней, а не растягивает панель.
-      width: 'container',
-      actions: {
-        onClick: (targetId) => {
-          // Click on the row focuses the thought (canvas + editor repaint);
-          // it stays in the selection. Отказ установки фокуса показывается
-          // тостом единым UI-входом (ошибка 1656ef58).
-          focusFromUi(targetId);
-        },
-        onContextMenu: (event) => {
-          event.stopPropagation();
-          // Та же композиция команд, что у облачка холста, без команды
-          // выделения (§5.1): запись уже выделена. Строка панели — вне холста,
-          // поэтому «налево» создаёт под родителем САМОЙ мысли: родителя и
-          // сверку сети после ответа держит фасад (ошибка 2baa78fb).
-          // Неразрешённое имя — пустая строка, никогда не id.
-          void showOutOfCanvasThoughtMenu(
-            { event },
-            { id, title, dir: 'siblings' },
-            { hideSelectionCommand: true },
-          );
-        },
+  const item = createThoughtCloud(ref ?? { id, title }, {
+    profile: 'chip',
+    // Ширина — по строке панели выбранных: имя обрезается многоточием
+    // по ней, а не растягивает панель.
+    width: 'container',
+    actions: {
+      onClick: (targetId) => {
+        // Click on the row focuses the thought (canvas + editor repaint);
+        // it stays in the selection. Отказ установки фокуса показывается
+        // тостом единым UI-входом (ошибка 1656ef58).
+        focusFromUi(targetId);
+      },
+      onContextMenu: (event) => {
+        event.stopPropagation();
+        // Та же композиция команд, что у облачка холста, без команды
+        // выделения (§5.1): запись уже выделена. Строка панели — вне холста,
+        // поэтому «налево» создаёт под родителем САМОЙ мысли: родителя и
+        // сверку сети после ответа держит фасад (ошибка 2baa78fb).
+        // Неразрешённое имя — пустая строка, никогда не id.
+        void showOutOfCanvasThoughtMenu(
+          { event },
+          { id, title, dir: 'siblings' },
+          { hideSelectionCommand: true },
+        );
       },
     },
-  );
+  });
   item.classList.add('selection-item');
+  // Адрес строки для каретки панели выделения (`current-element.ts`).
+  item.dataset['selectionId'] = id;
   // A row drags onto the canvas like a zone cloud (§5.5): link onto a
   // cloud, Ctrl for reparent, drop into parents/children to link to focus.
   wireExternalDragSource(item, id, 'selection');
@@ -454,6 +543,10 @@ function applyResolvedRows(): void {
     entry.el.replaceWith(el);
     rows.set(id, { el, ref, title: text });
   }
+  // Пересобранные строки — новые узлы: рамка каретки возвращается на текущую
+  // (тот же контракт владельца, что и у `render()`).
+  applyCaretFrame();
+  nav?.refresh();
 }
 
 /**
@@ -579,9 +672,7 @@ function buildActionsMenu(): MenuItem[] {
   // Задача f5c363a3: «слить в основу» — только для выбранных мыслей, изменённых
   // в текущем слое изменений.
   const overridden = new Set(store.state.layerOverrides.thought_ids);
-  const mergeIds = isInBaseLayer()
-    ? []
-    : store.state.selection.filter((id) => overridden.has(id));
+  const mergeIds = isInBaseLayer() ? [] : store.state.selection.filter((id) => overridden.has(id));
   return [
     {
       label: t('selection.label.copyThought'),
@@ -690,10 +781,7 @@ async function addNeighborsOfAll(dir: 'children' | 'parents'): Promise<void> {
 
 /** Adds children/parents of one thought to the selection (Ctrl+ellipse).
  *  Also used by the structures view tree (L15, 08-ui-spec.md §15.8). */
-export async function addNeighborsOf(
-  id: string,
-  direction: 'parent' | 'child',
-): Promise<void> {
+export async function addNeighborsOf(id: string, direction: 'parent' | 'child'): Promise<void> {
   const added: string[] = [];
   await collectNeighbors(id, direction === 'parent' ? 'parents' : 'children', added);
   addToSelection(added);
@@ -967,7 +1055,10 @@ async function makeFocusOnlyParent(): Promise<void> {
   if (!confirmed) return;
   const networkId = requireNetworkId();
   const failed = await retypeFocusLinks(networkId, focusId, ids, linkTypeId);
-  await batch({ op: 'set_only_parents', args: { parent_ids: [focusId], link_type_id: linkTypeId } });
+  await batch({
+    op: 'set_only_parents',
+    args: { parent_ids: [focusId], link_type_id: linkTypeId },
+  });
   if (failed > 0) notice(t('selection.notSucceededChangeTypeLinkThoughts', failed), 'error');
   scheduleRefresh();
 }
@@ -1130,13 +1221,8 @@ async function runExport(format: ExportFormat, etnxOptions?: ExportEtnxOptions):
       notice(t('contextMenu.exportZavershilsyaOshibkoy'), 'error');
       return;
     }
-    const suggested =
-      format === 'etnx' ? `etnx-${job_id}` : `etnx-${job_id}.${format}`;
-    const result = await etn.system.downloadExport(
-      job_id,
-      suggested,
-      targetPath,
-    );
+    const suggested = format === 'etnx' ? `etnx-${job_id}` : `etnx-${job_id}.${format}`;
+    const result = await etn.system.downloadExport(job_id, suggested, targetPath);
     if (result.error !== undefined) {
       notice(t('contextMenu.notSucceededSaveFile', result.error), 'error');
       return;
@@ -1183,7 +1269,10 @@ async function runImport(): Promise<void> {
   }
   if (picked.cancelled) return;
   if (picked.error !== undefined || picked.filePath === null) {
-    notice(t('contextMenu.importNotSucceeded', picked.error ?? t('contextMenu.fileNotSelected')), 'error');
+    notice(
+      t('contextMenu.importNotSucceeded', picked.error ?? t('contextMenu.fileNotSelected')),
+      'error',
+    );
     return;
   }
   const dialog = await showImportEtnxDialog(picked.filePath);
@@ -1202,7 +1291,13 @@ async function runImport(): Promise<void> {
     }
     const s = result.summary;
     notice(
-      t('contextMenu.importCreatedObnovlenoNovyhLinksAttachments', [result.filename, s.thoughts_created, s.thoughts_updated, s.links_created, s.attachments_imported]),
+      t('contextMenu.importCreatedObnovlenoNovyhLinksAttachments', [
+        result.filename,
+        s.thoughts_created,
+        s.thoughts_updated,
+        s.links_created,
+        s.attachments_imported,
+      ]),
     );
   } catch (err) {
     notice(t('contextMenu.importNotSucceeded', errText(err)), 'error');

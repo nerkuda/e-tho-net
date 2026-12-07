@@ -28,7 +28,7 @@
  */
 
 import { div, el } from '../dom.js';
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
 
 /** Счётчик полос вкладок: у каждой свой контекст сочетаний (замыкание индекса). */
 let tabsContextSeq = 0;
@@ -207,10 +207,10 @@ export function uiTabs(opts: TabsOptions): TabsHandle {
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'tabs.next', chord: 'ArrowRight', run: handleTabKey },
-      { command: 'tabs.prev', chord: 'ArrowLeft', run: handleTabKey },
-      { command: 'tabs.first', chord: 'Home', run: handleTabKey },
-      { command: 'tabs.last', chord: 'End', run: handleTabKey },
+      binding('tabs.next', handleTabKey),
+      binding('tabs.prev', handleTabKey),
+      binding('tabs.first', handleTabKey),
+      binding('tabs.last', handleTabKey),
     ],
   });
 

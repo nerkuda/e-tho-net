@@ -41,7 +41,8 @@
     },
     {
       "name": "switch-to-structures",
-      "click": ".view-tab[title=\"Структуры\"], .view-tab[title=\"Thought structures\"]"
+      "probe": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[1]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()",
+      "expect": "ok"
     },
     {
       "name": "structures-root-ready",

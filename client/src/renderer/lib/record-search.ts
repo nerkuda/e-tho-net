@@ -31,10 +31,7 @@ import type { ChronicleRow } from '@etn/shared';
 
 import { div, el, fmtDate, renderHtml, span } from './dom.js';
 import { requireNetworkId } from '../app.js';
-import {
-  paintWikiIdsInSnippet,
-  resolveWikiIdsInSnippet,
-} from '../editor/wiki-link-resolver.js';
+import { paintWikiIdsInSnippet, resolveWikiIdsInSnippet } from '../editor/wiki-link-resolver.js';
 import { t } from './i18n.js';
 import { svgIcon } from './ui/icon.js';
 import { iconButton } from './ui/button.js';
@@ -43,8 +40,8 @@ import { fieldInput } from './ui/field.js';
 import { operationError } from './ui/messages.js';
 import { isInsideDialog } from './dialog.js';
 import { isInsideSuggestDropdown } from './suggest-dropdown.js';
-import { defineKeyContext, pushKeyContext } from './keymap.js';
-import { modifierChordVariants } from './keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
+import { onPanelLevelChange } from './ui/panel-nav.js';
 import { watchOutsideTap, isInsidePopover } from './ui/popover.js';
 import { searchPanelClosesOnTap, searchSettingsPlacement } from './pure.js';
 
@@ -350,16 +347,12 @@ export function mountRecordSearch(
     bindings: [
       // Прежний обработчик срабатывал на Enter независимо от модификаторов —
       // нажатие выражено привязкой на каждое подмножество (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'recordSearch.enter',
-        chord,
-        run: handleFieldKey,
-      })),
-      { command: 'recordSearch.escape', chord: 'Escape', run: handleFieldKey },
-      { command: 'recordSearch.first', chord: 'Ctrl+ArrowUp', run: handleFieldKey },
-      { command: 'recordSearch.last', chord: 'Ctrl+ArrowDown', run: handleFieldKey },
-      { command: 'recordSearch.up', chord: 'ArrowUp', run: handleFieldKey },
-      { command: 'recordSearch.down', chord: 'ArrowDown', run: handleFieldKey },
+      binding('recordSearch.enter', handleFieldKey),
+      binding('recordSearch.escape', handleFieldKey),
+      binding('recordSearch.first', handleFieldKey),
+      binding('recordSearch.last', handleFieldKey),
+      binding('recordSearch.up', handleFieldKey),
+      binding('recordSearch.down', handleFieldKey),
     ],
   });
   let releaseFieldContext: (() => void) | null = null;
@@ -395,14 +388,10 @@ export function mountRecordSearch(
   defineKeyContext({
     id: panelContextId,
     bindings: [
-      {
-        command: 'recordSearch.panel.escape',
-        chord: 'Escape',
-        run: () => {
+      binding('recordSearch.panel.escape', () => {
           if (!panel.classList.contains('hidden')) hidePanel();
           return true;
-        },
-      },
+        }),
     ],
   });
   window.addEventListener('resize', applySettingsPlacement);
@@ -461,7 +450,8 @@ export function mountRecordSearch(
     const info = div('search-hit-info');
     info.style.flex = '1';
     info.style.minWidth = '0';
-    const label = row.title !== null && row.title.trim() !== '' ? row.title : t('recordSearch.untitled');
+    const label =
+      row.title !== null && row.title.trim() !== '' ? row.title : t('recordSearch.untitled');
     info.append(el('div', 'hit-title', `${fmtDate(row.valid_from)} — ${label}`));
     const snippet = el('div', 'hit-snippet');
     // Сниппет несёт сырой `[[#<id>]]` — подставляем имена мыслей: синхронно
@@ -482,6 +472,11 @@ export function mountRecordSearch(
   container.replaceChildren(input, panel);
   applySettingsOpen();
   applySettingsPlacement();
+  // Панельный уровень (F6) уводит фокус в body: открытый поповер совпадений не
+  // должен висеть над рамкой выбора панели (требование 7cf92fd8).
+  const stopPanelLevel = onPanelLevelChange((active) => {
+    if (active) hidePanel();
+  });
 
   return {
     input,
@@ -494,6 +489,7 @@ export function mountRecordSearch(
     destroy: () => {
       destroyed = true;
       if (timer !== null) window.clearTimeout(timer);
+      stopPanelLevel();
       releaseFieldContext?.();
       releaseFieldContext = null;
       releasePanelContext?.();

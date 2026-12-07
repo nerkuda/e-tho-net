@@ -40,8 +40,8 @@ import { etn } from '../../lib/etn.js';
 import { notice } from '../../lib/notice.js';
 import { svgIcon } from '../../lib/ui/icon.js';
 import { errorDialog, promptDialog } from '../../lib/dialog.js';
-import { defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
-import { modifierChordVariants } from '../../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../../lib/keymap.js';
+import { registerTabContainer } from '../../lib/tab-containers.js';
 import { openEntityDeleteDialog } from '../../lib/delete-dialog.js';
 import {
   MENU_SEPARATOR,
@@ -58,6 +58,7 @@ import { badge, setBadgeText } from '../../lib/ui/badge.js';
 import { emptyState, errorState, loadingState } from '../../lib/ui/empty-state.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { bindSearchNav } from '../../lib/ui/search-nav.js';
+import { declarePanel } from '../../lib/ui/panel-nav.js';
 import { store } from '../../state.js';
 import * as users from '../../lib/users.js';
 import {
@@ -227,7 +228,39 @@ export function mountPublications(hostEl: HTMLElement): () => void {
   // Корень принимает фокус: клавиатурная навигация (↑/↓/Home/End/←/→/Enter)
   // слушается на нём и обслуживает оба вида (задача 55ee3c85).
   ui.root.tabIndex = 0;
+  // Alt+цифры: режимы библиотеки («Полки»/«Список») — контейнер вкладок
+  // (требование 31980c9d, задача 7cf99a14). Корень — библиотека, а не рабочая
+  // область чтения: у документа публикации своих вкладок нет.
+  const releaseTabContainer = registerTabContainer({
+    root: () => ui?.root ?? null,
+    count: () => 2,
+    activate: (index) => {
+      const mode = index === 0 ? 'shelves' : 'list';
+      if (viewState.viewMode !== mode) {
+        viewState = { ...viewState, viewMode: mode };
+        persist();
+        renderBody();
+      }
+      ui?.viewSwitch.setActive(mode);
+    },
+  });
   libraryNav = attachLibraryNav(ui.root, {
+    // Shift+F10/клавиша ContextMenu на текущей полке/публикации (требование
+    // 07ab244c): меню открывается тем же построителем, что у правого клика.
+    onMenu: (entity, el) => {
+      const rect = el?.getBoundingClientRect() ?? { left: 0, bottom: 0 };
+      const at = { clientX: rect.left, clientY: rect.bottom } as MouseEvent;
+      if (entity.kind === 'shelf') {
+        const shelf = shelves.find((item) => item.id === entity.key);
+        if (shelf === undefined) return false;
+        openShelfMenu(at, shelf);
+        return true;
+      }
+      const publication = publications.find((item) => item.id === entity.key);
+      if (publication === undefined) return false;
+      openPublicationMenu(at, publication);
+      return true;
+    },
     onToggleShelf: (shelfId, collapsed) => setShelfCollapsed(shelfId, collapsed),
     onEditShelf: (shelfId) => beginShelfRenameById(shelfId),
     onOpenPublication: (id) => void openPublicationCard(id),
@@ -263,6 +296,36 @@ export function mountPublications(hostEl: HTMLElement): () => void {
       persist();
     },
   });
+  // Центральная область экрана «Публикации» — ДВЕ экранные панели (af1b8485
+  // п. 8, задача dadb0706): библиотека (полки + список) и чтение публикации
+  // (`.pub-doc`). Области взаимоисключающие: в режиме чтения библиотека скрыта
+  // классом `.hidden`, а тело документа видно; в библиотечном — наоборот,
+  // поэтому скрытая панель выпадает из обхода (требование dbd411e1).
+  const libraryRoot = ui.root;
+  const screenPanel = declarePanel({
+    id: 'screen.publications',
+    labelKey: 'panel.publications',
+    root: libraryRoot,
+    caretContainerId: null,
+    // Корень библиотеки — он же Tab-стоп и владелец клавиатурного курсора
+    // `library-nav.ts`: Enter/F6 возвращают в список, а не в поиск.
+    firstFocusable: () => libraryRoot,
+  });
+  // Панель чтения: тело документа `.pub-doc` (`tabIndex=0`, владелец курсора
+  // `docNav` в `workspace.ts`). Узел существует с монтирования рабочей области,
+  // поэтому объявляется один раз; вне режима чтения скрыт предком `.hidden`
+  // (как и при пустом/незагруженном документе — сам класс ставит workspace).
+  const docRoot = wsHost.querySelector<HTMLElement>('.pub-doc');
+  const readerPanel =
+    docRoot === null
+      ? null
+      : declarePanel({
+          id: 'screen.publications.reader',
+          labelKey: 'panel.publicationsReader',
+          root: docRoot,
+          caretContainerId: null,
+          firstFocusable: () => docRoot,
+        });
   // Реактивность библиотеки — через слой данных (G4 тех.проекта 269016e2):
   // список и полки живут под ключами запросов, роутер/мутации их гасят, экран
   // перечитывает снимок. Локальные каналы (`lib/publication-events`) снесены.
@@ -295,6 +358,9 @@ export function mountPublications(hostEl: HTMLElement): () => void {
     // Устаревший teardown не вправе снять более новое монтирование.
     if (generation !== instanceGeneration) return;
     instanceGeneration += 1;
+    releaseTabContainer();
+    screenPanel.remove();
+    readerPanel?.remove();
     unsubStore?.();
     unsubStore = null;
     layerUnsub?.();
@@ -487,14 +553,8 @@ function buildUi(root: HTMLElement): Ui {
   const newButton = uiButton({
     label: t('publications.new'),
     role: 'primary',
-    onClick: () =>
-      openPublicationWizard({
-        shelves,
-        onCreated: (id) => {
-          invalidatePublications();
-          void openPublicationCard(id);
-        },
-      }),
+    // Общий путь создания публикации (задача d08bb4b0): он же у команды панели.
+    onClick: () => createPublication(),
   });
   newButton.prepend(svgIcon('plus', 14));
   setTooltip(newButton, t('publications.newHint'));
@@ -836,14 +896,7 @@ function renderState(): void {
         hint: t('publications.emptyHint'),
         action: {
           label: t('publications.new'),
-          onClick: () =>
-            openPublicationWizard({
-              shelves,
-              onCreated: (id) => {
-                invalidatePublications();
-                void openPublicationCard(id);
-              },
-            }),
+          onClick: () => createPublication(),
         },
       }),
     );
@@ -1502,8 +1555,19 @@ function publicationMenuItems(publication: Publication): MenuItem[] {
           MENU_SEPARATOR,
         );
         break;
-      case 'exportMd':
-        exportItems.push(menuAction(t('publications.menu.exportMd'), () => void runExport(publication.id, 'md')));
+      case 'exportMdFile':
+        exportItems.push(
+          menuAction(t('publications.menu.exportMdFile'), () =>
+            void runExport(publication.id, 'md', false),
+          ),
+        );
+        break;
+      case 'exportMdArchive':
+        exportItems.push(
+          menuAction(t('publications.menu.exportMdArchive'), () =>
+            void runExport(publication.id, 'md', true),
+          ),
+        );
         break;
       case 'exportHtml':
         exportItems.push(menuAction(t('publications.menu.exportHtml'), () => void runExport(publication.id, 'html')));
@@ -1722,12 +1786,8 @@ function startShelfRename(
     bindings: [
       // Прежний обработчик сохранял имя на Enter НЕЗАВИСИМО от модификаторов —
       // набор выражен привязками (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'publications.shelf.rename.commit',
-        chord,
-        run: (ev: KeyboardEvent) => (ev.key === 'Enter' ? finish(true) : false),
-      })),
-      { command: 'publications.shelf.rename.cancel', chord: 'Escape', run: (ev) => (ev.key === 'Escape' ? finish(false) : false) },
+      binding('publications.shelf.rename.commit', (ev: KeyboardEvent) => (ev.key === 'Enter' ? finish(true) : false)),
+      binding('publications.shelf.rename.cancel', (ev) => (ev.key === 'Escape' ? finish(false) : false)),
     ],
   });
   releaseRenameContext = pushKeyContext(contextId);
@@ -1746,7 +1806,18 @@ async function commitShelfRename(shelf: Shelf, title: string): Promise<void> {
   if (isCurrentScreenPair(pair)) invalidatePublications();
 }
 
-async function createShelf(): Promise<void> {
+/** «Новая публикация»: мастер новой публикации (панель «Публикации»). */
+export function createPublication(): void {
+  openPublicationWizard({
+    shelves,
+    onCreated: (id) => {
+      invalidatePublications();
+      void openPublicationCard(id);
+    },
+  });
+}
+
+export async function createShelf(): Promise<void> {
   const pair = currentScreenPair();
   if (pair === null) return;
   // Контракт диалога СОЗДАНИЯ (ошибка 87ad669a): заголовок «Новая полка»,
@@ -1767,7 +1838,8 @@ async function createShelf(): Promise<void> {
 /** Меню формата экспорта из рабочей области открытой публикации (2ebacd12). */
 function openWorkspaceExportMenu(publicationId: string, ev: MouseEvent): void {
   showMenuAt(ev.clientX, ev.clientY, [
-    menuAction(t('publications.menu.exportMd'), () => void runExport(publicationId, 'md')),
+    menuAction(t('publications.menu.exportMdFile'), () => void runExport(publicationId, 'md', false)),
+    menuAction(t('publications.menu.exportMdArchive'), () => void runExport(publicationId, 'md', true)),
     menuAction(t('publications.menu.exportHtml'), () => void runExport(publicationId, 'html')),
     menuAction(t('publications.menu.exportPdf'), () => void runPdfExport(publicationId)),
   ]);
@@ -1795,12 +1867,23 @@ async function runPdfExport(publicationId: string): Promise<void> {
   }
 }
 
-/** Экспорт документа публикации: старт джобы → ожидание → сохранение zip. */
-async function runExport(publicationId: string, format: 'md' | 'html'): Promise<void> {
+/**
+ * Экспорт документа публикации: старт джобы → ожидание → сохранение файла.
+ * Markdown — два режима (задача 3335ed37): `archive: false` — один читаемый
+ * .md без вложений, по умолчанию — zip с документом и `assets/`.
+ */
+async function runExport(
+  publicationId: string,
+  format: 'md' | 'html',
+  archive = true,
+): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;
   try {
-    const { job_id } = await etn.publications.export(networkId, publicationId, { format });
+    const { job_id } = await etn.publications.export(networkId, publicationId, {
+      format,
+      ...(archive ? {} : { archive: false }),
+    });
     let job = await etn.system.getJob(job_id);
     for (let attempt = 0; attempt < 60 && job.status !== 'done' && job.status !== 'failed'; attempt += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 250));
@@ -1812,7 +1895,7 @@ async function runExport(publicationId: string, format: 'md' | 'html'): Promise<
     }
     // Тишина после выбора места (задача 77cce0ba, п.4): сообщаем о результате —
     // успех с путём сохранения либо причина сбоя. Отмена диалога — не событие.
-    const name = job.filename ?? `publication.${format}.zip`;
+    const name = job.filename ?? (archive ? `publication.${format}.zip` : 'publication');
     const result = await etn.system.downloadExport(job_id, name);
     if (result.cancelled) return;
     if (result.error !== undefined && result.error !== '') {

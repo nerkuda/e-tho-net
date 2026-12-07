@@ -231,12 +231,21 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         '`VALIDATION_ERROR`; ' +
         '`title`/`synonyms`/`type`/`type_id` — INSIDE `thought`; on an existing thought they are set at ' +
         'item level (together with `thought` — `VALIDATION_ERROR`; `synonyms` REPLACE the set, ' +
-        'item-level `active` — in both cases). `links[].target_id` XOR `target_ref`; ' +
-        'link properties in `properties` accept `ref` too; `on_duplicate`: ' +
+        'item-level `active` — in both cases). Links are set by properties: fill the suitable ' +
+        'property of the thought — the mirror property on the other thought fills automatically; ' +
+        'a structural parent is the network parent property (its key is the name visible on the card; ' +
+        'several parents — an array). `on_duplicate`: ' +
         '`fail`/`reuse`/`update`. `properties` accepts ANY property from the catalogue, not only ' +
         'one bound to the type: the value is created as out-of-type (`outside_type: true` on read). ' +
-        'For a link property the key addresses the side by its name; with an ambiguous (symmetric) ' +
-        'name the side is set by `etn.properties.add` with `side`. ' +
+        '`properties` is SET semantics per key: the value replaces the whole target set of that key; ' +
+        'to add one target without reading the set, use `etn.properties.add` (idempotent). ' +
+        'The `config.options` list is a recommendation, not a restriction: a value outside the list ' +
+        'is accepted. ' +
+        '`links[]` is a technical address for an edge\'s own comment/properties (`target_id` XOR ' +
+        '`target_ref`), not the way to link thoughts. For a link property the key is the property name ' +
+        'shown on the card. If one symmetric name maps to both sides and both are live, the server ' +
+        'answers "both sides live — specify side": the batch `properties` map has no side field — ' +
+        'address the side with `etn.properties.add { side }`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
         'an entry title is `chronicle[].title`. ' +
         'One write budget and one `audit_log` row per call; ' +

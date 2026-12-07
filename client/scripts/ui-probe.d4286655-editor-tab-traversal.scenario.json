@@ -1,0 +1,485 @@
+{
+  "name": "d4286655-editor-tab-traversal",
+  "description": "GUI-проба задачи d4286655 (раунд правки, блокеры верификатора 1 и 3): приёмка шагов 2, 4, 6, 7, 8 сценария de1c4f20. Alt+1..7 срабатывают из любого места панели редактора (включая поле наименования) и вне панели не перехватываются; Tab/Shift+Tab обходят шапку, заголовки групп, тела таблиц (одна остановка) и полосу вкладок; Shift+Tab с первого элемента панели и Tab с последнего выходят из панели нативным порядком (сплиттеры — остановки Tab); F2 на строках свойства/вложения/упоминания/дневника исполняет Enter-активацию. Данные засеиваются пробой seed-stand (постоянный комментарий с задачей и упоминанием, родитель, вложение, дневниковая запись, свойство). Запуск: node client/scripts/ui-probe.mjs --scenario client/scripts/ui-probe.d4286655-editor-tab-traversal.scenario.json --port <порт>.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-stand",
+      "probe": "(async () => { const nid='{{networkId}}'; const home='{{homeId}}'; const stamp=String(Date.now()).slice(-6); const mention=await window.etn.thoughts.create(nid,{title:'Упоминание d4286655 '+stamp}); window.__mentionTitle=mention.title; const mc=await window.etn.comments.list(nid,'thought',mention.id); const homeThought=await window.etn.thoughts.get(nid,home); const homeTitle=String(homeThought.title||''); if(!mc.some((c)=>c.kind==='permanent')) await window.etn.comments.create(nid,'thought',mention.id,{kind:'permanent',body_md:'Ссылка на [[#'+home+']] и упоминание '+homeTitle}); const parent=await window.etn.thoughts.create(nid,{title:'Родитель d4286655 '+stamp}); try { const reg=await window.etn.propertyRegistry.list(nid); const parents=reg.find((r)=>/parent|родител/i.test(String(r.name||''))); if(parents) await window.etn.properties.set(nid,'thought',home,parents.name,parent.id); } catch (_e) {} const list=await window.etn.comments.list(nid,'thought',home); const body='Стенд d4286655.\\n\\n- [ ] Первая задача d4286655\\n\\nУпоминание [['+mention.id+'|'+mention.title+']]'; const perm=list.find((c)=>c.kind==='permanent'); if(perm) await window.etn.comments.update(nid,perm.id,{body_md:body},perm.version); else await window.etn.comments.create(nid,'thought',home,{kind:'permanent',body_md:body}); if(!list.some((c)=>c.kind==='chronological'&&String(c.body_md||'').includes('Запись d4286655'))) await window.etn.comments.create(nid,'thought',home,{kind:'chronological',body_md:'Запись d4286655',valid_from:'2026-12-01T10:00:00.000Z'}); const atts=await window.etn.attachments.list(nid,'thought',home); if(!atts.some((a)=>String(a.url||'').includes('d4286655'))) await window.etn.attachments.add(nid,'thought',home,{kind:'url',url:'https://example.test/d4286655'}); const name='Свойство F2 d4286655'; const reg2=await window.etn.propertyRegistry.list(nid); if(!reg2.some((r)=>r.name===name)) await window.etn.propertyRegistry.create(nid,{name,value_type:'text'}); await window.etn.properties.set(nid,'thought',home,name,'Значение F2 d4286655'); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "home-visible",
+      "timeout": 30000,
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()"
+    },
+    {
+      "name": "open-home",
+      "click": "[data-id=\"{{homeId}}\"]"
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input') !== null"
+    },
+    {
+      "name": "focus-title",
+      "probe": "(() => { const el=document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if(el===null) return 'no-title'; el.focus(); return document.activeElement===el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "shift-tab-1",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "shift-tab-icon",
+      "probe": "(() => { const el=document.activeElement; return el !== null && el.classList.contains('editor-icon-box') ? 'ok' : (el?.className ?? 'none'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "shift-tab-2",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "shift-tab-position",
+      "probe": "(() => { const el=document.activeElement; return el !== null && el.tagName === 'BUTTON' && el.closest('.editor-header') !== null ? 'ok' : (el?.tagName ?? 'none'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "focus-title-again",
+      "probe": "(() => { const el=document.querySelector('.editor-title-input'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "header-tab-1",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-2",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-3",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-4",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-5",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-6",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-7",
+      "key": "Tab"
+    },
+    {
+      "name": "header-tab-8",
+      "key": "Tab"
+    },
+    {
+      "name": "header-order-to-tab-strip",
+      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; if(el.classList.contains('editor-tab')) return 'tab-strip'; return el.closest('.editor-header') !== null ? 'header' : 'other'; })()",
+      "expect": "tab-strip"
+    },
+    {
+      "name": "focus-title-before-alt",
+      "probe": "(() => { const el=document.querySelector('.editor-title-input'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-3-from-title",
+      "key": "3",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "tab-3-active",
+      "probe": "(() => { const tabs=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active')); })()",
+      "expect": 2
+    },
+    {
+      "name": "attachments-one-stop",
+      "probe": "(() => { const list=document.querySelector('.attachments-list'); const drop=document.querySelector('.attachments-drop'); if(list===null||drop===null) return 'no-nodes'; return list.tabIndex===0 && drop.tabIndex<0 ? 'ok' : ('list='+list.tabIndex+',drop='+drop.tabIndex); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-list-focus",
+      "probe": "(() => { const el=document.querySelector('.attachments-list'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-tab-1",
+      "key": "Tab"
+    },
+    {
+      "name": "attachments-tab-enters-row-actions",
+      "probe": "(() => { const el=document.activeElement; return el !== null && el.tagName === 'BUTTON' && el.closest('.attachments-list') !== null ? 'ok' : (el?.tagName ?? 'none'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-splitter-stop",
+      "probe": "(() => { const s=document.querySelector('.attachments-tab .row-splitter'); return s !== null && s.tabIndex===0 ? 'ok' : 'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-f2-focus",
+      "probe": "(() => { const el=document.querySelector('.attachments-list'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "attachments-arrow",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "attachments-f2",
+      "key": "F2"
+    },
+    {
+      "name": "attachments-f2-selected",
+      "timeout": 5000,
+      "waitFor": "document.querySelector('.attachment-item.selected') !== null"
+    },
+    {
+      "name": "alt-4",
+      "key": "4",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "tab-4-active",
+      "probe": "(() => { const tabs=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active')); })()",
+      "expect": 3
+    },
+    {
+      "name": "mention-group-focus",
+      "probe": "(() => { const h=document.querySelectorAll('.tab-pane-root > .tab-pane .group > .group-header')[1]; if(h===undefined) return 'no-header'; h.focus(); return document.activeElement===h ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mention-group-expand",
+      "key": " "
+    },
+    {
+      "name": "mention-row-visible",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.mentions-body .mention-item') !== null"
+    },
+    {
+      "name": "mention-box-focus",
+      "probe": "(() => { const el=document.querySelector('.mentions-body'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mention-arrow",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "mention-tab-1",
+      "key": "Tab"
+    },
+    {
+      "name": "mention-tab-next-field",
+      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; const inside=el.closest('.mentions-body') !== null; const control=el.tagName==='BUTTON'||el.tagName==='A'||el.tagName==='INPUT'||el.tabIndex>=0; return inside && control ? 'ok' : (inside?'not-control':'left-box'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-5",
+      "key": "5",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "tab-5-active",
+      "probe": "(() => { const tabs=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active')); })()",
+      "expect": 4
+    },
+    {
+      "name": "chrono-table-ready",
+      "timeout": 20000,
+      "waitFor": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); const grid=document.querySelector('.chrono-tab .ui-table vaadin-grid'); return wrap !== null && !wrap.hidden && grid !== null && Array.isArray(grid.items) && grid.items.length > 0; })()"
+    },
+    {
+      "name": "chrono-table-focus",
+      "probe": "(() => { const el=document.querySelector('.chrono-tab .ui-table'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-tab-1",
+      "key": "Tab"
+    },
+    {
+      "name": "chrono-tab-next-field",
+      "probe": "(() => { const el=document.activeElement; if(el===null) return 'none'; const inside=el.closest('.ui-table') !== null; const control=el.tagName==='BUTTON'||el.tagName==='INPUT'||el.tagName==='VAADIN-GRID'||el.tabIndex>=0; return inside && control ? 'ok' : (inside?'not-control':'left-table'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-f2-focus",
+      "probe": "(() => { const el=document.querySelector('.chrono-tab .ui-table'); el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "chrono-f2",
+      "key": "F2"
+    },
+    {
+      "name": "chrono-editor-opened",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.chrono-editor .chrono-meta-input') !== null"
+    },
+    {
+      "name": "comment-edit-focus",
+      "probe": "(() => {\n    const field = document.querySelector('.chrono-editor .md-field--editing .cm-content')\n      ?? document.querySelector('.chrono-editor .md-field--editing');\n    if (field === null) return 'no-edit';\n    field.focus();\n    const active = document.activeElement;\n    return active !== null && active.closest('.md-field--editing') !== null\n      ? 'ok'\n      : ('not-focused:' + (active?.className || active?.tagName));\n  })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-7",
+      "key": "7",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "metadata-focus-after-alt",
+      "probe": "(() => {\n    const el = document.activeElement;\n    if (el === null) return 'none';\n    window.__afterAltFocus = el;\n    const pane = document.querySelector('.tab-pane-root > .tab-pane');\n    if (pane !== null && pane.contains(el)) return 'ok';\n    if (el.classList.contains('editor-tab') && el.classList.contains('active')) return 'ok';\n    return 'outside:' + (el.className || el.tagName);\n  })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-7-active",
+      "probe": "(() => { const tabs=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .editor-tab')]; return tabs.findIndex((tab)=>tab.classList.contains('active')); })()",
+      "expect": 6
+    },
+    {
+      "name": "metadata-tab-after-alt",
+      "key": "Tab"
+    },
+    {
+      "name": "metadata-tab-moves",
+      "probe": "(() => {\n      const el = document.activeElement;\n      if (el === null) return 'none';\n      if (el === window.__afterAltFocus) return 'not-moved';\n      if (el.closest('.md-field') !== null) return 'stayed-in-field';\n      return 'ok';\n    })()",
+      "expect": "ok"
+    },
+    {
+      "name": "metadata-shift-tab-back",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "metadata-back-in-panel",
+      "probe": "(() => { const el=document.activeElement; const panel=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return el!==null && panel!==null && panel.contains(el) ? 'ok' : ('outside:'+(el?.className||el?.tagName)); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "metadata-has-stop",
+      "probe": "(() => { const pane=document.querySelector('.tab-pane-root > .tab-pane'); if(pane===null) return 'no-pane'; return [...pane.querySelectorAll('button,input,[tabindex]')].some((el)=>el.tabIndex>=0 && !el.disabled) ? 'ok':'no-stop'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-2",
+      "key": "2",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "props-ready",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.properties-type-body') !== null"
+    },
+    {
+      "name": "props-header-focus",
+      "probe": "(() => {\n  const pane = document.querySelector('.tab-pane-root > .tab-pane');\n  const headers = [...pane.querySelectorAll('.group-header')];\n  const target = headers.find((node) => node.parentElement?.querySelector('.properties-type-body') !== null);\n  if (target === undefined) return 'no-type-header';\n  target.focus();\n  return document.activeElement === target ? 'ok' : 'no-focus';\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-tab-1",
+      "key": "Tab"
+    },
+    {
+      "name": "props-body-is-tab-stop",
+      "probe": "(() => {\n  const el = document.activeElement;\n  return el !== null && el.classList.contains('properties-type-body') ? 'ok' : (el?.className ?? 'none');\n})()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-arrow-down",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "props-current-cell",
+      "probe": "(() => { const el=document.activeElement; return el !== null && el.classList.contains('prop-name-cell') ? 'ok' : (el?.className ?? 'none'); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-tab-2",
+      "key": "Tab"
+    },
+    {
+      "name": "props-one-tab-stop",
+      "probe": "(() => { const el=document.activeElement; return el !== null && el.closest('.properties-type-body') === null ? 'ok' : 'inside'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-outside-body-stop",
+      "probe": "(() => { const body=document.querySelector('.properties-outside-body'); const header=body?.closest('.group')?.querySelector('.group-header'); const button=header?.querySelector('button'); return body !== null && body.tabIndex===0 && header !== null && header.tabIndex===0 && button !== null && button.tabIndex>=0 ? 'ok' : 'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-splitter-stop",
+      "probe": "(() => { const s=document.querySelector('.properties-tab .row-splitter'); return s !== null && s.tabIndex===0 ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-f2-select",
+      "probe": "(() => { const rows=[...document.querySelectorAll('.properties-type-body tr, .properties-outside-body tr')]; const row=rows.find((r)=>((r.querySelector('.prop-name-cell')?.textContent) ?? '').includes('Свойство F2 d4286655')); if(row===undefined) return 'no-row'; const cell=row.querySelector('.prop-name-cell'); if(cell===null) return 'no-cell'; window.__f2row=row; cell.click(); return document.activeElement===cell ? 'ok':'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "props-f2",
+      "key": "F2"
+    },
+    {
+      "name": "props-f2-value-focused",
+      "timeout": 5000,
+      "waitFor": "(() => { const active=document.activeElement; return active !== null && active.classList.contains('prop-editor') && window.__f2row?.contains(active) === true; })()"
+    },
+    {
+      "name": "splitters-are-stops",
+      "probe": "(() => { const list=[...document.querySelectorAll('[data-panel-id=\"workspace.editor\"] .ui-splitter, [data-panel-id=\"workspace.editor\"] .row-splitter')].filter((s)=>s.getBoundingClientRect().width>0 || s.getBoundingClientRect().height>0); return list.length > 0 && list.every((s)=>s.tabIndex>=0) ? 'ok' : JSON.stringify(list.map((s)=>s.tabIndex)); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "panel-first-focus",
+      "probe": "(() => { const root=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const list=[...root.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')].filter((el)=>el.tabIndex>=0 && !el.disabled && el.closest('[inert]')===null && el.getBoundingClientRect().width>0); const first=list[0]; if(first===undefined) return 'no-first'; first.focus(); return document.activeElement===first ? 'ok':'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "panel-first-shift-tab",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "panel-first-exit",
+      "probe": "(() => { const el=document.activeElement; const root=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return el !== null && root !== null && !root.contains(el) ? 'ok' : 'inside'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "panel-last-focus",
+      "probe": "(() => { const root=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const list=[...root.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')].filter((el)=>el.tabIndex>=0 && !el.disabled && el.closest('[inert]')===null && el.getBoundingClientRect().width>0); const last=list[list.length-1]; if(last===undefined) return 'no-last'; last.focus(); return document.activeElement===last ? 'ok':'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "panel-last-tab",
+      "key": "Tab"
+    },
+    {
+      "name": "panel-last-exit",
+      "probe": "(() => { const el=document.activeElement; const root=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return el !== null && root !== null && !root.contains(el) ? 'ok' : 'inside'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "focus-outside-panel",
+      "probe": "(() => { const el=document.querySelector('.search-input') ?? document.querySelector('[data-panel-id=\"workspace.toolbar\"] button'); if(el===null) return 'no-outside'; el.focus(); window.__tabBeforeOutside=[...document.querySelectorAll('.editor-tab')].findIndex((t)=>t.classList.contains('active')); return document.activeElement===el ? 'ok':'no-focus'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-2-outside",
+      "key": "2",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "settle-outside-alt",
+      "waitFor": "new Promise((r)=>setTimeout(r,300)).then(()=>true)"
+    },
+    {
+      "name": "outside-alt-silent",
+      "probe": "(() => { const tabs=[...document.querySelectorAll('.editor-tab')]; const current=tabs.findIndex((t)=>t.classList.contains('active')); return current===window.__tabBeforeOutside ? 'ok' : ('changed:'+window.__tabBeforeOutside+'->'+current); })()",
+      "expect": "ok"
+    },
+    {
+      "name": "out-of-panel-to-editor",
+      "probe": "(() => {\n    const title = document.querySelector('.editor-title-input');\n    if (title === null) return 'no-title';\n    title.focus();\n    return document.activeElement === title ? 'ok' : 'no-focus';\n  })()",
+      "expect": "ok"
+    },
+    {
+      "name": "alt-4-again",
+      "key": "4",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "mention-box-focus-2",
+      "probe": "(() => { const el=document.querySelector('.mentions-body'); if(el===null) return 'no-box'; el.focus(); return document.activeElement===el ? 'ok':'no'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "mention-arrow-2",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "mention-f2",
+      "key": "F2"
+    },
+    {
+      "name": "mention-f2-opens-owner",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input')?.value === window.__mentionTitle"
+    }
+  ]
+}

@@ -154,9 +154,11 @@ export const PROPERTY_ID_PROPERTY_CONFLICT = 'provide at most one of property_id
 export const LinkDirection = z
   .enum(['parent', 'child'])
   .describe(
-    'Role of target_thought_id for the NEW thought: "parent" — attach the new thought ' +
-      'UNDER target_thought_id (target becomes its parent); "child" — the NEW thought ' +
-      'becomes the parent of target_thought_id.',
+    'Technical role of the target for the edge of this `links[]` element — the item thought may be ' +
+      'new or existing: "parent" — the target becomes the parent of the item thought; "child" — the ' +
+      'target becomes its child. `links[]` is a technical address for an edge\'s own comment/properties, ' +
+      'not the way to link thoughts: a link is set by filling the suitable property of the thought ' +
+      '(the mirror side fills automatically).',
   );
 
 // ---------------------------------------------------------------------------
@@ -873,12 +875,14 @@ export const LayersDiscard = defineContract(
 );
 
 /**
- * MCP `etn.layers.conflicts` (задача 7cc34cf4, 13-layers.md §8.5).
+ * `etn.layers.conflicts` (задача 7cc34cf4, 13-layers.md §8.5) — MCP-действие и
+ * REST `GET /networks/:networkId/layers/:layerId/conflicts` (задача aef43f72).
  *
  * Read-only предпросмотр будущего отказа слияния: строки слоя, чей
  * `base_version` отстал от текущей версии той же строки в предке. Пробное
  * слияние для этой проверки не годится — слой без конфликтов слился бы рано.
- * MCP-only: REST-маршрута нет.
+ * Оба пути читают один домен (`listPendingMergeConflicts`) и отвечают одним
+ * отчётом `LayerPendingConflictsReport`; побочных записей нет.
  */
 export const LayersConflicts = defineContract(
   'etn.layers.conflicts',
@@ -886,7 +890,10 @@ export const LayersConflicts = defineContract(
     network_id: NetworkId,
     layer_id: LayerId,
   }),
-  {},
+  {
+    network_id: { from: { kind: 'param', name: 'networkId' } },
+    layer_id: { from: { kind: 'param', name: 'layerId' } },
+  },
 );
 
 /**
@@ -1467,7 +1474,13 @@ export const PropertiesRemove = defineContract(
     owner_type: z.enum(PROPERTY_OWNER_TYPES),
     owner_id: z.string().min(1),
     key: z.string().min(1),
-    value: z.string().min(1),
+    /**
+     * Цель свойства-связи. Не задана — значение свойства удаляется ЦЕЛИКОМ
+     * (задача 82d13d13, ошибка 61bc6eb9): строка скалярного значения; у
+     * свойства-связи — все цели. Семантика совпадает с REST
+     * `DELETE …/properties/:key` (`deletePropertyValue`).
+     */
+    value: z.string().min(1).optional(),
     /**
      * Адрес стороны (0.14.1, правка по верификации Z1): нужен, когда одна и
      * та же цель соединена рёбрами обеих сторон симметричного типа связи.
@@ -5786,12 +5799,15 @@ export const RestPublicationExport = defineContract(
     publication_id: z.string().min(1),
     format: z.enum(PUBLICATION_EXPORT_FORMATS),
     with_assets: z.boolean().optional(),
+    /** false — один `<slug>.md` без вложений (только markdown); см. задачу 3335ed37. */
+    archive: z.boolean().optional(),
   }),
   {
     network_id: { from: { kind: 'param', name: 'networkId' } },
     publication_id: { from: { kind: 'param', name: 'id' } },
     format: { from: { kind: 'body' }, msg: 'Invalid format (expected md|html).' },
     with_assets: { from: { kind: 'body' } },
+    archive: { from: { kind: 'body' } },
   },
 );
 
@@ -6117,10 +6133,14 @@ export const McpPublicationDeletionCheck = defineContract(
   RestPublicationDeletionCheck.rest,
 );
 
-/** MCP `etn.publications.export` = REST `POST /publications/{id}/export`. */
+/**
+ * MCP `etn.publications.export` = REST `POST /publications/{id}/export`.
+ * Режим «файл/архив» MCP не нужен: там `with_assets` уже выбирает между
+ * текстом документа (`content`) и zip-артефактом, поэтому `archive` снят.
+ */
 export const McpPublicationExport = defineContract(
   'etn.publications.export',
-  RestPublicationExport.schema,
+  RestPublicationExport.schema.omit({ archive: true }),
   RestPublicationExport.rest,
 );
 

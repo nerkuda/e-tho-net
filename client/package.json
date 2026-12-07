@@ -1,6 +1,6 @@
 {
   "name": "@etn/client",
-  "version": "0.16.2",
+  "version": "0.17.1",
   "private": true,
   "type": "module",
   "description": "ETN — The Endless Thought Network desktop client",
@@ -19,6 +19,9 @@
     "package:dir": "electron-vite build && electron-builder --dir",
     "prepackage": "npm run notices",
     "notices": "tsx scripts/generate-notices.ts",
+    "hotkeys:doc": "tsx scripts/gen-hotkeys-doc.mjs --lang ru",
+    "hotkeys:doc:en": "tsx scripts/gen-hotkeys-doc.mjs --lang en",
+    "hotkeys:doc:zh": "tsx scripts/gen-hotkeys-doc.mjs --lang zh",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "test": "node --test --import tsx tests/**/*.test.ts",
     "rebuild:native": "node scripts/rebuild-native.mjs"
@@ -47,6 +50,7 @@
     "@codemirror/view": "^6.43.9",
     "@etn/markdown": "*",
     "@etn/shared": "*",
+    "@floating-ui/dom": "1.8.0",
     "@lezer/highlight": "^1.2.3",
     "@lezer/markdown": "^1.7.2",
     "@vaadin/grid": "^25.3.0",
@@ -55,8 +59,10 @@
     "d3-force": "^3.0.0",
     "d3-selection": "^3.0.0",
     "d3-zoom": "^3.0.0",
+    "focus-trap": "8.2.6",
     "lucide": "^1.52.0",
     "mermaid": "^11.16.1",
+    "tabbable": "6.5.2",
     "ws": "^8.21.3"
   },
   "devDependencies": {

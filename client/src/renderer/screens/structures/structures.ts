@@ -39,7 +39,7 @@ import { currentThoughtId } from '../../history.js';
 import { ELLIPSE_INSIDE } from '../../lib/pure.js';
 import { resolveLinkTypeVisual } from '../../lib/type-tree.js';
 import { addNeighborsOf, toggleSelection } from '../../selection/selection.js';
-import { setScreenThoughtSource } from '../../lib/screen-thought-source.js';
+import { setScreenThoughtSource, setScreenThoughtTitle } from '../../lib/screen-thought-source.js';
 import { focusThoughtOnMap } from '../active-view.js';
 import { div, el, setTooltip, span } from '../../lib/dom.js';
 import { etn } from '../../lib/etn.js';
@@ -62,6 +62,7 @@ import {
 } from '../../lib/live/query-registry.js';
 import { preserveScroll } from '../../lib/ui/scroll-anchor.js';
 import { splitterElement } from '../../lib/ui/splitter.js';
+import { declarePanel, registerFilterPanelsControl } from '../../lib/ui/panel-nav.js';
 import { deepEqual } from '../../lib/ui/state.js';
 import { errText } from '../../lib/dom.js';
 import { getRtStatus, store } from '../../state.js';
@@ -74,7 +75,13 @@ import {
   type MoreMarker,
   type TreeRow,
 } from './layout.js';
-import { initStructuresKbdNav, resetStructuresCursor, syncStructuresCursor } from './kbd-nav.js';
+import {
+  getStructuresCaretThought,
+  initStructuresKbdNav,
+  resetStructuresCursor,
+  setStructuresCaretThought,
+  syncStructuresCursor,
+} from './kbd-nav.js';
 import { patchCloudVisualStates, ST_CLOUD_CLASS, type CloudVisualState } from './visual-states.js';
 import { openFilterCommandsMenu } from './commands.js';
 import { StructuresPager } from './pagination.js';
@@ -747,15 +754,29 @@ function onConnectorClick(event: MouseEvent, links: FocusEdge[]): void {
 /** Mounts the view: filter panel (left) + results tree (right). Returns a
  *  teardown handle that releases the store subscription (ошибка 37b713de). */
 /**
- * Мысль, выделенная на экране «Структуры» (для Ctrl+C/V, ошибка 00275531):
- * первым делом общее выделение (Ctrl+клик по облачку), затем открытая в
- * редакторе мысль, затем последняя посещённая. Экспортируется ради юнит-теста
- * без монтирования DOM.
+ * Текущая мысль экрана «Структуры» (Ctrl+C/V и адресат команд мысли): первым
+ * делом общее выделение (Ctrl+клик — явный выбор), затем каретка дерева,
+ * затем открытая в редакторе/последняя посещённая мысль. Каретка прежде
+ * открытой — то же правило, что на карте (решение заказчика 2026-12-05,
+ * ошибка 6267e254). Экспортируется ради юнит-теста без монтирования DOM.
  */
 export function structuresThoughtSource(): string | null {
   const selection = store.state.selection;
   if (selection.length > 0 && selection[0] !== undefined) return selection[0];
+  const caret = getStructuresCaretThought();
+  if (caret !== null) return caret;
   return store.state.structuresActiveThoughtId ?? currentThoughtId();
+}
+
+/**
+ * Имя мысли из кэша строк дерева «Структур» (ошибка 4c0204f6): подписи
+ * диалогов команд мысли и «Событий» обязаны называть мысль её именем, а не
+ * идентификатором. Кэш `refs` заполняется загрузкой результатов и раскрытием
+ * соседей; экран регистрирует геттер рядом со своим источником мысли — команда
+ * панели спрашивает его для ТЕКУЩЕГО вида. Неизвестная мысль — `null`.
+ */
+export function structuresThoughtTitle(id: string): string | null {
+  return refs.get(id)?.title ?? null;
 }
 
 export function mountStructures(hostEl: HTMLElement): () => void {
@@ -768,6 +789,34 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   const results = div('st-results');
   host.append(panel, splitter, results);
   resultsHost = results;
+  // Панель отборов — экранная панель (af1b8485 п. 6, задача 49c66a95): есть на
+  // экранах, где смонтирован каркас. Скрытие каркасом (`fp-hidden`) убирает
+  // панель с экрана целиком (display:none), оставляя плавающую кнопку
+  // разворачивания, — поэтому скрытая панель из обхода выпадает: рамку F6 на
+  // невидимом узле не рисуем. Вход в развёрнутую панель — общее правило
+  // двухуровневой модели (первый фокусируемый элемент тела).
+  const filtersPanel = declarePanel({
+    id: 'screen.structures.filters',
+    labelKey: 'panel.filters',
+    root: panel,
+    caretContainerId: null,
+    isHidden: () => hostEl.classList.contains('fp-hidden'),
+  });
+  // Центральная область экрана — экранная панель (задача d0b7f292, элемент
+  // af1b8485): дерево/вид целиком. Панель отбора (`.st-filter`) объявляется
+  // отдельной задачей 49c66a95 и здесь панелью не является. Цель входа — сам
+  // хост дерева: он же Tab-стоп и владелец клавиатурного курсора
+  // (`kbd-nav.ts`), поэтому Enter/F6 возвращают пользователя в дерево, а не в
+  // первую кнопку «Показать ещё». На других экранах хост скрыт классом
+  // `.hidden` — панель выпадает из обхода (требование dbd411e1).
+  const screenPanel = declarePanel({
+    id: 'screen.structures',
+    labelKey: 'panel.structures',
+    root: results,
+    caretContainerId: null,
+    firstFocusable: () => results,
+  });
+
   // Общий каркас панели отбора (задача 2ebe4206): скрываемость плавающей
   // кнопкой, положение по ширине полотна (слева/вверху), перетаскивание
   // границы; состояние — локально в `ui_state.structures_filter_panel`.
@@ -780,6 +829,16 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     maxSize: FILTER_W_MAX,
     legacySize: () => getFilterState().panelWidth,
   });
+  // Ctrl+Shift+O — прыжок в панель отборов (требование 0c1e12f6, задача
+  // b2238b7c): каркас показывает скрытую панель, вход исполняет `jumpToPanel`.
+  const releaseFiltersControl = registerFilterPanelsControl({
+    isAvailable: () => store.state.activeView === 'structures',
+    show: () => {
+      structuresFrame?.setHidden(false);
+      return true;
+    },
+    panelId: () => 'screen.structures.filters',
+  });
   initStructuresKbdNav(results, {
     openThought: (id) => void openStructuresThought(id),
     toggleExpand: toggleExpandFor,
@@ -789,6 +848,8 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   // ВЫДЕЛЕННУЮ здесь мысль (общее выделение → открытая мысль → история визитов),
   // а не мысль в фокусе карты.
   setScreenThoughtSource('structures', structuresThoughtSource);
+  // Имена загруженных строк — для подписей диалогов команд мысли (4c0204f6).
+  setScreenThoughtTitle('structures', structuresThoughtTitle);
 
   results.addEventListener('click', (event) => {
     // A click on the empty area drops the sticky link selection and returns
@@ -881,7 +942,11 @@ export function mountStructures(hostEl: HTMLElement): () => void {
   bindStructuresQuery();
 
   return () => {
+    releaseFiltersControl();
+    filtersPanel.remove();
+    screenPanel.remove();
     setScreenThoughtSource('structures', null);
+    setScreenThoughtTitle('structures', null);
     unmountFilterPanel();
     unsubscribe();
     structuresInvalidationUnsub?.();
@@ -890,6 +955,7 @@ export function mountStructures(hostEl: HTMLElement): () => void {
     // Дерево размонтировано — его видимый набор индикаторов снимается
     // (подписки холста остаются за своим владельцем, ошибка 46bda0e8).
     releaseCloudIndicatorInterest('structures');
+    lastCanvasZoom = null;
     host = null;
   };
 }
@@ -950,6 +1016,8 @@ function visualSlice(): VisualSlice {
 
 let lastDataSlice: DataSlice | null = null;
 let lastVisualSlice: VisualSlice | null = null;
+/** Масштаб, для которого дерево и связи отрисованы (ошибка e1336b58). */
+let lastCanvasZoom: number | null = null;
 
 /** Зафиксировать срезы как отработанные — зовут пути отрисовки (полная сборка
  *  и точечный патч), чтобы прямой `renderTree` не «вооружил» лишний rebuild. */
@@ -963,6 +1031,16 @@ function syncRenderSlices(data: DataSlice, visual: VisualSlice): void {
 function reactToStore(): void {
   const data = dataSlice();
   const visual = visualSlice();
+  // Масштаб — не срез состава строк, но от него зависят CSS-переменные облачков
+  // и геометрия подписей связей: без перерисовки Ctrl+±/0 на «Структурах»
+  // меняли `canvasZoom` молча (ошибка e1336b58). Сравнение с последней
+  // отрисовкой, а не с прошлым тиком store, — `renderTree` мог пройти по другой
+  // причине и уже применить новый масштаб.
+  if (lastCanvasZoom !== null && store.state.canvasZoom !== lastCanvasZoom) {
+    syncRenderSlices(data, visual);
+    renderTree(true);
+    return;
+  }
   if (lastDataSlice === null || !deepEqual(lastDataSlice, data)) {
     syncRenderSlices(data, visual);
     // Обновление слоя данных без явного сброса (подгрузка типов/связей, приход
@@ -1028,6 +1106,7 @@ function renderTree(keepScroll = false): void {
   }
   const results = resultsHost;
   applyCanvasScaleVars(host);
+  lastCanvasZoom = store.state.canvasZoom;
   finalizeTreeAnimation();
   const before = captureTreeLayout();
   const { rows, moreMarkers } = currentTree();
@@ -1394,6 +1473,9 @@ function buildCloud(row: TreeRow, selection: Set<string>): HTMLElement {
         },
         onContextMenu: (event, id) => {
           event.stopPropagation();
+          // Мысль под меню становится текущей кареткой дерева (ошибка 2029119a,
+          // требование 3cc99fb8): пункт меню и его сочетание — одна мысль.
+          setStructuresCaretThought(id);
           // Облачко дерева — вне зон холста: родителя для «налево» резолвит
           // общий помощник меню вне холста ДО открытия и сверяет сеть после
           // ответа (ошибка 2baa78fb), а не конструктор по фокусу карты.

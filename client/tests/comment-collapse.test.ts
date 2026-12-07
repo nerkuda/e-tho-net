@@ -26,6 +26,7 @@ import type { EditorView } from '@codemirror/view';
 
 import { ShimElement } from './dom-shim.js';
 import { createParsedState } from './editor-parse.js';
+import { applyMdZoom } from '../src/renderer/editor/md-zoom.js';
 import { wikiLinkLanguage } from '../src/renderer/editor/wiki-link.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,6 +82,32 @@ function installStorage(): FakeStorage {
   const storage = new FakeStorage();
   (globalThis as any).localStorage = storage;
   return storage;
+}
+
+/**
+ * Реестр слушателей на фейковом `document` (шим ставит заглушки): нужен
+ * проверке пересчёта маркеров по уведомлению о смене кегля (ошибка bd8c04c7).
+ * `documentElement.style.setProperty` — чтобы смену кегля вызывал настоящий
+ * `applyMdZoom`, а не ручная подмена события.
+ */
+function installEventDocument(): void {
+  const listeners = new Map<string, Set<(event: { type: string }) => void>>();
+  const doc = (globalThis as any).document as Record<string, unknown> & {
+    dispatchEvent?: (event: { type: string }) => boolean;
+  };
+  doc.documentElement = { style: { setProperty: (): void => undefined } };
+  doc.addEventListener = (type: string, cb: (event: { type: string }) => void): void => {
+    const set = listeners.get(type) ?? new Set();
+    set.add(cb);
+    listeners.set(type, set);
+  };
+  doc.removeEventListener = (type: string, cb: (event: { type: string }) => void): void => {
+    listeners.get(type)?.delete(cb);
+  };
+  doc.dispatchEvent = (event: { type: string }): boolean => {
+    for (const cb of listeners.get(event.type) ?? []) cb(event);
+    return true;
+  };
 }
 
 /** Число элементов с классом (подстрока), включая вложенные. */
@@ -228,6 +255,23 @@ describe('сворачивание разделов комментария (edit
     );
     assert.equal(markerById(view, 'h2#1')?.parent, hostRail);
     assert.equal(markerById(view, 'n#1')?.parent, hostRail);
+    // Отступ индикатора — половина кегля якоря (ошибка bc213135): уровень
+    // заголовка задаёт класс, списки/цитаты остаются на базовом кегле.
+    assert.equal(
+      markerById(view, 'h2#1')?.classList.contains('md-collapse-toggle--h2'),
+      true,
+      'индикатор H2 получает отступ по кеглю заголовка',
+    );
+    assert.equal(
+      markerById(view, 'h3#1')?.classList.contains('md-collapse-toggle--h3'),
+      true,
+      'индикатор H3 получает свой отступ',
+    );
+    assert.equal(
+      markerById(view, 'n#1')?.classList.contains('md-collapse-toggle--h2'),
+      false,
+      'вложенный блок — базовый кегль, уровень заголовка ему не навязан',
+    );
     assert.equal(
       markerById(view, 'n#1')?.style.top,
       '40px',
@@ -262,6 +306,40 @@ describe('сворачивание разделов комментария (edit
     assert.equal(inner.classList.contains(mod.COLLAPSE_HIDDEN_CLASS), true);
     assert.equal(outer.classList.contains(mod.COLLAPSE_HIDDEN_CLASS), false);
     assert.equal(li.classList.contains(mod.COLLAPSE_HIDDEN_CLASS), false, 'родительский пункт виден');
+  });
+
+  it('просмотр: смена кегля пересчитывает позиции маркеров (bd8c04c7)', async () => {
+    installShim();
+    installStorage();
+    mod = (await import('../src/renderer/editor/comment-collapse.js')) as Module;
+    installEventDocument();
+
+    const view = new ShimElement('div');
+    const h2 = new ShimElement('h2');
+    const p = new ShimElement('p');
+    const h2b = new ShimElement('h2');
+    const p2 = new ShimElement('p');
+    view.append(h2, p, h2b, p2);
+    h2.rect = { left: 0, top: 10, right: 100, bottom: 30, width: 100, height: 20 };
+    h2b.rect = { left: 0, top: 100, right: 100, bottom: 120, width: 100, height: 20 };
+
+    const state = mod.createCommentCollapseState('net', 'comment:c1');
+    mod.decorateCommentView(view as unknown as HTMLElement, state);
+    assert.equal(markerById(view, 'h2#1')?.style.top, '10px');
+    assert.equal(markerById(view, 'h2#2')?.style.top, '100px');
+
+    // Кегль уменьшили (Ctrl+колесо): строки выше якоря сжались — якоря уехали
+    // вверх, а `top` маркеров, посчитанный при построении, остался бы старым.
+    h2.rect = { left: 0, top: 8, right: 100, bottom: 26, width: 100, height: 18 };
+    h2b.rect = { left: 0, top: 70, right: 100, bottom: 88, width: 100, height: 18 };
+    applyMdZoom(0.9);
+
+    assert.equal(markerById(view, 'h2#1')?.style.top, '8px', 'маркер H2 пересчитан');
+    assert.equal(
+      markerById(view, 'h2#2')?.style.top,
+      '70px',
+      'маркер дальнего заголовка пересчитан, а не остался на старом месте',
+    );
   });
 
   it('просмотр: несколько вложенных блоков в одном пункте → один маркер (6007a6ec)', async () => {
@@ -723,5 +801,91 @@ describe('сворачивание разделов комментария (edit
     const state = mod.createCommentCollapseState('net', 'comment:c1');
     state.setCollapsed('h2#1', true);
     assert.equal(storage.getItem('comment.collapse.net.comment:c1'), '["h2#1"]');
+  });
+});
+
+describe('раздел просмотра под кареткой (задача 155b521c, требование 219fbabf)', () => {
+  /** Дерево просмотра: вступление, h2 с телом, в нём h3 с телом. */
+  async function decorated() {
+    installShim();
+    installStorage();
+    mod = (await import('../src/renderer/editor/comment-collapse.js')) as Module;
+    const view = new ShimElement('div');
+    const intro = new ShimElement('p');
+    const h2 = new ShimElement('h2');
+    const p1 = new ShimElement('p');
+    const h3 = new ShimElement('h3');
+    const p2 = new ShimElement('p');
+    view.append(intro, h2, p1, h3, p2);
+    const state = mod.createCommentCollapseState('net', 'comment:c1');
+    mod.decorateCommentView(view as unknown as HTMLElement, state);
+    return { view, intro, h2, p1, h3, p2, state };
+  }
+
+  it('заголовок и тело раздела; вложенный заголовок — самый вложенный', async () => {
+    const { view, h2, p1, h3, p2 } = await decorated();
+    const at = (node: unknown): string | null =>
+      mod.commentViewSectionAt(view as unknown as HTMLElement, node as never)?.id ?? null;
+    assert.equal(at(h2), 'h2#1', 'каретка на заголовке — его раздел');
+    assert.equal(at(p1), 'h2#1', 'тело до вложенного заголовка — внешний раздел');
+    assert.equal(at(h3), 'h3#1', 'вложенный заголовок — свой раздел');
+    assert.equal(at(p2), 'h3#1', 'тело вложенного — самый вложенный раздел');
+  });
+
+  it('текст до первого заголовка и пустой просмотр — раздела нет', async () => {
+    const { view, intro } = await decorated();
+    assert.equal(
+      mod.commentViewSectionAt(view as unknown as HTMLElement, intro as never),
+      null,
+      'текст до первого заголовка — не раздел',
+    );
+    assert.equal(
+      mod.commentViewSectionAt(view as unknown as HTMLElement, null),
+      null,
+      'без узла каретки раздела нет',
+    );
+    const empty = new ShimElement('div');
+    assert.equal(
+      mod.commentViewSectionAt(empty as unknown as HTMLElement, empty as never),
+      null,
+      'пустой просмотр — раздела нет',
+    );
+  });
+
+  it('уже свёрнутый раздел находится: повторное переключение идемпотентно', async () => {
+    const { view, p1, state } = await decorated();
+    state.setCollapsed('h2#1', true);
+    mod.decorateCommentView(view as unknown as HTMLElement, state);
+    const hit = mod.commentViewSectionAt(view as unknown as HTMLElement, p1 as never);
+    assert.equal(hit?.id, 'h2#1', 'свёрнутый раздел остаётся разделом под кареткой');
+    assert.equal(hit?.state.isCollapsed('h2#1'), true, 'состояние то же, что у кнопки');
+  });
+
+  it('раздел блока трансклюзии — своё состояние, внешний блок — раздела контейнера', async () => {
+    installShim();
+    installStorage();
+    mod = (await import('../src/renderer/editor/comment-collapse.js')) as Module;
+    const view = new ShimElement('div');
+    const h2 = new ShimElement('h2');
+    const block = new ShimElement('div', 'md-transclusion');
+    block.dataset['transclusionSource'] = 'src-1';
+    const innerH3 = new ShimElement('h3');
+    const innerP = new ShimElement('p');
+    block.append(innerH3, innerP);
+    view.append(h2, block);
+    const outerState = mod.createCommentCollapseState('net', 'comment:c1');
+    const innerState = mod.createCommentCollapseState('net', 'comment:c1#src-1');
+    mod.decorateCommentView(
+      view as unknown as HTMLElement,
+      outerState,
+      (path) => (path.join('#') === 'src-1' ? innerState : outerState),
+    );
+    const inside = mod.commentViewSectionAt(view as unknown as HTMLElement, innerP as never);
+    assert.equal(inside?.id, 'h3#1', 'внутри блока — раздел его области');
+    assert.equal(inside?.state, innerState, 'состояние блока, а не контейнера');
+    const blockHit = mod.commentViewSectionAt(view as unknown as HTMLElement, block as never);
+    assert.equal(blockHit?.id, 'h2#1', 'сам блок — раздел контейнера');
+    assert.equal(blockHit?.state, outerState);
+    assert.equal(outerState.isCollapsed('h3#1'), false, 'состояния не перепутаны');
   });
 });

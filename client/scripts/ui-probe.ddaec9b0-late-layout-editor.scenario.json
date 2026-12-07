@@ -1,0 +1,66 @@
+{
+  "name": "ddaec9b0-late-layout-editor",
+  "description": "Регресс вердикта по задаче ddaec9b0: редактор сочетаний открывается ДО готовности раскладки, ответ Keyboard API удерживается промисом до шага release-layout (детерминированный порядок «до/после»). AZERTY: физическая KeyQ даёт «a». Пока раскладки нет строка показывает Ctrl+Shift+Q, после освобождения промиса — Ctrl+Shift+A без переоткрытия диалога (подписка onChordLabelLayoutReady). Сценарий языко-независим: строки адресуются data-key.",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "slow-layout-stub",
+      "eval": "(() => { window.__layoutDone = false; let resolveLayout = null; const map = new Map([['KeyQ', 'a']]); window.__releaseLayout = () => { window.__layoutDone = true; if (resolveLayout !== null) resolveLayout(map); }; Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => new Promise((resolve) => { resolveLayout = resolve; if (window.__layoutDone) resolve(map); }) } }); return true; })()"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "open-editor",
+      "key": "F2",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "editor-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('input[role=\"combobox\"]') !== null"
+    },
+    {
+      "name": "chord-before-layout",
+      "probe": "document.querySelector('[data-key=\"action:comment.blockquote\"] [data-chords]')?.textContent ?? null",
+      "expect": "Ctrl+Shift+Q"
+    },
+    {
+      "name": "release-layout",
+      "eval": "(() => { window.__releaseLayout(); return window.__layoutDone; })()"
+    },
+    {
+      "name": "layout-done",
+      "timeout": 30000,
+      "waitFor": "window.__layoutDone === true"
+    },
+    {
+      "name": "chord-after-layout",
+      "probe": "document.querySelector('[data-key=\"action:comment.blockquote\"] [data-chords]')?.textContent ?? null",
+      "expect": "Ctrl+Shift+A"
+    },
+    { "name": "editor-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "editor-closed",
+      "waitFor": "document.querySelector('input[role=\"combobox\"]') === null"
+    }
+  ]
+}

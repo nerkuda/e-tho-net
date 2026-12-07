@@ -48,8 +48,8 @@ import {
 } from './filter-value.js';
 import { etn } from './etn.js';
 import { resolveThoughtRefs } from './thought-ref-batch.js';
-import { modifierChordVariants } from './keymap-chords.js';
-import { defineKeyContext, pushKeyContext } from './keymap.js';
+import {  } from './keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from './keymap.js';
 import { collapsibleSection } from './ui/collapsible.js';
 import { DPD_DEFAULT_TIME, openDatePeriodDialog } from './date-period-dialog.js';
 import {
@@ -262,11 +262,7 @@ export function buildKeywordsSection(ctx: FilterFormContext, opts: KeywordsSecti
     const contextId = `filter-keywords-${(keywordsContextSeq += 1)}`;
     defineKeyContext({
       id: contextId,
-      bindings: modifierChordVariants('Enter').map((chord) => ({
-        command: 'filterKeywords.enter',
-        chord,
-        run: () => opts.onEnter!(),
-      })),
+      bindings: [binding('filterKeywords.enter', () => opts.onEnter!())],
     });
     let releaseContext: (() => void) | null = null;
     const onFocusIn = (): void => {
@@ -405,6 +401,11 @@ export interface EntityChipSectionOptions {
   onThoughtMenu?: EntityChipFieldOptions['onThoughtMenu'];
   /** Клик по метке корзины чипа-МЫСЛИ — диалог «Удалить/Восстановить». */
   onThoughtTrashBadge?: EntityChipFieldOptions['onThoughtTrashBadge'];
+  /**
+   * Поле-МЫСЛЬ: Enter по набранному имени без выбранного варианта открывает
+   * пикер с предзаполненным именем (ошибка ff179cda).
+   */
+  pickerOnEnter?: boolean;
 }
 
 /** Секция выбора сущностей по общему чип-листу. */
@@ -433,6 +434,7 @@ export function buildEntityChipSection(ctx: FilterFormContext, opts: EntityChipS
     ...(opts.placeholder !== undefined ? { placeholder: opts.placeholder } : {}),
     ...(opts.addPlaceholder !== undefined ? { addPlaceholder: opts.addPlaceholder } : {}),
     ...(opts.picker !== undefined ? { picker: opts.picker } : {}),
+    ...(opts.pickerOnEnter === true ? { pickerOnEnter: true } : {}),
     ...(opts.onThoughtMenu !== undefined ? { onThoughtMenu: opts.onThoughtMenu } : {}),
     ...(opts.onThoughtTrashBadge !== undefined
       ? { onThoughtTrashBadge: opts.onThoughtTrashBadge }
@@ -533,6 +535,9 @@ export function buildParentThoughtsSection(
     ...(opts.extraSources !== undefined ? { extraSources: opts.extraSources } : {}),
     ...(opts.tooltip !== undefined ? { tooltip: opts.tooltip } : {}),
     ...(opts.picker !== undefined ? { picker: opts.picker } : {}),
+    // Корни — мысли: Enter по набранному имени открывает диалог добавления с
+    // предзаполненным именем (ошибка ff179cda).
+    ...(opts.picker !== undefined ? { pickerOnEnter: true } : {}),
     // Чип-корень — то же облачко мысли, что и в условиях отбора: общее меню
     // мысли (ошибка ada6a69d) и кликабельная метка корзины.
     ...(ctx.networkId !== ''

@@ -73,6 +73,7 @@ import {
   updateThoughtTypeView,
 } from '../domain/thought-type-views-service.js';
 import { getThought } from '../domain/thought-service.js';
+import { getThoughtType } from '../domain/thought-type-service.js';
 import { toEffectiveCustomView } from '../domain/thought-custom-views-service.js';
 import { moveThoughtTypeViewToThought } from '../domain/thought-view-transfer.js';
 import { logFilterStats } from '../log/filter-stats.js';
@@ -288,11 +289,25 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
             inherited: false,
             own_default: created.is_default,
           };
+          const ownerTypeCard = getThoughtType(ndb, id);
           return {
             result: created,
             events: [
               { type: 'thought-type-view.created', data: { thought_type_id: id, view: matched } },
             ],
+            // Ошибка f0e194a3: изменение отбора типа журналируется строкой
+            // обновления типа-владельца (вид `type_view` не вводится — b0aa157f).
+            ...(ownerTypeCard === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought-type' as const,
+                      action: 'updated' as const,
+                      type: ownerTypeCard,
+                    },
+                  ],
+                }),
           };
         });
         sendCreated(reply, view, {
@@ -356,6 +371,7 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
             inherited: false,
             own_default: updated.is_default,
           };
+          const ownerTypeCard = getThoughtType(ndb, ownerTypeId);
           return {
             result: updated,
             events: [
@@ -370,6 +386,18 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
                 },
               },
             ],
+            // Ошибка f0e194a3: правка отбора — строка обновления типа-владельца.
+            ...(ownerTypeCard === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought-type' as const,
+                      action: 'updated' as const,
+                      type: ownerTypeCard,
+                    },
+                  ],
+                }),
           };
         });
         sendSuccess(reply, view, {
@@ -409,6 +437,7 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
         }
         runWrite(ndb, restWriteFx(deps, req, networkId), () => {
           deleteThoughtTypeView(ndb, viewId, req.id);
+          const ownerTypeCard = getThoughtType(ndb, before.thought_type_id);
           return {
             result: undefined,
             events: [
@@ -425,6 +454,18 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
                 },
               },
             ],
+            // Ошибка f0e194a3: удаление отбора — строка обновления владельца.
+            ...(ownerTypeCard === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought-type' as const,
+                      action: 'updated' as const,
+                      type: ownerTypeCard,
+                    },
+                  ],
+                }),
           };
         });
         reply.code(204).send();
@@ -457,6 +498,7 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
             req.id,
           );
           const card = toEffectiveCustomView(result.view);
+          const ownerTypeCard = getThoughtType(ndb, result.source.thought_type_id);
           return {
             result: card,
             events: [
@@ -479,6 +521,19 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
                 data: { thought_id: result.thought_id, view: card },
               },
             ],
+            // Ошибка f0e194a3: перенос убирает отбор у типа — строка обновления
+            // типа-владельца (внетиповые отборы не журналируются).
+            ...(ownerTypeCard === null
+              ? {}
+              : {
+                  activity: [
+                    {
+                      kind: 'thought-type' as const,
+                      action: 'updated' as const,
+                      type: ownerTypeCard,
+                    },
+                  ],
+                }),
           };
         });
         sendSuccess(reply, moved satisfies TypeViewMoveToThoughtResult, {

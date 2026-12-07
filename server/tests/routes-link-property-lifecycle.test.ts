@@ -868,6 +868,74 @@ describe(
       } finally {
         await closeRestContext(ctx);
       }
+    });    // Регрессия ошибки f0e194a3: REST-привязка свойства к типу связи писалась
+    // в журнал как изменение ТИПА МЫСЛИ (`thought_type`). Снимок — вид и имя
+    // типа-владельца, как у MCP-пути (требование b0c7a57c).
+    it('привязка свойства к типу связи: журнал — link_type с именем типа-владельца (f0e194a3)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const nid = ctx.networkId;
+
+        // Свойство-связь одним POST создаёт и тип связи с парным свойством.
+        const linkProp = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${nid}/properties`,
+          headers: h,
+          payload: {
+            name: 'входит-в',
+            value_type: 'link',
+            name_forward: 'входит-в',
+            name_reverse: 'включает-привязку',
+          },
+        });
+        assert.equal(linkProp.statusCode, 201, linkProp.body?.toString());
+        const linkTypeId = (linkProp.json().data as { config: { link_type_id: string } }).config
+          .link_type_id;
+
+        // Скалярное свойство для привязки к типу связи.
+        const scalar = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${nid}/properties`,
+          headers: h,
+          payload: { name: 'вес-привязки', value_type: 'text' },
+        });
+        assert.equal(scalar.statusCode, 201, scalar.body?.toString());
+        const scalarId = (scalar.json().data as { id: string }).id;
+
+        const before = (
+          ctx.ndb
+            .prepare('SELECT COUNT(*) AS c FROM activity_log')
+            .get() as { c: number }
+        ).c;
+        const attach = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${nid}/link-types/${linkTypeId}/properties`,
+          headers: h,
+          payload: { property_id: scalarId, required: false },
+        });
+        assert.equal(attach.statusCode, 201, attach.body?.toString());
+
+        const rows = ctx.ndb
+          .prepare(
+            `SELECT action, entity_type, entity_id, entity_title FROM activity_log
+              ORDER BY rowid ASC`,
+          )
+          .all()
+          .slice(before) as Array<{
+          action: string;
+          entity_type: string;
+          entity_id: string;
+          entity_title: string;
+        }>;
+        assert.deepEqual(
+          rows.map((r) => `${r.entity_type}:${r.entity_id}:${r.action}:${r.entity_title}`),
+          [`link_type:${linkTypeId}:updated:link type "входит-в"`],
+        );
+      } finally {
+        await closeRestContext(ctx);
+      }
     });
+
   },
 );

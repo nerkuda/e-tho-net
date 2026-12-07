@@ -277,12 +277,24 @@ describe('overflow-меню вкладок редактора (приёмка 0.
     );
   });
 
-  it('CSS задаёт стили overflow-кнопки и дропдауна (общие с воркспейс-вкладками)', () => {
+  it('`▾N` редактора открывается общим меню с клавиатурой (задача c9961d7d)', () => {
+    const editorSrc = readText(SRC.editor);
+    // Строки — пункты общего словаря: стрелки/Enter/Space и закрытие по уходу
+    // фокуса приходят из `lib/menu.ts`, своего дропдауна у редактора нет.
+    assert.match(editorSrc, /toMenuItem: \(item\) => menuAction\(/, 'rows built by the menu dictionary');
+    assert.ok(
+      !editorSrc.includes('renderEditorOverflowRow') && !editorSrc.includes('tab-overflow-row'),
+      'editor keeps no hand-made dropdown rows',
+    );
+  });
+
+  it('CSS задаёт стили overflow-кнопки (меню — общая фабрика, своих строк нет)', () => {
     const css = readText(SRC.css);
     assert.ok(/\.tab-overflow\s*\{/.test(css), '.tab-overflow base style');
     assert.ok(/\.tab-overflow\[hidden\]/.test(css), '.tab-overflow[hidden] rule');
-    assert.ok(/\.tab-overflow-dropdown\s*\{/.test(css), '.tab-overflow-dropdown style');
-    assert.ok(/\.tab-overflow-row\s*\{/.test(css), '.tab-overflow-row style');
+    // Самодельного дропдауна больше нет: `▾N` открывает общее меню
+    // (`lib/menu.ts`, задача 611d47d1), его стили — в `styles/menus.css`.
+    assert.ok(!css.includes('.tab-overflow-dropdown'), 'no hand-made dropdown styles');
   });
 
   it('CSS вкладок редактора: кнопка по содержимому, без сжатия и переноса', () => {
@@ -455,6 +467,123 @@ describe('набор вкладок зависит от сущности (0.8.1,
       'onShow fires only on re-attach, never after a stale rebuild',
     );
     assert.match(src, /paneShowCallbacks\.delete\(id\)/, 'eviction drops the shown hooks');
+  });
+});
+
+describe('панель редактора в панельном дереве F6 (задача 9f500b76)', () => {
+  it('F6 входит в редактор памятью активной вкладки, а без неё — полем наименования', () => {
+    const editorSrc = readText(SRC.editor);
+    // Требование c3aeba74 (задача d4286655): цель входа — последний активный
+    // элемент активной вкладки; живой узел, позиция roving или заголовок
+    // свёрнутой группы, иначе поле наименования. Экран передаёт цель панели
+    // через `firstFocusable`, а не собственным обходом.
+    assert.match(
+      editorSrc,
+      /export function editorPanelEntryTarget\(\): HTMLElement \| null \{[\s\S]{0,600}?rememberedEntryTarget\(/,
+      'the entry target consults the active tab memory first',
+    );
+    assert.match(
+      editorSrc,
+      /function visibleEditorTitle\(\): HTMLElement \| null \{[\s\S]{0,500}?\.editor-title-input/,
+      'the name-field fallback is a named helper',
+    );
+    assert.match(
+      editorSrc,
+      /if \(title === null \|\| title\.isConnected === false\) return null/,
+      'the entry target is checked for being on screen',
+    );
+    assert.ok(
+      editorSrc.includes('restoreNavRoving(roving.root, roving.token)'),
+      'a detached roving node is restored by its position',
+    );
+    assert.match(
+      editorSrc,
+      /if \(canEnterNode\(memory\.element\)\) return memory\.element;/,
+      'the live last-focused node is the second entry branch',
+    );
+    assert.match(
+      editorSrc,
+      /function rememberEditorFocus\(node: HTMLElement\): void \{[\s\S]{0,320}?tabEntryMemory\.set\(shownTab/,
+      'focus in a tab (including its button) is remembered under the shown tab',
+    );
+    assert.ok(
+      editorSrc.includes('handle.collapsed()'),
+      'focus inside a collapsed group body goes to its header',
+    );
+    assert.ok(
+      editorSrc.includes('firstGroupHeaderInPane(pane)'),
+      'a link editor without a name field enters at the first group header',
+    );
+    const workspaceSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'screens', 'workspace.ts'),
+      'utf8',
+    );
+    assert.match(
+      workspaceSrc,
+      /firstFocusable:\s*\(\)\s*=>\s*editorPanelEntryTarget\(\)/,
+      'workspace passes the editor entry target to declarePanel',
+    );
+  });
+
+  it('Tab+Enter/Space на вкладке уводит фокус на первый элемент вкладки', () => {
+    const editorSrc = readText(SRC.editor);
+    // Клавиатурная активация отличима от указателя и программного `.click()`
+    // (`detail === 0` + кнопка в фокусе); Tab на вкладке не заканчивается.
+    assert.match(editorSrc, /event\.detail === 0 && document\.activeElement === tab/);
+    assert.match(editorSrc, /focusFirstElementInActivePane\(\);/);
+    assert.match(
+      editorSrc,
+      /function focusFirstElementInActivePane\(\): void \{[\s\S]{0,900}?node\.focus\(\)/,
+      'the keyboard branch moves focus into the opened tab',
+    );
+    assert.ok(
+      !/addEventListener\('keydown'/.test(editorSrc),
+      'никаких собственных keydown-обработчиков (guard-keymap-single-point)',
+    );
+  });
+
+  it('заголовки групп редактора — точки остановки Tab с экранным кольцом фокуса', () => {
+    const groupSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'group.ts'),
+      'utf8',
+    );
+    // Замечание заказчика 2026-11-28: Tab выделяет группу, Enter/Space
+    // сворачивают — фокусируемость даёт фабрика групп, клавиатуру — collapsible.
+    assert.match(groupSrc, /handle\.header\.tabIndex = 0;/);
+    const css = readText(SRC.css);
+    assert.match(
+      css,
+      /\.group-header:focus-visible\s*\{[^}]*outline:[^}]*--layer-focus-ring-screen/,
+      'the group header carries the screen focus ring of the design system',
+    );
+  });
+
+  it('каретка строк зоны «Задачи» персистится в L4 (ui_state), L4+tab', () => {
+    const tasksSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'tasks-panel.ts'),
+      'utf8',
+    );
+    assert.match(tasksSrc, /createEditorCaretPersist\(requireNetworkId\(\)\)/);
+    assert.match(
+      tasksSrc,
+      /persist:\s*caretPersist\.persist/,
+      'container receives the persist callbacks',
+    );
+    // L4+tab: ключ контейнера несёт суффикс вкладки сети, иначе вкладки одной
+    // сети перетирают позиции (требование 2699cf7a). Источник — активная
+    // вкладка стора на момент сборки секции.
+    assert.match(
+      tasksSrc,
+      /tabId:\s*store\.state\.activeTabId/,
+      'container receives the active network tab id',
+    );
+    assert.match(tasksSrc, /import \{ store \} from '\.\.\/state\.js'/);
+    const persistSrc = readFileSync(
+      resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'caret-persist.ts'),
+      'utf8',
+    );
+    assert.match(persistSrc, /UI_STATE_KEY\.EDITOR_CARET_POSITIONS/);
+    assert.match(persistSrc, /createDebouncedWriter/, 'writes are debounced like other L4 state');
   });
 });
 

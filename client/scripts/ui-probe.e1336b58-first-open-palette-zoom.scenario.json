@@ -1,0 +1,89 @@
+{
+  "name": "e1336b58-first-open-palette-zoom",
+  "description": "Первый Ctrl+F1 за сессию на «Структурах» (ошибка e1336b58). Раскладка удерживается до явного шага release-layout, поэтому поздняя пересборка по onChordLabelLayoutReady гарантированно проходит ПРИ ОТКРЫТОМ диалоге: доступность команды «Увеличить масштаб» — снимок, снятый до показа палитры, и обязана остаться true (палитра сама модальна, но закрывается до исполнения). Enter исполняет зум до 1.05. На прежнем коде проверка доступности после пересборки красная (data-available=false).",
+  "timeout": 240000,
+  "texts": { "paletteTitle": { "ru": "Палитра команд", "en": "Command palette" } },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "slow-layout-stub",
+      "eval": "(() => { window.__layoutDone = false; let resolveLayout = null; const map = new Map([['KeyW', 'z']]); window.__releaseLayout = () => { window.__layoutDone = true; if (resolveLayout !== null) resolveLayout(map); }; Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { getLayoutMap: () => new Promise((resolve) => { resolveLayout = resolve; if (window.__layoutDone) resolve(map); }) } }); return true; })()"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "switch-structures",
+      "probe": "(() => { const b = [...document.querySelectorAll('.view-switch .view-tab')][1]; if (b === undefined) return 'no-tab'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    {
+      "name": "palette-open-1",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-1",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "palette-title-1",
+      "probe": "document.querySelector('.dialog-title')?.textContent ?? null",
+      "expect": "{{text:paletteTitle}}"
+    },
+    {
+      "name": "zoom-available-before-layout",
+      "probe": "document.querySelector('[data-key=\"action:canvas.zoomIn\"]')?.dataset.available ?? null",
+      "expect": "true"
+    },
+    {
+      "name": "release-layout",
+      "eval": "(() => { window.__releaseLayout(); return window.__layoutDone; })()"
+    },
+    {
+      "name": "layout-done",
+      "timeout": 30000,
+      "waitFor": "window.__layoutDone === true"
+    },
+    {
+      "name": "zoom-available-after-layout",
+      "probe": "document.querySelector('[data-key=\"action:canvas.zoomIn\"]')?.dataset.available ?? null",
+      "expect": "true"
+    },
+    { "name": "zoom-query-1", "text": "Ctrl+Alt+=" },
+    {
+      "name": "zoom-single-1",
+      "probe": "(() => [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')))()",
+      "expect": ["canvas.zoomIn"]
+    },
+    { "name": "zoom-run-1", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    {
+      "name": "zoom-result-1",
+      "probe": "(() => ({ paletteOpen: document.querySelector('.command-palette-search') !== null, zoom: parseFloat(document.querySelector('.structures').style.getPropertyValue('--cloud-zoom')) }))()",
+      "expect": { "paletteOpen": false, "zoom": 1.05 }
+    }
+  ]
+}

@@ -1171,6 +1171,12 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
       requireRest(deps).getLayerThoughtDiff(networkId, layerId, thoughtId),
     ),
   );
+  handlers.set(
+    'layers.conflicts',
+    bind((networkId: string, layerId: string) =>
+      requireRest(deps).getLayerPendingConflicts(networkId, layerId),
+    ),
+  );
 
   // --- types ----------------------------------------------------------------
   handlers.set(
@@ -2388,7 +2394,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
     bind(async (jobId: string, suggestedFilename: string, targetPath?: string) => {
       const rest = requireRest(deps);
       const { contentType, body } = await rest.downloadJob(jobId);
-      const ext = extensionForContentType(contentType);
+      const filename = resolveExportFilename(suggestedFilename, contentType);
       // When the caller already has a path (the export dialog picked one),
       // skip the picker entirely and write directly.
       if (targetPath !== undefined && targetPath !== '') {
@@ -2399,9 +2405,6 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         }
         return { saved_path: targetPath, cancelled: false };
       }
-      const filename = suggestedFilename.endsWith(`.${ext}`)
-        ? suggestedFilename
-        : `${suggestedFilename}.${ext}`;
       const { dialog, BrowserWindow } = await import('electron');
       const win = BrowserWindow.getFocusedWindow();
       const save = win
@@ -2547,6 +2550,20 @@ async function pickEtnxArchive(): Promise<PickedArchive> {
 
 /** Maximum picked image size — mirrors the server's attachment upload limit. */
 const PICK_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Имя файла для диалога сохранения экспорта: расширение по Content-Type
+ * дописывается, только если у предложенного имени своего расширения ещё нет.
+ * Имя джобы публикации уже `<slug>.zip`, а Content-Type zip даёт `.etnx`
+ * (расширение графового экспорта) — склейка давала `<slug>.zip.etnx`
+ * (задача 3335ed37, ошибка 03705143).
+ */
+export function resolveExportFilename(suggestedFilename: string, contentType: string): string {
+  const name = suggestedFilename.trim();
+  if (name !== '' && /\.[A-Za-z0-9]{1,8}$/.test(name)) return name;
+  const ext = extensionForContentType(contentType);
+  return `${name === '' ? 'export' : name}.${ext}`;
+}
 
 /** Pick a save-dialog extension from the server's Content-Type. */
 function extensionForContentType(contentType: string): string {
@@ -2730,6 +2747,9 @@ async function appInfo(): Promise<AppInfo> {
     electron: process.versions.electron ?? '',
     chrome: process.versions.chrome ?? '',
     node: process.versions.node ?? '',
+    // Платформа окна для платформенного вида сочетаний в renderer (ревизия
+    // редактора сочетаний 2026-11-28): macOS получает Meta, остальные — Ctrl.
+    platform: process.platform,
   };
 }
 

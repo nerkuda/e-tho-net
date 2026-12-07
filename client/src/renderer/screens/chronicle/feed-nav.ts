@@ -79,6 +79,18 @@ export interface FeedNavOptions {
   onEditDates?: (recordId: string, card: HTMLElement) => void;
   /** Открыть выбор мысли для привязки (Enter на поле «мысли»). */
   onAddThought?: (recordId: string, card: HTMLElement) => void;
+  /**
+   * Shift+F10/клавиша ContextMenu на записи или дне — контекст-меню текущей
+   * сущности (требование 07ab244c, сценарий 41ff1b1c). Состав пунктов даёт
+   * поверхность: он тот же, что по правому клику. `false` — меню не открыто.
+   */
+  onMenu?: (entity: FeedEntity, card: HTMLElement) => boolean;
+  /**
+   * Insert на ленте — новая запись дневника (решение заказчика 2026-12-06,
+   * задача c2abc15f): стандартная команда добавления в списке. Не задан —
+   * `Insert` поглощается лентой, второго пути добавления не появляется.
+   */
+  onAdd?: () => void;
 }
 
 /** Публичный дескриптор контроллера. */
@@ -430,6 +442,18 @@ export function attachFeedNav(root: HTMLElement, opts: FeedNavOptions): FeedNavH
       toggleRecordCollapsed(collapsed);
       return true;
     },
+    onMenu: (entry) => {
+      if (opts.onMenu === undefined) return false;
+      const el = findEntityEl(
+        entry.entity,
+        entry.entity.kind === 'record' ? entry.day : null,
+      );
+      if (el === null) return false;
+      return opts.onMenu(entry.entity, el) === true;
+    },
+    // Insert — новая запись дневника (c2abc15f). Нет хука — лента поглощает
+    // клавишу сама (ядро списка), в команду панели она не проваливается.
+    ...(opts.onAdd === undefined ? {} : { onAdd: () => opts.onAdd?.() }),
     onActivate: (entry) => {
       if (entry.entity.kind === 'day') {
         const section = findSection(entry.entity.key);

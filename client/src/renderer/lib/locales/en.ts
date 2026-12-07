@@ -51,6 +51,489 @@ export const en = {
   /** Запись изменений и закрытие редактора (кнопка подтверждения «грязного» закрытия). */
   'actions.save': 'Save',
 
+  // -- Keyboard dispatcher (task 968b24e4) -------------------------------
+  /** Programmatic run of a `text`-class action while focus is in an input: the action is not executed. */
+  'keymap.actionUnavailableInField': 'The action is unavailable in a text field.',
+
+  // -- Key and modifier labels for chords (task eb15ec4d) ----------------
+  /** Modifiers in human-readable form (`lib/chord-label.ts`). */
+  'keymap.mod.ctrl': 'Ctrl',
+  'keymap.mod.alt': 'Alt',
+  'keymap.mod.shift': 'Shift',
+  'keymap.mod.meta': 'Meta',
+  /** Named keys: the label comes from this dictionary; printable keys use the layout or the canonical name. */
+  'keymap.key.enter': 'Enter',
+  'keymap.key.escape': 'Esc',
+  'keymap.key.tab': 'Tab',
+  'keymap.key.space': 'Space',
+  'keymap.key.backspace': 'Backspace',
+  'keymap.key.delete': 'Delete',
+  'keymap.key.insert': 'Insert',
+  'keymap.key.home': 'Home',
+  'keymap.key.end': 'End',
+  'keymap.key.pageUp': 'PgUp',
+  'keymap.key.pageDown': 'PgDn',
+  'keymap.key.arrowUp': '↑',
+  'keymap.key.arrowDown': '↓',
+  'keymap.key.arrowLeft': '←',
+  'keymap.key.arrowRight': '→',
+  'keymap.key.f1': 'F1',
+  'keymap.key.f2': 'F2',
+  'keymap.key.f3': 'F3',
+  'keymap.key.f4': 'F4',
+  'keymap.key.f5': 'F5',
+  'keymap.key.f6': 'F6',
+  'keymap.key.f7': 'F7',
+  'keymap.key.f8': 'F8',
+  'keymap.key.f9': 'F9',
+  'keymap.key.f10': 'F10',
+  'keymap.key.f11': 'F11',
+  'keymap.key.f12': 'F12',
+
+  // -- Action registry: global commands (task 95424d9c) ------------------
+  /** "Global" action scope name in the registry (shortcut editor, command palette). */
+  'action.scope.global': 'Global',
+  /** "Panel level" action scope name (panel selection keys after F6). */
+  'action.scope.panelLevel': 'Panel level',
+  // Panel commands (task d08bb4b0): scope names in the command palette.
+  /** "Thought map" panel. */
+  'action.scope.panelMap': 'Thought map',
+  /** "Structures" panel. */
+  'action.scope.panelStructures': 'Structures',
+  /** "Diary" panel. */
+  'action.scope.panelChronicle': 'Diary',
+  /** "Publications" panel. */
+  'action.scope.panelPublications': 'Publications',
+  /** "Events" panel. */
+  'action.scope.panelActivity': 'Events',
+  'action.filter.apply': 'Apply filter',
+  'action.filter.clear': 'Clear filter',
+  'action.filter.save': 'Save filter',
+  'action.filter.saved': 'Saved filters',
+  'action.filter.commands': 'Bulk filter commands',
+  /** Action name "add a parent thought" (palette, map). */
+  'action.thought.addParent': 'Add parent thought',
+  /** Action name "add a child thought" (palette, map). */
+  'action.thought.addChild': 'Add child thought',
+  /** Action name "pin or unpin the thought" (thought menu). */
+  'action.thought.togglePinned': 'Pin or unpin thought',
+  /** Action name "paste thought" (Ctrl+V on the map and in structures). */
+  'action.app.pasteThought': 'Paste thought',
+  /** Action name "open the keyboard shortcuts editor" (Ctrl+F2). */
+  'action.app.shortcutEditor': 'Keyboard shortcuts editor',
+  /** Action name "open the command palette" (Ctrl+F1, project 1f6dd64f). */
+  'action.app.commandPalette': 'Command palette',
+  /** Action name "configure the shortcut of the current action" (F2). */
+  'action.palette.configureShortcut': 'Configure shortcut',
+  /** Action name "zoom the canvas in". */
+  'action.canvas.zoomIn': 'Zoom in',
+  /** Action name "zoom the canvas out". */
+  'action.canvas.zoomOut': 'Zoom out',
+  /** Action name "reset the canvas zoom" (100 %). */
+  'action.canvas.zoomReset': 'Reset zoom',
+  /** Action name "next panel" (F6 — panel tree of the workspace). */
+  'action.panel.next': 'Next panel',
+  /** Action name "previous panel" (Shift+F6 — panel tree of the workspace). */
+  'action.panel.prev': 'Previous panel',
+  /** Action name "jump to the editor" (Ctrl+Shift+E, F6+Enter equivalent). */
+  'action.panel.jump.editor': 'Go to the editor',
+  /** Action name "jump to the central area of the screen" (Ctrl+Shift+P). */
+  'action.panel.jump.plex': 'Go to the central area',
+  /** Action name "jump to the record feed" (Ctrl+Shift+L). */
+  'action.panel.jump.feed': 'Go to the record feed',
+  /** Action name "jump to the map search" (Ctrl+Shift+F). */
+  'action.panel.jump.search': 'Go to the map search',
+  /** Action name "jump to the filters" (Ctrl+Shift+O). */
+  'action.panel.jump.filters': 'Go to the filters',
+  /** Action name "go to the comment" (Ctrl+Shift+M, task fd1ed139). */
+  'action.thought.jumpToComment': 'Go to comment',
+  /** Action name "go to the current thought's diary" (Ctrl+Shift+D, task fd1ed139). */
+  'action.thought.jumpToDiary': "Go to the current thought's diary",
+  /** Action name "open the thought map" (Alt+Shift+1, task ff5ce798). */
+  'action.screen.map': 'Open thought map',
+  /** Action name "open the thought structures" (Alt+Shift+2, task ff5ce798). */
+  'action.screen.structures': 'Open thought structures',
+  /** Action name "open the diary" (Alt+Shift+3, task ff5ce798). */
+  'action.screen.chronicle': 'Open diary',
+  /** Action name "open the publications" (Alt+Shift+4, task ff5ce798). */
+  'action.screen.publications': 'Open publications',
+  /** Action name "open the events" (Alt+Shift+5, task ff5ce798). */
+  'action.screen.activity': 'Open events',
+  /** Action name "enter the highlighted panel" (Enter on the panel level). */
+  'action.panel.enter': 'Enter panel',
+  /** Action name "enter the panel from the start of its tab order" (Tab on the panel level). */
+  'action.panel.enterTab': 'Enter panel from start',
+  /** Action name "enter the panel from the end of its tab order" (Shift+Tab on the panel level). */
+  'action.panel.enterTabPrev': 'Enter panel from end',
+  /** Action name "return focus into the highlighted panel" (Escape on the panel level). */
+  'action.panel.escape': 'Return to panel',
+  /** Action name "collapse or expand the highlighted panel" (Space on the panel level). */
+  'action.panel.toggle': 'Collapse or expand panel',
+  /** Action name "collapse the highlighted panel" (Ctrl+↑ on the panel level). */
+  'action.panel.collapse': 'Collapse panel',
+  /** Action name "expand the highlighted panel" (Ctrl+↓ on the panel level). */
+  'action.panel.expand': 'Expand panel',
+  /** Action name "move the panel frame up". */
+  'action.panel.move.up': 'Panel above',
+  /** Action name "move the panel frame down". */
+  'action.panel.move.down': 'Panel below',
+  /** Action name "move the panel frame left". */
+  'action.panel.move.left': 'Panel to the left',
+  /** Action name "move the panel frame right". */
+  'action.panel.move.right': 'Panel to the right',
+  /** "Thought header" action scope name (thought title and synonyms fields). */
+  'action.scope.thoughtHeader': 'Thought header',
+  /** "Publication title" action scope name (publication card). */
+  'action.scope.publicationTitle': 'Publication title',
+  /** "Task row" action scope name (task row editing in text). */
+  'action.scope.taskRow': 'Task row',
+  /** Action name "save the thought title" (Ctrl+Enter). */
+  'action.thoughtTitle.save': 'Save title',
+  /** Action name "cancel the thought title edit" (Esc). */
+  'action.thoughtTitle.cancel': 'Cancel title edit',
+  /** Action name "save the thought synonyms" (Enter). */
+  'action.synonyms.save': 'Save synonyms',
+  /** Action name "cancel the thought synonyms edit" (Esc). */
+  'action.synonyms.cancel': 'Cancel synonyms edit',
+  /** Action name "save the publication title" (Ctrl+Enter). */
+  'action.publicationTitle.save': 'Save publication title',
+  /** Action name "cancel the publication title edit" (Esc). */
+  'action.publicationTitle.cancel': 'Cancel publication title edit',
+  /** Action name "save the task row" (Ctrl+Enter). */
+  'action.taskRow.save': 'Save task row',
+  /** Action name "cancel the task row edit" (Esc). */
+  'action.taskRow.cancel': 'Cancel task row edit',
+
+  // -- Action registry: dispatcher-backed mechanics (task 103d39f5) -------
+  /** "Dialog" action scope name (modal dialog frame keyboard). */
+  'action.scope.dialog': 'Dialog',
+  /** "Menu" action scope name (shared menu keyboard). */
+  'action.scope.menu': 'Menu',
+  /** "Button strip" action scope name (arrows along the screen menu row). */
+  'action.scope.strip': 'Button strip',
+  /** "Dropdown suggestions" action scope name. */
+  'action.scope.suggest': 'Dropdown suggestions',
+  /** "Magnifier" action scope name (Ctrl+hover image zoom). */
+  'action.scope.imageZoom': 'Magnifier',
+  /** "Preview" action scope name (Ctrl+hover content preview). */
+  'action.scope.hoverPreview': 'Preview',
+  /** "Publication document" action scope name. */
+  'action.scope.publicationDocument': 'Publication document',
+  /** "Command palette" action scope name (the palette's own F2 action). */
+  'action.scope.commandPalette': 'Command palette',
+  /** Action name "close the dialog" (Esc). */
+  'action.dialog.close': 'Close dialog',
+  /** Action name "confirm the dialog" (Ctrl+Enter). */
+  'action.dialog.confirm': 'Confirm',
+  /** Action name "apply without closing" (Shift+Enter). */
+  'action.dialog.apply': 'Apply without closing',
+  /** Action name "apply and move on" (Ctrl+Shift+Enter). */
+  'action.dialog.applyAndFocus': 'Apply and move on',
+  /** Action name "cycle dialog elements" (Tab/Shift+Tab). */
+  'action.dialog.cycleFocus': 'Cycle dialog elements',
+  /** Action name "move between dialog buttons" (arrow keys). */
+  'action.dialog.moveFocus': 'Move between dialog buttons',
+  /** Action name "close the menu" (Esc). */
+  'action.menu.close': 'Close menu',
+  /** Action name "navigate the menu" (↑/↓/Enter). */
+  'action.menu.navigate': 'Navigate the menu',
+  /** Action name "previous strip button" (←). */
+  'action.strip.left': 'Previous strip button',
+  /** Action name "next strip button" (→). */
+  'action.strip.right': 'Next strip button',
+  /** Action name "open the strip button menu" (↓). */
+  'action.strip.openMenu': 'Open the button menu',
+  'action.strip.menu': 'Context menu of the current button',
+  /** Action name "open the current strip item" (Enter/Space). */
+  'action.strip.activate': 'Open the current strip item',
+  /** Action name "close the strip item" (Delete/Backspace, tab strip). */
+  'action.strip.close': 'Close the network tab',
+  /** Global action name "close the active tab" (Ctrl+W). */
+  'action.tabs.closeCurrent': 'Close the active network tab',
+  /** Scope name "container tabs" (Alt+digits inside the focused container). */
+  'action.scope.tabContainer': 'Container tabs',
+
+  // -- Interface module keyboard (task 7a262f49, wave fd3d84f4) ----------
+  'action.scope.add-dialog-input': 'Add dialog: input',
+  'action.scope.add-dialog-row': 'Add dialog: candidates',
+  'action.scope.canvas-nav': 'Canvas navigation',
+  'action.scope.canvas-drag': 'Canvas dragging',
+  'action.scope.attachment-picker': 'Attachment picker',
+  'action.scope.attachments': 'Attachments panel',
+  'action.scope.chrono-title': 'Chronicle record title',
+  'action.scope.comment-search': 'Comment search',
+  'action.scope.entity-chip': 'Entity chip',
+  'action.scope.filter-form': 'Filter field',
+  'action.scope.filter-tree': 'Filter tree',
+  'action.scope.month-calendar': 'Month calendar',
+  'action.scope.record-search': 'Record search',
+  'action.scope.record-search-panel': 'Record search panel',
+  'action.scope.drag-list': 'Drag list',
+  'action.scope.drag-tree': 'Drag tree',
+  'action.scope.ui-list': 'List',
+  'action.scope.search-nav': 'List search',
+  'action.scope.splitter': 'Panel splitter',
+  'action.scope.ui-table': 'Data table',
+  'action.scope.ui-tabs': 'Interface tabs',
+  'action.scope.ui-tree': 'Tree',
+  'action.scope.chronicle-filter': 'Chronicle filter',
+  'action.scope.record-title': 'Record title',
+  'action.scope.layers-diff': 'Layer comparison',
+  'action.scope.publications': 'Publications',
+  'action.scope.structures-nav': 'Structures navigation',
+  'action.scope.views-tab': 'Thought type views',
+  'action.scope.global-search': 'Global search',
+  'action.scope.search-panel': 'Global search panel',
+  'action.addDialog.input.down': 'Down',
+  'action.addDialog.input.enter': 'Confirm',
+  'action.addDialog.row.enter': 'Confirm',
+  'action.addDialog.row.down': 'Down',
+  'action.addDialog.row.up': 'Up',
+  'action.addDialog.row.escape': 'Cancel',
+  'action.canvas.drag.cancel': 'Cancel',
+  'action.canvas.tab': 'Next element',
+  'action.canvas.tab.prev': 'Previous element',
+  'action.canvas.focusCursor': 'Focus cursor',
+  'action.canvas.open': 'Open',
+  'action.canvas.reorderPrev': 'Move earlier',
+  'action.canvas.reorderPrev.meta': 'Move earlier',
+  'action.canvas.reorderNext': 'Move later',
+  'action.canvas.reorderNext.meta': 'Move later',
+  'action.canvas.up': 'Up',
+  'action.canvas.down': 'Down',
+  'action.canvas.left': 'Left',
+  'action.canvas.right': 'Right',
+  'action.canvas.home': 'Start',
+  'action.canvas.end': 'End',
+  'action.canvas.escape': 'Leave',
+  /** Space: toggle the canvas cursor cloud in the selection. */
+  'action.canvas.toggleSelection': 'Add/remove the thought from the selection',
+  /** PageUp/PageDown: page-wise zone transition on the map. */
+  'action.canvas.pagePrev': 'Previous map zone',
+  'action.canvas.pageNext': 'Next map zone',
+  'action.canvas.menu': 'Context menu of the current cloud',
+  'action.att.pick.rename.commit': 'Confirm',
+  'action.att.pick.rename.cancel': 'Cancel',
+  'action.attachment.rename.commit': 'Confirm',
+  'action.attachment.rename.cancel': 'Cancel',
+  'action.chronoTitle.enter': 'Confirm',
+  'action.chronoTitle.cancel': 'Cancel',
+  'action.comment.searchNext': 'Next match',
+  'action.comment.searchPrevious': 'Previous match',
+  'action.comment.searchClose': 'Close search',
+  'action.thoughtChip.menu': 'Context menu',
+  'action.cloud.menu': 'Context menu of the current cloud',
+  'action.entityChip.commit': 'Confirm',
+  'action.filterKeywords.enter': 'Confirm',
+  'action.filterTree.moveUp': 'Move up',
+  'action.filterTree.moveDown': 'Move down',
+  'action.filterTree.outdent': 'Outdent',
+  'action.filterTree.intoGroup': 'Move into group',
+  'action.calendar.year.commit': 'Confirm',
+  'action.calendar.year.cancel': 'Cancel',
+  'action.calendar.day.left': 'Previous day',
+  'action.calendar.day.right': 'Next day',
+  'action.calendar.day.up': 'Day above (week back)',
+  'action.calendar.day.down': 'Day below (week forward)',
+  'action.calendar.day.home': 'First day of the week',
+  'action.calendar.day.end': 'Last day of the week',
+  'action.calendar.month.prev': 'Previous month',
+  'action.calendar.month.next': 'Next month',
+  'action.calendar.day.extendLeft': 'Extend period left',
+  'action.calendar.day.extendRight': 'Extend period right',
+  'action.calendar.day.extendUp': 'Extend period up',
+  'action.calendar.day.extendDown': 'Extend period down',
+  'action.calendar.day.select': 'Select day',
+  'action.calendar.today': 'Today',
+  'action.recordSearch.enter': 'Confirm',
+  'action.recordSearch.escape': 'Leave',
+  'action.recordSearch.first': 'First',
+  'action.recordSearch.last': 'Last',
+  'action.recordSearch.up': 'Up',
+  'action.recordSearch.down': 'Down',
+  'action.recordSearch.panel.escape': 'Cancel',
+  'action.dragList.moveUp': 'Move up',
+  'action.dragList.moveDown': 'Move down',
+  'action.dragList.cancel': 'Cancel',
+  'action.dragTree.cancel': 'Cancel',
+  'action.list.up': 'Up',
+  'action.list.down': 'Down',
+  'action.list.left': 'Left',
+  'action.list.right': 'Right',
+  'action.list.collapse': 'Collapse',
+  'action.list.expand': 'Expand',
+  'action.list.home': 'Start',
+  'action.list.end': 'End',
+  'action.list.pageUp': 'Page up',
+  'action.list.pageDown': 'Page down',
+  'action.list.home.global': 'First in list',
+  'action.list.end.global': 'Last in list',
+  'action.list.activate': 'Select',
+  'action.list.tab': 'Next element',
+  'action.list.tab.prev': 'Previous element',
+  'action.list.escape': 'Leave',
+  'action.list.moveUp': 'Move up',
+  'action.list.moveDown': 'Move down',
+  'action.list.menu': 'Context menu of the current item',
+  'action.list.add': 'Add list item',
+  'action.listSearch.down': 'Down',
+  'action.listSearch.up': 'Up',
+  'action.listSearch.home': 'Start',
+  'action.listSearch.end': 'End',
+  'action.listSearch.pageDown': 'Page down',
+  'action.listSearch.pageUp': 'Page up',
+  'action.listSearch.enter': 'Select',
+  'action.listSearch.collapse': 'Collapse',
+  'action.listSearch.expand': 'Expand',
+  'action.splitter.commit': 'Confirm',
+  'action.splitter.cancel': 'Cancel',
+  'action.splitter.left': 'Left',
+  'action.splitter.right': 'Right',
+  'action.splitter.up': 'Up',
+  'action.splitter.down': 'Down',
+  'action.splitter.home': 'Start',
+  'action.splitter.end': 'End',
+  'action.table.copy': 'Copy',
+  'action.table.copy.meta': 'Copy',
+  'action.table.left': 'Left',
+  'action.table.right': 'Right',
+  'action.table.up': 'Up',
+  'action.table.down': 'Down',
+  'action.table.home': 'Start',
+  'action.table.end': 'End',
+  'action.table.pageUp': 'Page up',
+  'action.table.pageDown': 'Page down',
+  'action.table.activate': 'Select',
+  'action.table.tab': 'Next element',
+  'action.table.toggle': 'Toggle',
+  'action.table.menu': 'Context menu of the current row',
+  'action.tabs.next': 'Next',
+  'action.tabs.prev': 'Previous',
+  'action.tabs.first': 'First',
+  'action.tabs.last': 'Last',
+  'action.tree.copy': 'Copy',
+  'action.tree.copy.meta': 'Copy',
+  'action.tree.up': 'Up',
+  'action.tree.down': 'Down',
+  'action.tree.home': 'Start',
+  'action.tree.end': 'End',
+  'action.tree.pageUp': 'Page up',
+  'action.tree.pageDown': 'Page down',
+  'action.tree.collapse': 'Collapse',
+  'action.tree.expand': 'Expand',
+  'action.tree.collapse.ctrl': 'Collapse',
+  'action.tree.expand.ctrl': 'Expand',
+  'action.tree.toggle': 'Toggle',
+  'action.tree.activate': 'Select',
+  'action.chronicle.apply': 'Apply',
+  'action.recordTitle.commit': 'Confirm',
+  'action.recordTitle.cancel': 'Cancel',
+  'action.layers.diff.open': 'Open',
+  'action.layers.diff.open.space': 'Open',
+  'action.publications.shelf.rename.commit': 'Confirm',
+  'action.publications.shelf.rename.cancel': 'Cancel',
+  'action.structures.tab': 'Next element',
+  'action.structures.tab.prev': 'Previous element',
+  'action.structures.parents': 'To parents',
+  'action.structures.parents.meta': 'To parents',
+  'action.structures.children': 'To children',
+  'action.structures.children.meta': 'To children',
+  'action.structures.up': 'Up',
+  'action.structures.down': 'Down',
+  'action.structures.right': 'Right',
+  'action.structures.left': 'Left',
+  'action.structures.home': 'Start',
+  'action.structures.end': 'End',
+  'action.structures.open': 'Open',
+  'action.structures.escape': 'Leave',
+  'action.structures.menu': 'Context menu of the current node',
+  'action.viewsTab.down': 'Down',
+  'action.viewsTab.up': 'Up',
+  'action.viewsTab.open': 'Open',
+  'action.search.enter': 'Confirm',
+  'action.search.first': 'First',
+  'action.search.last': 'Last',
+  'action.search.up': 'Up',
+  'action.search.down': 'Down',
+  'action.search.escape': 'Leave',
+  'action.search.cloud.menu': 'Context menu',
+  'action.search.panel.escape': 'Cancel',
+  // -- Editor thought commands and local zoom (task 8572ef40) ----------------
+  /** Context title «Thought editor» (commands of the thought open in the editor). */
+  'action.scope.editor': 'Thought editor',
+  /** Context title «Editor graph» (zoom of the mini-graph on the «Graph» tab). */
+  'action.scope.editorGraph': 'Editor graph',
+  /** Context title «Markdown field» (markdown text scale). */
+  'action.scope.markdownZoom': 'Markdown field',
+  /** Command title «focus the thought» (activate the thought). */
+  'action.editor.focus': 'Focus the thought',
+  /** Command title «edit the current element» (F2). */
+  'action.editor.editCurrent': 'Edit the current element',
+  /** Command title «deletion mark» (toggle). */
+  'action.editor.toggleTrash': 'Deletion mark',
+  /** Command title «actuality mark» (toggle). */
+  'action.editor.toggleActive': 'Actuality mark',
+  /** Command title «reminder» (create or edit the schedule). */
+  'action.editor.reminder': 'Reminder',
+  /** Command title «link with…» (thought and link type picker). */
+  'action.editor.link': 'Link with…',
+  /** Command title «preview the current element's content». */
+  'action.editor.preview': 'Preview current element',
+  /** Command title «zoom the graph in». */
+  'action.editorGraph.zoomIn': 'Zoom graph in',
+  /** Command title «zoom the graph out». */
+  'action.editorGraph.zoomOut': 'Zoom graph out',
+  /** Command title «reset the graph zoom» (100 %). */
+  'action.editorGraph.zoomReset': 'Reset graph zoom',
+  /** Command title «zoom the text in». */
+  'action.markdownZoom.zoomIn': 'Zoom text in',
+  /** Command title «zoom the text out». */
+  'action.markdownZoom.zoomOut': 'Zoom text out',
+  /** Command title «reset the text zoom» (100 %). */
+  'action.markdownZoom.zoomReset': 'Reset text zoom',
+  /** Action name "next network tab" (Ctrl+Tab). */
+  'action.tabs.networkNext': 'Next network tab',
+  /** Action name "previous network tab" (Ctrl+Shift+Tab). */
+  'action.tabs.networkPrev': 'Previous network tab',
+  /** Action name "first tab of the active container" (Alt+1). */
+  'action.tabs.container1': 'Container tab 1',
+  /** Action name "second tab of the active container" (Alt+2). */
+  'action.tabs.container2': 'Container tab 2',
+  /** Action name "third tab of the active container" (Alt+3). */
+  'action.tabs.container3': 'Container tab 3',
+  /** Action name "fourth tab of the active container" (Alt+4). */
+  'action.tabs.container4': 'Container tab 4',
+  /** Action name "fifth tab of the active container" (Alt+5). */
+  'action.tabs.container5': 'Container tab 5',
+  /** Action name "sixth tab of the active container" (Alt+6). */
+  'action.tabs.container6': 'Container tab 6',
+  /** Action name "seventh tab of the active container" (Alt+7). */
+  'action.tabs.container7': 'Container tab 7',
+  /** Action name "eighth tab of the active container" (Alt+8). */
+  'action.tabs.container8': 'Container tab 8',
+  /** Action name "last tab of the active container" (Alt+9). */
+  'action.tabs.containerLast': 'Last container tab',
+  /** Action name "close the suggestions" (Esc). */
+  'action.suggest.close': 'Close suggestions',
+  /** Gesture name "show the magnifier" (Ctrl press). */
+  'action.imageZoom.show': 'Show magnifier',
+  /** Gesture name "hide the magnifier" (Ctrl release). */
+  'action.imageZoom.hide': 'Hide magnifier',
+  /** Action name "close/cancel the magnifier" (Esc). */
+  'action.imageZoom.close': 'Close magnifier',
+  /** Gesture name "show the preview" (Ctrl press). */
+  'action.hoverPreview.show': 'Show preview',
+  /** Gesture name "hide the preview" (Ctrl release). */
+  'action.hoverPreview.hide': 'Hide preview',
+  /** Gesture name "cancel the pending preview" (Esc). */
+  'action.hoverPreview.cancel': 'Cancel preview',
+  /** Action name "move the block up" (Ctrl+Shift+↑). */
+  'action.publicationDocument.moveUp': 'Move block up',
+  /** Action name "move the block down" (Ctrl+Shift+↓). */
+  'action.publicationDocument.moveDown': 'Move block down',
+  /** Action name "go back to the publication list" (Ctrl+Backspace). */
+  'action.publicationDocument.back': 'Back to publications',
+
   // -- Подтверждение закрытия редактора с изменениями (требование b58f6aad) -
   /** Заголовок подтверждения при закрытии редактора с несохранёнными изменениями. */
   'dialog.unsaved.title': 'Unsaved changes',
@@ -453,8 +936,6 @@ export const en = {
   'comment.tb.inlineMore': 'More inline',
   /** Подменю тулбара «прочие блочные» команды. */
   'comment.tb.blockMore': 'More block',
-  /** Подменю настроек поля на правом краю тулбара. */
-  'comment.tb.settings': 'Field settings',
   /** Команда «жирный». */
   'comment.cmd.bold': 'Bold',
   /** Команда «курсив». */
@@ -527,12 +1008,12 @@ export const en = {
   'comment.create.error': 'Failed to create thought',
   /** Не найден родитель для новой мысли (ТП3, задача 5f854e7a). */
   'comment.create.noParent': 'parent is not defined',
+  /** "Edit current comment" command (F2 — conventions package ad2229fd). */
+  'comment.cmd.edit': 'Edit',
   /** Команда «отмена правки». */
   'comment.cmd.cancel': 'Cancel',
   /** Команда «сохранить правку». */
   'comment.cmd.save': 'Save',
-  /** Команда подменю настроек «Сочетания клавиш». */
-  'comment.cmd.hotkeys': 'Keyboard shortcuts',
   /** Команда «замена в поле». */
   'comment.cmd.replace': 'Replace',
   /** Команда «следующее вхождение». */
@@ -629,24 +1110,138 @@ export const en = {
   /** Счётчик при отсутствии вхождений. */
   'comment.search.none': 'No matches',
 
-  // -- Диалог настройки сочетаний клавиш (d534eb35) ------------------------
-  /** Заголовок диалога настройки сочетаний клавиш комментария. */
-  'comment.hotkeys.title': 'Comment keyboard shortcuts',
-  /** Подсказка в верхней части диалога настройки сочетаний. */
-  'comment.hotkeys.hint':
-    'Click a shortcut to assign a new one. Shortcuts are saved on the server and apply across all thought networks.',
-  /** Состояние перехвата: ждём нажатия сочетания. */
-  'comment.hotkeys.capture': 'Press a shortcut…',
-  /** Подсказка кнопки сброса сочетания команды. */
-  'comment.hotkeys.reset': 'Reset to default',
-  /** Кнопка «сбросить все сочетания». */
-  'comment.hotkeys.resetAll': 'Reset all',
-  /** Сообщение о конфликте: сочетание занято другой командой. */
-  'comment.hotkeys.conflict': 'Shortcut %1 is already assigned to “%2”. Choose another.',
-  /** Уведомление об успешном сохранении сочетаний. */
-  'comment.hotkeys.saved': 'Shortcuts saved.',
+  /** "Comment field" action scope name in the registry (palette, shortcut editor). */
+  'comment.scope.field': 'Comment field',
+
+  // -- Редактор сочетаний клавиш (ТП 3, задача 5d756190) -------------------
+  /** Заголовок диалога редактора сочетаний клавиш. */
+  'shortcutEditor.title': 'Keyboard shortcuts editor',
+  /** Плейсхолдер и доступное имя поля поиска: название действия или сочетание. */
+  'shortcutEditor.search': 'Search by action name or shortcut',
+  /** Доступное имя списка действий редактора. */
+  'shortcutEditor.list': 'Actions',
+  /** Группа «Навигация по панелям» (решение заказчика 2026-11-28). */
+  'shortcutEditor.group.panelJumps': 'Panel navigation',
+  /** Группа «Переходы к мысли» (задача fd1ed139). */
+  'shortcutEditor.group.thoughtJumps': 'Jumps to the thought',
+  /** Группа «Масштаб карты». */
+  'shortcutEditor.group.canvasZoom': 'Map zoom',
+  /** Группа «Комментарий: оформление». */
+  'shortcutEditor.group.commentFormat': 'Comment: formatting',
+  /** Группа «Комментарий: заголовки и блоки». */
+  'shortcutEditor.group.commentBlocks': 'Comment: headings and blocks',
+  /** Группа «Комментарий: строки и разделы». */
+  'shortcutEditor.group.commentLines': 'Comment: lines and sections',
+  /** Группа «Комментарий: мысли из текста» (задача 70d8105d). */
+  'shortcutEditor.group.commentThoughts': 'Comment: thoughts from text',
+  /** Группа «Комментарий: буфер как текст» (задача 70d8105d). */
+  'shortcutEditor.group.commentTextClipboard': 'Comment: clipboard as text',
+  /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8). */
+  'shortcutEditor.group.tabs': 'Switch tabs',
+  /** Группа «Экраны и настройки» (задача 70d8105d). */
+  'shortcutEditor.group.screens': 'Screens and settings',
+  /** Группа «Текст публикации» (ревизия 2026-11-28, п. 4). */
+  'shortcutEditor.group.publicationDocument': 'Publication text',
+  /** Группа «Создание мыслей» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtCreate': 'Creating thoughts',
+  /** Группа «Текущая мысль» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtEdit': 'Current thought',
+  /** Группа «Обслуживание мысли» (задача d08bb4b0). */
+  'shortcutEditor.group.thoughtView': 'Thought maintenance',
+  /** Группа «Отборы карты» (задача d08bb4b0). */
+  'shortcutEditor.group.mapViews': 'Map views',
+  /** Группа «Публикации» (задача d08bb4b0). */
+  'shortcutEditor.group.publications': 'Publications',
+  /** Diary group (task d08bb4b0). */
+  'shortcutEditor.group.chronicle': 'Diary',
+  /** Events group (task d08bb4b0). */
+  'shortcutEditor.group.activity': 'Events',
+  /** Group «editor commands» (требование 1a4dbd86, задача d4286655). */
+  'shortcutEditor.group.editor': 'Editor commands',
+  /** Подписи строк вкладок: «Tab N»; реестр и палитра остаются на «контейнере». */
+  'shortcutEditor.tab.1': 'Tab 1',
+  'shortcutEditor.tab.2': 'Tab 2',
+  'shortcutEditor.tab.3': 'Tab 3',
+  'shortcutEditor.tab.4': 'Tab 4',
+  'shortcutEditor.tab.5': 'Tab 5',
+  'shortcutEditor.tab.6': 'Tab 6',
+  'shortcutEditor.tab.7': 'Tab 7',
+  'shortcutEditor.tab.8': 'Tab 8',
+  'shortcutEditor.tab.last': 'Last tab',
+  /** Подстрока остальных вариантов набора сочетаний строки. */
+  'shortcutEditor.also': 'also:',
   /** Заглушка отсутствующего сочетания. */
-  'comment.hotkeys.none': 'Not assigned',
+  'shortcutEditor.chord.none': 'Not assigned',
+  /** Кнопка строки, начинающая назначение сочетания. */
+  'shortcutEditor.record': 'Assign',
+  /** Подсказка диалога записи: следующее нажатие станет сочетанием. */
+  'shortcutEditor.captureHint': 'Press the shortcut you want. Esc to cancel',
+  /** Заголовок диалога записи сочетания. */
+  'shortcutEditor.capture.title': 'Assign a shortcut',
+  /** Доступное имя поля с нажатой комбинацией. */
+  'shortcutEditor.capture.field': 'Pressed keys',
+  /** Заглушка поля, пока комбинация не нажата. */
+  'shortcutEditor.capture.waiting': 'Press the keys…',
+  /** Подсказка выключенной кнопки «Применить»: комбинация ещё не нажата. */
+  'shortcutEditor.capture.applyHint': 'Press a shortcut first',
+  /** Заголовок предупреждения о занятости сочетания. */
+  'shortcutEditor.conflict.title': 'Shortcut already in use',
+  /** Предупреждение: кто владелец сочетания и что даст перезапись. */
+  'shortcutEditor.conflict.message':
+    'Shortcut %1 is already assigned to “%2” in this scope. Overwrite? The previous owner will revert to its default shortcut.',
+  /** Кнопка подтверждения перезаписи сочетания. */
+  'shortcutEditor.conflict.overwrite': 'Overwrite',
+  /** Отказ: сочетание держится умолчанием владельца, перезапись не поможет. */
+  'shortcutEditor.conflict.blocked':
+    'Shortcut %1 is held by the default shortcut of “%2” — it cannot be overwritten. Choose another shortcut.',
+  /** Уведомление об успешной записи карты переопределений. */
+  'shortcutEditor.saved': 'Shortcuts saved',
+  /** Подсказка кнопки сброса сочетания строки. */
+  'shortcutEditor.resetRow': 'Reset to default',
+  /** Кнопка сброса всех переопределений в черновике. */
+  'shortcutEditor.resetAll': 'Reset all',
+  /** Массовая кнопка: свернуть все группы (ревизия 2026-11-28, п. 3). */
+  'shortcutEditor.collapseAll': 'Collapse all',
+  /** Массовая кнопка: развернуть все группы. */
+  'shortcutEditor.expandAll': 'Expand all',
+  /** Заголовок пустого результата поиска. */
+  'shortcutEditor.emptyTitle': 'Nothing found',
+  /** Подсказка пустого результата поиска. */
+  'shortcutEditor.emptyHint': 'Change the query or clear the search field.',
+
+  // -- Command palette (project 1f6dd64f, task b2425b36) -------------------
+  /** Заголовок диалога палитры команд. */
+  'commandPalette.title': 'Command palette',
+  /** Поле поиска палитры: ищет по названию и по сочетанию. */
+  'commandPalette.search': 'Find an action or shortcut',
+  /** Доступное имя списка действий палитры. */
+  'commandPalette.list': 'Actions',
+  /** Кнопка футера палитры. */
+  'commandPalette.close': 'Close',
+  /** Подсказка клавиш в футере палитры; `%1` — действующее сочетание «Настроить». */
+  'commandPalette.footerHint': '↑↓ select · Enter run · %1 configure shortcut · Esc close',
+  /** Причина отказа: Enter на недоступном действии. */
+  'commandPalette.enterUnavailable': 'The action is currently unavailable',
+  /** Причина отказа: F2 на команде, чьё сочетание переназначить нельзя (edfbd8c4). */
+  'commandPalette.shortcutNotEditable': 'The shortcut for this command cannot be changed',
+  /**
+   * Positive note for a local action outside its place (revision 659a4261, p. 1).
+   * The word “context” is not shown to the user.
+   */
+  'commandPalette.availableOnly': 'Available only in the “%1” area',
+  'commandPalette.commentEditOnly': 'Available only while editing the comment',
+  /** Positive note for thought commands: a thought must be selected. */
+  'commandPalette.needsThought': 'Available with a selected thought',
+  /** Positive note for a typed filter: the selected thought needs a type. */
+  'commandPalette.needsThoughtType': 'Available with a thought that has a type',
+  /** Заголовок заглушки пустого результата палитры. */
+  'commandPalette.emptyTitle': 'Nothing found',
+  /** Подсказка заглушки пустого результата палитры. */
+  'commandPalette.emptyHint': 'Try another name or shortcut.',
+  /** Пометка перекрытого глобального действия: контекст и перекрывающее действие. */
+  'shortcutEditor.shadow.shadowedBy': 'shadowed by the “%1” area (action “%2”)',
+  /** Пометка локального действия, перекрывающего глобальное. */
+  'shortcutEditor.shadow.shadows': 'shadows the global action “%1”',
 
   // -- Сплиттер ------------------------------------------------------------
   /** Подсказка горизонтального разделителя, меняющего высоту области. */
@@ -665,6 +1260,15 @@ export const en = {
   'errors.connectionLost': 'no connection to the server',
   /** `INTERNAL` и сырые сетевые ошибки (fetch/ECONN/ETIMEDOUT). */
   'errors.serverUnavailable': 'server is unavailable, try again later',
+  /**
+   * Canonical `INTERNAL` with `request_id`: the server answered but failed the
+   * request (defect df6ce440). "Unavailable" would be a lie — the code is for
+   * support.
+   */
+  'errors.serverInternal':
+    'internal server error (code %1) — try again; if it repeats, report the code to the developers',
+  /** HTTP 413 (body/file cap) from the server or a proxy (defect df6ce440). */
+  'errors.payloadTooLarge': 'the file exceeds the size allowed by the server',
   /**
    * `503 SERVER_UPDATING` (задача 479e37ed): сервер штатно обновляется — это НЕ
    * «недоступен». `%1` — рекомендованная пауза `retry_after`, целые секунды.
@@ -1254,6 +1858,8 @@ export const en = {
   'userMenu.createNetwork': 'Create thought network',
   /** Объединённый диалог настроек на вкладке «Пользователь». */
   'userMenu.settings': 'Settings',
+  /** Редактор сочетаний клавиш (ревизия 2026-11-28, п. 9). */
+  'userMenu.shortcuts': 'Keyboard shortcuts',
   /** Информационный диалог «О программе» (восстановлен, ошибка 0e623d4c). */
   'userMenu.about': 'About',
   /** Отключиться от сервера. */
@@ -1549,6 +2155,9 @@ export const en = {
   'reminder.groupDismiss': 'Dismiss all reminders of this group',
   'reminder.groupDismissQuestion': 'Dismiss all occurrences of the reminders in group "%1"?',
   'reminder.groupDismissDone': 'Occurrences dismissed: %1',
+  'reminder.skipOverdue': 'Skip all overdue…',
+  'reminder.skipOverdueQuestion': 'Skip all overdue reminder occurrences? Overdue occurrences: %1.',
+  'reminder.skipOverdueDone': 'Occurrences skipped: %1',
   /** Bulk command confirmation. */
   'tasks.bulkTitle': 'Bulk command',
   'tasks.bulkCancelQuestion': 'Cancel tasks in lines: %1? The lines become plain text.',
@@ -1873,7 +2482,8 @@ export const en = {
   'publications.page': '%1–%2 of %3',
   /** Контекстное меню публикации. */
   'publications.menu.export': 'Export',
-  'publications.menu.exportMd': 'Export to Markdown',
+  'publications.menu.exportMdFile': 'Export to Markdown (file)',
+  'publications.menu.exportMdArchive': 'Export to Markdown (archive)',
   'publications.menu.exportHtml': 'Export to HTML',
   'publications.menu.exportPdf': 'Export to PDF',
   // Тост-уведомления экспорта (задача 77cce0ba, п.4): успех с путём и сбой с
@@ -2208,6 +2818,22 @@ export const en = {
    * помощник, поэтому второй тост здесь не появляется.
    */
   'editor.focusOnMapFailed': 'Failed to open the thought map: %1',
+  /** Dialog title «link with…» (thought picker). */
+  'editor.command.linkTitle': 'Link with…',
+  /** Second step title of «link with…» — the type of the new link. */
+  'editor.command.linkTypeTitle': 'Link type',
+  /** «No type» row in the link type picker. */
+  'editor.command.linkNoType': 'No type',
+  /** Confirmation of the created link. */
+  'editor.command.linkCreated': 'Link created.',
+  /** Link creation failure of the «link with…» command. */
+  'editor.command.linkFailed': 'Failed to create the link: %1',
+  /** Refusal: a thought cannot be linked to itself. */
+  'editor.command.linkSelf': 'A thought cannot be linked to itself.',
+  /** Preview refusal: no element with content under the caret. */
+  'editor.command.previewNone': 'Nothing to preview: the caret is not on an element with content.',
+  /** Zoom value in the message line (graph and markdown text zoom). */
+  'editor.command.zoomValue': 'Zoom: %1 %',
 
   // -- Панель использования (спека f7623077, ошибка aca92904) ---------------
   /** Заголовок панели. */
@@ -2397,6 +3023,21 @@ export const en = {
   'workspace.tab.noAccessWithId': 'No access to network %1',
   'workspace.tab.inaccessible':
     'The network opened in this tab is no longer available (you were removed from members or the network was deleted).',
+  // Рабочие панели (элемент af1b8485, задача 02a99e32): подписи регионов.
+  'panel.workspace.topRow': 'Top bar',
+  'panel.workspace.toolbar': 'Screen switcher bar',
+  'panel.workspace.search': 'Search row',
+  'panel.workspace.selection': 'Selected thoughts',
+  'panel.workspace.canvas': 'Canvas',
+  'panel.workspace.editor': 'Editor',
+  'panel.workspace.statusBar': 'Bottom bar',
+  // Центральные области экранов (af1b8485 п. 8, задача d0b7f292).
+  'panel.structures': 'Structures',
+  'panel.chronicle': 'Diary',
+  'panel.publications': 'Publications',
+  'panel.publicationsReader': 'Publication reading',
+  'panel.activity': 'Activity',
+  'panel.filters': 'Filters',
 
   // ------------------------------------------------------------------------
   // Литералы экранов, панелей и меню (задача 3c9f23dc)
@@ -2719,6 +3360,8 @@ export const en = {
     'The graph is unavailable — the thought is still loading.',
   'graphTab.notSucceededLoadGraph': 'Failed to load the graph: %1',
   'graphTab.uThoughtNoPryamyhLinks': 'The thought has no direct links.',
+  /** Screen-reader label of the mini-graph canvas (focusable zoom stop). */
+  'graphTab.zoomCanvasLabel': 'Link graph: keyboard zoom',
 
   // -- iconDialog --------------------------------------------------------
   'iconDialog.title.icon': 'Icon',
@@ -4056,6 +4699,12 @@ export const en = {
   'tabs.aktivirovat': 'Activate',
   'tabs.closeTab': 'Close tab',
   'tabs.networkUnavailable': 'Network unavailable',
+  /** Accessible name of the network tab strip (requirement 837badde). */
+  'tabs.listLabel': 'Open network tabs',
+  /** Keyboard close confirmation for a tab (Delete/Backspace, Ctrl+W). */
+  'tabs.closeConfirmTitle': 'Close the network tab %1?',
+  'tabs.closeConfirmMessage':
+    'The tab will close and the network will be disconnected in this window.',
 
   // -- thoughtTypes ------------------------------------------------------
   'thoughtTypes.viewsPublikuyutKnopkiPolosyPodThought':

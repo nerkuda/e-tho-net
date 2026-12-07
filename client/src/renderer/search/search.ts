@@ -77,9 +77,9 @@ import { div, el, errText, renderHtml, span } from '../lib/dom.js';
 import { operationError } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { isInsideDialog } from '../lib/dialog.js';
-import { defineKeyContext, pushKeyContext } from '../lib/keymap.js';
-import { modifierChordVariants } from '../lib/keymap-chords.js';
+import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
 import { isInsidePopover } from '../lib/ui/popover.js';
+import { onPanelEnter, onPanelLevelChange } from '../lib/ui/panel-nav.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
 import { markCommentPreview, markThoughtCommentPreview } from '../lib/hover-preview.js';
 import { svgIcon } from '../lib/ui/icon.js';
@@ -319,6 +319,36 @@ export function mountSearch(next: SearchChrome): () => void {
     if (searchTimer !== null) window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void run(), 250);
   });
+  // Уход по F6/Shift+F6 в соседнюю панель закрывает панель поиска — она не
+  // должна оставаться открытой над чужим местом работы (решение заказчика
+  // 2026-11-28, задача 02a99e32). Слушаем именно ПЕРЕХОД панелей, а не уход
+  // фокуса вообще: `focusout` срабатывал на `mousedown` по фокусируемой цели
+  // мимо панели (облачко карты в жесте «в условие отбора») и гасил панель до
+  // `pointerup`-политики — жест терял цель (круг 3, критерий 6 задачи 31b228f0).
+  // Клик мимо по-прежнему закрывает `pointerdown/pointerup` ниже; Esc — поле.
+  // Фокус, оказавшийся ПОСЛЕ перехода внутри панели (F6 вошёл в неё, а не вышел),
+  // закрытием не считается — иначе панель гасла бы в момент, когда её выбрали
+  // клавиатурой. Уход из зоны настроек тоже ловится: слушатель смотрит на весь
+  // хост, а не на строку ввода.
+  const searchRow = input.parentElement;
+  const stopPanelEnter = onPanelEnter(() => {
+    const active = document.activeElement;
+    // Фокус в строке поиска или в самой панели (зона настроек) — не уход:
+    // F6 мог войти в эту панель, а не покинуть её.
+    if (
+      active !== null &&
+      (input.contains(active) || searchRow?.contains(active) === true || host.contains(active))
+    ) {
+      return;
+    }
+    hidePanel();
+  });
+  // Панельный уровень (F6) снимает фокус с поля и уводит его в body: открытая
+  // панель результатов не должна висеть над рамкой выбора панели (требование
+  // 7cf92fd8, задача 7a3e8ded). Строка поиска (корень панели) остаётся на экране.
+  const stopPanelLevel = onPanelLevelChange((active) => {
+    if (active) hidePanel();
+  });
   // Клавиатура поля поиска — через общеклиентский диспетчер: пока фокус в поле,
   // его контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   const handleFieldKey = (event: KeyboardEvent): boolean => {
@@ -364,16 +394,12 @@ export function mountSearch(next: SearchChrome): () => void {
       // (комментарий старого кода: «Enter — with or without Ctrl — activates the
       // selected row above») — нажатие выражено привязкой на каждое подмножество
       // (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'search.enter',
-        chord,
-        run: handleFieldKey,
-      })),
-      { command: 'search.first', chord: 'Ctrl+ArrowUp', run: handleFieldKey },
-      { command: 'search.last', chord: 'Ctrl+ArrowDown', run: handleFieldKey },
-      { command: 'search.up', chord: 'ArrowUp', run: handleFieldKey },
-      { command: 'search.down', chord: 'ArrowDown', run: handleFieldKey },
-      { command: 'search.escape', chord: 'Escape', run: handleFieldKey },
+      binding('search.enter', handleFieldKey),
+      binding('search.first', handleFieldKey),
+      binding('search.last', handleFieldKey),
+      binding('search.up', handleFieldKey),
+      binding('search.down', handleFieldKey),
+      binding('search.escape', handleFieldKey),
     ],
   });
   const onFieldFocusIn = (): void => {
@@ -460,33 +486,20 @@ export function mountSearch(next: SearchChrome): () => void {
   defineKeyContext({
     id: panelContextId,
     bindings: [
-      {
-        command: 'search.panel.escape',
-        chord: 'Escape',
-        run: (event) => {
+      binding('search.panel.escape', (event) => {
           if (event.key === 'Escape' && !host.classList.contains('hidden')) {
             if (searchTimer !== null) window.clearTimeout(searchTimer);
             hidePanel();
           }
           return true;
-        },
-      },
+        }),
       // Меню мысли с клавиатуры (спецификация «Контекстное меню мысли»,
       // ошибка ffc173c9): `Shift+F10` и клавиша `ContextMenu` на облачке
       // результата открывают то же общее меню, что и правый клик. Локального
       // `keydown` у панели нет — только привязки общего диспетчера
       // (`lib/keymap.ts`, ADR b420b08c). Фокус не на облачке — `false`, событие
       // уходит по стеку контекстов ниже.
-      {
-        command: 'search.cloud.menu',
-        chord: 'Shift+F10',
-        run: openFocusedResultCloudMenu,
-      },
-      {
-        command: 'search.cloud.menu',
-        chord: 'ContextMenu',
-        run: openFocusedResultCloudMenu,
-      },
+      binding('search.cloud.menu', openFocusedResultCloudMenu),
     ],
   });
 
@@ -505,6 +518,8 @@ export function mountSearch(next: SearchChrome): () => void {
     document.removeEventListener('pointercancel', onDocumentPointerCancel);
     input.removeEventListener('focusin', onFieldFocusIn as EventListener);
     input.removeEventListener('focusout', onFieldFocusOut as EventListener);
+    stopPanelEnter();
+    stopPanelLevel();
     releaseSearchFieldContext?.();
     releaseSearchFieldContext = null;
     releaseSearchPanelContext?.();

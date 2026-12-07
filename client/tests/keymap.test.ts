@@ -16,6 +16,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
+import { COMMENT_ACTION_DEFS } from '../src/renderer/lib/action-registry.js';
 import {
   COMMENT_KEYMAP_DEFAULTS,
   GLOBAL_CONTEXT_ID,
@@ -116,7 +117,10 @@ describe('lib/keymap: стек контекстов', () => {
     const globalCalls = registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
     const fieldCalls = registerOne('comment-field', 'b', 'Ctrl+B');
 
-    assert.equal(dispatchKeyEvent(keyEvent({ key: 'b', ctrlKey: true }) as unknown as KeyboardEvent), true);
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'b', ctrlKey: true }) as unknown as KeyboardEvent),
+      true,
+    );
     assert.equal(globalCalls(), 1, 'сочетание без активного контекста идёт в глобальный');
     assert.equal(fieldCalls(), 0);
 
@@ -166,9 +170,7 @@ describe('lib/keymap: стек контекстов', () => {
     const globalCalls = registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
     defineKeyContext({
       id: 'field',
-      bindings: [
-        { command: 'decline', chord: 'Ctrl+B', run: () => false },
-      ],
+      bindings: [{ command: 'decline', chord: 'Ctrl+B', run: () => false }],
     });
     pushKeyContext('field');
     assert.equal(
@@ -188,6 +190,73 @@ describe('lib/keymap: стек контекстов', () => {
 
   it('pushKeyContext требует объявленный контекст', () => {
     assert.throws(() => pushKeyContext('nope'), /не объявлен/);
+  });
+});
+
+describe('lib/keymap: форма привязки (замечание верификации 968b24e4)', () => {
+  /** Привязка вне типа: так выглядел бы вызов из JS без проверки формы. */
+  function malformed(init: Record<string, unknown>): KeyBindingDef {
+    return { run: () => true, ...init } as unknown as KeyBindingDef;
+  }
+
+  it('привязка без реестра и без литерального сочетания — ошибка объявления', () => {
+    assert.throws(
+      () =>
+        defineKeyContext({
+          id: 'broken',
+          bindings: [malformed({ command: 'broken.action' })],
+        }),
+      /привязка "broken\.action": нет ни записи реестра \(registry\), ни литерального сочетания \(chord\)/,
+    );
+    assert.equal(
+      keymapInternals.contextIds().includes('broken'),
+      false,
+      'негодный контекст не объявлен — молча не срабатывающая привязка не живёт',
+    );
+  });
+
+  it('пустое литеральное сочетание — тоже ошибка', () => {
+    assert.throws(
+      () =>
+        defineKeyContext({
+          id: 'broken',
+          bindings: [malformed({ command: 'broken.action', chord: '   ' })],
+        }),
+      /нет ни записи реестра/,
+    );
+  });
+
+  it('сочетание задано и реестром, и литерально — ошибка', () => {
+    assert.throws(
+      () =>
+        defineKeyContext({
+          id: 'broken',
+          bindings: [malformed({ command: 'broken.action', registry: true, chord: 'Ctrl+B' })],
+        }),
+      /и реестром \(registry\), и литерально \(chord\)/,
+    );
+  });
+
+  it('обе законные формы объявляются, литеральная — срабатывает', () => {
+    const globalCalls = registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
+    defineKeyContext({
+      id: 'legacy',
+      bindings: [malformed({ command: 'legacy.action', chord: 'Ctrl+L' })],
+    });
+    // Форма «из реестра» проверки формы не боится; сочетания ей даст запись
+    // действия (здесь записи нет — привязка просто ни с чем не совпадёт).
+    defineKeyContext({
+      id: 'from-registry',
+      bindings: [malformed({ command: 'app.probe', registry: true })],
+    });
+    pushKeyContext('legacy');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'b', ctrlKey: true }) as unknown as KeyboardEvent),
+      true,
+      'литеральная привязка с нижнего контекста работает',
+    );
+    assert.equal(globalCalls(), 1);
+    assert.deepEqual(keymapInternals.contextIds().sort(), ['from-registry', 'global', 'legacy']);
   });
 });
 
@@ -240,45 +309,85 @@ describe('lib/keymap: пользовательские переопределе�
 });
 
 describe('lib/keymap: единственная точка перехвата', () => {
-  it('installKeymap ставит один слушатель и снимает его', () => {
-    const listeners: Array<(event: unknown) => void> = [];
+  it('installKeymap ставит по слушателю на пару «тип × фаза» и снимает их', () => {
+    interface Installed {
+      type: string;
+      capture: boolean;
+      listener: (event: unknown) => void;
+    }
+    const isCapture = (options?: boolean | { capture?: boolean }): boolean =>
+      options === true || (typeof options === 'object' && options?.capture === true);
+    const listeners: Installed[] = [];
     const target = {
-      addEventListener: (type: string, listener: (event: unknown) => void): void => {
-        assert.equal(type, 'keydown');
-        listeners.push(listener);
+      addEventListener: (
+        type: string,
+        listener: (event: unknown) => void,
+        options?: boolean | { capture?: boolean },
+      ): void => {
+        listeners.push({ type, capture: isCapture(options), listener });
       },
-      removeEventListener: (_type: string, listener: (event: unknown) => void): void => {
-        const index = listeners.indexOf(listener);
+      removeEventListener: (
+        type: string,
+        listener: (event: unknown) => void,
+        options?: boolean | { capture?: boolean },
+      ): void => {
+        const capture = isCapture(options);
+        const index = listeners.findIndex(
+          (entry) =>
+            entry.type === type && entry.capture === capture && entry.listener === listener,
+        );
         if (index >= 0) listeners.splice(index, 1);
       },
     };
     registerOne(GLOBAL_CONTEXT_ID, 'a', 'Ctrl+B');
     const uninstall = installKeymap(target as unknown as EventTarget);
-    assert.equal(listeners.length, 1);
+    assert.deepEqual(
+      listeners.map((entry) => `${entry.type}:${entry.capture ? 'capture' : 'bubble'}`).sort(),
+      ['keydown:bubble', 'keydown:capture', 'keyup:bubble', 'keyup:capture'],
+      'по одному слушателю на каждую пару «тип события × фаза»',
+    );
 
+    const bubble = listeners.find((entry) => entry.type === 'keydown' && !entry.capture);
     const event = keyEvent({ key: 'b', ctrlKey: true });
-    listeners[0]?.(event);
-    assert.equal(event.defaultPrevented, true);
+    bubble?.listener(event);
+    assert.equal(event.defaultPrevented, true, 'bubble-слушатель исполняет bubble-привязку');
 
     uninstall();
-    assert.equal(listeners.length, 0);
+    assert.equal(listeners.length, 0, 'снятие возвращает все четыре слушателя');
   });
 
   it('уже preventDefault-нутое событие диспетчер не трогает', () => {
     let handled = 0;
     defineKeyContext({
       id: GLOBAL_CONTEXT_ID,
-      bindings: [{ command: 'a', chord: 'Escape', run: () => { handled += 1; return true; } }],
+      bindings: [
+        {
+          command: 'a',
+          chord: 'Escape',
+          run: () => {
+            handled += 1;
+            return true;
+          },
+        },
+      ],
     });
-    const listeners: Array<(event: unknown) => void> = [];
+    const listeners: Array<{ capture: boolean; listener: (event: unknown) => void }> = [];
     const target = {
-      addEventListener: (_type: string, listener: (event: unknown) => void): void => {
-        listeners.push(listener);
+      addEventListener: (
+        _type: string,
+        listener: (event: unknown) => void,
+        options?: boolean | { capture?: boolean },
+      ): void => {
+        listeners.push({
+          capture: options === true || (typeof options === 'object' && options?.capture === true),
+          listener,
+        });
       },
       removeEventListener: (): void => undefined,
     };
     installKeymap(target as unknown as EventTarget);
-    listeners[0]?.(keyEvent({ key: 'Escape', defaultPrevented: true }));
+    const bubble = listeners.find((entry) => !entry.capture);
+    bubble?.listener(keyEvent({ key: 'Escape', defaultPrevented: true }));
     assert.equal(handled, 0, 'съеденное capture-обработчиком нажатие не повторяется');
   });
 });
@@ -304,6 +413,13 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.moveLineDown': 'Alt+ArrowDown',
       'comment.fold': 'Ctrl+ArrowUp',
       'comment.unfold': 'Ctrl+ArrowDown',
+      // Задача 70d8105d: команды, жившие вне реестра (предложение реализации,
+      // конвенций не было).
+      'comment.createFromSelection': 'Ctrl+Alt+Enter',
+      'comment.createFromSection': 'Ctrl+Alt+Shift+Enter',
+      'comment.copyAsText': 'Ctrl+Shift+C',
+      'comment.cutAsText': 'Ctrl+Shift+X',
+      'comment.pasteAsText': 'Ctrl+Shift+V',
       'comment.indentList': 'Tab',
       'comment.outdentList': 'Shift+Tab',
       'comment.find': 'Ctrl+F',
@@ -311,7 +427,24 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.findNext': 'F3',
       'comment.findPrevious': 'Shift+F3',
       'comment.globalSearch': 'Ctrl+Shift+F',
+      // Пакет конвенций ad2229fd (задачи 631bf35d, c2a0a7c4): раньше жили в keymap CM6.
+      'comment.edit': 'F2',
+      'comment.save': 'Ctrl+Enter',
+      'comment.cancel': 'Escape',
     });
+  });
+
+  it('карта совместимости выведена из записей реестра, а не задана отдельно', () => {
+    assert.deepEqual(
+      COMMENT_KEYMAP_DEFAULTS,
+      Object.fromEntries(COMMENT_ACTION_DEFS.map((action) => [action.id, action.defaultChords[0]])),
+      'единственный источник умолчаний — COMMENT_ACTION_DEFS реестра',
+    );
+    assert.equal(
+      COMMENT_ACTION_DEFS.length,
+      33,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d',
+    );
   });
 
   it('все умолчания разбираются в непустые сочетания', () => {

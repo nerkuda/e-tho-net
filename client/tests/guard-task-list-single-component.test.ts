@@ -141,8 +141,10 @@ describe('сторож: единая компонента списка зада�
     );
     const editor = source('editor/task-row-editor.ts');
     assert.ok(
-      editor.includes('ctrlKey') && editor.includes('stopPropagation'),
-      'Ctrl/Cmd+Enter погашается в capture-фазе до keymap CM6 (пункт 1)',
+      editor.includes("'task-row.save'") &&
+        editor.includes("'task-row.cancel'") &&
+        editor.includes('exitGestures'),
+      'Ctrl/Cmd+Enter и Esc — записи реестра области `task-row`, переданные полю (задача cd8aac0d)',
     );
     assert.ok(
       editor.includes('markdownFieldValue'),

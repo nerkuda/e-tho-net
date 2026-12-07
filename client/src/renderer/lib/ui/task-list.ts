@@ -115,6 +115,7 @@ import {
   panelNeedsRefresh,
   planTaskBulk,
   reminderPanelRows,
+  reminderRowOverdue,
   replaceTaskLine,
   replaceTaskLineRange,
   setChecklistLineDone,
@@ -259,6 +260,11 @@ export interface TaskListOptions {
    * поэтому панель получает поле правки параметром, а не импортом.
    */
   createRowEditor?: TaskRowEditorFactory;
+  /**
+   * Текущая строка сменилась навигацией списка: экран ведёт каретку панели
+   * (`current-element.ts`). Токен — `kind:key`.
+   */
+  onCurrentRowChange?(token: string | null): void;
 }
 
 /** Публичный дескриптор панели. */
@@ -275,6 +281,20 @@ export interface TaskListHandle {
   panelHeight(): number | null;
   /** Запомнить высоту панели (слайдер) и применить её сразу. */
   setPanelHeight(height: number): void;
+  /** Корень панели — регион F6 (задача dadb0706). */
+  panelRoot(): HTMLElement;
+  /** Заголовок-раскрывашка панели. */
+  panelHeader(): HTMLElement | null;
+  /** Тело панели (список задач). */
+  panelBody(): HTMLElement | null;
+  /** Свернуть/развернуть панель с записью в `ui_state`. */
+  setPanelCollapsed(collapsed: boolean): void;
+  /** Ключи видимых строк в порядке обхода (адреса каретки `kind:key`). */
+  caretKeys(): string[];
+  /** Узел строки по адресу каретки; `null` — строки нет или она скрыта. */
+  caretElement(token: string): HTMLElement | null;
+  /** Сделать строку текущей (штатная навигация списка; фокус — по флагу). */
+  setCurrentRow(token: string, options?: { reveal?: boolean; focus?: boolean }): void;
 }
 
 /** Локальная настройка панели в `ui_state`. */
@@ -456,6 +476,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       reminderAction: (row, action, until) => void runReminderAction(row, action, until),
       reminderDone: (row) => void markReminderDone(row),
       reminderGroupDismiss: (title, rows) => void runReminderGroupDismiss(title, rows),
+      reminderGroupSkipOverdue: (rows) => void runReminderGroupSkipOverdue(rows),
       pickDate: (initial) => pickDate(initial),
       pickDateTime: (initialIso) => pickDateTime(initialIso),
       openDay: (day) => actions.openDay?.(day),
@@ -481,6 +502,7 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
       createRowEditor: options.createRowEditor,
       // Облачка строк выключает зона «Задачи» редактора мысли (пункт 1).
       rowSubjectClouds: view.rowSubjectClouds !== false,
+      onCurrentRowChange: options.onCurrentRowChange,
     },
   );
 
@@ -1812,21 +1834,12 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
   }
 
   /**
-   * Групповая команда «Отменить все напоминания по группе»: убрать каждое
-   * вхождение строк группы. Ошибка одной строки не отменяет остальные.
+   * Убрать вхождения напоминаний по одному (dismiss по `occurrence_at`).
+   * Ошибка одной строки не отменяет остальные: строка могла исчезнуть или
+   * смениться между загрузкой панели и командой.
    */
-  async function runReminderGroupDismiss(
-    title: string,
-    rows: readonly ReminderPanelRow[],
-  ): Promise<void> {
-    if (rows.length === 0) return;
+  async function dismissReminderRows(rows: readonly ReminderPanelRow[]): Promise<number> {
     const networkId = requireNetworkId();
-    const confirmed = await confirmDialog(
-      t('reminder.groupDismiss'),
-      t('reminder.groupDismissQuestion', [title]),
-      true,
-    );
-    if (!confirmed || disposed) return;
     let removed = 0;
     for (const row of rows) {
       try {
@@ -1836,7 +1849,52 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
         // Строка могла исчезнуть/смениться между загрузкой и командой.
       }
     }
+    return removed;
+  }
+
+  /**
+   * Групповая команда «Отменить все напоминания по группе»: убрать каждое
+   * вхождение строк группы.
+   */
+  async function runReminderGroupDismiss(
+    title: string,
+    rows: readonly ReminderPanelRow[],
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    const confirmed = await confirmDialog(
+      t('reminder.groupDismiss'),
+      t('reminder.groupDismissQuestion', [title]),
+      true,
+    );
+    if (!confirmed || disposed) return;
+    const removed = await dismissReminderRows(rows);
     notice(t('reminder.groupDismissDone', [removed]));
+    await loadPanel();
+  }
+
+  /**
+   * Групповая команда «Пропустить все просроченные…» (ошибка `f3fc6756`,
+   * возврат заказчика 2026-12-06): убрать все просроченные вхождения строк
+   * группы, известные клиенту. «Просрочено» пересчитывается на СВЕЖИЙ момент
+   * (момент показа раньше начала местных суток) — непросроченные не трогаются,
+   * у повторяющегося напоминания будущие вхождения остаются. Подтверждение
+   * несёт число вхождений; итог — в статус-баре.
+   */
+  async function runReminderGroupSkipOverdue(
+    rows: readonly ReminderPanelRow[],
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    const todayStartMs = Date.parse(localDayStart(todayLocal()));
+    const overdue = rows.filter((row) => reminderRowOverdue(row, todayStartMs));
+    if (overdue.length === 0) return;
+    const confirmed = await confirmDialog(
+      t('reminder.skipOverdue'),
+      t('reminder.skipOverdueQuestion', [overdue.length]),
+      true,
+    );
+    if (!confirmed || disposed) return;
+    const removed = await dismissReminderRows(overdue);
+    notice(t('reminder.skipOverdueDone', [removed]));
     await loadPanel();
   }
 
@@ -2326,6 +2384,27 @@ export function mountTaskList(host: HTMLElement, options: TaskListOptions): Task
     },
     setPanelHeight(height: number): void {
       panel.setPanelHeight(height);
+    },
+    panelRoot(): HTMLElement {
+      return panel.panelRoot();
+    },
+    panelHeader(): HTMLElement | null {
+      return panel.panelHeader();
+    },
+    panelBody(): HTMLElement | null {
+      return panel.panelBody();
+    },
+    setPanelCollapsed(collapsed: boolean): void {
+      panel.setPanelCollapsed(collapsed);
+    },
+    caretKeys(): string[] {
+      return panel.caretKeys();
+    },
+    caretElement(token: string): HTMLElement | null {
+      return panel.caretElement(token);
+    },
+    setCurrentRow(token: string, options?: { reveal?: boolean; focus?: boolean }): void {
+      panel.setCurrentRow(token, options);
     },
   };
 }

@@ -59,6 +59,7 @@ const ALLOWED_RAW_BUTTON_CLASSES = [
   'link-value-corner-btn', // угловые кнопки поля значения
   'entity-combo-pick', // «…» комбо сущности
   'link-btn', // текстовая ссылка-кнопка
+  'network-item', // карточка сети в пикере вкладок (picker.ts) — карточка, не кнопка-действие
   'canvas-filter-strip-btn', // полоса фильтров холста
 ];
 

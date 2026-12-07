@@ -1,0 +1,115 @@
+{
+  "name": "bc213135-collapse-toggle-align",
+  "description": "Ошибка bc213135 (0.17.1, возврат 9ba4369d): треугольники «Свернуть/Развернуть» в markdown текстах стоят с отступом в половину кегля от ВЕРХНЕГО КРАЯ ТЕКСТА строки-якоря — строго посреди первого слова, и одинаково в просмотре и в правке. Стенд засеивает постоянный комментарий с длинным H2 (переносится), коротким H2, длинным H3 и пунктом с вложенным списком; в просмотре и в правке замеряет отступ маркера от content-box якоря (верх строки + её padding-top). В правке строка-заголовок несёт padding-block (--md-heading-gap), поэтому внешний край строки выше текста — проверка от него была бы слепой к дефекту. Ассерт — числовой: |отступ − кегль/2| ≤ 1px в обоих режимах и после масштаба Ctrl+колесом. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.bc213135-collapse-toggle-align.scenario.json",
+  "timeout": 120000,
+  "steps": [
+    {
+      "name": "seed-comment",
+      "api": {
+        "name": "seed-comment",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "## Заголовок bc213135 с длинным текстом, который на узкой панели обязательно переносится на вторую строку\n\nкороткий текст раздела\n\n## Короткий bc213135\n\nвторой раздел\n\n### Длинный подзаголовок bc213135, который тоже переносится на вторую строку при узкой панели\n\nтекст третьего уровня\n\n- пункт с вложенным списком bc213135\n  - вложенный пункт bc213135\n"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "home-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"]') !== null"
+    },
+    {
+      "name": "open-comment-owner",
+      "click": "[data-id=\"{{homeId}}\"].cloud"
+    },
+    {
+      "name": "comment-view-visible",
+      "waitFor": "document.querySelector('.ui-comment .md-field-view')?.textContent?.includes('Заголовок bc213135') === true"
+    },
+    {
+      "name": "view-align",
+      "probe": "(() => {\n  const host = document.querySelector('.md-collapse-host');\n  if (!host) return { long: false, short: false, h3: false, nested: false };\n  const check = (anchor, id) => {\n    const btn = host.querySelector('.md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!anchor || !btn) return false;\n    const style = getComputedStyle(anchor);\n    const contentTop = anchor.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    const delta = btn.getBoundingClientRect().top - contentTop;\n    return Math.abs(delta - target) <= 1;\n  };\n  const heads2 = [...host.querySelectorAll('h2')];\n  const heads3 = [...host.querySelectorAll('h3')];\n  const listItem = [...host.querySelectorAll('li')].find((li) => li.querySelector('ul'));\n  return {\n    long: check(heads2[0], 'h2#1'),\n    short: check(heads2[1], 'h2#2'),\n    h3: check(heads3[0], 'h3#1'),\n    nested: check(listItem, 'n#1')\n  };\n})()",
+      "expect": {
+        "long": true,
+        "short": true,
+        "h3": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "enter-edit",
+      "click": "[data-action=\"edit\"]"
+    },
+    {
+      "name": "edit-mode",
+      "waitFor": "document.querySelector('.md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "edit-align",
+      "probe": "(() => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return { long: false, short: false, h3: false, nested: false };\n  const check = (line, id) => {\n    const btn = root.querySelector('.cm-md-collapse-gutter .md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!line || !btn) return false;\n    const style = getComputedStyle(line);\n    const contentTop = line.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    const delta = btn.getBoundingClientRect().top - contentTop;\n    return Math.abs(delta - target) <= 1;\n  };\n  const lines = [...root.querySelectorAll('.cm-line')];\n  const find = (prefix) => lines.find((l) => (l.textContent || '').trimStart().replace(/^#+/, '').trimStart().startsWith(prefix)) ?? null;\n  const longLine = find('Заголовок bc213135');\n  const shortLine = find('Короткий bc213135');\n  const h3Line = find('Длинный подзаголовок bc213135');\n  const nestedLine = lines.find((l) => (l.textContent || '').includes('пункт с вложенным списком bc213135')) ?? null;\n  return {\n    long: check(longLine, 'h2#1'),\n    short: check(shortLine, 'h2#2'),\n    h3: check(h3Line, 'h3#1'),\n    nested: check(nestedLine, 'n#1')\n  };\n})()",
+      "expect": {
+        "long": true,
+        "short": true,
+        "h3": true,
+        "nested": true
+      }
+    },
+    {
+      "name": "zoom-in-edit",
+      "eval": "(() => {\n  const el = document.querySelector('.md-field--editing .cm-content');\n  if (!el) return false;\n  el.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100, bubbles: true, cancelable: true }));\n  return true;\n})()"
+    },
+    {
+      "name": "zoom-applied",
+      "waitFor": "getComputedStyle(document.documentElement).getPropertyValue('--md-font-size').trim() === '14px'"
+    },
+    {
+      "name": "zoom-settle",
+      "waitFor": "(() => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return false;\n  const sig = [...root.querySelectorAll('.cm-line')].map((l) => l.getBoundingClientRect().top.toFixed(1)).join(',') +\n    '|' + [...root.querySelectorAll('.cm-md-collapse-gutter .cm-gutterElement')].map((g) => g.getBoundingClientRect().top.toFixed(1)).join(',');\n  const stable = globalThis.__etnAlignSig === sig;\n  globalThis.__etnAlignSig = sig;\n  return stable;\n})()"
+    },
+    {
+      "name": "edit-align-zoom",
+      "probe": "(() => {\n  const root = document.querySelector('.md-field--editing');\n  if (!root) return { long: false, short: false, h3: false, nested: false };\n  const check = (line, id) => {\n    const btn = root.querySelector('.cm-md-collapse-gutter .md-collapse-toggle[data-collapse-id=\"' + id + '\"]');\n    if (!line || !btn) return false;\n    const style = getComputedStyle(line);\n    const contentTop = line.getBoundingClientRect().top + parseFloat(style.paddingTop || '0');\n    const target = parseFloat(style.fontSize) / 2;\n    const delta = btn.getBoundingClientRect().top - contentTop;\n    return Math.abs(delta - target) <= 1;\n  };\n  const lines = [...root.querySelectorAll('.cm-line')];\n  const find = (prefix) => lines.find((l) => (l.textContent || '').trimStart().replace(/^#+/, '').trimStart().startsWith(prefix)) ?? null;\n  return {\n    long: check(find('Заголовок bc213135'), 'h2#1'),\n    short: check(find('Короткий bc213135'), 'h2#2'),\n    h3: check(find('Длинный подзаголовок bc213135'), 'h3#1'),\n    nested: check(lines.find((l) => (l.textContent || '').includes('пункт с вложенным списком bc213135')) ?? null, 'n#1')\n  };\n})()",
+      "expect": {
+        "long": true,
+        "short": true,
+        "h3": true,
+        "nested": true
+      }
+    }
+  ]
+}

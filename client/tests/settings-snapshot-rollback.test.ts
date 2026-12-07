@@ -24,6 +24,7 @@ import { describe, it } from 'node:test';
 import { USER_SETTING_KEY } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 const windowListeners: Array<{ type: string; listener: (event: any) => void }> = [];
 
@@ -77,9 +78,7 @@ function pressEscape(): void {
       event.defaultPrevented = true;
     },
   };
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }
 
 type WallpaperState = import('../src/main/ipc/contract.js').WallpaperState;

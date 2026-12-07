@@ -24,6 +24,7 @@
 import { div, el, span } from '../dom.js';
 import { t } from '../i18n.js';
 import { svgIcon } from './icon.js';
+import { isFromNestedControl } from './nested-control.js';
 
 /** Классы разметки: потребитель подставляет своё оформление. */
 export interface CollapsibleClasses {
@@ -112,6 +113,69 @@ export interface CollapsibleSection {
 /** Текст бейджа `lazyCount`-группы до первого раскрытия. */
 const LAZY_COUNT_PLACEHOLDER = '…';
 
+/** Признак «клавиатура disclosure уже подключена к заголовку». */
+const DISCLOSURE_KEYS_ATTR = 'data-disclosure-keys';
+
+/** Уникальные id тел сворачиваемых секций для `aria-controls` (не перетирают id владельца). */
+const collapsibleBodyIds = new Set<string>();
+
+/**
+ * Зарезервировать id тела секции: стабилен между сворачиванием и пересборкой
+ * (тело снимается с экрана, а `aria-controls` заголовка продолжает указывать на
+ * будущий узел). `spec.id` даёт читаемый адрес, счётчик разводит совпадения.
+ */
+function reserveBodyId(specId: string | undefined): string {
+  const slug = (specId ?? 'section').replace(/[^\w-]/g, '_');
+  let id = `ui-collapsible-${slug}-body`;
+  let suffix = 1;
+  while (collapsibleBodyIds.has(id)) {
+    suffix += 1;
+    id = `ui-collapsible-${slug}-body-${suffix}`;
+  }
+  collapsibleBodyIds.add(id);
+  return id;
+}
+
+/**
+ * Клавиатура заголовка-раскрывашки (WAI-ARIA disclosure, требование `0f4d4571`):
+ * Space и Enter переключают состояние, Ctrl+↑ сворачивает, Ctrl+↓ разворачивает
+ * (стандарт `b6b2821d`: дублирующие сочетания наряду с существующими способами).
+ * Событие принадлежит самому фокусируемому заголовку (элемент-scoped, белый
+ * список `guard-keymap-single-point`).
+ *
+ * Один обработчик на элемент: повторный вызов для того же заголовка — no-op
+ * (`false`), чтобы два владельца (группа `collapsible` и панель `panel-nav`) не
+ * переключили состояние дважды. Клик не трогается — он остаётся у потребителя.
+ * События из вложенных контролов заголовка пропускаются: они их собственные
+ * (`isFromNestedControl` — общее правило с фабрикой облачка, требование 0d64d860).
+ *
+ * `setCollapsed` — явное состояние для Ctrl+↑/↓; `undefined` — заголовок
+ * потребителя без собственной свёртки (заголовок панели: Ctrl+↑/↓ панельного
+ * уровня исполняет диспетчер, модуль их не перехватывает).
+ */
+export function wireDisclosureKeys(
+  header: HTMLElement,
+  toggle: () => void,
+  setCollapsed?: (collapsed: boolean) => void,
+): boolean {
+  if (header.hasAttribute(DISCLOSURE_KEYS_ATTR)) return false;
+  header.setAttribute(DISCLOSURE_KEYS_ATTR, '');
+  header.addEventListener('keydown', (event) => {
+    const plainModifiers = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+    const collapse = plainModifiers && event.key === 'ArrowUp';
+    const expand = plainModifiers && event.key === 'ArrowDown';
+    const toggleKey = event.key === ' ' || event.key === 'Enter';
+    if (!toggleKey && !collapse && !expand) return;
+    if (isFromNestedControl(header, event.target)) return;
+    // Ctrl+↑/↓ у потребителя без собственной свёртки — не наше событие.
+    if (!toggleKey && setCollapsed === undefined) return;
+    event.preventDefault();
+    if (toggleKey) toggle();
+    else setCollapsed?.(collapse);
+  });
+  return true;
+}
+
 const DEFAULT_CLASSES: Required<CollapsibleClasses> = {
   root: 'ui-collapsible',
   header: 'ui-collapsible-header',
@@ -146,6 +210,8 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
   const initial = spec.getCollapsed?.() ?? spec.collapsed === true;
   let collapsed = initial;
   let built = !collapsed;
+  const collapsible = spec.collapsible !== false;
+  const bodyId = collapsible ? reserveBodyId(spec.id) : '';
 
   const root = div();
   root.classList.add(...classes.root);
@@ -156,6 +222,16 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
 
   const header = div();
   header.classList.add(...classes.header);
+  // Заголовок-раскрывашка — кнопка WAI-ARIA disclosure (требование `0f4d4571`):
+  // `role="button"`, `aria-expanded` (обновляется в `apply`) и `aria-controls` на
+  // тело. Фокусируемость даёт потребитель (у групп редактора — `groupSection`),
+  // механика клавиатуры — `wireDisclosureKeys` ниже. У блока без свёрнутого
+  // состояния своего состояния раскрытия нет — кнопкой он не объявляется.
+  if (collapsible) {
+    header.setAttribute('role', 'button');
+    header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    header.setAttribute('aria-controls', bodyId);
+  }
 
   const caret = span('', classes.caret.join(' '));
   const triangle = spec.caretKind === 'triangle';
@@ -173,7 +249,10 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
 
   const lazy = spec.lazyCount === true && spec.count === undefined;
   const withCount = spec.count !== undefined || spec.loadCount !== undefined || lazy;
-  const countBadge = span(spec.count ?? (lazy ? LAZY_COUNT_PLACEHOLDER : ''), classes.count.join(' '));
+  const countBadge = span(
+    spec.count ?? (lazy ? LAZY_COUNT_PLACEHOLDER : ''),
+    classes.count.join(' '),
+  );
   if (withCount) {
     if (spec.count === undefined && !lazy) countBadge.classList.add('hidden');
     header.append(countBadge);
@@ -220,6 +299,8 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
   const apply = (): void => {
     caret.classList.toggle('collapsed', collapsed);
     if (triangle) caret.textContent = collapsed ? '▸' : '▾';
+    // Состояние раскрытия — в разметку (WAI-ARIA disclosure, требование 0f4d4571).
+    if (collapsible) header.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     if (body !== null) {
       // Тело уходит с экрана: поля сообщают хосту о недописанном до снятия.
       spec.onBeforeHide?.();
@@ -229,6 +310,7 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
     if (collapsed || !built) return;
     // Готовое тело потребителя: показываем тот же узел (состояние формы цело).
     if (spec.body !== undefined) {
+      if (bodyId !== '' && spec.body.id === '') spec.body.id = bodyId;
       root.append(spec.body);
       body = spec.body;
       return;
@@ -237,6 +319,7 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
     // Обёртка тела живёт до перерисовки: в неё монтируется содержимое, и по ней
     // оформление и сплиттеры адресуют тело надёжно.
     const bodyBox = div();
+    if (bodyId !== '') bodyBox.id = bodyId;
     bodyBox.classList.add(...classes.body);
     bodyBox.append(el('span', 'muted', t('common.loading')));
     root.append(bodyBox);
@@ -247,18 +330,41 @@ export function collapsibleSection(spec: CollapsibleSpec): CollapsibleSection {
     });
   };
 
+  /** Общее переключение свёрнутости для клика и клавиатуры заголовка. */
+  const toggle = (): void => {
+    collapsed = !collapsed;
+    built = true;
+    spec.onToggle?.(collapsed);
+    if (!collapsed && lazy && !countLoaded) updateCount();
+    apply();
+    root.dispatchEvent(
+      new CustomEvent(spec.toggleEventName ?? 'etn:toggled', { detail: collapsed }),
+    );
+  };
+
   if (spec.collapsible !== false) {
     header.addEventListener('click', (event) => {
       const actionsClass = classes.actions[0]!;
-      if (event.target instanceof HTMLElement && event.target.closest(`.${actionsClass}`) !== null) {
+      // Клик из зоны действий обрабатывает сама кнопка (ошибка f3fc6756):
+      // цель — не только HTMLElement, но и SVGElement иконки icon-only кнопки,
+      // поэтому проверяем `closest` на любом Element, а не на HTMLElement.
+      const target = event.target as { closest?: (selector: string) => Element | null } | null;
+      if (
+        target !== null &&
+        typeof target.closest === 'function' &&
+        target.closest(`.${actionsClass}`) !== null
+      ) {
         return;
       }
-      collapsed = !collapsed;
-      built = true;
-      spec.onToggle?.(collapsed);
-      if (!collapsed && lazy && !countLoaded) updateCount();
-      apply();
-      root.dispatchEvent(new CustomEvent(spec.toggleEventName ?? 'etn:toggled', { detail: collapsed }));
+      toggle();
+    });
+    // Space/Enter на фокусируемом заголовке: та же конвенция, что у панели
+    // (требование `0f4d4571`). Ctrl+↑/↓ — свернуть/развернуть (стандарт
+    // b6b2821d): состояние меняется тем же `toggle` (персист потребителя и
+    // событие `etn:toggled` остаются одни). У группы заголовок не в Tab, поэтому
+    // обработчик срабатывает только там, где потребитель сделал его фокусируемым.
+    wireDisclosureKeys(header, toggle, (next) => {
+      if (collapsed !== next) toggle();
     });
   }
 

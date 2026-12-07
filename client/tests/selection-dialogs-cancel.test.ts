@@ -23,6 +23,7 @@ import { pickLinkType, pickThoughtType } from '../src/renderer/selection/dialogs
 import { t } from '../src/renderer/lib/i18n.js';
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 function installShim(): { body: ShimElement; pressEscape: () => void } {
   const body = new ShimElement('body');
@@ -58,9 +59,7 @@ function installShim(): { body: ShimElement; pressEscape: () => void } {
         event.defaultPrevented = true;
       },
     };
-    for (const { type, listener } of [...windowListeners]) {
-      if (type === 'keydown') listener(event);
-    }
+    pressThroughDispatcher(event);
   };
   return { body, pressEscape };
 }

@@ -54,14 +54,13 @@
 import { div, el, span } from '../dom.js';
 import { t } from '../i18n.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
-import { defineKeyContext, pushKeyContext } from '../keymap.js';
-import { modifierChordVariants } from '../keymap-chords.js';
+import { binding, defineKeyContext, isEditableTarget, pushKeyContext } from '../keymap.js';
 import { badge } from './badge.js';
 import { choiceControl } from './choice-row.js';
 import { emptyState, type StateAction } from './empty-state.js';
 import { FOCUS_ANCHOR_ATTR } from './focus-anchor.js';
 import { reconcileKeyed } from './keyed-list.js';
-import type { NavKeyModifiers } from './nav-core.js';
+import { nextNavIndex, type NavKeyModifiers } from './nav-core.js';
 
 /** Счётчик деревьев: у каждого свой контекст сочетаний (замыкание навигации). */
 let treeContextSeq = 0;
@@ -224,6 +223,13 @@ export interface TreeOptions<T extends TreeItem> {
   rowClass?: (item: T) => string | undefined;
   /** Дополнительный класс корня. */
   class?: string;
+  /**
+   * Insert — стандартная команда добавления элемента дерева (решение заказчика
+   * 2026-12-06, задача c2abc15f). Хук не задан — клавиша поглощается деревом,
+   * чтобы событие не проваливалось в команду панели за ним; в поле ввода
+   * клавиша остаётся платформе.
+   */
+  onAdd?: () => void;
 }
 
 /** Управление построенным деревом. */
@@ -922,6 +928,14 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
   // дерева, его контекст на вершине стека (ADR b420b08c, задача fd3d84f4).
   // `true` — событие обработано (диспетчер вызовет `preventDefault`).
   const handleTreeKey = (keyEvent: KeyboardEvent): boolean => {
+    // Insert — стандартная команда добавления элемента дерева (c2abc15f):
+    // поле ввода отдаёт клавишу платформе; иначе — хук добавления либо
+    // поглощение (до команды панели за деревом клавиша не доходит).
+    if (keyEvent.key === 'Insert') {
+      if (isEditableTarget(keyEvent.target)) return false;
+      options.onAdd?.();
+      return true;
+    }
     // Копирование текущей строки — Ctrl+C (правило 2 требования 11ddd910,
     // кнопка «Копировать» строки управления).
     if ((keyEvent.ctrlKey === true || keyEvent.metaKey === true) && (keyEvent.key === 'c' || keyEvent.key === 'C')) {
@@ -972,6 +986,25 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
         scrollCurrentIntoView();
         notifyCurrent();
         return true;
+      case 'PageDown':
+      case 'PageUp': {
+        // Перелистывание по видимой последовательности — правило ядра
+        // `nextNavIndex` (то же, что у таблицы и списка); шаг страницы —
+        // умолчание ядра, границы не заворачиваются.
+        const action = keyEvent.key === 'PageUp' ? 'pageUp' : 'pageDown';
+        const target = nextNavIndex(
+          action,
+          currentId === null ? -1 : ids.indexOf(currentId),
+          ids.length,
+          { emptyTarget: 'direction' },
+        );
+        if (target < 0) return true;
+        currentId = ids[target] ?? currentId;
+        render();
+        scrollCurrentIntoView();
+        notifyCurrent();
+        return true;
+      }
       case 'ArrowRight': {
         if (currentId === null) return true;
         const item = byId.get(currentId);
@@ -1033,26 +1066,26 @@ export function createTree<T extends TreeItem>(options: TreeOptions<T>): TreeHan
   defineKeyContext({
     id: contextId,
     bindings: [
-      { command: 'tree.copy', chord: 'Ctrl+C', run: handleTreeKey },
-      { command: 'tree.copy.meta', chord: 'Meta+C', run: handleTreeKey },
-      { command: 'tree.up', chord: 'ArrowUp', run: handleTreeKey },
-      { command: 'tree.down', chord: 'ArrowDown', run: handleTreeKey },
-      { command: 'tree.home', chord: 'Home', run: handleTreeKey },
-      { command: 'tree.end', chord: 'End', run: handleTreeKey },
-      { command: 'tree.collapse', chord: 'ArrowLeft', run: handleTreeKey },
-      { command: 'tree.expand', chord: 'ArrowRight', run: handleTreeKey },
+      binding('tree.copy', handleTreeKey),
+      binding('tree.copy.meta', handleTreeKey),
+      binding('tree.up', handleTreeKey),
+      binding('tree.down', handleTreeKey),
+      binding('tree.home', handleTreeKey),
+      binding('tree.end', handleTreeKey),
+      binding('tree.pageUp', handleTreeKey),
+      binding('tree.pageDown', handleTreeKey),
+      binding('tree.collapse', handleTreeKey),
+      binding('tree.expand', handleTreeKey),
       // Ctrl+↑/↓ — дублирующие сочетания сворачивания/разворачивания узла
       // (стандарт b6b2821d, задача 15236418); ←/→ остаются древовидными.
-      { command: 'tree.collapse.ctrl', chord: 'Ctrl+ArrowUp', run: handleTreeKey },
-      { command: 'tree.expand.ctrl', chord: 'Ctrl+ArrowDown', run: handleTreeKey },
-      { command: 'tree.toggle', chord: 'Space', run: handleTreeKey },
+      binding('tree.collapse.ctrl', handleTreeKey),
+      binding('tree.expand.ctrl', handleTreeKey),
+      binding('tree.toggle', handleTreeKey),
       // Прежний обработчик активировал строку на Enter НЕЗАВИСИМО от
       // модификаторов — набор выражен привязками (`lib/keymap-chords.ts`).
-      ...modifierChordVariants('Enter').map((chord) => ({
-        command: 'tree.activate',
-        chord,
-        run: handleTreeKey,
-      })),
+      binding('tree.activate', handleTreeKey),
+      // Insert — стандартная команда добавления элемента дерева (c2abc15f).
+      binding('list.add', handleTreeKey),
     ],
   });
   let releaseContext: (() => void) | null = null;

@@ -1,0 +1,260 @@
+/**
+ * Тест генератора страницы «Горячие клавиши» (требование 812420d1, ADR
+ * 3748f368, задача 09708dad): полнота покрытия реестра (каждое действие, каждая
+ * область, каждый контекст), слияние OS-двойников, точный снимок покрытия,
+ * идемпотентность вывода, паритет словарей и разбор аргументов CLI.
+ *
+ * Генератор регистрирует полный набор действий клиента (как `initKeyboard`):
+ * импорт `app.ts` + `registerMechanismActions` + `registerPaletteActions`.
+ * Поэтому тест сверяет модель со ВСЕМ реестром, а не с выборкой.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+const { HOTKEYS_LANGS, assertTranslations, buildHotkeysDoc, buildHotkeysModel, parseArgs } =
+  await import('../scripts/gen-hotkeys-doc.mjs');
+const { allActions } = await import('../src/renderer/lib/action-registry.js');
+const { getLang, setLang, t } = await import('../src/renderer/lib/i18n.js');
+
+import type { MessageKey } from '../src/renderer/lib/i18n.js';
+
+/** OS-двойники 0.17.1: отдельные `.meta`-записи с базовой парой (блокер приёмки). */
+const EXPECTED_TWINS = [
+  'canvas.reorderNext.meta',
+  'canvas.reorderPrev.meta',
+  'structures.children.meta',
+  'structures.parents.meta',
+  'table.copy.meta',
+  'tree.copy.meta',
+];
+
+/** Выполнить проверку на выбранном языке словаря и вернуть прежний язык. */
+function withLang<T>(lang: string, run: () => T): T {
+  const previous = getLang();
+  setLang(lang);
+  try {
+    return run();
+  } finally {
+    setLang(previous);
+  }
+}
+
+/** Действия модели по id — независимая карта для сверок. */
+function rowsById(
+  model: ReturnType<typeof buildHotkeysModel>,
+): Map<
+  string,
+  { id: string; title: string; chords: readonly string[]; gesture: boolean; reassignable: boolean }
+> {
+  const rows = new Map<
+    string,
+    { id: string; title: string; chords: readonly string[]; gesture: boolean; reassignable: boolean }
+  >();
+  for (const scope of model.scopes) {
+    for (const action of scope.actions) rows.set(action.id, action);
+  }
+  return rows;
+}
+
+/** Группа модели — пара «область диспетчера + scopeTitleKey». */
+function groupKeyOf(action: { scope: string; scopeTitleKey: string }): string {
+  return `${action.scope}\u0000${action.scopeTitleKey}`;
+}
+
+/** OS-двойники реестра — независимое от генератора ожидание. */
+function twinIdsOf(actions: readonly { id: string }[]): string[] {
+  const ids = new Set(actions.map((action) => action.id));
+  return actions
+    .filter((action) => action.id.endsWith('.meta') && ids.has(action.id.slice(0, -'.meta'.length)))
+    .map((action) => action.id)
+    .sort();
+}
+
+describe('hotkeys-doc: полнота реестра', () => {
+  it('модель покрывает каждое действие и каждую область, OS-двойники слиты', () => {
+    const model = buildHotkeysModel('ru');
+    const actions = allActions();
+    const twins = twinIdsOf(actions);
+    assert.deepEqual(twins, EXPECTED_TWINS, 'OS-двойники реестра — ровно шесть записей');
+    const visible = actions.filter((action) => !twins.includes(action.id));
+    const rows = rowsById(model);
+    assert.equal(rows.size, visible.length, 'в таблицах все действия, кроме OS-двойников');
+    for (const id of EXPECTED_TWINS) {
+      assert.ok(!rows.has(id), `Meta-строка ${id} не печатается отдельно`);
+    }
+    assert.equal(
+      model.scopes.length,
+      new Set(visible.map((action) => groupKeyOf(action))).size,
+      'групп ровно столько, сколько пар область+scopeTitleKey в реестре',
+    );
+    const scopes = new Map(
+      model.scopes.map((scope) => [`${scope.id}\u0000${scope.titleKey}`, scope]),
+    );
+    withLang('ru', () => {
+      for (const action of visible) {
+        const row = rows.get(action.id);
+        assert.ok(row !== undefined, `действие ${action.id} попало в вывод`);
+        assert.equal(
+          row!.title,
+          t(action.titleKey as MessageKey),
+          `название ${action.id} — из словаря`,
+        );
+        assert.equal(
+          scopes.get(groupKeyOf(action))?.title,
+          t(action.scopeTitleKey as MessageKey),
+          `группа ${action.scope} — по scopeTitleKey`,
+        );
+      }
+    });
+    for (const scope of model.scopes) {
+      assert.ok(scope.actions.length > 0, `область ${scope.id} не пустая`);
+    }
+  });
+
+  it('снимок покрытия считает все глобальные группы и весь реестр', () => {
+    const model = buildHotkeysModel('en');
+    const actions = allActions();
+    const twins = twinIdsOf(actions);
+    const visible = actions.filter((action) => !twins.includes(action.id));
+    const global = actions.filter((action) => action.scope === 'global').length;
+    // Обе глобальные группы (`global` с двумя scopeTitleKey) входят в счётчик.
+    assert.ok(model.scopes.filter((scope) => scope.isGlobal).length >= 2, 'глобальных групп две');
+    assert.deepEqual(model.coverage, {
+      actions: actions.length,
+      rows: visible.length,
+      merged: twins.length,
+      scopes: new Set(visible.map((action) => groupKeyOf(action))).size,
+      global,
+      local: actions.length - global,
+      gestures: actions.filter((action) => action.gesture === true).length,
+      missing: 0,
+    });
+    // Явные числа 0.17.1 (260/254/6/46/34/226/4/0) — страховка от регресса формул.
+    // +6 действий контекст-меню поверхностей (задача 62032bf9).
+    // +14 действий клавиатуры календаря (требование 6423f147, задача fd6aa128).
+    // +12 действий редактора мысли и локального зума (требования 37e4e6ab,
+    // 8866647b, задача 8572ef40): 6 команд области `editor` и 6 шагов зума.
+    // +3 действия клавиатуры карты (требование 1008cd8f, задача e564bbf4):
+    // Space — выделение, PgUp/PgDn — постраничный обход зон.
+    // +2 глобальных перехода к комментарию/дневнику мысли (задача fd1ed139).
+    // +22 команды экранных панелей и +1 механизм list.add (задача c2abc15f):
+    // страница показывает Ins/Shift+Ins добавления мысли, `Insert` в списках
+    // и таблицах помечен «не переназначается».
+    // +1 команда `editor.editCurrent` — F2 «править текущий» (требование
+    // 1a4dbd86, задача d4286655).
+    assert.equal(model.coverage.actions, 321);
+    assert.equal(model.coverage.rows, 315);
+    assert.equal(model.coverage.merged, 6);
+    assert.equal(model.coverage.scopes, 54);
+    assert.equal(model.coverage.global, 36);
+    assert.equal(model.coverage.local, 285);
+    assert.equal(model.coverage.gestures, 4);
+
+    const rows = rowsById(model);
+    for (const action of visible) {
+      const row = rows.get(action.id);
+      assert.ok(row !== undefined);
+      if (action.gesture) {
+        assert.deepEqual(row!.chords, [], `жест ${action.id} без подписи сочетания`);
+        continue;
+      }
+      assert.ok(row!.chords.length > 0, `умолчания ${action.id} показаны`);
+      assert.ok(
+        row!.chords.every((chord) => chord.length > 0),
+        `пустых подписей у ${action.id} нет`,
+      );
+    }
+  });
+
+  it('команды панелей и механизм добавления в списках — на странице, механизм не переназначается', () => {
+    const model = buildHotkeysModel('ru');
+    const rows = rowsById(model);
+    for (const id of [
+      'thought.addChild',
+      'thought.addParent',
+      'thought.findOnMap',
+      'publication.create',
+      'chronicle.addRecord',
+      'filter.apply',
+      'list.add',
+    ]) {
+      assert.ok(rows.has(id), `действие ${id} попало на страницу`);
+    }
+    assert.deepEqual(rows.get('thought.addChild')!.chords, ['Insert'], 'добавить вниз — Insert');
+    assert.deepEqual(rows.get('thought.addParent')!.chords, ['Shift+Insert'], 'добавить вверх — Shift+Insert');
+    assert.equal(rows.get('thought.addChild')!.reassignable, true, 'команда мысли переназначается');
+    assert.equal(rows.get('list.add')!.reassignable, false, 'механизм списков не переназначается');
+    const text = buildHotkeysDoc('ru');
+    assert.ok(text.includes('## Не переназначаемые команды'), 'отдельный раздел механизмов');
+    assert.ok(text.includes('(не переназначается)'), 'строка механизма помечена');
+    assert.ok(text.includes('macOS: клавиши Insert на клавиатурах Apple нет'), 'оговорка macOS');
+  });
+
+  it('вывод содержит каждую область, её id и каждое действие на всех языках', () => {
+    for (const lang of HOTKEYS_LANGS) {
+      const model = buildHotkeysModel(lang);
+      const text = buildHotkeysDoc(lang);
+      for (const scope of model.scopes) {
+        assert.ok(text.includes(scope.title), `${lang}: область «${scope.id}»`);
+        assert.ok(text.includes(`\`${scope.id}\``), `${lang}: id области «${scope.id}»`);
+        assert.ok(text.includes(`\`${scope.titleKey}\``), `${lang}: ключ области «${scope.id}»`);
+        for (const action of scope.actions) {
+          assert.ok(text.includes(action.title), `${lang}: действие «${action.id}»`);
+        }
+      }
+      // Число строк действий в таблицах совпадает со снимком: пропуск действия
+      // (мутация «не добавлять») обязан краснить и эту проверку.
+      const actionRows = text
+        .split('\n')
+        .filter((line) => line.startsWith('| `') || line.startsWith('| —')).length;
+      assert.equal(actionRows, model.coverage.rows, `${lang}: строк действий в таблицах`);
+    }
+  });
+
+  it('паритет словарей: ключ без перевода в любом языке — падение генератора', () => {
+    assert.throws(
+      () => assertTranslations(['no.such.hotkeys.key']),
+      /нет перевода «no\.such\.hotkeys\.key» в словаре языка «ru»/,
+      'ru-fallback не скрывает пропуск в en/zh: проверка идёт по словарям',
+    );
+    const keys = [
+      ...new Set(allActions().flatMap((action) => [action.titleKey, action.scopeTitleKey])),
+    ];
+    assert.doesNotThrow(() => assertTranslations(keys), 'все ключи реестра есть во всех языках');
+  });
+});
+
+describe('hotkeys-doc: детерминизм и язык', () => {
+  it('повторный прогон даёт тот же текст на ru, en и zh', () => {
+    for (const lang of HOTKEYS_LANGS) {
+      const first = buildHotkeysDoc(lang);
+      const second = buildHotkeysDoc(lang);
+      assert.equal(second, first, `вывод ${lang} идемпотентен`);
+      assert.ok(first.endsWith('\n'), 'страница кончается переводом строки');
+      assert.equal(first, buildHotkeysDoc(lang), 'третий прогон тоже совпадает');
+    }
+  });
+
+  it('язык — параметр вывода: заголовки и названия берутся из словаря', () => {
+    const ru = buildHotkeysDoc('ru');
+    const en = buildHotkeysDoc('en');
+    const zh = buildHotkeysDoc('zh');
+    assert.notEqual(ru, en, 'ru и en различаются');
+    assert.notEqual(en, zh, 'en и zh различаются');
+    assert.ok(ru.includes('# Горячие клавиши'), 'русский заголовок');
+    assert.ok(en.includes('# Keyboard shortcuts'), 'английский заголовок');
+    assert.ok(zh.includes('# 快捷键'), 'китайский заголовок');
+    assert.ok(ru.includes('— (жест)'), 'жест показан заглушкой');
+  });
+
+  it('CLI: язык по умолчанию ru, --lang/--out, неизвестный аргумент — ошибка', () => {
+    assert.deepEqual(parseArgs([]), { lang: 'ru', out: null, help: false });
+    assert.equal(parseArgs(['--lang', 'en']).lang, 'en');
+    assert.equal(parseArgs(['--out', 'hotkeys.md']).out, 'hotkeys.md');
+    assert.equal(parseArgs(['--help']).help, true);
+    assert.throws(() => parseArgs(['--lang', 'de']), /не поддерживается/);
+    assert.throws(() => parseArgs(['--lang']), /требует значения/);
+    assert.throws(() => parseArgs(['--unknown']), /неизвестный аргумент/);
+  });
+});

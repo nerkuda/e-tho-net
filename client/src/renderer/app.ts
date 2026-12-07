@@ -14,7 +14,15 @@
 import type { Thought } from '@etn/shared';
 
 import type { TabDto } from '../main/ipc/contract.js';
+import {
+  GLOBAL_ACTION_SCOPE,
+  defineActions,
+  registerMechanismActions,
+  type ActionDef,
+} from './lib/action-registry.js';
+import { currentThoughtIdForView, initPanelCommands } from './lib/panel-commands.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
+import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
 import { etn } from './lib/etn.js';
@@ -30,12 +38,35 @@ import {
 } from './lib/layer-resync.js';
 import {
   GLOBAL_CONTEXT_ID,
+  binding,
   defineKeyContext,
   installKeymap,
-  isEditableTarget,
+  setGlobalBlockPredicate,
   type KeyBindingDef,
-  type KeyCommandHandler,
 } from './lib/keymap.js';
+import {
+  PANEL_ACTION_DEFS,
+  activePanel,
+  canJumpToPanel,
+  filterPanelsJumpAvailable,
+  hasPanels,
+  jumpToFilterPanels,
+  jumpToPanel,
+  nextPanel,
+  prevPanel,
+  resetPanelLevel,
+} from './lib/ui/panel-nav.js';
+import type { PanelId } from './lib/ui/panel-nav.js';
+import { isCommentFieldEditing } from './editor/comment-source.js';
+import {
+  revealThoughtCommentInEditor,
+  revealThoughtDiaryInEditor,
+} from './editor/editor.js';
+import {
+  TAB_CONTAINER_CONTEXT_ID,
+  TAB_CONTAINER_SLOTS,
+  hasFocusedTabContainerWithTabs,
+} from './lib/tab-containers.js';
 import { queryKeys } from './lib/live/query-keys.js';
 import {
   LOCAL_CAUSE,
@@ -87,6 +118,7 @@ import { initWallpaperBackdrop } from './canvas/wallpaper.js';
 import { refreshWallpaper, resetWallpaperState } from './lib/wallpaper-state.js';
 import { loadUserSettings, resetUserSettings } from './lib/user-settings.js';
 import { initLayerTheme } from './lib/layer-colors.js';
+import { loadClientPlatform } from './lib/chord-label.js';
 import { initLockCache, refresh as refreshLockCache } from './lib/lock-cache.js';
 import { initCompatibilityDialog } from './lib/compatibility-dialog.js';
 import { openServerUpdateDialog } from './lib/server-update-dialog.js';
@@ -98,12 +130,17 @@ import { invalidateAllRefs, invalidateRef } from './canvas/canvas.js';
 import { invalidateStripContextCaches } from './canvas/focus-filter-strip.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
+import { cycleNetworkTab, requestCloseActiveTab } from './screens/tabs/tabs.js';
 import { refreshSearchIfVisible } from './search/search.js';
 import {
   invalidateStructuresThought,
   scheduleStructuresRefresh,
 } from './screens/structures/structures.js';
 import { showScreen } from './screens/screens.js';
+import { openCommandPalette } from './lib/command-palette.js';
+import { paletteSurfaceFor } from './lib/palette-surface.js';
+import { setActiveView } from './screens/active-view.js';
+import { showSettingsDialog } from './screens/settings.js';
 import {
   applyPendingWorkspaceView,
   beginWorkspaceTransition,
@@ -1154,121 +1191,535 @@ export async function boot(): Promise<void> {
  *  слушателей регистрируют свои контексты (`defineKeyContext` +
  *  `pushKeyContext`). */
 export function initKeyboard(): void {
+  // Полный реестр — к первому кадру (замечание приёмки к b2425b36): наборы
+  // диалога/меню/полос/подсказок/жестов иначе регистрируются только при первом
+  // открытии своего механизма, и палитра команд показывает неполный состав.
+  // Повторные вызовы на местах использования остаются — регистрация идемпотентна.
+  registerMechanismActions();
+  // Команды экранных панелей (задача d08bb4b0): записи реестра и контексты
+  // `panel-<вид>` в стеке — сочетания исполнимы, палитра видит состав панели.
+  initPanelCommands();
   // Native text copies (the CM6 editor, inputs, text selections outside
   // editables) must supersede the internal thought clipboard — the same
   // "every copy displaces the previous one" rule as the system clipboard
   // (bug 731a9d16). Thought copies never fire a native copy event, so they
   // keep the snapshot.
   void import('./canvas/clipboard.js').then((m) => m.initNativeCopyTracking());
+  registerGlobalActions();
+  // Модальность — правило диспетчера (требование 4cf6e0b3): пока открыт
+  // модальный диалог, глобальная область молчит целиком, и новой глобальной
+  // команде собственная проверка `hasOpenDialog` не нужна.
+  setGlobalBlockPredicate(hasOpenDialog);
   defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: globalKeyBindings() });
   installKeymap();
+  // Платформа для подписей сочетаний: один запрос до первого меню/палитры,
+  // чтобы на macOS сразу был `Cmd`, а не Ctrl-форма (ошибка 2029119a).
+  void loadClientPlatform();
 }
 
-/** Привязки глобального контекста: команды уровня приложения. Порядок в
- *  массиве не важен — сочетания не пересекаются; проигравший по модификаторам
- *  вариант возвращает `false` и уступает нативной обработке. */
+/**
+ * Записи реестра для глобальных команд приложения (требования f806ea75,
+ * 9fbc6041, c00c0439): сочетания объявлены ОДИН раз здесь, контекст их не
+ * повторяет. Класс `text` — копирование/вставка мысли (в поле ввода уступают
+ * нативной операции), `navigation` — поиск карты и масштаб холста (работают и
+ * при фокусе в поле).
+ *
+ * Условия СОСТОЯНИЯ (экран, вид, поддержка копирования, текстовое выделение,
+ * видимость холста) живут в `enabled` записи (требование c066e494): их видят и
+ * диспетчер до `run`, и палитра для пометки «неактивно», и программный вызов
+ * `runAction`. В `when` привязки остаются только условия СОБЫТИЯ — у глобальных
+ * команд таких нет, поэтому `when` не задаётся.
+ *
+ * `Ctrl+Alt++`/`Alt+Meta++` не дублируют `Ctrl+Alt+=`/`Alt+Meta+=`: на US/RU
+ * это одно физическое нажатие (`Equal`), эквивалентные сочетания в наборе реестр
+ * отвергает. На раскладках с отдельной клавишей `+` (DE — `BracketRight`)
+ * событие даёт `event.key === '+'`, и `keyVariants('+')` включает кандидат
+ * `Equal`, поэтому `Ctrl+Alt+=` срабатывает и там — потери функциональности нет.
+ * Настоящий `+` верхнего ряда приходит как `Ctrl+Alt+Shift+=`/`Alt+Shift+Meta+=`,
+ * numpad — `Add` (см. `chordCandidates`).
+ *
+ * **Почему `Ctrl+Alt+…` (ошибка 029452f3).** Прежние умолчания масштаба
+ * (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`) совпадали с акселераторами меню Electron по
+ * умолчанию (`zoomIn`/`zoomOut`/`resetZoom`): нажатие масштабировало окно, а не
+ * холст. Команды Electron остаются как есть, действия клиента уведены на
+ * `Ctrl+Alt+…`, а `Ctrl+=`/`Ctrl+-`/`Ctrl+0` освобождены платформе целиком —
+ * алиасов у клиента нет.
+ */
+const GLOBAL_ACTIONS: readonly ActionDef[] = [
+  {
+    id: 'app.copyThought',
+    titleKey: 'listActions.copy',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: ['Ctrl+C', 'Meta+C'],
+    // На Дневнике/Событиях/Публикациях копирование мысли не поддерживается —
+    // работает нативное копирование текста (ошибка 00275531). Видимое
+    // текстовое выделение (b6690109) тоже отдаёт нажатие нативной копии.
+    enabled: () =>
+      workspaceWithNetwork() && supportsThoughtCopy() && !hasTextSelection(document.getSelection()),
+  },
+  {
+    id: 'app.pasteThought',
+    titleKey: 'action.app.pasteThought',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: ['Ctrl+V', 'Meta+V'],
+    enabled: () => workspaceWithNetwork() && supportsThoughtCopy(),
+  },
+  // Прямые прыжки на экранные панели (требование 0c1e12f6, задача b2238b7c):
+  // эквивалент F6 до панели + Enter, без промежуточной рамки; работают из любого
+  // места, включая поля ввода (класс `navigation`), экран не переключают.
+  // Клавиши зафиксированы решением заказчика 2026-11-28. Доступность — «панель
+  // объявлена и не скрыта»: зоны нет на экране — нажатие не перехватывается.
+  {
+    id: 'panel.jump.editor',
+    titleKey: 'action.panel.jump.editor',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+E', 'Shift+Meta+E'],
+    enabled: () => canJumpToPanel('workspace.editor'),
+  },
+  {
+    id: 'panel.jump.plex',
+    titleKey: 'action.panel.jump.plex',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+P', 'Shift+Meta+P'],
+    // «Плекс» — центральная область АКТИВНОГО экрана (своя панель у каждого).
+    enabled: () => plexPanelCandidates().some(canJumpToPanel),
+  },
+  {
+    id: 'panel.jump.feed',
+    titleKey: 'action.panel.jump.feed',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+L', 'Shift+Meta+L'],
+    // Лента записей — центральная панель «Дневника»; на других экранах молчит.
+    enabled: () => canJumpToPanel('screen.chronicle'),
+    // В палитре — только на «Дневнике»: на остальных экранах панели ленты нет
+    // (решение заказчика 2026-12-05, ошибка a2163636).
+    paletteScreens: ['chronicle'],
+  },
+  {
+    id: 'panel.jump.search',
+    titleKey: 'action.panel.jump.search',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
+    // Прежняя клавиша поиска, доработанная до прыжка: строка поиска живёт
+    // только на «Карте» (§15.1); скрытие зоны видит `canJumpToPanel`.
+    enabled: () =>
+      store.state.screen === 'workspace' &&
+      store.state.activeView === 'map' &&
+      canJumpToPanel('workspace.search'),
+    // Строка поиска есть только на «Карте»; на других экранах команды в
+    // палитре нет (решение оркестратора 2026-12-05 по правилу заказчика о
+    // переходах, ошибка a2163636). Сочетание и исполнение не меняются.
+    paletteScreens: ['map'],
+  },
+  {
+    id: 'panel.jump.filters',
+    titleKey: 'action.panel.jump.filters',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+O'],
+    // Прежняя клавиша отборов: теперь ПРЫЖОК (скрытую панель показать и войти),
+    // toggle-свёртка снята решением заказчика 2026-11-28.
+    enabled: filterPanelsJumpAvailable,
+    // Панели отборов есть на «Структурах», «Дневнике» и «Событиях»; на карте и
+    // «Публикациях» команды в палитре нет (решение заказчика 2026-12-05,
+    // ошибка a2163636).
+    paletteScreens: ['structures', 'chronicle', 'activity'],
+  },
+  // Переходы к комментарию и дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, решение
+  // заказчика 2026-12-06): частые операции редактора, работают с любой экранной
+  // панели и из полей ввода — как `panel.jump.*` (класс `navigation`).
+  // `paletteScreens` не задаётся: адресат есть на любом экране. Сочетания
+  // зафиксированы решением заказчика, буквы проверены предполётом.
+  {
+    id: 'thought.jumpToComment',
+    titleKey: 'action.thought.jumpToComment',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+M', 'Shift+Meta+M'],
+    // Адресат — текущая мысль вида (единый резолвер команд мысли, fd1ed139 п. 2).
+    enabled: () => currentThoughtIdForView() !== null,
+    unavailableHintKey: 'commandPalette.needsThought',
+  },
+  {
+    id: 'thought.jumpToDiary',
+    titleKey: 'action.thought.jumpToDiary',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+D', 'Shift+Meta+D'],
+    enabled: () => currentThoughtIdForView() !== null,
+    unavailableHintKey: 'commandPalette.needsThought',
+  },
+  {
+    id: 'canvas.zoomIn',
+    titleKey: 'action.canvas.zoomIn',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: [
+      'Ctrl+Alt+=',
+      'Ctrl+Alt+Shift+=',
+      'Ctrl+Alt+Add',
+      'Alt+Meta+=',
+      'Alt+Shift+Meta+=',
+      'Alt+Meta+Add',
+    ],
+    // Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка 63967c21).
+    enabled: canvasZoomAvailable,
+  },
+  {
+    id: 'canvas.zoomOut',
+    titleKey: 'action.canvas.zoomOut',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Alt+-', 'Ctrl+Alt+Subtract', 'Alt+Meta+-', 'Alt+Meta+Subtract'],
+    enabled: canvasZoomAvailable,
+  },
+  {
+    id: 'canvas.zoomReset',
+    titleKey: 'action.canvas.zoomReset',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Alt+0', 'Alt+Meta+0'],
+    enabled: canvasZoomAvailable,
+  },
+  // Панельное дерево рабочего стола (ТП 5, ADR 5480424c, требование b69d1740):
+  // F6/Shift+F6 — действия навигационного класса, работают и в поле ввода.
+  // Сочетания — из пакета конвенций (ТП ea469a22), не из привязки; переход
+  // исполняет `panel-nav.ts`, панели объявляет экран.
+  {
+    id: 'panel.next',
+    titleKey: 'action.panel.next',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['F6'],
+    // На экране без объявленных панелей F6 не перехватывается (и палитра
+    // показывает действие неактивным), требование dbd411e1. В режиме правки
+    // комментария F6 молчит — собственные назначения поля (требование
+    // b8a8420f, задача 155b521c): предикат по корню поля-комментария, не по
+    // `.cm-content` (строка задачи и вложенные редакторы сохраняют F6).
+    enabled: () => hasPanels() && !isCommentFieldEditing(),
+  },
+  {
+    id: 'panel.prev',
+    titleKey: 'action.panel.prev',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Shift+F6'],
+    enabled: () => hasPanels() && !isCommentFieldEditing(),
+  },
+  // Закрытие активной вкладки сети (требование 837badde, задача 1dce11fd):
+  // Ctrl+W — глобальное действие, всегда с подтверждением (модальный диалог,
+  // Enter — да, Escape — нет). Класс `navigation`: закрытие вкладки не текстовая
+  // операция и срабатывает в любом поле (в Electron нативного Ctrl+W нет).
+  {
+    id: 'tabs.closeCurrent',
+    titleKey: 'action.tabs.closeCurrent',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+W', 'Meta+W'],
+    enabled: () => store.state.screen === 'workspace' && store.state.activeTabId !== null,
+  },
+  // Цикл табов открытых сетей (требование d62078ac, задача 7cf99a14):
+  // Ctrl+Tab/Ctrl+Shift+Tab — глобальные навигационные действия, работают в
+  // любой панели и в поле ввода. Сети «главнее» локальных контейнеров
+  // (прежняя конвенция «Ctrl+Tab — вкладки редактора» отменена решением
+  // заказчика 2026-11-28). Табов меньше двух — не перехватывается (`enabled`).
+  {
+    id: 'tabs.network.next',
+    titleKey: 'action.tabs.networkNext',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Tab'],
+    enabled: networkTabsCyclingAvailable,
+  },
+  {
+    id: 'tabs.network.prev',
+    titleKey: 'action.tabs.networkPrev',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+Shift+Tab'],
+    enabled: networkTabsCyclingAvailable,
+  },
+  // Редактор сочетаний клавиш (требование e7ff92ad, задача 23dc28a6): умолчание
+  // `Ctrl+F2` из пакета конвенций (ТП ea469a22), класс `navigation` — работает и
+  // при фокусе в поле ввода. Доступно с любого экрана, поэтому `enabled` не
+  // задаётся; модальность (при открытом диалоге действие молчит) — правило
+  // диспетчера глобальной области (требование 4cf6e0b3).
+  {
+    id: 'app.shortcutEditor',
+    titleKey: 'action.app.shortcutEditor',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+F2'],
+  },
+  // Переходы по экранам рабочего стола и настройки (задача 70d8105d): умолчания
+  // пакета конвенций `ad2229fd` — виды workspace `Alt+Shift+1..5`, настройки
+  // `Ctrl+,`. Класс `navigation` — работают и при фокусе в поле ввода. Названия —
+  // собственные ключи `action.screen.*` («Открыть …», задача ff5ce798): голое имя
+  // экрана в палитре не говорит, что команда его открывает; подписи закладок
+  // видов (`workspace.view.*`) от этого не меняются.
+  {
+    id: 'screen.map',
+    titleKey: 'action.screen.map',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+1'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.structures',
+    titleKey: 'action.screen.structures',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+2'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.chronicle',
+    titleKey: 'action.screen.chronicle',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+3'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.publications',
+    titleKey: 'action.screen.publications',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+4'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'screen.activity',
+    titleKey: 'action.screen.activity',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Alt+Shift+5'],
+    enabled: () => store.state.screen === 'workspace',
+  },
+  {
+    id: 'app.settings',
+    titleKey: 'userMenu.settings',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+,', 'Meta+,'],
+    enabled: () => store.state.networkId !== null,
+  },
+  // Палитра команд (ТП 1f6dd64f, задача b2425b36): умолчание пакета конвенций
+  // `ad2229fd`, класс `navigation` — работает и при фокусе в поле ввода
+  // (требование c00c0439); под модальным диалогом молчит по общему правилу
+  // диспетчера (требование 4cf6e0b3), своей проверки у действия нет.
+  {
+    id: 'app.commandPalette',
+    titleKey: 'action.app.commandPalette',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'navigation',
+    defaultChords: ['Ctrl+F1'],
+  },
+];
+
+/**
+ * Alt+цифры: вкладка активного контейнера по фокусу (требование 31980c9d,
+ * задача 7cf99a14). Область — контекст контейнеров (`lib/tab-containers.ts`):
+ * привязки живут там и работают, только пока фокус внутри зарегистрированного
+ * контейнера. Класса нет (он только у глобальных); `enabled` — «в контейнере
+ * под фокусом больше одной вкладки»: палитра и диспетчер видят одно правило.
+ * `Alt+9` — последняя вкладка набора (синоним номера при наборе меньше девяти).
+ */
+const TAB_CONTAINER_ACTIONS: readonly ActionDef[] = Array.from(
+  { length: TAB_CONTAINER_SLOTS },
+  (_, slot): ActionDef => ({
+    id: `tabs.container.${slot + 1}`,
+    titleKey:
+      slot === TAB_CONTAINER_SLOTS - 1
+        ? 'action.tabs.containerLast'
+        : `action.tabs.container${slot + 1}`,
+    scopeTitleKey: 'action.scope.tabContainer',
+    scope: TAB_CONTAINER_CONTEXT_ID,
+    defaultChords: [`Alt+${slot + 1}`],
+    enabled: hasFocusedTabContainerWithTabs,
+  }),
+);
+
+/** Есть ли что переключать: две и более вкладок сети на рабочем столе. */
+function networkTabsCyclingAvailable(): boolean {
+  return store.state.screen === 'workspace' && store.state.tabs.length >= 2;
+}
+
+/**
+ * Переключение вида рабочего стола действием реестра (задача 70d8105d).
+ * `false` — не рабочий стол: нажатие остаётся свободным, как у закладок в
+ * недоступном экране.
+ */
+function switchWorkspaceView(view: WorkspaceView): boolean {
+  if (store.state.screen !== 'workspace') return false;
+  setActiveView(view);
+  return true;
+}
+
+/** Рабочий стол с открытой сетью — общая часть условий копирования/вставки. */
+function workspaceWithNetwork(): boolean {
+  return store.state.screen === 'workspace' && store.state.networkId !== null;
+}
+
+/** Регистрирует глобальные действия в реестре (идемпотентно). */
+function registerGlobalActions(): void {
+  defineActions(GLOBAL_ACTIONS);
+  // Вкладки активного контейнера (Alt+цифры): записи регистрируются вместе с
+  // глобальными — модель, локали и занятость проверяет общий реестр.
+  defineActions(TAB_CONTAINER_ACTIONS);
+  // Панельный уровень: действия объявлены рядом с модулем панелей (там же их
+  // привязки), но регистрируются вместе с остальными глобальными действиями —
+  // модальность, класс `navigation` и локали проверяет общая модель реестра.
+  defineActions(PANEL_ACTION_DEFS);
+}
+
+/** Привязки глобального контекста: команды уровня приложения. Сочетания берутся
+ *  из реестра (`binding`), поэтому один обработчик обслуживает все варианты
+ *  действия. Условия состояния записи проверяет диспетчер через `enabled` ДО
+ *  `run` (требование c066e494), правила модальности и классов
+ *  (`text`/`navigation`) — тоже он (4cf6e0b3, c00c0439); в обработчиках этих
+ *  проверок нет. `when` у глобальных команд не задаётся: условий события нет. */
 function globalKeyBindings(): KeyBindingDef[] {
-  const bindings: KeyBindingDef[] = [];
-  /** Регистрирует команду под несколькими сочетаниями (Ctrl и Meta-варианты). */
-  const bind = (
-    command: string,
-    chords: string[],
-    run: KeyCommandHandler,
-    when?: (event: KeyboardEvent) => boolean,
-  ): void => {
-    for (const chord of chords) {
-      bindings.push(when === undefined ? { command, chord, run } : { command, chord, run, when });
-    }
-  };
-
-  // Copy / paste of thoughts (workplan L26). Only fire when the focus is
-  // *not* inside an editable surface — there the native Ctrl+C/V must run
-  // (CM6 comment editor, add dialog input, …).
-  bind('app.copyThought', ['Ctrl+C', 'Meta+C'], (event) => {
-    if (isEditableTarget(event.target)) return false;
-    // Открытый модальный диалог приоритетнее команд карты (ошибка 82346a49):
-    // на кнопке диалога `isEditableTarget` уже не спасает, и Ctrl+C копировал
-    // мысль под подложкой. В полях диалога Ctrl+C по-прежнему остаётся
-    // нативным — проверка выше отдаёт событие раньше.
-    if (hasOpenDialog()) return false;
-    if (event.shiftKey || event.altKey) return false;
-    // A visible DOM text selection (e.g. inside the comment view mode,
-    // b6690109) outranks the thought copy: no preventDefault, the native copy
-    // puts the selected text on the system clipboard.
-    if (hasTextSelection(document.getSelection())) return false;
-    if (store.state.screen !== 'workspace' || store.state.networkId === null) return false;
-    // Экраны без мыслей (Дневник, События, Публикации) не перехватывают Ctrl+C:
-    // копирование мысли там не поддерживается — работает нативное копирование
-    // текста (ошибка 00275531).
-    if (!supportsThoughtCopy()) return false;
-    void globalCopy(currentThoughtCopyTarget());
-    return true;
-  });
-
-  bind('app.pasteThought', ['Ctrl+V', 'Meta+V'], (event) => {
-    if (isEditableTarget(event.target)) return false;
-    // Модальный диалог глушит команды карты (ошибка 82346a49); в полях
-    // диалога нативная вставка остаётся — её отдаёт проверка выше.
-    if (hasOpenDialog()) return false;
-    if (event.shiftKey || event.altKey) return false;
-    if (store.state.screen !== 'workspace' || store.state.networkId === null) return false;
-    if (!supportsThoughtCopy()) return false;
-    void globalPaste(currentThoughtPasteTarget());
-    return true;
-  });
-
-  // Глобальный поиск клиента перенесён на Ctrl+Shift+F (0.12.1, задача
-  // 045f98db, требование 778e13f4): Ctrl+F закреплён за поиском внутри
-  // текущего текстового поля (панель поиска комментария, ТП1).
-  bind('app.focusMapSearch', ['Ctrl+Shift+F', 'Meta+Shift+F'], (event) => {
-    // Ctrl+Shift+F focuses the canvas search row — hidden in the structures view
-    // (§15.1) and while a comment/field is being edited (native find should
-    // not be hijacked there), so the shortcut does nothing in those cases.
-    if (isEditableTarget(event.target)) return false;
-    // Под модальным диалогом поиск карты молчит (ошибка 82346a49): иначе фокус
-    // уходил в строку поиска за подложкой и ломал Tab-ловушку диалога.
-    if (hasOpenDialog()) return false;
-    if (store.state.screen === 'workspace' && store.state.activeView === 'map') {
-      document.querySelector<HTMLInputElement>('.search-input')?.focus();
+  return [
+    // Copy / paste of thoughts (workplan L26). В полях ввода и CM6 действует
+    // нативная операция — класс `text` отдаёт её диспетчер; доступность по
+    // состоянию (экран, поддержка копирования, текстовое выделение) — в
+    // `enabled` записей.
+    binding('app.copyThought', () => {
+      void globalCopy(currentThoughtCopyTarget());
       return true;
-    }
-    return false;
-  });
-
-  // Canvas zoom (L9): '+'/'=' (both main-row layouts), numpad 'Add';
-  // '-'/'Subtract'; '0' resets. Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка
-  // 63967c21): вид «Карта» без перекрытий. Раскладка (позиция редактора,
-  // доли зон холста) холст не скрывает — скрывают его смена вида и
-  // непрозрачные панели поверх (см. `canvasVisible`).
-  bind(
-    'canvas.zoomIn',
-    ['Ctrl+=', 'Ctrl++', 'Ctrl+Shift+=', 'Ctrl+Add', 'Meta+=', 'Meta++', 'Meta+Add'],
-    () => {
+    }),
+    binding('app.pasteThought', () => {
+      void globalPaste(currentThoughtPasteTarget());
+      return true;
+    }),
+    // Прямые прыжки на экранные панели (требование 0c1e12f6, задача b2238b7c):
+    // вход — `jumpToPanel` тем же путём, что F6+Enter; `false` — панели нет
+    // (нажатие не съедено), доступность дублирует `enabled` записей.
+    binding('panel.jump.editor', () => jumpToPanel('workspace.editor')),
+    binding('panel.jump.plex', () => jumpToPlex()),
+    binding('panel.jump.feed', () => jumpToPanel('screen.chronicle')),
+    // Прежний Ctrl+Shift+F — теперь прыжок в строку поиска карты с фокусом в поле
+    // (текст сохраняется; закрытие — Esc/клик вне, как раньше).
+    binding('panel.jump.search', () => jumpToPanel('workspace.search')),
+    // Прежний Ctrl+Shift+O — прыжок в отборы: скрытую панель показать и войти.
+    binding('panel.jump.filters', () => jumpToFilterPanels()),
+    // Переходы к комментарию/дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, п. 1–5
+    // DoD): панельный уровень F6 снимается тем же путём, что в `jumpToPanel`
+    // (иначе рамка панели перехватывает Enter); `false` — текущей мысли нет,
+    // нажатие не съедено (доступность дублирует `enabled` записей).
+    binding('thought.jumpToComment', () => {
+      const id = currentThoughtIdForView();
+      if (id === null) return false;
+      resetPanelLevel();
+      revealThoughtCommentInEditor(id);
+      return true;
+    }),
+    binding('thought.jumpToDiary', () => {
+      const id = currentThoughtIdForView();
+      if (id === null) return false;
+      resetPanelLevel();
+      revealThoughtDiaryInEditor(id);
+      return true;
+    }),
+    // Canvas zoom (L9): '='/'+' (both main-row layouts), numpad 'Add';
+    // '-'/'Subtract'; '0' resets. Доступность «холст реально виден» — в
+    // `enabled` записей (`canvasZoomAvailable`, ошибка 63967c21).
+    binding('canvas.zoomIn', () => {
       applyCanvasZoom('in');
       return true;
-    },
-    canvasVisible,
-  );
-  bind(
-    'canvas.zoomOut',
-    ['Ctrl+-', 'Ctrl+Subtract', 'Meta+-', 'Meta+Subtract'],
-    () => {
+    }),
+    binding('canvas.zoomOut', () => {
       applyCanvasZoom('out');
       return true;
-    },
-    canvasVisible,
-  );
-  bind(
-    'canvas.zoomReset',
-    ['Ctrl+0', 'Meta+0'],
-    () => {
+    }),
+    binding('canvas.zoomReset', () => {
       applyCanvasZoom('reset');
       return true;
-    },
-    canvasVisible,
-  );
-
-  return bindings;
+    }),
+    // Панельное дерево (требование b69d1740): переход по панелям. `false` —
+    // панелей нет, нажатие не обработано; предикат доступности — `enabled`.
+    binding('panel.next', () => nextPanel()),
+    binding('panel.prev', () => prevPanel()),
+    // Ctrl+W — закрытие активной вкладки с подтверждением (требование 837badde).
+    // `false` — вкладки нет, нажатие не обработано; доступность — в `enabled`.
+    binding('tabs.closeCurrent', () => requestCloseActiveTab()),
+    // Ctrl+Tab/Ctrl+Shift+Tab — цикл табов открытых сетей (требование d62078ac).
+    // `false` — табов меньше двух, нажатие не перехвачено (дублирует `enabled`
+    // для программного вызова; обработчик не проверяет модальность — её даёт
+    // диспетчер глобальной области).
+    binding('tabs.network.next', () => cycleNetworkTab(1)),
+    binding('tabs.network.prev', () => cycleNetworkTab(-1)),
+    // Ctrl+F2 — редактор сочетаний клавиш (требование e7ff92ad, задача
+    // 23dc28a6): единственный путь открытия по клавише — действие реестра.
+    // `openShortcutEditor` — публичный вход модуля, здесь вызывается без id.
+    binding('app.shortcutEditor', () => {
+      openShortcutEditor();
+      return true;
+    }),
+    // Переходы по экранам (задача 70d8105d): тот же вход, что у закладок вида
+    // (`setActiveView`), `false` вне рабочего стола — нажатие не съедено.
+    binding('screen.map', () => switchWorkspaceView('map')),
+    binding('screen.structures', () => switchWorkspaceView('structures')),
+    binding('screen.chronicle', () => switchWorkspaceView('chronicle')),
+    binding('screen.publications', () => switchWorkspaceView('publications')),
+    binding('screen.activity', () => switchWorkspaceView('activity')),
+    // Ctrl+, — «Все настройки» (раздел «Пользователь»), тот же вход, что у меню
+    // пользователя; без открытой сети диалог бессмысленен (все разделы — сетевые).
+    binding('app.settings', () => {
+      if (store.state.networkId === null) return false;
+      showSettingsDialog('user');
+      return true;
+    }),
+    // Ctrl+F1 — палитра команд (задача b2425b36): действие по id исполняет
+    // диспетчер (`runAction`), своего исполнения у палитры нет.
+    binding('app.commandPalette', () => {
+      // Состав палитры — поверхность навигационного ядра, владелец каретки
+      // (ревизия 2026-12-03, карточка b2425b36, ошибка 908ab828): видимость и
+      // монтаж поверхностей (редактор на плексе, вкладка «Основное») состав не
+      // задают, иначе чужие команды снова утекают в палитру.
+      openCommandPalette({
+        panel: paletteSurfaceFor(
+          activePanel(),
+          store.state.activeView,
+          store.state.screen === 'workspace',
+        ),
+      });
+      return true;
+    }),
+  ];
 }
 
 /** Виды, где вообще поддерживается копирование/вставка МЫСЛИ (ошибка
@@ -1279,25 +1730,59 @@ function supportsThoughtCopy(): boolean {
   return view === 'map' || view === 'structures';
 }
 
-/** Холст карты реально виден И доступен для взаимодействия (ошибки 63967c21,
- *  1a3a476e): рабочий стол, вид «Карта» и ни одного перекрытия поверх холста.
- *  Перекрытия — ровно те, что накрывают холст в `screens/workspace.ts`: сеть без
- *  доступа (`.workspace-placeholder`, `inaccessibleTabIds`) и панель выбора сети
+/** Масштаб рабочей области реально доступен для взаимодействия (ошибки
+ *  63967c21, 1a3a476e, e1336b58): рабочий стол, вид с масштабируемым полотном
+ *  («Карта» или «Структуры» — обе поверхности рисуются от одного `canvasZoom`)
+ *  и ни одного перекрытия поверх него. Перекрытия — ровно те, что накрывают
+ *  полотно в `screens/workspace.ts`: сеть без доступа
+ *  (`.workspace-placeholder`, `inaccessibleTabIds`) и панель выбора сети
  *  (`.workspace-picker`, `pickerOpen`); оба — `position: absolute; inset: 0`
- *  с непрозрачным фоном, то есть холст под ними не виден. Плюс открытый
+ *  с непрозрачным фоном, то есть полотно под ними не видно. Плюс открытый
  *  модальный диалог (`hasOpenDialog`): его подложка `.dialog-backdrop`
- *  полупрозрачна — холст «виден», но взаимодействие модально заблокировано,
- *  поэтому команды масштаба обязаны молчать (ошибка 1a3a476e). Раскладка холст
- *  не скрывает: позиция редактора его только сужает, доли зон (`canvas_layout`) —
- *  внутренние границы. Команды масштаба не должны срабатывать «невидимо» —
- *  тот же класс, что ошибка 00275531 (команда по состоянию чужого вида). */
-function canvasVisible(): boolean {
+ *  полупрозрачна — полотно «видно», но взаимодействие модально заблокировано,
+ *  поэтому команды масштаба обязаны молчать (ошибка 1a3a476e). Раскладка
+ *  полотно не скрывает: позиция редактора его только сужает, доли зон
+ *  (`canvas_layout`) — внутренние границы. Команды масштаба не должны
+ *  срабатывать «невидимо» — тот же класс, что ошибка 00275531 (команда по
+ *  состоянию чужого вида). */
+function canvasZoomAvailable(): boolean {
   const st = store.state;
-  if (st.screen !== 'workspace' || st.activeView !== 'map') return false;
+  if (st.screen !== 'workspace') return false;
+  if (st.activeView !== 'map' && st.activeView !== 'structures') return false;
   if (st.pickerOpen) return false;
   if (hasOpenDialog()) return false;
   const tabId = st.activeTabId;
   return !(tabId !== null && st.inaccessibleTabIds.has(tabId));
+}
+
+/**
+ * Кандидаты «плекса» — центральной области активного экрана (требование
+ * 0c1e12f6, задача b2238b7c). У каждого экрана своя панель, у «Публикаций»
+ * центральных областей две: открытый документ и библиотека под ним.
+ */
+function plexPanelCandidates(): readonly PanelId[] {
+  switch (store.state.activeView) {
+    case 'map':
+      return ['workspace.canvas'];
+    case 'structures':
+      return ['screen.structures'];
+    case 'chronicle':
+      return ['screen.chronicle'];
+    case 'activity':
+      return ['screen.activity'];
+    case 'publications':
+      return ['screen.publications.reader', 'screen.publications'];
+    default:
+      return [];
+  }
+}
+
+/** Прыжок в центральную область активного экрана; `false` — зоны на экране нет. */
+function jumpToPlex(): boolean {
+  for (const id of plexPanelCandidates()) {
+    if (jumpToPanel(id)) return true;
+  }
+  return false;
 }
 
 /** Цель Ctrl+C: на карте — курсор/фокус холста, в структурах — выделенная на
@@ -1401,14 +1886,15 @@ async function globalPaste(targetId: string | null): Promise<void> {
  *  regression of bug 627a0822 — Ctrl+C must copy the cursor/focus thought even
  *  while the selection panel holds thoughts, never the panel's contents — and
  *  of bug 00275531 — on the structures screen it copies the screen selection.
- *  `globalKeyBindings` + `canvasVisible` guard bug 63967c21 — the canvas zoom
+ *  `globalKeyBindings` + `canvasZoomAvailable` guard bug 63967c21 — the canvas zoom
  *  commands must not fire while the canvas is hidden (another view or an
  *  opaque overlay). */
 export const appInternals = {
   globalCopy,
   currentThoughtCopyTarget,
-  canvasVisible,
+  canvasZoomAvailable,
   globalKeyBindings,
+  registerGlobalActions,
   /** Окно локального дебаунса `scheduleRefresh` (read-only для тестов). */
   refreshDebounceMs: REFRESH_DEBOUNCE_MS,
 };

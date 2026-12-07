@@ -26,7 +26,6 @@ import { type EditorView, keymap } from '@codemirror/view';
 
 import { COMMENT_KEYMAP_DEFAULTS, effectiveChord } from '../lib/keymap.js';
 import { registerCommentCommand, runCommentCommand } from './comment-commands.js';
-import { registerCommentHotkeysDialog } from './comment-hotkeys-dialog.js';
 // Тела команд создания мыслей из выделения (ТП3, задача 5f854e7a) регистрируются
 // при загрузке своего модуля; здесь — только подключение к набору команд поля
 // (боковой импорт, а не вызов: цикл через `canvas` с комментарием не даёт
@@ -228,9 +227,6 @@ export function installCommentFormatCommands(): void {
 
   registerClipboardCommands();
   registerClipboardAsTextCommands();
-  // Команда подменю настроек «Сочетания клавиш» открывает диалог настройки
-  // (задача d534eb35); тело команды живёт в модуле диалога.
-  registerCommentHotkeysDialog();
 }
 
 /** Простые копировать/вырезать/вставить (ошибка `80f978e5`). */

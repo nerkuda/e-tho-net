@@ -29,9 +29,11 @@ import type { NetworkListItem } from '@etn/shared';
 import { upsertTab } from './tab-state.js';
 import { refreshTabAccessibility } from './tab-accessibility.js';
 import { beginWorkspaceTransition, endWorkspaceTransition } from '../workspace-transition.js';
+import { pushKeyOverlay, type KeyOverlayHandle } from '../../lib/keymap.js';
 import { uiButton } from '../../lib/ui/button.js';
 import { fieldInput } from '../../lib/ui/field.js';
 import { badge } from '../../lib/ui/badge.js';
+import { createListNav } from '../../lib/ui/list.js';
 
 /** Role badge text (owner/member). */
 function roleBadge(role: string): HTMLElement {
@@ -69,6 +71,28 @@ export function mountPicker(host: HTMLElement): () => void {
   actions.append(createButton, cancelButton);
 
   const list = div('picker-list');
+  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
+  // (стандарт b6b2821d, требование cfcafe9c).
+  list.tabIndex = 0;
+
+  /** Текущие сети и строки по id — для общего ядра навигации. */
+  let networks: NetworkListItem[] = [];
+  const rowById = new Map<string, HTMLElement>();
+  const nav = createListNav<NetworkListItem>(list, {
+    entries: () => networks,
+    tokenOf: (net) => net.id,
+    elementOf: (net) => rowById.get(net.id) ?? null,
+    applyHighlight: (net) => {
+      const currentId = net?.id ?? networks[0]?.id ?? null;
+      for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);
+    },
+    onActivate: (net) => void pickNetwork(net.id),
+    onClick: (target) => {
+      const row = target.closest?.('.network-item') as HTMLElement | null;
+      const net = networks.find((candidate) => rowById.get(candidate.id) === row);
+      if (net !== undefined) nav.setCurrent(net);
+    },
+  });
 
   const card = div('picker-card');
   card.append(title, subtitle, list, actions, errorLine);
@@ -87,14 +111,20 @@ export function mountPicker(host: HTMLElement): () => void {
     }
   }
 
-  function renderList(networks: NetworkListItem[]): void {
+  function renderList(items: NetworkListItem[]): void {
+    networks = items;
+    rowById.clear();
     list.replaceChildren();
     if (networks.length === 0) {
       list.append(el('p', 'muted', t('networks.uVasPokaNoNetworksSozdayte')));
+      nav.refresh();
       return;
     }
     for (const net of networks) {
-      const item = div('network-item');
+      // Карточка сети — настоящая кнопка (задача 611d47d1): Tab обходит список,
+      // Enter/Space выбирают сеть нативно, без самодельного keydown-диспетчера.
+      const item = el('button', 'network-item') as HTMLButtonElement;
+      item.type = 'button';
       const info = div('network-info');
       info.append(span(net.display_name, 'network-name'));
       info.append(el('p', 'muted', t('networks.owner2', net.owner.display_name ?? net.owner.id)));
@@ -102,9 +132,12 @@ export function mountPicker(host: HTMLElement): () => void {
       const meta = div('network-meta');
       meta.append(roleBadge(net.role), span(`👥 ${net.members_count}`));
       item.append(meta);
+      item.tabIndex = -1;
       item.addEventListener('click', () => void pickNetwork(net.id));
+      rowById.set(net.id, item);
       list.append(item);
     }
+    nav.refresh();
   }
 
   /**
@@ -123,6 +156,9 @@ export function mountPicker(host: HTMLElement): () => void {
     try {
       const tab = await etn.tabs.open(networkId);
       upsertTab(tab);
+      // Выбор сети — не «закрытие оверлея»: фокус возвращать на «+» нельзя,
+      // рабочее пространство сейчас переключится на новую вкладку.
+      focusReturn = null;
       store.update({ activeTabId: tab.tab_id, pickerOpen: false });
       await openNetwork(networkId, tab.tab_id);
       void refreshNetworkList();
@@ -227,15 +263,60 @@ export function mountPicker(host: HTMLElement): () => void {
     store.update({ pickerOpen: false });
   }
 
+  /**
+   * Владелец фокуса до открытия оверлея — кнопка «+» (или иной элемент, которым
+   * пикер открыли). Запоминается в момент открытия: при закрытии оверлея фокус
+   * возвращается туда, а не остаётся «в никуда».
+   */
+  let focusReturn: HTMLElement | null = null;
+
+  /**
+   * Дефолтный элемент фокуса оверлея: первая карточка сети, иначе «Создать
+   * сеть». Оверлей перекрывает рабочее пространство, поэтому Tab обязан
+   * начинаться внутри него, а не идти по элементам под ним (замечание
+   * верификатора к задаче 611d47d1: до правки первая карточка была 36-м
+   * Tab-стопом документа).
+   */
+  function focusFirstCard(): void {
+    if (card.contains(document.activeElement)) return;
+    // Список — одна таб-остановка: фокус входит в его корень, каретка стоит
+    // на первой строке (`is-current`); пустой список — на «Создать сеть».
+    if (networks.length > 0) list.focus();
+    else createButton.focus();
+  }
+
   // Refresh the list when the picker becomes visible; reload tab-strip data
   // too so newly revoked memberships surface as «блеклые» tabs.
   let lastOpen = false;
+  /** Слой Escape пикера: закрывается верхним из реестра (сценарий e4b7fd90). */
+  let escapeOverlay: KeyOverlayHandle | null = null;
   const update = (): void => {
     const open = store.state.pickerOpen;
     host.classList.toggle('hidden', !open);
     if (open && !lastOpen) {
-      void load();
+      // Запоминаем владельца фокуса ДО того, как оверлей его заберёт.
+      const owner = document.activeElement as (Element & { focus?: () => void }) | null;
+      focusReturn =
+        owner !== null && owner !== undefined && typeof owner.focus === 'function'
+          ? (owner as unknown as HTMLElement)
+          : null;
+      escapeOverlay ??= pushKeyOverlay({ id: 'picker', onEscape: () => closePicker() });
+      // Фокус — после загрузки списка: карточек до неё ещё нет.
+      void load().finally(() => {
+        if (store.state.pickerOpen) focusFirstCard();
+      });
       void refreshTabAccessibility();
+    }
+    if (!open && lastOpen) {
+      if (escapeOverlay !== null) {
+        escapeOverlay.release();
+        escapeOverlay = null;
+      }
+      // Возврат фокуса владельцу (кнопке «+»): без него Tab начинался бы с
+      // body после закрытия оверлея.
+      const target = focusReturn;
+      focusReturn = null;
+      if (target !== null && target.isConnected !== false) target.focus();
     }
     lastOpen = open;
   };
@@ -246,5 +327,6 @@ export function mountPicker(host: HTMLElement): () => void {
   // Release the store subscription on workspace teardown (ошибка 37b713de).
   return () => {
     unsubscribe();
+    nav.destroy();
   };
 }

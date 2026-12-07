@@ -50,6 +50,7 @@ import {
 import { scheduleRefresh, requireNetworkId } from '../app.js';
 import { createMarkdownField } from '../editor/markdown-field.js';
 import { showDialog } from '../lib/dialog.js';
+import { registerTabContainer } from '../lib/tab-containers.js';
 import { uiTabs } from '../lib/ui/tabs.js';
 import { div, el, errText } from '../lib/dom.js';
 import { footerErrorLine } from '../lib/ui/messages.js';
@@ -97,6 +98,12 @@ import type { WallpaperState } from '../../main/ipc/contract.js';
 
 /** Sections of the settings dialog (order in the sidebar). */
 type Section = 'user' | 'network' | 'client' | 'appearance' | 'logs';
+
+/**
+ * Разделы диалога в порядке боковой навигации: Alt+1…Alt+5 выбирают раздел по
+ * номеру (требование 31980c9d, задача 7cf99a14).
+ */
+const SECTION_ORDER: readonly Section[] = ['user', 'network', 'client', 'appearance', 'logs'];
 
 /** Title rendered above a section. Геттеры: текст берётся в момент рендера
  *  (ошибка ebed42d3). */
@@ -261,6 +268,8 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   let active: Section = initialSection;
   let busy = false;
   let closeDialog: () => void = (): void => undefined;
+  /** Снятие контейнера разделов с реестра Alt+цифр (задача 7cf99a14). */
+  let releaseTabContainer: (() => void) | null = null;
 
   // -- body --------------------------------------------------------------
   const body = div('settings-body');
@@ -1524,6 +1533,29 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
     onClose: () => {
       unsubscribeWallpaper();
       refreshWallpaperSection = null;
+      releaseTabContainer?.();
+      releaseTabContainer = null;
+    },
+  });
+
+  // Alt+цифры: разделы диалога — контейнер вкладок (требование 31980c9d,
+  // задача 7cf99a14). Корень — подложка диалога: фокус в футере и в полях
+  // принадлежит тому же контейнеру. Набор всегда пять разделов, поэтому
+  // Alt+9 — «Логирование» (последний), а не молчание.
+  const dialogRoot = (body.closest('.dialog-backdrop') as HTMLElement | null) ?? body;
+  releaseTabContainer = registerTabContainer({
+    root: () => dialogRoot,
+    count: () => SECTION_ORDER.length,
+    activate: (index) => {
+      const key = SECTION_ORDER[index];
+      if (key === undefined) return;
+      if (active !== key) {
+        active = key;
+        renderContent();
+      }
+      // Каретка — на активном разделе: содержимое раздела пересобрано, прежний
+      // фокус мог исчезнуть вместе с ним.
+      navButtons[key].focus();
     },
   });
 

@@ -1,0 +1,137 @@
+{
+  "name": "4c0204f6-structures-command-title",
+  "description": "GUI-сценарий ошибки 4c0204f6: команды мысли на экране «Структуры» обязаны называть мысль её ИМЕНЕМ, а не идентификатором. Фикстура достраивает под центром карты цепочку HOME → центр → «Середина 4c0204f6» → «Цель 4c0204f6», поэтому цель — внук центра: её нет ни в фокусе карты, ни в его зонах, имя не может прийти из кэша облачков. Каретка дерева ставится на цель клавиатурой (фокус дерева, ArrowDown, Ctrl+ArrowDown на каждом уровне); редактор цель не открывал. Проверки: «Добавить дочернюю мысль» (Insert) и «Удалить» (Ctrl+Alt+D) называют в заголовке диалога имя цели, а не id; «Смотреть события» (Ctrl+Alt+E) показывает в подписи отбора имя цели, а не id; имя берётся из кэша строк дерева — на карте цели нет. Сценарий языко-независимый, гоняется с --server-language ru и en.",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "map-focus-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas-focus-row .focus-cloud') !== null"
+    },
+    {
+      "name": "target-outside-map-focus",
+      "probe": "(() => { const root = document.querySelector('[data-panel-id=\"workspace.canvas\"]'); const focus = document.querySelector('.canvas-focus-row .focus-cloud'); const onMap = root === null ? null : root.querySelector('.cloud[data-id=\"{{targetId}}\"]'); return { focusIsTarget: (focus === null ? null : (focus.getAttribute('data-id') || focus.dataset.id || null)) === '{{targetId}}', targetOnMap: onMap !== null }; })()",
+      "expect": { "focusIsTarget": false, "targetOnMap": false }
+    },
+    { "name": "to-structures", "key": "2", "modifiers": ["alt", "shift"] },
+    {
+      "name": "structures-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.structures')?.classList.contains('hidden') === false && document.querySelector('.structures .st-row') !== null"
+    },
+    { "name": "structures-jump-tree", "key": "P", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "structures-tree-focused",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest('[data-panel-id=\"screen.structures\"]') !== null"
+    },
+    { "name": "structures-caret-first", "key": "ArrowDown" },
+    { "name": "structures-expand-home", "key": "ArrowDown", "modifiers": ["ctrl"] },
+    {
+      "name": "structures-center-row",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures .st-cloud[data-id=\"{{centerId}}\"]') !== null"
+    },
+    { "name": "structures-caret-center", "key": "ArrowDown" },
+    {
+      "name": "structures-caret-on-center",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures .kbd-cursor[data-id=\"{{centerId}}\"]') !== null"
+    },
+    { "name": "structures-expand-center", "key": "ArrowDown", "modifiers": ["ctrl"] },
+    {
+      "name": "structures-middle-row",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures .st-cloud[data-id=\"{{middleId}}\"]') !== null"
+    },
+    { "name": "structures-caret-middle", "key": "ArrowDown" },
+    {
+      "name": "structures-caret-on-middle",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures .kbd-cursor[data-id=\"{{middleId}}\"]') !== null"
+    },
+    { "name": "structures-expand-middle", "key": "ArrowDown", "modifiers": ["ctrl"] },
+    {
+      "name": "structures-target-row",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.structures .st-cloud[data-id=\"{{targetId}}\"]') !== null"
+    },
+    { "name": "structures-caret-target", "key": "ArrowDown" },
+    {
+      "name": "structures-caret-on-target",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.structures .kbd-cursor[data-id=\"{{targetId}}\"]') !== null"
+    },
+    {
+      "name": "structures-address-fact",
+      "probe": "(() => { const caret = document.querySelector('.structures .kbd-cursor'); const halo = document.querySelector('.structures .st-cloud.halo'); const titleEl = document.querySelector('.structures .st-cloud[data-id=\"{{targetId}}\"] .cloud-title'); const name = titleEl === null ? null : (titleEl.getAttribute('title') || titleEl.textContent || '').trim(); return { caret: caret === null ? null : (caret.getAttribute('data-id') || caret.dataset.id || null), haloTarget: halo === null ? false : (halo.getAttribute('data-id') || halo.dataset.id || null) === '{{targetId}}', treeName: name }; })()",
+      "expect": { "caret": "{{targetId}}", "haloTarget": false, "treeName": "{{targetName}}" }
+    },
+    { "name": "add-child-shortcut", "key": { "key": "Insert", "code": "Insert", "keyCode": 45 } },
+    {
+      "name": "add-child-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "add-child-dialog-names-target",
+      "probe": "(() => { const title = document.querySelector('.dialog-title')?.textContent ?? ''; return { hasName: title.includes('{{targetName}}'), hasId: title.includes('{{targetId}}') }; })()",
+      "expect": { "hasName": true, "hasId": false }
+    },
+    { "name": "add-child-dialog-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "add-child-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+    { "name": "delete-shortcut", "key": "d", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "delete-dialog-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-title') !== null"
+    },
+    {
+      "name": "delete-dialog-names-target",
+      "probe": "(() => { const title = document.querySelector('.dialog-title')?.textContent ?? ''; return { hasName: title.includes('{{targetName}}'), hasId: title.includes('{{targetId}}') }; })()",
+      "expect": { "hasName": true, "hasId": false }
+    },
+    { "name": "delete-dialog-close", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "delete-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-title') === null"
+    },
+    { "name": "events-shortcut", "key": "e", "modifiers": ["ctrl", "alt"] },
+    {
+      "name": "events-filter-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.activity-filter .ff-preview__text') !== null"
+    },
+    {
+      "name": "events-caption-names-target",
+      "probe": "(() => { const text = document.querySelector('.activity-filter .ff-preview__text')?.textContent ?? ''; return { hasName: text.includes('{{targetName}}'), hasId: text.includes('{{targetId}}'.slice(0, 9)) }; })()",
+      "expect": { "hasName": true, "hasId": false }
+    }
+  ]
+}

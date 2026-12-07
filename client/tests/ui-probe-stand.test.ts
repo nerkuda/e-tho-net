@@ -22,6 +22,7 @@ import {
   parseFixtureVars,
   parseInitKey,
   readScenarioLogRules,
+  readScenarioStandFlags,
   resolveDelaySeedPath,
   serverLogViolations,
 } from '../scripts/ui-probe-stand.mjs';
@@ -554,6 +555,38 @@ test('readScenarioLogRules: правила из сценария; без клю�
       'utf8',
     );
     assert.throws(() => readScenarioLogRules(brokenMax), /serverLog\.atMost/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readScenarioStandFlags: флаги из сценария; без ключа — null', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'etn-stand-flags-'));
+  try {
+    const withFlag = path.join(dir, 'with.json');
+    writeFileSync(
+      withFlag,
+      JSON.stringify({ name: 's', stand: { muteWsEvent: 'edit.released' }, steps: [] }),
+      'utf8',
+    );
+    assert.deepEqual(readScenarioStandFlags(withFlag), { muteWsEvent: 'edit.released' });
+
+    const without = path.join(dir, 'without.json');
+    writeFileSync(without, JSON.stringify({ name: 's', steps: [] }), 'utf8');
+    assert.equal(readScenarioStandFlags(without), null);
+
+    const empty = path.join(dir, 'empty.json');
+    writeFileSync(empty, JSON.stringify({ stand: {} }), 'utf8');
+    assert.equal(readScenarioStandFlags(empty), null);
+
+    // Опечатка в ключе не должна молча оставить гейт без подавления.
+    const typo = path.join(dir, 'typo.json');
+    writeFileSync(typo, JSON.stringify({ stand: { muteWsEvents: 'x' } }), 'utf8');
+    assert.throws(() => readScenarioStandFlags(typo), /stand\.muteWsEvents/);
+
+    const broken = path.join(dir, 'broken.json');
+    writeFileSync(broken, JSON.stringify({ stand: { muteWsEvent: '' } }), 'utf8');
+    assert.throws(() => readScenarioStandFlags(broken), /stand\.muteWsEvent/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

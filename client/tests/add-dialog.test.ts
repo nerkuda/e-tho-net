@@ -27,6 +27,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import * as keymap from '../src/renderer/lib/keymap.js';
 import { store } from '../src/renderer/state.js';
 import { ShimElement } from './dom-shim.js';
+import { pressThroughDispatcher } from './key-press.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -74,9 +75,7 @@ const windowListeners: Array<{ type: string; listener: (event: any) => void }> =
 /** Нажатие Esc — реальный путь каркаса: его `keydown`-слушатель закрывает диалог. */
 function pressEscape(): void {
   const event = key('Escape');
-  for (const { type, listener } of [...windowListeners]) {
-    if (type === 'keydown') listener(event);
-  }
+  pressThroughDispatcher(event);
 }
 
 /** Нажатие через диспетчер контекстов: фокус кладёт контекст элемента на стек. */
@@ -384,6 +383,31 @@ describe('заголовок диалога называет якорь, а не
       'Добавить мысль (вниз к «GONE»)',
       'неизвестное имя якоря подписывается его id, а не именем фокуса',
     );
+    assert.ok(!title.includes('Мысль в фокусе'), 'имя фокуса не подставлено');
+  });
+
+  it('openAddDialog с id вместо имени якоря читает имя у мысли (4c0204f6)', async () => {
+    const mod = await loadDialog();
+    store.update({ networkId: 'n1', focus: focusWith('Мысль в фокусе') });
+    // Команда панели не нашла имени и передала id в роли anchorTitle — это не
+    // имя: диалог обязан прочитать имя якоря, а не подписать им идентификатор.
+    const done = mod.openAddDialog({ anchorId: 'P2', anchorTitle: 'P2', direction: 'child' });
+    await settle();
+    const body = (globalThis as any).document.body as ShimElement;
+    const box = body.children.find((c) => c.className === 'dialog-backdrop')?.children[0];
+    const title = box?.querySelector('.dialog-title')?.textContent ?? '';
+    const footer = box?.children.find((c) => c.className.split(/\s+/).includes('dialog-footer'));
+    footer?.children
+      .find((c) => isUiButton(c) && !c.className.split(/\s+/).includes('ui-btn--primary'))
+      ?.click();
+    assert.equal(await done, undefined);
+    store.update({ networkId: null, focus: null });
+    assert.equal(
+      title,
+      'Добавить мысль (вниз к «Имя P2»)',
+      'id в роли имени заменён прочитанным именем якоря',
+    );
+    assert.ok(!title.includes('«P2»'), 'идентификатор именем не подставляется');
     assert.ok(!title.includes('Мысль в фокусе'), 'имя фокуса не подставлено');
   });
 

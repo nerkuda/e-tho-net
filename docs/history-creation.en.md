@@ -334,7 +334,7 @@ and the beast is tamed. On Linux — a script that installs with one command.
 Plus automatic update checking in the client and translating the user interface into
 a couple more languages. And a few minor fixes.
 
-**0.16 — Tasks, reminders and appearance themes** *(since November 12)*
+**0.16 — Tasks, reminders and appearance themes** *(November 12–25)*
 
 Several users had already asked for the ability to change the appearance theme and to
 choose a background image. I added a few themes to try. The mechanism has to prove
@@ -351,6 +351,17 @@ all the little details in advance. Individual parts had to be re-designed and re
 several times over; the LLMs and I got completely "carried away", and quite a few
 subscription limits went into it. And most likely this functionality will need polishing
 for a long time yet. But it is already comfortable to use.
+
+For technical reasons I went back to Opencode.
+
+**0.17 — Command palette and keyboard shortcuts** *(since November 26)*
+
+The idea: manage the knowledge base from the keyboard and have a command palette so
+that you do not have to remember where the needed command is. It seemed simple
+enough. But in practice, once again "something went wrong". The AI agent suddenly
+forgot how to execute tech project tasks, stopped doing their preliminary analysis,
+and instead of fixing errors opened a task for fixing an error... In short, it
+dragged the development out several times over.
 
 ---
 

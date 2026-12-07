@@ -1,0 +1,114 @@
+{
+  "name": "e564bbf4-map-space-zones",
+  "description": "GUI-проба задачи e564bbf4 (требование 1008cd8f, сценарий 6da3fcca): на карте Space добавляет/убирает мысль курсорной рамки в выделении, PgDn перелистывает к зоне и ставит каретку на её первую мысль, выделение переживает переход и смену фокуса, PgUp за краем не заворачивает.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "clouds-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.canvas .cloud').length > 0 && document.querySelector('.canvas .focus-cloud') !== null"
+    },
+    {
+      "name": "focus-canvas",
+      "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); if (document.activeElement !== canvas) throw new Error('холст не получил фокус'); return true; })()"
+    },
+    { "name": "space-select-focus", "key": { "key": " ", "code": "Space", "keyCode": 32 } },
+    {
+      "name": "selection-on-focus",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.selection-list .selection-item').length === 1 && document.querySelectorAll('.canvas .cloud.selected').length === 1"
+    },
+    {
+      "name": "selection-matches-focus",
+      "probe": "(() => { const row = document.querySelector('.selection-list .selection-item'); const focus = document.querySelector('.canvas .focus-cloud'); return { rows: document.querySelectorAll('.selection-list .selection-item').length, sameAsFocus: row.dataset.selectionId === focus.dataset.id }; })()",
+      "expect": { "rows": 1, "sameAsFocus": true }
+    },
+    {
+      "name": "remember-selection",
+      "eval": "(() => { window.__etnSelId = document.querySelector('.selection-list .selection-item')?.dataset.selectionId ?? null; if (window.__etnSelId === null) throw new Error('строка выделения без id'); return window.__etnSelId; })()"
+    },
+    { "name": "pagedown", "key": { "key": "PageDown", "code": "PageDown", "keyCode": 34 } },
+    {
+      "name": "cursor-in-zone",
+      "timeout": 20000,
+      "waitFor": "(() => { const cursor = document.querySelector('.canvas .kbd-cursor'); const zone = cursor?.closest('.zone') ?? null; return zone !== null && (zone.querySelector('.cloud')?.dataset.id ?? null) === cursor.dataset.id; })()"
+    },
+    {
+      "name": "pagedown-keeps-selection",
+      "probe": "(() => { const cursor = document.querySelector('.canvas .kbd-cursor'); const rows = document.querySelectorAll('.selection-list .selection-item'); return { dir: cursor.closest('.zone').dataset.dir ?? null, isFirst: true, rows: rows.length, sameSelection: rows[0]?.dataset.selectionId === window.__etnSelId }; })()",
+      "expect": { "dir": "children", "isFirst": true, "rows": 1, "sameSelection": true }
+    },
+    { "name": "space-adds-cursor", "key": { "key": " ", "code": "Space", "keyCode": 32 } },
+    {
+      "name": "selection-two",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.selection-list .selection-item').length === 2 && document.querySelectorAll('.canvas .cloud.selected').length === 2"
+    },
+    {
+      "name": "cursor-thought-selected",
+      "probe": "(() => { const rowIds = [...document.querySelectorAll('.selection-list .selection-item')].map((row) => row.dataset.selectionId); const cursor = document.querySelector('.canvas .kbd-cursor'); return { rows: rowIds.length, includesCursor: rowIds.includes(cursor.dataset.id) }; })()",
+      "expect": { "rows": 2, "includesCursor": true }
+    },
+    { "name": "space-removes-cursor", "key": { "key": " ", "code": "Space", "keyCode": 32 } },
+    {
+      "name": "selection-one-again",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.selection-list .selection-item').length === 1 && document.querySelectorAll('.canvas .cloud.selected').length === 1"
+    },
+    {
+      "name": "focus-cursor",
+      "key": { "key": "Enter", "code": "Enter", "keyCode": 13, "modifiers": ["ctrl"] }
+    },
+    {
+      "name": "zones-rebuilt",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.zone-parents .cloud').length >= 1"
+    },
+    {
+      "name": "selection-survives-focus",
+      "probe": "(() => { const rows = document.querySelectorAll('.selection-list .selection-item'); const parents = [...document.querySelectorAll('.zone-parents .cloud')]; return { rows: rows.length, sameSelection: rows[0]?.dataset.selectionId === window.__etnSelId, selectedInParents: parents.some((cloud) => cloud.classList.contains('selected')) }; })()",
+      "expect": { "rows": 1, "sameSelection": true, "selectedInParents": true }
+    },
+    {
+      "name": "pagedown-to-parents",
+      "key": { "key": "PageDown", "code": "PageDown", "keyCode": 34 }
+    },
+    {
+      "name": "cursor-parents",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.canvas .kbd-cursor')?.closest('.zone')?.dataset.dir === 'parents'"
+    },
+    {
+      "name": "parents-first-keeps-selection",
+      "probe": "(() => { const cursor = document.querySelector('.canvas .kbd-cursor'); const zone = cursor.closest('.zone'); const rows = document.querySelectorAll('.selection-list .selection-item'); return { dir: zone.dataset.dir ?? null, isFirst: zone.querySelector('.cloud')?.dataset.id === cursor.dataset.id, rows: rows.length, sameSelection: rows[0]?.dataset.selectionId === window.__etnSelId }; })()",
+      "expect": { "dir": "parents", "isFirst": true, "rows": 1, "sameSelection": true }
+    },
+    { "name": "pageup-at-first", "key": { "key": "PageUp", "code": "PageUp", "keyCode": 33 } },
+    {
+      "name": "pageup-no-wrap",
+      "probe": "(() => { const cursor = document.querySelector('.canvas .kbd-cursor'); return { dir: cursor.closest('.zone')?.dataset.dir ?? null, rows: document.querySelectorAll('.selection-list .selection-item').length }; })()",
+      "expect": { "dir": "parents", "rows": 1 }
+    }
+  ]
+}

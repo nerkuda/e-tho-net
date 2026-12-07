@@ -1,0 +1,347 @@
+{
+  "name": "dadb0706-chronicle-tasks-panel",
+  "description": "GUI-проба задачи dadb0706 (версия 0.17.1): «Задачи и напоминания» — отдельная экранная панель «Дневника» (chronicle.tasks), а не часть ленты. Проверяет: панель — регион с подписью; круг F6 идёт отборами → панель задач → лента; Enter входит в строку задачи (цель входа — текущая/первая строка списка, не кнопка сворачивания); Space на панельном уровне сворачивает панель и состояние переживает перезапуск клиента (персист L4); Enter на свёрнутой панели разворачивает её и входит внутрь; Escape снимает рамку. Ассерты — по DOM-атрибутам и индексам, без подписей интерфейса (ru/en). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.dadb0706-chronicle-tasks-panel.scenario.json",
+  "timeout": 420000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "prepare-task",
+      "timeout": 90000,
+      "expect": "ok",
+      "probe": "(async () => { const nid = '{{networkId}}'; const now = new Date().toISOString(); await window.etn.comments.create(nid, 'thought', '{{thoughtId}}', { kind: 'chronological', title: 'Запись dadb0706', body_md: '- [ ] Задача dadb0706 в панели', valid_from: now, valid_to: now }); return 'ok'; })()"
+    },
+    {
+      "name": "switch-view-diary",
+      "expect": "ok",
+      "probe": {
+        "name": "switch-view-diaryProbe",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "diary-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "task-row-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-panel-id=\"chronicle.tasks\"] .ui-task-row-text') !== null"
+    },
+    {
+      "name": "tasks-region",
+      "expect": "chronicle.tasks|region|1|0|true",
+      "probe": {
+        "name": "tasksRegion",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); if (root === null) return 'no-panel'; const hidden = root.closest('.hidden') !== null; const header = root.querySelector(':scope > .ui-task-panel-head'); const expanded = header?.getAttribute('aria-expanded') ?? '-'; const label = (root.getAttribute('aria-label') ?? '').length > 0; return [root.getAttribute('data-panel-id'), root.getAttribute('role'), label ? '1' : '0', hidden ? '1' : '0', expanded].join('|'); })()"
+      }
+    },
+    {
+      "name": "tasks-accessible-name",
+      "expect": true,
+      "probe": {
+        "name": "tasksAccessibleName",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); return root !== null && root.getAttribute('aria-label') === '{{text:tasksPanel}}'; })()"
+      }
+    },
+    {
+      "name": "escape-reset",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "f6-current",
+      "key": "F6"
+    },
+    {
+      "name": "frame-current-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameCurrentToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-filters",
+      "key": "F6"
+    },
+    {
+      "name": "frame-filters",
+      "expect": "screen.chronicle.filters",
+      "probe": {
+        "name": "frameFilters",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-to-tasks",
+      "key": "F6"
+    },
+    {
+      "name": "frame-tasks",
+      "expect": "chronicle.tasks",
+      "probe": {
+        "name": "frameTasks",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "enter-tasks",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "focus-in-task-row",
+      "expect": true,
+      "probe": {
+        "name": "focusInTaskRow",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); const active = document.activeElement; return root !== null && active !== null && root.contains(active) && active.classList.contains('ui-task-row-text'); })()"
+      }
+    },
+    {
+      "name": "f6-from-entry",
+      "key": "F6"
+    },
+    {
+      "name": "frame-tasks-back",
+      "expect": "chronicle.tasks",
+      "probe": {
+        "name": "frameTasksBack",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "ctrl-up-collapse",
+      "key": {
+        "key": "ArrowUp",
+        "code": "ArrowUp",
+        "keyCode": 38,
+        "modifiers": ["ctrl"]
+      }
+    },
+    {
+      "name": "collapsed-by-ctrl-up",
+      "expect": "false|detached",
+      "probe": {
+        "name": "collapsedByCtrlUp",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); const header = root?.querySelector(':scope > .ui-task-panel-head'); const body = root?.querySelector('.ui-task-panel-body'); return [header?.getAttribute('aria-expanded') ?? '-', root !== null && root.contains(body) ? 'attached' : 'detached'].join('|'); })()"
+      }
+    },
+    {
+      "name": "settle-collapse",
+      "waitFor": {
+        "expression": "true",
+        "frames": 30
+      }
+    },
+    {
+      "name": "enter-collapsed-expands",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "expanded-and-inside",
+      "expect": "true|true",
+      "probe": {
+        "name": "expandedAndInside",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); const header = root?.querySelector(':scope > .ui-task-panel-head'); const active = document.activeElement; return [header?.getAttribute('aria-expanded') ?? '-', String(active !== null && root !== null && root.contains(active))].join('|'); })()"
+      }
+    },
+    {
+      "name": "escape-before-persist",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "f6-for-persist",
+      "key": "F6"
+    },
+    {
+      "name": "frame-before-persist",
+      "expect": "chronicle.tasks",
+      "probe": {
+        "name": "frameBeforePersist",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "space-collapse-for-persist",
+      "key": {
+        "key": " "
+      }
+    },
+    {
+      "name": "collapsed-before-reload",
+      "expect": "false",
+      "probe": {
+        "name": "collapsedBeforeReload",
+        "expression": "document.querySelector('[data-panel-id=\"chronicle.tasks\"] > .ui-task-panel-head')?.getAttribute('aria-expanded') ?? '-'"
+      }
+    },
+    {
+      "name": "settle-collapse-persist",
+      "waitFor": {
+        "expression": "true",
+        "frames": 30
+      }
+    },
+    {
+      "name": "reload-client",
+      "eval": "(() => { window.__probeReload = 'pending'; setTimeout(() => location.reload(), 0); return true; })()"
+    },
+    {
+      "name": "app-ready-after-reload",
+      "timeout": 60000,
+      "waitFor": "window.__probeReload === undefined && window.etn?.me !== undefined && document.readyState === 'complete' && document.querySelector('#app > .workspace, #app > .screen') !== null"
+    },
+    {
+      "name": "ensure-network-open",
+      "eval": "(() => { const item = document.querySelector('.networks-list .network-item'); if (item) item.click(); return true; })()"
+    },
+    {
+      "name": "workspace-after-reload",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "switch-view-diary-after-reload",
+      "expect": "ok",
+      "probe": {
+        "name": "switch-view-diary-after-reloadProbe",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "diary-visible-after-reload",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "collapsed-after-reload",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-panel-id=\"chronicle.tasks\"] > .ui-task-panel-head')?.getAttribute('aria-expanded') === 'false'"
+    },
+    {
+      "name": "collapsed-state-survived",
+      "expect": "false|detached",
+      "probe": {
+        "name": "collapsedStateSurvived",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); const header = root?.querySelector(':scope > .ui-task-panel-head'); const body = root?.querySelector('.ui-task-panel-body'); return [header?.getAttribute('aria-expanded') ?? '-', root !== null && root.contains(body) ? 'attached' : 'detached'].join('|'); })()"
+      }
+    },
+    {
+      "name": "escape-after-reload",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "f6-after-reload",
+      "key": "F6"
+    },
+    {
+      "name": "frame-after-reload-toolbar",
+      "expect": "workspace.toolbar",
+      "probe": {
+        "name": "frameAfterReloadToolbar",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-after-reload-filters",
+      "key": "F6"
+    },
+    {
+      "name": "frame-after-reload-filters",
+      "expect": "screen.chronicle.filters",
+      "probe": {
+        "name": "frameAfterReloadFilters",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "f6-after-reload-tasks",
+      "key": "F6"
+    },
+    {
+      "name": "frame-after-reload-tasks",
+      "expect": "chronicle.tasks",
+      "probe": {
+        "name": "frameAfterReloadTasks",
+        "expression": "document.querySelector('.ui-panel-current')?.getAttribute('data-panel-id') ?? '-'"
+      }
+    },
+    {
+      "name": "enter-expands-after-reload",
+      "key": {
+        "key": "Enter",
+        "code": "Enter",
+        "keyCode": 13
+      }
+    },
+    {
+      "name": "expanded-after-reload",
+      "expect": "true|true",
+      "probe": {
+        "name": "expandedAfterReload",
+        "expression": "(() => { const root = document.querySelector('[data-panel-id=\"chronicle.tasks\"]'); const header = root?.querySelector(':scope > .ui-task-panel-head'); const active = document.activeElement; return [header?.getAttribute('aria-expanded') ?? '-', String(active !== null && root !== null && root.contains(active))].join('|'); })()"
+      }
+    }
+  ],
+  "texts": {
+    "tasksPanel": {
+      "ru": "Задачи и напоминания",
+      "en": "Tasks and reminders"
+    }
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "name": "adb00b04-view-refresh",
+  "description": "GUI-сценарий ошибки adb00b04 «После создания мысли отбор перезапускается, карта мигает и прыгает наверх» (клиентская часть, задача 42dc6b1a). Фикстура даёт фокусу ветку > страницы пагинации (101 ребёнок), внетиповой отбор «ParentsAdb00b04» (короткий ответ — HOME) и типовой отбор «TypeChildrenAdb00b04» (длинный ответ, второй режим полосы). Стенд задерживает прогоны правилами (parents=1200 мс, typeChildren=2500 мс). Проверки: (1) смена отбора НЕ очищает зону: пока новый результат не готов, на экране прежние облачка, нет «Загрузки…» и нет ложного пустого состояния; (2) realtime-волна от создания мысли (мысль + ребро = два события) даёт не больше одного views.run — serverLog ограничивает суммарное число прогонов; результат при этом не очищается; (3) созданная в этом сеансе мысль оказывается на второй странице результата — зона сама прокручивается к её строке (автопереход), строка видна в окне зоны. Команда: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.adb00b04-view-refresh.scenario.json --scenario-seed client/scripts/ui-probe.adb00b04-view-refresh-seed.mjs --delay-seed-rule '1200:views/parentsadb00b04' --delay-seed-rule '2500:views/typechildrenadb00b04' --server-language ru",
+  "timeout": 300000,
+  "serverLog": {
+    "present": [
+      "\"url\":\"[^\"]*/views/[^\"]+/run\",\"status\":200"
+    ],
+    "absent": [
+      "\"url\":\"[^\"]*/views/[^\"]+/run\",\"status\":5"
+    ],
+    "atMost": [
+      {
+        "pattern": "\"url\":\"[^\"]*/views/[^\"]+/run\",\"status\":200",
+        "max": 5
+      }
+    ]
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "timeout": 60000,
+      "probe": "(() => { const items = [...document.querySelectorAll('.network-item')]; const item = items.find((e) => (e.textContent || '').includes('{{networkName}}')) ?? items[0]; if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-active",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('{{networkName}}'))"
+    },
+    {
+      "name": "map-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const focus = document.querySelector('.canvas-focus-row .focus-cloud'); if (focus === null) return false; return document.querySelector('.zone-children .cloud[data-id=\"{{thoughtId}}\"]') !== null; })()"
+    },
+    {
+      "name": "dblclick-focus-thought",
+      "timeout": 30000,
+      "click": {
+        "selector": ".zone-children .cloud[data-id=\"{{thoughtId}}\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "focus-seeded",
+      "timeout": 60000,
+      "waitFor": "(() => { const cloud = document.querySelector('.canvas-focus-row .focus-cloud'); return cloud !== null && cloud.dataset.id === '{{thoughtId}}'; })()"
+    },
+    {
+      "name": "strip-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const texts = [...document.querySelectorAll('.canvas-filter-strip-btn')].map((e) => (e.textContent || '').trim()); return texts.includes('ParentsAdb00b04') && texts.includes('TypeChildrenAdb00b04'); })()"
+    },
+    {
+      "name": "click-parents-view",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === 'ParentsAdb00b04'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "parents-result",
+      "timeout": 60000,
+      "waitFor": "(() => { const zone = document.querySelector('.zone-children'); if (zone === null || zone.dataset.viewResult !== 'normal') return false; return zone.querySelector('.cloud[data-id=\"{{homeId}}\"]') !== null; })()"
+    },
+    {
+      "name": "click-type-children-view",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === 'TypeChildrenAdb00b04'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "placeholder-during-switch",
+      "timeout": 30000,
+      "probe": "(async () => { let kept = false; let loading = false; let empty = false; const t0 = Date.now(); while (Date.now() - t0 < 1200) { const zone = document.querySelector('.zone-children'); if (zone !== null) { if (zone.querySelector('.cloud[data-id=\"{{homeId}}\"]') !== null) kept = true; const emptyEl = zone.querySelector('.zone-empty'); if (emptyEl !== null && !emptyEl.classList.contains('hidden')) { empty = true; if (emptyEl.querySelector('.ui-state-loading') !== null) loading = true; } } await new Promise((r) => setTimeout(r, 40)); } return { kept, loading, empty }; })()",
+      "expect": {
+        "kept": true,
+        "loading": false,
+        "empty": false
+      }
+    },
+    {
+      "name": "children-result",
+      "timeout": 60000,
+      "waitFor": "(() => { const zone = document.querySelector('.zone-children'); if (zone === null || zone.dataset.viewResult !== 'normal') return false; return [...zone.querySelectorAll('.cloud-title')].some((e) => (e.textContent || '').trim() === 'Ребёнок adb00b04 1'); })()"
+    },
+    {
+      "name": "create-thought-api",
+      "api": {
+        "name": "create-thought-api",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts",
+        "body": {
+          "title": "ЯМысль adb00b04",
+          "parent_id": "{{thoughtId}}",
+          "type_id": "{{typeId}}"
+        },
+        "expression": "data.title"
+      },
+      "expect": "ЯМысль adb00b04"
+    },
+    {
+      "name": "placeholder-during-realtime-refresh",
+      "timeout": 30000,
+      "probe": "(async () => { let kept = false; let loading = false; let empty = false; const t0 = Date.now(); while (Date.now() - t0 < 1500) { const zone = document.querySelector('.zone-children'); if (zone !== null) { if ([...zone.querySelectorAll('.cloud-title')].some((e) => (e.textContent || '').trim().startsWith('Ребёнок adb00b04'))) kept = true; const emptyEl = zone.querySelector('.zone-empty'); if (emptyEl !== null && !emptyEl.classList.contains('hidden')) { empty = true; if (emptyEl.querySelector('.ui-state-loading') !== null) loading = true; } } await new Promise((r) => setTimeout(r, 40)); } return { kept, loading, empty }; })()",
+      "expect": {
+        "kept": true,
+        "loading": false,
+        "empty": false
+      }
+    },
+    {
+      "name": "auto-scroll-to-created-page",
+      "timeout": 60000,
+      "probe": "(async () => { const t0 = Date.now(); let last = { found: false, visible: false, jumped: false }; while (Date.now() - t0 < 40000) { const zone = document.querySelector('.zone-children'); if (zone !== null) { const cloud = [...zone.querySelectorAll('.cloud')].find((c) => ((c.querySelector('.cloud-title') || {}).textContent || '').trim() === 'ЯМысль adb00b04'); if (cloud !== undefined) { await new Promise((r) => setTimeout(r, 900)); const zr = zone.getBoundingClientRect(); const cr = cloud.getBoundingClientRect(); last = { found: true, visible: cr.top >= zr.top - 1 && cr.bottom <= zr.bottom + 1, jumped: zone.scrollTop > 1000 }; if (last.visible && last.jumped) return last; } } await new Promise((r) => setTimeout(r, 120)); } return last; })()",
+      "expect": {
+        "found": true,
+        "visible": true,
+        "jumped": true
+      }
+    }
+  ]
+}

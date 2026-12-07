@@ -1,0 +1,201 @@
+{
+  "name": "f3fc6756-skip-overdue",
+  "description": "Возврат заказчика по ошибке f3fc6756 (2026-12-06, 0.17.1): в меню «⋮» группы «Напоминания периода» нужна команда «Пропустить все просроченные…» — коллективное «Убрать вхождение» для всех просроченных вхождений из бэклога клиента, включая просроченные за пределами показанного периода. Сценарий заводит три напоминания мысли: ежедневное с опорой 2 дня назад (вхождения −2 дня, −1 день, сегодня), однократное 3 дня назад (просрочено) и однократное сегодня 23:59 (не просрочено). Проверяет: пункт есть в меню и отсутствует без просроченных; подтверждение несёт число вхождений (3); после подтверждения просроченные вхождения убраны (осталось 2 — сегодняшние), непросроченные не тронуты, задача в панели не отмечена выполненной, итог в статус-баре; действующая команда «Отменить все напоминания по этой группе» остаётся. На дофиксовой сборке пункта нет. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.f3fc6756-skip-overdue.scenario.json --server-language ru (язык — ru или en).",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.tab-strip [role=\"tablist\"], [role=\"tablist\"].tab-strip') !== null"
+    },
+    {
+      "name": "seed-task",
+      "api": {
+        "name": "seedTasks",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "body": {
+          "kind": "permanent",
+          "body_md": "Подготовка среза f3fc6756 (пропуск просроченных).\n\n- [ ] задача группы панели"
+        },
+        "expression": "data.kind"
+      },
+      "expect": "permanent"
+    },
+    {
+      "name": "seed-reminders",
+      "expect": "ok",
+      "probe": "(async () => { const at = (offsetDays, hours, minutes) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); d.setHours(hours, minutes, 0, 0); return d.toISOString(); }; const create = (kind, schedule, anchor) => window.etn.reminders.create('{{networkId}}', { subject_type: 'thought', subject_id: '{{thoughtId}}', kind, schedule, anchor_at: anchor }); await create('period', { type: 'every_days', every: 1 }, at(-2, 9, 0)); await create('one', { type: 'once' }, at(-3, 8, 0)); await create('one', { type: 'once' }, at(0, 23, 59)); return 'ok'; })()"
+    },
+    {
+      "name": "switch-view-diary",
+      "expect": "ok",
+      "probe": {
+        "name": "switchViewDiary",
+        "expression": "(() => { const tabs = [...document.querySelectorAll('.view-switch .view-tab')]; const button = tabs[2]; if (button === undefined) return 'no-view-tab'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "diary-visible",
+      "timeout": 40000,
+      "waitFor": "(() => { const host = document.querySelector('.chronicle'); return host !== null && !host.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "tasks-row-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.ui-task-group-tasks .ui-task-row[data-row-key]') !== null"
+    },
+    {
+      "name": "reminder-rows-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.ui-task-group-reminders .ui-reminder-row[data-row-key]').length >= 5"
+    },
+    {
+      "name": "overdue-snapshot",
+      "expect": "5|3",
+      "probe": {
+        "name": "overdueSnapshot",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.ui-task-group-reminders .ui-reminder-row[data-row-key]')].map((node) => ({ key: node.getAttribute('data-row-key'), overdue: node.classList.contains('is-overdue') })); window.__f3 = { rows }; return [String(rows.length), String(rows.filter((row) => row.overdue).length)].join('|'); })()"
+      }
+    },
+    {
+      "name": "reminders-group-menu-click",
+      "click": ".ui-task-group-reminders .ui-task-group-menu"
+    },
+    {
+      "name": "reminders-menu-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "reminders-menu-content",
+      "expect": "true|true",
+      "probe": {
+        "name": "remindersMenuContent",
+        "expression": "(() => { const labels = [...document.querySelectorAll('.menu .menu-item')].map((node) => node.textContent ?? '').join('|'); return [String(labels.includes('{{text:groupDismiss}}')), String(labels.includes('{{text:skipOverdue}}'))].join('|'); })()"
+      }
+    },
+    {
+      "name": "skip-overdue-click",
+      "expect": "ok",
+      "probe": {
+        "name": "skipOverdueClick",
+        "expression": "(() => { const item = [...document.querySelectorAll('.menu .menu-item')].find((node) => (node.textContent ?? '').includes('{{text:skipOverdue}}')); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "confirm-dialog-visible",
+      "timeout": 15000,
+      "waitFor": "[...document.querySelectorAll('.dialog-footer button')].some((b) => ['{{text:confirm}}'].includes((b.textContent || '').trim()))"
+    },
+    {
+      "name": "confirm-dialog-content",
+      "expect": "true|true|true",
+      "probe": {
+        "name": "confirmDialogContent",
+        "expression": "(() => { const dialog = document.querySelector('.dialog-backdrop'); const title = (dialog?.querySelector('.dialog-title')?.textContent ?? '').trim(); const body = (dialog?.querySelector('.dialog-text')?.textContent ?? '').trim(); return [String(title === '{{text:skipOverdue}}'), String(body.includes('{{text:skipOverdueCount}}')), String(body.includes('{{text:groupDismiss}}') === false)].join('|'); })()"
+      }
+    },
+    {
+      "name": "confirm-skip",
+      "expect": "ok",
+      "probe": {
+        "name": "confirmSkip",
+        "expression": "(() => { const button = [...document.querySelectorAll('.dialog-footer button')].find((b) => ['{{text:confirm}}'].includes((b.textContent || '').trim())); if (button === undefined) return 'no-button'; button.click(); return 'ok'; })()"
+      }
+    },
+    {
+      "name": "dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "overdue-removed",
+      "timeout": 40000,
+      "waitFor": "(() => { const rows = [...document.querySelectorAll('.ui-task-group-reminders .ui-reminder-row[data-row-key]')]; return rows.length === 2 && rows.every((node) => !node.classList.contains('is-overdue')); })()"
+    },
+    {
+      "name": "after-skip-state",
+      "expect": "true|true|true|true",
+      "probe": {
+        "name": "afterSkipState",
+        "expression": "(() => { const rows = [...document.querySelectorAll('.ui-task-group-reminders .ui-reminder-row[data-row-key]')].map((node) => node.getAttribute('data-row-key')); const before = window.__f3.rows; const untouched = before.filter((row) => !row.overdue).map((row) => row.key); const status = (document.querySelector('.sb-message')?.textContent ?? '').trim(); const doneTask = document.querySelector('.ui-task-group-tasks .ui-task-row.is-done') !== null; return [String(rows.length === untouched.length && untouched.every((key) => rows.includes(key))), String(rows.every((key) => before.some((row) => row.key === key && !row.overdue))), String(status.includes('{{text:skipDone}}')), String(!doneTask)].join('|'); })()"
+      }
+    },
+    {
+      "name": "reminders-group-menu-reopen",
+      "click": ".ui-task-group-reminders .ui-task-group-menu"
+    },
+    {
+      "name": "reminders-menu-reopen",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "menu-after-skip",
+      "expect": "true|true",
+      "probe": {
+        "name": "menuAfterSkip",
+        "expression": "(() => { const labels = [...document.querySelectorAll('.menu .menu-item')].map((node) => node.textContent ?? '').join('|'); return [String(labels.includes('{{text:groupDismiss}}')), String(!labels.includes('{{text:skipOverdue}}'))].join('|'); })()"
+      }
+    },
+    {
+      "name": "menu-close",
+      "key": "Escape"
+    }
+  ],
+  "texts": {
+    "groupDismiss": {
+      "ru": "Отменить все напоминания по этой группе",
+      "en": "Dismiss all reminders of this group"
+    },
+    "skipOverdue": {
+      "ru": "Пропустить все просроченные…",
+      "en": "Skip all overdue…"
+    },
+    "skipOverdueCount": {
+      "ru": "Просроченных вхождений: 3",
+      "en": "Overdue occurrences: 3"
+    },
+    "skipDone": {
+      "ru": "Пропущено вхождений: 3",
+      "en": "Occurrences skipped: 3"
+    },
+    "confirm": {
+      "ru": "Подтвердить",
+      "en": "Confirm"
+    }
+  }
+}
