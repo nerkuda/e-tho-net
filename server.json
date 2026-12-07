@@ -31,7 +31,6 @@
     {
       "registryType": "mcpb",
       "identifier": "https://github.com/nerkuda/e-tho-net/releases/download/v0.17.1/etn-mcp-0.17.1-win32-x64.mcpb",
-      "version": "0.17.1",
       "fileSha256": "cfcc33506c231942e0338fe98a13b4927561eaf6d4d454ce9465d861d12a646a",
       "transport": {
         "type": "stdio"
@@ -40,7 +39,6 @@
     {
       "registryType": "oci",
       "identifier": "docker.io/nerkuda/etn-mcp:v0.17.1",
-      "version": "0.17.1",
       "transport": {
         "type": "stdio"
       }

@@ -847,10 +847,11 @@ describe('guard: Dockerfile образов и метаданные из един
       refs.dockerHub,
       'запись OCI в server.json и сборочный скрипт берут имя образа из одного расчёта',
     );
+    // Реестр MCP отклоняет OCI-запись с полем `version` (ошибка 901bc841):
+    // версия живёт только в теге `identifier`.
     assert.deepEqual(buildOciRegistryPackage(version), {
       registryType: 'oci',
       identifier: `docker.io/nerkuda/etn-mcp:v${version}`,
-      version,
       transport: { type: 'stdio' },
     });
     assert.throws(

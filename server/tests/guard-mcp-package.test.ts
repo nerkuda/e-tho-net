@@ -209,16 +209,25 @@ describe('guard: маркеры MCP-пакета etn-mcp', () => {
       `https://github.com/nerkuda/e-tho-net/releases/download/v${rootVersion}/` +
         `etn-mcp-${rootVersion}-win32-x64.mcpb`,
     );
-    assert.equal(mcpbEntry.version, rootVersion);
+    assert.equal(
+      'version' in mcpbEntry,
+      false,
+      'MCPB-запись — по примеру документации реестра: без version (версия в identifier)',
+    );
     assert.deepEqual(mcpbEntry.transport, { type: 'stdio' });
     assert.match(String(mcpbEntry.fileSha256), /^[a-f0-9]{64}$/);
 
     // OCI-образ etn-mcp в Docker Hub (задача 3db76d75): идентификатор —
     // docker.io/<namespace>/etn-mcp:v<версия>, namespace — владелец реестрового
-    // имени, второго литерала нет.
+    // имени, второго литерала нет. `version` в OCI-записи запрещён реестром
+    // (ошибка 901bc841): версия остаётся только в теге identifier.
     const ociEntry = packages[2] as Record<string, unknown>;
     assert.equal(ociEntry.identifier, `docker.io/nerkuda/etn-mcp:v${rootVersion}`);
-    assert.equal(ociEntry.version, rootVersion);
+    assert.equal(
+      'version' in ociEntry,
+      false,
+      'OCI-запись без version: реестр MCP отклоняет её (901bc841)',
+    );
     assert.deepEqual(ociEntry.transport, { type: 'stdio' });
     assert.equal(ociEntry.registryType, 'oci');
 

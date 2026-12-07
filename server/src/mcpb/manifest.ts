@@ -207,7 +207,10 @@ export interface McpbRegistryPackageInput {
  * Запись MCPB для `packages[]` в `server.json` (DoD 5).
  *
  * Идентификатор — URL релиза канонического бандла {@link MCPB_CANONICAL_TARGET};
- * `fileSha256` обязателен для MCPB-пакетов схемой реестра. Остальные
+ * `fileSha256` обязателен для MCPB-пакетов схемой реестра. Поля `version` нет —
+ * так же, как в примере документации реестра
+ * (https://modelcontextprotocol.io/registry/package-types, раздел MCPB Packages):
+ * версия уже содержится в URL релиза (`/download/v<version>/`). Остальные
  * платформы — ассеты релиза и `SHA256SUMS`, пока каталог не умеет выбирать
  * бандл по платформе (открытый вопрос c823f1df).
  *
@@ -220,7 +223,6 @@ export function buildMcpbRegistryPackage(input: McpbRegistryPackageInput): Recor
   return {
     registryType: 'mcpb',
     identifier: mcpbReleaseUrl(input.version, MCPB_CANONICAL_TARGET, input.repository),
-    version: input.version,
     fileSha256: input.fileSha256,
     transport: { type: 'stdio' },
   };

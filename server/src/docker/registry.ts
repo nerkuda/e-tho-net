@@ -60,6 +60,10 @@ export function dockerImageRef(
 /**
  * Запись OCI для `packages[]` в `server.json` (DoD 7).
  *
+ * Реестр MCP отклоняет OCI-пакет с полем `version` (HTTP 400, ошибка 901bc841):
+ * версия передаётся только тегом в `identifier`
+ * (https://modelcontextprotocol.io/registry/package-types, раздел Docker/OCI Images).
+ *
  * @param version - версия ETN (без префикса `v`).
  * @param registryName - реестровое имя (шов для теста).
  * @returns запись `registryType: "oci"` с идентификатором образа `etn-mcp`.
@@ -71,7 +75,6 @@ export function buildOciRegistryPackage(
   return {
     registryType: 'oci',
     identifier: dockerImageRef(MCP_DOCKER_IMAGE, version, registryName),
-    version,
     transport: { type: 'stdio' },
   };
 }
