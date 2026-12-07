@@ -1173,7 +1173,8 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
         assert.equal(delProperty.isError, undefined, toolText(delProperty));
         assert.deepEqual(rowsSince(mark), [`property:${scalar.id}:deleted`]);
 
-        // Повторный delete без фактического удаления — журнал не растёт.
+        // Повторный delete отсутствующего свойства — NOT_FOUND (единый
+        // контракт пяти видов, ошибка b49e7690); журнал не растёт.
         mark = allActivityRows(ctx).length;
         const repeat = await callOp(
           handle.client,
@@ -1181,8 +1182,84 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
           { network_id: ctx.networkId, kind: 'property', id: scalar.id },
           true,
         );
-        assert.equal(repeat.isError, undefined, toolText(repeat));
+        assert.equal(repeat.isError, true, 'повторный delete свойства — NOT_FOUND');
+        assert.ok(toolText(repeat).includes('NOT_FOUND'), toolText(repeat));
         assert.deepEqual(rowsSince(mark), []);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Регрессия ошибки b49e7690: повторный `ontology.delete` уже удалённой
+  // сущности обязан вести себя одинаково по всем ПЯТИ видам — `NOT_FOUND`,
+  // как документирует гайд (`ops-catalog`) и как работают REST-пути DELETE.
+  // До фикса ветка `kind: "property"` отвечала успехом `deleted: true`.
+  // Журнал активности на повторном delete не растёт (требование b0c7a57c).
+  it('повторный ontology.delete всех пяти видов — NOT_FOUND, журнал не растёт (b49e7690)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const create = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_types: [{ ref: 'tt', name: 'тип-повтора' }],
+            link_types: [{ ref: 'lt', name_forward: 'повторяет', name_reverse: 'повторяется' }],
+            properties: [{ ref: 'p', name: 'свойство-повтора', value_type: 'text' }],
+            type_properties: [{ owner: 'thought_type', type_ref: 'tt', property_ref: 'p' }],
+            type_views: [
+              {
+                action: 'create',
+                thought_type_ref: 'tt',
+                name: 'Отбор-повтора',
+                definition: JSON.stringify({ filters: [], sort: 'alpha', order: 'asc' }),
+              },
+            ],
+          },
+        });
+        assert.equal(create.isError, undefined, toolText(create));
+        const created = toolJson<OntologyWriteResult & { type_views: Array<{ id: string }> }>(create);
+        const thoughtTypeId = created.thought_types[0]!.id;
+        const linkTypeId = created.link_types[0]!.id;
+        const propertyId = created.properties[0]!.id;
+        const bindingId = created.type_properties[0]!.id;
+        const viewId = created.type_views[0]!.id;
+
+        const deleteAndRepeat = async (kind: string, id: string): Promise<void> => {
+          const first = await callOp(
+            handle.client,
+            'ontology.delete',
+            { network_id: ctx.networkId, kind, id },
+            true,
+          );
+          assert.equal(first.isError, undefined, `${kind}: первое удаление — ${toolText(first)}`);
+          const mark = allActivityRows(ctx).length;
+          const repeat = await callOp(
+            handle.client,
+            'ontology.delete',
+            { network_id: ctx.networkId, kind, id },
+            true,
+          );
+          assert.equal(repeat.isError, true, `${kind}: повторный delete обязан быть NOT_FOUND`);
+          assert.ok(toolText(repeat).includes('NOT_FOUND'), toolText(repeat));
+          assert.deepEqual(
+            allActivityRows(ctx).slice(mark),
+            [],
+            `${kind}: журнал на повторе не растёт`,
+          );
+        };
+
+        // Порядок: снять привязку и отбор, затем свободное свойство, затем
+        // тип связи (с парным свойством) и тип мысли без детей.
+        await deleteAndRepeat('type_property', bindingId);
+        await deleteAndRepeat('type_view', viewId);
+        await deleteAndRepeat('property', propertyId);
+        await deleteAndRepeat('link_type', linkTypeId);
+        await deleteAndRepeat('thought_type', thoughtTypeId);
       } finally {
         await handle.close();
       }
