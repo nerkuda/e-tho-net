@@ -15,6 +15,9 @@
  *     "absent": ["<regex>"],          //   (`ui-probe-stand.mjs`): шаблон не
  *     "present": ["<regex>"]          //   должен / обязан встретиться в логе
  *   },                                //   сервера за прогон
+ *   "stand": {                        // необязательно, применяет СТЕНД до
+ *     "muteWsEvent": "<подстрока>"    //   запуска клиента; явный флаг CLI
+ *   },                                //   перекрывает объявление
  *   "steps": [ <шаг>, … ]             // непустой массив
  * }
  *
@@ -723,7 +726,7 @@ function validateStep(raw, index, defaultTimeout) {
 export function validateScenario(value) {
   if (!isPlainObject(value)) fail('сценарий должен быть JSON-объектом');
   for (const extra of Object.keys(value)) {
-    if (!['name', 'description', 'steps', 'timeout', 'serverLog', 'texts'].includes(extra)) {
+    if (!['name', 'description', 'steps', 'timeout', 'serverLog', 'stand', 'texts'].includes(extra)) {
       fail(`неизвестное поле сценария «${extra}»`);
     }
   }

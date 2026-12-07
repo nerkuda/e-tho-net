@@ -651,6 +651,41 @@ export function readScenarioLogRules(file) {
 }
 
 /**
+ * Флаги стенда, объявленные САМИМ сценарием (необязательный верхний ключ
+ * `stand`: `{ "muteWsEvent": "<подстрока>" }`).
+ *
+ * Сценарий, чей гейт держится на подавлении realtime-кадра, не должен зависеть
+ * от памяти прогоняющего: генеративный прогон «все сценарии» передаёт только
+ * `--scenario` и `--server-language`, и без mute сценарий ложно краснеет
+ * (ошибка 5de0d411, сценарий 27f0780a-lock-phantom-clear). Объявление в файле
+ * делает запуск самодостаточным; явный флаг CLI применяется раньше и потому
+ * перекрывает объявленный.
+ *
+ * @returns {{muteWsEvent:string}|null}
+ */
+export function readScenarioStandFlags(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`не удалось прочитать сценарий «${file}»: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const stand = parsed?.stand;
+  if (stand === undefined || stand === null) return null;
+  if (typeof stand !== 'object' || Array.isArray(stand)) {
+    throw new Error('stand: ожидается объект { muteWsEvent?: string }');
+  }
+  for (const key of Object.keys(stand)) {
+    if (key !== 'muteWsEvent') throw new Error(`stand.${key}: неизвестный флаг стенда`);
+  }
+  if (stand.muteWsEvent === undefined) return null;
+  if (typeof stand.muteWsEvent !== 'string' || stand.muteWsEvent === '') {
+    throw new Error('stand.muteWsEvent: ожидается непустая строка');
+  }
+  return { muteWsEvent: stand.muteWsEvent };
+}
+
+/**
  * Нарушения правил серверного лога: `absent` — шаблон найден (нельзя),
  * `present` — шаблон не найден (обязан быть), `atMost` — совпадений больше
  * предела ИЛИ не найдено ни одного (вакуумный гейт: опечатка в pattern не
@@ -794,6 +829,20 @@ async function main(argv) {
   mkdirSync(work, { recursive: true });
   mkdirSync(outDir, { recursive: true });
   opts.out = outDir;
+
+  // Флаги стенда, объявленные сценарием (верхний ключ `stand`, ошибка
+  // 5de0d411): гейт не должен ложно краснеть, если прогоняющий не помнит
+  // флаг из `description`. Явный флаг CLI уже лежит в opts и перекрывает
+  // объявление.
+  if (opts.scenario !== null) {
+    const declared = readScenarioStandFlags(opts.scenario);
+    if (declared !== null && opts.muteWsEvent === '') {
+      opts.muteWsEvent = declared.muteWsEvent;
+      process.stdout.write(
+        `ui-probe-stand: флаги сценария: подавление WS «${declared.muteWsEvent}»\n`,
+      );
+    }
+  }
 
   const serverPort = opts.serverPort > 0 ? opts.serverPort : await freePort();
   const cdpPort = opts.cdpPort > 0 ? opts.cdpPort : await freePort();

@@ -1,6 +1,7 @@
 {
   "name": "27f0780a-lock-phantom-clear",
-  "description": "GUI-контрольная точка ошибки 27f0780a (путь «Снять блокировки»): фантомный замочек 🔒 обязан исчезать после «Снять блокировки», даже когда сервер уже пуст и событие edit.cleared не дошло. Фантом создаётся production-путём: собственный захват снимается через мост при подавленном стендом edit.released; кэш клиента сохраняет строку, сервер пуст. Диалог «Участники мыслесети» → «Снять блокировки» (сброс 0) обязан сверить кэш с сервером. Проверки: DOM-проба .cloud-lock-badge и серверный GET /locks через API стенда. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.27f0780a-lock-phantom-clear.scenario.json --mute-ws-event edit.released --out .tmp/etn-27f0780a-clear/out",
+  "description": "GUI-контрольная точка ошибки 27f0780a (путь «Снять блокировки»): фантомный замочек 🔒 обязан исчезать после «Снять блокировки», даже когда сервер уже пуст и событие edit.cleared не дошло. Фантом создаётся production-путём: собственный захват снимается через мост при подавленном стендом edit.released; кэш клиента сохраняет строку, сервер пуст. Диалог «Участники мыслесети» → «Снять блокировки» (сброс 0) обязан сверить кэш с сервером. Проверки: DOM-проба .cloud-lock-badge и серверный GET /locks через API стенда. Подавление edit.released объявлено в самом сценарии (верхний ключ stand) — прогон generic-командой без флагов самодостаточен; явный --mute-ws-event перекрывает объявление. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.27f0780a-lock-phantom-clear.scenario.json --out .tmp/etn-27f0780a-clear/out",
+  "stand": { "muteWsEvent": "edit.released" },
   "timeout": 180000,
   "steps": [
     {
