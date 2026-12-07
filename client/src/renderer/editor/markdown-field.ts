@@ -1105,6 +1105,12 @@ export function createMarkdownField(opts: {
    * `comments.update`/`comments.create` (ошибка 3eb4d1d5).
    */
   let commitPending = false;
+  /**
+   * Отложенная проверка «поле снято с документа в фокусе» (ошибка ceb98de2):
+   * отличает уход из поля вместе с панелью от внутренней навигации с
+   * `relatedTarget = null`. `null` — проверка не запланирована.
+   */
+  let detachCommitTimer: number | null = null;
   /** Счётчик рендеров просмотра — защита от гонок асинхронной развёртки трансклюзий (a2b68d72). */
   let renderSeq = 0;
   /** Отключение живых чекбоксов просмотра (0.16.1, задача `cfb8cb72`, п.8). */
@@ -1448,6 +1454,9 @@ export function createMarkdownField(opts: {
   };
   root.addEventListener('focusin', (event) => {
     const target = event.target;
+    // Фокус вернулся в поле — отложенная проверка «поле снято» неактуальна:
+    // живое поле в документе, уход не состоялся (ошибка ceb98de2).
+    cancelDetachCommit();
     // Фокус в панели поиска — её контекст поверх: команды форматирования из
     // поля поиска срабатывать не должны.
     if (target instanceof Node && search.element.contains(target)) {
@@ -1474,6 +1483,12 @@ export function createMarkdownField(opts: {
     if (!isDomNode(next)) {
       deactivateFieldKeys();
       search.leaveKeys();
+      // Уход без приёмника фокуса: откладываем проверку «поле снято с
+      // документа». Живое поле (внутренняя навигация по блокам, программный
+      // blur) остаётся в документе и не коммитит; снятое — это уход из поля
+      // вместе с панелью/вкладкой, и правка обязана записаться (ошибка
+      // ceb98de2: переключение вкладки редактора/сети теряло правку).
+      if (editing) scheduleDetachCommit();
       return;
     }
     deactivateFieldKeys();
@@ -1729,6 +1744,8 @@ export function createMarkdownField(opts: {
   };
 
   const showView = (): void => {
+    // Явный выход в просмотр — отложенная проверка снятия больше не нужна.
+    cancelDetachCommit();
     const wasEditing = editor !== null && !area.classList.contains('hidden');
     detachOutsidePointer();
     // Выход из правки поля закрывает вложенные редакторы блоков: их инстансы
@@ -1794,7 +1811,35 @@ export function createMarkdownField(opts: {
     for (const save of saves) void sourceDraftMirror(save.key).flush(save.text);
   };
 
-  const commitOrRevert = (): void => {
+  /**
+   * Отложенная проверка «поле сняли с документа во время правки» (ошибка
+   * ceb98de2). `focusout` без `relatedTarget` — это либо внутренняя навигация
+   * (снятие вложенного редактора блока трансклюзии, программный `blur()`), либо
+   * уход из поля вместе с его панелью: переключение вкладки редактора/сети,
+   * пересборка панели на другую сущность, смена экрана. В первом случае поле
+   * остаётся в документе, во втором — снято. Различаем проверкой
+   * `isConnected` следующим тиком: к этому моменту синхронная пересборка DOM
+   * закончена, а переставленное живое поле снова подключено. Снятое поле
+   * записывает правку ОДИН раз (это уход из поля, не Esc); контракт ошибки
+   * ecdb2e7a сохраняется — за снятым полем никаких повторных коммитов нет.
+   */
+  const scheduleDetachCommit = (): void => {
+    if (detachCommitTimer !== null) return;
+    detachCommitTimer = window.setTimeout(() => {
+      detachCommitTimer = null;
+      if (!editing || mounting || editor === null || commitPending) return;
+      if (root.isConnected !== false) return;
+      commitOrRevert(true);
+    }, 0);
+  };
+  /** Гасит отложенную проверку снятия (фокус вернулся в поле). */
+  const cancelDetachCommit = (): void => {
+    if (detachCommitTimer === null) return;
+    window.clearTimeout(detachCommitTimer);
+    detachCommitTimer = null;
+  };
+
+  const commitOrRevert = (allowDetached = false): void => {
     // Поле уже снято с документа (панель пересобрана на другую сущность, а
     // правка осталась открытой после сбоя записи): коммитить некуда — выходим,
     // НЕ отпуская слушатель. Без этого «клик вне» зависшего поля пытался
@@ -1803,7 +1848,10 @@ export function createMarkdownField(opts: {
     // (ошибка ecdb2e7a). Слушатель отпускает `dispose` при реальном демонтаже
     // панели; пока поле лишь отсоединено (вкладка кэширована и не показана),
     // оно вернётся в документ и продолжит работать как обычно.
-    if (root.isConnected === false) return;
+    // `allowDetached` — единственное исключение: уход из поля снятием с
+    // документа (ошибка ceb98de2, см. `scheduleDetachCommit`). Коммит там
+    // запускается один раз и только из отложенной проверки.
+    if (!allowDetached && root.isConnected === false) return;
     // Поле не в правке — коммитить нечего (идемпотентность: после выхода в
     // просмотр поздний `focusout`/повторный жест не запускают вторую запись).
     if (!editing || mounting || editor === null || commitPending) return;
