@@ -4,14 +4,27 @@
  *
  * Правило 1. В сценариях, прошедших языковую зачистку, UI-подпись нельзя искать
  * литералом: подписи локализованы (ADR `daab6ac4`), сервер стенда по умолчанию
- * `en`, и русский литерал молча возвращает «нет элемента» (или валит ожидание).
- * Запрещены кириллические литералы в конструкциях поиска по подписи:
+ * `en`, и литерал молча возвращает «нет элемента» (или валит ожидание).
+ * Запрещены литералы подписей в конструкциях поиска по подписи:
  *   - селектор по атрибуту-подписи `[title=…]`, `placeholder…`;
+ *   - чтение подписи из атрибута и сравнение с литералом
+ *     (`getAttribute('title')?.startsWith('Sort publications')` — реальный
+ *     пропуск 0.17.2, ошибка `0c5e4522`, шаг 39 сценария публикаций);
  *   - выбор пункта меню `.menu-item` по тексту;
  *   - заголовок группы `.group-header`/`.group-title` по тексту;
  *   - текст тоста `.notice-text`, плейсхолдера `span.muted`, пометки
  *     `.prop-unreadable`;
  *   - подпись кнопки `.ui-btn` и закладки экрана `.view-tab` по тексту.
+ * «Литерал — подпись» определяется не алфавитом, а корпусом: кириллица —
+ * подпись всегда (в коде и разметке её нет; исключение — чтение `title`,
+ * который у узла графа несёт имя мысли, — там вердикт только по корпусу),
+ * латинский литерал — только если
+ * он совпал со значением корпуса (каталоги языков клиента
+ * `lib/locales/ru|en|zh.ts` + словари `texts` всех сценариев) целиком или как
+ * начало подписи по границе слова (подсказка «Sort publications within
+ * shelves; …» ищется как «Sort publications»). Кодовые идентификаторы
+ * (селекторы, классы, ключи, значения `data-*`) и `aria-label` в корпус не
+ * входят и нарушением не считаются.
  * Разрешённые способы: устойчивый признак (`data-group-id`, класс, индекс
  * фиксированного набора) либо подстановка словаря ожиданий `{{text:<ключ>}}`
  * (значения по языкам, выбор по `document.documentElement.lang`).
@@ -36,6 +49,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+
+import { en } from '../src/renderer/lib/locales/en.js';
+import { ru } from '../src/renderer/lib/locales/ru.js';
+import { zh } from '../src/renderer/lib/locales/zh.js';
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, '..');
 const SCRIPTS_ROOT = path.join(CLIENT_ROOT, 'scripts');
@@ -91,32 +108,129 @@ const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.snippet-wiki-links.scenario.json',
 ];
 
-const CYR = '[А-Яа-яЁё]';
+const CYR = /[А-Яа-яЁё]/;
 
-/** Конструкции поиска по локализованной подписи: имя правила → регулярка по строке шага. */
-const LABEL_LOOKUPS: Array<{ rule: string; pattern: RegExp }> = [
-  { rule: 'title-attribute', pattern: new RegExp(`\\[\\s*title[^\\]]*${CYR}`) },
-  { rule: 'placeholder-attribute', pattern: new RegExp(`placeholder[^\\]]{0,40}${CYR}`) },
-  // Прямое сравнение подписи КНОПКИ/пункта меню с кириллическим литералом:
-  // `x.textContent.trim() === 'Восстановить'`, `b.title === 'Очистить значение'`.
-  // Сравнения текста данных (имена мыслей, значения свойств) правилом не
-  // ловятся: они заданы сценарием, а не каталогом локализации.
-  {
-    rule: 'button-label-equality',
-    pattern: new RegExp(
-      `(?:button|\\.ui-btn|\\.menu-item)[^;]{0,160}` +
-        `(?:textContent|innerText|title)(?:\\s*\\.\\s*[a-zA-Z]+\\(\\))?\\s*` +
-        `(?:===|!==|==|!=)\\s*['"\`][^'"\`]*${CYR}`,
-    ),
-  },
-  { rule: 'menu-item-label', pattern: new RegExp(`\\.menu-item[^;]{0,160}${CYR}`) },
-  { rule: 'group-title-label', pattern: new RegExp(`\\.group-(header|title)[^;]{0,160}${CYR}`) },
-  { rule: 'notice-text-label', pattern: new RegExp(`\\.notice-text[^;]{0,160}${CYR}`) },
-  { rule: 'loading-placeholder-label', pattern: new RegExp(`span\\.muted[^;]{0,160}${CYR}`) },
-  { rule: 'unreadable-mark-label', pattern: new RegExp(`\\.prop-unreadable[^;]{0,160}${CYR}`) },
-  { rule: 'button-label', pattern: new RegExp(`\\.ui-btn[^;]{0,200}${CYR}`) },
-  { rule: 'view-tab-label', pattern: new RegExp(`\\.view-tab[^;]{0,160}${CYR}`) },
-];
+/** Нормализовать подпись: обрезать и схлопнуть пробельные последовательности. */
+function normalizeLabel(value: string): string {
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+/** Значения каталога языка: тексты и формы плюрализации. */
+function catalogValues(catalog: object): string[] {
+  const values: string[] = [];
+  for (const entry of Object.values(catalog) as unknown[]) {
+    if (typeof entry === 'string') values.push(entry);
+    else if (entry !== null && typeof entry === 'object') {
+      for (const form of Object.values(entry) as unknown[]) {
+        if (typeof form === 'string') values.push(form);
+      }
+    }
+  }
+  return values;
+}
+
+/**
+ * Корпус подписей интерфейса: каталоги языков клиента (ru/en/zh) и словари
+ * `texts` всех сценариев стенда. Литерал, совпавший с подписью корпуса, —
+ * UI-подпись, а не кодовый идентификатор: его место — подстановка
+ * `{{text:<ключ>}}`.
+ */
+function buildLabelCorpus(): Set<string> {
+  const corpus = new Set<string>();
+  const add = (values: readonly string[]): void => {
+    for (const value of values) {
+      const normalized = normalizeLabel(value);
+      if (normalized !== '') corpus.add(normalized);
+    }
+  };
+  add(catalogValues(ru));
+  add(catalogValues(en));
+  add(catalogValues(zh));
+  for (const file of scenarioFiles()) {
+    const scenario = readScenario(file);
+    for (const langs of Object.values(scenario.texts ?? {})) add(Object.values(langs));
+  }
+  return corpus;
+}
+
+const LABEL_CORPUS = buildLabelCorpus();
+/** Корпус в стабильном порядке: проверка «литерал — начало подписи». */
+const LABEL_CORPUS_VALUES: readonly string[] = [...LABEL_CORPUS].sort();
+
+/** Похож ли литерал на текст подписи, а не на кодовый идентификатор. */
+function looksLikeLabelText(value: string): boolean {
+  // Не-ASCII (кириллица, CJK) — текстовая письменность, идентификатором не бывает.
+  if (/[^\x20-\x7e]/.test(value)) return true;
+  // Несколько слов или слово с заглавной: sentence case подписи; селекторы,
+  // классы, ключи и lowercase-значения `data-*` сюда не попадают.
+  return /\s/.test(value) || /^[A-Z]/.test(value);
+}
+
+/**
+ * Вердикт по литералу: подпись интерфейса или код. Кириллица в конструкциях
+ * с подписным атрибутом — подпись всегда. Латинский литерал — подпись, только
+ * если он есть в корпусе: целиком или как начало подписи по границе слова
+ * (`Sort publications` — начало подсказки «Sort publications within shelves; …»).
+ *
+ * @param dictionaryOnly признак берётся только из корпуса: там, где `title`
+ * может нести и данные (title узла графа — имя мысли), кириллица нарушением
+ * не считается.
+ */
+function labelVerdict(value: string, dictionaryOnly: boolean): string | null {
+  const text = normalizeLabel(value);
+  if (text === '' || text.startsWith('{{text:')) return null;
+  if (!dictionaryOnly && CYR.test(text)) return 'кириллица';
+  if (!looksLikeLabelText(text)) return null;
+  if (LABEL_CORPUS.has(text)) return 'словарь подписей';
+  if (text.length >= 8 && text.includes(' ')) {
+    const started = LABEL_CORPUS_VALUES.find(
+      (label) => label.startsWith(text) && /[\s;:,.!?]/.test(label.charAt(text.length)),
+    );
+    if (started !== undefined) return 'начало подписи словаря';
+  }
+  return null;
+}
+
+/**
+ * Позиции литералов-идентификаторов: значение атрибута (кроме подписных
+ * `title`/`placeholder`) и имя атрибута в `getAttribute(...)`. `aria-label`
+ * размечен названиями свойств (данные сценария), поэтому в правило не входит.
+ */
+function identifierLiteralStarts(text: string): Set<number> {
+  const starts = new Set<number>();
+  for (const match of text.matchAll(/([a-zA-Z][\w-]*)\s*(?:[\^$*|~]?=)\s*(['"`])/g)) {
+    const attribute = match[1] ?? '';
+    if (attribute !== 'title' && attribute !== 'placeholder') {
+      starts.add(match.index + match[0].length - 1);
+    }
+  }
+  for (const match of text.matchAll(/getAttribute\(\s*(['"`])/g)) {
+    starts.add(match.index + match[0].length - 1);
+  }
+  // Операнд сравнения с `aria-label`: атрибут размечен названиями свойств
+  // (данные сценария), поэтому литерал подписи им не является.
+  for (const match of text.matchAll(
+    /getAttribute\(\s*(['"`])aria-label\1\s*\)[^;]{0,60}?(?:===|!==|==|!=|\.startsWith\(|\.endsWith\(|\.includes\()\s*(['"`])/g,
+  )) {
+    starts.add(match.index + match[0].length - 1);
+  }
+  return starts;
+}
+
+/** Литерал в строке шага: значение и позиция открывающей кавычки. */
+interface StringLiteral {
+  value: string;
+  start: number;
+}
+
+/** Строковые литералы шага (одинарные, двойные, шаблонные). */
+function stringLiterals(text: string): StringLiteral[] {
+  const literals: StringLiteral[] = [];
+  for (const match of text.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)) {
+    literals.push({ value: match[2] ?? '', start: match.index });
+  }
+  return literals;
+}
 
 /** Одно нарушение правила 1. */
 interface LabelViolation {
@@ -125,14 +239,73 @@ interface LabelViolation {
   text: string;
 }
 
+/**
+ * Конструкции поиска по локализованной подписи: регулярка задаёт окно, внутри
+ * которого начинающиеся литералы проверяются как подписи. `dictionaryOnly` —
+ * атрибут может нести и данные, поэтому срабатывает только корпус подписей.
+ */
+const LABEL_LOOKUPS: Array<{ rule: string; pattern: RegExp; dictionaryOnly?: boolean }> = [
+  // Прямое сравнение подписи КНОПКИ/пункта меню с литералом:
+  // `x.textContent.trim() === 'Восстановить'`, `b.title === 'Очистить значение'`.
+  // Сравнения текста данных (имена мыслей, значения свойств) правилом не
+  // ловятся: они заданы сценарием, а не каталогом локализации.
+  {
+    rule: 'button-label-equality',
+    pattern:
+      /(?:button|\.ui-btn|\.menu-item)[^;]{0,160}(?:textContent|innerText|title)(?:\s*\.\s*[a-zA-Z]+\(\))?\s*(?:===|!==|==|!=)\s*/g,
+  },
+  // Чтение подписи из атрибута и сравнение с литералом (ошибка 0c5e4522):
+  // `getAttribute('title')?.startsWith('Sort publications')`, `el.placeholder === '…'`.
+  // `title` может нести и имя мысли (узел графа), поэтому вердикт — только по
+  // корпусу подписей; `.title` по той же причине в правило не входит.
+  {
+    rule: 'label-attribute-read',
+    pattern:
+      /(?:getAttribute\(\s*(['"`])(?:title|placeholder)\1\s*\)|\.placeholder\b)[^;]{0,60}?(?:===|!==|==|!=|\.startsWith\(|\.endsWith\(|\.includes\()\s*/g,
+    dictionaryOnly: true,
+  },
+  { rule: 'menu-item-label', pattern: /\.menu-item[^;]{0,160}/g },
+  { rule: 'group-title-label', pattern: /\.group-(?:header|title)[^;]{0,160}/g },
+  { rule: 'notice-text-label', pattern: /\.notice-text[^;]{0,160}/g },
+  { rule: 'loading-placeholder-label', pattern: /span\.muted[^;]{0,160}/g },
+  { rule: 'unreadable-mark-label', pattern: /\.prop-unreadable[^;]{0,160}/g },
+  { rule: 'button-label', pattern: /\.ui-btn[^;]{0,200}/g },
+  { rule: 'view-tab-label', pattern: /\.view-tab[^;]{0,160}/g },
+];
+
+/**
+ * Литералы в значениях подписных атрибутов `title`/`placeholder` — в любом
+ * месте шага, в том числе внутри строки-селектора
+ * (`"input[placeholder='Заголовок свойства']"`): селектор — строка верхнего
+ * уровня, и подпись в ней не видна сканеру литералов шага. Значения других
+ * атрибутов (`data-*`, `aria-label`) — идентификаторы и данные, не подписи.
+ */
+function attributeLookupViolations(
+  text: string,
+  stepName: string,
+  violations: LabelViolation[],
+): void {
+  const pattern =
+    /(?:^|[\s[])(title|placeholder)\s*[\^$*|~]?=\s*(?:(['"`])((?:\\.|(?!\2)[^\\])*)\2|([^\s'"\][)]+))/g;
+  for (const match of text.matchAll(pattern)) {
+    const attribute = match[1] ?? '';
+    const value = match[3] ?? match[4] ?? '';
+    if (labelVerdict(value, false) !== null) {
+      violations.push({
+        rule: `${attribute}-attribute`,
+        step: stepName,
+        text: value.slice(0, 200),
+      });
+    }
+  }
+}
+
 /** Обойти строки шага и собрать нарушения поиска по подписи. */
 function labelLookupViolations(value: unknown, stepName: string): LabelViolation[] {
   const violations: LabelViolation[] = [];
   const visit = (node: unknown): void => {
     if (typeof node === 'string') {
-      for (const { rule, pattern } of LABEL_LOOKUPS) {
-        if (pattern.test(node)) violations.push({ rule, step: stepName, text: node.slice(0, 200) });
-      }
+      collectStringViolations(node, stepName, violations);
       return;
     }
     if (Array.isArray(node)) {
@@ -145,6 +318,32 @@ function labelLookupViolations(value: unknown, stepName: string): LabelViolation
   };
   visit(value);
   return violations;
+}
+
+/** Нарушения в одной строке шага: окна конструкций и литералы, начатые в них. */
+function collectStringViolations(
+  text: string,
+  stepName: string,
+  violations: LabelViolation[],
+): void {
+  const literals = stringLiterals(text);
+  const identifiers = identifierLiteralStarts(text);
+  const report = (rule: string, literal: string): void => {
+    violations.push({ rule, step: stepName, text: literal.slice(0, 200) });
+  };
+  for (const { rule, pattern, dictionaryOnly } of LABEL_LOOKUPS) {
+    for (const match of text.matchAll(pattern)) {
+      const windowEnd = match.index + match[0].length;
+      for (const literal of literals) {
+        if (literal.start < match.index || literal.start > windowEnd) continue;
+        if (identifiers.has(literal.start)) continue;
+        if (labelVerdict(literal.value, dictionaryOnly === true) !== null) {
+          report(rule, literal.value);
+        }
+      }
+    }
+  }
+  attributeLookupViolations(text, stepName, violations);
 }
 
 /** Разобранный сценарий стенда. */
@@ -247,6 +446,59 @@ describe('guard: сценарии стенда не ищут интерфейс 
             'document.querySelector(\'[data-group-id="properties.outside"] > .group-header\') !== null',
         },
         'ok',
+      ),
+      [],
+    );
+  });
+
+  it('правило краснеет на умышленном английском литерале подписи (0c5e4522)', () => {
+    // Реальный пропуск: шаг 39 сценария публикаций искал подпись кнопки
+    // сортировки английским литералом (коммит 809848d1).
+    const step = {
+      name: 'en',
+      probe:
+        "(() => { const el = document.activeElement; return el !== null && el.getAttribute('title')?.startsWith('Sort publications'); })()",
+      click: 'button[title="Sort publications"]',
+      waitFor: 'document.querySelector("input[placeholder=\'Search\']") !== null',
+      menu: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.trim() === 'Settings')",
+      eval: "(() => { const b=[...document.querySelectorAll('.trash-toolbar button')].find((x)=>x.textContent.trim()==='Restore'); return b !== undefined; })()",
+    };
+    const violations = labelLookupViolations(step, 'en');
+    assert.ok(
+      violations.some((v) => v.rule === 'label-attribute-read'),
+      'чтение title и сравнение с английской подписью — нарушение',
+    );
+    assert.ok(
+      violations.some((v) => v.rule === 'title-attribute'),
+      'селектор по английской подписи — нарушение',
+    );
+    assert.ok(
+      violations.some((v) => v.rule === 'placeholder-attribute'),
+      'селектор по английскому placeholder — нарушение',
+    );
+    assert.ok(
+      violations.some((v) => v.rule === 'menu-item-label'),
+      'пункт меню по английской подписи — нарушение',
+    );
+    assert.ok(
+      violations.some((v) => v.rule === 'button-label-equality'),
+      'сравнение подписи кнопки с английским литералом — нарушение',
+    );
+    // Кодовые идентификаторы и aria-label нарушением не считаются.
+    assert.deepEqual(
+      labelLookupViolations(
+        {
+          name: 'code',
+          probe:
+            "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.dataset.key === 'publications')",
+          click: "button[title^='{{text:sortPublications}}'], .ui-btn[data-action='save']",
+          waitFor:
+            'document.querySelector(\'[data-group-id="properties.outside"] > .group-header\') !== null',
+          eval: "document.querySelector('.ui-btn[aria-label=\"Sort publications\"]') !== null",
+          ariaRead:
+            "document.querySelector('.ui-btn').getAttribute('aria-label') === 'Sort publications'",
+        },
+        'code',
       ),
       [],
     );
