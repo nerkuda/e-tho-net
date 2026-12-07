@@ -860,6 +860,79 @@ describe('lib/ui/list: roving — одна остановка Tab и шов F2 (
 });
 
 // ---------------------------------------------------------------------------
+// Стоп строки без roving (ошибка e13a6c24): таблица привязок редактора типа
+// объявляет ячейку имени как узел фокуса/активации, но оставляет кнопки и
+// редакторы строки в Tab-обходе.
+// ---------------------------------------------------------------------------
+
+describe('lib/ui/list: стоп строки без roving (e13a6c24)', () => {
+  it('Enter на объявленном стопе активирует строку; вложенные контролы остаются в Tab', () => {
+    (globalThis as { HTMLElement?: unknown }).HTMLElement = ShimElement;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+    const root = buildRovingList([{ group: 'g1', items: ['a'] }]);
+    const activations: string[] = [];
+    const sections = (): ShimElement[] => root.querySelectorAll('.grp');
+    const groupKey = (section: ShimElement): string => section.getAttribute('data-group') ?? '';
+    const entries = (): RovingEntry[] => {
+      const out: RovingEntry[] = [];
+      for (const section of sections()) {
+        out.push({ kind: 'group', key: groupKey(section) });
+        for (const node of section.querySelectorAll('.it')) {
+          out.push({ kind: 'item', key: node.getAttribute('data-item') ?? '' });
+        }
+      }
+      return out;
+    };
+    const elementOf = (entry: RovingEntry): HTMLElement | null => {
+      if (entry.kind === 'group') {
+        const section = sections().find((s) => groupKey(s) === entry.key);
+        return (section?.querySelector('.grp-head') as unknown as HTMLElement) ?? null;
+      }
+      for (const section of sections()) {
+        const found = section
+          .querySelectorAll('.it')
+          .find((n) => n.getAttribute('data-item') === entry.key);
+        if (found !== undefined) return found as unknown as HTMLElement;
+      }
+      return null;
+    };
+    const targetOf = (entry: RovingEntry): HTMLElement | null => {
+      if (entry.kind === 'group') return elementOf(entry);
+      const row = elementOf(entry) as unknown as ShimElement | null;
+      return (row?.querySelector('.it-name') as unknown as HTMLElement) ?? null;
+    };
+    const nav = createListNav<RovingEntry>(root as unknown as HTMLElement, {
+      entries,
+      tokenOf: (entry) => `${entry.kind}\u0000${entry.key}`,
+      elementOf,
+      targetOf,
+      roving: false,
+      applyHighlight: () => undefined,
+      onActivate: (entry) => activations.push(`${entry.kind}:${entry.key}`),
+    });
+    press(root, 'ArrowDown');
+    press(root, 'ArrowDown'); // текущая — строка a
+
+    press(root, 'Enter', stopOf(root, 'a'));
+    assert.deepEqual(activations, ['item:a'], 'Enter на стопе строки активирует её');
+
+    // roving выключен: Tab-стопы не переписываются, вложенная кнопка остаётся
+    // в Tab-обходе (в таблице привязок это ✎/✕/чекбокс/редактор дефолта).
+    assert.notEqual(stopOf(root, 'a').tabIndex, -1, 'стоп строки не гасится');
+    const action = stopOf(root, 'a').parent!.querySelector('.it-action')!;
+    assert.equal(action.tabIndex, 0, 'вложенная кнопка остаётся в Tab-обходе');
+    press(root, 'Enter', action);
+    assert.deepEqual(activations, ['item:a'], 'Enter на кнопке строки по-прежнему её не активирует');
+    nav.destroy();
+    delete (globalThis as { HTMLElement?: unknown }).HTMLElement;
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Мост «поле поиска → навигация списка» (задача 15236418): ←/→ НЕ передаются
 // (каретка поля), Ctrl+↑/↓ передаются с модификаторами (свёрнутость из поиска).
 // ---------------------------------------------------------------------------

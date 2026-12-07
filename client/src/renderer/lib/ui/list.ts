@@ -107,6 +107,15 @@ export interface ListNavAdapter<E> {
    * следует за кареткой; без него список ведёт только выделение.
    */
   targetOf?(entry: E): HTMLElement | null;
+  /**
+   * Управлять Tab-стопами контейнера (roving) — по умолчанию да, если задан
+   * {@link targetOf}. `false` — стоп строки объявлен только как узел фокуса и
+   * Enter-активации: вложенные контролы строки остаются в Tab-обходе, стрелки
+   * ведут выделение без переноса DOM-фокуса (ошибка e13a6c24: таблица
+   * привязок редактора типа держит кнопки и редакторы строки доступными с
+   * клавиатуры по Tab).
+   */
+  roving?: boolean;
   /** Перерисовать выделение под текущую сущность (снять прежнее, подсветить новую). */
   applyHighlight(entry: E | null): void;
   /**
@@ -255,8 +264,9 @@ export function createListNav<E>(
 
   const list = (): readonly E[] => adapter.entries();
 
-  /** Контейнер ведёт Tab-стопы строк (roving) — адаптер задал `targetOf`. */
-  const roving = (): boolean => adapter.targetOf !== undefined;
+  /** Контейнер ведёт Tab-стопы строк (roving) — адаптер задал `targetOf`
+   *  и не выключил обход флагом `roving: false`. */
+  const roving = (): boolean => adapter.targetOf !== undefined && adapter.roving !== false;
 
   /** Tab-стоп сущности; `null` — у сущности своего стопа нет. */
   const targetOf = (entry: E | null): HTMLElement | null =>
@@ -336,15 +346,19 @@ export function createListNav<E>(
     roving() ? { reveal: true, focus: true } : { reveal: true };
 
   /**
-   * Enter/Space пришёл из вложенного контрола строки? Для roving-контейнера
-   * Tab-стоп текущей строки — это САМА строка, а не вложенный контрол: Enter на
-   * ячейке имени активирует строку (иначе переход в правку значения не работал
-   * бы с клавиатуры). Кнопки и поля внутри строки остаются себе.
+   * Enter/Space пришёл из вложенного контрола строки? Объявленный стоп
+   * текущей строки (`targetOf`) — это САМА строка, а не вложенный контрол:
+   * Enter на ячейке имени активирует строку (иначе переход в правку значения
+   * не работал бы с клавиатуры). Кнопки и поля внутри строки остаются себе.
+   * Правило не зависит от roving: таблица привязок редактора типа объявляет
+   * стоп без Tab-обхода (`roving: false`), и её ячейка с `[tabindex]` иначе
+   * попадала бы под правило вложенного контрола — Enter не активировал строку
+   * (ошибка e13a6c24, регресс 0854ecb1).
    */
   const isNestedRowControl = (target: EventTarget | null): boolean => {
     const element = target as Element | null;
     const rowTarget = targetOf(current);
-    if (roving() && element !== null && rowTarget !== null && element === rowTarget) return false;
+    if (element !== null && rowTarget !== null && element === rowTarget) return false;
     return isFromNestedControl(root, target);
   };
 

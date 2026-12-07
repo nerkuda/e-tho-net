@@ -1,7 +1,15 @@
 {
   "name": "1425457f-type-binding-order",
-  "description": "Z8: таблица привязок редактора типа на row-reorder — ▲/▼ нет, порядок DnD/Alt/меню (включая привязку стороны «назначение»), черновик до «Применить и закрыть», порядок переживает переоткрытие; навигация ↑/↓/Enter.",
+  "description": "Z8: таблица привязок редактора типа на row-reorder — ▲/▼ нет, порядок DnD/Alt/меню (включая привязку стороны «назначение»), черновик до «Применить и закрыть», порядок переживает переоткрытие; навигация ↑/↓/Enter. Подписи меню, вкладок и кнопок берутся из словаря texts (ru/en) либо по позиции/классу — сценарий гоняется на ru и en без правок.",
   "timeout": 90000,
+  "texts": {
+    "netMenuThoughtTypes": { "ru": "Типы мыслей", "en": "Thought types" },
+    "inheritedGroup": { "ru": "унаследованные", "en": "inherited" },
+    "rowMoveUp": { "ru": "Переместить выше", "en": "Move up" },
+    "rowMoveDown": { "ru": "Переместить ниже", "en": "Move down" },
+    "applyClose": { "ru": "Применить и закрыть", "en": "Apply and close" },
+    "cancel": { "ru": "Отмена", "en": "Cancel" }
+  },
   "steps": [
     {
       "name": "onboarding-visible",
@@ -52,7 +60,7 @@
     {
       "name": "open-net-menu",
       "expect": "ok",
-      "probe": "(() => { const b=[...document.querySelectorAll('button')].find((x)=>x.title==='Меню мыслесети'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+      "probe": "(() => { const list=[...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const b=list[list.length-1]; if(b===undefined) return 'no-button'; b.click(); return 'ok'; })()"
     },
     {
       "name": "menu-visible",
@@ -61,7 +69,7 @@
     {
       "name": "open-thought-types",
       "expect": "ok",
-      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').includes('Типы мыслей')); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').includes('{{text:netMenuThoughtTypes}}')); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
     },
     {
       "name": "catalogue-visible",
@@ -88,7 +96,7 @@
     {
       "name": "open-properties-tab",
       "expect": "ok",
-      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('.ui-tablist button') ?? [])].find((x)=>(x.textContent||'').includes('Свойства')); if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const list=[...(top?.querySelectorAll('.ui-tablist button') ?? [])]; const b=list[1]; if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
     },
     {
       "name": "four-binding-rows",
@@ -102,7 +110,7 @@
     },
     {
       "name": "collapse-inherited-group",
-      "probe": "(() => { const h=[...document.querySelectorAll('.te-split .group-header')].find((x)=>(x.textContent||'').includes('унаследованные')); if(!h) return 'no-header'; h.click(); return 'ok'; })()",
+      "probe": "(() => { const h=[...document.querySelectorAll('.te-split .group-header')].find((x)=>(x.textContent||'').includes('{{text:inheritedGroup}}')); if(!h) return 'no-header'; h.click(); return 'ok'; })()",
       "expect": "ok"
     },
     {
@@ -199,14 +207,14 @@
       "name": "row-menu-items",
       "probe": "[...document.querySelectorAll('.menu .menu-item')].map((x)=>(x.textContent||'').trim()).filter((x)=>x!==''&&x!=='—')",
       "expect": [
-        "Переместить выше",
-        "Переместить ниже"
+        "{{text:rowMoveUp}}",
+        "{{text:rowMoveDown}}"
       ]
     },
     {
       "name": "menu-move-up",
       "expect": "ok",
-      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').trim()==='Переместить выше'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').trim()==='{{text:rowMoveUp}}'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
     },
     {
       "name": "order-after-menu-target-side",
@@ -221,7 +229,7 @@
     {
       "name": "apply-and-close",
       "expect": "ok",
-      "probe": "(() => { const top=window.__z8ui.top(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='Применить и закрыть'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+      "probe": "(() => { const top=window.__z8ui.top(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:applyClose}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
     },
     {
       "name": "editor-closed",
@@ -253,7 +261,7 @@
     {
       "name": "open-properties-tab-again",
       "expect": "ok",
-      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('.ui-tablist button') ?? [])].find((x)=>(x.textContent||'').includes('Свойства')); if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const list=[...(top?.querySelectorAll('.ui-tablist button') ?? [])]; const b=list[1]; if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
     },
     {
       "name": "four-binding-rows-again",
@@ -268,7 +276,7 @@
     {
       "name": "cancel-editor",
       "expect": "ok",
-      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='Отмена'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:cancel}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
     }
   ]
 }
