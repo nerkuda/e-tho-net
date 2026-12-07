@@ -1774,3 +1774,50 @@ describe('etn.comments.edit replace_section — пустая строка пос
   });
 });
 
+
+describe('etn.comments.edit — эхо-форма последней секции (b57a2267)', { skip: !nativeAvailable() }, () => {
+  /** Документ артефакта с финальным переводом строки. */
+  const DOC = [
+    '# Страница',
+    '',
+    'Вводный абзац.',
+    '',
+    '## Снимок покрытия',
+    '- Действий: **321**',
+    '- Строк: **315**',
+    '',
+  ].join('\n');
+
+  it('эхо-форма последней секции сохраняет финальный перевод строки', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-echo-last-eol', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, DOC);
+        const echo = [
+          '## Снимок покрытия',
+          '- Действий: **321**',
+          '- Строк: **315**',
+          '',
+        ].join('\n');
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Снимок покрытия', text: echo }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, DOC);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});

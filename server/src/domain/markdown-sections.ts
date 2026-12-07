@@ -249,7 +249,7 @@ function buildReplacement(level: number, heading: string, text: string): string 
     // сохраняются дословно.
     const lines = afterBlank.split('\n');
     lines.splice(lead.line, lead.contentLine - lead.line);
-    const rest = collapseBlankRuns(leadBlank + lines.join('\n')).replace(/\n+$/, '');
+    const rest = collapseBlankRuns(leadBlank + lines.join('\n'));
     return rest === '' ? headLine : headLine + '\n' + rest;
   }
   if (lead !== undefined && lead.line === 0 && lead.level <= level) {
