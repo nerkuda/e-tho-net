@@ -95,6 +95,7 @@ const REQUIRED_LANGS = ['ru', 'en'];
  */
 const LANGUAGE_CLEAN_SCENARIOS = [
   'ui-probe.330b6096-layout-palette.scenario.json',
+  'ui-probe.b48d4737-publication-card.scenario.json',
   'ui-probe.21b9d23b-type-change.scenario.json',
   'ui-probe.27b63955-network-tab-cycle.scenario.json',
   'ui-probe.2e87285b-property-order.scenario.json',

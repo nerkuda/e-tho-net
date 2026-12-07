@@ -77,6 +77,7 @@ import {
 import { buildMetadataBlock } from '../lib/metadata.js';
 import type { PropertyRegistryRow } from '../lib/property-list.js';
 import { store } from '../state.js';
+import { FLUSH_LIVE_EDITS_EVENT } from '../lib/field-exit.js';
 import {
   currentScreenPair,
   isCurrentScreenPair,
@@ -155,6 +156,14 @@ let instance: CardInstance | null = null;
 let layerUnsub: (() => void) | null = null;
 let saveTimer: number | null = null;
 let pendingChanges: PublicationUpdateInput = {};
+/**
+ * Сеть, к которой относится текущая пачка отложенных правок (ошибка
+ * b48d4737, класс ceb98de2): захватывается при ПЛАНИРОВАНИИ записи, а не в
+ * момент записи. Иначе уход шорткеем на другую вкладку сети (Ctrl+Tab) снимает
+ * таймер в `dispose` и досылает правку уже с новым `store.state.networkId`:
+ * PATCH уходит в чужую сеть, где публикации нет (404), — правка теряется.
+ */
+let pendingNetworkId: string | null = null;
 let suppressFieldEvents = false;
 /** Хост миниатюры обложки в шапке (клик — диалог обложки). */
 let coverThumbRef: HTMLElement | null = null;
@@ -173,11 +182,43 @@ let rebuildFeedbackRef: HTMLElement | null = null;
 let allShelvesCache: Shelf[] = [];
 const updaters: Array<(publication: Publication) => void> = [];
 
+/**
+ * Запрос документа «живые правки — на запись» (общее правило ошибки b48d4737,
+ * класс ceb98de2). `openNetwork` рассылает событие до публикации новой сети,
+ * пока сеть и сессионный слой ещё прежние; нативная запись по blur сюда не
+ * входит — у полей карточки нет blur-коммита, их правки копятся в
+ * `pendingChanges` до debounce.
+ */
+function onFlushLiveEdits(): void {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (Object.keys(pendingChanges).length > 0) void flushSave();
+}
+
+let flushListenerAttached = false;
+
+/** Подписка на общий запрос записи — на время жизни карточки. */
+function attachFlushListener(): void {
+  if (flushListenerAttached) return;
+  document.addEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  flushListenerAttached = true;
+}
+
+/** Снять подписку вместе с карточкой: чужие поколения workspace её не шлют. */
+function detachFlushListener(): void {
+  if (!flushListenerAttached) return;
+  document.removeEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  flushListenerAttached = false;
+}
+
 /** Сброс карточки при смене цели/пересборке рабочего пространства. */
 export function disposePublicationCard(): void {
   layerUnsub?.();
   layerUnsub = null;
   instance?.unsub();
+  detachFlushListener();
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   saveTimer = null;
   // Не теряем отложенные правки при закрытии/смене цели: досылаем их
@@ -188,6 +229,7 @@ export function disposePublicationCard(): void {
   const cardRoot = instance?.root ?? null;
   instance = null;
   pendingChanges = {};
+  pendingNetworkId = null;
   updaters.length = 0;
   // Ленивая вкладка «Рецепт» могла быть построена: её редактор отбора снимает
   // клавиатурные контексты только по явному сигналу (DOM удаляется без событий).
@@ -368,6 +410,7 @@ function currentPublicationId(): string | null {
 // ---------------------------------------------------------------------------
 
 function buildCard(): HTMLElement {
+  attachFlushListener();
   const root = div('pub-card-editor');
   // Шапка — тот же каркас, что у панели мысли (коммит-фикс по замечанию
   // пользователя): `editor-fields` > `editor-top-row` / `editor-header-row`.
@@ -1164,6 +1207,12 @@ async function toggleShelfMembership(
 
 function queueSave(changes: PublicationUpdateInput): void {
   if (suppressFieldEvents) return;
+  // Сеть захватывается при планировании правки (ошибка b48d4737): отложенная
+  // запись обязана уйти в сеть карточки, даже если к моменту срабатывания
+  // store уже переключился на другую вкладку.
+  if (Object.keys(pendingChanges).length === 0 && store.state.networkId !== null) {
+    pendingNetworkId = store.state.networkId;
+  }
   pendingChanges = { ...pendingChanges, ...changes };
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
@@ -1173,7 +1222,9 @@ function queueSave(changes: PublicationUpdateInput): void {
 }
 
 async function flushSave(): Promise<boolean> {
-  const networkId = store.state.networkId;
+  // Сеть пачки правок — захваченная при планировании; `store.state.networkId`
+  // читается в момент записи только как запасной путь (правка вне очереди).
+  const networkId = pendingNetworkId ?? store.state.networkId;
   // Владелец правок — карточка на момент постановки запроса. Смена цели за
   // время запроса не должна привести к применению ответа к новой карточке
   // (ошибка 82aada28).
@@ -1183,6 +1234,7 @@ async function flushSave(): Promise<boolean> {
   if (Object.keys(pendingChanges).length === 0) return true;
   const changes = pendingChanges;
   pendingChanges = {};
+  pendingNetworkId = null;
   try {
     const updated = await etn.publications.update(networkId, current.id, changes, current.version);
     if (instance === owner) apply(updated);
