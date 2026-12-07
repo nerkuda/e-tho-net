@@ -121,9 +121,8 @@ installShim();
 const { store } = await import('../src/renderer/state.js');
 store.update({ networkId: 'net-1' });
 
-const { createMarkdownField, disposeMarkdownField, editMarkdownField } = await import(
-  '../src/renderer/editor/markdown-field.js'
-);
+const { createMarkdownField, commitMarkdownField, disposeMarkdownField, editMarkdownField } =
+  await import('../src/renderer/editor/markdown-field.js');
 const { FLUSH_LIVE_EDITS_EVENT } = await import('../src/renderer/lib/field-exit.js');
 
 /** Даёт отработать отложенной проверке снятия и async-цепочке коммита. */
@@ -223,6 +222,28 @@ describe('markdown-field: уход из правки снятием поля с 
 
     await settleAsync();
     assert.deepEqual(saves, ['текст'], 'повторной записи нет (идемпотентность)');
+
+    disposeMarkdownField(root as unknown as HTMLElement);
+  });
+
+  it('слушатель запроса снимается выходом в просмотр, а не только dispose', async () => {
+    const saves: string[] = [];
+    const host = new ShimElement('div');
+    const root = buildField(saves);
+    (globalThis as any).document.body.append(host);
+    host.append(root);
+    const flushListeners = (): number => (docListeners[FLUSH_LIVE_EDITS_EVENT] ?? []).length;
+
+    assert.equal(flushListeners(), 0, 'в просмотре слушателя нет');
+    editMarkdownField(root as unknown as HTMLElement);
+    assert.equal(flushListeners(), 1, 'вход в правку подключает слушателя');
+
+    // Внешний жест «Записать» (Ctrl+Enter из заголовка единой правки) ведёт
+    // через commit → finishEdit → showView; тот обязан снять слушателя, иначе
+    // он живёт до dispose и висит на полях, давно вышедших из правки.
+    commitMarkdownField(root as unknown as HTMLElement);
+    await settleAsync();
+    assert.equal(flushListeners(), 0, 'выход в просмотр снимает слушателя');
 
     disposeMarkdownField(root as unknown as HTMLElement);
   });
