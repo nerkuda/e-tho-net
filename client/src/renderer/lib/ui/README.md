@@ -228,7 +228,9 @@ CSS фасадов. Порядок внутри `register.ts` значим (см
 `guard-ui-tree`, `guard-ui-empty-state`, `guard-ui-states`,
 `guard-ui-discoverability`, `guard-ui-hit-area`, `guard-ui-container`,
 `guard-ui-tokens`, `guard-ui-theme-tokens`, `guard-ui-user-tokens`, `guard-ui-i18n`,
-`guard-ui-licenses`, `guard-ui-dialog`, `guard-ui-icons`, `guard-keyed-lists`,
+`guard-ui-licenses`, `guard-ui-dialog`, `guard-ui-icons`, `guard-ui-slider`
+(диапазонный регулятор собирается только общим фасадом `uiSlider`: экран не
+строит нативный `<input type="range">` сам), `guard-keyed-lists`,
 `guard-list-nav`, `guard-drag-channel`, `guard-caret-module` (навигационная
 каретка: зависимости модуля `current-element.ts`, отсутствие перехвата клавиш,
 единственность класса `.ui-caret-frame`), `guard-nav-caret` (единственный

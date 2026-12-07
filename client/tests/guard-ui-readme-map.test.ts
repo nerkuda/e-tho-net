@@ -19,6 +19,8 @@
  * пользоваться», а реэкспорт каждого модуля стережёт `guard-ui-facades`.
  * Обратная проверка — строки каталога не называют отсутствующий в дереве
  * `.ts`-модуль: карта не должна показывать несуществующий фасад.
+ * Перечень «Сторожа» обязан называть каждый `guard-ui-*.test.ts`: запрет, не
+ * названный в карте, агент не найдёт; исключение — метасторож `guard-ui-run`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -32,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const UI_ROOT = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'ui');
+const TESTS_ROOT = path.join(CLIENT_ROOT, 'tests');
 
 /** Строки markdown-таблицы README (заголовки и разделители тоже начинаются с `|`). */
 function tableRows(readme: string): string[] {
@@ -73,6 +76,25 @@ function findStaleReadmeRows(uiDir: string): string[] {
     .sort();
 }
 
+/**
+ * `guard-ui-*.test.ts` каталога тестов, не названные в разделе «Сторожа»
+ * карты. Метасторож `guard-ui-run` — исключение: он проверяет живость и
+ * прогон самих сторожей, а не запрет каталога.
+ */
+function findUnlistedGuards(uiDir: string, testsDir: string): string[] {
+  const readme = fs.readFileSync(path.join(uiDir, 'README.md'), 'utf8');
+  const section = readme.split(/^## /m).find((part) => part.startsWith('Сторожа')) ?? '';
+  const named = new Set(
+    Array.from(section.matchAll(/`(guard-[a-z0-9-]+)`/g), (m) => m[1] as string),
+  );
+  return fs
+    .readdirSync(testsDir)
+    .filter((name) => name.startsWith('guard-ui-') && name.endsWith('.test.ts'))
+    .map((name) => name.slice(0, -'.test.ts'.length))
+    .filter((name) => !named.has(name) && name !== 'guard-ui-run')
+    .sort();
+}
+
 describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)', () => {
   it('каждый модуль lib/ui заведён строкой каталога карты', () => {
     const missing = findMissingReadmeRows(UI_ROOT);
@@ -92,6 +114,16 @@ describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)'
       [],
       `Строки каталога README.md называют отсутствующие в lib/ui модули: ${stale.join(', ')}. ` +
         'Карта не должна показывать несуществующий фасад.',
+    );
+  });
+
+  it('каждый сторож guard-ui-* назван в перечне «Сторожа» карты', () => {
+    const unlisted = findUnlistedGuards(UI_ROOT, TESTS_ROOT);
+    assert.deepEqual(
+      unlisted,
+      [],
+      `Сторожа без записи в перечне «Сторожа» README.md: ${unlisted.join(', ')}. ` +
+        'Новый guard-ui-* заводится строкой перечня вместе с файлом (роль — из шапки).',
     );
   });
 
