@@ -47,6 +47,7 @@
 - [userdocs/events.md](userdocs/events.md) — «События» и совместная работа;
 - [userdocs/publications.md](userdocs/publications.md) — экран «Публикации»;
 - [userdocs/editor.md](userdocs/editor.md) — редактор мысли и связи;
+- [userdocs/hotkeys.md](userdocs/hotkeys.md) — горячие клавиши (генерируется из реестра действий клиента);
 - [userdocs/layers.md](userdocs/layers.md) — слои изменений;
 - [userdocs/install.md](userdocs/install.md) — установка и обновление;
 - [userdocs/admin.md](userdocs/admin.md) — администрирование;
