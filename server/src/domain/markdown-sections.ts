@@ -73,11 +73,13 @@ interface Section {
   /** Текст заголовка без решёток (для виртуальной — первая строка). У
    *  многострочного setext содержит `\n` — строки заголовка. */
   heading: string;
-  /** Содержимое секции без заголовка — дословно: для текста без `#` — весь
-   *  текст (чтобы сохранить содержимое дословно при обратной склейке), для
-   *  реальной секции — всё после строки заголовка, включая пустые строки
-   *  (ошибка dff59afa). */
-  content: string;
+  /** Содержимое секции без заголовка — дословно, строками: для текста без
+   *  `#` — весь текст (чтобы сохранить содержимое дословно при обратной
+   *  склейке), для реальной секции — всё после строки заголовка, включая
+   *  пустые строки (ошибка dff59afa). Массив строк, а не строка: пустая
+   *  секция (`[]`) и секция из одной пустой строки (`['']`) — разные вещи,
+   *  иначе пересборка изобретает пустую строку (ошибка b57a2267). */
+  contentLines: string[];
   /** Секция виртуальная: в исходном теле не было `#`-заголовка. Это
    *  адресация, а не правка форматирования — при `replace_section`/`delete`
    *  реальный `#` в тело не добавляется. */
@@ -123,7 +125,7 @@ function parseSections(body: string): Section[] {
   const headings = collectHeadings(body);
   if (headings.length === 0) {
     return [
-      { level: 1, heading: virtualHeading(body), content: body, virtual: true },
+      { level: 1, heading: virtualHeading(body), contentLines: body.split('\n'), virtual: true },
     ];
   }
   const lines = body.split('\n');
@@ -137,7 +139,7 @@ function parseSections(body: string): Section[] {
     sections.push({
       level: 1,
       heading: virtualHeading(preamble),
-      content: preamble,
+      contentLines: lines.slice(0, firstHeadingLine),
       virtual: true,
     });
   }
@@ -148,7 +150,7 @@ function parseSections(body: string): Section[] {
     sections.push({
       level: start.level,
       heading: start.text,
-      content: contentLines.join('\n'),
+      contentLines,
       virtual: false,
     });
   }
@@ -158,19 +160,21 @@ function parseSections(body: string): Section[] {
 /**
  * Собрать секции обратно в тело. Реальные секции дают заголовок (в форме,
  * которую выберет {@link formatHeading}: ATX или setext для многострочного
- * текста) и `\ncontent`, между секциями — `\n\n`. Виртуальная секция (нет
- * `#`-заголовка) даёт только `content` без префикса. Контент не трогаем
- * (нормализацию выполнит вызывающий), но схлопываем тройные `\n` в `\n\n` по
- * всему телу.
+ * текста) и строки содержимого; виртуальная секция (нет `#`-заголовка) —
+ * только строки без префикса. Блоки соединяются одним `\n`: строки хранятся
+ * дословно, поэтому разделитель не изобретается — `## A` + тело + `## B`
+ * остаются без пустой строки, а документ с пустой строкой её сохраняет
+ * (ошибка b57a2267). Схлопываем тройные `\n` в `\n\n` по всему телу —
+ * действующая нормализация `editComment`.
  */
 function joinSections(sections: Section[]): string {
   const blocks = sections.map((s) => {
-    if (s.virtual) return s.content;
+    if (s.virtual) return s.contentLines.join('\n');
     const header = formatHeading(s.level, s.heading);
-    if (s.content === '') return header;
-    return header + '\n' + s.content;
+    if (s.contentLines.length === 0) return header;
+    return header + '\n' + s.contentLines.join('\n');
   });
-  return collapseBlankRuns(blocks.join('\n\n'));
+  return collapseBlankRuns(blocks.join('\n'));
 }
 
 /**
@@ -338,7 +342,7 @@ function replaceSection(body: string, section: string, text: string): string {
     const replacement: Section = {
       level: 1,
       heading: virtualHeading(text),
-      content: collapseBlankRuns(text),
+      contentLines: collapseBlankRuns(text).split('\n'),
       virtual: true,
     };
     const next = sections.slice(0, idx).concat([replacement], sections.slice(idx + 1));

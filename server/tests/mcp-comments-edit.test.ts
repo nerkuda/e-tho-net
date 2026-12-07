@@ -206,7 +206,7 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
         const body = readBody(ndb, upserted.id);
         assert.equal(
           body.body_md,
-          ['## Запрет', 'Нельзя делать Y.', '', '## Прочее', 'Оставить как есть.'].join('\n'),
+          ['## Запрет', 'Нельзя делать Y.', '## Прочее', 'Оставить как есть.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -490,7 +490,7 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.deepEqual(replaced.sections, ['Новый вводный абзац.', 'Раздел']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          'Новый вводный абзац.\n\n## Раздел\nТекст раздела\n\nХвост',
+          'Новый вводный абзац.\n## Раздел\nТекст раздела\n\nХвост',
         );
 
         // delete_section по вводному абзацу оставляет заголовки нетронутыми.
@@ -792,7 +792,6 @@ describe('etn.comments.edit replace_section — заголовок и вводн
             '## Заголовок A',
             '',
             'Новый контент A.',
-            '',
             '## Заголовок B',
             'Контент B.',
           ].join('\n'),
@@ -887,7 +886,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         assert.deepEqual(result.sections, ['Секция', 'Хвост']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Секция', '', 'Новое.', '', '## Хвост', 'Хвост.'].join('\n'),
+          ['## Секция', '', 'Новое.', '## Хвост', 'Хвост.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -995,7 +994,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
         assert.deepEqual(result.sections, ['Секция', 'Подраздел']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Секция', '', '### Подраздел', 'Текст подраздела.'].join('\n'),
+          ['## Секция', '### Подраздел', 'Текст подраздела.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1041,7 +1040,7 @@ describe('etn.comments.edit replace_section — заголовок и вводн
           const body = readBody(ndb, upserted.id).body_md;
           assert.equal(
             body,
-            ['## Заголовок A', `Новое ${spaces}.`, '', '## Заголовок B', 'Хвост.'].join('\n'),
+            ['## Заголовок A', `Новое ${spaces}.`, '## Заголовок B', 'Хвост.'].join('\n'),
           );
           assert.equal(body.match(/^## Заголовок A$/gm)?.length, 1, body);
         }
@@ -1253,11 +1252,12 @@ describe('etn.comments.edit — контейнеры и fence (f15f389e, кру�
           }),
         );
         assert.deepEqual(replaced.sections, ['- ```', 'Хвост']);
-        // Пересборка тела разделяет блоки пустой строкой (нормализация
-        // joinSections); fence и реальный заголовок целы.
+        // Пересборка сохраняет разделители дословно (ошибка b57a2267):
+        // в исходнике пустой строки перед заголовком не было, и она не
+        // появляется; fence и реальный заголовок целы.
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['- ```', '  ## поддельный', '  ```', '', '## Хвост', 'новый хвост'].join('\n'),
+          ['- ```', '  ## поддельный', '  ```', '## Хвост', 'новый хвост'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1334,7 +1334,7 @@ describe('etn.comments.edit — контейнеры и fence (f15f389e, кру�
         assert.deepEqual(replaced.sections, ['Заголовок A', 'B']);
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Заголовок A', 'Новое.', '', '## B', 'Хвост.', '', 'Добавка'].join('\n'),
+          ['## Заголовок A', 'Новое.', '## B', 'Хвост.', '', 'Добавка'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1680,6 +1680,7 @@ describe('etn.comments.edit replace_section — пустая строка пос
           '| Сочетание | Действие |',
           '| --- | --- |',
           '| `F2` | Править |',
+          '',
         ].join('\n');
         const result = toolJson<EditResult>(
           await handle.client.callTool({
@@ -1728,7 +1729,7 @@ describe('etn.comments.edit replace_section — пустая строка пос
         );
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Раздел', '', 'Новое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+          ['## Раздел', '', 'Новое тело.', '## Хвост', 'Хвост.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1763,7 +1764,7 @@ describe('etn.comments.edit replace_section — пустая строка пос
         );
         assert.equal(
           readBody(ndb, upserted.id).body_md,
-          ['## Раздел', 'Новое тело.', '', '## Хвост', 'Хвост.'].join('\n'),
+          ['## Раздел', 'Новое тело.', '## Хвост', 'Хвост.'].join('\n'),
         );
       } finally {
         await handle.close();
@@ -1813,6 +1814,123 @@ describe('etn.comments.edit — эхо-форма последней секци�
           }),
         );
         assert.equal(readBody(ndb, upserted.id).body_md, DOC);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.comments.edit — пересборка не изобретает разделители (b57a2267)', { skip: !nativeAvailable() }, () => {
+  it('соседние разделы без пустой строки: замена первой тем же телом — байт в байт', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-adjacent-sections', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['## Раздел', 'Тело.', '## Хвост', 'Хвост.'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Раздел', text: 'Тело.' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, doc);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('пустая секция: замена соседней не добавляет ей пустую строку', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-empty-section-neighbor', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['## A', '## B', 'тело B'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'B', text: 'новое тело' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, ['## A', '## B', 'новое тело'].join('\n'));
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('delete_section средней: оставшиеся разделы без изобретённой пустой строки', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-delete-adjacent', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['## A', 'Тело A', '## B', 'Тело B', '## C', 'Тело C'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'delete_section', section: 'B' }],
+            },
+          }),
+        );
+        assert.equal(
+          readBody(ndb, upserted.id).body_md,
+          ['## A', 'Тело A', '## C', 'Тело C'].join('\n'),
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('вводный абзац вплотную к заголовку: замена его же текстом — байт в байт', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-preamble-adjacent', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = ['Вводный абзац.', '## A', 'тело'].join('\n');
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: 'Вводный абзац.', text: 'Вводный абзац.' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, doc);
       } finally {
         await handle.close();
       }
