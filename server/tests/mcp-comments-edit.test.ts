@@ -1939,3 +1939,76 @@ describe('etn.comments.edit — пересборка не изобретает �
     }
   });
 });
+
+describe('etn.comments.edit — концы строк документа (b57a2267)', { skip: !nativeAvailable() }, () => {
+  /** Выполнить одну op над телом, созданным через постоянный комментарий. */
+  async function editDoc(title: string, doc: string, op: Record<string, unknown>): Promise<string> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops: [op] },
+          }),
+        );
+        return readBody(ndb, upserted.id).body_md;
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  it('CRLF: замена раздела его же телом — байт в байт, концы строк CRLF', async () => {
+    const doc = '## Раздел\r\n\r\nТело.\r\n\r\n## Хвост\r\nx';
+    assert.equal(
+      await editDoc('edit-crlf-body', doc, {
+        op: 'replace_section',
+        section: 'Раздел',
+        text: '\r\nТело.\r\n\r',
+      }),
+      doc,
+    );
+  });
+
+  it('CRLF: эхо-форма сохраняет CRLF и финальный перевод строки', async () => {
+    const doc = '## Раздел\r\n\r\nТело.\r\n\r\n## Хвост\r\nx';
+    assert.equal(
+      await editDoc('edit-crlf-echo', doc, {
+        op: 'replace_section',
+        section: 'Раздел',
+        text: '## Раздел\r\n\r\nТело.\r\n\r',
+      }),
+      doc,
+    );
+  });
+
+  it('CRLF: delete_section оставляет CRLF и не смешивает концы строк', async () => {
+    const doc = '## A\r\n\r\nтело A\r\n\r\n## B\r\nтело B\r\n\r\n## C\r\nтело C';
+    assert.equal(
+      await editDoc('edit-crlf-delete', doc, { op: 'delete_section', section: 'B' }),
+      '## A\r\n\r\nтело A\r\n\r\n## C\r\nтело C',
+    );
+  });
+
+  it('CRLF: append добавляет разделитель в стиле документа', async () => {
+    assert.equal(
+      await editDoc('edit-crlf-append', '## A\r\n\r\nтело A', { op: 'append', text: 'хвост' }),
+      '## A\r\n\r\nтело A\r\n\r\nхвост',
+    );
+  });
+
+  it('голый CR: раздел не теряется, стиль CR сохраняется', async () => {
+    const doc = '## A\r\rтело A\r\r## B\rтело B';
+    assert.equal(
+      await editDoc('edit-cr-body', doc, { op: 'replace_section', section: 'B', text: 'тело B' }),
+      doc,
+    );
+  });
+});

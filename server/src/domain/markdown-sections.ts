@@ -288,11 +288,32 @@ function joinWithBlank(left: string, right: string): string {
 }
 
 /**
+ * Стиль переводов строки документа. Смешанный документ приводится к первому
+ * найденному стилю (CRLF важнее CR): после правки концы строк однородны —
+ * иначе заголовок печатался LF, а тело оставалось CRLF (ошибка b57a2267).
+ */
+function detectLineEnding(body: string): '\r\n' | '\r' | '\n' {
+  if (body.includes('\r\n')) return '\r\n';
+  if (body.includes('\r')) return '\r';
+  return '\n';
+}
+
+/** Привести все концы строк (CRLF и CR) к `\n` для разбора и пересборки. */
+function normalizeLineEndings(input: string): string {
+  return input.replace(/\r\n?/g, '\n');
+}
+
+/**
  * Применить массив ops к телу комментария. Ops идут **последовательно** —
  * каждый видит результат предыдущего. Текст валидируется после каждой правки:
  * повторяющиеся заголовки одного уровня дают `VALIDATION_ERROR` (откат
  * транзакции делает вызывающий код). Виртуальная первая строка для текста
  * без `#` представляется как единственная секция с `level: 1`.
+ *
+ * Концы строк: тело разбирается и собирается по `\n`, затем возвращается в
+ * стиль документа (`\r\n` / `\r` / `\n`) — включая вставленный `text`.
+ * Документ с CRLF остаётся CRLF, а не получает смешанные концы строк
+ * (ошибка b57a2267).
  *
  * Возвращает новое тело и список заголовков секций (для ответа агенту).
  */
@@ -300,12 +321,21 @@ export function applySectionOps(
   body: string,
   ops: EditOp[],
 ): { body: string; sections: string[] } {
-  let current = body;
-  for (const op of ops) {
+  const eol = detectLineEnding(body);
+  const normalized = eol === '\n' ? body : normalizeLineEndings(body);
+  const normalizedOps =
+    eol === '\n'
+      ? ops
+      : ops.map((op) => ('text' in op ? { ...op, text: normalizeLineEndings(op.text) } : op));
+  let current = normalized;
+  for (const op of normalizedOps) {
     current = applyOneOp(current, op);
     validateSections(current);
   }
-  return { body: current, sections: listSections(current) };
+  return {
+    body: eol === '\n' ? current : current.replace(/\n/g, eol),
+    sections: listSections(current),
+  };
 }
 
 function applyOneOp(body: string, op: EditOp): string {
