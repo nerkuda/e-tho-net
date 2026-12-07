@@ -124,6 +124,7 @@ store.update({ networkId: 'net-1' });
 const { createMarkdownField, disposeMarkdownField, editMarkdownField } = await import(
   '../src/renderer/editor/markdown-field.js'
 );
+const { FLUSH_LIVE_EDITS_EVENT } = await import('../src/renderer/lib/field-exit.js');
 
 /** Даёт отработать отложенной проверке снятия и async-цепочке коммита. */
 async function settleAsync(): Promise<void> {
@@ -152,6 +153,11 @@ function dispatchDetachFocusOut(root: ShimElement): void {
     relatedTarget: null,
     bubbles: true,
   });
+}
+
+/** Событие документа (слушатели шим-документа). */
+function dispatchDocument(type: string): void {
+  for (const handler of docListeners[type] ?? []) handler({ type });
 }
 
 describe('markdown-field: уход из правки снятием поля с документа коммитит', () => {
@@ -196,6 +202,27 @@ describe('markdown-field: уход из правки снятием поля с 
     dispatchDetachFocusOut(root);
     await settleAsync();
     assert.deepEqual(saves, [], 'живое поле по null-фокусу не коммитит');
+
+    disposeMarkdownField(root as unknown as HTMLElement);
+  });
+
+  it('запрос смены поколения workspace записывает правку, даже если фокус у соседа группы', async () => {
+    const saves: string[] = [];
+    const host = new ShimElement('div');
+    const root = buildField(saves);
+    (globalThis as any).document.body.append(host);
+    host.append(root);
+
+    editMarkdownField(root as unknown as HTMLElement);
+    // Единая правка дневниковой записи: тело в правке, фокус держит заголовок —
+    // своего `focusout` у поля нет. Запрос смены поколения (Ctrl+Tab) обязан
+    // записать правку до того, как сменится сеть (ошибка b48d4737).
+    dispatchDocument(FLUSH_LIVE_EDITS_EVENT);
+    await settleAsync();
+    assert.deepEqual(saves, ['текст'], 'поле записало правку по запросу');
+
+    await settleAsync();
+    assert.deepEqual(saves, ['текст'], 'повторной записи нет (идемпотентность)');
 
     disposeMarkdownField(root as unknown as HTMLElement);
   });

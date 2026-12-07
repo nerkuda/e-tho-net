@@ -22,6 +22,7 @@ import {
 } from './lib/action-registry.js';
 import { currentThoughtIdForView, initPanelCommands } from './lib/panel-commands.js';
 import { errorDialog, hasOpenDialog } from './lib/dialog.js';
+import { flushLiveEdits } from './lib/field-exit.js';
 import { openShortcutEditor } from './lib/shortcut-editor.js';
 import { errText, hasTextSelection } from './lib/dom.js';
 import { describeConnectFailure } from './lib/connect-failure.js';
@@ -215,6 +216,11 @@ function isCurrentOpenNetwork(seq: number): boolean {
  * workspace restores the right focus / view.
  */
 export async function openNetwork(networkId: string, tabId?: string): Promise<void> {
+  // Живые правки уходящего поколения записываются ДО публикации новой сети/
+  // вкладки (ошибка b48d4737, класс ceb98de2): blur-коммиты читают адрес и
+  // сеть в момент записи и с новым контекстом уходят не туда либо теряются.
+  // Под модальным диалогом правило молчит — его поля правятся явными кнопками.
+  if (!hasOpenDialog()) flushLiveEdits();
   const seq = ++openNetworkSeq;
   // Окно смены поколения workspace (ошибка f1febdfc): пока новая сеть/вкладка
   // не опубликована, в DOM живёт прежнее пространство. Клик по закладке вида в

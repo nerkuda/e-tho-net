@@ -45,6 +45,7 @@ import { div, el, errText, renderHtml } from '../lib/dom.js';
 import { pickEntitiesModal } from '../lib/entity-picker.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
+import { FLUSH_LIVE_EDITS_EVENT } from '../lib/field-exit.js';
 import { wireCommentLinksInDom } from '../lib/hover-preview.js';
 import {
   guardMenuFocus,
@@ -1743,11 +1744,32 @@ export function createMarkdownField(opts: {
     stopOutsideTap = null;
   };
 
+  /**
+   * Запрос «живые правки — на запись» перед сменой поколения рабочего
+   * пространства (ошибка b48d4737, класс ceb98de2). Жест клавиатурный — «клик
+   * вне» не приходит; фокус может держать сосед по группе единой правки
+   * (заголовок дневниковой записи), поэтому своего `focusout` у поля нет.
+   * Слушатель живёт только пока поле в правке и повторяет жест «клик вне» —
+   * тот же `commitOrRevert` (идемпотентен: повторной записи не будет).
+   */
+  const onFlushLiveEdits = (): void => {
+    if (editing && !mounting) commitOrRevert();
+  };
+  const attachFlushListener = (): void => {
+    if (typeof document === 'undefined') return;
+    document.addEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  };
+  const detachFlushListener = (): void => {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener(FLUSH_LIVE_EDITS_EVENT, onFlushLiveEdits);
+  };
+
   const showView = (): void => {
     // Явный выход в просмотр — отложенная проверка снятия больше не нужна.
     cancelDetachCommit();
     const wasEditing = editor !== null && !area.classList.contains('hidden');
     detachOutsidePointer();
+    detachFlushListener();
     // Выход из правки поля закрывает вложенные редакторы блоков: их инстансы
     // живут ровно столько, сколько открыта правка (состояние правок блоков —
     // задача «Черновики», `e9dfc2df`).
@@ -2266,6 +2288,7 @@ export function createMarkdownField(opts: {
     // Явный жест выхода — клик вне фокусной области поля (см.
     // `onOutsidePointerDown`).
     attachOutsidePointer();
+    attachFlushListener();
     search.refresh();
     opts.onEditChange?.(true);
   };
@@ -2451,6 +2474,7 @@ export function createMarkdownField(opts: {
     },
     dispose: () => {
       detachOutsidePointer();
+      detachFlushListener();
       // Поле снимают вместе с экраном/панелью — его контекст и хост команд не
       // должны пережить поле (иначе следующий Esc/палитра адресовали бы
       // уничтоженное поле).

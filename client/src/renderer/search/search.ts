@@ -319,6 +319,17 @@ export function mountSearch(next: SearchChrome): () => void {
     if (searchTimer !== null) window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => void run(), 250);
   });
+  // Уход из строки до срабатывания поиска не должен терять ввод (ошибка
+  // b48d4737, класс ceb98de2): сброс модуля при пересборке workspace снимает
+  // `searchTimer`, а `run()` — единственный вызывающий `persistState()`. Поэтому
+  // по уходу фокуса сохраняем набранное сразу: отложенная запись фиксирует сеть
+  // и payload в момент планирования и переживает смену вкладки (ошибка 438092f6).
+  input.addEventListener('blur', () => {
+    if (searchTimer === null) return;
+    window.clearTimeout(searchTimer);
+    searchTimer = null;
+    persistState();
+  });
   // Уход по F6/Shift+F6 в соседнюю панель закрывает панель поиска — она не
   // должна оставаться открытой над чужим местом работы (решение заказчика
   // 2026-11-28, задача 02a99e32). Слушаем именно ПЕРЕХОД панелей, а не уход
