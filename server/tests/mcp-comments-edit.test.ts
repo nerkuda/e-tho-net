@@ -2081,6 +2081,19 @@ describe('etn.comments.edit — концы строк документа (b57a22
       '## A\n\nхвост',
     );
   });
+
+  it('равенство стилей: при равенстве CRLF, CR и LF документ становится CRLF', async () => {
+    // По одному переводу строки каждого стиля — ничья; приоритет CRLF > CR > LF.
+    const doc = '## A\r\nbody\nend\r';
+    assert.equal(
+      await editDoc('edit-tie-crlf', doc, {
+        op: 'replace_section',
+        section: 'A',
+        text: 'body\nend\n',
+      }),
+      '## A\r\nbody\r\nend\r\n',
+    );
+  });
 });
 
 describe('etn.comments.edit — ведущие пустые строки документа (b57a2267, круг 2)', { skip: !nativeAvailable() }, () => {
@@ -2194,5 +2207,44 @@ describe('etn.comments.edit — ведущие пустые строки док�
       })).body,
       doc,
     );
+  });
+
+  it('ведущие пустые строки не попадают в sections[]', async () => {
+    const result = await editDoc('edit-leading-not-listed', '\n## A\nbody\n', {
+      op: 'replace_section',
+      section: 'A',
+      text: 'body\n',
+    });
+    assert.deepEqual(result.sections, ['A']);
+  });
+
+  it('ведущие пустые строки не адресуются: section из пробела — NOT_FOUND', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-leading-not-addressable', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const doc = '\n## A\nbody\n';
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        // `section` после trim пуст — это имя ведущего блока; он не адресуем.
+        for (const ops of [
+          [{ op: 'replace_section', section: ' ', text: 'x' }],
+          [{ op: 'delete_section', section: ' ' }],
+        ]) {
+          const res = await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops },
+          });
+          assert.equal(res.isError, true);
+          assert.match(toolText(res), /NOT_FOUND/);
+        }
+        assert.equal(readBody(ndb, upserted.id).body_md, doc);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
   });
 });
