@@ -112,5 +112,57 @@ describe(
       );
       db.close();
     });
+
+    // Регрессия ошибки cb9d1506: два процесса применяют миграции к одной БД.
+    // Проигравший читает `_migrations` до коммита победителя, а DDL выполняет
+    // после — повторный неидемпотентный `ALTER TABLE` даёт `duplicate column
+    // name`. Гонка воспроизводится детерминированно: одно чтение списка
+    // применённых подменяется снимком «до», пока победитель фиксирует
+    // следующую миграцию.
+    it('не применяет чужую миграцию, зафиксированную между чтением _migrations и ALTER (cb9d1506)', () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-migr-race-'));
+      const step1Dir = path.join(root, 'step1');
+      const allDir = path.join(root, 'all');
+      fs.mkdirSync(step1Dir);
+      fs.mkdirSync(allDir);
+      const baseSql = 'CREATE TABLE t (id INTEGER PRIMARY KEY);';
+      const alterSql = 'ALTER TABLE t ADD COLUMN x INTEGER;';
+      fs.writeFileSync(path.join(step1Dir, '001_base.sql'), baseSql);
+      fs.writeFileSync(path.join(allDir, '001_base.sql'), baseSql);
+      fs.writeFileSync(path.join(allDir, '002_alter.sql'), alterSql);
+
+      const winner = new Database(path.join(root, 'race.db'));
+      const loser = new Database(path.join(root, 'race.db'));
+      try {
+        winner.pragma('journal_mode = WAL');
+        loser.pragma('journal_mode = WAL');
+        // Победитель успел применить 001 до старта проигравшего.
+        runMigrations(winner, step1Dir);
+
+        const originalPrepare = loser.prepare.bind(loser);
+        let injected = false;
+        (loser as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+          if (!injected && sql.includes('SELECT name FROM _migrations')) {
+            injected = true;
+            // Снимок проигравшего: 001 применён, 002 — ещё нет.
+            const stale = originalPrepare(sql).all();
+            // Пока проигравший идёт со своим снимком к DDL, победитель
+            // фиксирует 002.
+            runMigrations(winner, allDir);
+            return { all: () => stale };
+          }
+          return originalPrepare(sql);
+        };
+
+        const res = runMigrations(loser, allDir);
+        assert.equal(injected, true, 'гонка обязана быть воспроизведена');
+        assert.deepEqual(res.applied, [], 'чужую миграцию повторно не применяем');
+        assert.deepEqual(res.skipped.sort(), ['001_base.sql', '002_alter.sql']);
+      } finally {
+        loser.close();
+        winner.close();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
   },
 );
