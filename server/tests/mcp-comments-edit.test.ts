@@ -2247,4 +2247,94 @@ describe('etn.comments.edit — ведущие пустые строки док�
       await closeMcpContext(ctx);
     }
   });
+
+  it('delete единственной секции: одна ведущая пустая строка даёт пустое тело', async () => {
+    assert.equal(
+      (await editDoc('edit-delete-only-one-blank', '\n## A\nbody\n', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '',
+    );
+  });
+
+  it('delete единственной секции: две ведущие пустые строки дают "\\n"', async () => {
+    assert.equal(
+      (await editDoc('edit-delete-only-two-blanks', '\n\n## A\nbody\n', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '\n',
+    );
+  });
+
+  it('delete единственной секции: две ведущие CR-строки дают "\\r"', async () => {
+    assert.equal(
+      (await editDoc('edit-delete-only-two-cr', '\r\r## A\rbody\r', {
+        op: 'delete_section',
+        section: 'A',
+      })).body,
+      '\r',
+    );
+  });
+
+  it('delete единственной секции: пробельный остаток адресуем как виртуальная секция с пустым именем', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-delete-only-spaces-addressable', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          thoughtId,
+          '  \n## A\nbody\n',
+        );
+        const deleted = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'delete_section', section: 'A' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, '  ');
+        assert.deepEqual(deleted.sections, ['']);
+        // Остаток больше не «ведущий блок»: это виртуальная секция с пустым
+        // именем — адресуется через section из пробела.
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: upserted.id,
+              ops: [{ op: 'replace_section', section: ' ', text: 'x' }],
+            },
+          }),
+        );
+        assert.equal(readBody(ndb, upserted.id).body_md, 'x');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('prepend не поглощает ведущую строку из табов', async () => {
+    assert.equal(
+      (await editDoc('edit-prepend-tab', '\t\n## A\nbody\n', { op: 'prepend', text: 'intro' })).body,
+      'intro\n\n\t\n## A\nbody\n',
+    );
+  });
+
+  it('prepend не поглощает ведущую пробельную строку', async () => {
+    assert.equal(
+      (await editDoc('edit-prepend-spaces', '  \n## A\nbody\n', { op: 'prepend', text: 'intro' })).body,
+      'intro\n\n  \n## A\nbody\n',
+    );
+  });
 });
