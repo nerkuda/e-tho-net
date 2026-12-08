@@ -16,7 +16,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
+
+import {
+  GRAPH_RELOAD_COALESCE_MS,
+  createGraphReloadCoalescer,
+} from '../src/renderer/editor/graph-reload-coalescer.js';
+import {
+  graphEventAffects,
+  type GraphEventLike,
+} from '../src/renderer/editor/mini-graph-model.js';
 import { assembledStylesFile } from './renderer-css.js';
 
 const SRC = {
@@ -384,27 +393,89 @@ describe('модель шариков и полная загрузка (T1, 608c
     );
   });
 
-  it('событие property-value.* и его проекция link.* дают одну пересборку (коалесценция)', () => {
+  it('коалесцер: пара property-value.* + link.* — одна пересборка, посторонние — ноль, вне окна — две', (t: TestContext) => {
+    // Поведенческий тест вынесенной коалесценции, а не сверка исходника.
+    // События проходят через реальный фильтр `graphEventAffects` и реальный
+    // коалесцер; таймеры подменены, поэтому окно проверяется точно.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const pane = { ownerId: 'center' };
+    const coalescer = createGraphReloadCoalescer<typeof pane>();
+    const context = {
+      ownerId: 'center',
+      linkIds: new Set(['own-link']),
+      neighbourIds: new Set(['neighbour']),
+      propertyIds: new Set(['property']),
+    };
+    let reloads = 0;
+    const reload = (): void => {
+      reloads += 1;
+    };
+    const onEvent = (event: GraphEventLike): void => {
+      if (graphEventAffects(event, context)) coalescer.schedule(pane, reload);
+    };
+
+    // Одно изменение свойства-связи: проекция `property-value.set` и её
+    // `link.created` в одном окне — ровно одна пересборка.
+    onEvent({
+      type: 'property-value.set',
+      data: { owner_type: 'thought', owner_id: 'center', property_id: 'property' },
+    });
+    onEvent({
+      type: 'link.created',
+      data: { link: { id: 'new-link', source_id: 'center', target_id: 'neighbour' } },
+    });
+    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    assert.equal(reloads, 1, 'пара property-value.* + link.* — одна пересборка');
+
+    // Посторонние события не доходят до коалесцера: правка чужой мысли и
+    // чужой связи — ноль пересборок.
+    onEvent({ type: 'thought.updated', data: { id: 'foreign', changes: { title: 'X' } } });
+    onEvent({
+      type: 'link.updated',
+      data: { id: 'foreign-link', changes: { width: 3 } },
+    });
+    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    assert.equal(reloads, 1, 'постороннее событие не пересобирает граф');
+
+    // События вне окна — две отдельные пересборки.
+    onEvent({
+      type: 'property-value.set',
+      data: { owner_type: 'thought', owner_id: 'center', property_id: 'property' },
+    });
+    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    assert.equal(reloads, 2, 'первое событие вне окна — своя пересборка');
+    onEvent({
+      type: 'link.created',
+      data: { link: { id: 'late-link', source_id: 'center', target_id: 'neighbour' } },
+    });
+    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    assert.equal(reloads, 3, 'второе событие вне окна — вторая пересборка');
+
+    // Уничтоженная панель снимает отложенную пересборку: тик окна не зовёт reload.
+    coalescer.schedule(pane, reload);
+    assert.equal(coalescer.hasPending(pane), true, 'пересборка поставлена в окно');
+    coalescer.cancel(pane);
+    assert.equal(coalescer.hasPending(pane), false, 'отложенная пересборка снята');
+    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    assert.equal(reloads, 3, 'снятая пересборка не срабатывает');
+
+    // Проводка: вкладка использует вынесенный коалесцер, а не свой таймер.
     const graphTab = readText(SRC.graphTab);
-    assert.ok(
-      graphTab.includes('const RELOAD_COALESCE_MS = 50;'),
-      'the coalescing window exists',
+    assert.match(
+      graphTab,
+      /import \{ createGraphReloadCoalescer \} from '\.\/graph-reload-coalescer\.js';/,
+      'graph-tab берёт коалесцер из тестируемого модуля',
     );
-    assert.ok(
-      /function scheduleReload\(state: GraphPaneState\): void \{[\s\S]*?pendingReload !== null && pendingReload\.state === state[\s\S]*?setTimeout\(/.test(
-        graphTab,
-      ),
-      'a burst of events schedules a single trailing reload',
+    assert.match(
+      graphTab,
+      /const graphReload = createGraphReloadCoalescer<GraphPaneState>\(\);/,
+      'коалесцер создан на состояние панели',
     );
     assert.ok(
       /if \(!graphEventAffects\(evt, state\)\) return;[\s\S]*?scheduleReload\(state\);/.test(
         graphTab,
       ),
       'realtime path goes through the coalescing scheduler',
-    );
-    assert.ok(
-      /function cancelScheduledReload\(state: GraphPaneState\): void \{/.test(graphTab),
-      'a disposed/reloaded pane drops its pending reload',
     );
     const model = readText(SRC.model);
     for (const type of ['property-value.set', 'property-value.deleted']) {

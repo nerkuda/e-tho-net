@@ -19,10 +19,12 @@
  * карточки и списка связей), образуют fallback-группу по
  * (`link_type_id`, `direction`) — ребро не теряется.
  *
- * Инвариант: каждое ребро мысли — либо одиночная линия, либо внутри ровно
- * одной группы (шарика/структурной строки/fallback). Свёрнутость считается
- * здесь же: свёрнутый шарик «скрывает» только те мысли, которые не видны ни
- * через одну развёрнутую группу.
+ * Инвариант: каждое показываемое (активное) ребро мысли — либо одиночная
+ * линия, либо внутри ровно одной группы (шарика/структурной строки/fallback).
+ * Неактивные рёбра модель отбрасывает, как карточка скрывает их по умолчанию;
+ * рёбра из корзины показывает с меткой, но живыми не считает. Свёрнутость
+ * считается здесь же: свёрнутый шарик «скрывает» только те мысли, которые не
+ * видны ни через одну развёрнутую группу.
  */
 
 import type { Link, LinkStyle, LinkType, ThoughtLinksGrouped } from '@etn/shared';
@@ -174,6 +176,16 @@ export function isTrashedEdge(link: Link | null): boolean {
 }
 
 /**
+ * Живая связь — участвует в пороге шарика и в покрытии: активна и не помечена
+ * на удаление (постановка T1, уточнение круга 2). Ребро из корзины остаётся
+ * на графе с меткой корзины, но живым не считается; неактивное ребро в модель
+ * не попадает вовсе — карточка скрывает его по умолчанию.
+ */
+export function isLiveLink(link: Link): boolean {
+  return link.active === true && !isTrashedEdge(link);
+}
+
+/**
  * Тултип ребра: `«<имя типа связи>: <имя источника> -> <имя назначения>»`;
  * тип не задан — вместо имени слово «связь». Направление — фактическое.
  * `trashed` (ошибка 355319d4) добавляет пометку «(в корзине)» — помеченное
@@ -290,11 +302,11 @@ export interface MiniGraphGroup {
   fallback: boolean;
   /** Шарик свёрнут (только для `kind: 'ball'`). */
   collapsed: boolean;
-  /** Все рёбра группы, включая помеченные на удаление и неактивные. */
+  /** Все рёбра группы, включая помеченные на удаление. */
   links: Link[];
   /** Уникальные мысли группы в порядке первого появления. */
   thoughtIds: string[];
-  /** Живых рёбер (не помечено на удаление) — порог шарика. */
+  /** Живых рёбер (активна и не в корзине) — порог шарика. */
   liveLinks: number;
   /** Рёбер в корзине. */
   trashedLinks: number;
@@ -324,7 +336,7 @@ export interface GraphStats {
 
 /** Покрытие рёбер моделью — проверяемый инвариант «ни одно ребро не потеряно». */
 export interface MiniGraphCoverage {
-  /** Сколько рёбер мысли пришло во входе (без self-loop — их сервер не создаёт). */
+  /** Сколько показываемых рёбер центр-мысли модель разложила (активные, включая корзину). */
   total: number;
   /** Сколько рёбер разложено по группам. */
   placed: number;
@@ -347,7 +359,7 @@ export interface MiniGraphInput {
   properties: readonly GraphPropertyRow[];
   /** Соседи из `thoughts.neighborsPage` (родители + потомки, без дублей). */
   neighbours: readonly GraphNeighbour[];
-  /** Все связи мысли из `links.listByThought` (живые, корзина, неактивные). */
+  /** Все связи мысли из `links.listByThought`; неактивные модель отбрасывает. */
   links: readonly Link[];
   /** Типы связей — для fallback-подписей. */
   linkTypes: readonly LinkType[];
@@ -470,7 +482,7 @@ function draftOf(
     fallback: extra.fallback,
     links: [...links],
     thoughtIds: thoughtIdsOf(links, centerId),
-    liveLinks: links.filter((link) => !isTrashedEdge(link)).length,
+    liveLinks: links.filter(isLiveLink).length,
     trashedLinks: links.filter((link) => isTrashedEdge(link)).length,
   };
 }
@@ -486,8 +498,13 @@ function draftOf(
 export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
   const centerId = input.centerId;
   const typeById = new Map(input.linkTypes.map((type) => [type.id, type]));
+  // Неактивные связи исключаются, как карточка скрывает их по умолчанию
+  // (уточнение круга 2). Рёбра из корзины остаются: граф показывает их с
+  // меткой корзины, но в `liveLinks` они не входят.
   const incident = input.links.filter(
-    (link) => link.source_id === centerId || link.target_id === centerId,
+    (link) =>
+      link.active === true &&
+      (link.source_id === centerId || link.target_id === centerId),
   );
   const byLinkId = new Map(incident.map((link) => [link.id, link]));
   // Строки карточки приходят уже проверенными `isLinkPropertyRow` (graph-tab):
@@ -507,10 +524,11 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
     }
   });
 
-  // 2. Рёбра корзины и неактивные не приходят в значениях свойства
-  // (сервер отдаёт только active = 1 AND marked_for_deletion = 0), но граф их
-  // показывает. Достаиваем их к строке по уникальной паре (тип связи, сторона)
-  // — так метка корзины остаётся у своего свойства и может попасть в шарик.
+  // 2. Рёбра из корзины не приходят в значениях свойства (сервер отдаёт только
+  // active = 1 AND marked_for_deletion = 0), но граф их показывает. Достаиваем
+  // их к строке по уникальной паре (тип связи, сторона) — так метка корзины
+  // остаётся у своего свойства и может попасть в шарик. Неактивные рёбра сюда
+  // не доходят: `incident` их уже отбросил, как карточка скрывает по умолчанию.
   const rowByPair = new Map<string, number>();
   rows.forEach((row, index) => {
     const key = pairKey(row.link_type_id, row.direction);
@@ -551,7 +569,7 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
     if (links.length === 0) continue;
     const structural = row.link_type_id === null;
     const key = `${row.property_id}|${row.direction}`;
-    const liveLinks = links.filter((link) => !isTrashedEdge(link)).length;
+    const liveLinks = links.filter(isLiveLink).length;
     const labelBase =
       row.property_name.trim() !== ''
         ? row.property_name.trim()
@@ -578,7 +596,7 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
     const [linkTypeRaw, directionRaw] = key.split('|');
     const linkTypeId = linkTypeRaw === '' ? null : linkTypeRaw!;
     const direction: GraphSide = directionRaw === 'in' ? 'in' : 'out';
-    const liveLinks = links.filter((link) => !isTrashedEdge(link)).length;
+    const liveLinks = links.filter(isLiveLink).length;
     const labelBase = typeSideLabel(typeById, linkTypeId, direction) || untypedLinkLabel();
     drafts.push(
       draftOf(

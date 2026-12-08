@@ -27,6 +27,7 @@ import {
   type EditorContext,
   type TabPaneLifecycle,
 } from './editor.js';
+import { createGraphReloadCoalescer } from './graph-reload-coalescer.js';
 import { buildMiniGraph, readMiniGraphView, type MiniGraphView } from './mini-graph.js';
 import {
   collectAllPages,
@@ -42,12 +43,6 @@ import { t } from '../lib/i18n.js';
 const RESOLVE_BATCH = 100;
 /** Размер страницы `thoughts.neighborsPage` при полной загрузке соседей. */
 const NEIGHBOUR_PAGE = 200;
-/**
- * Окно коалесценции пересборки по realtime-событиям, мс. Одно изменение
- * свойства-связи приходит ДВУМЯ событиями (`property-value.*` и его проекция
- * `link.*`) — панель должна пересобраться один раз, а не два.
- */
-const RELOAD_COALESCE_MS = 50;
 
 /**
  * Состояние открытой панели «Граф» (одна на редактор): центр, снимок рёбер,
@@ -96,26 +91,21 @@ function collapsedKeysFor(ownerId: string): Set<string> {
   return keys;
 }
 
-/** Отложенная коалесцированная пересборка текущей панели. */
-let pendingReload: { state: GraphPaneState; timer: ReturnType<typeof setTimeout> } | null = null;
+/**
+ * Отложенная пересборка открытой панели: пачка `property-value.*` + `link.*`
+ * в окне 50 мс даёт один пересчёт (T1 DoD). Сама коалесценция — в
+ * `graph-reload-coalescer.ts`, чтобы её поведение держал обычный тест.
+ */
+const graphReload = createGraphReloadCoalescer<GraphPaneState>();
 
 /** Схлопывает пачку realtime-событий в одну пересборку панели. */
 function scheduleReload(state: GraphPaneState): void {
-  if (pendingReload !== null && pendingReload.state === state) return;
-  if (pendingReload !== null) clearTimeout(pendingReload.timer);
-  const timer = setTimeout(() => {
-    if (pendingReload !== null && pendingReload.timer === timer) pendingReload = null;
-    state.reload();
-  }, RELOAD_COALESCE_MS);
-  pendingReload = { state, timer };
+  graphReload.schedule(state, state.reload);
 }
 
 /** Снимает отложенную пересборку панели (панель уничтожена/пересобрана). */
 function cancelScheduledReload(state: GraphPaneState): void {
-  if (pendingReload !== null && pendingReload.state === state) {
-    clearTimeout(pendingReload.timer);
-    pendingReload = null;
-  }
+  graphReload.cancel(state);
 }
 
 let wired = false;

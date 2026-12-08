@@ -483,7 +483,7 @@ describe('mini-graph-model — шарики по строкам свойств �
     assert.deepEqual(labels, ['связано с (входящие)', 'связано с (исходящие)']);
   });
 
-  it('рёбра корзины и неактивные достаиваются к строке по (тип, сторона)', () => {
+  it('рёбра из корзины достаиваются к строке по (тип, сторона)', () => {
     // Значения строки приходят только для живых рёбер; помеченное ребро в
     // корзине сервер не отдаёт, но граф его показывает — оно должно попасть
     // в свою строку, а не в fallback.
@@ -503,6 +503,44 @@ describe('mini-graph-model — шарики по строкам свойств �
     assert.equal(model.balls[0]!.liveLinks, 2);
     assert.equal(model.balls[0]!.trashedLinks, 1);
     assert.equal(model.groups.filter((group) => group.fallback).length, 0);
+    assert.equal(model.coverage.ok, true);
+  });
+
+  it('1 активная + 1 неактивная связь — линия, не шарик; неактивная исключена', () => {
+    // Живая связь = `active === true` и не в корзине (постановка T1, круг 2).
+    // Неактивную связь карточка скрывает по умолчанию, поэтому модель её не
+    // показывает и не считает в пороге шарика; остаётся одна живая — линия.
+    const active = link({ id: 'active', type_id: type.id });
+    const inactive = link({
+      id: 'inactive',
+      target_id: THIRD,
+      type_id: type.id,
+      active: false,
+    });
+    const model = build({
+      properties: [
+        propRow({
+          property_id: 'p-mixed',
+          link_type_id: type.id,
+          link_ids: [active.id, inactive.id],
+        }),
+      ],
+      links: [active, inactive],
+      linkTypes: [type],
+    });
+    assert.equal(model.balls.length, 0, 'одна живая связь не образует шарик');
+    assert.equal(model.groups.length, 1);
+    assert.equal(model.groups[0]!.kind, 'single');
+    assert.equal(model.groups[0]!.liveLinks, 1);
+    assert.deepEqual(
+      model.groups[0]!.links.map((item) => item.id),
+      ['active'],
+      'неактивная связь в модель не попадает',
+    );
+    assert.equal(model.lines.length, 1);
+    assert.equal(model.lines[0]!.thoughtId, OTHER);
+    assert.equal(model.stats.neighbours, 1, 'мысль неактивной связи не в счётчике');
+    assert.equal(model.coverage.total, 1, 'покрытие считает только показанные живые рёбра');
     assert.equal(model.coverage.ok, true);
   });
 
@@ -604,6 +642,42 @@ describe('mini-graph-model — шарики по строкам свойств �
     assert.equal(
       ballTooltip(collapsed.balls[0]!),
       'Шарик «Связи»: мыслей — 2, связей — 3. Нажмите, чтобы свернуть или развернуть.',
+    );
+  });
+
+  it('подсказка свёрнутого шарика показывает скрытых, а не всех (частично видимая мысль)', () => {
+    // Свёрнутый C содержит X и OTHER, но X видна через развёрнутый E.
+    // Ветка `hiddenThoughtIds` даёт «мыслей — 1», ветка `thoughtIds` — «2»:
+    // тест различает их, а не сверяет одинаковое число.
+    const cLinks = [
+      link({ id: 'pc1', source_id: CENTER, target_id: 'X', type_id: type.id }),
+      link({ id: 'pc2', source_id: CENTER, target_id: OTHER, type_id: type.id }),
+    ];
+    const eLinks = [
+      link({ id: 'pe1', source_id: CENTER, target_id: 'X', type_id: type.id }),
+      link({ id: 'pe2', source_id: CENTER, target_id: THIRD, type_id: type.id }),
+    ];
+    const model = build({
+      properties: [
+        propRow({ property_id: 'p-c', property_name: 'C', link_type_id: type.id, link_ids: cLinks.map((l) => l.id) }),
+        propRow({ property_id: 'p-e', property_name: 'E', link_type_id: type.id, link_ids: eLinks.map((l) => l.id) }),
+      ],
+      links: [...cLinks, ...eLinks],
+      linkTypes: [type],
+      collapsed: new Set(['p-c|out']),
+    });
+    const ball = model.balls.find((group) => group.key === 'p-c|out')!;
+    assert.deepEqual(ball.thoughtIds, ['X', OTHER], 'все мысли шарика');
+    assert.deepEqual(ball.hiddenThoughtIds, [OTHER], 'X видна через развёрнутый E');
+    assert.equal(
+      ballTooltip(ball),
+      'Шарик «C»: мыслей — 1, связей — 2. Нажмите, чтобы свернуть или развернуть.',
+      'подсказка свёрнутого шарика считает скрытых, а не всех',
+    );
+    assert.notEqual(
+      ballTooltip(ball),
+      'Шарик «C»: мыслей — 2, связей — 2. Нажмите, чтобы свернуть или развернуть.',
+      'ветка thoughtIds не маскирует ветку hiddenThoughtIds',
     );
   });
 
