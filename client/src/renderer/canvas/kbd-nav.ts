@@ -582,9 +582,16 @@ function focusCursor(): void {
 let reorderQueue: Promise<void> = Promise.resolve();
 
 /** Alt+Up/Down: move the cursor thought one slot inside its zone —
- *  only in the parents/children zones and only while sorted `manual`. */
-function reorderCursor(delta: -1 | 1): Promise<void> {
-  const step = reorderQueue.then(() => reorderStep(delta));
+ *  only in the parents/children zones and only while sorted `manual`.
+ *
+ *  `runStep` — точка подмены для юнит-теста очереди (круг 3 задачи 921ddb1c):
+ *  прод-вызовы идут без него, тест проверяет сериализацию и путь сбоя, не
+ *  завязываясь на DOM и сеть. */
+export function reorderCursor(
+  delta: -1 | 1,
+  runStep: (delta: -1 | 1) => Promise<void> = reorderStep,
+): Promise<void> {
+  const step = reorderQueue.then(() => runStep(delta));
   // Сбой одного шага не заклинивает очередь: следующий считает порядок заново.
   reorderQueue = step.catch(() => undefined);
   return step;
