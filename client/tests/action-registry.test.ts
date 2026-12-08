@@ -32,7 +32,6 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { GLOBAL_CONTEXT_ID } from '../src/renderer/lib/keymap.js';
-import { chordInternals } from '../src/renderer/lib/keymap-chords.js';
 
 /** Глобальное действие-фикстура: клавиатурная команда приложения. */
 function globalDef(overrides: Partial<ActionDef> = {}): ActionDef {
@@ -157,39 +156,37 @@ describe('канонизация и жесты', () => {
     );
   });
 
-  it('code-формы клавиш диспетчера (Equal, Minus, Numpad*) принимаются моделью', () => {
-    // Блокер 1 повторной проверки c81342e0: code-форма физической клавиши —
-    // настоящая клавиша, даже если её токен не назван в `keyVariants`.
-    // Формы берутся из разборщика диспетчера (`codeVariants`), второй копии
-    // списка нет; синхронность детектора сторожа держит guard-keymap-registry.
+  it('реальные key- и code-формы клавиш принимаются: списка клавиш у модели нет', () => {
+    // ADR fc1f92c9: «настоящая клавиша» — знание диспетчера, модель его не
+    // дублирует. Любая каноническая строка законна, включая code-формы
+    // BrowserBack/Semicolon/BracketLeft/NumpadEnter, которые модель раньше
+    // ошибочно считала псевдо-сочетаниями (блокер 1 третьего круга c81342e0).
+    const realChords = [
+      'Ctrl+B',
+      'Ctrl+F24',
+      'Ctrl+ArrowUp',
+      'Ctrl+Space',
+      'Ctrl+Equal',
+      'Ctrl+Minus',
+      'Ctrl+NumpadAdd',
+      'Ctrl+NumpadSubtract',
+      'Ctrl+NumpadMultiply',
+      'Ctrl+NumpadDivide',
+      'Ctrl+NumpadEnter',
+      'Ctrl+BrowserBack',
+      'Ctrl+Semicolon',
+      'Ctrl+BracketLeft',
+      'Ctrl+KeyB',
+      'Ctrl+Digit8',
+    ];
     let index = 0;
-    for (const code of [
-      'Equal',
-      'Minus',
-      'NumpadAdd',
-      'NumpadSubtract',
-      'NumpadMultiply',
-      'NumpadDivide',
-    ]) {
-      for (const token of new Set([code, ...chordInternals.codeVariants(code)])) {
-        index += 1;
-        assert.doesNotThrow(
-          () =>
-            defineAction(
-              localDef({ id: `comment.code.${index}`, defaultChords: [`Ctrl+${token}`] }),
-            ),
-          `Ctrl+${token} (code ${code}) — настоящая клавиша, а не псевдо-сочетание`,
-        );
-      }
+    for (const chord of realChords) {
+      index += 1;
+      assert.doesNotThrow(
+        () => defineAction(localDef({ id: `comment.real.${index}`, defaultChords: [chord] })),
+        `${chord} — законное сочетание`,
+      );
     }
-    assert.throws(
-      () =>
-        defineAction(
-          localDef({ id: 'comment.code.unknown', defaultChords: ['Ctrl+BrowserBack'] }),
-        ),
-      /псевдо-сочетание/,
-      'токен вне code-форм диспетчера и именованных клавиш — псевдо-сочетание',
-    );
   });
 
   it('отвергает отсутствие поля, не-массив и дубли в наборе умолчаний', () => {
@@ -217,6 +214,37 @@ describe('канонизация и жесты', () => {
       /повторяется/,
       'эквивалентные формы клавиши — тоже дубль',
     );
+    // Блокер 2 третьего круга: code-форма и key-форма одной клавиши Numpad —
+    // одно нажатие, а не два разных сочетания (в любом порядке).
+    for (const [keyForm, codeForm] of [
+      ['Add', 'NumpadAdd'],
+      ['Subtract', 'NumpadSubtract'],
+      ['Multiply', 'NumpadMultiply'],
+      ['Divide', 'NumpadDivide'],
+    ]) {
+      assert.throws(
+        () =>
+          defineAction(
+            localDef({
+              id: `comment.dup.${keyForm}`,
+              defaultChords: [`Ctrl+${keyForm}`, `Ctrl+${codeForm}`],
+            }),
+          ),
+        /повторяется/,
+        `Ctrl+${keyForm} и Ctrl+${codeForm} — эквивалентные формы`,
+      );
+      assert.throws(
+        () =>
+          defineAction(
+            localDef({
+              id: `comment.dupReverse.${keyForm}`,
+              defaultChords: [`Ctrl+${codeForm}`, `Ctrl+${keyForm}`],
+            }),
+          ),
+        /повторяется/,
+        `обратный порядок Ctrl+${codeForm} → Ctrl+${keyForm} тоже дубль`,
+      );
+    }
   });
 
   it('жест без признака gesture отвергается как неразбираемое сочетание', () => {
@@ -226,14 +254,21 @@ describe('канонизация и жесты', () => {
     );
   });
 
-  it('псевдо-сочетания отвергаются с внятной ошибкой, а не принимаются молча', () => {
-    for (const pseudo of ['*', '—', 'None', '', 'Ctrl+*', 'Ctrl+—', 'Ctrl+None']) {
+  it('псевдо-сочетания — маркеры «сочетания нет»; формы с модификатором не разбираются моделью', () => {
+    for (const pseudo of ['*', '—', 'None', '']) {
       assert.throws(
         () => defineAction(localDef({ id: 'comment.pseudo', defaultChords: [pseudo] })),
         /псевдо-сочетание/,
-        `псевдо-сочетание "${pseudo}" не является клавишей`,
+        `маркер "псевдо-сочетание ${JSON.stringify(pseudo)}" отвергается`,
       );
     }
+    // Знание клавиш — у диспетчера (ADR fc1f92c9): модель не проверяет
+    // «настоящая ли клавиша», поэтому форма с модификатором проходит как
+    // каноническая строка, даже если диспетчер её не исполнит.
+    assert.doesNotThrow(
+      () => defineAction(localDef({ id: 'comment.pseudo.mod', defaultChords: ['Ctrl+None'] })),
+      'псевдо-сочетанием считается только сам маркер, не форма с модификатором',
+    );
   });
 
   it('жестовая привязка состоит только из модификаторов в каноническом порядке', () => {
@@ -441,6 +476,30 @@ describe('занятость сочетаний', () => {
     const conflicts = chordConflicts('comment-field');
     assert.equal(conflicts.length, 1);
     assert.deepEqual(conflicts[0]?.actions, ['comment.bulletList', 'comment.eighth']);
+  });
+
+  it('сравнивает key- и code-формы Numpad: Ctrl+Add и Ctrl+NumpadAdd — одно нажатие', () => {
+    // Блокер 2 третьего круга c81342e0: раньше эта пара считалась разными
+    // сочетаниями, и на одно нажатие приходилось две привязки.
+    for (const [keyForm, codeForm] of [
+      ['Add', 'NumpadAdd'],
+      ['Subtract', 'NumpadSubtract'],
+      ['Multiply', 'NumpadMultiply'],
+      ['Divide', 'NumpadDivide'],
+    ]) {
+      actionRegistryInternals.reset();
+      defineActions([
+        localDef({ id: 'comment.a', defaultChords: [`Ctrl+${keyForm}`] }),
+        localDef({ id: 'comment.b', defaultChords: [`Ctrl+${codeForm}`] }),
+      ]);
+      const conflicts = chordConflicts('comment-field');
+      assert.equal(conflicts.length, 1, `Ctrl+${keyForm}/${codeForm} — один конфликт`);
+      assert.deepEqual(conflicts[0]?.actions, ['comment.a', 'comment.b']);
+      assert.ok(
+        [`Ctrl+${keyForm}`, `Ctrl+${codeForm}`].includes(conflicts[0]!.chord),
+        `поле chord — одна из эквивалентных форм, получили ${conflicts[0]!.chord}`,
+      );
+    }
   });
 
   it('объединяет конфликт в группу из трёх действий', () => {

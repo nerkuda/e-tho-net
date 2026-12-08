@@ -47,7 +47,10 @@
  * фаза перехвата для расширенного диспетчера (задача acb882ac).
  *
  * Канонизация сочетаний не дублируется: используется {@link normalizeChord} и
- * {@link chordCandidates} диспетчера — одна семантика на весь клиент.
+ * {@link chordCandidates} диспетчера, эквивалентные формы — {@link chordEquivalents}
+ * (key- и code-формы разборщика) — одна семантика на весь клиент. Списка
+ * клавиш модель не держит: «настоящая клавиша» — забота диспетчера, реестр
+ * отвергает только маркеры «сочетания нет» (ADR `fc1f92c9`).
  *
  * **Контракт регистрации и чтения.**
  * - Повторная регистрация той же записи — идемпотентна; `enabled` — исключение:
@@ -255,68 +258,16 @@ function canonicalGestureChord(chord: string): string | null {
 }
 
 /**
- * Клавиши, которые клавиатура даёт самостоятельным токеном: именованные
- * клавиши и невдвинутые знаки; code-формы (`KeyB`, `Digit8`, `Equal`,
- * `NumpadAdd`) проверяет {@link isCodeKeyToken} по разборщику диспетчера.
- * Всё остальное (`*`, `—`, `None`, пустая строка) — псевдо-сочетание,
- * а не клавиша.
+ * Закрытый чёрный список маркеров «сочетания нет» — единственное, что модель
+ * реестра отвергает сверх каноничности набора. Список зафиксирован в ADR
+ * `fc1f92c9`: `*`, `—` (em dash), `None`, пустая строка. Модель НЕ держит
+ * списка клавиш: знание клавиатуры — у разборщика диспетчера
+ * (`lib/keymap-chords.ts`), поэтому любая строка, которую `normalizeChord`
+ * разбирает как сочетание, принимается — включая code-формы (`BrowserBack`,
+ * `Semicolon`, `BracketLeft`, `NumpadEnter`), которые модель раньше ошибочно
+ * считала псевдо-сочетаниями (блокер 1 третьего круга c81342e0).
  */
-const NAMED_KEY_TOKENS: ReadonlySet<string> = new Set([
-  'Space',
-  'Enter',
-  'Escape',
-  'Tab',
-  'Backspace',
-  'Delete',
-  'Insert',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'Add',
-  'Subtract',
-  'Multiply',
-  'Divide',
-  'ContextMenu',
-  'PrintScreen',
-  'Pause',
-  'ScrollLock',
-  'NumLock',
-  ...Array.from({ length: 24 }, (_, index) => `F${index + 1}`),
-]);
-
-/** Невдвинутые знаки клавиатуры: они же `KeyboardEvent.key` без Shift. */
-const SYMBOL_KEY_TOKENS: ReadonlySet<string> = new Set([
-  '-',
-  '=',
-  '[',
-  ']',
-  '\\',
-  ';',
-  "'",
-  ',',
-  '.',
-  '/',
-  '+',
-  '`',
-]);
-
-/**
- * Code-форма физической клавиши (`Equal`, `Minus`, `NumpadAdd`,
- * `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, `KeyB`, `Digit8`):
- * единственный источник — `codeVariants` разборщика `lib/keymap-chords.ts`.
- * Второй копии списка нет: предикат спрашивает тот же разборщик, которым
- * диспетчер исполняет сочетание, поэтому новая code-форма клавиатуры не
- * требует правки модели (блокер 1 повторной проверки задачи c81342e0).
- */
-function isCodeKeyToken(token: string): boolean {
-  const variants = chordInternals.codeVariants(token);
-  return variants.length > 1 && variants[0] === token;
-}
+const NO_CHORD_MARKERS: ReadonlySet<string> = new Set(['*', '—', 'None', '']);
 
 /**
  * Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+».
@@ -330,14 +281,26 @@ function chordKeyToken(chord: string): string {
   return key === '' ? '+' : key;
 }
 
-/** Настоящая ли клавиша в каноническом сочетании (а не псевдо-значение). */
-function isKeyboardKeyToken(chord: string): boolean {
-  const key = chordKeyToken(chord);
-  if (key === '') return false;
-  if (/^[A-Z0-9]$/.test(key)) return true;
-  if (isCodeKeyToken(key)) return true;
-  if (SYMBOL_KEY_TOKENS.has(key)) return true;
-  return NAMED_KEY_TOKENS.has(key);
+/**
+ * Эквивалентные формы сочетания для дублей, занятости и затенения: key-формы
+ * (`C`/`KeyC`, `8`/`Digit8`, `=`/`Equal`) и code-формы физической клавиши
+ * (`NumpadAdd`/`Add`, `NumpadSubtract`/`Subtract`, `NumpadMultiply`/`Multiply`,
+ * `NumpadDivide`/`Divide`). Источник — разборщик диспетчера:
+ * `chordCandidates` (key-формы) плюс `codeVariants` (code-формы), семантика
+ * `eventChordCandidates`. Одного нажатия не должно быть на двух привязках
+ * (блокер 2 третьего круга c81342e0).
+ */
+function chordEquivalents(chord: string): string[] {
+  const candidates = new Set(chordCandidates(chord));
+  const canonical = normalizeChord(chord);
+  if (canonical === null) return [...candidates];
+  const key = chordKeyToken(canonical);
+  if (key === '') return [...candidates];
+  const prefix = canonical.slice(0, canonical.length - key.length);
+  for (const variant of chordInternals.codeVariants(key)) {
+    if (variant !== '') candidates.add(prefix + variant);
+  }
+  return [...candidates];
 }
 
 /** Проверяет и нормализует набор умолчаний действия. */
@@ -364,6 +327,9 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
       resolved.push(chord);
       continue;
     }
+    if (NO_CHORD_MARKERS.has(chord)) {
+      throw invalid(id, `сочетание "${chord}" — псевдо-сочетание: маркер «сочетания нет»; действие без сочетания объявляется пустым defaultChords`); // i18n: technical — ошибка модели записи, не пользовательская строка
+    }
     const canonical = normalizeChord(chord);
     if (canonical === null) {
       // Модификатор-онли сочетание без признака жеста — это жестовая привязка
@@ -373,10 +339,7 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
     if (canonical !== chord) {
       throw invalid(id, `сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
-    if (!isKeyboardKeyToken(canonical)) {
-      throw invalid(id, `сочетание "${chord}" — псевдо-сочетание: "${chordKeyToken(canonical)}" не является клавишей (действие без сочетания объявляется пустым defaultChords)`); // i18n: technical — ошибка модели записи, не пользовательская строка
-    }
-    const candidates = chordCandidates(canonical);
+    const candidates = chordEquivalents(canonical);
     if (candidates.some((candidate) => seen.has(candidate))) {
       throw invalid(id, `сочетание "${chord}" повторяется в наборе умолчаний`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
@@ -613,7 +576,7 @@ export function actionsForScope(scope: ActionScope): readonly RegisteredAction[]
  * затенение, его считает диспетчер. Жестовые действия и модификатор-онли
  * сочетания в занятости не участвуют.
  *
- * Сочетания сравниваются по эквивалентным формам ({@link chordCandidates}):
+ * Сочетания сравниваются по эквивалентным формам ({@link chordEquivalents}):
  * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие. Результат не
  * зависит от порядка регистрации: записи отсортированы по сочетанию, действия
  * в записи — по идентификатору.
@@ -636,13 +599,14 @@ export function chordConflicts(
   for (const action of actionsForScope(scope)) {
     if (action.gesture) continue;
     for (const chord of chordsOf(action)) {
-      const candidates = chordCandidates(chord);
+      const candidates = chordEquivalents(chord);
       if (candidates.length === 0) continue;
       // Эквивалентные формы клавиши попадают в одну группу: `Ctrl+Shift+8` и
-      // `Ctrl+Shift+Digit8` — одно нажатие, а не два разных сочетания.
+      // `Ctrl+Shift+Digit8` — одно нажатие, а не два разных сочетания; то же
+      // для code-форм Numpad (`Ctrl+Add` ↔ `Ctrl+NumpadAdd`, блокер 2).
       let group = groups.find((known) =>
         known.chords.some((other) =>
-          chordCandidates(other).some((candidate) => candidates.includes(candidate)),
+          chordEquivalents(other).some((candidate) => candidates.includes(candidate)),
         ),
       );
       if (group === undefined) {
@@ -710,7 +674,7 @@ interface ChordForms {
 function chordFormsOf(chords: readonly string[]): ChordForms[] {
   const forms: ChordForms[] = [];
   for (const chord of chords) {
-    const candidates = chordCandidates(chord);
+    const candidates = chordEquivalents(chord);
     if (candidates.length === 0) continue;
     forms.push({ chord, candidates: new Set(candidates) });
   }

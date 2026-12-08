@@ -12,10 +12,14 @@
  *    класс — только у глобального действия. `defaultChords` может быть пустым
  *    массивом — это единственная форма объявления действия без клавиатурного
  *    сочетания (ADR `fc1f92c9`, задача `c81342e0`); пустой набор непустого
- *    действия не заменяет, псевдо-сочетания (`*`, `—`, `None`, пустая строка)
- *    отвергнуты, жест обязан состоять из одних модификаторов. Объявления
- *    групп и их регистрация ищутся по AST: закомментированный
- *    `// defineActions(...)` регистрацией не считается.
+ *    действия не заменяет, псевдо-сочетания — только закрытый чёрный список
+ *    маркеров `*`, `—`, `None`, пустая строка — отвергнуты. Списка клавиш
+ *    модель НЕ держит (единственный источник — разборщик диспетчера), поэтому
+ *    реальные key- и code-формы законны; эквивалентные формы одной клавиши
+ *    (`Add`/`NumpadAdd`, `8`/`Digit8`) в одном наборе — дубль, на одно нажатие
+ *    не должно приходиться две привязки. Жест обязан состоять из одних
+ *    модификаторов. Объявления групп и их регистрация ищутся по AST:
+ *    закомментированный `// defineActions(...)` регистрацией не считается.
  * 2. **id объявлен ровно в одной группе.** Повторная регистрация ТОЙ ЖЕ записи
  *    в реестре — законный no-op, поэтому копипаст записи в соседнюю группу
  *    моделью не ловится: он молча «переиспользует» id и размывает владельца.
@@ -75,7 +79,7 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { normalizeChord } from '../src/renderer/lib/keymap.js';
-import { chordInternals } from '../src/renderer/lib/keymap-chords.js';
+import { chordCandidates, chordInternals } from '../src/renderer/lib/keymap-chords.js';
 import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
@@ -198,89 +202,46 @@ function missingLocaleKeys(
 }
 
 /**
- * Клавиши-токены, которые клавиатура даёт самостоятельной клавишей: буквы,
- * цифры, невдвинутые знаки препинания и именованные клавиши. Code-формы
- * (`KeyB`, `Digit8`, `Equal`, `Minus`, `NumpadAdd`) детектор спрашивает у
- * разборщика диспетчера ({@link isCodeKeyToken}): второй копии списка нет,
- * поэтому новая code-форма клавиатуры не требует правки сторожа (блокер 1
- * повторной проверки c81342e0). Всё остальное (`*`, `—`, `None`, пустая
- * строка) — псевдо-сочетание.
+ * Закрытый чёрный список маркеров «сочетания нет» — единственное, что модель
+ * реестра отвергает сверх каноничности (ADR `fc1f92c9`). Списка клавиш у
+ * модели НЕТ: знание клавиатуры — у разборщика диспетчера, поэтому реальные
+ * key- и code-формы (`BrowserBack`, `Semicolon`, `BracketLeft`, `NumpadEnter`,
+ * `Equal`, `NumpadAdd`) законны и детектором не отвергаются (блокер 1
+ * третьего круга c81342e0).
  */
-const NAMED_KEY_TOKENS: ReadonlySet<string> = new Set([
-  'Space',
-  'Enter',
-  'Escape',
-  'Tab',
-  'Backspace',
-  'Delete',
-  'Insert',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-  'ArrowUp',
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'Add',
-  'Subtract',
-  'Multiply',
-  'Divide',
-  'ContextMenu',
-  'PrintScreen',
-  'Pause',
-  'ScrollLock',
-  'NumLock',
-  ...Array.from({ length: 24 }, (_, index) => `F${index + 1}`),
-]);
+const NO_CHORD_MARKERS: ReadonlySet<string> = new Set(['*', '—', 'None', '']);
 
-const SYMBOL_KEY_TOKENS: ReadonlySet<string> = new Set([
-  '-',
-  '=',
-  '[',
-  ']',
-  '\\',
-  ';',
-  "'",
-  ',',
-  '.',
-  '/',
-  '+',
-  '`',
-]);
-
-/** Code-форма физической клавиши: единственный источник — `codeVariants`. */
-function isCodeKeyToken(token: string): boolean {
-  const variants = chordInternals.codeVariants(token);
-  return variants.length > 1 && variants[0] === token;
-}
-
-/** Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+». */
-function chordKeyToken(chord: string): string {
-  const parts = chord.split('+');
-  let key = parts.pop() ?? '';
-  if (key === '' && parts.length > 0) key = '+';
-  return key;
-}
-
-/** Является ли сочетание настоящей клавишей, а не псевдо-значением. */
-function isKeyboardChord(chord: string): boolean {
-  if (chord === '') return false;
-  const key = chordKeyToken(chord);
-  if (key === '') return false;
-  if (/^[A-Z0-9]$/.test(key)) return true;
-  if (isCodeKeyToken(key)) return true;
-  if (SYMBOL_KEY_TOKENS.has(key)) return true;
-  return NAMED_KEY_TOKENS.has(key);
+/**
+ * Эквивалентные формы сочетания для проверки дублей: key-формы (`C`/`KeyC`,
+ * `8`/`Digit8`) и code-формы физической клавиши (`NumpadAdd`/`Add`). Детектор
+ * сторожа не импортирует `chordEquivalents` модели (независимость самопроверки),
+ * но и списка клавиш не держит: формы берутся из разборщика диспетчера —
+ * `chordCandidates` плюс `codeVariants`, семантика `eventChordCandidates`
+ * (блокер 2 третьего круга c81342e0).
+ */
+function equivalentForms(chord: string): string[] {
+  const candidates = new Set(chordCandidates(chord));
+  const canonical = normalizeChord(chord);
+  if (canonical === null) return [...candidates];
+  const plus = canonical.lastIndexOf('+');
+  const key = canonical.slice(plus + 1);
+  if (key === '') return [...candidates];
+  const prefix = canonical.slice(0, plus + 1);
+  for (const variant of chordInternals.codeVariants(key)) {
+    if (variant !== '') candidates.add(prefix + variant);
+  }
+  return [...candidates];
 }
 
 /**
  * Нарушения модели сочетаний у набора записей. Пустой `defaultChords` у
  * не-жестового действия — законное объявление «сочетания нет», поэтому
- * нарушением не является; непустой обязан быть каноническим и настоящими
- * клавишами; жест обязан состоять только из модификаторов. `undefined`/не-массив
- * модель реестра отвергает регистрацией — сторож видит только принятые записи,
- * но проверяет и форму, чтобы фикстуры «должно краснить» были честными.
+ * нарушением не является; непустой обязан быть каноническим; маркеры
+ * «сочетания нет» (`*`, `—`, `None`, пустая строка) отвергаются; жест обязан
+ * состоять только из модификаторов; эквивалентные формы одной клавиши в одном
+ * наборе — дубль. `undefined`/не-массив модель реестра отвергает регистрацией —
+ * сторож видит только принятые записи, но проверяет и форму, чтобы фикстуры
+ * «должно краснить» были честными.
  */
 function chordModelProblems(
   actions: ReadonlyArray<{
@@ -308,7 +269,12 @@ function chordModelProblems(
       }
       continue;
     }
+    const seen = new Set<string>();
     for (const chord of chords as readonly string[]) {
+      if (NO_CHORD_MARKERS.has(chord)) {
+        problems.push(`${action.id}: псевдо-сочетание "${chord}" — маркер «сочетания нет»`);
+        continue;
+      }
       const canonical = normalizeChord(chord);
       if (canonical === null) {
         problems.push(`${action.id}: псевдо-сочетание "${chord}"`);
@@ -316,11 +282,14 @@ function chordModelProblems(
       }
       if (canonical !== chord) {
         problems.push(`${action.id}: сочетание "${chord}" не канонично (ждали "${canonical}")`);
+      }
+      const forms = equivalentForms(canonical);
+      const duplicate = forms.find((form) => seen.has(form));
+      if (duplicate !== undefined) {
+        problems.push(`${action.id}: сочетание "${chord}" повторяется (эквивалент "${duplicate}")`);
         continue;
       }
-      if (!isKeyboardChord(chord)) {
-        problems.push(`${action.id}: псевдо-сочетание "${chord}"`);
-      }
+      for (const form of forms) seen.add(form);
     }
   }
   return problems;
@@ -356,8 +325,21 @@ const MODEL_CASES: readonly ModelCase[] = [
     expected: [],
   },
   {
-    name: 'code-форма клавиши диспетчера',
+    name: 'code-формы клавиш диспетчера',
     action: { id: 'probe.code', defaultChords: ['Ctrl+Equal', 'Ctrl+NumpadAdd'] },
+    expected: [],
+  },
+  {
+    name: 'реальные key- и code-формы клавиш',
+    action: {
+      id: 'probe.realKeys',
+      defaultChords: [
+        'Ctrl+BrowserBack',
+        'Ctrl+Semicolon',
+        'Ctrl+BracketLeft',
+        'Ctrl+NumpadEnter',
+      ],
+    },
     expected: [],
   },
   {
@@ -381,14 +363,14 @@ const MODEL_CASES: readonly ModelCase[] = [
     expected: [/псевдо-сочетание/],
   },
   {
-    name: 'псевдо-сочетание вне code-форм диспетчера',
-    action: { id: 'probe.browserBack', defaultChords: ['Ctrl+BrowserBack'] },
-    expected: [/псевдо-сочетание/],
-  },
-  {
     name: 'пустая строка вместо сочетания',
     action: { id: 'probe.empty', defaultChords: [''] },
     expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'эквивалентные ключи Numpad в одном наборе',
+    action: { id: 'probe.dupNumpad', defaultChords: ['Ctrl+Add', 'Ctrl+NumpadAdd'] },
+    expected: [/повторяется/],
   },
   {
     name: 'неканоническое сочетание',
@@ -419,13 +401,14 @@ const MODEL_CASES: readonly ModelCase[] = [
 const MODEL_CASE_LINE: readonly string[] = [
   'действие без сочетания',
   'непустой канонический набор',
-  'code-форма клавиши диспетчера',
+  'code-формы клавиш диспетчера',
+  'реальные key- и code-формы клавиш',
   'жест из модификаторов',
   'псевдо-сочетание «*»',
   'псевдо-сочетание «—»',
   'псевдо-сочетание «None»',
-  'псевдо-сочетание вне code-форм диспетчера',
   'пустая строка вместо сочетания',
+  'эквивалентные ключи Numpad в одном наборе',
   'неканоническое сочетание',
   'не-массив вместо набора',
   'жест с клавишей',
@@ -689,26 +672,43 @@ describe('guard: записи реестра действий', () => {
     }
   });
 
-  it('детектор модели и модель реестра согласны на code-формах диспетчера', () => {
-    // Синхронность со списком code-форм: источник — `codeVariants`
-    // `lib/keymap-chords.ts`, второй копии нет. Для каждого токена, который
-    // разборщик даёт как альтернативу physical code, детектор обязан считать
-    // сочетание настоящей клавишей, а модель — принять запись.
-    const codes = ['Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide'];
-    const tokens = new Set<string>();
-    for (const code of codes) for (const token of chordInternals.codeVariants(code)) tokens.add(token);
-    assert.ok(tokens.size > codes.length, 'разборщик даёт альтернативные токены клавиш');
+  it('детектор модели и модель реестра согласны: реальные клавиши законны, маркеры отвергнуты', () => {
+    // Модель НЕ держит списка клавиш (ADR fc1f92c9): любая каноническая строка,
+    // которую разбирает normalizeChord, принимается — включая code-формы
+    // BrowserBack/Semicolon/BracketLeft/NumpadEnter, которые раньше ошибочно
+    // считались псевдо-сочетаниями (блокер 1 третьего круга c81342e0).
+    const realKeys = [
+      'Ctrl+B',
+      'Ctrl+F24',
+      'Ctrl+ArrowUp',
+      'Ctrl+Space',
+      'Ctrl+Equal',
+      'Ctrl+Minus',
+      'Ctrl+NumpadAdd',
+      'Ctrl+NumpadSubtract',
+      'Ctrl+NumpadMultiply',
+      'Ctrl+NumpadDivide',
+      'Ctrl+NumpadEnter',
+      'Ctrl+BrowserBack',
+      'Ctrl+Semicolon',
+      'Ctrl+BracketLeft',
+      'Ctrl+KeyB',
+      'Ctrl+Digit8',
+    ];
     actionRegistryInternals.reset();
     let index = 0;
-    for (const token of tokens) {
-      const chord = `Ctrl+${token}`;
-      assert.equal(isKeyboardChord(chord), true, `${chord}: детектор видит настоящую клавишу`);
+    for (const chord of realKeys) {
+      assert.deepEqual(
+        chordModelProblems([{ id: 'probe.real', defaultChords: [chord] }]),
+        [],
+        `${chord}: детектор видит законное сочетание`,
+      );
       index += 1;
       assert.doesNotThrow(
         () =>
           defineActions([
             {
-              id: `probe.code.${index}`,
+              id: `probe.real.${index}`,
               titleKey: 'action.scope.global',
               scopeTitleKey: 'action.scope.global',
               scope: GLOBAL_ACTION_SCOPE,
@@ -719,35 +719,76 @@ describe('guard: записи реестра действий', () => {
         `${chord}: модель принимает запись`,
       );
     }
-    // Обратная сторона: токен вне code-форм — псевдо-сочетание для обоих.
+    // Маркеры «нет сочетания» — единственное, что отвергают оба.
     actionRegistryInternals.reset();
-    assert.equal(isKeyboardChord('Ctrl+BrowserBack'), false, 'BrowserBack — не code-форма диспетчера');
-    assert.throws(
-      () =>
-        defineActions([
-          {
-            id: 'probe.code.unknown',
-            titleKey: 'action.scope.global',
-            scopeTitleKey: 'action.scope.global',
-            scope: GLOBAL_ACTION_SCOPE,
-            class: 'navigation',
-            defaultChords: ['Ctrl+BrowserBack'],
-          },
-        ]),
-      /псевдо-сочетание/,
-      'модель отвергает токен вне code-форм',
-    );
+    let markerIndex = 0;
+    for (const marker of NO_CHORD_MARKERS) {
+      markerIndex += 1;
+      assert.equal(
+        chordModelProblems([{ id: 'probe.marker', defaultChords: [marker] }]).length,
+        1,
+        `${JSON.stringify(marker)}: детектор красный`,
+      );
+      assert.throws(
+        () =>
+          defineActions([
+            {
+              id: `probe.marker.${markerIndex}`,
+              titleKey: 'action.scope.global',
+              scopeTitleKey: 'action.scope.global',
+              scope: GLOBAL_ACTION_SCOPE,
+              class: 'navigation',
+              defaultChords: [marker],
+            },
+          ]),
+        /псевдо-сочетание/,
+        `${JSON.stringify(marker)}: модель отвергает маркер`,
+      );
+    }
+    // Эквивалентные key- и code-формы одной клавиши — дубль для обоих:
+    // сломанный `chordEquivalents` модели или `equivalentForms` детектора
+    // обязан покраснить этот тест (блокер 2 третьего круга c81342e0).
+    actionRegistryInternals.reset();
+    for (const [keyForm, codeForm] of [
+      ['Add', 'NumpadAdd'],
+      ['Subtract', 'NumpadSubtract'],
+      ['Multiply', 'NumpadMultiply'],
+      ['Divide', 'NumpadDivide'],
+    ]) {
+      const problems = chordModelProblems([
+        { id: 'probe.dup', defaultChords: [`Ctrl+${keyForm}`, `Ctrl+${codeForm}`] },
+      ]);
+      assert.equal(problems.length, 1, `${keyForm}/${codeForm}: детектор видит дубль`);
+      assert.match(problems[0]!, /повторяется/, `${keyForm}/${codeForm}: ${problems[0]}`);
+      assert.throws(
+        () =>
+          defineActions([
+            {
+              id: `probe.dup.${keyForm}`,
+              titleKey: 'action.scope.global',
+              scopeTitleKey: 'action.scope.global',
+              scope: GLOBAL_ACTION_SCOPE,
+              class: 'navigation',
+              defaultChords: [`Ctrl+${keyForm}`, `Ctrl+${codeForm}`],
+            },
+          ]),
+        /повторяется/,
+        `${keyForm}/${codeForm}: модель отвергает эквивалентный дубль`,
+      );
+    }
   });
 
-  it('линии включения не пусты: каждая группа записей и таблица клавиш содержат данные', () => {
+  it('линии включения не пусты: каждая группа записей и таблица кейсов содержат данные', () => {
     // «Линия пуста — красный»: удаление всех записей группы или опорожнение
-    // таблицы клавиш не должно выглядеть как «так и было».
+    // таблицы кейсов не должно выглядеть как «так и было».
     assert.ok(ACTION_GROUPS.length > 0, 'список групп записей не пуст');
     for (const [name, defs] of ACTION_GROUPS) {
       assert.ok(defs.length > 0, `группа ${name} не пуста`);
     }
-    assert.ok(NAMED_KEY_TOKENS.size > 0, 'таблица именованных клавиш не пуста');
-    assert.ok(SYMBOL_KEY_TOKENS.size > 0, 'таблица символьных клавиш не пуста');
+    assert.ok(NO_CHORD_MARKERS.size > 0, 'чёрный список маркеров не пуст');
+    for (const marker of ['*', '—', 'None', '']) {
+      assert.ok(NO_CHORD_MARKERS.has(marker), `маркер ${JSON.stringify(marker)} в чёрном списке`);
+    }
     assert.ok(MODEL_CASE_LINE.length > 0, 'линия кейсов модели не пуста');
     assert.equal(
       MODEL_CASE_LINE.length,
@@ -761,14 +802,6 @@ describe('guard: записи реестра действий', () => {
     assert.ok(
       MODEL_CASES.some((testCase) => testCase.expected.length > 0),
       'в таблице есть негатив: нарушение должно краснить',
-    );
-    assert.ok(
-      isKeyboardChord('Ctrl+B') && !isKeyboardChord('*') && !isKeyboardChord('None'),
-      'детектор клавиши различает настоящую клавишу и псевдо-значение',
-    );
-    assert.ok(
-      isKeyboardChord('Ctrl+Equal') && isKeyboardChord('Ctrl+NumpadAdd'),
-      'детектор видит code-формы клавиш диспетчера',
     );
   });
 
