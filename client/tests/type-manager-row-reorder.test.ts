@@ -110,21 +110,22 @@ describe('редактор типа на row-reorder — убрать ▲/▼ (1
 });
 
 /**
- * Enter на Tab-стопе строки привязок (ошибка e13a6c24, регресс 0854ecb1).
+ * Tab-стоп строки привязок (ошибка e13a6c24, регресс 0854ecb1; работа 0d842b67).
  *
  * Строка таблицы привязок — контейнер каретки по требованию 6136196f: тело
  * таблицы — одна остановка Tab, у текущей строки стопом служит ячейка имени
- * (`nameCell.tabIndex = 0`). Пока адаптер не объявлял `targetOf`, ядро списка
- * не знало, что стоп принадлежит строке: `[tabindex]`-ячейка попадала под
- * правило «вложенный контрол владеет Enter», и активация строки (переход в
- * редактор значения «По умолчанию») не срабатывала вовсе.
+ * (`targetOf`). Пока адаптер не объявлял `targetOf`, ядро списка не знало, что
+ * стоп принадлежит строке: `[tabindex]`-ячейка попадала под правило «вложенный
+ * контрол владеет Enter», и активация строки (переход в редактор значения «По
+ * умолчанию») не срабатывала вовсе. Режим `roving: false` (второй способ
+ * обхода таблицы по Tab) отклонён заказчиком: таблица живёт в roving.
  *
- * DOM-поведение доказывает сценарий стенда
- * `ui-probe.1425457f-type-binding-order` (шаг enter-focused-default-editor);
- * здесь — связка потребителя: стоп строки объявлен навигации.
+ * DOM-поведение доказывают сценарии стенда `ui-probe.1425457f-type-binding-order`,
+ * `ui-probe.53ad43c1-type-binding-tab-io` и
+ * `ui-probe.75ebf27a-type-binding-value-delete-long`; здесь — связка потребителя.
  */
 describe('редактор типа: Tab-стоп строки привязки объявлен навигации (e13a6c24)', () => {
-  it('own-таблица передаёт targetOf с ячейкой имени и выключает roving', () => {
+  it('own-таблица передаёт targetOf с ячейкой имени и не выключает roving', () => {
     const adapter = /ownNav = createListNav<DraftProperty>\(ownScroll, \{([\s\S]*?)\n {2}\}\);/.exec(
       TYPE_MANAGER,
     );
@@ -134,10 +135,79 @@ describe('редактор типа: Tab-стоп строки привязки 
       /targetOf:\s*\(row\)\s*=>\s*ownRowNodes\.get\(row\.id\)\?\.nameCell\s*\?\?\s*null/,
       'Tab-стоп строки — ячейка имени: ядро отличает его от вложенного контрола',
     );
-    assert.match(
+    assert.doesNotMatch(
       adapter[1] ?? '',
-      /roving:\s*false/,
-      'Tab-обход таблицы не переключается на roving: кнопки и редакторы строки остаются в Tab',
+      /roving\s*:\s*false/,
+      'roving не выключен: таблица — одна остановка Tab (требование 6136196f)',
+    );
+  });
+});
+
+/**
+ * Клавиатурный маршрут таблицы привязок (работа 0d842b67, версия 0.17.2):
+ * меню строки из фасада списка (`onMenu`), действия ✎/✕ в общем словаре
+ * порядка, отмена правки значения по Esc через шов диалога и каретка на
+ * соседней строке после удаления. DOM-поведение — сценарии стенда.
+ */
+describe('редактор типа: меню строки и каретка с клавиатуры (0d842b67)', () => {
+  it('меню строки открывает фасад списка; словарь порядка получает ✎/✕', () => {
+    assert.match(TYPE_MANAGER, /onMenu:\s*\(row\)\s*=>/, 'Menu/Shift+F10 ведёт в onMenu');
+    const items = /rowReorderMenuItems\(\{([\s\S]*?)\}\);/.exec(TYPE_MANAGER);
+    assert.ok(items !== null, 'пункты меню собирает общий словарь порядка');
+    assert.match(items[1] ?? '', /onEdit:/, 'пункт ✎ (правка привязки)');
+    assert.match(items[1] ?? '', /onRemove:/, 'пункт ✕ (удаление привязки)');
+    assert.match(items[1] ?? '', /typeManager\.menu\.editBinding/, 'подпись ✎ из словаря');
+    assert.match(items[1] ?? '', /typeManager\.menu\.removeBinding/, 'подпись ✕ из словаря');
+  });
+
+  it('Esc в редакторе значения отменяет правку через шов диалога', () => {
+    assert.match(
+      TYPE_MANAGER,
+      /onEscape:\s*\(\)\s*=>\s*props\.cancelBindingEdit\(\)/,
+      'Escape диалога отдан таблице привязок: иначе Esc закрыл бы редактор типа',
+    );
+    assert.match(
+      TYPE_MANAGER,
+      /cancelBindingEdit\(\):\s*boolean/,
+      'шов отмены объявлен',
+    );
+    assert.match(
+      TYPE_MANAGER,
+      /defaultCell\.contains\(/,
+      'отмена срабатывает только из редактора колонки «По умолчанию»',
+    );
+    assert.match(
+      TYPE_MANAGER,
+      /pendingDefaultCancel = \{ propertyId: row\.property_id, value: draftEntry\?\.value \}/,
+      'значение черновика до правки запоминается для отмены',
+    );
+    assert.match(
+      TYPE_MANAGER,
+      /pendingDefaultCancel\.propertyId === opts\.propertyId/,
+      'blur-коммит снятой ячейки не принимается после отмены',
+    );
+    assert.match(
+      TYPE_MANAGER,
+      /queueMicrotask\(\(\) => \{/,
+      'значение и каретка возвращаются микрозадачей после blur-коммита',
+    );
+  });
+
+  it('после удаления каретка — на соседней строке; Tab-стопы ведёт фасад', () => {
+    assert.match(
+      TYPE_MANAGER,
+      /const neighbour = ownDraft\[index \+ 1\] \?\? ownDraft\[index - 1\]/,
+      'сосед для каретки: строка ниже, иначе выше',
+    );
+    assert.match(
+      TYPE_MANAGER,
+      /setCurrent\(neighbour, \{ activate: true, focus: true, reveal: true \}\)/,
+      'каретка и фокус переезжают на соседа',
+    );
+    assert.doesNotMatch(
+      TYPE_MANAGER,
+      /nameCell\.tabIndex\s*=/,
+      'ручных Tab-стопов в потребителе нет — их ставит lib/ui/list',
     );
   });
 });

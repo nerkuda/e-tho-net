@@ -254,6 +254,10 @@ export {
 } from './nav-core.js';
 export type { NavAction, NavKeyModifiers, NavIndexOptions } from './nav-core.js';
 
+// Порядок обхода Tab (работа 0d842b67): общий список табулируемых остановок и
+// ближайшая остановка за пределами контейнера — для каркаса диалога и roving-списка.
+export { collectFocusables, isFocusableNode, tabStopOutside } from './tab-order.js';
+
 // Мост «поле поиска → навигация списка» (ошибка 58981cf5, стандарт b6b2821d):
 // ↑/↓/Enter из первой строки поиска исполняет штатный обработчик списка.
 // Второго разбора клавиш не заводить — правила остаются в nav-core/фасадах.

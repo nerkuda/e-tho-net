@@ -1,0 +1,238 @@
+{
+  "name": "53ad43c1-type-binding-tab-io",
+  "description": "Привязки: Tab-вход/выход (сценарий 53ad43c1, работа 0d842b67). Таблица собственных привязок редактора типа — одна остановка Tab: Tab с кнопки «Добавить свойство» входит на первую строку (не на корень), Shift+Tab и Tab уводят наружу, повторный вход — на текущую строку, ↑/↓ двигают каретку вместе с tabindex. Пустая таблица Tab не задерживает. Подписи берутся из словаря texts (ru/en).",
+  "timeout": 120000,
+  "texts": {
+    "netMenuThoughtTypes": { "ru": "Типы мыслей", "en": "Thought types" },
+    "cancel": { "ru": "Отмена", "en": "Cancel" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "open-network-again",
+      "probe": "(() => { const item=document.querySelector('.networks-list .network-item'); if(item !== null) item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "seed-types",
+      "probe": "(async () => { const nid='{{networkId}}'; const mk=async (name, count) => { const type=await window.etn.types.createThoughtType(nid,{ name }); const ids=[]; for (let i=0;i<count;i+=1) { const p=await window.etn.propertyRegistry.create(nid,{ name:name+' P'+(i+1), value_type:'text' }); const b=await window.etn.types.createTypeProperty(nid,'thought_type',type.id,{ mode:'attach', property_id:p.id, required:false, position:undefined }); ids.push(b.id); } return { typeId:type.id, ids }; }; const filled=await mk('Tab Type A', 3); const empty=await mk('Tab Type Empty', 0); window.__tabio={ filled, empty }; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-net-menu",
+      "expect": "ok",
+      "probe": "(() => { const list=[...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const b=list[list.length-1]; if(b===undefined) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "menu-visible",
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "open-thought-types",
+      "expect": "ok",
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').includes('{{text:netMenuThoughtTypes}}')); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "catalogue-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.ui-tree-row').length > 0"
+    },
+    {
+      "name": "mark-filled-row",
+      "expect": "ok",
+      "probe": "(() => { const row=[...document.querySelectorAll('.ui-tree-row')].find((r)=>(r.textContent||'').includes('Tab Type A')); if(!row) return 'no-row'; row.setAttribute('data-tabio-row','filled'); return 'ok'; })()"
+    },
+    {
+      "name": "open-filled-editor",
+      "click": {
+        "selector": "[data-tabio-row=\"filled\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "filled-editor-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length >= 2"
+    },
+    {
+      "name": "open-properties-tab",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const list=[...(top?.querySelectorAll('.ui-tablist button') ?? [])]; const b=list[1]; if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "three-binding-rows",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.te-split tr[data-row-id]').length === 3"
+    },
+    {
+      "name": "install-helpers",
+      "expect": "ok",
+      "probe": "(() => { window.__tabio.ui={ top:()=>[...document.querySelectorAll('.dialog-backdrop')].pop(), own:()=>[...document.querySelectorAll('.te-split .admin-table-wrap')].pop(), rows:()=>[...(window.__tabio.ui.top()?.querySelectorAll('.te-split tr[data-row-id]') ?? [])], cell:(n)=>window.__tabio.ui.rows()[n]?.querySelector('td'), current:()=>window.__tabio.ui.top()?.querySelector('.te-split tr.prop-row-current')?.getAttribute('data-row-id') ?? null, add:()=>window.__tabio.ui.top()?.querySelector('.te-split-add button') ?? null }; return 'ok'; })()"
+    },
+    {
+      "name": "focus-add-button",
+      "probe": "(() => { const b=window.__tabio.ui.add(); if(!b) return 'no-button'; b.focus(); return document.activeElement === b ? 'ok' : 'focus-failed'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-enters-first-row",
+      "key": "Tab"
+    },
+    {
+      "name": "focus-on-first-row",
+      "probe": "(() => { const rows=window.__tabio.ui.rows(); const first=rows[0]?.querySelector('td'); const second=rows[1]?.querySelector('td'); return document.activeElement === first && first.tabIndex === 0 && second.tabIndex === -1 && window.__tabio.ui.current() === rows[0].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "shift-tab-leaves-table",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "focus-back-on-add-button",
+      "probe": "(() => { const b=window.__tabio.ui.add(); return b !== null && document.activeElement === b; })()",
+      "expect": true
+    },
+    {
+      "name": "tab-enters-current-row",
+      "key": "Tab"
+    },
+    {
+      "name": "focus-on-current-row",
+      "probe": "(() => { const rows=window.__tabio.ui.rows(); return document.activeElement === rows[0]?.querySelector('td'); })()",
+      "expect": true
+    },
+    {
+      "name": "arrow-down-moves-caret",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "second-row-is-current",
+      "probe": "(() => { const rows=window.__tabio.ui.rows(); return document.activeElement === rows[1]?.querySelector('td') && rows[1].querySelector('td').tabIndex === 0 && rows[0].querySelector('td').tabIndex === -1 && window.__tabio.ui.current() === rows[1].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "arrow-up-moves-back",
+      "key": "ArrowUp"
+    },
+    {
+      "name": "first-row-is-current-again",
+      "probe": "(() => { const rows=window.__tabio.ui.rows(); return document.activeElement === rows[0]?.querySelector('td') && window.__tabio.ui.current() === rows[0].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "tab-leaves-table",
+      "key": "Tab"
+    },
+    {
+      "name": "focus-outside-table",
+      "probe": "(() => { const own=window.__tabio.ui.own(); const a=document.activeElement; return a !== null && a !== document.body && own !== undefined && !own.contains(a); })()",
+      "expect": true
+    },
+    {
+      "name": "shift-tab-returns-to-current-row",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "focus-back-on-current-stop",
+      "probe": "(() => { const rows=window.__tabio.ui.rows(); return document.activeElement === rows[0]?.querySelector('td'); })()",
+      "expect": true
+    },
+    {
+      "name": "cancel-filled-editor",
+      "expect": "ok",
+      "probe": "(() => { const top=window.__tabio.ui.top(); const b=[...(top?.querySelectorAll('.dialog-footer button, button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:cancel}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "filled-editor-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length < 2"
+    },
+    {
+      "name": "mark-empty-row",
+      "expect": "ok",
+      "probe": "(() => { const row=[...document.querySelectorAll('.ui-tree-row')].find((r)=>(r.textContent||'').includes('Tab Type Empty')); if(!row) return 'no-row'; row.setAttribute('data-tabio-row','empty'); return 'ok'; })()"
+    },
+    {
+      "name": "open-empty-editor",
+      "click": {
+        "selector": "[data-tabio-row=\"empty\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "empty-editor-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length >= 2"
+    },
+    {
+      "name": "open-empty-properties-tab",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const list=[...(top?.querySelectorAll('.ui-tablist button') ?? [])]; const b=list[1]; if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "empty-own-table",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.te-split tr[data-row-id]').length === 0 && document.querySelectorAll('.te-split .admin-table-wrap').length >= 1"
+    },
+    {
+      "name": "focus-empty-add-button",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=top?.querySelector('.te-split-add button'); if(!b) return 'no-button'; b.focus(); return document.activeElement === b ? 'ok' : 'focus-failed'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-skips-empty-table",
+      "key": "Tab"
+    },
+    {
+      "name": "empty-table-not-a-stop",
+      "probe": "(() => { const a=document.activeElement; const split=document.querySelector('.te-split'); return document.querySelectorAll('.te-split tr[data-row-id]').length === 0 && a !== null && a !== document.body && split !== null && !split.contains(a); })()",
+      "expect": true
+    },
+    {
+      "name": "cancel-empty-editor",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:cancel}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    }
+  ]
+}

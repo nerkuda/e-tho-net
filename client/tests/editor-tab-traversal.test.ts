@@ -533,10 +533,21 @@ describe('остановки Tab по вкладкам мысли (требов�
       const outsideBody = pane.querySelector('.properties-outside-body') as unknown as ShimElement;
       assert.ok(typeBody, 'тело «Свойства типа» собрано');
       assert.ok(outsideBody, 'тело «Свойства вне типа» собрано');
-      assert.equal(typeBody.tabIndex, 0, 'тело «Свойства типа» — одна остановка Tab');
-      assert.equal(outsideBody.tabIndex, 0, 'тело «Свойства вне типа» — одна остановка Tab');
-      for (const cell of pane.querySelectorAll('.prop-name-cell') as unknown as ShimElement[]) {
-        assert.notEqual(cell.tabIndex, 0, 'ячейка имени строки не создаёт вторую остановку без каретки');
+      // Без каретки Tab-стоп — ПЕРВАЯ строка тела (работа 0d842b67): Tab
+      // входит в таблицу на строку, а не на корень; корень вне Tab-обхода.
+      assert.equal(typeBody.tabIndex, -1, 'корень «Свойства типа» вне Tab-обхода');
+      assert.equal(outsideBody.tabIndex, -1, 'корень «Свойства вне типа» вне Tab-обхода');
+      for (const body of [typeBody, outsideBody]) {
+        const cells = body.querySelectorAll('.prop-name-cell') as unknown as ShimElement[];
+        const stops = cells.filter((cell) => cell.tabIndex === 0);
+        assert.equal(
+          stops.length,
+          cells.length > 0 ? 1 : 0,
+          'без каретки в теле не больше одной остановки — у первой строки',
+        );
+        for (const stop of stops) {
+          assert.equal(stop, cells[0], 'остановка без каретки — ячейка имени первой строки');
+        }
       }
       const splitters = pane.querySelectorAll('.row-splitter') as unknown as ShimElement[];
       assert.ok(splitters.length >= 1, 'между группами есть сплиттер');

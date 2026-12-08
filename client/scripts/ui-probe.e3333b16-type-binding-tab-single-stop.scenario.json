@@ -1,0 +1,395 @@
+{
+  "name": "e3333b16-type-binding-tab-single-stop",
+  "description": "Таблица привязок свойств типа: клавиатура одной остановкой Tab (сценарий e3333b16, работа 0d842b67). Сквозной приёмочный маршрут: Tab входит с кнопки «Добавить свойство» на текущую/первую строку, ↑/↓ двигают каретку вместе с tabindex; Enter открывает редактор значения, Esc отменяет и возвращает фокус на строку, Tab фиксирует и уводит из таблицы без возврата; пробел открывает тот же редактор; Menu/Shift+F10 — меню строки с пунктами порядка и ✎/✕; ✕ с отменой оставляет строку, с подтверждением удаляет и ставит каретку на соседнюю; таблица из 30 строк прокручивается End/Home; Tab уходит из таблицы целиком, внутренние кнопки и поля строк — не Tab-стопы. Подписи берутся из словаря texts (ru/en).",
+  "timeout": 180000,
+  "texts": {
+    "netMenuThoughtTypes": { "ru": "Типы мыслей", "en": "Thought types" },
+    "rowMoveUp": { "ru": "Переместить выше", "en": "Move up" },
+    "rowMoveDown": { "ru": "Переместить ниже", "en": "Move down" },
+    "rowEditBinding": { "ru": "Изменить привязку", "en": "Edit binding" },
+    "rowRemoveBinding": { "ru": "Удалить привязку", "en": "Remove binding" },
+    "confirm": { "ru": "Подтвердить", "en": "Confirm" },
+    "applyClose": { "ru": "Применить и закрыть", "en": "Apply and close" },
+    "cancel": { "ru": "Отмена", "en": "Cancel" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "open-network-again",
+      "probe": "(() => { const item=document.querySelector('.networks-list .network-item'); if(item !== null) item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "seed-types",
+      "probe": "(async () => { const nid='{{networkId}}'; const mk=async (name, count) => { const type=await window.etn.types.createThoughtType(nid,{ name }); const ids=[]; for (let i=0;i<count;i+=1) { const p=await window.etn.propertyRegistry.create(nid,{ name:name+' P'+(i+1), value_type:'text' }); const b=await window.etn.types.createTypeProperty(nid,'thought_type',type.id,{ mode:'attach', property_id:p.id, required:false, position:undefined }); ids.push(b.id); } return { typeId:type.id, ids }; }; const main=await mk('Umbrella Type A', 4); const long=await mk('Umbrella Long B', 30); window.__umb={ main, long }; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "open-net-menu",
+      "expect": "ok",
+      "probe": "(() => { const list=[...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const b=list[list.length-1]; if(b===undefined) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "menu-visible",
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "open-thought-types",
+      "expect": "ok",
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').includes('{{text:netMenuThoughtTypes}}')); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "catalogue-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.ui-tree-row').length > 0"
+    },
+    {
+      "name": "mark-main-row",
+      "expect": "ok",
+      "probe": "(() => { const row=[...document.querySelectorAll('.ui-tree-row')].find((r)=>(r.textContent||'').includes('Umbrella Type A')); if(!row) return 'no-row'; row.setAttribute('data-umb-row','main'); return 'ok'; })()"
+    },
+    {
+      "name": "open-main-editor",
+      "click": {
+        "selector": "[data-umb-row=\"main\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "main-editor-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length >= 2"
+    },
+    {
+      "name": "open-main-properties-tab",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const list=[...(top?.querySelectorAll('.ui-tablist button') ?? [])]; const b=list[1]; if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "four-main-binding-rows",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.te-split tr[data-row-id]').length === 4"
+    },
+    {
+      "name": "install-main-helpers",
+      "expect": "ok",
+      "probe": "(() => { window.__umb.ui={ top:()=>[...document.querySelectorAll('.dialog-backdrop')].pop(), own:()=>[...document.querySelectorAll('.te-split .admin-table-wrap')].pop(), rows:()=>[...(window.__umb.ui.top()?.querySelectorAll('.te-split tr[data-row-id]') ?? [])], cell:(n)=>window.__umb.ui.rows()[n]?.querySelector('td'), defaultCell:()=>window.__umb.ui.rows()[0]?.querySelector('.prop-default-cell') ?? null, input:()=>window.__umb.ui.defaultCell()?.querySelector('input') ?? null, add:()=>window.__umb.ui.top()?.querySelector('.te-split-add button') ?? null, current:()=>window.__umb.ui.top()?.querySelector('.te-split tr.prop-row-current')?.getAttribute('data-row-id') ?? null }; return 'ok'; })()"
+    },
+    {
+      "name": "focus-main-add-button",
+      "probe": "(() => { const b=window.__umb.ui.add(); if(!b) return 'no-button'; b.focus(); return document.activeElement === b ? 'ok' : 'focus-failed'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-enters-first-row",
+      "key": "Tab"
+    },
+    {
+      "name": "first-row-is-single-stop",
+      "probe": "(() => { const rows=window.__umb.ui.rows(); const first=rows[0]?.querySelector('td'); const second=rows[1]?.querySelector('td'); return document.activeElement === first && first.tabIndex === 0 && second.tabIndex === -1 && window.__umb.ui.current() === rows[0].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "arrow-down-moves-caret",
+      "key": "ArrowDown"
+    },
+    {
+      "name": "second-row-is-current",
+      "probe": "(() => { const rows=window.__umb.ui.rows(); return document.activeElement === rows[1]?.querySelector('td') && rows[1].querySelector('td').tabIndex === 0 && rows[0].querySelector('td').tabIndex === -1 && window.__umb.ui.current() === rows[1].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "arrow-up-moves-back",
+      "key": "ArrowUp"
+    },
+    {
+      "name": "first-row-is-current-again",
+      "probe": "(() => { const rows=window.__umb.ui.rows(); return document.activeElement === rows[0]?.querySelector('td') && window.__umb.ui.current() === rows[0].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "enter-opens-default-editor",
+      "key": "Enter"
+    },
+    {
+      "name": "default-editor-focused",
+      "probe": "(() => { const cell=window.__umb.ui.defaultCell(); return cell !== null && cell.contains(document.activeElement); })()",
+      "expect": true
+    },
+    {
+      "name": "draft-typed",
+      "text": "Draft text"
+    },
+    {
+      "name": "escape-cancels-edit",
+      "key": "Escape"
+    },
+    {
+      "name": "editor-closed-by-escape",
+      "probe": "(() => { const rows=window.__umb.ui.rows(); const input=window.__umb.ui.input(); return document.activeElement === rows[0]?.querySelector('td') && input !== null && input.value === '' && window.__umb.ui.current() === rows[0].getAttribute('data-row-id'); })()",
+      "expect": true
+    },
+    {
+      "name": "enter-opens-editor-again",
+      "key": "Enter"
+    },
+    {
+      "name": "value-typed",
+      "text": "Umbrella value"
+    },
+    {
+      "name": "tab-commits-and-leaves",
+      "key": "Tab"
+    },
+    {
+      "name": "committed-focus-outside",
+      "probe": "(() => { const own=window.__umb.ui.own(); const a=document.activeElement; return a !== null && a !== document.body && own !== undefined && !own.contains(a) && window.__umb.ui.input()?.value === 'Umbrella value'; })()",
+      "expect": true
+    },
+    {
+      "name": "shift-tab-returns-to-row",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "focus-back-on-row-after-commit",
+      "probe": "(() => { const rows=window.__umb.ui.rows(); return document.activeElement === rows[0]?.querySelector('td'); })()",
+      "expect": true
+    },
+    {
+      "name": "space-opens-default-editor",
+      "key": "Space"
+    },
+    {
+      "name": "space-editor-focused",
+      "probe": "(() => { const cell=window.__umb.ui.defaultCell(); return cell !== null && cell.contains(document.activeElement); })()",
+      "expect": true
+    },
+    {
+      "name": "escape-closes-space-editor",
+      "key": "Escape"
+    },
+    {
+      "name": "row-after-space-escape",
+      "probe": "(() => { const rows=window.__umb.ui.rows(); return document.activeElement === rows[0]?.querySelector('td'); })()",
+      "expect": true
+    },
+    {
+      "name": "menu-key-opens-row-menu",
+      "key": "F10",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "row-menu-visible",
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "row-menu-items-four",
+      "probe": "[...document.querySelectorAll('.menu .menu-item')].map((x)=>(x.textContent||'').trim()).filter((x)=>x!==''&&x!=='—')",
+      "expect": [
+        "{{text:rowMoveUp}}",
+        "{{text:rowMoveDown}}",
+        "{{text:rowEditBinding}}",
+        "{{text:rowRemoveBinding}}"
+      ]
+    },
+    {
+      "name": "choose-remove-binding",
+      "expect": "ok",
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').trim()==='{{text:rowRemoveBinding}}'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "confirm-visible",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.dialog-backdrop button')].some((b)=>(b.textContent||'').trim()==='{{text:confirm}}')"
+    },
+    {
+      "name": "cancel-confirmation",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:cancel}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "row-survives-cancelled-removal",
+      "timeout": 10000,
+      "waitFor": "window.__umb.ui.rows().length === 4 && document.activeElement === window.__umb.ui.rows()[0]?.querySelector('td') && window.__umb.ui.current() === window.__umb.main.ids[0]"
+    },
+    {
+      "name": "menu-key-opens-menu-again",
+      "key": "F10",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "row-menu-visible-again",
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "choose-remove-binding-again",
+      "expect": "ok",
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').trim()==='{{text:rowRemoveBinding}}'); if(!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "confirm-visible-again",
+      "timeout": 10000,
+      "waitFor": "[...document.querySelectorAll('.dialog-backdrop button')].some((b)=>(b.textContent||'').trim()==='{{text:confirm}}')"
+    },
+    {
+      "name": "confirm-removal",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:confirm}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "caret-on-neighbour-after-removal",
+      "timeout": 10000,
+      "waitFor": "window.__umb.ui.rows().length === 3 && document.activeElement === window.__umb.ui.rows()[0]?.querySelector('td') && window.__umb.ui.current() === window.__umb.main.ids[1]"
+    },
+    {
+      "name": "apply-and-close-main",
+      "expect": "ok",
+      "probe": "(() => { const top=window.__umb.ui.top(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:applyClose}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "main-editor-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.te-split') === null"
+    },
+    {
+      "name": "server-row-removed-after-apply",
+      "probe": "(async () => { const own=(await window.etn.types.listTypeProperties('{{networkId}}','thought_type',window.__umb.main.typeId)).filter((x)=>!x.inherited).map((x)=>x.id); return own.length === 3 && !own.includes(window.__umb.main.ids[0]); })()",
+      "expect": true
+    },
+    {
+      "name": "mark-long-row",
+      "expect": "ok",
+      "probe": "(() => { const row=[...document.querySelectorAll('.ui-tree-row')].find((r)=>(r.textContent||'').includes('Umbrella Long B')); if(!row) return 'no-row'; row.setAttribute('data-umb-row','long'); return 'ok'; })()"
+    },
+    {
+      "name": "open-long-editor",
+      "click": {
+        "selector": "[data-umb-row=\"long\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "long-editor-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length >= 2"
+    },
+    {
+      "name": "open-long-properties-tab",
+      "expect": "ok",
+      "probe": "(() => { const top=[...document.querySelectorAll('.dialog-backdrop')].pop(); const list=[...(top?.querySelectorAll('.ui-tablist button') ?? [])]; const b=list[1]; if(!b) return 'no-tab'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "thirty-binding-rows",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.te-split tr[data-row-id]').length === 30"
+    },
+    {
+      "name": "install-long-helpers",
+      "expect": "ok",
+      "probe": "(() => { window.__umb.longUi={ top:()=>[...document.querySelectorAll('.dialog-backdrop')].pop(), own:()=>[...document.querySelectorAll('.te-split .admin-table-wrap')].pop(), rows:()=>[...(window.__umb.longUi.top()?.querySelectorAll('.te-split tr[data-row-id]') ?? [])], add:()=>window.__umb.longUi.top()?.querySelector('.te-split-add button') ?? null }; return 'ok'; })()"
+    },
+    {
+      "name": "long-table-scrolls",
+      "probe": "(() => { const own=window.__umb.longUi.own(); return own !== undefined && own.scrollHeight > own.clientHeight + 2; })()",
+      "expect": true
+    },
+    {
+      "name": "focus-long-add-button",
+      "probe": "(() => { const b=window.__umb.longUi.add(); if(!b) return 'no-button'; b.focus(); return document.activeElement === b ? 'ok' : 'focus-failed'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-enters-long-table",
+      "key": "Tab"
+    },
+    {
+      "name": "long-first-row-focused",
+      "probe": "(() => { const rows=window.__umb.longUi.rows(); return document.activeElement === rows[0]?.querySelector('td'); })()",
+      "expect": true
+    },
+    {
+      "name": "inner-controls-are-not-tab-stops",
+      "probe": "(() => { const rows=window.__umb.longUi.rows(); const first=rows[0]; if(!first) return false; const buttons=[...first.querySelectorAll('button')]; return buttons.length >= 2 && buttons.every((b)=>b.tabIndex === -1) && first.querySelectorAll('[tabindex=\"0\"]').length === 1; })()",
+      "expect": true
+    },
+    {
+      "name": "end-goes-to-last-row",
+      "key": "End"
+    },
+    {
+      "name": "long-last-row-focused-and-scrolled",
+      "probe": "(() => { const rows=window.__umb.longUi.rows(); const own=window.__umb.longUi.own(); return document.activeElement === rows[rows.length-1]?.querySelector('td') && own.scrollTop > 0; })()",
+      "expect": true
+    },
+    {
+      "name": "home-goes-to-first-row",
+      "key": "Home"
+    },
+    {
+      "name": "long-first-row-focused-and-visible",
+      "probe": "(() => { const rows=window.__umb.longUi.rows(); const own=window.__umb.longUi.own(); const first=rows[0]?.querySelector('td'); if(!first) return false; const row=first.getBoundingClientRect(); const box=own.getBoundingClientRect(); return document.activeElement === first && row.top >= box.top - 1 && row.bottom <= box.bottom + 1; })()",
+      "expect": true
+    },
+    {
+      "name": "tab-leaves-long-table",
+      "key": "Tab"
+    },
+    {
+      "name": "long-focus-outside",
+      "probe": "(() => { const own=window.__umb.longUi.own(); const a=document.activeElement; return a !== null && a !== document.body && own !== undefined && !own.contains(a); })()",
+      "expect": true
+    },
+    {
+      "name": "cancel-long-editor",
+      "expect": "ok",
+      "probe": "(() => { const top=window.__umb.longUi.top(); const b=[...(top?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:cancel}}'); if(!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "long-editor-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length < 2"
+    }
+  ]
+}

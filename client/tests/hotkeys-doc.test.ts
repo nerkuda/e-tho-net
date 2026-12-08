@@ -143,12 +143,14 @@ describe('hotkeys-doc: полнота реестра', () => {
     // и таблицах помечен «не переназначается».
     // +1 команда `editor.editCurrent` — F2 «править текущий» (требование
     // 1a4dbd86, задача d4286655).
-    assert.equal(model.coverage.actions, 321);
-    assert.equal(model.coverage.rows, 315);
+    // +1 действие `list.activate.space` — пробел активирует строку
+    // roving-списка отдельной записью реестра (ADR 53c47ec6, работа 0d842b67).
+    assert.equal(model.coverage.actions, 322);
+    assert.equal(model.coverage.rows, 316);
     assert.equal(model.coverage.merged, 6);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 36);
-    assert.equal(model.coverage.local, 285);
+    assert.equal(model.coverage.local, 286);
     assert.equal(model.coverage.gestures, 4);
 
     const rows = rowsById(model);

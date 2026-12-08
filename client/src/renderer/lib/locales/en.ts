@@ -42,6 +42,8 @@ export const en = {
   'actions.searchShortcut': 'Search… (%1)',
   /** Пометить сущность на удаление (в корзину). */
   'actions.delete': 'Delete',
+  /** Edit an existing entity (generic menu action). */
+  'actions.edit': 'Edit',
   /** Окончательное удаление (минуя корзину). */
   'actions.deleteForever': 'Delete permanently',
   'actions.toTrash': 'Move to basket',
@@ -369,6 +371,7 @@ export const en = {
   'action.list.home.global': 'First in list',
   'action.list.end.global': 'Last in list',
   'action.list.activate': 'Select',
+  'action.list.activate.space': 'Select',
   'action.list.tab': 'Next element',
   'action.list.tab.prev': 'Previous element',
   'action.list.escape': 'Leave',
@@ -4731,6 +4734,8 @@ export const en = {
   'thoughtTypes.perestavitView': 'Reorder view',
 
   // -- typeManager -------------------------------------------------------
+  'typeManager.menu.editBinding': 'Edit binding',
+  'typeManager.menu.removeBinding': 'Remove binding',
   'typeManager.bool.bulevo': 'boolean',
   'typeManager.thought_ref.linkRefThoughtLegacy': 'thought link (legacy)',
   'typeManager.placeholder.withoutParent': 'no parent',

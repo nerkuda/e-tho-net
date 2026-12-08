@@ -42,16 +42,16 @@
  * по полям записи и выходит из правки, не заводя второго контроллера.
  *
  * **Roving-режим — расширение адаптера.** Задан {@link ListNavAdapter.targetOf}
- * и не выключен {@link ListNavAdapter.roving} — контейнер становится ОДНОЙ
- * остановкой Tab (требование 6136196f): у текущей строки её узел `tabindex=0`,
- * у остальных `-1`, прочие фокусируемые узлы строк выведены из Tab-обхода,
- * DOM-фокус следует за кареткой. `roving: false` — Tab-стопы контейнера не
- * переписываются: фокусируемость объявленного узла и Tab-обход вложенных
- * контролов компонент не трогает, стрелки двигают выделение без переноса
- * DOM-фокуса; `targetOf` тогда нужен ради Enter/Space — нажатие на объявленном
- * узле активирует строку, а не считается нажатием вложенного контрола. Без
- * `targetOf` список ведёт только выделение и фокус не переносит (прежнее
- * поведение).
+ * — контейнер становится ОДНОЙ остановкой Tab (требование 6136196f): у текущей
+ * строки её узел `tabindex=0`, у остальных `-1`, прочие фокусируемые узлы строк
+ * выведены из Tab-обхода, DOM-фокус следует за кареткой. Без каретки Tab-стопом
+ * служит узел ПЕРВОЙ строки (не корень): Tab входит в список на строку; у
+ * пустого списка стопов нет — Tab его пропускает. Tab/Shift+Tab из roving-списка
+ * всегда уводят фокус наружу и гасят навигацию: перерисовка после blur-коммита
+ * редактора не возвращает фокус в список. Пробел на строке активирует её так же,
+ * как Enter (запись реестра `list.activate.space`, ADR 53c47ec6); не-roving-списки
+ * пробел не получают. Без `targetOf` список ведёт только выделение и фокус не
+ * переносит (прежнее поведение).
  *
  * **Пространственный (2D) режим — расширение ядра.** Для сеточных представлений
  * (полки «книжками», задача 432ab7ba п.2) адаптер включает
@@ -78,6 +78,7 @@ import {
 } from './nav-core.js';
 import { isFromNestedControl } from './nested-control.js';
 import { registerNavActivation, unregisterNavActivation } from './nav-activation.js';
+import { tabStopOutside } from './tab-order.js';
 
 /** Счётчик списков: у каждого свой контекст сочетаний (замыкание навигации). */
 let listContextSeq = 0;
@@ -108,24 +109,12 @@ export interface ListNavAdapter<E> {
   elementOf(entry: E): HTMLElement | null;
   /**
    * Стоп строки (roving, требование 6136196f): узел, получающий `tabindex=0`,
-   * когда строка текущая. Roving включён (по умолчанию при заданном `targetOf`)
-   * — контейнер становится одной остановкой Tab: у остальных строк и их
-   * фокусируемых потомков `-1`, DOM-фокус следует за кареткой. При
-   * {@link roving}: `false` Tab-стопы не переписываются — узел остаётся таким,
-   * каким его сделал адаптер (в таблице привязок — своим Tab-стопом), а
-   * объявление нужно, чтобы Enter/Space на нём активировал строку, а не
-   * отдавался вложенному контролу. Без него список ведёт только выделение.
+   * когда строка текущая, и узел, на который входит Tab без каретки. Задан —
+   * контейнер становится одной остановкой Tab: у остальных строк и их
+   * фокусируемых потомков `-1`, DOM-фокус следует за кареткой. Без него список
+   * ведёт только выделение.
    */
   targetOf?(entry: E): HTMLElement | null;
-  /**
-   * Управлять Tab-стопами контейнера (roving) — по умолчанию да, если задан
-   * {@link targetOf}. `false` — стоп строки объявлен только как узел фокуса и
-   * Enter-активации: вложенные контролы строки остаются в Tab-обходе, стрелки
-   * ведут выделение без переноса DOM-фокуса (ошибка e13a6c24: таблица
-   * привязок редактора типа держит кнопки и редакторы строки доступными с
-   * клавиатуры по Tab).
-   */
-  roving?: boolean;
   /** Перерисовать выделение под текущую сущность (снять прежнее, подсветить новую). */
   applyHighlight(entry: E | null): void;
   /**
@@ -274,9 +263,8 @@ export function createListNav<E>(
 
   const list = (): readonly E[] => adapter.entries();
 
-  /** Контейнер ведёт Tab-стопы строк (roving) — адаптер задал `targetOf`
-   *  и не выключил обход флагом `roving: false`. */
-  const roving = (): boolean => adapter.targetOf !== undefined && adapter.roving !== false;
+  /** Контейнер ведёт Tab-стопы строк (roving) — адаптер задал `targetOf`. */
+  const roving = (): boolean => adapter.targetOf !== undefined;
 
   /** Tab-стоп сущности; `null` — у сущности своего стопа нет. */
   const targetOf = (entry: E | null): HTMLElement | null =>
@@ -284,10 +272,11 @@ export function createListNav<E>(
 
   /**
    * Согласовать Tab-обход roving-контейнера с кареткой: у текущей строки её
-   * узел `tabindex=0`, у остальных строк и их фокусируемых потомков `-1`; без
-   * каретки остановкой служит сам корень — первое нажатие стрелки подхватывает
-   * первую строку. Прочие фокусируемые узлы вне строк (пустое состояние) не
-   * трогаются.
+   * узел `tabindex=0`, у остальных строк и их фокусируемых потомков `-1`. Без
+   * каретки остановкой служит Tab-стоп ПЕРВОЙ строки (требование 6136196f,
+   * работа 0d842b67): Tab входит в список на строку, а не на корень; у пустого
+   * списка стопов нет — Tab его пропускает. Корень в roving-режиме всегда вне
+   * Tab-обхода.
    */
   const syncRovingTabStops = (): void => {
     if (!roving()) return;
@@ -298,7 +287,13 @@ export function createListNav<E>(
         .filter((node): node is HTMLElement => node !== null),
     );
     const currentTarget = targetOf(current);
-    for (const node of targets) node.tabIndex = node === currentTarget ? 0 : -1;
+    // Без каретки Tab-стоп — первая строка, у которой стоп объявлен.
+    const fallbackTarget =
+      currentTarget === null
+        ? (entries.map((entry) => targetOf(entry)).find((node) => node !== null) ?? null)
+        : null;
+    const tabStop = currentTarget ?? fallbackTarget;
+    for (const node of targets) node.tabIndex = node === tabStop ? 0 : -1;
     // Внутри строки — только её Tab-стоп: поля и кнопки значений достижимы
     // Enter/F2, тело таблицы остаётся одной остановкой.
     for (const entry of entries) {
@@ -311,7 +306,7 @@ export function createListNav<E>(
         if (!targets.has(node)) node.tabIndex = -1;
       }
     }
-    root.tabIndex = currentTarget === null ? 0 : -1;
+    root.tabIndex = -1;
   };
 
   const indexOf = (entries: readonly E[], entry: E | null): number => {
@@ -360,10 +355,9 @@ export function createListNav<E>(
    * текущей строки (`targetOf`) — это САМА строка, а не вложенный контрол:
    * Enter на ячейке имени активирует строку (иначе переход в правку значения
    * не работал бы с клавиатуры). Кнопки и поля внутри строки остаются себе.
-   * Правило не зависит от roving: таблица привязок редактора типа объявляет
-   * стоп без Tab-обхода (`roving: false`), и её ячейка с `[tabindex]` иначе
-   * попадала бы под правило вложенного контрола — Enter не активировал строку
-   * (ошибка e13a6c24, регресс 0854ecb1).
+   * Правило живёт в roving-режиме: ячейка с объявленным стопом иначе попадала
+   * бы под правило вложенного контрола — Enter не активировал строку (ошибка
+   * e13a6c24, регресс 0854ecb1).
    */
   const isNestedRowControl = (target: EventTarget | null): boolean => {
     const element = target as Element | null;
@@ -561,8 +555,37 @@ export function createListNav<E>(
       navActive = true;
       return true;
     }
+    // Roving-список — одна остановка Tab (требование 6136196f): Tab/Shift+Tab
+    // всегда уводят фокус наружу. Гасим навигацию ДО blur-коммита редактора:
+    // перерисовка списка вызовет `refresh`, и он не должен вернуть фокус.
+    // Со стопа строки ход нативный; с вложенного контрола ведём его явно:
+    // `tabindex=-1` выпадает из tabbable-списка `focus-trap` диалога, и Tab
+    // «заворачивает» на первый элемент диалога вместо остановки после списка
+    // (требование 6136196f п. 4, работа 0d842b67).
+    if (roving() && key === 'Tab') {
+      navActive = false;
+      if (isNestedRowControl(target)) {
+        const outside = tabStopOutside(root, event.shiftKey === true);
+        if (outside !== null) {
+          event.preventDefault?.();
+          outside.focus?.();
+          return true;
+        }
+      }
+      return false;
+    }
     // Поле правки текста: стрелки/Tab/Enter принадлежат редактору.
     if (isEditing(target)) return false;
+    // Пробел — активация текущей строки roving-списка (ADR 53c47ec6, отдельная
+    // запись реестра `list.activate.space`): не-roving-списки пробел не
+    // получают, вложенный контрол строки остаётся себе.
+    if (key === ' ') {
+      if (!roving() || current === null || adapter.onActivate === undefined) return false;
+      if (isNestedRowControl(target)) return false;
+      navActive = true;
+      adapter.onActivate(current);
+      return true;
+    }
     // Insert — добавление элемента списка (c2abc15f). Есть хук — исполняем;
     // нет — поглощаем: иначе клавиша провалилась бы в команду панели за
     // списком (например, `thought.addChild` на экране с картой).
@@ -688,6 +711,9 @@ export function createListNav<E>(
       // null) — набор выражен привязками (`lib/keymap-chords.ts`). Ctrl+Enter
       // по-прежнему сперва отдаётся адаптеру (`adapter.onKey`).
       binding('list.activate', handleKeyDown),
+      // Пробел активирует строку roving-списка — отдельная запись реестра
+      // (ADR 53c47ec6): не-roving-списки её не получают.
+      binding('list.activate.space', handleKeyDown),
       // Tab/Shift+Tab/Escape — расширение ядра (`adapter.onKey`, режим полей
       // «Дневника» и Ctrl+Enter-Ctrl-расширения потребителей).
       binding('list.tab', handleKeyDown),
@@ -703,8 +729,22 @@ export function createListNav<E>(
     ],
   });
   let releaseContext: (() => void) | null = null;
-  const onFocusIn = (): void => {
+  const onFocusIn = (event: Event): void => {
     releaseContext ??= pushKeyContext(contextId);
+    if (!roving()) return;
+    navActive = true;
+    if (current !== null) return;
+    // Tab вошёл в список на стоп первой строки (требование 6136196f, работа
+    // 0d842b67): усыновляем строку кареткой — фокус и каретка согласованы.
+    // Программный фокус по стрелкам приходит уже с готовой кареткой.
+    const target = (event.target ?? null) as HTMLElement | null;
+    if (target === null) return;
+    const entry = list().find((candidate) => {
+      const stop = targetOf(candidate);
+      if (stop === null) return false;
+      return stop === target || stop.contains?.(target as never) === true;
+    });
+    if (entry !== undefined) setCurrent(entry, { activate: true });
   };
   const onFocusOut = (): void => {
     releaseContext?.();

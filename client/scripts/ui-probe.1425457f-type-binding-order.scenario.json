@@ -1,12 +1,14 @@
 {
   "name": "1425457f-type-binding-order",
-  "description": "Z8: таблица привязок редактора типа на row-reorder — ▲/▼ нет, порядок DnD/Alt/меню (включая привязку стороны «назначение»), черновик до «Применить и закрыть», порядок переживает переоткрытие; навигация ↑/↓/Enter. Подписи меню, вкладок и кнопок берутся из словаря texts (ru/en) либо по позиции/классу — сценарий гоняется на ru и en без правок.",
+  "description": "Z8: таблица привязок редактора типа на row-reorder — ▲/▼ нет, порядок DnD/Alt/меню (включая привязку стороны «назначение»), черновик до «Применить и закрыть», порядок переживает переоткрытие; навигация ↑/↓/Enter; таблица — одна остановка Tab (Tab с кнопки «Добавить свойство» входит на строку, Shift+Tab и Tab уводят наружу), меню строки содержит ✎/✕. Подписи меню, вкладок и кнопок берутся из словаря texts (ru/en) либо по позиции/классу — сценарий гоняется на ru и en без правок.",
   "timeout": 90000,
   "texts": {
     "netMenuThoughtTypes": { "ru": "Типы мыслей", "en": "Thought types" },
     "inheritedGroup": { "ru": "унаследованные", "en": "inherited" },
     "rowMoveUp": { "ru": "Переместить выше", "en": "Move up" },
     "rowMoveDown": { "ru": "Переместить ниже", "en": "Move down" },
+    "rowEditBinding": { "ru": "Изменить привязку", "en": "Edit binding" },
+    "rowRemoveBinding": { "ru": "Удалить привязку", "en": "Remove binding" },
     "applyClose": { "ru": "Применить и закрыть", "en": "Apply and close" },
     "cancel": { "ru": "Отмена", "en": "Cancel" }
   },
@@ -134,6 +136,50 @@
       "expect": true
     },
     {
+      "name": "focus-add-property-button",
+      "probe": "(() => { const top=window.__z8ui.top(); const b=[...(top?.querySelectorAll('.te-split-add button') ?? [])][0]; if(!b) return 'no-button'; b.focus(); return document.activeElement === b ? 'ok' : 'focus-failed'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-enters-first-row",
+      "key": "Tab"
+    },
+    {
+      "name": "focus-on-first-row-stop",
+      "probe": "(() => { const rows=window.__z8ui.rows(); const first=rows[0]; const cell=first?.querySelector('td'); return document.activeElement === cell && cell.tabIndex === 0 && rows[1]?.querySelector('td').tabIndex === -1; })()",
+      "expect": true
+    },
+    {
+      "name": "shift-tab-leaves-table",
+      "key": "Tab",
+      "modifiers": [
+        "shift"
+      ]
+    },
+    {
+      "name": "focus-back-on-add-property",
+      "probe": "(() => { const top=window.__z8ui.top(); const b=[...(top?.querySelectorAll('.te-split-add button') ?? [])][0]; return b !== undefined && document.activeElement === b; })()",
+      "expect": true
+    },
+    {
+      "name": "tab-enters-same-row",
+      "key": "Tab"
+    },
+    {
+      "name": "focus-returns-to-first-row-stop",
+      "probe": "(() => { const rows=window.__z8ui.rows(); const cell=rows[0]?.querySelector('td'); return document.activeElement === cell; })()",
+      "expect": true
+    },
+    {
+      "name": "tab-leaves-table",
+      "key": "Tab"
+    },
+    {
+      "name": "focus-outside-table",
+      "probe": "(() => { const own=[...document.querySelectorAll('.te-split .admin-table-wrap')].pop(); const a=document.activeElement; return a !== null && a !== document.body && own !== undefined && !own.contains(a); })()",
+      "expect": true
+    },
+    {
       "name": "row-controls-still-clickable",
       "click": ".te-split tr[data-row-id]:nth-child(1) input[type=checkbox]"
     },
@@ -208,7 +254,9 @@
       "probe": "[...document.querySelectorAll('.menu .menu-item')].map((x)=>(x.textContent||'').trim()).filter((x)=>x!==''&&x!=='—')",
       "expect": [
         "{{text:rowMoveUp}}",
-        "{{text:rowMoveDown}}"
+        "{{text:rowMoveDown}}",
+        "{{text:rowEditBinding}}",
+        "{{text:rowRemoveBinding}}"
       ]
     },
     {

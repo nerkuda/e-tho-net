@@ -328,4 +328,42 @@ describe('row-reorder: пункты контекстного меню', () => {
       ['Вверх', 'Вниз'],
     );
   });
+
+  it('действия строки ✎/✕ идут после порядка и доступны с клавиатуры (0d842b67)', () => {
+    const calls: string[] = [];
+    const items = rowReorderMenuItems({
+      index: 1,
+      count: 3,
+      onMove: () => calls.push('move'),
+      onEdit: () => calls.push('edit'),
+      onRemove: () => calls.push('remove'),
+      labels: { edit: 'Изменить привязку', remove: 'Удалить привязку' },
+    });
+    assert.deepEqual(
+      items.map((item) => item.label),
+      ['Переместить выше', 'Переместить ниже', 'Изменить привязку', 'Удалить привязку'],
+      'порядок пунктов: сначала порядок, затем действия строки',
+    );
+    items[2]!.onClick?.();
+    items[3]!.onClick?.();
+    assert.deepEqual(calls, ['edit', 'remove']);
+    assert.equal(items[2]!.danger, undefined, 'правка — не разрушающее действие');
+    assert.equal(items[3]!.danger, true, 'удаление — опасный пункт');
+    assert.equal(items[0]!.disabled, false, 'порядок не задет действиями');
+
+    const bare = rowReorderMenuItems({ index: 1, count: 3, onMove: () => undefined });
+    assert.equal(bare.length, 2, 'без действий — только пункты порядка');
+    const defaults = rowReorderMenuItems({
+      index: 0,
+      count: 2,
+      onMove: () => undefined,
+      onEdit: () => undefined,
+      onRemove: () => undefined,
+    });
+    assert.deepEqual(
+      defaults.map((item) => item.label),
+      ['Переместить выше', 'Переместить ниже', 'Изменить', 'Удалить'],
+      'умолчания подписей действий — общий словарь',
+    );
+  });
 });

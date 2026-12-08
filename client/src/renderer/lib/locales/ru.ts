@@ -42,6 +42,8 @@ export const ru = {
   'actions.searchShortcut': 'Поиск… (%1)',
   /** Пометить сущность на удаление (в корзину). */
   'actions.delete': 'Удалить',
+  /** Изменить существующую сущность (общий пункт меню). */
+  'actions.edit': 'Изменить',
   /** Окончательное удаление (минуя корзину). */
   'actions.deleteForever': 'Удалить совсем',
   'actions.toTrash': 'Поместить в корзину',
@@ -377,6 +379,7 @@ export const ru = {
   'action.list.home.global': 'В начало списка',
   'action.list.end.global': 'В конец списка',
   'action.list.activate': 'Выбрать',
+  'action.list.activate.space': 'Выбрать',
   'action.list.tab': 'Следующий элемент',
   'action.list.tab.prev': 'Предыдущий элемент',
   'action.list.escape': 'Выйти',
@@ -4788,6 +4791,8 @@ export const ru = {
   'thoughtTypes.perestavitView': 'Переставить отбор',
 
   // -- typeManager -------------------------------------------------------
+  'typeManager.menu.editBinding': 'Изменить привязку',
+  'typeManager.menu.removeBinding': 'Удалить привязку',
   'typeManager.bool.bulevo': 'булево',
   'typeManager.thought_ref.linkRefThoughtLegacy': 'ссылка на мысль (legacy)',
   'typeManager.placeholder.withoutParent': 'без родителя',

@@ -88,7 +88,9 @@ export interface RowReorderHandle {
 const ROW_GROUP = 'row';
 
 /**
- * Пункты контекстного меню «Переместить выше/ниже».
+ * Пункты контекстного меню строки: порядок («Переместить выше/ниже») и, если
+ * потребитель их передал, действия строки — «Изменить» (✎) и «Удалить» (✕).
+ * Действия идут после пунктов порядка: сначала перестановка, затем операции.
  */
 export interface RowReorderMenuOptions {
   /** Индекс строки в видимом списке. */
@@ -97,19 +99,25 @@ export interface RowReorderMenuOptions {
   count: number;
   /** Единый колбэк перестановки (тот же, что у компоненты). */
   onMove: (from: number, to: number) => void;
-  /** Подписи пунктов (по умолчанию — словарь `rowReorder.*`). */
-  labels?: { moveUp?: string; moveDown?: string };
+  /** Подписи пунктов (по умолчанию — словарь `rowReorder.*` / `actions.*`). */
+  labels?: { moveUp?: string; moveDown?: string; edit?: string; remove?: string };
+  /** Действие «Изменить» (✎): правка строки. Не задано — пункта нет. */
+  onEdit?: () => void;
+  /** Действие «Удалить» (✕): разрушающее, потребитель сам спрашивает
+   *  подтверждение. Не задано — пункта нет. */
+  onRemove?: () => void;
 }
 
 /**
- * Пункты меню порядка для строки: «Переместить выше» и «Переместить ниже».
- * На краях списка пункт недоступен (`disabled`), обработчик не срабатывает.
+ * Пункты меню строки: «Переместить выше/ниже» и действия строки ✎/✕.
+ * На краях списка пункты порядка недоступны (`disabled`), обработчик не
+ * срабатывает.
  */
 export function rowReorderMenuItems(options: RowReorderMenuOptions): MenuItem[] {
-  const { index, count, onMove } = options;
+  const { index, count, onMove, onEdit, onRemove } = options;
   const canUp = index > 0 && index < count;
   const canDown = index >= 0 && index < count - 1;
-  return [
+  const items: MenuItem[] = [
     menuAction(
       options.labels?.moveUp ?? t('rowReorder.moveUp'),
       canUp ? () => onMove(index, index - 1) : undefined,
@@ -121,6 +129,13 @@ export function rowReorderMenuItems(options: RowReorderMenuOptions): MenuItem[] 
       { disabled: !canDown },
     ),
   ];
+  if (onEdit !== undefined) {
+    items.push(menuAction(options.labels?.edit ?? t('actions.edit'), onEdit));
+  }
+  if (onRemove !== undefined) {
+    items.push(menuAction(options.labels?.remove ?? t('actions.delete'), onRemove, { danger: true }));
+  }
+  return items;
 }
 
 /**

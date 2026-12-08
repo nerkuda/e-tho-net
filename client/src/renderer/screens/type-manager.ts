@@ -1596,6 +1596,10 @@ export function showThoughtTypeEditor(
           formDirty(dirtyBase, draft) || templateMd !== templateBase || props.hasChanges(),
         save: (close) => void apply('close', close),
       },
+      // Escape в редакторе значения привязки — отмена правки и возврат фокуса
+      // на строку (работа 0d842b67). Диалог спрашивает шов ПЕРВЫМ: иначе Esc
+      // закрыл бы редактор типа; вне редактора значения — прежнее поведение.
+      onEscape: () => props.cancelBindingEdit(),
       buttons: [
         {
           label: t('actions.cancel'),
@@ -1694,6 +1698,12 @@ interface StagedPropertySection {
    * (через общий `reload()` из `applyChanges` и перерисовку вкладки).
    * Присутствует только когда `typeId === null`; иначе — `undefined`. */
   onSave?: () => void;
+  /**
+   * Escape в редакторе значения привязки (работа 0d842b67): отменить правку
+   * и вернуть фокус на строку. `true` — нажатие принято (диалог остаётся
+   * открытым); `false` — Esc работает как прежде (закрытие диалога).
+   */
+  cancelBindingEdit(): boolean;
   /** Снять слушатели row-reorder/навигации при закрытии диалога. */
   dispose(): void;
 }
@@ -1779,15 +1789,14 @@ function buildStagedPropertySection(opts: {
   // кнопка самого диалога выбора. Строки ошибки здесь нет: ошибки записи
   // уходят в футер диалога (ошибка add8d09d).
   const addRow = div('form-row type-list-toolbar type-rows-toolbar te-split-add');
-  addRow.append(
-    uiButton({
-      label: t('typeEditor.addProperty'),
-      role: 'secondary',
-      size: 's',
-      title: t('typeEditor.addPropertyHint'),
-      onClick: () => void openAttachPropertyDialog(),
-    }),
-  );
+  const addPropertyBtn = uiButton({
+    label: t('typeEditor.addProperty'),
+    role: 'secondary',
+    size: 's',
+    title: t('typeEditor.addPropertyHint'),
+    onClick: () => void openAttachPropertyDialog(),
+  });
+  addRow.append(addPropertyBtn);
   ownBody.append(addRow, ownScroll);
   inheritedBody.append(inheritedScroll);
 
@@ -1979,6 +1988,11 @@ function buildStagedPropertySection(opts: {
    *  перерисовку вкладки. */
   const bindingDefaults = new Map<string, BindingDefaultDraft>();
 
+  /** Отменяемая правка дефолта: id свойства и значение черновика до правки.
+   *  Переживает перерисовку до микрозадачи — ею гасится blur-коммит снятой
+   *  ячейки (Esc, работа 0d842b67). */
+  let pendingDefaultCancel: { propertyId: string; value: unknown } | null = null;
+
   /** Ленивый черновик дефолта привязки: `initial` фиксируется при первом
    *  рендере поля и дальше не меняется — по нему считается diff при apply. */
   function bindingDefaultDraft(
@@ -2016,6 +2030,15 @@ function buildStagedPropertySection(opts: {
     const cell = div('prop-default-cell');
     const draftEntry = bindingDefaultDraft(opts.propertyId, opts.valueType, opts.initial);
     const write = async (next: unknown): Promise<boolean> => {
+      // Отмена правки (Esc, работа 0d842b67): blur-коммит снятой ячейки
+      // приходит микрозадачей уже после отмены — значение не принимаем,
+      // черновик восстановит сама отмена.
+      if (
+        pendingDefaultCancel !== null &&
+        pendingDefaultCancel.propertyId === opts.propertyId
+      ) {
+        return true;
+      }
       draftEntry.value = next;
       render();
       return true;
@@ -2156,28 +2179,41 @@ function buildStagedPropertySection(opts: {
   }
 
   /**
-   * Меню строки привязки: пункты порядка из общего словаря (`rowReorderMenuItems`).
-   * Позиция вычисляется в момент ОТКРЫТИЯ — после DnD/Alt она уже другая.
+   * Меню строки привязки: пункты порядка из общего словаря (`rowReorderMenuItems`)
+   * и действия кнопок ✎/✕ (работа 0d842b67). Одна точка открытия для мыши
+   * (`contextmenu` — координаты курсора) и клавиатуры (`Menu`/`Shift+F10` через
+   * `onMenu` фасада списка — координаты строки).
    */
-  function wireOwnRowMenu(tr: HTMLElement, nameCell: HTMLElement, rowId: string): void {
-    const open = (x: number, y: number): void => {
-      const slot = reorderSlotOf(rowId);
-      if (slot === null) return;
-      const row = ownDraft.find((candidate) => candidate.id === rowId) ?? null;
-      if (row !== null) ownNav?.setCurrent(row);
-      showMenuAt(
-        x,
-        y,
-        rowReorderMenuItems({ index: slot.index, count: slot.count, onMove: slot.onMove }),
-      );
-    };
+  function openOwnRowMenu(rowId: string, point?: { x: number; y: number }): boolean {
+    const row = ownDraft.find((candidate) => candidate.id === rowId);
+    const node = row === undefined ? undefined : ownRowNodes.get(row.id);
+    const slot = reorderSlotOf(rowId);
+    if (row === undefined || node === undefined || slot === null) return false;
+    ownNav?.setCurrent(row);
+    const rect = node.tr.getBoundingClientRect();
+    showMenuAt(
+      point?.x ?? rect.left,
+      point?.y ?? rect.bottom,
+      rowReorderMenuItems({
+        index: slot.index,
+        count: slot.count,
+        onMove: slot.onMove,
+        labels: {
+          edit: t('typeManager.menu.editBinding'),
+          remove: t('typeManager.menu.removeBinding'),
+        },
+        onEdit: () => editNature(row),
+        onRemove: () => void unbind(row),
+      }),
+    );
+    return true;
+  }
+
+  function wireOwnRowMenu(tr: HTMLElement, rowId: string): void {
     tr.addEventListener('contextmenu', (event) => {
       event.preventDefault();
-      open(event.clientX, event.clientY);
+      openOwnRowMenu(rowId, { x: event.clientX, y: event.clientY });
     });
-    // Ячейка имени — таб-стоп: клик по строке даёт фокус внутрь навигации
-    // (стрелки/Alt+↑/↓), не отбирая его у редакторов и кнопок.
-    nameCell.tabIndex = 0;
   }
 
   /** Перепривязать навигацию и порядок к пересобранным строкам таблицы. */
@@ -2201,11 +2237,9 @@ function buildStagedPropertySection(opts: {
     // Tab-стоп строки — ячейка имени (требование 6136196f, ошибка e13a6c24):
     // без объявления ядро списка принимало `[tabindex]`-ячейку за вложенный
     // контрол (правило 0854ecb1) и Enter строку не активировал — переход в
-    // редактор значения «По умолчанию» был недостижим с клавиатуры.
-    // `roving: false` сохраняет прежний Tab-обход таблицы: кнопки и редакторы
-    // строки остаются доступны по Tab, стрелки ведут выделение.
+    // редактор значения «По умолчанию» был недостижим с клавиатуры. Roving
+    // ведёт Tab-стопы сам (работа 0d842b67): таблица — одна остановка Tab.
     targetOf: (row) => ownRowNodes.get(row.id)?.nameCell ?? null,
-    roving: false,
     applyHighlight: (row) => {
       const id = row === null ? null : row.id;
       for (const [rowId, node] of ownRowNodes) {
@@ -2213,6 +2247,9 @@ function buildStagedPropertySection(opts: {
       }
     },
     focus: (row) => ownRowNodes.get(row.id)?.nameCell.focus?.(),
+    // Menu/Shift+F10 — меню строки у её координат (работа 0d842b67): тот же
+    // словарь пунктов, что у мыши, своего разбора клавиши в экране нет.
+    onMenu: (row) => openOwnRowMenu(row.id),
     onClick: (target) => {
       const row = ownRowOfNode(target);
       if (row === null) return;
@@ -2299,11 +2336,28 @@ function buildStagedPropertySection(opts: {
       t('typeManager.otklyuchitPropertyTypeValuesOstanutsyaThoughts', row.key),
       true,
     );
-    if (!ok) return;
+    if (!ok) {
+      // Отмена подтверждения: строка на месте, каретка и фокус — на ней
+      // (меню к этому моменту закрыто; работа 0d842b67).
+      ownNav?.setCurrent(row, { activate: true, focus: true });
+      return;
+    }
+    // Сосед для каретки до пересборки: строка ниже, иначе выше.
+    const index = ownDraft.findIndex((candidate) => candidate.id === row.id);
+    const neighbour = ownDraft[index + 1] ?? ownDraft[index - 1] ?? null;
     if (!row.isNew) deletedIds = [...deletedIds, row.id];
     ownDraft = ownDraft.filter((d) => d.id !== row.id);
     draftTouched = true;
     render();
+    if (neighbour !== null) {
+      // Каретка и DOM-фокус — на соседней строке, прокрутка к ней.
+      ownNav?.setCurrent(neighbour, { activate: true, focus: true, reveal: true });
+    } else {
+      // Удалили последнюю строку: таблица пуста и Tab её пропускает — фокус
+      // на предыдущую доступную остановку (кнопка «Добавить свойство»).
+      ownNav?.setCurrent(null);
+      addPropertyBtn.focus?.();
+    }
   }
 
   /** Renders the staged own table + the inherited table. */
@@ -2500,7 +2554,7 @@ function buildStagedPropertySection(opts: {
         }),
       );
       tr.append(actions);
-      wireOwnRowMenu(tr, nameCell, row.id);
+      wireOwnRowMenu(tr, row.id);
       tbody.append(tr);
       ownRowNodes.set(row.id, { tr, nameCell, defaultCell: dvCell });
     }
@@ -2684,6 +2738,44 @@ function buildStagedPropertySection(opts: {
     return true;
   }
 
+  /**
+   * Escape в редакторе значения привязки (работа 0d842b67): набранное не
+   * зафиксировано, каретка и фокус — на строке. Редакторы таблицы коммитят по
+   * blur, а перерисовка снимает сфокусированный input: браузер успевает
+   * прислать blur, и запланированный микрозадачей коммит записал бы ввод в
+   * черновик уже после отмены. Поэтому значение черновика до правки держится в
+   * `pendingDefaultCancel` — `write` такой коммит не принимает, — а микрозадача
+   * после перерисовки возвращает значение и каретку. Диалог редактора типа
+   * отдаёт Escape этому шву (`DialogOptions.onEscape`): иначе Esc закрыл бы
+   * диалог. Вне редактора значения шов молчит — Esc работает как прежде.
+   */
+  function cancelBindingEdit(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (active === null) return false;
+    const row = ownDraft.find((candidate) => {
+      const node = ownRowNodes.get(candidate.id);
+      return node !== undefined && node.defaultCell.contains(active);
+    });
+    if (row === undefined) return false;
+    const draftEntry = bindingDefaults.get(row.property_id);
+    pendingDefaultCancel = { propertyId: row.property_id, value: draftEntry?.value };
+    render();
+    // Микрозадача идёт после blur-коммита снятой ячейки: к этому моменту он
+    // либо проглочен `write`, либо не случился — в обоих случаях возвращаем
+    // значение до правки и фокус на строку (перерисовка его сбрасывает).
+    queueMicrotask(() => {
+      if (pendingDefaultCancel === null || pendingDefaultCancel.propertyId !== row.property_id) {
+        return;
+      }
+      const cancel = pendingDefaultCancel;
+      pendingDefaultCancel = null;
+      if (draftEntry !== undefined) draftEntry.value = cancel.value;
+      render();
+      ownNav?.setCurrent(row, { activate: true, focus: true, reveal: true });
+    });
+    return true;
+  }
+
   void reload();
   return {
     root: box,
@@ -2691,6 +2783,7 @@ function buildStagedPropertySection(opts: {
       if (liveTypeId === null) void reload();
     },
     applyChanges,
+    cancelBindingEdit,
     hasChanges: (): boolean => {
       // Подготовленные действия над привязками помечаются `draftTouched`
       // (добавление, снятие, порядок, `required`), дефолты — сравнением

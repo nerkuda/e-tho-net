@@ -1548,6 +1548,11 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['list.home.global', 'ui-list', ['Ctrl+Home']],
     ['list.end.global', 'ui-list', ['Ctrl+End']],
     ['list.activate', 'ui-list', modifierChordVariants('Enter', ['Ctrl', 'Shift', 'Meta'])],
+    // Пробел активирует текущую строку roving-списка (ADR 53c47ec6, требование
+    // 6136196f, работа 0d842b67). Отдельная запись, а не расширение
+    // `list.activate`, по образцу `layers.diff.open.space`: не-roving-списки
+    // пробел не получают, сочетания перенастраиваются независимо.
+    ['list.activate.space', 'ui-list', ['Space']],
     ['list.tab', 'ui-list', ['Tab']],
     ['list.tab.prev', 'ui-list', ['Shift+Tab']],
     ['list.escape', 'ui-list', ['Escape']],
