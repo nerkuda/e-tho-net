@@ -33,7 +33,8 @@
  * операнды сравнения с `dataset.<ключ>` и с чтением не-подписных атрибутов
  * (`aria-label`, `data-*`), операнды сравнения результата `typeof` (JS-тип
  * `string`/`object` — не подпись, даже если строчное значение совпало с
- * каталогом), подстановки `{{text:…}}`.
+ * каталогом; оператор распознаётся по границе слова — идентификатор
+ * `typeofValue` вычет не получает), подстановки `{{text:…}}`.
  * Границы статического сторожа. Правило проверяет окно строки шага вокруг
  * конструкции поиска, а не смысл выражения:
  *   - `.className === …` и `.id === …` внутри окна `.menu-item`/`.ui-btn`
@@ -49,6 +50,11 @@
  *     граница — значение через две и более переменные, передача через
  *     функцию (`const u = readTitle(el); u === …`) и присваивание без
  *     объявления (`let t; t = el.getAttribute('title'); t === …`);
+ *   - чтение свойства в переменную вне `getAttribute` (`const t = el.title;
+ *     t === …`), обратное сравнение (`'Sort publications' === t`) и
+ *     деструктуризация (`const { title } = el; title === …`) не отслеживаются:
+ *     проход по объявлению ищет только `getAttribute('title'|'placeholder')`,
+ *     а сверка переменной — с переменной слева от оператора;
  *   - сверка с корпусом регистрозависима, и правило не моделирует
  *     преобразования прочитанного значения: литерал, приведённый к нижнему
  *     регистру (`startsWith('sort publications')`), с подписью каталога
@@ -69,6 +75,15 @@
  * Правило 2. Словарь `texts` сценария обязан быть двуязычным (ru + en) и не
  * содержать «мёртвых» ключей: ожидание на языке, которого нет в словаре, — это
  * провал прогона на этом языке, а мёртвый ключ копится как долг.
+ *
+ * Самопроверка. Кейсы — таблицами с базовыми линиями включения по данным:
+ * позитивы (`violationCases`), негативы (`cleanCases`), typeof-негативы
+ * (`typeCases`) и записанные границы (`boundaryCases`); у каждой линии проверка
+ * «линия пуста — красный», а для линий кейсов ещё и двусторонняя сверка с
+ * таблицей — снятие строки кейса и строки линии краснит. Граница линий:
+ * одновременное удаление строки линии и строки кейса неотличимо от «так и было»
+ * — обе стороны данные одного файла. Базовая линия реестра зачищенных сценариев
+ * держит включение (новый зачищенный файл линию не требует).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -288,7 +303,9 @@ function identifierLiteralStarts(text: string): Set<number> {
  */
 function typeComparisonLiteralStarts(text: string): Set<number> {
   const starts = new Set<number>();
-  for (const match of text.matchAll(/typeof\s*\(?[^;]{0,60}?(?:===|!==|==|!=)\s*(['"`])/g)) {
+  // Оператор `typeof` — по границе слова: идентификатор `typeofValue` вычет не
+  // получает, иначе он открывает обход для сравнения подписи в той же строке.
+  for (const match of text.matchAll(/(?<![\w$])typeof\b\s*\(?[^;]{0,60}?(?:===|!==|==|!=)\s*(['"`])/g)) {
     starts.add(match.index + match[0].length - 1);
   }
   return starts;
@@ -498,6 +515,26 @@ function usedTextKeys(scenario: ScenarioJson): Set<string> {
   return keys;
 }
 
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии — красный.
+ * Проверка двусторонняя: линия — снимок таблицы кейсов, поэтому её строка не
+ * сокращается молча, а новый кейс заводится вместе со строкой линии.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names].filter((name) => !baseline.includes(name)).map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
 describe('guard: сценарии стенда не ищут интерфейс по русской подписи (c73bcb60)', () => {
   it('в зачищенных сценариях нет поиска UI-подписи кириллическим литералом', () => {
     const found: string[] = [];
@@ -571,6 +608,10 @@ describe('guard: сценарии стенда не ищут интерфейс 
       'ui-probe.snippet-wiki-links.scenario.json',
       'ui-probe.58fa0d00-fd8d194d-publications-keyboard.scenario.json',
     ];
+    assert.ok(
+      baseline.length > 0,
+      'линия реестра зачищенных сценариев пуста — базовая линия не сокращается до нуля',
+    );
     const missing = baseline.filter((file) => !LANGUAGE_CLEAN_SCENARIOS.includes(file));
     assert.deepEqual(
       missing,
@@ -675,63 +716,83 @@ describe('guard: сценарии стенда не ищут интерфейс 
   });
 
   it('строчные, китайские и обходные литералы подписей краснят (доработка 0c5e4522)', () => {
-    // Каждый кейс утверждается отдельно: правило, снятое из кода, оставляет
-    // пустым свой кейс, а агрегат по общей пачке это маскировал (замечание
-    // повторной проверки — M1/M4/M5).
-    const expectViolation = (
-      step: unknown,
-      name: string,
-      rule: string,
-      text: string,
-    ): void => {
+    // Каждый позитив — строка таблицы с базовой линией включения по данным:
+    // удаление строки (или правила, которое её питает) краснит самопроверку.
+    const violationCases: Array<{ name: string; step: string; rule: string; text: string }> = [
+      // Строчная одиночная подпись каталога (`contextMenu.ruchnoy` = manual):
+      // фильтр регистра не скрывает её от сверки с корпусом.
+      {
+        name: 'lowercaseMenu',
+        step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
+        rule: 'menu-item-label',
+        text: 'manual',
+      },
+      // Китайское начало подписи (`publications.sort.hint` zh): у письменности
+      // без пробелов префикс виден без границы слова.
+      {
+        name: 'zhPrefixTitle',
+        step: "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
+        rule: 'label-attribute-read',
+        text: '对书架内的出版物排序',
+      },
+      {
+        name: 'zhPrefixMenu',
+        step: "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
+        rule: 'menu-item-label',
+        text: '对书架内的出版物排序',
+      },
+      // Обход через переменную: сверку видит отдельный проход по объявлению.
+      {
+        name: 'assignedTitle',
+        step: "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
+        rule: 'label-attribute-read',
+        text: 'Sort publications',
+      },
+      // Обход через свойство элемента (`el.title === …`).
+      {
+        name: 'titleProperty',
+        step: "el.title === 'Sort publications'",
+        rule: 'label-attribute-read',
+        text: 'Sort publications',
+      },
+      // Обход через `textContent.startsWith` у кнопки.
+      {
+        name: 'textContentStarts',
+        step: "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
+        rule: 'button-label-equality',
+        text: 'Sort publications',
+      },
+      // Идентификатор, начинающийся с `typeof`, не открывает вычет: `typeofValue`
+      // — не оператор, подпись в сравнении остаётся нарушением (замечание круга
+      // 3: граница слова в вычете `typeof`).
+      {
+        name: 'typeofValueTitle',
+        step: "typeofValue && el.title === 'Sort publications'",
+        rule: 'label-attribute-read',
+        text: 'Sort publications',
+      },
+    ];
+    for (const { name, step, rule, text } of violationCases) {
       const violations = labelLookupViolations(step, name);
       assert.ok(
         violations.some((v) => v.rule === rule && v.text === text),
         `${name}: ожидалось [${rule}] «${text}», получено ${JSON.stringify(violations)}`,
       );
-    };
-    // Строчная одиночная подпись каталога (`contextMenu.ruchnoy` = manual):
-    // фильтр регистра не скрывает её от сверки с корпусом.
-    expectViolation(
-      "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent === 'manual')",
+    }
+    // Позитивы только растут: линия пуста или строки нет — красный.
+    const violationBaseline = [
       'lowercaseMenu',
-      'menu-item-label',
-      'manual',
-    );
-    // Китайское начало подписи (`publications.sort.hint` zh): у письменности
-    // без пробелов префикс виден без границы слова.
-    expectViolation(
-      "document.activeElement?.getAttribute('title')?.startsWith('对书架内的出版物排序')",
       'zhPrefixTitle',
-      'label-attribute-read',
-      '对书架内的出版物排序',
-    );
-    expectViolation(
-      "[...document.querySelectorAll('.menu .menu-item')].find((b) => b.textContent.startsWith('对书架内的出版物排序'))",
       'zhPrefixMenu',
-      'menu-item-label',
-      '对书架内的出版物排序',
-    );
-    // Обход через переменную: сверку видит отдельный проход по объявлению.
-    expectViolation(
-      "(() => { const t = el.getAttribute('title'); return t?.startsWith('Sort publications'); })()",
       'assignedTitle',
-      'label-attribute-read',
-      'Sort publications',
-    );
-    // Обход через свойство элемента (`el.title === …`).
-    expectViolation(
-      "el.title === 'Sort publications'",
       'titleProperty',
-      'label-attribute-read',
-      'Sort publications',
-    );
-    // Обход через `textContent.startsWith` у кнопки.
-    expectViolation(
-      "[...document.querySelectorAll('button')].find((b) => b.textContent.startsWith('Sort publications'))",
       'textContentStarts',
-      'button-label-equality',
-      'Sort publications',
+      'typeofValueTitle',
+    ];
+    assert.deepEqual(
+      caseLineViolations('violationBaseline', violationBaseline, violationCases),
+      [],
+      'линия позитивов разошлась с таблицей кейсов',
     );
     // Идентификаторы и данные нарушением не считаются: контекст вычитается
     // до сверки с корпусом, каждый негатив — отдельный пустой список.
@@ -775,13 +836,10 @@ describe('guard: сценарии стенда не ищут интерфейс 
       'graph-title',
       'document-title',
     ];
-    const missingClean = cleanBaseline.filter(
-      (name) => !cleanCases.some((cleanCase) => cleanCase.name === name),
-    );
     assert.deepEqual(
-      missingClean,
+      caseLineViolations('cleanBaseline', cleanBaseline, cleanCases),
       [],
-      `из самопроверки сняты негативы:\n${missingClean.join('\n')}`,
+      'линия негативов разошлась с таблицей кейсов',
     );
   });
 
@@ -824,13 +882,10 @@ describe('guard: сценарии стенда не ищут интерфейс 
       'typeof-title-paren',
       'typeof-attribute-paren',
     ];
-    const missingType = typeBaseline.filter(
-      (name) => !typeCases.some((typeCase) => typeCase.name === name),
-    );
     assert.deepEqual(
-      missingType,
+      caseLineViolations('typeBaseline', typeBaseline, typeCases),
       [],
-      `из самопроверки сняты негативы:\n${missingType.join('\n')}`,
+      'линия typeof-негативов разошлась с таблицей кейсов',
     );
     // Позитив рядом: обычное сравнение свойства с литералом по-прежнему
     // краснит — вычет не расширен на сами значения `string`.
@@ -841,6 +896,40 @@ describe('guard: сценарии стенда не ищут интерфейс 
     assert.ok(
       propertyViolations.some((v) => v.rule === 'label-attribute-read' && v.text === 'string'),
       'обычное сравнение названия свойства с литералом остаётся нарушением',
+    );
+  });
+
+  it('границы правила записаны и остаются чистыми (0c5e4522)', () => {
+    // Границы из шапки файла и карточки компонента: правило читает окно
+    // строки и однократное объявление через `getAttribute('title'|'placeholder')`,
+    // поэтому перечисленные обходы не ловятся. Кейсы держат точность текста:
+    // расширение правила краснит их и требует перенести строку в violationCases.
+    const boundaryCases: Array<{ name: string; step: string }> = [
+      {
+        name: 'property-in-variable',
+        step: "const t = el.title; return t === 'Sort publications'",
+      },
+      {
+        name: 'reverse-comparison',
+        step: "const t = el.getAttribute('title'); return 'Sort publications' === t",
+      },
+      {
+        name: 'destructuring',
+        step: "const { title } = el; return title === 'Sort publications'",
+      },
+    ];
+    for (const { name, step } of boundaryCases) {
+      assert.deepEqual(
+        labelLookupViolations(step, name),
+        [],
+        `граница «${name}» должна остаться чистой — иначе обновите шапку и карточку`,
+      );
+    }
+    const boundaryBaseline = ['property-in-variable', 'reverse-comparison', 'destructuring'];
+    assert.deepEqual(
+      caseLineViolations('boundaryBaseline', boundaryBaseline, boundaryCases),
+      [],
+      'линия границ разошлась с таблицей кейсов',
     );
   });
 
