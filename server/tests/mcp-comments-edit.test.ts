@@ -2572,3 +2572,71 @@ describe('etn.comments.edit — виртуальная секция любой �
     assert.equal(body, 'Новое тело');
   });
 });
+
+describe('etn.comments.edit — нормализации канонического списка (b57a2267)', { skip: !nativeAvailable() }, () => {
+  // Держат формулировки единого списка нормализаций (гайд `comments.edit`,
+  // раздел «Byte equality: what is normalized»; элемент спеки 154df95d и
+  // инструкция 9d4e5a98 — те же пункты по-русски). Каждый тест — одна строка
+  // списка, которую больше ничто не удерживает.
+  /** Выполнить ops над телом постоянного комментария; вернуть итоговое тело. */
+  async function editDoc(title: string, doc: string, ops: Record<string, unknown>[]): Promise<string> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops },
+          }),
+        );
+        return readBody(ndb, upserted.id).body_md;
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  it('канон заголовка: ведущие 0–3 пробела и закрывающие решётки снимаются', async () => {
+    assert.equal(
+      await editDoc('norm-heading-atx', '   ## A ##\nтело\n\n## B\nb', [
+        { op: 'replace_section', section: 'B', text: 'b2' },
+      ]),
+      '## A\nтело\n\n## B\nb2',
+    );
+  });
+
+  it('многострочный setext: подчёркивание = max(3, длина длиннейшей строки)', async () => {
+    assert.equal(
+      await editDoc('norm-setext-underline', 'Внимание\nЭто важно\n-\nтело\n\n## Хвост\nx', [
+        { op: 'replace_section', section: 'Хвост', text: 'y' },
+      ]),
+      `Внимание\nЭто важно\n${'-'.repeat(9)}\nтело\n\n## Хвост\ny`,
+    );
+  });
+
+  it('серии пустых строк схлопываются глобально, включая fenced-блок', async () => {
+    assert.equal(
+      await editDoc('norm-blank-run-fence', '## A\n```\nx\n\n\n\ny\n```\n\n## B\nb', [
+        { op: 'replace_section', section: 'B', text: 'b2' },
+      ]),
+      '## A\n```\nx\n\ny\n```\n\n## B\nb2',
+    );
+  });
+
+  it('append/prepend: ровно одна пустая строка между блоками при пустых строках на стыке', async () => {
+    assert.equal(
+      await editDoc('norm-join-append', '## A\nt\n\n\n', [{ op: 'append', text: '\nX' }]),
+      '## A\nt\n\nX',
+    );
+    assert.equal(
+      await editDoc('norm-join-prepend', '\n\n## A\nt', [{ op: 'prepend', text: 'X\n\n' }]),
+      'X\n\n## A\nt',
+    );
+  });
+});
