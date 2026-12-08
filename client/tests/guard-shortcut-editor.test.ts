@@ -28,6 +28,9 @@
  * 7. Действия без клавиатурного сочетания (`defaultChords: []`, ADR `fc1f92c9`,
  *    задача `c81342e0`) в редактор не выводятся: строка задаётся таблицей
  *    групп, а не отсутствием сочетания (решение заказчика 08.12.2026).
+ *    Детектор проверяется таблицей фикстур с базовой линией
+ *    `CHORDLESS_ROW_CASE_LINE`: снятая фикстура и фикстура вне линии — красный;
+ *    в таблице есть red-фикстура и чистая.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -147,6 +150,44 @@ function chordlessEditorRows(
   });
 }
 
+/**
+ * Фикстура детектора `chordlessEditorRows`: строки редактора, записи реестра и
+ * ожидаемый результат. Таблица — данные самопроверки, поэтому её имена
+ * сверяются с базовой линией {@link CHORDLESS_ROW_CASE_LINE}: снятая фикстура
+ * и фикстура вне линии — красный. Граница: удаление строки линии вместе с
+ * фикстурой неотличимо от «так и было» — обе стороны данные одного файла.
+ */
+interface ChordlessRowCase {
+  name: string;
+  ids: readonly string[];
+  actions: ReadonlyArray<{ id: string; defaultChords: readonly string[] }>;
+  expected: readonly string[];
+}
+
+const CHORDLESS_ROW_CASES: readonly ChordlessRowCase[] = [
+  {
+    name: 'действие без сочетания в таблице групп',
+    ids: ['probe.chordless'],
+    actions: [
+      { id: 'probe.chordless', defaultChords: [] },
+      { id: 'probe.withChord', defaultChords: ['Ctrl+B'] },
+    ],
+    expected: ['probe.chordless'],
+  },
+  {
+    name: 'действие с сочетанием и отсутствующая запись',
+    ids: ['probe.withChord', 'probe.missing'],
+    actions: [{ id: 'probe.withChord', defaultChords: ['Ctrl+B'] }],
+    expected: [],
+  },
+];
+
+/** Базовая линия таблицы фикстур: снимок имён; строка живёт вместе с фикстурой. */
+const CHORDLESS_ROW_CASE_LINE: readonly string[] = [
+  'действие без сочетания в таблице групп',
+  'действие с сочетанием и отсутствующая запись',
+];
+
 describe('сторож: редактор сочетаний — представление реестра (bfa8de67)', () => {
   before(() => {
     actionRegistryInternals.reset();
@@ -183,20 +224,28 @@ describe('сторож: редактор сочетаний — представ
         'а не отсутствие сочетания (решение заказчика 08.12.2026)',
     );
 
-    // Red-фикстура: действие с пустым набором в таблице групп краснит детектор.
+    // Линия включения фикстур детектора: пустая линия, снятая фикстура и
+    // фикстура вне линии — красный (двусторонняя сверка имён).
+    assert.ok(CHORDLESS_ROW_CASE_LINE.length > 0, 'линия фикстур детектора не пуста');
     assert.deepEqual(
-      chordlessEditorRows(['probe.chordless'], [
-        { id: 'probe.chordless', defaultChords: [] },
-        { id: 'probe.withChord', defaultChords: ['Ctrl+B'] },
-      ]),
-      ['probe.chordless'],
+      CHORDLESS_ROW_CASES.map((fixture) => fixture.name).sort(),
+      [...CHORDLESS_ROW_CASE_LINE].sort(),
+      'линия фикстур — снимок таблицы: снятая фикстура и фикстура вне линии краснят',
     );
-    assert.deepEqual(
-      chordlessEditorRows(['probe.withChord', 'probe.missing'], [
-        { id: 'probe.withChord', defaultChords: ['Ctrl+B'] },
-      ]),
-      [],
-      'действие с сочетанием и отсутствующая запись нарушением не считаются',
+    for (const fixture of CHORDLESS_ROW_CASES) {
+      assert.deepEqual(
+        chordlessEditorRows(fixture.ids, fixture.actions),
+        fixture.expected,
+        fixture.name,
+      );
+    }
+    assert.ok(
+      CHORDLESS_ROW_CASES.some((fixture) => fixture.expected.length > 0),
+      'в таблице есть red-фикстура: нарушение обязано краснить',
+    );
+    assert.ok(
+      CHORDLESS_ROW_CASES.some((fixture) => fixture.expected.length === 0),
+      'в таблице есть чистая фикстура: законная форма остаётся без нарушений',
     );
   });
 

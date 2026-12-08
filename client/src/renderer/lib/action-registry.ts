@@ -63,6 +63,7 @@
 import {
   KEY_MODIFIERS,
   chordCandidates,
+  chordInternals,
   modifierChordVariants,
   normalizeChord,
 } from './keymap-chords.js';
@@ -255,10 +256,10 @@ function canonicalGestureChord(chord: string): string | null {
 
 /**
  * Клавиши, которые клавиатура даёт самостоятельным токеном: именованные
- * клавиши и code-формы (`KeyB`, `Digit8`, `Equal`), которыми диспетчер
- * описывает физические клавиши (`keymap-chords.ts`, `keyVariants`/
- * `codeVariants`). Всё остальное (`*`, `—`, `None`, пустая строка) —
- * псевдо-сочетание, а не клавиша.
+ * клавиши и невдвинутые знаки; code-формы (`KeyB`, `Digit8`, `Equal`,
+ * `NumpadAdd`) проверяет {@link isCodeKeyToken} по разборщику диспетчера.
+ * Всё остальное (`*`, `—`, `None`, пустая строка) — псевдо-сочетание,
+ * а не клавиша.
  */
 const NAMED_KEY_TOKENS: ReadonlySet<string> = new Set([
   'Space',
@@ -305,6 +306,19 @@ const SYMBOL_KEY_TOKENS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Code-форма физической клавиши (`Equal`, `Minus`, `NumpadAdd`,
+ * `NumpadSubtract`, `NumpadMultiply`, `NumpadDivide`, `KeyB`, `Digit8`):
+ * единственный источник — `codeVariants` разборщика `lib/keymap-chords.ts`.
+ * Второй копии списка нет: предикат спрашивает тот же разборщик, которым
+ * диспетчер исполняет сочетание, поэтому новая code-форма клавиатуры не
+ * требует правки модели (блокер 1 повторной проверки задачи c81342e0).
+ */
+function isCodeKeyToken(token: string): boolean {
+  const variants = chordInternals.codeVariants(token);
+  return variants.length > 1 && variants[0] === token;
+}
+
+/**
  * Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+».
  * Разбор без `split('+')`: склейка/разбор отображения живёт только в
  * `lib/chord-label.ts` и известных местах сторожа (требование 6f4c3220).
@@ -321,7 +335,7 @@ function isKeyboardKeyToken(chord: string): boolean {
   const key = chordKeyToken(chord);
   if (key === '') return false;
   if (/^[A-Z0-9]$/.test(key)) return true;
-  if (/^Key[A-Z]$/.test(key) || /^Digit[0-9]$/.test(key) || /^Numpad[0-9]$/.test(key)) return true;
+  if (isCodeKeyToken(key)) return true;
   if (SYMBOL_KEY_TOKENS.has(key)) return true;
   return NAMED_KEY_TOKENS.has(key);
 }

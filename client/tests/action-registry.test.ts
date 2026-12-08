@@ -32,6 +32,7 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { GLOBAL_CONTEXT_ID } from '../src/renderer/lib/keymap.js';
+import { chordInternals } from '../src/renderer/lib/keymap-chords.js';
 
 /** Глобальное действие-фикстура: клавиатурная команда приложения. */
 function globalDef(overrides: Partial<ActionDef> = {}): ActionDef {
@@ -153,6 +154,41 @@ describe('канонизация и жесты', () => {
     assert.doesNotThrow(
       () => defineAction(globalDef({ id: 'app.chordless', defaultChords: [] })),
       'глобальная команда без сочетания тоже допустима',
+    );
+  });
+
+  it('code-формы клавиш диспетчера (Equal, Minus, Numpad*) принимаются моделью', () => {
+    // Блокер 1 повторной проверки c81342e0: code-форма физической клавиши —
+    // настоящая клавиша, даже если её токен не назван в `keyVariants`.
+    // Формы берутся из разборщика диспетчера (`codeVariants`), второй копии
+    // списка нет; синхронность детектора сторожа держит guard-keymap-registry.
+    let index = 0;
+    for (const code of [
+      'Equal',
+      'Minus',
+      'NumpadAdd',
+      'NumpadSubtract',
+      'NumpadMultiply',
+      'NumpadDivide',
+    ]) {
+      for (const token of new Set([code, ...chordInternals.codeVariants(code)])) {
+        index += 1;
+        assert.doesNotThrow(
+          () =>
+            defineAction(
+              localDef({ id: `comment.code.${index}`, defaultChords: [`Ctrl+${token}`] }),
+            ),
+          `Ctrl+${token} (code ${code}) — настоящая клавиша, а не псевдо-сочетание`,
+        );
+      }
+    }
+    assert.throws(
+      () =>
+        defineAction(
+          localDef({ id: 'comment.code.unknown', defaultChords: ['Ctrl+BrowserBack'] }),
+        ),
+      /псевдо-сочетание/,
+      'токен вне code-форм диспетчера и именованных клавиш — псевдо-сочетание',
     );
   });
 

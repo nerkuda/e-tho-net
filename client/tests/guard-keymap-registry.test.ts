@@ -30,14 +30,18 @@
  *    неперечисленном модуле — красный тест: вычисляемое значение не выпадает из
  *    периметра списка молча.
  *
- * Детекторы проверяются на синтетических данных (пробы ниже): сторож обязан
- * уметь краснеть, а не только быть зелёным на текущем коде.
+ * Детекторы проверяются на синтетических данных (таблица `MODEL_CASES` и её
+ * базовая линия `MODEL_CASE_LINE`): сторож обязан уметь краснеть, а не только
+ * быть зелёным на текущем коде. Линия сверяется двусторонне: снятый кейс,
+ * кейс вне линии и пустая линия — красный; удаление строки линии вместе с
+ * кейсом неотличимо от «так и было» (граница записана у функции).
  *
  * **Граница.** Сторож видит только записи, объявленные в модулях, и группы из
  * `ACTION_GROUPS`; одновременное удаление объявления группы и её строки в
  * `ACTION_GROUPS` неотличимо от «так и было» — это ловит проверка, а не тест.
- * Модель реестра не пропускает `undefined`/не-массив `defaultChords`
- * регистрацией, поэтому сторож проверяет форму лишь для честных red-фикстур.
+ * Детектор модели проверяет форму набора и на синтетической фикстуре не-массива:
+ * модель реестра такую запись не пропускает регистрацией, поэтому честная
+ * red-фикстура подаётся прямо в `chordModelProblems`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -71,6 +75,7 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { normalizeChord } from '../src/renderer/lib/keymap.js';
+import { chordInternals } from '../src/renderer/lib/keymap-chords.js';
 import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
@@ -194,10 +199,12 @@ function missingLocaleKeys(
 
 /**
  * Клавиши-токены, которые клавиатура даёт самостоятельной клавишей: буквы,
- * цифры, невдвинутые знаки препинания, именованные клавиши и code-формы
- * (`KeyB`, `Digit8`, `Equal`), которыми диспетчер описывает физические клавиши
- * (`lib/keymap-chords.ts`, `keyVariants`/`codeVariants`). Всё остальное
- * (`*`, `—`, `None`, пустая строка) — псевдо-сочетание.
+ * цифры, невдвинутые знаки препинания и именованные клавиши. Code-формы
+ * (`KeyB`, `Digit8`, `Equal`, `Minus`, `NumpadAdd`) детектор спрашивает у
+ * разборщика диспетчера ({@link isCodeKeyToken}): второй копии списка нет,
+ * поэтому новая code-форма клавиатуры не требует правки сторожа (блокер 1
+ * повторной проверки c81342e0). Всё остальное (`*`, `—`, `None`, пустая
+ * строка) — псевдо-сочетание.
  */
 const NAMED_KEY_TOKENS: ReadonlySet<string> = new Set([
   'Space',
@@ -242,6 +249,12 @@ const SYMBOL_KEY_TOKENS: ReadonlySet<string> = new Set([
   '`',
 ]);
 
+/** Code-форма физической клавиши: единственный источник — `codeVariants`. */
+function isCodeKeyToken(token: string): boolean {
+  const variants = chordInternals.codeVariants(token);
+  return variants.length > 1 && variants[0] === token;
+}
+
 /** Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+». */
 function chordKeyToken(chord: string): string {
   const parts = chord.split('+');
@@ -256,7 +269,7 @@ function isKeyboardChord(chord: string): boolean {
   const key = chordKeyToken(chord);
   if (key === '') return false;
   if (/^[A-Z0-9]$/.test(key)) return true;
-  if (/^Key[A-Z]$/.test(key) || /^Digit[0-9]$/.test(key) || /^Numpad[0-9]$/.test(key)) return true;
+  if (isCodeKeyToken(key)) return true;
   if (SYMBOL_KEY_TOKENS.has(key)) return true;
   return NAMED_KEY_TOKENS.has(key);
 }
@@ -311,6 +324,138 @@ function chordModelProblems(
     }
   }
   return problems;
+}
+
+
+/**
+ * Кейс самопроверки детектора модели: законная форма (ожиданий нет) или
+ * нарушение (ожидаемые фрагменты сообщений).
+ */
+interface ModelCase {
+  name: string;
+  action: { id: string; defaultChords: readonly string[]; gesture?: boolean };
+  expected: readonly RegExp[];
+}
+
+/**
+ * Таблица кейсов детектора модели. Правило «пустой набор допустим»,
+ * каноничность, жесты и псевдо-сочетания держатся каждым кейсом отдельно.
+ * Таблица — данные самопроверки, поэтому её строки-кейсы сверяются с базовой
+ * линией {@link MODEL_CASE_LINE}: снятый кейс и кейс вне линии — красный
+ * (образец — guard-scenario-language-lookup.test.ts, `caseLineViolations`).
+ */
+const MODEL_CASES: readonly ModelCase[] = [
+  {
+    name: 'действие без сочетания',
+    action: { id: 'probe.none', defaultChords: [] },
+    expected: [],
+  },
+  {
+    name: 'непустой канонический набор',
+    action: { id: 'probe.chords', defaultChords: ['Ctrl+B', 'Meta+B'] },
+    expected: [],
+  },
+  {
+    name: 'code-форма клавиши диспетчера',
+    action: { id: 'probe.code', defaultChords: ['Ctrl+Equal', 'Ctrl+NumpadAdd'] },
+    expected: [],
+  },
+  {
+    name: 'жест из модификаторов',
+    action: { id: 'probe.gesture', defaultChords: ['Ctrl+Shift'], gesture: true },
+    expected: [],
+  },
+  {
+    name: 'псевдо-сочетание «*»',
+    action: { id: 'probe.star', defaultChords: ['*'] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'псевдо-сочетание «—»',
+    action: { id: 'probe.dash', defaultChords: ['—'] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'псевдо-сочетание «None»',
+    action: { id: 'probe.noneWord', defaultChords: ['None'] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'псевдо-сочетание вне code-форм диспетчера',
+    action: { id: 'probe.browserBack', defaultChords: ['Ctrl+BrowserBack'] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'пустая строка вместо сочетания',
+    action: { id: 'probe.empty', defaultChords: [''] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'неканоническое сочетание',
+    action: { id: 'probe.lower', defaultChords: ['ctrl+b'] },
+    expected: [/не канонично/],
+  },
+  {
+    name: 'не-массив вместо набора',
+    action: { id: 'probe.notArray', defaultChords: 'Ctrl+B' as never },
+    expected: [/обязан быть массивом/],
+  },
+  {
+    name: 'жест с клавишей',
+    action: { id: 'probe.gestureKey', defaultChords: ['Ctrl+B'], gesture: true },
+    expected: [/содержит клавишу/],
+  },
+  {
+    name: 'жест без набора',
+    action: { id: 'probe.gestureEmpty', defaultChords: [], gesture: true },
+    expected: [/жест без набора/],
+  },
+];
+
+/**
+ * Базовая линия таблицы кейсов: снимок имён кейсов самопроверки. Строка
+ * сокращается только вместе с кейсом; новый кейс заводится вместе со строкой.
+ */
+const MODEL_CASE_LINE: readonly string[] = [
+  'действие без сочетания',
+  'непустой канонический набор',
+  'code-форма клавиши диспетчера',
+  'жест из модификаторов',
+  'псевдо-сочетание «*»',
+  'псевдо-сочетание «—»',
+  'псевдо-сочетание «None»',
+  'псевдо-сочетание вне code-форм диспетчера',
+  'пустая строка вместо сочетания',
+  'неканоническое сочетание',
+  'не-массив вместо набора',
+  'жест с клавишей',
+  'жест без набора',
+];
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка двусторонняя: линия — снимок таблицы кейсов, поэтому её
+ * строка не сокращается молча, а новый кейс заводится вместе со строкой линии.
+ * Граница: удаление строки линии вместе с кейсом неотличимо от «так и было» —
+ * обе стороны данные одного файла (образец — guard-scenario-language-lookup).
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
 }
 
 
@@ -529,65 +674,9 @@ describe('guard: записи реестра действий', () => {
   });
 
   it('детектор модели краснеет на каждом классе нарушения и чист на законных формах', () => {
-    // Кейсы таблицей: правило «пустой набор допустим», каноничность,
-    // жесты и псевдо-сочетания держатся каждым кейсом отдельно.
-    const cases: ReadonlyArray<{
-      name: string;
-      action: { id: string; defaultChords: readonly string[]; gesture?: boolean };
-      expected: readonly RegExp[];
-    }> = [
-      {
-        name: 'действие без сочетания',
-        action: { id: 'probe.none', defaultChords: [] },
-        expected: [],
-      },
-      {
-        name: 'непустой канонический набор',
-        action: { id: 'probe.chords', defaultChords: ['Ctrl+B', 'Meta+B'] },
-        expected: [],
-      },
-      {
-        name: 'жест из модификаторов',
-        action: { id: 'probe.gesture', defaultChords: ['Ctrl+Shift'], gesture: true },
-        expected: [],
-      },
-      {
-        name: 'псевдо-сочетание «*»',
-        action: { id: 'probe.star', defaultChords: ['*'] },
-        expected: [/псевдо-сочетание/],
-      },
-      {
-        name: 'псевдо-сочетание «—»',
-        action: { id: 'probe.dash', defaultChords: ['—'] },
-        expected: [/псевдо-сочетание/],
-      },
-      {
-        name: 'псевдо-сочетание «None»',
-        action: { id: 'probe.noneWord', defaultChords: ['None'] },
-        expected: [/псевдо-сочетание/],
-      },
-      {
-        name: 'пустая строка вместо сочетания',
-        action: { id: 'probe.empty', defaultChords: [''] },
-        expected: [/псевдо-сочетание/],
-      },
-      {
-        name: 'неканоническое сочетание',
-        action: { id: 'probe.lower', defaultChords: ['ctrl+b'] },
-        expected: [/не канонично/],
-      },
-      {
-        name: 'жест с клавишей',
-        action: { id: 'probe.gestureKey', defaultChords: ['Ctrl+B'], gesture: true },
-        expected: [/содержит клавишу/],
-      },
-      {
-        name: 'жест без набора',
-        action: { id: 'probe.gestureEmpty', defaultChords: [], gesture: true },
-        expected: [/жест без набора/],
-      },
-    ];
-    for (const testCase of cases) {
+    // Линия включения: снятый кейс, кейс вне линии и пустая линия — красный.
+    assert.deepEqual(caseLineViolations('кейсов модели', MODEL_CASE_LINE, MODEL_CASES), []);
+    for (const testCase of MODEL_CASES) {
       const problems = chordModelProblems([testCase.action]);
       if (testCase.expected.length === 0) {
         assert.deepEqual(problems, [], `${testCase.name}: чисто`);
@@ -600,6 +689,56 @@ describe('guard: записи реестра действий', () => {
     }
   });
 
+  it('детектор модели и модель реестра согласны на code-формах диспетчера', () => {
+    // Синхронность со списком code-форм: источник — `codeVariants`
+    // `lib/keymap-chords.ts`, второй копии нет. Для каждого токена, который
+    // разборщик даёт как альтернативу physical code, детектор обязан считать
+    // сочетание настоящей клавишей, а модель — принять запись.
+    const codes = ['Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'NumpadMultiply', 'NumpadDivide'];
+    const tokens = new Set<string>();
+    for (const code of codes) for (const token of chordInternals.codeVariants(code)) tokens.add(token);
+    assert.ok(tokens.size > codes.length, 'разборщик даёт альтернативные токены клавиш');
+    actionRegistryInternals.reset();
+    let index = 0;
+    for (const token of tokens) {
+      const chord = `Ctrl+${token}`;
+      assert.equal(isKeyboardChord(chord), true, `${chord}: детектор видит настоящую клавишу`);
+      index += 1;
+      assert.doesNotThrow(
+        () =>
+          defineActions([
+            {
+              id: `probe.code.${index}`,
+              titleKey: 'action.scope.global',
+              scopeTitleKey: 'action.scope.global',
+              scope: GLOBAL_ACTION_SCOPE,
+              class: 'navigation',
+              defaultChords: [chord],
+            },
+          ]),
+        `${chord}: модель принимает запись`,
+      );
+    }
+    // Обратная сторона: токен вне code-форм — псевдо-сочетание для обоих.
+    actionRegistryInternals.reset();
+    assert.equal(isKeyboardChord('Ctrl+BrowserBack'), false, 'BrowserBack — не code-форма диспетчера');
+    assert.throws(
+      () =>
+        defineActions([
+          {
+            id: 'probe.code.unknown',
+            titleKey: 'action.scope.global',
+            scopeTitleKey: 'action.scope.global',
+            scope: GLOBAL_ACTION_SCOPE,
+            class: 'navigation',
+            defaultChords: ['Ctrl+BrowserBack'],
+          },
+        ]),
+      /псевдо-сочетание/,
+      'модель отвергает токен вне code-форм',
+    );
+  });
+
   it('линии включения не пусты: каждая группа записей и таблица клавиш содержат данные', () => {
     // «Линия пуста — красный»: удаление всех записей группы или опорожнение
     // таблицы клавиш не должно выглядеть как «так и было».
@@ -609,9 +748,27 @@ describe('guard: записи реестра действий', () => {
     }
     assert.ok(NAMED_KEY_TOKENS.size > 0, 'таблица именованных клавиш не пуста');
     assert.ok(SYMBOL_KEY_TOKENS.size > 0, 'таблица символьных клавиш не пуста');
+    assert.ok(MODEL_CASE_LINE.length > 0, 'линия кейсов модели не пуста');
+    assert.equal(
+      MODEL_CASE_LINE.length,
+      MODEL_CASES.length,
+      'линия кейсов покрывает таблицу один к одному',
+    );
+    assert.ok(
+      MODEL_CASES.some((testCase) => testCase.expected.length === 0),
+      'в таблице есть позитив: законная форма должна оставаться чистой',
+    );
+    assert.ok(
+      MODEL_CASES.some((testCase) => testCase.expected.length > 0),
+      'в таблице есть негатив: нарушение должно краснить',
+    );
     assert.ok(
       isKeyboardChord('Ctrl+B') && !isKeyboardChord('*') && !isKeyboardChord('None'),
       'детектор клавиши различает настоящую клавишу и псевдо-значение',
+    );
+    assert.ok(
+      isKeyboardChord('Ctrl+Equal') && isKeyboardChord('Ctrl+NumpadAdd'),
+      'детектор видит code-формы клавиш диспетчера',
     );
   });
 
