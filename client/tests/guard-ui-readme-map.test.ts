@@ -21,7 +21,9 @@
  * `.ts`-модуль: карта не должна показывать несуществующий фасад.
  * Перечень «Сторожа» обязан называть каждый `guard-ui-*.test.ts`: запрет, не
  * названный в карте, агент не найдёт; исключение — метасторож `guard-ui-run`.
- * Обратная сверка — каждое имя перечня имеет файл в `client/tests`.
+ * Обратная сверка — каждое имя перечня имеет файл в `client/tests`, в том числе
+ * имена без префикса `ui-`: перечень называет и не-ui сторожей, сужение разбора
+ * имён до `guard-ui-` делает эту сверку вакуумной и краснит самопроверку.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -169,7 +171,7 @@ describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)'
           '| Модуль | Назначение |\n| --- | --- |\n' +
           '| `known.ts` | есть строка; потребитель — `orphan.ts` |\n' +
           '| `ghost.ts` | строка несуществующего модуля |\n\n' +
-          '## Сторожа\n\nПеречень: `guard-ui-known`, `guard-ui-ghost`.\n',
+          '## Сторожа\n\nПеречень: `guard-ui-known`, `guard-ui-ghost`, `guard-keyed-lists`.\n',
         'utf8',
       );
       fs.writeFileSync(path.join(uiDir, 'known.ts'), 'export const a = 1;\n', 'utf8');
@@ -194,7 +196,9 @@ describe('guard: карта lib/ui/README.md полна (ошибка e0604ba5)'
       );
       assert.deepEqual(
         findPhantomGuards(uiDir, testsDir),
-        ['guard-ui-ghost'],
+        // Призрак без префикса `ui-` держит ширину разбора имён перечня:
+        // сужение `namedGuards` до `guard-ui-` перестаёт его видеть.
+        ['guard-keyed-lists', 'guard-ui-ghost'],
         'имя без файла в перечне обязано попадать в нарушение',
       );
     } finally {
