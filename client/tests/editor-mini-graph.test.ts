@@ -419,6 +419,8 @@ describe('модель шариков и полная загрузка (T1, 608c
     // Поведенческий тест вынесенной коалесценции, а не сверка исходника.
     // События проходят через реальный фильтр `graphEventAffects` и реальный
     // коалесцер; таймеры подменены, поэтому окно проверяется точно.
+    // Тик — литералом 50: импортированная константа скрывала бы мутацию окна.
+    assert.equal(GRAPH_RELOAD_COALESCE_MS, 50, 'окно коалесценции — 50 мс (T1 DoD)');
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const pane = { ownerId: 'center' };
     const coalescer = createGraphReloadCoalescer<typeof pane>();
@@ -446,7 +448,7 @@ describe('модель шариков и полная загрузка (T1, 608c
       type: 'link.created',
       data: { link: { id: 'new-link', source_id: 'center', target_id: 'neighbour' } },
     });
-    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    t.mock.timers.tick(50);
     assert.equal(reloads, 1, 'пара property-value.* + link.* — одна пересборка');
 
     // Посторонние события не доходят до коалесцера: правка чужой мысли и
@@ -456,7 +458,7 @@ describe('модель шариков и полная загрузка (T1, 608c
       type: 'link.updated',
       data: { id: 'foreign-link', changes: { width: 3 } },
     });
-    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    t.mock.timers.tick(50);
     assert.equal(reloads, 1, 'постороннее событие не пересобирает граф');
 
     // События вне окна — две отдельные пересборки.
@@ -464,21 +466,42 @@ describe('модель шариков и полная загрузка (T1, 608c
       type: 'property-value.set',
       data: { owner_type: 'thought', owner_id: 'center', property_id: 'property' },
     });
-    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    t.mock.timers.tick(50);
     assert.equal(reloads, 2, 'первое событие вне окна — своя пересборка');
     onEvent({
       type: 'link.created',
       data: { link: { id: 'late-link', source_id: 'center', target_id: 'neighbour' } },
     });
-    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    t.mock.timers.tick(50);
     assert.equal(reloads, 3, 'второе событие вне окна — вторая пересборка');
+
+    // Окно не продлевается событием того же ключа: schedule на t=0, повторное
+    // событие на 25 мс, тик ещё 25 мс — ровно одна пересборка. Снятый ранний
+    // `if (isKey(key)) return;` переставил бы таймер на t=25 и дал 0.
+    const partialPane = { ownerId: 'partial' };
+    const partial = createGraphReloadCoalescer<typeof partialPane>();
+    let partialReloads = 0;
+    const partialReload = (): void => {
+      partialReloads += 1;
+    };
+    partial.schedule(partialPane, partialReload);
+    t.mock.timers.tick(25);
+    partial.schedule(partialPane, partialReload);
+    t.mock.timers.tick(25);
+    assert.equal(
+      partialReloads,
+      1,
+      'повторное событие в середине окна не продлевает его',
+    );
+    t.mock.timers.tick(25);
+    assert.equal(partialReloads, 1, 'окно закрылось на 50 мс, лишней пересборки нет');
 
     // Уничтоженная панель снимает отложенную пересборку: тик окна не зовёт reload.
     coalescer.schedule(pane, reload);
     assert.equal(coalescer.hasPending(pane), true, 'пересборка поставлена в окно');
     coalescer.cancel(pane);
     assert.equal(coalescer.hasPending(pane), false, 'отложенная пересборка снята');
-    t.mock.timers.tick(GRAPH_RELOAD_COALESCE_MS);
+    t.mock.timers.tick(50);
     assert.equal(reloads, 3, 'снятая пересборка не срабатывает');
 
     // Проводка: вкладка использует вынесенный коалесцер, а не свой таймер.
