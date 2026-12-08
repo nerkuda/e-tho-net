@@ -18,19 +18,24 @@
  *    запуска в описании обещает mute, а объявления в файле нет.
  *
  * Самопроверка. Логика сторожа — чистые функции (извлечение объявления, сверка
- * с реестром, «вне реестра», линия роста); фикстурные кейсы
- * {@link SELF_CHECK_CASES} и {@link EXTRACTION_CASES} держат «должно краснить»
- * и «должно быть чисто», а их реестры только растут — удаление строки кейса
- * краснит отдельным тестом. Без самопроверки деградация логики проходила
- * зелёной (круг 2: выключенное сравнение, пустая линия роста, отключённая
- * ветка «вне реестра»).
+ * с реестром, «вне реестра», линия роста, флаг в тексте сценария); фикстурные
+ * кейсы {@link SELF_CHECK_CASES} и {@link EXTRACTION_CASES} держат «должно
+ * краснить» и «должно быть чисто». Три линии включения —
+ * {@link STAND_FLAGS_BASELINE}, `SELF_CHECK_BASELINE`, `EXTRACTION_BASELINE`:
+ * пустая линия — красный. У линий кейсов сверка строгая (кейс и линия в одном
+ * файле): строка линии без кейса и кейс без строки линии — красный; у линии
+ * реестра — включение (новый сценарий с mute-гейтом линию не требует). Без
+ * самопроверки деградация логики проходила зелёной (круг 2: выключенное
+ * сравнение, пустая линия роста, отключённая ветка «вне реестра»).
  *
  * Граница базовой линии. {@link STAND_FLAGS_BASELINE} — снимок реестра на
  * момент доработки круга 2; тест роста краснит, если строка линии исчезла из
- * реестра или линия пуста. Чего линия НЕ держит: одновременное удаление строки
- * линии и строки реестра неотличимо от «так и было» — константу-данные из того
- * же файла тестом не удержать. Линия фиксирует объём доработки, а не вечное
- * обещание; пустую линию ловит самопроверка роста.
+ * реестра или линия пуста. Чего линия НЕ держит: одновременное удаление трёх
+ * строк — строки линии, строки реестра и объявления `stand` у сценария —
+ * неотличимо от «так и было»: константу-данные и файл сценария одним тестом не
+ * удержать. Удаление только строки линии и строки реестра (объявление в файле
+ * живо) ловит проверка «объявление вне реестра». Линия фиксирует объём
+ * доработки, а не вечное обещание; пустую линию ловит самопроверка роста.
  *
  * Граница правила. Зависимость от mute у сценария, которого нет в реестре и
  * который нигде не упоминает флаг, статически не видна — её доказывает красная
@@ -59,9 +64,9 @@ const STAND_FLAGS_REGISTRY: Record<string, string> = {
 /**
  * Базовая линия реестра — снимок на момент доработки сторожа (круг 2 ошибки
  * 93c9cee2). Тест роста краснит, если запись линии снята из реестра или линия
- * пуста; одновременное удаление строки линии и строки реестра неотличимо от
- * «так и было» — см. шапку файла. Добавление строки линию не требует —
- * проверка на включение, а не на равенство.
+ * пуста; одновременное удаление строки линии, строки реестра и объявления
+ * `stand` у сценария неотличимо от «так и было» — см. шапку файла. Добавление
+ * строки линию не требует — проверка на включение, а не на равенство.
  */
 const STAND_FLAGS_BASELINE = [
   'ui-probe.27f0780a-lock-phantom-clear.scenario.json',
@@ -130,6 +135,44 @@ function standGrowthViolations(
     .map((file) => `${file}: строка базовой линии снята из реестра`);
 }
 
+/**
+ * Явное упоминание `--mute-ws-event <значение>` в тексте сценария требует
+ * ровно этого объявления: исторический путь регресса — команда запуска в
+ * описании обещает mute, а ключа `stand` в файле нет.
+ */
+function muteFlagViolations(file: string, raw: string, declared: string | null): string[] {
+  const violations: string[] = [];
+  for (const match of raw.matchAll(MUTE_FLAG)) {
+    if (match[1] !== declared) {
+      violations.push(
+        `${file} :: --mute-ws-event ${match[1]}; stand.muteWsEvent = ${JSON.stringify(declared)}`,
+      );
+    }
+  }
+  return violations;
+}
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка строгая (кейс и линия в одном файле): линия — снимок
+ * таблицы кейсов, поэтому её строка не сокращается молча, а новый кейс
+ * заводится вместе со строкой линии.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names].filter((name) => !baseline.includes(name)).map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
 /** Объявленная подстрока сценария из файла. */
 function declaredMute(file: string): string | null {
   const raw = fs.readFileSync(path.join(SCRIPTS_ROOT, file), 'utf8');
@@ -158,8 +201,8 @@ interface StandSelfCheckCase {
 
 /**
  * Самопроверка логики: каждый кейс гоняет чистые функции на фикстуре. Кейсы
- * «red» держат сравнение, «вне реестра» и линию роста — деградация до «всегда
- * чисто» краснит самопроверку с именем кейса.
+ * «red» держат сравнение, «вне реестра», линию роста и флаг в тексте —
+ * деградация до «всегда чисто» краснит самопроверку с именем кейса.
  */
 const SELF_CHECK_CASES: StandSelfCheckCase[] = [
   {
@@ -195,6 +238,24 @@ const SELF_CHECK_CASES: StandSelfCheckCase[] = [
     violations: standGrowthViolations([], { 'fixture-a.scenario.json': 'edit.released' }),
   },
   {
+    name: 'флаг: явный CLI-флаг без объявления',
+    expected: 'red',
+    violations: muteFlagViolations(
+      'fixture-description.scenario.json',
+      '{"description": "npm run ui-probe --mute-ws-event edit.released"}',
+      null,
+    ),
+  },
+  {
+    name: 'флаг: другое событие, чем в объявлении',
+    expected: 'red',
+    violations: muteFlagViolations(
+      'fixture-description.scenario.json',
+      '{"description": "--mute-ws-event edit.released"}',
+      'reminders.changed',
+    ),
+  },
+  {
     name: 'сверка: совпадает с реестром',
     expected: 'clean',
     violations: standRegistryViolations({ 'fixture-release.scenario.json': 'edit.released' }, [
@@ -216,6 +277,15 @@ const SELF_CHECK_CASES: StandSelfCheckCase[] = [
       'fixture-a.scenario.json': 'edit.released',
     }),
   },
+  {
+    name: 'флаг: совпадает с объявлением',
+    expected: 'clean',
+    violations: muteFlagViolations(
+      'fixture-description.scenario.json',
+      '{"description": "--mute-ws-event edit.released"}',
+      'edit.released',
+    ),
+  },
 ];
 
 /** Снимок кейсов самопроверки: перечень только растёт (удаление строки краснит). */
@@ -225,9 +295,12 @@ const SELF_CHECK_BASELINE = [
   'вне реестра: объявление без строки реестра',
   'рост: строка линии снята из реестра',
   'рост: базовая линия пуста',
+  'флаг: явный CLI-флаг без объявления',
+  'флаг: другое событие, чем в объявлении',
   'сверка: совпадает с реестром',
   'вне реестра: все объявления в реестре',
   'рост: линия включена полностью',
+  'флаг: совпадает с объявлением',
 ];
 
 /** Фикстурный кейс извлечения объявления из значения ключа `stand`. */
@@ -267,22 +340,20 @@ describe('GUI-сценарии: подавленный кадр объявлен
   });
 
   it('флаг с целевым значением в файле объявлен в stand.muteWsEvent', () => {
-    const found = new Set<string>();
-    for (const file of scenarioFiles()) {
-      const raw = fs.readFileSync(path.join(SCRIPTS_ROOT, file), 'utf8');
-      const declared = declaredMute(file);
-      for (const match of raw.matchAll(MUTE_FLAG)) {
-        if (match[1] !== declared) {
-          found.add(`${file} :: --mute-ws-event ${match[1]}; stand.muteWsEvent = ${JSON.stringify(declared)}`);
-        }
-      }
-    }
+    const found = [
+      ...new Set(
+        scenarioFiles().flatMap((file) => {
+          const raw = fs.readFileSync(path.join(SCRIPTS_ROOT, file), 'utf8');
+          return muteFlagViolations(file, raw, declaredMute(file));
+        }),
+      ),
+    ];
     assert.deepEqual(
-      [...found],
+      found,
       [],
       'Сценарий с гейтом на подавленном realtime-кадре объявляет подстроку в файле ' +
         '(ui-probe.md, «Флаг объявляется самим сценарием»); явный CLI-флаг её перекрывает:\n' +
-        [...found].join('\n'),
+        found.join('\n'),
     );
   });
 
@@ -319,10 +390,10 @@ describe('GUI-сценарии: подавленный кадр объявлен
   });
 
   it('реестры кейсов самопроверки только растут (93c9cee2)', () => {
-    const missing = [
-      ...SELF_CHECK_BASELINE.filter((name) => !SELF_CHECK_CASES.some((testCase) => testCase.name === name)),
-      ...EXTRACTION_BASELINE.filter((name) => !EXTRACTION_CASES.some((testCase) => testCase.name === name)),
+    const found = [
+      ...caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES),
+      ...caseLineViolations('EXTRACTION_BASELINE', EXTRACTION_BASELINE, EXTRACTION_CASES),
     ];
-    assert.deepEqual(missing, [], `из самопроверки сняты кейсы:\n${missing.join('\n')}`);
+    assert.deepEqual(found, [], `линии кейсов самопроверки нарушены:\n${found.join('\n')}`);
   });
 });
