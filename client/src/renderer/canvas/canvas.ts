@@ -13,7 +13,7 @@
  *   the thought type catalogue; inactive thoughts are dimmed (§2.2).
  * - Single click on a thought cloud opens it in the editor and lights its halo
  *   (§2.2.4); double click focuses it (B1). Keyboard navigation over the map —
- *   arrows/Home/End cursor frame, Enter/Ctrl+Enter, Ctrl+Shift+Up/Down manual
+ *   arrows/Home/End cursor frame, Enter/Ctrl+Enter, Alt+Up/Down manual
  *   reorder (§2.9, kbd-nav.ts). Dragging from an ellipse: dropped on
  *   another thought → direct link (C4); otherwise → add-thought dialog (H14
  *   registers the opener via {@link setAddDialogOpener}).
@@ -1543,7 +1543,7 @@ function renderFocusRow(focus: FocusResponse): void {
           return;
         }
         // Click sets the keyboard cursor on this cloud so subsequent arrows
-        // (and Ctrl+Shift+←/→ in manual mode) move from the just-clicked
+        // (and Alt+↑/↓ in manual mode) move from the just-clicked
         // cloud, not from wherever the cursor happened to be. The editor halo
         // and the cursor frame are independent — both follow this click.
         setCursor(id);
@@ -2921,7 +2921,7 @@ function buildCloud(
             return;
           }
           // Click selects the cloud as the keyboard cursor so subsequent arrows
-          // (and Ctrl+Shift+←/→ in manual mode) move from the just-clicked
+          // (and Alt+↑/↓ in manual mode) move from the just-clicked
           // cloud, not from whichever cloud the cursor happened to be on. The
           // editor halo and the cursor frame are independent — both follow this
           // click.
