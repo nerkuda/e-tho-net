@@ -2171,6 +2171,46 @@ describe('etn.comments.edit — ведущие пустые строки док�
     );
   });
 
+  it('смешанный документ: ведущая LF-строка перекодируется к преобладающему стилю', async () => {
+    // Проба проверки V1 (b57a2267, круг 5): ведущая пустая строка не «дословна» —
+    // её конец строки приводится к стилю документа, как у всего тела.
+    assert.equal(
+      (
+        await editDoc('edit-mixed-leading-lf', '\n## A\r\nbody\r\n', {
+          op: 'replace_section',
+          section: 'A',
+          text: 'body\r\n',
+        })
+      ).body,
+      '\r\n## A\r\nbody\r\n',
+    );
+  });
+
+  it('смешанный документ: delete_section тоже перекодирует ведущую LF-строку', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-mixed-leading-lf-delete', '\n## A\r\nbody\r\n\r\n## B\r\nx\r\n', {
+          op: 'delete_section',
+          section: 'A',
+        })
+      ).body,
+      '\r\n## B\r\nx\r\n',
+    );
+  });
+
+  it('смешанный документ: пробельная ведущая строка перекодируется, текст не меняется', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-mixed-leading-spaces', '  \n## A\r\nbody\r\n', {
+          op: 'replace_section',
+          section: 'A',
+          text: 'body\r\n',
+        })
+      ).body,
+      '  \r\n## A\r\nbody\r\n',
+    );
+  });
+
   it('ведущие пустые строки не адресуются как секция, интро адресуется', async () => {
     const result = await editDoc('edit-leading-sections', '\nВводный.\n\n## A\nbody\n', {
       op: 'replace_section',
