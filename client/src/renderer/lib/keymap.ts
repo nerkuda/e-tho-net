@@ -56,6 +56,7 @@ import { COMMENT_ACTION_DEFS, getAction, isActionAvailable } from './action-regi
 import {
   KEY_MODIFIERS,
   chordCandidates,
+  chordEquivalents,
   chordInternals,
   eventChordCandidates,
 } from './keymap-chords.js';
@@ -852,7 +853,7 @@ export function shadowing(actionId: string, stackIds?: readonly string[]): KeySh
   if (bindingGesture(ownBinding)) return null;
   const ownEvent = bindingEvent(ownBinding);
   const ownPhase = bindingPhase(ownBinding);
-  const wanted = new Set(own.flatMap((chord) => chordCandidates(chord)));
+  const wanted = new Set(own.flatMap((chord) => chordEquivalents(chord)));
   for (const context of resolutionOrder(stackIds)) {
     for (const binding of context.bindings) {
       if (binding.command === actionId) return null;
@@ -860,7 +861,7 @@ export function shadowing(actionId: string, stackIds?: readonly string[]): KeySh
       // (задача acb882ac): затенение считается только внутри фазы и типа.
       if (bindingEvent(binding) !== ownEvent || bindingPhase(binding) !== ownPhase) continue;
       const chords = bindingChords(binding);
-      if (!chords.some((chord) => chordCandidates(chord).some((c) => wanted.has(c)))) continue;
+      if (!chords.some((chord) => chordEquivalents(chord).some((c) => wanted.has(c)))) continue;
       return { byContextId: context.id, byActionId: binding.command };
     }
   }

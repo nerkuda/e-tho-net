@@ -79,7 +79,7 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { normalizeChord } from '../src/renderer/lib/keymap.js';
-import { chordCandidates, chordInternals } from '../src/renderer/lib/keymap-chords.js';
+import { chordEquivalents } from '../src/renderer/lib/keymap-chords.js';
 import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
@@ -207,41 +207,28 @@ function missingLocaleKeys(
  * модели НЕТ: знание клавиатуры — у разборщика диспетчера, поэтому реальные
  * key- и code-формы (`BrowserBack`, `Semicolon`, `BracketLeft`, `NumpadEnter`,
  * `Equal`, `NumpadAdd`) законны и детектором не отвергаются (блокер 1
- * третьего круга c81342e0).
+ * третьего круга c81342e0). Полная форма проверяется с нормализацией
+ * `trim` + нижний регистр (`none`, `NONE`, `'None '`); формы с модификаторами
+ * (`Ctrl+None`) — допустимая граница «модель не проверяет существование
+ * клавиши» (решение оркестратора, блокер 4-го круга).
  */
-const NO_CHORD_MARKERS: ReadonlySet<string> = new Set(['*', '—', 'None', '']);
+const NO_CHORD_MARKERS: readonly string[] = Object.freeze(['*', '—', 'None', '']);
 
-/**
- * Эквивалентные формы сочетания для проверки дублей: key-формы (`C`/`KeyC`,
- * `8`/`Digit8`) и code-формы физической клавиши (`NumpadAdd`/`Add`). Детектор
- * сторожа не импортирует `chordEquivalents` модели (независимость самопроверки),
- * но и списка клавиш не держит: формы берутся из разборщика диспетчера —
- * `chordCandidates` плюс `codeVariants`, семантика `eventChordCandidates`
- * (блокер 2 третьего круга c81342e0).
- */
-function equivalentForms(chord: string): string[] {
-  const candidates = new Set(chordCandidates(chord));
-  const canonical = normalizeChord(chord);
-  if (canonical === null) return [...candidates];
-  const plus = canonical.lastIndexOf('+');
-  const key = canonical.slice(plus + 1);
-  if (key === '') return [...candidates];
-  const prefix = canonical.slice(0, plus + 1);
-  for (const variant of chordInternals.codeVariants(key)) {
-    if (variant !== '') candidates.add(prefix + variant);
-  }
-  return [...candidates];
+/** Полная форма — маркер «сочетания нет» (регистр и пробелы нормализуются). */
+function isNoChordMarker(chord: string): boolean {
+  const normalized = chord.trim().toLowerCase();
+  return NO_CHORD_MARKERS.some((marker) => marker.trim().toLowerCase() === normalized);
 }
 
 /**
  * Нарушения модели сочетаний у набора записей. Пустой `defaultChords` у
  * не-жестового действия — законное объявление «сочетания нет», поэтому
  * нарушением не является; непустой обязан быть каноническим; маркеры
- * «сочетания нет» (`*`, `—`, `None`, пустая строка) отвергаются; жест обязан
- * состоять только из модификаторов; эквивалентные формы одной клавиши в одном
- * наборе — дубль. `undefined`/не-массив модель реестра отвергает регистрацией —
- * сторож видит только принятые записи, но проверяет и форму, чтобы фикстуры
- * «должно краснить» были честными.
+ * «сочетания нет» (`*`, `—`, `None`, пустая строка; с нормализацией регистра)
+ * отвергаются; жест обязан состоять только из модификаторов; эквивалентные
+ * формы одной клавиши в одном наборе — дубль. `undefined`/не-массив модель
+ * реестра отвергает регистрацией — сторож видит только принятые записи, но
+ * проверяет и форму, чтобы фикстуры «должно краснить» были честными.
  */
 function chordModelProblems(
   actions: ReadonlyArray<{
@@ -271,7 +258,7 @@ function chordModelProblems(
     }
     const seen = new Set<string>();
     for (const chord of chords as readonly string[]) {
-      if (NO_CHORD_MARKERS.has(chord)) {
+      if (isNoChordMarker(chord)) {
         problems.push(`${action.id}: псевдо-сочетание "${chord}" — маркер «сочетания нет»`);
         continue;
       }
@@ -283,7 +270,7 @@ function chordModelProblems(
       if (canonical !== chord) {
         problems.push(`${action.id}: сочетание "${chord}" не канонично (ждали "${canonical}")`);
       }
-      const forms = equivalentForms(canonical);
+      const forms = chordEquivalents(canonical);
       const duplicate = forms.find((form) => seen.has(form));
       if (duplicate !== undefined) {
         problems.push(`${action.id}: сочетание "${chord}" повторяется (эквивалент "${duplicate}")`);
@@ -326,7 +313,9 @@ const MODEL_CASES: readonly ModelCase[] = [
   },
   {
     name: 'code-формы клавиш диспетчера',
-    action: { id: 'probe.code', defaultChords: ['Ctrl+Equal', 'Ctrl+NumpadAdd'] },
+    // Equal-класс теперь шире (включает Add/+/NumpadAdd), поэтому позитив
+    // строится на РАЗНЫХ классах: Equal и NumpadDivide не эквивалентны.
+    action: { id: 'probe.code', defaultChords: ['Ctrl+Equal', 'Ctrl+NumpadDivide'] },
     expected: [],
   },
   {
@@ -361,6 +350,36 @@ const MODEL_CASES: readonly ModelCase[] = [
     name: 'псевдо-сочетание «None»',
     action: { id: 'probe.noneWord', defaultChords: ['None'] },
     expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'маркер в нижнем регистре',
+    action: { id: 'probe.noneLower', defaultChords: ['none'] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'маркер с пробелом и регистром',
+    action: { id: 'probe.noneTrim', defaultChords: [' NONE '] },
+    expected: [/псевдо-сочетание/],
+  },
+  {
+    name: 'форма с модификатором — не маркер',
+    action: { id: 'probe.noneWordMod', defaultChords: ['Ctrl+None'] },
+    expected: [],
+  },
+  {
+    name: 'символьные формы одной клавиши',
+    action: { id: 'probe.symbolDup', defaultChords: ['Ctrl+Semicolon', 'Ctrl+;'] },
+    expected: [/повторяется/],
+  },
+  {
+    name: 'NumpadEnter и Enter в одном наборе',
+    action: { id: 'probe.numpadEnterDup', defaultChords: ['Ctrl+NumpadEnter', 'Ctrl+Enter'] },
+    expected: [/повторяется/],
+  },
+  {
+    name: 'NumpadDecimal и точка в одном наборе',
+    action: { id: 'probe.numpadDecimalDup', defaultChords: ['Ctrl+NumpadDecimal', 'Ctrl+.'] },
+    expected: [/повторяется/],
   },
   {
     name: 'пустая строка вместо сочетания',
@@ -407,6 +426,12 @@ const MODEL_CASE_LINE: readonly string[] = [
   'псевдо-сочетание «*»',
   'псевдо-сочетание «—»',
   'псевдо-сочетание «None»',
+  'маркер в нижнем регистре',
+  'маркер с пробелом и регистром',
+  'форма с модификатором — не маркер',
+  'символьные формы одной клавиши',
+  'NumpadEnter и Enter в одном наборе',
+  'NumpadDecimal и точка в одном наборе',
   'пустая строка вместо сочетания',
   'эквивалентные ключи Numpad в одном наборе',
   'неканоническое сочетание',
@@ -746,25 +771,39 @@ describe('guard: записи реестра действий', () => {
       );
     }
     // Эквивалентные key- и code-формы одной клавиши — дубль для обоих:
-    // сломанный `chordEquivalents` модели или `equivalentForms` детектора
-    // обязан покраснить этот тест (блокер 2 третьего круга c81342e0).
+    // сломанный `chordEquivalents` модели или помощника обязан покраснить
+    // этот тест (блокеры 1-2 третьего и четвёртого кругов c81342e0).
     actionRegistryInternals.reset();
     for (const [keyForm, codeForm] of [
       ['Add', 'NumpadAdd'],
       ['Subtract', 'NumpadSubtract'],
       ['Multiply', 'NumpadMultiply'],
       ['Divide', 'NumpadDivide'],
+      [';', 'Semicolon'],
+      ['[', 'BracketLeft'],
+      [']', 'BracketRight'],
+      ["'", 'Quote'],
+      [',', 'Comma'],
+      ['.', 'Period'],
+      ['/', 'Slash'],
+      ['\\', 'Backslash'],
+      ['`', 'Backquote'],
+      ['Enter', 'NumpadEnter'],
+      ['.', 'NumpadDecimal'],
+      ['+', 'NumpadAdd'],
+      ['0', 'Numpad0'],
     ]) {
+      const pairIndex = `${keyForm}/${codeForm}`.replace(/[^A-Za-z0-9]/g, 'x');
       const problems = chordModelProblems([
         { id: 'probe.dup', defaultChords: [`Ctrl+${keyForm}`, `Ctrl+${codeForm}`] },
       ]);
-      assert.equal(problems.length, 1, `${keyForm}/${codeForm}: детектор видит дубль`);
-      assert.match(problems[0]!, /повторяется/, `${keyForm}/${codeForm}: ${problems[0]}`);
+      assert.equal(problems.length, 1, `${pairIndex}: детектор видит дубль`);
+      assert.match(problems[0]!, /повторяется/, `${pairIndex}: ${problems[0]}`);
       assert.throws(
         () =>
           defineActions([
             {
-              id: `probe.dup.${keyForm}`,
+              id: `probe.dup.${pairIndex}`,
               titleKey: 'action.scope.global',
               scopeTitleKey: 'action.scope.global',
               scope: GLOBAL_ACTION_SCOPE,
@@ -773,7 +812,7 @@ describe('guard: записи реестра действий', () => {
             },
           ]),
         /повторяется/,
-        `${keyForm}/${codeForm}: модель отвергает эквивалентный дубль`,
+        `${pairIndex}: модель отвергает эквивалентный дубль`,
       );
     }
   });
@@ -785,10 +824,12 @@ describe('guard: записи реестра действий', () => {
     for (const [name, defs] of ACTION_GROUPS) {
       assert.ok(defs.length > 0, `группа ${name} не пуста`);
     }
-    assert.ok(NO_CHORD_MARKERS.size > 0, 'чёрный список маркеров не пуст');
-    for (const marker of ['*', '—', 'None', '']) {
-      assert.ok(NO_CHORD_MARKERS.has(marker), `маркер ${JSON.stringify(marker)} в чёрном списке`);
-    }
+    assert.ok(NO_CHORD_MARKERS.length > 0, 'чёрный список маркеров не пуст');
+    assert.deepEqual(
+      [...NO_CHORD_MARKERS],
+      ['*', '—', 'None', ''],
+      'состав чёрного списка закрыт: новый маркер — только вместе с ADR',
+    );
     assert.ok(MODEL_CASE_LINE.length > 0, 'линия кейсов модели не пуста');
     assert.equal(
       MODEL_CASE_LINE.length,

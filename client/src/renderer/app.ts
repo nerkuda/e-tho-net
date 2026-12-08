@@ -1247,8 +1247,11 @@ export function initKeyboard(): void {
  * отвергает. На раскладках с отдельной клавишей `+` (DE — `BracketRight`)
  * событие даёт `event.key === '+'`, и `keyVariants('+')` включает кандидат
  * `Equal`, поэтому `Ctrl+Alt+=` срабатывает и там — потери функциональности нет.
- * Настоящий `+` верхнего ряда приходит как `Ctrl+Alt+Shift+=`/`Alt+Shift+Meta+=`,
- * numpad — `Add` (см. `chordCandidates`).
+ * Настоящий `+` верхнего ряда приходит как `Ctrl+Alt+Shift+=`/`Alt+Shift+Meta+=`.
+ * Отдельные `Add`/`Subtract` в наборе не нужны: событие NumpadAdd/NumpadSubtract
+ * несёт `event.key === '+'`/`'-'`, а `keyVariants('+')` включает `Equal` —
+ * `Ctrl+Alt+=`/`Ctrl+Alt+-` исполняются и с numpad (4-й круг c81342e0; раньше
+ * эти формы стояли рядом и стали дублем нажатия).
  *
  * **Почему `Ctrl+Alt+…` (ошибка 029452f3).** Прежние умолчания масштаба
  * (`Ctrl+=`/`Ctrl+-`/`Ctrl+0`) совпадали с акселераторами меню Electron по
@@ -1385,10 +1388,8 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: [
       'Ctrl+Alt+=',
       'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
       'Alt+Meta+=',
       'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
     ],
     // Только при РЕАЛЬНО ВИДИМОМ холсте (ошибка 63967c21).
     enabled: canvasZoomAvailable,
@@ -1399,7 +1400,7 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     scopeTitleKey: 'action.scope.global',
     scope: GLOBAL_ACTION_SCOPE,
     class: 'navigation',
-    defaultChords: ['Ctrl+Alt+-', 'Ctrl+Alt+Subtract', 'Alt+Meta+-', 'Alt+Meta+Subtract'],
+    defaultChords: ['Ctrl+Alt+-', 'Alt+Meta+-'],
     enabled: canvasZoomAvailable,
   },
   {

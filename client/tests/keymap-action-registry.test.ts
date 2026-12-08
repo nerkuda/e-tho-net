@@ -446,6 +446,77 @@ describe('затенение действий', () => {
     assert.equal(shadowing('app.find'), null, 'после снятия контекста затенения нет');
   });
 
+  it('runtime-затенение сравнивает эквивалентные формы Numpad (key vs code)', () => {
+    // Блокер 2 четвёртого круга: статическое затенение видело пару, runtime —
+    // нет, потому что сравнивал только key-формы (`chordCandidates`).
+    defineAction(actionDef({ id: 'app.zoom', defaultChords: ['Ctrl+Add'] }));
+    defineAction(
+      actionDef({
+        id: 'comment.zoom',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Ctrl+NumpadAdd'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.zoom', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.zoom', runSpy().run)],
+    });
+    const release = pushKeyContext('comment-field');
+    assert.deepEqual(shadowing('app.zoom'), {
+      byContextId: 'comment-field',
+      byActionId: 'comment.zoom',
+    });
+    assert.equal(shadowing('comment.zoom'), null);
+    release();
+  });
+
+  it('runtime-затенение: обратный порядок Numpad и символьные формы', () => {
+    defineAction(actionDef({ id: 'app.zoom', defaultChords: ['Ctrl+NumpadAdd'] }));
+    defineAction(
+      actionDef({
+        id: 'comment.zoom',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Ctrl+Add'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.zoom', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.zoom', runSpy().run)],
+    });
+    const release = pushKeyContext('comment-field');
+    assert.deepEqual(shadowing('app.zoom'), {
+      byContextId: 'comment-field',
+      byActionId: 'comment.zoom',
+    });
+    release();
+
+    // Semicolon/; — кандидаты одного события: runtime видит перекрытие.
+    defineAction(actionDef({ id: 'app.semicolon', defaultChords: ['Ctrl+Semicolon'] }));
+    defineAction(
+      actionDef({
+        id: 'comment.semicolon',
+        scope: 'comment-field',
+        class: undefined,
+        defaultChords: ['Ctrl+;'],
+      }),
+    );
+    defineKeyContext({ id: GLOBAL_CONTEXT_ID, bindings: [binding('app.semicolon', runSpy().run)] });
+    defineKeyContext({
+      id: 'comment-field',
+      bindings: [binding('comment.semicolon', runSpy().run)],
+    });
+    const releaseSecond = pushKeyContext('comment-field');
+    assert.deepEqual(shadowing('app.semicolon'), {
+      byContextId: 'comment-field',
+      byActionId: 'comment.semicolon',
+    });
+    releaseSecond();
+  });
+
   it('привязки разных фаз и типов события не затеняют друг друга', () => {
     // Задача 103d39f5: capture-Escape диалога и bubble-Escape поля не
     // конкурируют за одно нажатие — это разные фазы, а не затенение.

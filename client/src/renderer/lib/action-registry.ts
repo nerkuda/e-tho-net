@@ -46,11 +46,13 @@
  * участвуют (требования 9564a82a, fcdb8447). `event`/`phase` — тип события и
  * фаза перехвата для расширенного диспетчера (задача acb882ac).
  *
- * Канонизация сочетаний не дублируется: используется {@link normalizeChord} и
- * {@link chordCandidates} диспетчера, эквивалентные формы — {@link chordEquivalents}
- * (key- и code-формы разборщика) — одна семантика на весь клиент. Списка
- * клавиш модель не держит: «настоящая клавиша» — забота диспетчера, реестр
- * отвергает только маркеры «сочетания нет» (ADR `fc1f92c9`).
+ * Канонизация сочетаний не дублируется: используется {@link normalizeChord}
+ * диспетчера, эквивалентные формы — {@link chordEquivalents} разборщика
+ * (единый помощник: key- и code-формы, символьные клавиши, Numpad, транзитивное
+ * замыкание по кандидатам одного события) — одна семантика на весь клиент.
+ * Списка клавиш модель не держит: существование клавиши проверяет не она, а
+ * диспетчер и сторож реестра; модель отвергает только маркеры «сочетания нет»
+ * (ADR `fc1f92c9`).
  *
  * **Контракт регистрации и чтения.**
  * - Повторная регистрация той же записи — идемпотентна; `enabled` — исключение:
@@ -65,8 +67,7 @@
 
 import {
   KEY_MODIFIERS,
-  chordCandidates,
-  chordInternals,
+  chordEquivalents,
   modifierChordVariants,
   normalizeChord,
 } from './keymap-chords.js';
@@ -260,47 +261,27 @@ function canonicalGestureChord(chord: string): string | null {
 /**
  * Закрытый чёрный список маркеров «сочетания нет» — единственное, что модель
  * реестра отвергает сверх каноничности набора. Список зафиксирован в ADR
- * `fc1f92c9`: `*`, `—` (em dash), `None`, пустая строка. Модель НЕ держит
- * списка клавиш: знание клавиатуры — у разборщика диспетчера
- * (`lib/keymap-chords.ts`), поэтому любая строка, которую `normalizeChord`
- * разбирает как сочетание, принимается — включая code-формы (`BrowserBack`,
- * `Semicolon`, `BracketLeft`, `NumpadEnter`), которые модель раньше ошибочно
- * считала псевдо-сочетаниями (блокер 1 третьего круга c81342e0).
+ * `fc1f92c9`: `*`, `—` (em dash), `None`, пустая строка. Проверка полной формы
+ * нормализует её (`trim` + нижний регистр): `none`, `NONE`, `'None '` —
+ * те же маркеры. Формы с модификаторами (`Ctrl+None` и подобные) остаются
+ * допустимыми: модель не проверяет существование клавиши — это осознанная
+ * граница (ADR `fc1f92c9`).
+ *
+ * Список — данные (массив, не Set): его полный состав закрыт и проверяется
+ * тестом; добавление маркера без правки ADR — красный.
  */
-const NO_CHORD_MARKERS: ReadonlySet<string> = new Set(['*', '—', 'None', '']);
+export const NO_CHORD_MARKERS: readonly string[] = Object.freeze(['*', '—', 'None', '']);
 
-/**
- * Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+».
- * Разбор без `split('+')`: склейка/разбор отображения живёт только в
- * `lib/chord-label.ts` и известных местах сторожа (требование 6f4c3220).
- */
-function chordKeyToken(chord: string): string {
-  const lastPlus = chord.lastIndexOf('+');
-  if (lastPlus === -1) return chord;
-  const key = chord.slice(lastPlus + 1);
-  return key === '' ? '+' : key;
+/** Нормализованный вид маркера: полная форма сравнивается без регистра/пробелов. */
+function normalizeMarker(chord: string): string {
+  return chord.trim().toLowerCase();
 }
 
-/**
- * Эквивалентные формы сочетания для дублей, занятости и затенения: key-формы
- * (`C`/`KeyC`, `8`/`Digit8`, `=`/`Equal`) и code-формы физической клавиши
- * (`NumpadAdd`/`Add`, `NumpadSubtract`/`Subtract`, `NumpadMultiply`/`Multiply`,
- * `NumpadDivide`/`Divide`). Источник — разборщик диспетчера:
- * `chordCandidates` (key-формы) плюс `codeVariants` (code-формы), семантика
- * `eventChordCandidates`. Одного нажатия не должно быть на двух привязках
- * (блокер 2 третьего круга c81342e0).
- */
-function chordEquivalents(chord: string): string[] {
-  const candidates = new Set(chordCandidates(chord));
-  const canonical = normalizeChord(chord);
-  if (canonical === null) return [...candidates];
-  const key = chordKeyToken(canonical);
-  if (key === '') return [...candidates];
-  const prefix = canonical.slice(0, canonical.length - key.length);
-  for (const variant of chordInternals.codeVariants(key)) {
-    if (variant !== '') candidates.add(prefix + variant);
-  }
-  return [...candidates];
+const NO_CHORD_MARKER_SET: ReadonlySet<string> = new Set(NO_CHORD_MARKERS.map(normalizeMarker));
+
+/** Полная форма — маркер «сочетания нет» (с нормализацией регистра и пробелов). */
+function isNoChordMarker(chord: string): boolean {
+  return NO_CHORD_MARKER_SET.has(normalizeMarker(chord));
 }
 
 /** Проверяет и нормализует набор умолчаний действия. */
@@ -327,7 +308,7 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
       resolved.push(chord);
       continue;
     }
-    if (NO_CHORD_MARKERS.has(chord)) {
+    if (isNoChordMarker(chord)) {
       throw invalid(id, `сочетание "${chord}" — псевдо-сочетание: маркер «сочетания нет»; действие без сочетания объявляется пустым defaultChords`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
     const canonical = normalizeChord(chord);
@@ -577,9 +558,12 @@ export function actionsForScope(scope: ActionScope): readonly RegisteredAction[]
  * сочетания в занятости не участвуют.
  *
  * Сочетания сравниваются по эквивалентным формам ({@link chordEquivalents}):
- * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие. Результат не
- * зависит от порядка регистрации: записи отсортированы по сочетанию, действия
- * в записи — по идентификатору.
+ * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие, `Ctrl+Semicolon`
+ * и `Ctrl+;` — тоже. Группировка — компоненты связности по пересечению форм, а
+ * не «первая группа с пересечением»: тройка `A{...x}`, `C{...y}`,
+ * `B{...x,y}` даёт ОДИН конфликт, а не два. Результат не зависит от порядка
+ * регистрации: записи отсортированы по сочетанию, действия в записи — по
+ * идентификатору.
  */
 export function chordConflicts(
   scope: ActionScope,
@@ -591,35 +575,66 @@ export function chordConflicts(
    */
   chordsOf: (action: RegisteredAction) => readonly string[] = (action) => action.defaultChords,
 ): readonly ChordConflict[] {
-  interface ChordGroup {
-    chords: string[];
-    actions: Set<string>;
+  interface ChordEntry {
+    chord: string;
+    actionId: string;
+    forms: ReadonlySet<string>;
   }
-  const groups: ChordGroup[] = [];
+  // Все объявленные сочетания области с их эквивалентными формами.
+  const entries: ChordEntry[] = [];
   for (const action of actionsForScope(scope)) {
     if (action.gesture) continue;
     for (const chord of chordsOf(action)) {
       const candidates = chordEquivalents(chord);
       if (candidates.length === 0) continue;
-      // Эквивалентные формы клавиши попадают в одну группу: `Ctrl+Shift+8` и
-      // `Ctrl+Shift+Digit8` — одно нажатие, а не два разных сочетания; то же
-      // для code-форм Numpad (`Ctrl+Add` ↔ `Ctrl+NumpadAdd`, блокер 2).
-      let group = groups.find((known) =>
-        known.chords.some((other) =>
-          chordEquivalents(other).some((candidate) => candidates.includes(candidate)),
-        ),
-      );
-      if (group === undefined) {
-        group = { chords: [], actions: new Set<string>() };
-        groups.push(group);
-      }
-      if (!group.chords.includes(chord)) group.chords.push(chord);
-      group.actions.add(action.id);
+      entries.push({ chord, actionId: action.id, forms: new Set(candidates) });
     }
   }
 
+  // Компоненты связности по пересечению форм (union-find): одинаковое нажатие
+  // может связывать формы транзитивно, и все они — одна занятость.
+  const parent = entries.map((_, index) => index);
+  const find = (index: number): number => {
+    let root = index;
+    while (parent[root] !== root) root = parent[root] as number;
+    while (parent[index] !== root) {
+      const next = parent[index] as number;
+      parent[index] = root;
+      index = next;
+    }
+    return root;
+  };
+  const union = (left: number, right: number): void => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot === rightRoot) return;
+    // Корень меньше по индексу: результат не зависит от порядка пар.
+    if (leftRoot < rightRoot) parent[rightRoot] = leftRoot;
+    else parent[leftRoot] = rightRoot;
+  };
+  for (let i = 0; i < entries.length; i += 1) {
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const left = entries[i] as ChordEntry;
+      const right = entries[j] as ChordEntry;
+      if ([...left.forms].some((form) => right.forms.has(form))) union(i, j);
+    }
+  }
+
+  const groups = new Map<number, { chords: Set<string>; actions: Set<string> }>();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index] as ChordEntry;
+    const root = find(index);
+    let group = groups.get(root);
+    if (group === undefined) {
+      group = { chords: new Set<string>(), actions: new Set<string>() };
+      groups.set(root, group);
+    }
+    group.chords.add(entry.chord);
+    group.actions.add(entry.actionId);
+  }
+
   const conflicts: ChordConflict[] = [];
-  for (const group of groups) {
+  for (const group of groups.values()) {
     if (group.actions.size < 2) continue;
     const chord = [...group.chords].sort()[0];
     if (chord === undefined) continue;
@@ -1426,10 +1441,8 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     defaultChords: Object.freeze([
       'Ctrl+Alt+=',
       'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
       'Alt+Meta+=',
       'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
     ]),
   }),
   Object.freeze({
@@ -1437,12 +1450,7 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.editorGraph.zoomOut',
     scopeTitleKey: 'action.scope.editorGraph',
     scope: EDITOR_GRAPH_ZOOM_SCOPE,
-    defaultChords: Object.freeze([
-      'Ctrl+Alt+-',
-      'Ctrl+Alt+Subtract',
-      'Alt+Meta+-',
-      'Alt+Meta+Subtract',
-    ]),
+    defaultChords: Object.freeze(['Ctrl+Alt+-', 'Alt+Meta+-']),
   }),
   Object.freeze({
     id: 'editorGraph.zoomReset',
@@ -1459,10 +1467,8 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     defaultChords: Object.freeze([
       'Ctrl+Alt+=',
       'Ctrl+Alt+Shift+=',
-      'Ctrl+Alt+Add',
       'Alt+Meta+=',
       'Alt+Shift+Meta+=',
-      'Alt+Meta+Add',
     ]),
   }),
   Object.freeze({
@@ -1470,12 +1476,7 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.markdownZoom.zoomOut',
     scopeTitleKey: 'action.scope.markdownZoom',
     scope: MARKDOWN_ZOOM_SCOPE,
-    defaultChords: Object.freeze([
-      'Ctrl+Alt+-',
-      'Ctrl+Alt+Subtract',
-      'Alt+Meta+-',
-      'Alt+Meta+Subtract',
-    ]),
+    defaultChords: Object.freeze(['Ctrl+Alt+-', 'Alt+Meta+-']),
   }),
   Object.freeze({
     id: 'markdownZoom.zoomReset',

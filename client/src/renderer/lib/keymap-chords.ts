@@ -258,6 +258,136 @@ export function eventChordCandidates(event: KeyboardEvent): string[] {
   return [...keys].map((key) => composeChord(mods, key));
 }
 
+/* ------------------------------------------------------------------ *
+ * Эквивалентность форм клавиши.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Условие пары «code ↔ key» по Shift: `any` — key-токен клавиши не зависит от
+ * Shift (буквы, цифры Numpad, NumpadAdd, служебные); `off` — токен появляется
+ * без Shift (нижний символ клавиши); `on` — только с Shift (верхний символ).
+ */
+type ShiftCondition = 'any' | 'off' | 'on';
+
+/** Пара «физическая клавиша (`code`) ↔ токен `event.key`» с условием Shift. */
+interface KeyCodeForm {
+  readonly code: string;
+  readonly key: string;
+  readonly shift: ShiftCondition;
+}
+
+/**
+ * Таблица соответствий code↔key для клавиш, которые `keyVariants` и
+ * `codeVariants` не связывают: символьные клавиши основной раскладки,
+ * клавиши Numpad и верхние символы цифр. Набор выведен из семантики события:
+ * одно нажатие даёт пару (`event.key`, `event.code`), и все кандидаты этого
+ * события (`eventChordCandidates`) эквивалентны. Буквы, обычные цифры,
+ * функциональные и служебные клавиши уже покрыты `keyVariants`/`codeVariants`;
+ * их здесь нет, чтобы не держать вторую копию.
+ *
+ * Верхние символы цифр — по US-раскладке; для других раскладок `event.key`
+ * иной, и эквивалентность строится от того key-токена, который реально пришёл
+ * (семантика события, а не предположение о раскладке).
+ */
+const CODE_KEY_FORMS: readonly KeyCodeForm[] = [
+  { code: 'Space', key: ' ', shift: 'any' },
+  // Символьные клавиши основной раскладки: нижний и верхний символ.
+  { code: 'Equal', key: '=', shift: 'off' },
+  // `keyVariants('+')` связывает «+» с Equal без условия Shift — эта пара
+  // тоже `any`, иначе класс эквивалентности теряет симметрию (`Ctrl+=`,
+  // `Ctrl++` и `Ctrl+NumpadAdd` — одно нажатие по кандидатам события).
+  { code: 'Equal', key: '+', shift: 'any' },
+  { code: 'Minus', key: '-', shift: 'off' },
+  { code: 'Minus', key: '_', shift: 'on' },
+  { code: 'Semicolon', key: ';', shift: 'off' },
+  { code: 'Semicolon', key: ':', shift: 'on' },
+  { code: 'BracketLeft', key: '[', shift: 'off' },
+  { code: 'BracketLeft', key: '{', shift: 'on' },
+  { code: 'BracketRight', key: ']', shift: 'off' },
+  { code: 'BracketRight', key: '}', shift: 'on' },
+  { code: 'Backslash', key: '\\', shift: 'off' },
+  { code: 'Backslash', key: '|', shift: 'on' },
+  { code: 'Quote', key: "'", shift: 'off' },
+  { code: 'Quote', key: '"', shift: 'on' },
+  { code: 'Comma', key: ',', shift: 'off' },
+  { code: 'Comma', key: '<', shift: 'on' },
+  { code: 'Period', key: '.', shift: 'off' },
+  { code: 'Period', key: '>', shift: 'on' },
+  { code: 'Slash', key: '/', shift: 'off' },
+  { code: 'Slash', key: '?', shift: 'on' },
+  { code: 'Backquote', key: '`', shift: 'off' },
+  { code: 'Backquote', key: '~', shift: 'on' },
+  // Верхние символы цифр (US): Shift+цифра даёт символ, code остаётся DigitN.
+  { code: 'Digit1', key: '!', shift: 'on' },
+  { code: 'Digit2', key: '@', shift: 'on' },
+  { code: 'Digit3', key: '#', shift: 'on' },
+  { code: 'Digit4', key: '$', shift: 'on' },
+  { code: 'Digit5', key: '%', shift: 'on' },
+  { code: 'Digit6', key: '^', shift: 'on' },
+  { code: 'Digit7', key: '&', shift: 'on' },
+  { code: 'Digit8', key: '*', shift: 'on' },
+  { code: 'Digit9', key: '(', shift: 'on' },
+  { code: 'Digit0', key: ')', shift: 'on' },
+  // Numpad: токен не зависит от Shift; code-формы уже даёт `codeVariants`.
+  ...['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map(
+    (digit): KeyCodeForm => ({ code: `Numpad${digit}`, key: digit, shift: 'any' }),
+  ),
+  { code: 'NumpadAdd', key: '+', shift: 'any' },
+  { code: 'NumpadAdd', key: 'Add', shift: 'any' },
+  { code: 'NumpadSubtract', key: '-', shift: 'any' },
+  { code: 'NumpadSubtract', key: 'Subtract', shift: 'any' },
+  { code: 'NumpadMultiply', key: '*', shift: 'any' },
+  { code: 'NumpadMultiply', key: 'Multiply', shift: 'any' },
+  { code: 'NumpadDivide', key: '/', shift: 'any' },
+  { code: 'NumpadDivide', key: 'Divide', shift: 'any' },
+  { code: 'NumpadEnter', key: 'Enter', shift: 'any' },
+  { code: 'NumpadDecimal', key: '.', shift: 'any' },
+];
+
+/** Пара применима при текущем Shift-статусе формы. */
+function shiftAllows(condition: ShiftCondition, shift: boolean): boolean {
+  if (condition === 'any') return true;
+  return condition === 'on' ? shift : !shift;
+}
+
+/**
+ * Все канонические формы сочетания, эквивалентные данному: key-формы
+ * (`chordCandidates`) и code-формы физической клавиши, замкнутые транзитивно по
+ * паре «одно событие — один набор кандидатов» (`eventChordCandidates`).
+ * Модификаторы формы сохраняются; Shift-условия таблицы учитываются: `Ctrl+*`
+ * (без Shift) эквивалентен `Ctrl+NumpadMultiply`, но не `Ctrl+8`; с Shift
+ * `Ctrl+Shift+*`, `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно нажатие
+ * (событие Shift+Digit8).
+ *
+ * Единственная точка знания об эквивалентности форм на клиент: её используют
+ * реестр действий (дубли, занятость, затенение) и диспетчер (runtime-затенение);
+ * канонизация и разбор события не меняются.
+ */
+export function chordEquivalents(chord: string): string[] {
+  const { mods, key } = parseChord(chord);
+  if (key === '') return [];
+  const shift = mods.has('Shift');
+  const tokens = new Set<string>();
+  const queue: string[] = [];
+  const add = (token: string): void => {
+    if (token === '' || tokens.has(token)) return;
+    tokens.add(token);
+    queue.push(token);
+  };
+  add(key);
+  while (queue.length > 0) {
+    const token = queue.pop() as string;
+    for (const variant of keyVariants(token)) add(variant);
+    for (const variant of codeVariants(token)) add(variant);
+    for (const form of CODE_KEY_FORMS) {
+      if (!shiftAllows(form.shift, shift)) continue;
+      if (form.code === token) add(form.key);
+      else if (form.key === token) add(form.code);
+    }
+  }
+  return [...tokens].map((token) => composeChord(mods, token));
+}
+
 /** Внутренние помощники для диспетчера (разбор и токены события). */
 export const chordInternals = {
   parseChord,

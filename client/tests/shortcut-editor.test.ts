@@ -164,20 +164,15 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
     id: 'canvas-zoom',
     titleKey: 'shortcutEditor.group.canvasZoom',
     actions: [
+      // Numpad покрыт «=»/«-» через chordEquivalents (4-й круг c81342e0):
+      // отдельные Add/Subtract — дубль того же нажатия.
       action('canvas.zoomIn', 'action.canvas.zoomIn', [
         'Ctrl+Alt+=',
         'Ctrl+Alt+Shift+=',
-        'Ctrl+Alt+Add',
         'Alt+Meta+=',
         'Alt+Shift+Meta+=',
-        'Alt+Meta+Add',
       ]),
-      action('canvas.zoomOut', 'action.canvas.zoomOut', [
-        'Ctrl+Alt+-',
-        'Ctrl+Alt+Subtract',
-        'Alt+Meta+-',
-        'Alt+Meta+Subtract',
-      ]),
+      action('canvas.zoomOut', 'action.canvas.zoomOut', ['Ctrl+Alt+-', 'Alt+Meta+-']),
       action('canvas.zoomReset', 'action.canvas.zoomReset', ['Ctrl+Alt+0', 'Alt+Meta+0']),
     ],
   },
@@ -795,7 +790,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', zoomIn), 'Ctrl+Alt++', 'основная — Ctrl+Alt++');
     assert.equal(
       (zoomIn.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++`,
       '«также» — остальные варианты набора без повтора основной',
     );
     // Двухстрочность (ревизия 2026-11-28, п. 2): комбинация — в первой строке,
@@ -821,9 +816,9 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     const zoomOut = rowOf(backdrop, 'canvas.zoomOut');
     assert.equal(textOf('[data-chords]', zoomOut), 'Ctrl+Alt+−', 'основная — Ctrl+Alt+−');
     assert.equal(
-      (zoomOut.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Num −`,
-      'numpad-вариант показан человекочитаемо',
+      (zoomOut.querySelector('[data-also]') as ShimElement).hidden,
+      true,
+      'видимый набор — одна комбинация: отдельного numpad-варианта нет, его покрывает форма «−»',
     );
 
     const lastTab = rowOf(backdrop, 'tabs.container.9');
@@ -849,7 +844,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', row), 'Ctrl+Alt+Q', 'основная — пользовательская');
     assert.equal(
       (row.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++`,
       'остальные варианты набора не изменились и видны',
     );
     assert.equal(row.dataset['custom'], 'true', 'строка помечена пользовательской');
@@ -954,7 +949,7 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
     assert.equal(textOf('[data-chords]', zoomRow), 'Ctrl+M', 'в строке видна новая основная');
     assert.equal(
       (zoomRow.querySelector('[data-also]') as ShimElement).textContent,
-      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++, Ctrl+Alt+Num +`,
+      `${t('shortcutEditor.also')} Ctrl+Alt+Shift++`,
       'Meta-двойники умолчаний в строке не показаны',
     );
     const jumpRow = rowOf(backdrop, 'panel.jump.plex');

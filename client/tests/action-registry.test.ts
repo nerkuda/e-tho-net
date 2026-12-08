@@ -20,6 +20,7 @@ import { beforeEach, describe, it } from 'node:test';
 
 import {
   GLOBAL_ACTION_SCOPE,
+  NO_CHORD_MARKERS,
   actionRegistryInternals,
   actionsForScope,
   allActions,
@@ -32,6 +33,10 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { GLOBAL_CONTEXT_ID } from '../src/renderer/lib/keymap.js';
+import {
+  chordEquivalents,
+  eventChordCandidates,
+} from '../src/renderer/lib/keymap-chords.js';
 
 /** Глобальное действие-фикстура: клавиатурная команда приложения. */
 function globalDef(overrides: Partial<ActionDef> = {}): ActionDef {
@@ -245,6 +250,46 @@ describe('канонизация и жесты', () => {
         `обратный порядок Ctrl+${codeForm} → Ctrl+${keyForm} тоже дубль`,
       );
     }
+    // Блокер 1 четвёртого круга: символьные key-формы и code-формы одной
+    // клавиши — кандидаты одного события, значит дубль в одном наборе.
+    for (const [keyForm, codeForm] of [
+      [';', 'Semicolon'],
+      ['[', 'BracketLeft'],
+      [']', 'BracketRight'],
+      ["'", 'Quote'],
+      [',', 'Comma'],
+      ['.', 'Period'],
+      ['/', 'Slash'],
+      ['\\', 'Backslash'],
+      ['`', 'Backquote'],
+      ['Enter', 'NumpadEnter'],
+      ['.', 'NumpadDecimal'],
+      ['+', 'NumpadAdd'],
+      ['0', 'Numpad0'],
+    ]) {
+      assert.throws(
+        () =>
+          defineAction(
+            localDef({
+              id: `comment.symbolDup.${codeForm}`,
+              defaultChords: [`Ctrl+${keyForm}`, `Ctrl+${codeForm}`],
+            }),
+          ),
+        /повторяется/,
+        `Ctrl+${keyForm} и Ctrl+${codeForm} — формы одной клавиши`,
+      );
+      assert.throws(
+        () =>
+          defineAction(
+            localDef({
+              id: `comment.symbolDupReverse.${codeForm}`,
+              defaultChords: [`Ctrl+${codeForm}`, `Ctrl+${keyForm}`],
+            }),
+          ),
+        /повторяется/,
+        `обратный порядок Ctrl+${codeForm} → Ctrl+${keyForm} тоже дубль`,
+      );
+    }
   });
 
   it('жест без признака gesture отвергается как неразбираемое сочетание', () => {
@@ -254,21 +299,28 @@ describe('канонизация и жесты', () => {
     );
   });
 
-  it('псевдо-сочетания — маркеры «сочетания нет»; формы с модификатором не разбираются моделью', () => {
-    for (const pseudo of ['*', '—', 'None', '']) {
+  it('псевдо-сочетания — полные маркеры (без регистра); формы с модификатором проходят', () => {
+    // Блокер 4-го круга: полная форма маркера сравнивается с trim + lowercase;
+    // формы с модификаторами — осознанная граница «модель не проверяет
+    // существование клавиши» (ADR fc1f92c9).
+    for (const pseudo of ['*', '—', 'None', '', 'none', 'NONE', 'NoNe', 'None ', ' NONE ']) {
       assert.throws(
         () => defineAction(localDef({ id: 'comment.pseudo', defaultChords: [pseudo] })),
         /псевдо-сочетание/,
-        `маркер "псевдо-сочетание ${JSON.stringify(pseudo)}" отвергается`,
+        `маркер ${JSON.stringify(pseudo)} отвергается`,
       );
     }
-    // Знание клавиш — у диспетчера (ADR fc1f92c9): модель не проверяет
-    // «настоящая ли клавиша», поэтому форма с модификатором проходит как
-    // каноническая строка, даже если диспетчер её не исполнит.
-    assert.doesNotThrow(
-      () => defineAction(localDef({ id: 'comment.pseudo.mod', defaultChords: ['Ctrl+None'] })),
-      'псевдо-сочетанием считается только сам маркер, не форма с модификатором',
-    );
+    let modIndex = 0;
+    for (const chord of ['Ctrl+None', 'Ctrl+none', 'Ctrl+NONE', 'Ctrl+None ', 'Ctrl+*']) {
+      modIndex += 1;
+      assert.doesNotThrow(
+        () => defineAction(localDef({ id: `comment.pseudo.mod${modIndex}`, defaultChords: [chord] })),
+        `${chord}: псевдо-сочетанием считается только полная форма`,
+      );
+    }
+    // Закрытый список — данные: его полный состав не расширяется молча
+    // (добавление пятого маркера без правки ADR краснит).
+    assert.deepEqual([...NO_CHORD_MARKERS], ['*', '—', 'None', '']);
   });
 
   it('жестовая привязка состоит только из модификаторов в каноническом порядке', () => {
@@ -433,6 +485,82 @@ describe('регистрация', () => {
   });
 });
 
+describe('эквивалентность форм: единый помощник (блокер 1 четвёртого круга)', () => {
+  /** События клавиатуры: поддерживаемые пары (event.key, event.code). */
+  const EVENTS: ReadonlyArray<{ key: string; code: string; shift?: boolean }> = [
+    { key: 'b', code: 'KeyB' },
+    { key: 'B', code: 'KeyB' },
+    { key: '8', code: 'Digit8' },
+    { key: '*', code: 'Digit8', shift: true },
+    { key: '1', code: 'Digit1' },
+    { key: '!', code: 'Digit1', shift: true },
+    { key: ';', code: 'Semicolon' },
+    { key: ':', code: 'Semicolon', shift: true },
+    { key: '[', code: 'BracketLeft' },
+    { key: '{', code: 'BracketLeft', shift: true },
+    { key: ']', code: 'BracketRight' },
+    { key: '}', code: 'BracketRight', shift: true },
+    { key: "'", code: 'Quote' },
+    { key: '"', code: 'Quote', shift: true },
+    { key: ',', code: 'Comma' },
+    { key: '<', code: 'Comma', shift: true },
+    { key: '.', code: 'Period' },
+    { key: '>', code: 'Period', shift: true },
+    { key: '/', code: 'Slash' },
+    { key: '?', code: 'Slash', shift: true },
+    { key: '\\', code: 'Backslash' },
+    { key: '|', code: 'Backslash', shift: true },
+    { key: '`', code: 'Backquote' },
+    { key: '~', code: 'Backquote', shift: true },
+    { key: '-', code: 'Minus' },
+    { key: '_', code: 'Minus', shift: true },
+    { key: '=', code: 'Equal' },
+    { key: '+', code: 'Equal', shift: true },
+    { key: ' ', code: 'Space' },
+    { key: 'Enter', code: 'Enter' },
+    { key: 'Enter', code: 'NumpadEnter' },
+    { key: '8', code: 'Numpad8' },
+    { key: '+', code: 'NumpadAdd' },
+    { key: '-', code: 'NumpadSubtract' },
+    { key: '*', code: 'NumpadMultiply' },
+    { key: '/', code: 'NumpadDivide' },
+    { key: '.', code: 'NumpadDecimal' },
+    { key: 'ArrowUp', code: 'ArrowUp' },
+    { key: 'F1', code: 'F1' },
+    { key: 'Tab', code: 'Tab' },
+    { key: 'Escape', code: 'Escape' },
+    { key: 'Backspace', code: 'Backspace' },
+  ];
+
+  it('все кандидаты одного события — один класс эквивалентности', () => {
+    for (const sample of EVENTS) {
+      const event = {
+        key: sample.key,
+        code: sample.code,
+        ctrlKey: true,
+        altKey: false,
+        shiftKey: sample.shift === true,
+        metaKey: false,
+      } as unknown as KeyboardEvent;
+      const candidates = eventChordCandidates(event);
+      assert.ok(candidates.length > 0, `${sample.key}/${sample.code}: кандидаты есть`);
+      const reference = new Set(chordEquivalents(candidates[0]!));
+      for (const candidate of candidates) {
+        const forms = new Set(chordEquivalents(candidate));
+        assert.deepEqual(
+          [...forms].sort(),
+          [...reference].sort(),
+          `${sample.key}/${sample.code}: формы "${candidate}" — тот же класс`,
+        );
+        assert.ok(
+          reference.has(candidate),
+          `${sample.key}/${sample.code}: кандидат "${candidate}" в классе`,
+        );
+      }
+    }
+  });
+});
+
 describe('несколько умолчаний', () => {
   it('сохраняет порядок умолчаний и не считает их конфликтом внутри действия', () => {
     const zoom = defineAction(
@@ -500,6 +628,53 @@ describe('занятость сочетаний', () => {
         `поле chord — одна из эквивалентных форм, получили ${conflicts[0]!.chord}`,
       );
     }
+  });
+
+  it('сравнивает символьные формы и NumpadEnter: одно нажатие — один конфликт', () => {
+    // Блокер 1 четвёртого круга: Ctrl+Semicolon и Ctrl+; — кандидаты одного
+    // события (key ';', code Semicolon); то же для пунктуации и NumpadEnter.
+    for (const [keyForm, codeForm] of [
+      [';', 'Semicolon'],
+      ['[', 'BracketLeft'],
+      [']', 'BracketRight'],
+      ["'", 'Quote'],
+      [',', 'Comma'],
+      ['.', 'Period'],
+      ['/', 'Slash'],
+      ['\\', 'Backslash'],
+      ['`', 'Backquote'],
+      ['Enter', 'NumpadEnter'],
+      ['.', 'NumpadDecimal'],
+      ['+', 'NumpadAdd'],
+      ['0', 'Numpad0'],
+    ]) {
+      actionRegistryInternals.reset();
+      defineActions([
+        localDef({ id: 'comment.a', defaultChords: [`Ctrl+${keyForm}`] }),
+        localDef({ id: 'comment.b', defaultChords: [`Ctrl+${codeForm}`] }),
+      ]);
+      const conflicts = chordConflicts('comment-field');
+      assert.equal(conflicts.length, 1, `Ctrl+${keyForm}/${codeForm} — один конфликт`);
+      assert.deepEqual(conflicts[0]?.actions, ['comment.a', 'comment.b']);
+    }
+  });
+
+  it('тройка форм одного нажатия объединяется в один конфликт (компонента)', () => {
+    // Связующее действие получает обе формы из резолвера действующих
+    // сочетаний (легально объявить обе в наборе модель не даст — это дубль).
+    // Группировка «первая группа с пересечением» дала бы две записи,
+    // компонента — одну (латентность группировки, закрыта в 4-м круге).
+    defineActions([
+      localDef({ id: 'comment.a', defaultChords: ['Ctrl+Add'] }),
+      localDef({ id: 'comment.c', defaultChords: ['Ctrl+NumpadAdd'] }),
+      localDef({ id: 'comment.b', defaultChords: ['Ctrl+Add'] }),
+    ]);
+    const conflicts = chordConflicts('comment-field', (action) =>
+      action.id === 'comment.b' ? ['Ctrl+Add', 'Ctrl+NumpadAdd'] : action.defaultChords,
+    );
+    assert.deepEqual(conflicts, [
+      { chord: 'Ctrl+Add', actions: ['comment.a', 'comment.b', 'comment.c'] },
+    ]);
   });
 
   it('объединяет конфликт в группу из трёх действий', () => {
@@ -630,6 +805,18 @@ describe('затенение между областями (552da9eb, e4e6f170)'
       chordShadowing().map((pair) => [pair.shadowedActionId, pair.byActionId]),
       [['app.eighth', 'comment.eighth']],
       'Ctrl+Shift+8 и Ctrl+Shift+Digit8 — одно нажатие',
+    );
+  });
+
+  it('сравнивает key- и code-формы Numpad в затенении (блокер 3)', () => {
+    defineActions([
+      globalDef({ id: 'app.zoom', defaultChords: ['Ctrl+Add'] }),
+      localDef({ id: 'editor.zoom', defaultChords: ['Ctrl+NumpadAdd'] }),
+    ]);
+    assert.deepEqual(
+      chordShadowing().map((pair) => [pair.shadowedActionId, pair.byActionId]),
+      [['app.zoom', 'editor.zoom']],
+      'Ctrl+Add и Ctrl+NumpadAdd — одно нажатие',
     );
   });
 
