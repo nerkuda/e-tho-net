@@ -134,6 +134,9 @@ const HELP = `ui-probe-stand — изолированный GUI-стенд кл�
                          ЦЕЛИКОМ, поэтому подстрока, разрезанная между
                          кадрами, тоже подавляется. Рукопожатие, ping/pong,
                          close, бинарные кадры и HTTP-трафик не трогаются.
+                         После прогона печатается число реально подавленных
+                         сообщений и кадров; ноль при объявленном подавлении —
+                         stderr «гейт вакуумный» и код 1 (задача 0e4d4f9e).
                          Требует прокси — при одном этом флаге прокси тоже
                          поднимается.
       --fail-seed-path <s>
@@ -686,6 +689,36 @@ export function readScenarioStandFlags(file) {
 }
 
 /**
+ * Итог проверки объявленного подавления WS (`--mute-ws-event` /
+ * `stand.muteWsEvent`): сообщение для отчёта и вердикт вакуумности.
+ *
+ * Фильтр mute подавляет кадры молча, поэтому без счётчика подстрока с опечаткой
+ * или событие, которое не пришло ни разу (клиент не подписан, имя события
+ * изменилось), давали бы «зелёный» прогон без самого гейта (задача 0e4d4f9e;
+ * общий урок ff5efa1a). Ноль подавленных сообщений при объявленном подавлении —
+ * тот же красный обработчик, что у несовпавших правил задержки и подмены.
+ *
+ * @param {{needle:string, messages:number, frames:number}} stat подстрока и
+ *        реально подавленные сообщения/кадры (счётчик прокси)
+ * @returns {{ok:boolean, line:string}} ok=false — вакуумный гейт (строка идёт
+ *          в stderr, прогон — код 1); ok=true — строка счётчика для stdout
+ */
+export function muteGateResult(stat) {
+  if (stat.messages === 0) {
+    return {
+      ok: false,
+      line: `ui-probe-stand: подавление WS «${stat.needle}» не сработало — гейт вакуумный`,
+    };
+  }
+  return {
+    ok: true,
+    line:
+      `ui-probe-stand: подавление WS «${stat.needle}» сработало` +
+      ` (сообщений: ${stat.messages}, кадров: ${stat.frames})`,
+  };
+}
+
+/**
  * Нарушения правил серверного лога: `absent` — шаблон найден (нельзя),
  * `present` — шаблон не найден (обязан быть), `atMost` — совпадений больше
  * предела ИЛИ не найдено ни одного (вакуумный гейт: опечатка в pattern не
@@ -1142,6 +1175,22 @@ async function main(argv) {
             process.stdout.write(
               `ui-probe-stand: подмена HTTP ${opts.failSeedStatus} сработала (запросов: ${injected})\n`,
             );
+          }
+        }
+        // Объявленное подавление WS обязано сработать: подстрока с опечаткой
+        // или событие, не пришедшее ни разу, делают гейт вакуумным — прогон
+        // краснеет тем же обработчиком, что задержки и подмена (0e4d4f9e).
+        if (opts.muteWsEvent !== '') {
+          const mute = muteGateResult({
+            needle: opts.muteWsEvent,
+            messages: probeProxy.mutedCount(opts.muteWsEvent),
+            frames: probeProxy.mutedFrames(opts.muteWsEvent),
+          });
+          if (mute.ok) {
+            process.stdout.write(`${mute.line}\n`);
+          } else {
+            process.stderr.write(`${mute.line}\n`);
+            code = 1;
           }
         }
       }

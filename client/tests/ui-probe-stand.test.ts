@@ -16,6 +16,7 @@ import path from 'node:path';
 import {
   applyServerLanguage,
   buildProbeArgs,
+  muteGateResult,
   normalizeLanguageTag,
   parseArgs,
   parseDelaySeedRule,
@@ -598,6 +599,28 @@ test('parseArgs: --mute-ws-event — подстрока подавляемого
   assert.throws(() => parseArgs(['--mute-ws-event']), /требует значения/);
 });
 
+test('muteGateResult: ноль при объявленном подавлении — вакуумный гейт (0e4d4f9e)', () => {
+  // Опечатка в подстроке/недоставка события: фильтр молчит, и прогон обязан
+  // стать красным с этим сообщением, а не молча зелёным.
+  const vacuous = muteGateResult({
+    needle: 'property-value.deleted',
+    messages: 0,
+    frames: 0,
+  });
+  assert.equal(vacuous.ok, false);
+  assert.equal(
+    vacuous.line,
+    'ui-probe-stand: подавление WS «property-value.deleted» не сработало — гейт вакуумный',
+  );
+  // Сработавшее подавление печатает числа: «зелёный» отличим от вакуумного.
+  const fired = muteGateResult({ needle: 'edit.released', messages: 3, frames: 5 });
+  assert.equal(fired.ok, true);
+  assert.equal(
+    fired.line,
+    'ui-probe-stand: подавление WS «edit.released» сработало (сообщений: 3, кадров: 5)',
+  );
+});
+
 /** Серверный (немаскированный) текстовый WebSocket-кадр RFC 6455. */
 function wsTextFrame(text: string, fin = true): Buffer {
   const payload = Buffer.from(text, 'utf8');
@@ -660,6 +683,49 @@ test('createWsMuteFilter: фрагментированное сообщение 
   assert.ok(bytes.includes(Buffer.from('{"type":"keep"}', 'utf8')), 'следующее сообщение прошло');
 });
 
+test('createWsMuteFilter: счётчик — одно совпавшее сообщение подавлено целиком (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  filter.push(wsTextFrame('{"type":"property-value.set"}'));
+  filter.push(wsTextFrame('{"type":"property-value.deleted","data":{}}'));
+  // Control-кадр сообщением не считается и счётчик не двигает.
+  filter.push(Buffer.from([0x89, 0x00]));
+  filter.end();
+  assert.equal(filter.mutedCount(), 1, 'подавлено ровно одно сообщение');
+  assert.equal(filter.mutedFrames(), 1, 'в нём один кадр');
+  assert.ok(
+    Buffer.concat(out).includes(Buffer.from('"property-value.set"', 'utf8')),
+    'несовпавшее сообщение доставлено',
+  );
+});
+
+test('createWsMuteFilter: счётчик — фрагментированное сообщение считает все кадры (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  // Подстрока разрезана между кадрами: считаться обязаны ОБА кадра одного
+  // подавленного сообщения, иначе счётчик занижает вакуумность гейта.
+  filter.push(wsTextFrame('{"type":"property-value.', false));
+  filter.push(wsContinuationFrame('deleted"}'));
+  filter.end();
+  assert.equal(filter.mutedCount(), 1);
+  assert.equal(filter.mutedFrames(), 2, 'оба кадра сообщения подавлены');
+  assert.ok(Buffer.concat(out).includes(Buffer.from('101 Switching Protocols', 'latin1')));
+});
+
+test('createWsMuteFilter: счётчик — без совпадения ноль, кадры проходят (0e4d4f9e)', () => {
+  const out: Buffer[] = [];
+  const filter = createWsMuteFilter('property-value.deleted', (chunk: Buffer) => out.push(chunk));
+  filter.push(Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n', 'latin1'));
+  const keep = wsTextFrame('{"type":"keep"}');
+  filter.push(keep);
+  filter.end();
+  assert.equal(filter.mutedCount(), 0, 'подстрока не совпала — подавлений нет');
+  assert.equal(filter.mutedFrames(), 0);
+  assert.ok(Buffer.concat(out).includes(keep), 'кадр доставлен клиенту');
+});
+
 test('startDelayProxy: muteWsEvent не пропускает кадр через WS-апгрейд (da7bbb53)', async () => {
   const upgradedSockets: Array<{ destroy(): void }> = [];
   const upstream = http.createServer((_req, res) => {
@@ -709,6 +775,11 @@ test('startDelayProxy: muteWsEvent не пропускает кадр через
       !bytes.includes(Buffer.from('property-value.deleted')),
       'realtime-эхо подавлено, канал жив',
     );
+    // Счётчик стенда (0e4d4f9e): отдаётся по запрошенной подстроке, поэтому
+    // опечатка в подстроке даёт ноль, а не «сработавшее» подавление.
+    assert.equal(proxy.mutedCount('property-value.deleted'), 1, 'подавлено одно сообщение');
+    assert.equal(proxy.mutedFrames('property-value.deleted'), 1, 'кадров в нём один');
+    assert.equal(proxy.mutedCount('edit.released'), 0, 'чужая подстрока не считается');
   } finally {
     client.destroy();
     for (const socket of upgradedSockets) socket.destroy();

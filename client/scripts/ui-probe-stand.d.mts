@@ -180,3 +180,28 @@ export interface ScenarioStandFlags {
 
 /** Прочитать объявленные флаги стенда; без ключа `stand` — `null`. */
 export declare function readScenarioStandFlags(file: string): ScenarioStandFlags | null;
+
+/** Счётчик объявленного подавления WS: подстрока и реально подавленное. */
+export interface MuteGateStat {
+  /** Подстрока, объявленная в `--mute-ws-event`/`stand.muteWsEvent`. */
+  needle: string;
+  /** Подавлено текстовых сообщений (0 — подавление не сработало). */
+  messages: number;
+  /** Сколько кадров было во всех подавленных сообщениях. */
+  frames: number;
+}
+
+/** Итог проверки подавления: вердикт и готовая строка отчёта. */
+export interface MuteGateResult {
+  /** false — вакуумный гейт: строка идёт в stderr, прогон получает код 1. */
+  ok: boolean;
+  /** Строка для stdout (сработало, с числами) или stderr (вакуумный гейт). */
+  line: string;
+}
+
+/**
+ * Проверка объявленного подавления WS (задача 0e4d4f9e): ноль подавленных
+ * сообщений при объявленном подавлении — вакуумный гейт (код 1), иначе строка
+ * счётчика «сообщений: N, кадров: M» для отчёта прогона.
+ */
+export declare function muteGateResult(stat: MuteGateStat): MuteGateResult;

@@ -109,18 +109,30 @@ export function delayForUrl(url, networkId, rules, method = '') {
  * подстрока, разрезанная между кадрами, не совпала бы, и подавление молча
  * стало бы вакуумным.
  *
+ * Фильтр считает РЕАЛЬНО подавленные текстовые сообщения и кадры в них: стенд
+ * по этому счётчику ловит вакуумный mute — подстроку с опечаткой или событие,
+ * которое не пришло ни разу (задача 0e4d4f9e). Рукопожатие, control-кадры,
+ * бинарные кадры и кадры клиент→сервер не считаются: они и не подавляются.
+ *
  * @param {string} needle подстрока текста сообщения (например,
  *                        `property-value.deleted`)
  * @param {(chunk: Buffer) => void} write получатель проходящих байтов
- * @returns {{push:(chunk:Buffer)=>void, end:()=>void}}
+ * @param {(frames: number) => void} [onMute] вызывается на каждое подавленное
+ *                        сообщение с числом его кадров — по нему прокси
+ *                        суммирует счётчики по всем соединениям
+ * @returns {{push:(chunk:Buffer)=>void, end:()=>void,
+ *            mutedCount:()=>number, mutedFrames:()=>number}}
  */
-export function createWsMuteFilter(needle, write) {
+export function createWsMuteFilter(needle, write, onMute = () => undefined) {
   let pending = Buffer.alloc(0);
   let handshake = false;
   /** Кадры и полезная нагрузка текущего текстового сообщения. */
   let messageFrames = [];
   let messageParts = [];
   let messageOpen = false;
+  /** Подавленные сообщения и кадры в них (задача 0e4d4f9e). */
+  let mutedMessages = 0;
+  let mutedFrameCount = 0;
 
   const resetMessage = () => {
     messageFrames = [];
@@ -130,8 +142,14 @@ export function createWsMuteFilter(needle, write) {
   const flushMessage = () => {
     if (!messageOpen) return;
     const text = Buffer.concat(messageParts).toString('utf8');
-    // Совпало — сообщение (все его кадры) не доходит до клиента.
-    if (!text.includes(needle)) for (const frame of messageFrames) write(frame);
+    // Совпало — сообщение (все его кадры) не доходит до клиента и считается.
+    if (!text.includes(needle)) {
+      for (const frame of messageFrames) write(frame);
+    } else {
+      mutedMessages += 1;
+      mutedFrameCount += messageFrames.length;
+      onMute(messageFrames.length);
+    }
     resetMessage();
   };
 
@@ -219,7 +237,14 @@ export function createWsMuteFilter(needle, write) {
     pending = Buffer.alloc(0);
   };
 
-  return { push, end };
+  return {
+    push,
+    end,
+    /** Подавлено текстовых сообщений (0 — подстрока не совпала ни разу). */
+    mutedCount: () => mutedMessages,
+    /** Сколько кадров было во всех подавленных сообщениях. */
+    mutedFrames: () => mutedFrameCount,
+  };
 }
 
 /**
@@ -248,7 +273,9 @@ export function createWsMuteFilter(needle, write) {
  *
  * `muteWsEvent` — подстрока текста серверного WebSocket-сообщения, которое НЕ
  * доставляется клиенту (подавление realtime-эха своей мутации для красного
- * GUI-гейта da7bbb53, круг 4). Пусто — realtime идёт без фильтра.
+ * GUI-гейта da7bbb53, круг 4). Пусто — realtime идёт без фильтра. Реально
+ * подавленные сообщения и кадры считаются по подстроке (`mutedCount` /
+ * `mutedFrames`): ноль — mute не сработал, гейт вакуумный (задача 0e4d4f9e).
  *
  * @param {{targetPort:number, networkId:string, delayMs?:number, pathFilter?:string,
  *          rules?:Array<{delayMs:number, pathFilter?:string}>,
@@ -257,7 +284,8 @@ export function createWsMuteFilter(needle, write) {
  *          failPath?:string, failStatus?:number, log?:(line:string)=>void}} opts
  * @returns {Promise<{port:number, delayedCount:()=>number, delayedByRule:()=>number[],
  *                    delayedResponseCount:()=>number, delayedResponseByRule:()=>number[],
- *                    failedCount:()=>number, close:()=>Promise<void>}>}
+ *                    failedCount:()=>number, mutedCount:(needle:string)=>number,
+ *                    mutedFrames:(needle:string)=>number, close:()=>Promise<void>}>}
  */
 export async function startDelayProxy({
   targetPort,
@@ -289,6 +317,22 @@ export async function startDelayProxy({
   const delayedResponsesPerRule = effectiveResponseRules.map(() => 0);
   /** Сколько запросов получило подменённый статус (режим failPath). */
   let failed = 0;
+  /**
+   * Подавленные сообщения/кадры по подстроке mute (`muteWsEvent`). Один
+   * аккумулятор на подстроку: стенд спрашивает счётчик по объявленному
+   * событию, а несовпавшая подстрока (опечатка) даёт ноль — так вакуумный
+   * mute диагностируется (задача 0e4d4f9e).
+   * @type {Map<string, {messages:number, frames:number}>}
+   */
+  const muteStats = new Map();
+  const muteStat = (needle) => {
+    let stat = muteStats.get(needle);
+    if (stat === undefined) {
+      stat = { messages: 0, frames: 0 };
+      muteStats.set(needle, stat);
+    }
+    return stat;
+  };
   const sendInjected = (res, status) => {
     if (!res.headersSent) {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -416,10 +460,18 @@ export async function startDelayProxy({
     // Клиент → сервер — байт-в-байт (кадры клиента маскированы, разбирать их
     // незачем); сервер → клиент — через фильтр подавления.
     socket.pipe(upstream);
-    const filter = createWsMuteFilter(muteWsEvent, (chunk) => {
-      if (socket.destroyed) return;
-      if (!socket.write(chunk)) upstream.pause();
-    });
+    const filter = createWsMuteFilter(
+      muteWsEvent,
+      (chunk) => {
+        if (socket.destroyed) return;
+        if (!socket.write(chunk)) upstream.pause();
+      },
+      (frames) => {
+        const stat = muteStat(muteWsEvent);
+        stat.messages += 1;
+        stat.frames += frames;
+      },
+    );
     socket.on('drain', () => upstream.resume());
     upstream.on('data', (chunk) => filter.push(chunk));
     upstream.on('end', () => {
@@ -463,6 +515,10 @@ export async function startDelayProxy({
     delayedResponseByRule: () => [...delayedResponsesPerRule],
     /** Сколько запросов получило подменённый статус (0 — failPath не совпал). */
     failedCount: () => failed,
+    /** Подавлено сообщений по подстроке mute (0 — подавление не сработало). */
+    mutedCount: (needle) => muteStats.get(needle)?.messages ?? 0,
+    /** Сколько кадров было во всех подавленных сообщениях по подстроке. */
+    mutedFrames: (needle) => muteStats.get(needle)?.frames ?? 0,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());
