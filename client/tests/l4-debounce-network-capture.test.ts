@@ -318,20 +318,24 @@ describe('L4: отложенная запись несёт сеть и payload �
     const realSetTimeout = win.setTimeout;
     const realClearTimeout = win.clearTimeout;
     /** Таймеры, уже поставленные в очередь: `clearTimeout` их не снимает. */
-    const queued: Array<{ cb: () => void; ms: number }> = [];
-    win.setTimeout = (cb: () => void, ms?: number): number => {
-      queued.push({ cb, ms: ms ?? 0 });
+    const queued: Array<() => void> = [];
+    win.setTimeout = (cb: () => void): number => {
+      queued.push(cb);
       return queued.length;
     };
     win.clearTimeout = (): void => undefined;
     try {
-      // Драг слайдера: payload высоты снимается при планировании.
+      // Драг слайдера: payload и сеть снимаются при планировании.
       handle.setPanelHeight(420);
-      const pending = queued.find((entry) => entry.ms === 400)?.cb;
-      assert.ok(pending !== undefined, 'запись высоты запланирована с дебаунсом 400 мс');
+      // Последний запланированный таймер — дебаунс записи (число не сверяем:
+      // кейс не должен зависеть от PERSIST_DEBOUNCE_MS).
+      const pending = queued[queued.length - 1];
+      assert.ok(pending !== undefined, 'запись высоты запланирована на дебаунсе');
       // Сворачивание панели меняет настройку сразу, но callback записи уже в
       // очереди: он обязан нести снимок планирования, а не текущее состояние.
       handle.setPanelCollapsed(true);
+      // Уход в другую сеть до срабатывания таймера: запись — в сеть захвата.
+      store.update({ networkId: 'net-B' });
       pending();
       assert.deepEqual(
         writes,
