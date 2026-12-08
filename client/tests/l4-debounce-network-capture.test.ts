@@ -12,9 +12,13 @@
  *  2. геометрия панелей: полный payload и сеть — на `scheduleLayoutPersist`;
  *  3. высоты списков: карта и сеть — на `saveListClamp`, запись расщепляется
  *     на `editor_list_heights` / `chronicle_list_heights` уже по снимку;
- *  4. приватные пути редактора (вкладка, свёрнутые группы) и панели задач
- *     используют тот же писатель с захватом ключа — проверка по исходнику,
- *     поведение помощника покрыто `debounced-writer.test.ts`.
+ *  4. приватные пути редактора (вкладка, свёрнутые группы) — поведенческие
+ *     пробы на смонтированном редакторе: pending payload — снимок момента
+ *     планирования, сеть — сеть планирования (замечание 2 проверки
+ *     `47582f22-c542-4986-b2de-4cef45dd73d7`; раньше здесь читались подстроки
+ *     исходника, и возврат чтения payload в момент записи проходил зелёным);
+ *  5. панель задач использует тот же писатель с захватом ключа — проверка по
+ *     исходнику (поведение помощника покрыто `debounced-writer.test.ts`).
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,6 +27,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
+
+import { CANVAS_TOP_SPLIT_DEFAULT, UI_STATE_KEY } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
 
@@ -36,10 +42,32 @@ interface WriteCall {
 
 const writes: WriteCall[] = [];
 
+/** Отложенная загрузка сохранённой вкладки редактора: ответ отдаёт тест. */
+let resolveActiveTabLoad: ((value: string | null) => void) | null = null;
+
 /** Минимум глобалей: store/i18n и `window.etn.ui.setState` пишут в журнал. */
 function installShim(): void {
   (globalThis as any).HTMLElement = ShimElement;
   (globalThis as any).Node = ShimElement;
+  // Редактору и его каркасу нужны браузерные глобали, которых нет в Node.
+  (globalThis as any).Window = class Window {};
+  (globalThis as any).MutationObserver = class {
+    observe(): void {}
+    disconnect(): void {}
+    takeRecords(): unknown[] {
+      return [];
+    }
+  };
+  (globalThis as any).ResizeObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  };
+  (globalThis as any).requestAnimationFrame = (cb: () => void): number => {
+    cb();
+    return 0;
+  };
+  (globalThis as any).getComputedStyle = () => ({ paddingLeft: '0px', paddingRight: '0px' });
   const doc = {
     createElement: (tag: string) => new ShimElement(tag),
     createElementNS: (_ns: string, tag: string) => new ShimElement(tag),
@@ -49,6 +77,7 @@ function installShim(): void {
     head: new ShimElement('head'),
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
+    dispatchEvent: () => true,
     activeElement: null,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -77,14 +106,21 @@ function installShim(): void {
   win.clearTimeout = clearTimeout;
   win.addEventListener = () => undefined;
   win.removeEventListener = () => undefined;
-  win.etn = {
-    ui: {
-      getState: async () => null,
-      setState: async (networkId: string, key: string, payload: string) => {
-        writes.push({ networkId, key, payload });
-      },
+  win.dispatchEvent = () => true;
+  const ui = {
+    // `editor.ts` при монтировании читает сохранённую вкладку: ответ выдаёт
+    // тест, чтобы поздняя загрузка легла в окно отложенной записи.
+    getState: (_networkId: string, key: string): Promise<string | null> => {
+      if (key !== 'editor_active_tab') return Promise.resolve(null);
+      return new Promise<string | null>((resolve) => {
+        resolveActiveTabLoad = resolve;
+      });
+    },
+    setState: async (networkId: string, key: string, payload: string) => {
+      writes.push({ networkId, key, payload });
     },
   };
+  win.etn = { ui };
   doc.defaultView = win;
 }
 
@@ -169,24 +205,99 @@ describe('L4: отложенная запись несёт сеть и payload �
     assert.deepEqual(JSON.parse(writes[1]?.payload ?? '{}'), { 'chronicle.today': 90 });
   });
 
-  it('приватные пути планируют запись через писатель с захватом ключа', () => {
-    const splitters = readFileSync(resolve(RENDERER, 'canvas', 'zone-splitters.ts'), 'utf8');
-    assert.match(
-      splitters,
-      /persistWriter = createDebouncedWriter\(/,
-      'доли зон: сеть и payload захватываются при планировании',
+  it('доли зон уходят в сеть и payload момента планирования', async () => {
+    const { mountZoneSplitters } = await import('../src/renderer/canvas/zone-splitters.js');
+    writes.length = 0;
+    store.update({ networkId: 'net-A', zoneTopSplit: 0.3, zoneChildrenShare: 0.4 });
+    const el = (): HTMLElement => new ShimElement('div') as unknown as HTMLElement;
+    const vertical = new ShimElement('div');
+    const teardown = mountZoneSplitters({
+      host: el(),
+      top: el(),
+      focusRow: el(),
+      vertical: vertical as unknown as HTMLElement,
+      horizontal: el(),
+    });
+    // Двойной клик по вертикальному сплиттеру: сброс доли к дефолту + запись.
+    vertical.emit('dblclick');
+    // Открытие другой сети: в store уже ЕЁ доли зон, таймер прежней не истёк.
+    store.update({ networkId: 'net-B', zoneTopSplit: 0.9, zoneChildrenShare: 0.1 });
+    await sleep(500);
+    teardown();
+
+    assert.deepEqual(
+      writes,
+      [
+        {
+          networkId: 'net-A',
+          key: UI_STATE_KEY.CANVAS_LAYOUT,
+          payload: JSON.stringify({
+            topSplit: CANVAS_TOP_SPLIT_DEFAULT,
+            childrenShare: 0.4,
+          }),
+        },
+      ],
+      'запись ушла в сеть, где тянули сплиттер, со снимком payload момента планирования',
     );
-    const editor = readFileSync(resolve(RENDERER, 'editor', 'editor.ts'), 'utf8');
-    assert.match(
-      editor,
-      /persistActiveTabWriter = createDebouncedWriter\(/,
-      'вкладка редактора: сеть захватывается при планировании',
+  });
+
+  it('вкладка редактора: payload — выбор момента планирования, сеть — своя', async () => {
+    const { mountEditor, editorInternals } = await import('../src/renderer/editor/editor.js');
+    writes.length = 0;
+    store.update({ networkId: 'net-A', focus: null, editorTarget: null });
+    mountEditor(new ShimElement('div') as unknown as HTMLElement);
+    // Монтирование запросило сохранённую вкладку — ответ ещё в пути. Пока он
+    // не пришёл, пользователь выбирает «Свойства»: запись планируется.
+    editorInternals.activateTab('properties');
+    const resolveLoad = resolveActiveTabLoad;
+    assert.ok(resolveLoad !== null, 'монтирование запросило сохранённую вкладку — ответ управляем');
+    // Поздний ответ сохранённой вкладки меняет модульное состояние, но НЕ
+    // перепланирует запись: payload обязан остаться снимком планирования.
+    resolveLoad('metadata');
+    await Promise.resolve();
+    await Promise.resolve();
+    store.update({ networkId: 'net-B' });
+    await sleep(320);
+
+    assert.deepEqual(
+      writes,
+      [{ networkId: 'net-A', key: UI_STATE_KEY.EDITOR_ACTIVE_TAB, payload: 'properties' }],
+      'отложенная вкладка ушла в свою сеть с выбором момента планирования',
     );
-    assert.match(
-      editor,
-      /persistCollapsedWriter = createDebouncedWriter\(/,
-      'свёрнутые группы: сеть захватывается при планировании',
+  });
+
+  it('свёрнутые группы: payload снимка не подменяется открытием другой сети', async () => {
+    const { mountEditor } = await import('../src/renderer/editor/editor.js');
+    const { groupSection, setGroupExpanded } = await import('../src/renderer/editor/group.js');
+    writes.length = 0;
+    store.update({ networkId: 'net-A', focus: null, editorTarget: null, collapsedGroups: {} });
+    mountEditor(new ShimElement('div') as unknown as HTMLElement);
+    // Хук персиста свёрнутости ставит mountEditor; группу строим сами — DOM
+    // вкладок в шиме не нужен, персист идёт через тот же хук.
+    const group = groupSection({
+      id: 'probe-group',
+      title: 'Проба',
+      buildBody: () => new ShimElement('div') as unknown as HTMLElement,
+    });
+    assert.equal(setGroupExpanded(group, false, { persist: true }), true, 'группа свёрнута');
+    // openNetwork другой сети: её значения сворачивания уже в store.
+    store.update({ networkId: 'net-B', collapsedGroups: { 'other-group': true } });
+    await sleep(400);
+
+    assert.deepEqual(
+      writes,
+      [
+        {
+          networkId: 'net-A',
+          key: UI_STATE_KEY.EDITOR_COLLAPSED_GROUPS,
+          payload: JSON.stringify({ 'probe-group': true }),
+        },
+      ],
+      'свёрнутость ушла в свою сеть со снимком, а не с состоянием новой сети',
     );
+  });
+
+  it('панель задач планирует запись через писатель с захватом ключа', () => {
     const taskList = readFileSync(resolve(RENDERER, 'lib', 'ui', 'task-list.ts'), 'utf8');
     assert.match(
       taskList,
