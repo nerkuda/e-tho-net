@@ -265,6 +265,10 @@ async function buildGraphBody(
     ]);
     neighbours.push(...loadedNeighbours);
     links = flattenThoughtLinks(grouped);
+    // Неактивная связь скрыта карточкой по умолчанию — в графе её нет.
+    // Отбрасываем такие рёбра сразу: иначе их конец попал бы в соседей и
+    // нарисовался бы нейтральной линией без ребра (ложный «структурный»).
+    const activeLinks = links.filter((link) => link.active === true);
     for (const value of values) {
       if (!isLinkPropertyRow(value)) continue;
       propertyRows.push({
@@ -278,7 +282,7 @@ async function buildGraphBody(
     // Соседи по полному списку связей: ребро не должно остаться без пилюли,
     // даже если страница соседей почему-то его не вернула (рассинхрон/корзина).
     const known = new Set(neighbours.map((item) => item.id));
-    for (const link of links) {
+    for (const link of activeLinks) {
       const otherId = link.source_id === ctx.ownerId ? link.target_id : link.source_id;
       if (otherId === ctx.ownerId || known.has(otherId)) continue;
       known.add(otherId);
@@ -289,7 +293,7 @@ async function buildGraphBody(
     // открытый граф. Пишет только актуальная сборка: устаревшая (её тело уже
     // не попадёт в DOM) не должна подменить снимок свежей.
     if (state.renderToken === token) {
-      for (const link of links) state.linkIds.add(link.id);
+      for (const link of activeLinks) state.linkIds.add(link.id);
       for (const nb of neighbours) state.neighbourIds.add(nb.id);
       for (const row of propertyRows) state.propertyIds.add(row.property_id);
     }

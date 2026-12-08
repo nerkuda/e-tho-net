@@ -377,6 +377,28 @@ describe('модель шариков и полная загрузка (T1, 608c
     );
   });
 
+  it('неактивные связи не попадают в соседей и снимок панели', () => {
+    // Неактивное ребро скрыто карточкой и моделью; его конец не должен
+    // становиться соседом, иначе плоская отрисовка нарисует ложную
+    // нейтральную линию без реального ребра.
+    const graphTab = readText(SRC.graphTab);
+    assert.match(
+      graphTab,
+      /const activeLinks = links\.filter\(\(link\) => link\.active === true\);/,
+      'graph-tab отбрасывает неактивные связи до набора соседей',
+    );
+    assert.ok(
+      /for \(const link of activeLinks\) \{[\s\S]*?neighbours\.push\(\{ id: otherId, title: '' \}\);/.test(
+        graphTab,
+      ),
+      'концы неактивных связей не добавляются в соседей',
+    );
+    assert.ok(
+      /for \(const link of activeLinks\) state\.linkIds\.add\(link\.id\);/.test(graphTab),
+      'снимок панели не держит неактивные связи',
+    );
+  });
+
   it('свёрнутость живёт в памяти вкладки по ownerId и переживает пересборку', () => {
     const graphTab = readText(SRC.graphTab);
     assert.ok(
