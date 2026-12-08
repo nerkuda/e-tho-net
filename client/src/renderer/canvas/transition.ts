@@ -475,7 +475,13 @@ export function playFocusTransition(
       el.remove();
     }
 
-    if (newFocus !== undefined) {
+    // Своп раскрывает новый фокус только после СМЕНЫ фокуса (ошибка
+    // 9190f6b1): при переходе того же фокуса (смена отбора в полосе,
+    // realtime-перерисовка зон) облачко фокуса не скрывалось и пришло из
+    // нового рендера — прятать его здесь нечем восстановить: элемент не
+    // зарегистрирован в `remember`, а fade без `fill` оставляет инлайновый
+    // `opacity: 0` после завершения, и мысль в фокусе исчезает с карты.
+    if (plan.focusChanged && newFocus !== undefined) {
       setStyle(newFocus.el, 'opacity', hadFlyer ? '1' : '0');
       setStyle(newFocus.el, 'pointer-events', '');
       if (!hadFlyer) {

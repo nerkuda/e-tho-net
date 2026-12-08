@@ -1,0 +1,133 @@
+{
+  "name": "9190f6b1-focus-cloud",
+  "description": "GUI-сценарий ошибки 9190f6b1 «Мысль в фокусе пропадает после изменения её отбора». Фикстура: фокус с двумя детьми, внетиповой отбор «Parents9190f6b1» (родители фокуса — HOME) и типовой отбор «Children9190f6b1» (дети фокуса). Проверки: (1) смена отбора в полосе (фокус тот же, состав нижней зоны другой) не скрывает облачко фокуса после перехода; (2) фоновое обновление результата отбора realtime-волной (создание ребёнка через api) тоже не скрывает облачко фокуса; (3) выбор отбора держится после обновления. Команда: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9190f6b1-focus-cloud.scenario.json --scenario-seed client/scripts/ui-probe.9190f6b1-focus-cloud-seed.mjs --server-language ru",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "timeout": 60000,
+      "probe": "(() => { const items = [...document.querySelectorAll('.network-item')]; const item = items.find((e) => (e.textContent || '').includes('{{networkName}}')) ?? items[0]; if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "tab-active",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.tab.tab-active')].some((e) => (e.textContent || '').includes('{{networkName}}'))"
+    },
+    {
+      "name": "map-ready",
+      "timeout": 60000,
+      "waitFor": "(() => { const focus = document.querySelector('.canvas-focus-row .focus-cloud'); if (focus === null) return false; return document.querySelector('.zone-children .cloud[data-id=\"{{thoughtId}}\"]') !== null; })()"
+    },
+    {
+      "name": "dblclick-focus-thought",
+      "timeout": 30000,
+      "click": {
+        "selector": ".zone-children .cloud[data-id=\"{{thoughtId}}\"]",
+        "count": 2
+      }
+    },
+    {
+      "name": "focus-seeded",
+      "timeout": 60000,
+      "waitFor": "(() => { const cloud = document.querySelector('.canvas-focus-row .focus-cloud'); return cloud !== null && cloud.dataset.id === '{{thoughtId}}'; })()"
+    },
+    {
+      "name": "strip-ready",
+      "timeout": 30000,
+      "waitFor": "(() => { const texts = [...document.querySelectorAll('.canvas-filter-strip-btn')].map((e) => (e.textContent || '').trim()); return texts.includes('Parents9190f6b1') && texts.includes('Children9190f6b1'); })()"
+    },
+    {
+      "name": "click-parents-view",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === 'Parents9190f6b1'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "parents-result",
+      "timeout": 60000,
+      "waitFor": "(() => { const zone = document.querySelector('.zone-children'); if (zone === null || zone.dataset.viewResult !== 'normal') return false; return zone.querySelector('.cloud[data-id=\"{{homeId}}\"]') !== null; })()"
+    },
+    {
+      "name": "focus-state-after-view-switch",
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1200)); const el = document.querySelector('.canvas-focus-row .focus-cloud'); if (el === null) return { present: false }; const rect = el.getBoundingClientRect(); return { present: true, opacity: getComputedStyle(el).opacity, width: Math.round(rect.width), height: Math.round(rect.height) }; })()"
+    },
+    {
+      "name": "focus-visible-after-view-switch",
+      "timeout": 30000,
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1200)); const el = document.querySelector('.canvas-focus-row .focus-cloud'); if (el === null) return false; const opacity = Number.parseFloat(getComputedStyle(el).opacity); const rect = el.getBoundingClientRect(); return opacity >= 0.9 && rect.width > 20 && rect.height > 10; })()",
+      "expect": true
+    },
+    {
+      "name": "click-children-view",
+      "probe": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === 'Children9190f6b1'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "children-result",
+      "timeout": 60000,
+      "waitFor": "(() => { const zone = document.querySelector('.zone-children'); if (zone === null || zone.dataset.viewResult !== 'normal') return false; return [...zone.querySelectorAll('.cloud-title')].some((e) => (e.textContent || '').trim() === 'Ребёнок 9190f6b1 1'); })()"
+    },
+    {
+      "name": "create-child-api",
+      "api": {
+        "name": "create-child-api",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts",
+        "body": {
+          "title": "Ребёнок 9190f6b1 3",
+          "parent_id": "{{thoughtId}}"
+        },
+        "expression": "data.title"
+      },
+      "expect": "Ребёнок 9190f6b1 3"
+    },
+    {
+      "name": "realtime-row",
+      "timeout": 60000,
+      "waitFor": "(() => { const zone = document.querySelector('.zone-children'); if (zone === null) return false; return [...zone.querySelectorAll('.cloud-title')].some((e) => (e.textContent || '').trim() === 'Ребёнок 9190f6b1 3'); })()"
+    },
+    {
+      "name": "focus-state-after-realtime-refresh",
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1200)); const el = document.querySelector('.canvas-focus-row .focus-cloud'); if (el === null) return { present: false }; const rect = el.getBoundingClientRect(); return { present: true, opacity: getComputedStyle(el).opacity, width: Math.round(rect.width), height: Math.round(rect.height) }; })()"
+    },
+    {
+      "name": "focus-visible-after-realtime-refresh",
+      "timeout": 30000,
+      "probe": "(async () => { await new Promise((r) => setTimeout(r, 1200)); const el = document.querySelector('.canvas-focus-row .focus-cloud'); if (el === null) return false; const opacity = Number.parseFloat(getComputedStyle(el).opacity); const rect = el.getBoundingClientRect(); return opacity >= 0.9 && rect.width > 20 && rect.height > 10; })()",
+      "expect": true
+    },
+    {
+      "name": "strip-active-children",
+      "probe": "(() => { const active = document.querySelector('.canvas-filter-strip-btn.active'); return active === null ? 'none' : (active.textContent || '').trim(); })()",
+      "expect": "Children9190f6b1"
+    }
+  ]
+}
