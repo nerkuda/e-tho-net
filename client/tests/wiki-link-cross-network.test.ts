@@ -58,6 +58,11 @@ function tab(tabId: string, networkId: string, slotIdx: number): TabDto {
   documentElement: { style: {} },
   addEventListener: () => undefined,
   removeEventListener: () => undefined,
+  // `openNetwork` первым делом зовёт `flushLiveEdits()`, а он рассылает
+  // событие документа `etn:flush-live-edits`. Без этого метода TypeError
+  // глотается try/catch `openWikiIdTarget` и `networks.open` не вызывается
+  // (карточка d36bb126); слушателей в шиме нет — событие безопасно.
+  dispatchEvent: () => true,
   querySelector: () => null,
 };
 
