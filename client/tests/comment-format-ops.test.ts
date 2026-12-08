@@ -336,6 +336,23 @@ describe('comment-format-ops: перемещение строк и сдвиг', 
     assert.equal(apply('abc', wholeLine.changes), '  abc');
     assert.deepEqual(wholeLine.selection, { anchor: 2, head: 5 });
   });
+
+  it('выделение, кончающееся на начале следующей строки, держит перевод строки (dfbd68af)', () => {
+    // Выделение кончается ровно на начале строки после блока: перевод строки —
+    // часть выделения, поэтому его конец в новом тексте — тоже начало
+    // следующей строки, а не последний символ сдвинутой строки.
+    const tab = indentLines(snap('one\ntwo', 0, 4), 'in');
+    assert.equal(apply('one\ntwo', tab.changes), '  one\ntwo');
+    assert.deepEqual(tab.selection, { anchor: 2, head: 6 });
+
+    const tabMulti = indentLines(snap('a\nb\nc', 0, 4), 'in');
+    assert.equal(apply('a\nb\nc', tabMulti.changes), '  a\n  b\nc');
+    assert.deepEqual(tabMulti.selection, { anchor: 2, head: 8 });
+
+    const outdent = indentLines(snap('  one\ntwo', 0, 6), 'out');
+    assert.equal(apply('  one\ntwo', outdent.changes), 'one\ntwo');
+    assert.deepEqual(outdent.selection, { anchor: 0, head: 4 });
+  });
 });
 
 describe('comment-format-ops: перепрокладка выделения (486d0ef1, 253b0dd3)', () => {

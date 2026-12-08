@@ -188,9 +188,10 @@ function mapBlockSelection(
       oldStart = oldEnd + 1;
       newStart += newLine.length + 1;
     }
-    // Позиция за последней строкой блока (в норме недостижима: блок кончается
-    // концом своей последней строки) — конец нового текста блока.
-    return newStart - 1;
+    // Позиция за последней строкой блока — выделение кончается ровно на
+    // начале следующей строки (ошибка dfbd68af): в новом тексте это тоже
+    // начало следующей строки, перевод строки остаётся выделенным.
+    return newStart;
   };
   return { anchor: mapPosition(snap.from), head: mapPosition(snap.to) };
 }
