@@ -102,8 +102,14 @@ const { t } = await import('../src/renderer/lib/i18n.js');
 const keymap = await import('../src/renderer/lib/keymap.js');
 const { GLOBAL_ACTION_SCOPE, defineActions } =
   await import('../src/renderer/lib/action-registry.js');
-const { displayChords, isShortcutEditable, openShortcutCapture, openShortcutEditor, planAssignment } =
-  await import('../src/renderer/lib/shortcut-editor.js');
+const {
+  EDITOR_GROUP_DEFS,
+  displayChords,
+  isShortcutEditable,
+  openShortcutCapture,
+  openShortcutEditor,
+  planAssignment,
+} = await import('../src/renderer/lib/shortcut-editor.js');
 const { formatChord, chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
 
 /**
@@ -743,6 +749,33 @@ describe('shortcut-editor: состав и группы (решение 2026-11-
         `<${excluded.id}> не переназначается и в диалог не выводится`,
       );
     }
+  });
+
+  it('действие без сочетания в редактор не выводится, состав групп не расширяется', () => {
+    defineActions([
+      {
+        id: 'probe.chordless',
+        titleKey: 'action.panel.jump.editor',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: [],
+      } as any,
+    ]);
+
+    // Состав редактора — таблица групп, а не весь реестр: пустой набор не
+    // добавляет строку (решение заказчика 08.12.2026).
+    const ids = EDITOR_GROUP_DEFS.flatMap((def) => [...def.actions]);
+    assert.equal(ids.includes('probe.chordless'), false, 'в таблице групп строки нет');
+
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    assert.equal(rowsOf(backdrop).length, 51, 'число строк не изменилось');
+    assert.equal(
+      listOf(backdrop).querySelector('[data-key="action:probe.chordless"]'),
+      null,
+      'строки действия без сочетания в редакторе нет',
+    );
   });
 
   it('строка: название, основная комбинация, «также» без повтора основной', () => {

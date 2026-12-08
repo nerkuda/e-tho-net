@@ -12,8 +12,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const { HOTKEYS_LANGS, assertTranslations, buildHotkeysDoc, buildHotkeysModel, parseArgs } =
-  await import('../scripts/gen-hotkeys-doc.mjs');
+const {
+  HOTKEYS_LANGS,
+  assertTranslations,
+  buildHotkeysDoc,
+  buildHotkeysModel,
+  parseArgs,
+  renderHotkeysDoc,
+} = await import('../scripts/gen-hotkeys-doc.mjs');
 const { allActions } = await import('../src/renderer/lib/action-registry.js');
 const { getLang, setLang, t } = await import('../src/renderer/lib/i18n.js');
 
@@ -129,6 +135,9 @@ describe('hotkeys-doc: полнота реестра', () => {
       local: actions.length - global,
       gestures: actions.filter((action) => action.gesture === true).length,
       missing: 0,
+      withChords: actions.filter(
+        (action) => action.gesture !== true && action.defaultChords.length > 0,
+      ).length,
     });
     // Явные числа 0.17.1 (260/254/6/46/34/226/4/0) — страховка от регресса формул.
     // +6 действий контекст-меню поверхностей (задача 62032bf9).
@@ -152,6 +161,7 @@ describe('hotkeys-doc: полнота реестра', () => {
     assert.equal(model.coverage.global, 36);
     assert.equal(model.coverage.local, 286);
     assert.equal(model.coverage.gestures, 4);
+    assert.equal(model.coverage.withChords, 318);
 
     const rows = rowsById(model);
     for (const action of visible) {
@@ -224,6 +234,58 @@ describe('hotkeys-doc: полнота реестра', () => {
       ...new Set(allActions().flatMap((action) => [action.titleKey, action.scopeTitleKey])),
     ];
     assert.doesNotThrow(() => assertTranslations(keys), 'все ключи реестра есть во всех языках');
+  });
+});
+
+describe('hotkeys-doc: действие без сочетания (задача c81342e0)', () => {
+  /** Действие без сочетания — явная запись модели, а не пустая ячейка. */
+  const CHORDLESS = {
+    id: 'probe.chordless',
+    titleKey: 'action.panel.jump.plex',
+    scopeTitleKey: 'action.scope.global',
+    scope: 'global',
+    class: 'navigation',
+    defaultChords: [],
+    gesture: false,
+    event: 'keydown',
+    phase: 'bubble',
+  } as const;
+
+  it('генератор не падает, строка помечена «без сочетания» на ru/en/zh', () => {
+    for (const lang of HOTKEYS_LANGS) {
+      const model = buildHotkeysModel(lang, [CHORDLESS as never]);
+      const text = renderHotkeysDoc(model);
+      const label = model.labels['noChord'];
+      assert.ok(typeof label === 'string' && label !== '', `${lang}: подпись «без сочетания» есть`);
+      assert.ok(text.includes(`| ${label} |`), `${lang}: строка помечена «без сочетания»`);
+      assert.equal(
+        text.includes('`*`') || text.includes('`—`') || text.includes('`None`'),
+        false,
+        `${lang}: псевдо-сочетание не печатается`,
+      );
+      assert.equal(text, renderHotkeysDoc(buildHotkeysModel(lang, [CHORDLESS as never])));
+    }
+  });
+
+  it('счётчик покрытия разделяет действия с сочетаниями, без сочетаний и жесты', () => {
+    const model = buildHotkeysModel('ru', [CHORDLESS as never]);
+    assert.deepEqual(model.coverage, {
+      actions: 1,
+      rows: 1,
+      merged: 0,
+      scopes: 1,
+      global: 1,
+      local: 0,
+      gestures: 0,
+      missing: 1,
+      withChords: 0,
+    });
+    const real = buildHotkeysModel('ru');
+    assert.equal(
+      real.coverage.withChords + real.coverage.missing + real.coverage.gestures,
+      real.coverage.actions,
+      'каждое действие отнесено ровно к одной категории',
+    );
   });
 });
 

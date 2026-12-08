@@ -9,7 +9,11 @@
  * 1. **Записи всех групп регистрируются вместе** — набор `*_ACTION_DEFS`
  *    реестра и глобальные записи `app.ts` проходят модель без нарушений:
  *    сочетания канонические (`normalizeChord`), id в форме «пространство.имя»,
- *    класс — только у глобального действия, `defaultChords` не пуст. Объявления
+ *    класс — только у глобального действия. `defaultChords` может быть пустым
+ *    массивом — это единственная форма объявления действия без клавиатурного
+ *    сочетания (ADR `fc1f92c9`, задача `c81342e0`); пустой набор непустого
+ *    действия не заменяет, псевдо-сочетания (`*`, `—`, `None`, пустая строка)
+ *    отвергнуты, жест обязан состоять из одних модификаторов. Объявления
  *    групп и их регистрация ищутся по AST: закомментированный
  *    `// defineActions(...)` регистрацией не считается.
  * 2. **id объявлен ровно в одной группе.** Повторная регистрация ТОЙ ЖЕ записи
@@ -28,6 +32,12 @@
  *
  * Детекторы проверяются на синтетических данных (пробы ниже): сторож обязан
  * уметь краснеть, а не только быть зелёным на текущем коде.
+ *
+ * **Граница.** Сторож видит только записи, объявленные в модулях, и группы из
+ * `ACTION_GROUPS`; одновременное удаление объявления группы и её строки в
+ * `ACTION_GROUPS` неотличимо от «так и было» — это ловит проверка, а не тест.
+ * Модель реестра не пропускает `undefined`/не-массив `defaultChords`
+ * регистрацией, поэтому сторож проверяет форму лишь для честных red-фикстур.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -182,7 +192,128 @@ function missingLocaleKeys(
   return problems;
 }
 
-/** Плоский текст выражения: пробельные различия в записях списка не важны. */
+/**
+ * Клавиши-токены, которые клавиатура даёт самостоятельной клавишей: буквы,
+ * цифры, невдвинутые знаки препинания, именованные клавиши и code-формы
+ * (`KeyB`, `Digit8`, `Equal`), которыми диспетчер описывает физические клавиши
+ * (`lib/keymap-chords.ts`, `keyVariants`/`codeVariants`). Всё остальное
+ * (`*`, `—`, `None`, пустая строка) — псевдо-сочетание.
+ */
+const NAMED_KEY_TOKENS: ReadonlySet<string> = new Set([
+  'Space',
+  'Enter',
+  'Escape',
+  'Tab',
+  'Backspace',
+  'Delete',
+  'Insert',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Add',
+  'Subtract',
+  'Multiply',
+  'Divide',
+  'ContextMenu',
+  'PrintScreen',
+  'Pause',
+  'ScrollLock',
+  'NumLock',
+  ...Array.from({ length: 24 }, (_, index) => `F${index + 1}`),
+]);
+
+const SYMBOL_KEY_TOKENS: ReadonlySet<string> = new Set([
+  '-',
+  '=',
+  '[',
+  ']',
+  '\\',
+  ';',
+  "'",
+  ',',
+  '.',
+  '/',
+  '+',
+  '`',
+]);
+
+/** Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+». */
+function chordKeyToken(chord: string): string {
+  const parts = chord.split('+');
+  let key = parts.pop() ?? '';
+  if (key === '' && parts.length > 0) key = '+';
+  return key;
+}
+
+/** Является ли сочетание настоящей клавишей, а не псевдо-значением. */
+function isKeyboardChord(chord: string): boolean {
+  if (chord === '') return false;
+  const key = chordKeyToken(chord);
+  if (key === '') return false;
+  if (/^[A-Z0-9]$/.test(key)) return true;
+  if (/^Key[A-Z]$/.test(key) || /^Digit[0-9]$/.test(key) || /^Numpad[0-9]$/.test(key)) return true;
+  if (SYMBOL_KEY_TOKENS.has(key)) return true;
+  return NAMED_KEY_TOKENS.has(key);
+}
+
+/**
+ * Нарушения модели сочетаний у набора записей. Пустой `defaultChords` у
+ * не-жестового действия — законное объявление «сочетания нет», поэтому
+ * нарушением не является; непустой обязан быть каноническим и настоящими
+ * клавишами; жест обязан состоять только из модификаторов. `undefined`/не-массив
+ * модель реестра отвергает регистрацией — сторож видит только принятые записи,
+ * но проверяет и форму, чтобы фикстуры «должно краснить» были честными.
+ */
+function chordModelProblems(
+  actions: ReadonlyArray<{
+    id: string;
+    defaultChords: readonly string[];
+    gesture?: boolean;
+  }>,
+): string[] {
+  const problems: string[] = [];
+  for (const action of actions) {
+    const chords: unknown = action.defaultChords;
+    if (!Array.isArray(chords)) {
+      problems.push(`${action.id}: defaultChords обязан быть массивом`);
+      continue;
+    }
+    if (action.gesture === true) {
+      if (chords.length === 0) {
+        problems.push(`${action.id}: жест без набора модификаторов`);
+        continue;
+      }
+      for (const chord of chords as readonly string[]) {
+        if (normalizeChord(chord) !== null) {
+          problems.push(`${action.id}: жест "${chord}" содержит клавишу`);
+        }
+      }
+      continue;
+    }
+    for (const chord of chords as readonly string[]) {
+      const canonical = normalizeChord(chord);
+      if (canonical === null) {
+        problems.push(`${action.id}: псевдо-сочетание "${chord}"`);
+        continue;
+      }
+      if (canonical !== chord) {
+        problems.push(`${action.id}: сочетание "${chord}" не канонично (ждали "${canonical}")`);
+        continue;
+      }
+      if (!isKeyboardChord(chord)) {
+        problems.push(`${action.id}: псевдо-сочетание "${chord}"`);
+      }
+    }
+  }
+  return problems;
+}
+
+
 function normalizedExpressionText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -384,27 +515,103 @@ describe('guard: записи реестра действий', () => {
     );
   });
 
-  it('каждое сочетание каноническое, жестовое — только из модификаторов', () => {
+  it('пустой набор — только явное «без сочетания», непустой канонический, жест — модификаторы', () => {
     registerAll();
-    const problems: string[] = [];
-    for (const action of allActions()) {
-      for (const chord of action.defaultChords) {
-        const canonical = normalizeChord(chord);
-        if (action.gesture) {
-          if (canonical !== null) {
-            problems.push(`${action.id}: жест "${chord}" содержит клавишу`);
-          }
-        } else if (canonical !== chord) {
-          problems.push(
-            `${action.id}: сочетание "${chord}" не канонично (ждали "${canonical ?? '—'}")`,
-          );
-        }
-      }
-    }
+    const problems = chordModelProblems(allActions());
     assert.deepEqual(
       problems,
       [],
-      'Неканоническое сочетание молча не совпадает с нажатием:\n' + problems.join('\n'),
+      'Пустой набор допустим только как явное объявление действия без сочетания; ' +
+        'непустой обязан быть каноническим; жест — только модификаторы; ' +
+        'псевдо-сочетания запрещены:\n' +
+        problems.join('\n'),
+    );
+  });
+
+  it('детектор модели краснеет на каждом классе нарушения и чист на законных формах', () => {
+    // Кейсы таблицей: правило «пустой набор допустим», каноничность,
+    // жесты и псевдо-сочетания держатся каждым кейсом отдельно.
+    const cases: ReadonlyArray<{
+      name: string;
+      action: { id: string; defaultChords: readonly string[]; gesture?: boolean };
+      expected: readonly RegExp[];
+    }> = [
+      {
+        name: 'действие без сочетания',
+        action: { id: 'probe.none', defaultChords: [] },
+        expected: [],
+      },
+      {
+        name: 'непустой канонический набор',
+        action: { id: 'probe.chords', defaultChords: ['Ctrl+B', 'Meta+B'] },
+        expected: [],
+      },
+      {
+        name: 'жест из модификаторов',
+        action: { id: 'probe.gesture', defaultChords: ['Ctrl+Shift'], gesture: true },
+        expected: [],
+      },
+      {
+        name: 'псевдо-сочетание «*»',
+        action: { id: 'probe.star', defaultChords: ['*'] },
+        expected: [/псевдо-сочетание/],
+      },
+      {
+        name: 'псевдо-сочетание «—»',
+        action: { id: 'probe.dash', defaultChords: ['—'] },
+        expected: [/псевдо-сочетание/],
+      },
+      {
+        name: 'псевдо-сочетание «None»',
+        action: { id: 'probe.noneWord', defaultChords: ['None'] },
+        expected: [/псевдо-сочетание/],
+      },
+      {
+        name: 'пустая строка вместо сочетания',
+        action: { id: 'probe.empty', defaultChords: [''] },
+        expected: [/псевдо-сочетание/],
+      },
+      {
+        name: 'неканоническое сочетание',
+        action: { id: 'probe.lower', defaultChords: ['ctrl+b'] },
+        expected: [/не канонично/],
+      },
+      {
+        name: 'жест с клавишей',
+        action: { id: 'probe.gestureKey', defaultChords: ['Ctrl+B'], gesture: true },
+        expected: [/содержит клавишу/],
+      },
+      {
+        name: 'жест без набора',
+        action: { id: 'probe.gestureEmpty', defaultChords: [], gesture: true },
+        expected: [/жест без набора/],
+      },
+    ];
+    for (const testCase of cases) {
+      const problems = chordModelProblems([testCase.action]);
+      if (testCase.expected.length === 0) {
+        assert.deepEqual(problems, [], `${testCase.name}: чисто`);
+        continue;
+      }
+      assert.equal(problems.length, 1, `${testCase.name}: ровно одно нарушение`);
+      for (const pattern of testCase.expected) {
+        assert.match(problems[0]!, pattern, `${testCase.name}: ${pattern}`);
+      }
+    }
+  });
+
+  it('линии включения не пусты: каждая группа записей и таблица клавиш содержат данные', () => {
+    // «Линия пуста — красный»: удаление всех записей группы или опорожнение
+    // таблицы клавиш не должно выглядеть как «так и было».
+    assert.ok(ACTION_GROUPS.length > 0, 'список групп записей не пуст');
+    for (const [name, defs] of ACTION_GROUPS) {
+      assert.ok(defs.length > 0, `группа ${name} не пуста`);
+    }
+    assert.ok(NAMED_KEY_TOKENS.size > 0, 'таблица именованных клавиш не пуста');
+    assert.ok(SYMBOL_KEY_TOKENS.size > 0, 'таблица символьных клавиш не пуста');
+    assert.ok(
+      isKeyboardChord('Ctrl+B') && !isKeyboardChord('*') && !isKeyboardChord('None'),
+      'детектор клавиши различает настоящую клавишу и псевдо-значение',
     );
   });
 

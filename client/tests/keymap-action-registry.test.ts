@@ -350,6 +350,69 @@ describe('модальность', () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * Действие без сочетания.
+ * ------------------------------------------------------------------ */
+
+describe('действие без сочетания', () => {
+  it('не даёт привязок, не затеняет и не перехватывает нажатия', () => {
+    defineAction(actionDef({ id: 'app.chordless', defaultChords: [] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.chordless', handler.run)],
+    });
+
+    assert.deepEqual(effectiveChords('app.chordless'), [], 'набора сочетаний нет');
+    assert.equal(effectiveChord('app.chordless'), null, 'основной комбинации нет');
+    assert.equal(shadowing('app.chordless'), null, 'затенять нечего');
+    for (const chord of [
+      { key: 'b', code: 'KeyB', ctrlKey: true },
+      { key: 'b', code: 'KeyB' },
+      { key: 'F1', code: 'F1' },
+    ]) {
+      assert.equal(dispatchKeyEvent(keyEvent(chord)), false, 'нажатие не перехватывается');
+    }
+    assert.equal(handler.calls(), 0, 'обработчик клавиатурой не вызван');
+  });
+
+  it('runAction исполняет действие как любую команду', () => {
+    defineAction(actionDef({ id: 'app.chordless', defaultChords: [] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.chordless', handler.run)],
+    });
+    assert.equal(runAction('app.chordless'), true, 'программный вызов работает');
+    assert.equal(handler.calls(), 1);
+  });
+
+  it('назначение клавиши включает сочетание, сброс возвращает пустой набор', () => {
+    defineAction(actionDef({ id: 'app.chordless', defaultChords: [] }));
+    const handler = runSpy();
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [binding('app.chordless', handler.run)],
+    });
+
+    setKeymapOverrides({ 'app.chordless': 'Ctrl+Alt+X' });
+    assert.deepEqual(effectiveChords('app.chordless'), ['Ctrl+Alt+X']);
+    assert.equal(effectiveChord('app.chordless'), 'Ctrl+Alt+X');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true })),
+      true,
+      'назначенное сочетание перехватывается',
+    );
+
+    setKeymapOverrides({});
+    assert.deepEqual(effectiveChords('app.chordless'), [], 'сброс — снова без сочетания');
+    assert.equal(
+      dispatchKeyEvent(keyEvent({ key: 'x', code: 'KeyX', ctrlKey: true, altKey: true })),
+      false,
+    );
+  });
+});
+
+/* ------------------------------------------------------------------ *
  * Затенение.
  * ------------------------------------------------------------------ */
 

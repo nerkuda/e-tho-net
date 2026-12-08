@@ -144,10 +144,30 @@ describe('канонизация и жесты', () => {
     );
   });
 
-  it('отвергает пустой набор и дубли в наборе умолчаний', () => {
+  it('принимает пустой набор как явное действие без сочетания', () => {
+    const action = defineAction(localDef({ id: 'comment.chordless', defaultChords: [] }));
+    assert.deepEqual(action.defaultChords, [], 'сочетаний нет — штатная запись');
+    assert.equal(action.gesture, false, 'это не жест');
+    assert.ok(Object.isFrozen(action.defaultChords), 'пустой набор тоже неизменяем');
+    assert.equal(getAction('comment.chordless')?.defaultChords.length, 0);
+    assert.doesNotThrow(
+      () => defineAction(globalDef({ id: 'app.chordless', defaultChords: [] })),
+      'глобальная команда без сочетания тоже допустима',
+    );
+  });
+
+  it('отвергает отсутствие поля, не-массив и дубли в наборе умолчаний', () => {
     assert.throws(
-      () => defineAction(localDef({ id: 'comment.bold', defaultChords: [] })),
-      /непустым/,
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: undefined as never })),
+      /defaultChords/,
+    );
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: null as never })),
+      /defaultChords/,
+    );
+    assert.throws(
+      () => defineAction(localDef({ id: 'comment.bold', defaultChords: 'Ctrl+B' as never })),
+      /defaultChords/,
     );
     assert.throws(
       () => defineAction(localDef({ id: 'comment.bold', defaultChords: ['Ctrl+B', 'Ctrl+B'] })),
@@ -168,6 +188,16 @@ describe('канонизация и жесты', () => {
       () => defineAction(globalDef({ id: 'canvas.magnifier', defaultChords: ['Ctrl'] })),
       /признака gesture/,
     );
+  });
+
+  it('псевдо-сочетания отвергаются с внятной ошибкой, а не принимаются молча', () => {
+    for (const pseudo of ['*', '—', 'None', '', 'Ctrl+*', 'Ctrl+—', 'Ctrl+None']) {
+      assert.throws(
+        () => defineAction(localDef({ id: 'comment.pseudo', defaultChords: [pseudo] })),
+        /псевдо-сочетание/,
+        `псевдо-сочетание "${pseudo}" не является клавишей`,
+      );
+    }
   });
 
   it('жестовая привязка состоит только из модификаторов в каноническом порядке', () => {
@@ -195,7 +225,8 @@ describe('канонизация и жесты', () => {
     );
     assert.throws(
       () => defineAction(globalDef({ id: 'canvas.bad3', defaultChords: [], gesture: true })),
-      /непустым/,
+      /жестов/,
+      'жест без клавиатурного набора не существует',
     );
   });
 });

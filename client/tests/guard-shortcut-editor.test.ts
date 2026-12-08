@@ -25,6 +25,9 @@
  *    диалога записи инертен.
  * 6. Временного хука `window.__openShortcutEditor` нет: публичный вход —
  *    `openShortcutEditor` из `app.ts` (ADR `ee42b3cf`, задача `23dc28a6`).
+ * 7. Действия без клавиатурного сочетания (`defaultChords: []`, ADR `fc1f92c9`,
+ *    задача `c81342e0`) в редактор не выводятся: строка задаётся таблицей
+ *    групп, а не отсутствием сочетания (решение заказчика 08.12.2026).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -127,6 +130,23 @@ function editorActionIds(): string[] {
   return EDITOR_GROUP_DEFS.flatMap((def) => [...def.actions]);
 }
 
+/**
+ * Строки редактора для действий без сочетания (нарушение правила 7): пустой
+ * `defaultChords` у выведенного в редактор действия — строка без комбинации.
+ * Пустая таблица групп нарушением не считается, её пустоту проверяет отдельный
+ * тест «линия пуста — красный».
+ */
+function chordlessEditorRows(
+  ids: readonly string[],
+  actions: ReadonlyArray<{ id: string; defaultChords: readonly string[] }>,
+): string[] {
+  const byId = new Map(actions.map((action) => [action.id, action]));
+  return ids.filter((id) => {
+    const action = byId.get(id);
+    return action !== undefined && action.defaultChords.length === 0;
+  });
+}
+
 describe('сторож: редактор сочетаний — представление реестра (bfa8de67)', () => {
   before(() => {
     actionRegistryInternals.reset();
@@ -147,6 +167,36 @@ describe('сторож: редактор сочетаний — представ
       [],
       'Действие редактора обязано существовать в реестре (иначе строка молча исчезает):\n' +
         missing.join('\n'),
+    );
+  });
+
+  it('действия без сочетания в редактор не выводятся', () => {
+    const ids = editorActionIds();
+    assert.ok(ids.length > 0, 'таблица групп не пуста — линия включения живая');
+    const registry = allActions();
+    assert.ok(registry.length > 0, 'реестр не пуст');
+
+    assert.deepEqual(
+      chordlessEditorRows(ids, registry),
+      [],
+      'Строка без комбинации не заводится: состав редактора — таблица групп, ' +
+        'а не отсутствие сочетания (решение заказчика 08.12.2026)',
+    );
+
+    // Red-фикстура: действие с пустым набором в таблице групп краснит детектор.
+    assert.deepEqual(
+      chordlessEditorRows(['probe.chordless'], [
+        { id: 'probe.chordless', defaultChords: [] },
+        { id: 'probe.withChord', defaultChords: ['Ctrl+B'] },
+      ]),
+      ['probe.chordless'],
+    );
+    assert.deepEqual(
+      chordlessEditorRows(['probe.withChord', 'probe.missing'], [
+        { id: 'probe.withChord', defaultChords: ['Ctrl+B'] },
+      ]),
+      [],
+      'действие с сочетанием и отсутствующая запись нарушением не считаются',
     );
   });
 

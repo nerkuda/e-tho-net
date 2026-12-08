@@ -453,6 +453,38 @@ describe('command-palette: модель строк и поиск', () => {
     assert.deepEqual(gesture.chordForms, [], 'жест не ищется по сочетанию');
   });
 
+  it('действие без сочетания: строка есть, «Не назначено», поиск находит', () => {
+    defineActions([
+      {
+        id: 'probe.chordless',
+        titleKey: 'action.panel.jump.plex',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: [],
+      } as any,
+    ]);
+    const entries = buildPaletteEntries('', emptyState('editor'));
+    const row = entries.find((item) => item.id === 'probe.chordless');
+    assert.ok(row !== undefined, 'действие без сочетания показано по составу');
+    assert.equal(row!.chord, t('shortcutEditor.chord.none'), 'в колонке сочетания — «Не назначено»');
+    assert.deepEqual(row!.chordForms, [], 'по сочетанию не ищется — сочетаний нет');
+    assert.deepEqual(
+      filterPaletteEntries(entries, t('action.panel.jump.plex')).map((item) => item.id),
+      ['probe.chordless'],
+      'поиск по названию находит действие',
+    );
+
+    // После назначения клавиши палитра показывает назначенное сочетание.
+    keymap.setKeymapOverrides({ 'probe.chordless': 'Ctrl+Alt+Q' });
+    const assigned = buildPaletteEntries('', {
+      ...emptyState('editor'),
+      overrides: keymap.getKeymapOverrides(),
+    }).find((item) => item.id === 'probe.chordless');
+    assert.equal(assigned?.chord, 'Ctrl+Alt+Q');
+    assert.equal(assigned?.custom, true);
+  });
+
   it('пользовательское сочетание помечено custom, пометки «изменено» нет', () => {
     keymap.setKeymapOverrides({ 'app.settings': 'Ctrl+Alt+F9' });
     const settings = buildPaletteEntries('', {
@@ -623,6 +655,36 @@ describe('command-palette: диалог на каркасе lib/dialog', () => {
     pressInSearch(searchOf(backdrop), 'Enter');
 
     assert.deepEqual(executed, ['app.settings'], 'исполнение — по id действия реестра');
+    assert.equal(backdrops().length, 0, 'палитра закрыта');
+  });
+
+  it('Enter на действии без сочетания исполняет его', () => {
+    defineActions([
+      {
+        id: 'probe.chordless',
+        titleKey: 'action.panel.jump.plex',
+        scopeTitleKey: 'action.scope.global',
+        scope: GLOBAL_ACTION_SCOPE,
+        class: 'navigation',
+        defaultChords: [],
+      } as any,
+    ]);
+    const executed: string[] = [];
+    openCommandPalette({
+      platform: '',
+      execute: (actionId) => {
+        executed.push(actionId);
+        return true;
+      },
+    });
+    const backdrop = paletteBackdrop();
+    const input = searchOf(backdrop);
+    typeQuery(input, t('action.panel.jump.plex'));
+    assert.equal(rowOf(backdrop, 'probe.chordless')?.querySelector('[data-chords]')?.textContent, t('shortcutEditor.chord.none'), 'сочетание — «Не назначено»');
+
+    pressInSearch(input, 'Enter');
+
+    assert.deepEqual(executed, ['probe.chordless'], 'выбор исполняет действие');
     assert.equal(backdrops().length, 0, 'палитра закрыта');
   });
 

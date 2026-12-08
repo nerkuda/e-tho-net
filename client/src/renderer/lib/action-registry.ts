@@ -38,10 +38,13 @@
  * проверяет диспетчер, а не обработчик. `defaultChords` — канонические строки
  * в порядке показа; у действия их может быть несколько, пользовательское
  * переопределение задаёт одно сочетание и вытесняет все умолчания
- * (требование 64b86346). `gesture` помечает модификатор-онли/keyup-жесты: они
- * назначаемыми не являются и в занятости не участвуют (требования 9564a82a,
- * fcdb8447). `event`/`phase` — тип события и фаза перехвата для расширенного
- * диспетчера (задача acb882ac).
+ * (требование 64b86346). Пустой набор — осознанное объявление действия БЕЗ
+ * клавиатурного сочетания (ADR `fc1f92c9`, задача c81342e0): поле обязательное,
+ * но массив может быть пустым; псевдо-сочетания (`*`, `—`, `None`, пустая
+ * строка) запрещены, `gesture` и пустой набор несовместимы. `gesture` помечает
+ * модификатор-онли/keyup-жесты: они назначаемыми не являются и в занятости не
+ * участвуют (требования 9564a82a, fcdb8447). `event`/`phase` — тип события и
+ * фаза перехвата для расширенного диспетчера (задача acb882ac).
  *
  * Канонизация сочетаний не дублируется: используется {@link normalizeChord} и
  * {@link chordCandidates} диспетчера — одна семантика на весь клиент.
@@ -159,8 +162,13 @@ export interface ActionDef {
    */
   readonly unavailableHintKey?: string;
   /**
-   * Сочетания по умолчанию в каноническом виде, в порядке показа. Непустой
-   * набор: «действия без клавиш» в 0.17.1 не существует (требование 9564a82a).
+   * Сочетания по умолчанию в каноническом виде, в порядке показа. Поле
+   * обязательное. Пустой массив — единственная форма объявления действия БЕЗ
+   * клавиатурного сочетания (ADR `fc1f92c9`, задача c81342e0): такое действие
+   * штатно исполняется палитрой, кнопкой или меню, но клавиш не перехватывает.
+   * Непустой набор обязан быть каноническим и состоять из настоящих клавиш:
+   * псевдо-сочетания (`*`, `—`, `None`, пустая строка) отвергаются. Жест
+   * (`gesture`) обязан иметь непустой набор модификаторов.
    */
   readonly defaultChords: readonly string[];
   /**
@@ -245,10 +253,86 @@ function canonicalGestureChord(chord: string): string | null {
   return KEY_MODIFIERS.filter((modifier) => mods.has(modifier)).join('+');
 }
 
+/**
+ * Клавиши, которые клавиатура даёт самостоятельным токеном: именованные
+ * клавиши и code-формы (`KeyB`, `Digit8`, `Equal`), которыми диспетчер
+ * описывает физические клавиши (`keymap-chords.ts`, `keyVariants`/
+ * `codeVariants`). Всё остальное (`*`, `—`, `None`, пустая строка) —
+ * псевдо-сочетание, а не клавиша.
+ */
+const NAMED_KEY_TOKENS: ReadonlySet<string> = new Set([
+  'Space',
+  'Enter',
+  'Escape',
+  'Tab',
+  'Backspace',
+  'Delete',
+  'Insert',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Add',
+  'Subtract',
+  'Multiply',
+  'Divide',
+  'ContextMenu',
+  'PrintScreen',
+  'Pause',
+  'ScrollLock',
+  'NumLock',
+  ...Array.from({ length: 24 }, (_, index) => `F${index + 1}`),
+]);
+
+/** Невдвинутые знаки клавиатуры: они же `KeyboardEvent.key` без Shift. */
+const SYMBOL_KEY_TOKENS: ReadonlySet<string> = new Set([
+  '-',
+  '=',
+  '[',
+  ']',
+  '\\',
+  ';',
+  "'",
+  ',',
+  '.',
+  '/',
+  '+',
+  '`',
+]);
+
+/**
+ * Клавиша канонического сочетания: последний токен; `Ctrl++` — клавиша «+».
+ * Разбор без `split('+')`: склейка/разбор отображения живёт только в
+ * `lib/chord-label.ts` и известных местах сторожа (требование 6f4c3220).
+ */
+function chordKeyToken(chord: string): string {
+  const lastPlus = chord.lastIndexOf('+');
+  if (lastPlus === -1) return chord;
+  const key = chord.slice(lastPlus + 1);
+  return key === '' ? '+' : key;
+}
+
+/** Настоящая ли клавиша в каноническом сочетании (а не псевдо-значение). */
+function isKeyboardKeyToken(chord: string): boolean {
+  const key = chordKeyToken(chord);
+  if (key === '') return false;
+  if (/^[A-Z0-9]$/.test(key)) return true;
+  if (/^Key[A-Z]$/.test(key) || /^Digit[0-9]$/.test(key) || /^Numpad[0-9]$/.test(key)) return true;
+  if (SYMBOL_KEY_TOKENS.has(key)) return true;
+  return NAMED_KEY_TOKENS.has(key);
+}
+
 /** Проверяет и нормализует набор умолчаний действия. */
 function resolveChords(id: string, gesture: boolean, chords: unknown): readonly string[] {
-  if (!Array.isArray(chords) || chords.length === 0) {
-    throw invalid(id, 'defaultChords обязаны быть непустым набором сочетаний'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  if (!Array.isArray(chords)) {
+    throw invalid(id, 'defaultChords обязаны быть массивом: пустой массив — действие без сочетания, непустой — набор канонических сочетаний'); // i18n: technical — ошибка модели записи, не пользовательская строка
+  }
+  if (gesture && chords.length === 0) {
+    throw invalid(id, 'жестовое действие обязано иметь непустой набор модификаторов: пустой набор несовместим с gesture'); // i18n: technical — ошибка модели записи, не пользовательская строка
   }
   const seen = new Set<string>();
   const resolved: string[] = [];
@@ -269,14 +353,14 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
     const canonical = normalizeChord(chord);
     if (canonical === null) {
       // Модификатор-онли сочетание без признака жеста — это жестовая привязка
-      // без флага (требование 9564a82a): регистрировать её как обычную нельзя.
-      throw invalid(
-        id,
-        `сочетание "${chord}" не разбирается: нет клавиши (жест требует признака gesture)`, // i18n: technical — ошибка модели записи
-      );
+      // без флага; пустая строка или иное псевдо-значение — не сочетание.
+      throw invalid(id, `сочетание "${chord}" не разбирается: нет клавиши — псевдо-сочетание запрещено (жест требует признака gesture; действие без сочетания объявляется пустым defaultChords)`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
     if (canonical !== chord) {
       throw invalid(id, `сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
+    }
+    if (!isKeyboardKeyToken(canonical)) {
+      throw invalid(id, `сочетание "${chord}" — псевдо-сочетание: "${chordKeyToken(canonical)}" не является клавишей (действие без сочетания объявляется пустым defaultChords)`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
     const candidates = chordCandidates(canonical);
     if (candidates.some((candidate) => seen.has(candidate))) {
