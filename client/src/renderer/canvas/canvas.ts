@@ -964,7 +964,15 @@ async function render(): Promise<void> {
   // проявлением ниже): сравнивать старую и новую раскладки бессмысленно, а
   // промежуточные состояния загрузки сети не должны мелькать.
   const animate = !networkChanged && (focusChanged || zoneAnimationPending) && !prefersReducedMotion();
-  zoneAnimationPending = false;
+  // Одноразовый запрос перехода НЕ расходуется здесь (ошибка 4b14b468): рендер
+  // может быть прерван более свежим (поколение ниже) или прийти без новых
+  // данных (уведомление `stale`/`loading` реестра повторно проецирует тот же
+  // ответ фокуса). Расход — ниже, после УСПЕШНОЙ пересборки расклада и только
+  // этим рендером, если он принёс новые данные; иначе рендер с новым порядком
+  // зоны остаётся без FLIP-перехода и облачка «прыгают» мгновенно.
+  if (networkChanged) zoneAnimationPending = false;
+  const renderedFocusBefore = lastFocusResponse;
+  const renderedViewResultBefore = lastRenderedViewResult;
   const snapshot = animate ? captureClouds(host) : null;
   // Source of the flight when the focus was picked OUTSIDE the map (pinned /
   // history / search chip, `lib/focus-origin.ts`). Consumed on every focus
@@ -1064,6 +1072,20 @@ async function render(): Promise<void> {
     // The response is now on screen: a further store notification with the SAME
     // object is a layout/selection re-render, not fresh neighbourhood data.
     lastFocusResponse = focus;
+    lastRenderedViewResult = viewResult;
+    // Одноразовый запрос FLIP-перехода исполнен ТОЛЬКО здесь — рендером,
+    // который принёс новые данные в расклад (свежий ответ фокуса или свежий
+    // результат отбора) и достроил его целиком. Прерванный рендер (поколение)
+    // до этой точки не доходит, а рендер без новых данных (уведомление
+    // `stale`/`loading` реестра или повторный ответ с тем же содержимым) не
+    // расходует запрос: иначе рендер с новым порядком зоны остаётся без
+    // анимации, и облачка «прыгают» мгновенно (ошибка 4b14b468).
+    if (
+      zoneAnimationPending &&
+      (focusChanged || renderedFocusBefore !== focus || renderedViewResultBefore !== viewResult)
+    ) {
+      zoneAnimationPending = false;
+    }
     // Расклад применён целиком — счётчик сбоев подряд обнуляется.
     rebuildFailures = 0;
   } catch (error) {
@@ -1237,6 +1259,14 @@ let renderGeneration = 0;
  */
 let lastFocusResponse: FocusResponse | null = null;
 
+/**
+ * Результат отбора нижней зоны, по которому рисовался холст. Смена результата
+ * (новый прогон/фон-обновление) — тоже «новые данные» для одноразового запроса
+ * FLIP-перехода: переход обязан сыграть на рендере, который принёс его в расклад
+ * (ошибка 4b14b468).
+ */
+let lastRenderedViewResult: ViewResult | null = null;
+
 /** Last canvas content signature handled by the store subscriber — gates the
  *  selection-only fast path (2e418bc3). */
 let lastRenderKey: string | null = null;
@@ -1350,10 +1380,14 @@ function clearRenderedContent(): void {
 let zoneAnimationPending = false;
 
 /**
- * Requests the FLIP transition choreography for the next render even though
- * the focused thought stays the same — called after link-affecting changes
- * (ellipse drop, cloud link/move) so a thought that changed zones glides to
- * its new place instead of teleporting.
+ * Requests the FLIP transition choreography for the next render that brings NEW
+ * data into the layout, even though the focused thought stays the same — called
+ * after link-affecting changes (ellipse drop, cloud link/move) and manual zone
+ * reorders so a thought that changed zones/slots glides to its new place instead
+ * of teleporting. A render without new data (a `stale`/`loading` notification of
+ * the query registry re-projecting the same focus response, or a superseded
+ * render) does NOT consume the request — otherwise the render carrying the new
+ * zone order stayed instant (ошибка 4b14b468).
  */
 export function requestZoneAnimation(): void {
   zoneAnimationPending = true;

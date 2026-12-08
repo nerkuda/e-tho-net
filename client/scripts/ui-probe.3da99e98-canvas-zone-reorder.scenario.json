@@ -145,14 +145,30 @@
       }
     },
     {
+      "name": "animation-instrument",
+      "eval": "(() => { if (window.__zoneAnim === undefined) { window.__zoneAnim = { transforms: 0, ids: [], layerSeen: 0 }; const orig = Element.prototype.animate; Element.prototype.animate = function (frames, options) { try { if (window.__zoneAnim.on === true) { const list = Array.isArray(frames) ? frames : [frames]; const moved = list.some((f) => f !== null && f !== undefined && f.transform !== undefined); if (moved && this.classList !== undefined && this.classList.contains('cloud')) { window.__zoneAnim.transforms += 1; window.__zoneAnim.ids.push(this.dataset === undefined ? null : (this.dataset.id ?? null)); } } } catch (e) {} return orig.call(this, frames, options); }; new MutationObserver(() => { if (document.querySelector('.focus-anim-layer') !== null) window.__zoneAnim.layerSeen += 1; }).observe(document.body, { childList: true, subtree: true }); } window.__zoneAnim.transforms = 0; window.__zoneAnim.ids = []; window.__zoneAnim.layerSeen = 0; window.__zoneAnim.on = true; return true; })()"
+    },
+    {
       "name": "reorder-up",
       "key": "ArrowUp",
-      "modifiers": ["ctrl", "shift"]
+      "modifiers": [
+        "ctrl",
+        "shift"
+      ]
     },
     {
       "name": "order-changed",
       "timeout": 20000,
       "waitFor": "JSON.stringify((() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))()) !== localStorage.getItem('probe.before')"
+    },
+    {
+      "name": "reorder-animated",
+      "probe": "(() => { const z = window.__zoneAnim; const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const movedId = before.length > 0 ? before[before.length - 1] : null; return { animated: z.transforms > 0, moved_animated: movedId !== null && z.ids.includes(movedId), layer_seen: z.layerSeen > 0 }; })()",
+      "expect": {
+        "animated": true,
+        "moved_animated": true,
+        "layer_seen": true
+      }
     },
     {
       "name": "order-after-up",
@@ -166,7 +182,10 @@
     {
       "name": "reorder-left-noop",
       "key": "ArrowLeft",
-      "modifiers": ["ctrl", "shift"]
+      "modifiers": [
+        "ctrl",
+        "shift"
+      ]
     },
     {
       "name": "order-after-left",
@@ -198,7 +217,77 @@
       "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const after = JSON.parse(localStorage.getItem('probe.after') ?? '[]'); const badges = [...document.querySelectorAll('.zone[data-dir=\"children\"] .cloud-pos')].map((c) => c.hidden ? null : c.textContent); return { same_order: JSON.stringify(ids) === JSON.stringify(after), badges }; })()",
       "expect": {
         "same_order": true,
-        "badges": ["1", "2", "3"]
+        "badges": [
+          "1",
+          "2",
+          "3"
+        ]
+      }
+    },
+    {
+      "name": "menu-anim-instrument",
+      "eval": "(() => { if (window.__zoneAnim === undefined) { window.__zoneAnim = { transforms: 0, ids: [], layerSeen: 0 }; const orig = Element.prototype.animate; Element.prototype.animate = function (frames, options) { try { if (window.__zoneAnim.on === true) { const list = Array.isArray(frames) ? frames : [frames]; const moved = list.some((f) => f !== null && f !== undefined && f.transform !== undefined); if (moved && this.classList !== undefined && this.classList.contains('cloud')) { window.__zoneAnim.transforms += 1; window.__zoneAnim.ids.push(this.dataset === undefined ? null : (this.dataset.id ?? null)); } } } catch (e) {} return orig.call(this, frames, options); }; new MutationObserver(() => { if (document.querySelector('.focus-anim-layer') !== null) window.__zoneAnim.layerSeen += 1; }).observe(document.body, { childList: true, subtree: true }); } window.__zoneAnim.transforms = 0; window.__zoneAnim.ids = []; window.__zoneAnim.layerSeen = 0; window.__zoneAnim.on = true; return true; })()"
+    },
+    {
+      "name": "open-cloud-menu",
+      "expect": "ok",
+      "probe": "(() => { const cloud = document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')[1]; if (cloud === undefined) return 'no-cloud'; const r = cloud.getBoundingClientRect(); cloud.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: Math.round(r.left + 8), clientY: Math.round(r.top + 8) })); return 'ok'; })()"
+    },
+    {
+      "name": "cloud-menu-visible",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.menu') !== null"
+    },
+    {
+      "name": "click-reorder-menu",
+      "expect": "ok",
+      "probe": "(() => { const menues = [...document.querySelectorAll('.menu')]; const menu = menues[menues.length - 1] ?? null; if (menu === null) return 'no-menu'; const labelOf = (row) => (row.querySelector('.menu-item-label')?.textContent ?? '').trim(); const orderLabels = ['Изменить порядок', 'Change order', '更改顺序']; const firstLabels = ['сделать первой', 'make first', '设为第一']; const parent = [...menu.querySelectorAll('.menu-item')].find((row) => orderLabels.includes(labelOf(row))); if (parent === undefined) return 'no-order-item'; parent.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false })); const sub = menu.querySelector('.menu-sub'); if (sub === null) return 'no-submenu'; const item = [...sub.querySelectorAll('.menu-item')].find((row) => firstLabels.includes(labelOf(row))); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()"
+    },
+    {
+      "name": "menu-order-changed",
+      "timeout": 20000,
+      "waitFor": "(() => { const ids = [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id); const after = JSON.parse(localStorage.getItem('probe.after') ?? '[]'); return JSON.stringify(ids) === JSON.stringify([after[1], after[0], after[2]]); })()"
+    },
+    {
+      "name": "menu-reorder-animated",
+      "probe": "(() => { const z = window.__zoneAnim; const after = JSON.parse(localStorage.getItem('probe.after') ?? '[]'); const movedId = after.length > 1 ? after[1] : null; return { animated: z.transforms > 0, moved_animated: movedId !== null && z.ids.includes(movedId), layer_seen: z.layerSeen > 0 }; })()",
+      "expect": {
+        "animated": true,
+        "moved_animated": true,
+        "layer_seen": true
+      }
+    },
+    {
+      "name": "drop-anim-instrument",
+      "eval": "(() => { window.__zoneAnim.transforms = 0; window.__zoneAnim.ids = []; window.__zoneAnim.layerSeen = 0; window.__zoneAnim.on = true; return true; })()"
+    },
+    {
+      "name": "drag-child-to-parents",
+      "drag": {
+        "from": ".zone[data-dir=\"children\"] .zone-grid .cloud",
+        "to": {
+          "selector": ".zone[data-dir=\"parents\"]",
+          "at": [
+            40,
+            40
+          ]
+        },
+        "expect": ".zone[data-dir=\"parents\"]",
+        "steps": 12
+      }
+    },
+    {
+      "name": "cloud-moved-to-parents",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud').length === 2 && document.querySelectorAll('.zone[data-dir=\"parents\"] .zone-grid .cloud').length === 1"
+    },
+    {
+      "name": "drop-link-animated",
+      "probe": "(() => { const z = window.__zoneAnim; const parents = [...document.querySelectorAll('.zone[data-dir=\"parents\"] .zone-grid .cloud')].map((c) => c.dataset.id); return { animated: z.transforms > 0, moved_animated: parents.length === 1 && z.ids.includes(parents[0]), layer_seen: z.layerSeen > 0 }; })()",
+      "expect": {
+        "animated": true,
+        "moved_animated": true,
+        "layer_seen": true
       }
     }
   ]
