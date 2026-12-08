@@ -264,9 +264,9 @@ const EXPECTED = [
     id: 'canvas.zoomIn',
     actionClass: 'navigation',
     // Ошибка 029452f3: Ctrl+Alt+… не конфликтует с зумом Electron.
-    // Numpad покрыт формами «=»/«-»: chordEquivalents связывает их с
-    // NumpadAdd/NumpadSubtract (4-й круг c81342e0), отдельные Add/Subtract
-    // стали бы дублем того же нажатия.
+    // Numpad покрыт формами «=»/«-»: chordsConflict связывает их с
+    // NumpadAdd/NumpadSubtract как одно событие (4-й круг c81342e0),
+    // отдельные Add/Subtract стали бы дублем того же нажатия.
     chords: ['Ctrl+Alt+=', 'Ctrl+Alt+Shift+=', 'Alt+Meta+=', 'Alt+Shift+Meta+='],
   },
   {

@@ -160,9 +160,8 @@ import {
 } from './chord-label.js';
 import { div, el, span } from './dom.js';
 import { t, type MessageKey } from './i18n.js';
-import { chordInternals } from './keymap-chords.js';
+import { chordInternals, chordsConflict } from './keymap-chords.js';
 import {
-  chordCandidates,
   chordFromEvent,
   chordsForAction,
   getKeymapOverrides,
@@ -696,10 +695,14 @@ function shadowNotesOf(action: RegisteredAction, model: ShadowModel): readonly s
   return [...new Set(notes)];
 }
 
-/** Эквивалентны ли сочетания как нажатия (`Ctrl+Shift+8` ≡ `Ctrl+Shift+Digit8`). */
+/**
+ * Эквивалентны ли сочетания как нажатия (`Ctrl+Shift+8` ≡ `Ctrl+Shift+Digit8`,
+ * `Ctrl+.` ≡ `Ctrl+Period`): конфликт считает событийная семантика разборщика
+ * {@link chordsConflict} — формы одного события блокируют друг друга, формы
+ * разных событий (`Ctrl+Period` и `Ctrl+NumpadDecimal`) — нет.
+ */
 function sameChord(left: string, right: string): boolean {
-  const rightCandidates = new Set(chordCandidates(right));
-  return chordCandidates(left).some((candidate) => rightCandidates.has(candidate));
+  return chordsConflict(left, right);
 }
 
 /**

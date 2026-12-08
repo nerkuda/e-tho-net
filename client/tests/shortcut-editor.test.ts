@@ -164,8 +164,8 @@ const EXPECTED_GROUPS: readonly FixtureGroup[] = [
     id: 'canvas-zoom',
     titleKey: 'shortcutEditor.group.canvasZoom',
     actions: [
-      // Numpad покрыт «=»/«-» через chordEquivalents (4-й круг c81342e0):
-      // отдельные Add/Subtract — дубль того же нажатия.
+      // Numpad покрыт формами «=»/«-»: chordsConflict считает Add/Subtract
+      // тем же событием (4-й круг c81342e0), отдельные Add/Subtract — дубль.
       action('canvas.zoomIn', 'action.canvas.zoomIn', [
         'Ctrl+Alt+=',
         'Ctrl+Alt+Shift+=',
@@ -1644,6 +1644,31 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     assert.deepEqual(blocked?.owners, ['comment.italic']);
     assert.deepEqual(blocked?.blocking, ['comment.italic']);
     assert.equal(blocked?.next, null, 'умолчание владельца перезаписью не снимается');
+  });
+
+  it('занятость по событию: формы одного нажатия блокируют друг друга в обе стороны (круг 6)', () => {
+    // Владелец в любой форме события блокирует назначение в других формах
+    // того же события — занятость считает `chordsConflict`, а не пересечение
+    // key-токенов (блокер 1 шестого круга c81342e0).
+    const pairs: ReadonlyArray<readonly [owner: string, assigned: string]> = [
+      ['Ctrl+.', 'Ctrl+Period'],
+      ['Ctrl+Period', 'Ctrl+.'],
+      ['Ctrl+.', 'Ctrl+NumpadDecimal'],
+      ['Ctrl+NumpadDecimal', 'Ctrl+.'],
+      ['Ctrl+Add', 'Ctrl+NumpadAdd'],
+      ['Ctrl+NumpadAdd', 'Ctrl+Add'],
+      ['Ctrl+;', 'Ctrl+Semicolon'],
+      ['Ctrl+Semicolon', 'Ctrl+;'],
+    ];
+    for (const [owner, assigned] of pairs) {
+      const plan = planAssignment('comment.bold', assigned, { 'comment.italic': owner });
+      assert.deepEqual(plan?.owners, ['comment.italic'], `${owner} занимает ${assigned}`);
+    }
+    // Разные физические клавиши не блокируют: общий токен «.» событие не образует.
+    const different = planAssignment('comment.bold', 'Ctrl+NumpadDecimal', {
+      'comment.italic': 'Ctrl+Period',
+    });
+    assert.deepEqual(different?.owners, [], 'Period и NumpadDecimal — разные нажатия');
   });
 
   it('занято умолчанием другого действия — отказ в диалоге записи, без подтверждения', async () => {
