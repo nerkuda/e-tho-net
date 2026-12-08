@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { listSourceFiles } from './guard-helpers.js';
+import { listSourceFiles, stripSourceComments } from './guard-helpers.js';
 
 const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
 
@@ -364,6 +364,106 @@ describe('guard: перечень списков требования cfcafe9c (
         `${surface.note} (${surface.rel}): стрелки — только через ядро ` +
           '(lib/ui/nav-core), свой разбор клавиш запрещён.',
       );
+    }
+  });
+});
+
+/**
+ * Запреты ADR 53c47ec6 (работа 0d842b67): пробел — только отдельная запись
+ * реестра, режим `roving: false` в фасад списка не возвращается.
+ *
+ * Держатели запрета — этот сторож: мутации «Space в умолчание list.activate» и
+ * «вернуть roving: false в list.ts» обязаны краснеть. Соседний тест
+ * `type-manager-row-reorder` держит только таблицу привязок — фасадный флаг он
+ * не видит (замечание верификатора к сдаче 0d842b67).
+ */
+const ACTION_REGISTRY_SOURCE = read('lib', 'action-registry.ts');
+const LIST_CODE = stripSourceComments(read('lib', 'ui', 'list.ts'));
+
+/** Строка объявления записи реестра по id: `['list.activate', ...]`. */
+function actionRecordLine(source: string, id: string): string {
+  const pattern = new RegExp(`\\[\\s*'${id.replace(/[.$]/g, '\\$&')}'\\s*,`);
+  const line = source.split('\n').find((candidate) => pattern.test(candidate));
+  assert.ok(line !== undefined, `в реестре есть запись ${id}`);
+  return line;
+}
+
+/** Файлы renderer с возвращённым режимом `roving: false` (комментарии не в счёт). */
+function findRovingFalse(rootDir: string): string[] {
+  const out: string[] = [];
+  for (const file of listSourceFiles(rootDir, { extensions: ['.ts'] })) {
+    const rel = path.relative(rootDir, file).replace(/\\/g, '/');
+    if (/roving\s*:\s*false/.test(stripSourceComments(fs.readFileSync(file, 'utf8')))) {
+      out.push(rel);
+    }
+  }
+  return out.sort();
+}
+
+describe('guard: запреты ADR 53c47ec6 (работа 0d842b67)', () => {
+  it('пробел не входит в умолчание list.activate — только в list.activate.space', () => {
+    const activate = actionRecordLine(ACTION_REGISTRY_SOURCE, 'list.activate');
+    assert.doesNotMatch(
+      activate,
+      /'Space'/,
+      'Space в умолчании list.activate: пробел получат и не-roving-списки, а ' +
+        'перенастроить его отдельно от Enter будет нельзя (ADR 53c47ec6).',
+    );
+    const space = actionRecordLine(ACTION_REGISTRY_SOURCE, 'list.activate.space');
+    assert.match(
+      space,
+      /'Space'/,
+      'запись list.activate.space обязана существовать с умолчанием Space (ADR 53c47ec6).',
+    );
+  });
+
+  it('режим roving: false в фасад списка не возвращён', () => {
+    assert.doesNotMatch(
+      LIST_CODE,
+      /roving\s*\?\s*:/,
+      'адаптер снова объявляет флаг roving — второй Tab-режим запрещён ADR 53c47ec6.',
+    );
+    assert.doesNotMatch(
+      LIST_CODE,
+      /adapter\.roving/,
+      'roving включается только наличием targetOf (ADR 53c47ec6).',
+    );
+    const found = findRovingFalse(RENDERER);
+    assert.deepEqual(
+      found,
+      [],
+      `Возвращён roving: false в: ${found.join(', ')}. Режим удалён как обход ` +
+        'требования 6136196f (ADR 53c47ec6).',
+    );
+  });
+
+  it('детекторы краснеют на мутациях запретов', () => {
+    // Проба записи: Space в умолчании list.activate — нарушение, отдельная запись — нет.
+    const mutated =
+      "['list.activate', 'ui-list', ['Enter', 'Space']],\n" +
+      "['list.activate.space', 'ui-list', ['Space']],";
+    assert.match(actionRecordLine(mutated, 'list.activate'), /'Space'/);
+    assert.match(actionRecordLine(mutated, 'list.activate.space'), /'Space'/);
+
+    // Проба исходника фасада: возвращённый флаг — нарушение.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-guard-roving-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'fresh'));
+      fs.writeFileSync(
+        path.join(dir, 'fresh', 'list.ts'),
+        'const adapter = { roving: false };\n',
+        'utf8',
+      );
+      assert.deepEqual(findRovingFalse(dir), ['fresh/list.ts']);
+      // Комментарий с упоминанием запрета нарушением не считается.
+      fs.writeFileSync(
+        path.join(dir, 'fresh', 'comment.ts'),
+        '// Возвращать roving: false нельзя.\nconst ok = true;\n',
+        'utf8',
+      );
+      assert.deepEqual(findRovingFalse(dir), ['fresh/list.ts']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
