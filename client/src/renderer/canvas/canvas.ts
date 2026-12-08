@@ -971,7 +971,6 @@ async function render(): Promise<void> {
   // этим рендером, если он принёс новые данные; иначе рендер с новым порядком
   // зоны остаётся без FLIP-перехода и облачка «прыгают» мгновенно.
   if (networkChanged) zoneAnimationPending = false;
-  const renderedFocusBefore = lastFocusResponse;
   const renderedViewResultBefore = lastRenderedViewResult;
   const snapshot = animate ? captureClouds(host) : null;
   // Source of the flight when the focus was picked OUTSIDE the map (pinned /
@@ -1080,12 +1079,26 @@ async function render(): Promise<void> {
     // `stale`/`loading` реестра или повторный ответ с тем же содержимым) не
     // расходует запрос: иначе рендер с новым порядком зоны остаётся без
     // анимации, и облачка «прыгают» мгновенно (ошибка 4b14b468).
+    //
+    // Признак нового расклада — ПОДПИСЬ применённого расклада, а не идентичность
+    // объекта ответа: свежий ответ фокуса подписчик стора сверяет
+    // (`syncZoneTotalsWithFreshFocus`) и поглощает его идентичность ДО рендера,
+    // поэтому на штатном пути «ответ пришёл → рендер» сравнение объектов не
+    // срабатывало, и запрос оставался взведённым — следующее постороннее
+    // изменение расклада играло лишний переход (замечание проверки 4b14b468).
+    // Идентичность результата отбора оставлена вспомогательным признаком: её
+    // рендер запоминает сам (`lastRenderedViewResult`), подписчик её не
+    // перезаписывает, а подпись порядка не видит смену содержимого при том же
+    // составе строк.
+    const layoutSignature = appliedZoneOrderSignature(focus);
     if (
       zoneAnimationPending &&
-      (focusChanged || renderedFocusBefore !== focus || renderedViewResultBefore !== viewResult)
+      (renderedViewResultBefore !== viewResult ||
+        renderedZoneOrderSignature !== layoutSignature)
     ) {
       zoneAnimationPending = false;
     }
+    renderedZoneOrderSignature = layoutSignature;
     // Расклад применён целиком — счётчик сбоев подряд обнуляется.
     rebuildFailures = 0;
   } catch (error) {
@@ -1378,6 +1391,13 @@ function clearRenderedContent(): void {
 
 /** Set by {@link requestZoneAnimation}; consumed by the next render. */
 let zoneAnimationPending = false;
+/**
+ * Подпись расклада, который применил последний УСПЕШНЫЙ рендер (см.
+ * {@link appliedZoneOrderSignature}). `null` — расклад ещё не применялся.
+ * Сверка с ней в рендере отличает «применил новый расклад» от «перерисовал
+ * тот же» — по ней расходуется одноразовый запрос FLIP-перехода.
+ */
+let renderedZoneOrderSignature: string | null = null;
 
 /**
  * Requests the FLIP transition choreography for the next render that brings NEW
@@ -2386,6 +2406,21 @@ const ZONE_DIRS: readonly ('parents' | 'siblings' | 'children')[] = [
   'siblings',
   'children',
 ];
+
+/**
+ * Подпись ПРИМЕНЁННОГО расклада: id фокуса и id-порядок каждого сектора.
+ * Успешная пересборка сверяет её с подписью прошлой — так рендер отличает
+ * «применил новый расклад» от «перерисовал тот же». По смене подписи
+ * расходуется одноразовый запрос FLIP-перехода (ошибка 4b14b468): идентичность
+ * объекта ответа фокуса для этого не годится — подписчик стора
+ * (`syncZoneTotalsWithFreshFocus`) поглощает её до рендера.
+ */
+function appliedZoneOrderSignature(focus: FocusResponse): string {
+  return [
+    focus.focused.id,
+    ...ZONE_DIRS.map((dir) => (zoneData.get(dir) ?? []).map((entry) => entry.id).join(',')),
+  ].join('|');
+}
 
 /**
  * Сбрасывает прокрутку зон к началу при смене фокуса (ошибка 1656ef58).

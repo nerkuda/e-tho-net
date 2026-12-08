@@ -32,6 +32,7 @@ const FOCUS = '00000000-0000-4000-8000-0000000001f0';
 const CHILD_A = '00000000-0000-4000-8000-0000000001a1';
 const CHILD_B = '00000000-0000-4000-8000-0000000001b1';
 const CHILD_C = '00000000-0000-4000-8000-0000000001c1';
+const CHILD_D = '00000000-0000-4000-8000-0000000001d1';
 
 /** Значения токенов, которые «возвращает» getComputedStyle. */
 const ANIM_TOKENS: Record<string, string> = {
@@ -380,6 +381,54 @@ describe('перестановка порядка в зоне: FLIP на жив�
       movedCloudAnimations().length,
       0,
       'при prefers-reduced-motion переход не играется — порядок меняется мгновенно',
+    );
+  });
+
+  it('после перестановки постороннее изменение расклада не анимируется', async () => {
+    // Медленный сервер (проба верификатора, «ПРОБА 4»): перечитывание фокуса
+    // отвечает через 50 мс — ответ приходит на штатный путь «ответ → подписчик →
+    // рендер». Подписчик (`syncZoneTotalsWithFreshFocus`) сверяет сектора и
+    // поглощает ответ ДО рендера, поэтому сравнение идентичности объекта ответа
+    // в рендере новых данных не видит и одноразовый запрос анимации не гасит:
+    // он остаётся взведённым для следующего постороннего изменения расклада.
+    (globalThis as any).etn.thoughts.focus = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return focusResponse();
+    };
+    await mountMap();
+    // Кэш слоя и холст переживают предыдущие кейсы файла (монтирование не
+    // сбрасывает запомненный расклад): возвращаем окрестность к исходному
+    // серверному порядку, иначе перестановка C на первое место — no-op.
+    layerResync.publishFocusResponse(focusResponse());
+    await waitFor(
+      'исходный порядок — серверный',
+      () => childIdsInDom().join(',') === [CHILD_A, CHILD_B, CHILD_C].join(','),
+    );
+    created = [];
+
+    await dragCloud.reorderZone(CHILD_C, 'children', 0);
+    await waitFor(
+      'зона перечитана и показала новый порядок',
+      () => childIdsInDom().join(',') === [CHILD_C, CHILD_A, CHILD_B].join(','),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(
+      movedCloudAnimations().length > 0,
+      'перестановка обязана сыграть FLIP-переход и на медленном ответе сервера',
+    );
+
+    // Постороннее изменение расклада БЕЗ запроса анимации: в фокусе появляется
+    // четвёртый ребёнок, первые три сдвигаются на слот вправо. Запрос анимации
+    // уже исполнен перестановкой — второй переход играть нечем.
+    created = [];
+    childrenOrder = [CHILD_C, CHILD_A, CHILD_B, CHILD_D];
+    layerResync.publishFocusResponse(focusResponse());
+    await waitFor('четвёртый ребёнок в раскладке', () => childIdsInDom().length === 4);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(
+      movedCloudAnimations().length,
+      0,
+      'постороннее изменение расклада не должно играть FLIP-переход',
     );
   });
 });
