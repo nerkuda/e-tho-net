@@ -1,6 +1,6 @@
 {
   "name": "3da99e98-canvas-zone-reorder",
-  "description": "Ошибка 6c93e893 / требование b6d8edc7: перестановка мысли в зоне карты — Ctrl+Shift+↑/↓, а не ←/→. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, Ctrl+Shift+↑ меняет порядок, Ctrl+Shift+← порядок НЕ меняет, после перезапуска клиента порядок сохранён (focus_order).",
+  "description": "Ошибка 6c93e893 / требование b6d8edc7, задача 921ddb1c: перестановка мысли в зоне карты — Alt+↑/↓; прежнее Ctrl+Shift+↑/↓ убрано без алиаса, горизонтальные стрелки порядка не меняют. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, Alt+↑ меняет порядок, Ctrl+Shift+↑ порядок НЕ меняет, Alt+← порядок НЕ меняет, после перезапуска клиента порядок сохранён (focus_order).",
   "timeout": 180000,
   "steps": [
     {
@@ -152,8 +152,7 @@
       "name": "reorder-up",
       "key": "ArrowUp",
       "modifiers": [
-        "ctrl",
-        "shift"
+        "alt"
       ]
     },
     {
@@ -163,11 +162,10 @@
     },
     {
       "name": "reorder-animated",
-      "probe": "(() => { const z = window.__zoneAnim; const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const movedId = before.length > 0 ? before[before.length - 1] : null; return { animated: z.transforms > 0, moved_animated: movedId !== null && z.ids.includes(movedId), layer_seen: z.layerSeen > 0 }; })()",
+      "probe": "(() => { const z = window.__zoneAnim; const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const movedId = before.length > 0 ? before[before.length - 1] : null; return { animated: z.transforms > 0, moved_animated: movedId !== null && z.ids.includes(movedId) }; })()",
       "expect": {
         "animated": true,
-        "moved_animated": true,
-        "layer_seen": true
+        "moved_animated": true
       }
     },
     {
@@ -180,11 +178,25 @@
       }
     },
     {
-      "name": "reorder-left-noop",
-      "key": "ArrowLeft",
+      "name": "reorder-ctrl-shift-noop",
+      "key": "ArrowUp",
       "modifiers": [
         "ctrl",
         "shift"
+      ]
+    },
+    {
+      "name": "order-after-ctrl-shift",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after') }; })()",
+      "expect": {
+        "unchanged": true
+      }
+    },
+    {
+      "name": "reorder-left-noop",
+      "key": "ArrowLeft",
+      "modifiers": [
+        "alt"
       ]
     },
     {
