@@ -738,8 +738,17 @@ function occupiedOwners(
   const owners = new Set<string>();
   for (const conflict of conflicts) {
     if (!conflict.actions.includes(action.id)) continue;
-    if (!sameChord(conflict.chord, chord)) continue;
-    for (const id of conflict.actions) if (id !== action.id) owners.add(id);
+    for (const id of conflict.actions) {
+      if (id === action.id) continue;
+      // У владельца может быть несколько действующих сочетаний: назначение
+      // занято, если конфликтует хотя бы с одним из них. Представитель группы
+      // `chordConflicts` для проверки не годится — группы сливаются по составу
+      // действий, и их лексикографический `chord` может принадлежать другому
+      // событию (круг 7 c81342e0): без этого терялся занятый владелец
+      // мультисочетания и ложно блокировалось свободное сочетание.
+      const owned = chordsForAction(id, prospective);
+      if (owned.some((ownerChord) => sameChord(ownerChord, chord))) owners.add(id);
+    }
   }
   return [...owners];
 }

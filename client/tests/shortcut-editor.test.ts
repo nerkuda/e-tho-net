@@ -1671,6 +1671,59 @@ describe('shortcut-editor: конфликт и перезапись (8d138bf5, f
     assert.deepEqual(different?.owners, [], 'Period и NumpadDecimal — разные нажатия');
   });
 
+  it('мультисочетания: занятость по всем действующим сочетаниям владельца (круг 7)', () => {
+    // Фикстуры повторяют воспроизведения верификатора: пробы
+    // probe-editor-multichord6a/6b упали на представителе группы
+    // `chordConflicts` — группы сливаются по составу действий, и их
+    // лексикографический chord может принадлежать другому событию.
+    defineActions([
+      {
+        id: 'probe.ownerMulti',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-b',
+        defaultChords: ['Ctrl+B', 'Ctrl+NumpadDecimal'],
+      },
+      {
+        id: 'probe.targetMulti',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-b',
+        defaultChords: ['Ctrl+Period', 'Ctrl+B'],
+      },
+      {
+        id: 'probe.ownerPeriod',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-a',
+        defaultChords: ['Ctrl+Period'],
+      },
+      {
+        id: 'probe.targetDot',
+        titleKey: 'action.scope.global',
+        scopeTitleKey: 'action.scope.global',
+        scope: 'probe-multi-a',
+        defaultChords: ['Ctrl+B', 'Ctrl+.'],
+      },
+    ] as any);
+
+    // Кейс 6b: назначаемое сочетание — второе действующее сочетание владельца.
+    // Представитель группы (`Ctrl+B`) принадлежит другому событию — владелец
+    // не теряется: назначение занято и умолчанием не перезаписывается.
+    const ownerKept = planAssignment('probe.targetMulti', 'Ctrl+NumpadDecimal', {});
+    assert.deepEqual(ownerKept?.owners, ['probe.ownerMulti']);
+    assert.deepEqual(ownerKept?.blocking, ['probe.ownerMulti']);
+    assert.equal(ownerKept?.next, null);
+
+    // Кейс 6a: у цели второе сочетание `Ctrl+.` создаёт группу с владельцем
+    // `Ctrl+Period`, но назначаемый `Ctrl+NumpadDecimal` с ним не конфликтует —
+    // ложной блокировки свободного сочетания нет.
+    const free = planAssignment('probe.targetDot', 'Ctrl+NumpadDecimal', {});
+    assert.deepEqual(free?.owners, []);
+    assert.deepEqual(free?.blocking, []);
+    assert.deepEqual(free?.next, { 'probe.targetDot': 'Ctrl+NumpadDecimal' });
+  });
+
   it('занято умолчанием другого действия — отказ в диалоге записи, без подтверждения', async () => {
     openShortcutEditor();
     const backdrop = editorBackdrop();
