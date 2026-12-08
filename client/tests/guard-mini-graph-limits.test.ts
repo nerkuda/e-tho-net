@@ -20,12 +20,24 @@
  * содержать ожидаемые файлы из обоих корней (`client/src` и `client/tests`);
  * `BANNED_TOKENS` обязан быть непустым. Каждая линия включения удержана
  * фикстурой «линия пуста — красный», детектор проверяется на чистой и грязной
- * синтетике. Граница самопроверки: кейс и его строка базовой линии — данные
- * одного файла, поэтому одновременное удаление пары неотличимо от «так и
- * было»; снятие только одной стороны краснит. По той же причине удаление
- * обеих линий `walk(...)` вместе с их строками `EXPECTED_SCAN_FILES`
- * неотличимо от исходного состояния — это записанная цена статического
- * сторожа.
+ * синтетике.
+ *
+ * Реестр запретов удержан базовой линией `BANNED_TOKENS_BASELINE`: снятие
+ * любой отдельной записи из `BANNED_TOKENS` (с возвратом идентификатора в код)
+ * и добавление записи без базовой линии — красный. Дополнительная узкая
+ * область `mass`/«+N» (поле `mass:`, счётчик `+${…}`, литерал `'+N'`) —
+ * `MINI_GRAPH_SCOPED_FILES` (модель, вкладка, коалесцер и их тесты). Вне
+ * области: `mini-graph.ts` (историческое упоминание чипа в комментарии) и
+ * `client/scripts` (исторические сценарии); классы чипа и его токены держит
+ * общий `BANNED_TOKENS`.
+ *
+ * Граница самопроверки: кейс и его строка базовой линии — данные одного файла,
+ * поэтому одновременное удаление пары неотличимо от «так и было»; снятие
+ * только одной стороны краснит. По той же причине удаление обеих линий
+ * `walk(...)` вместе с их строками `EXPECTED_SCAN_FILES` неотличимо от
+ * исходного состояния, а удаление записи `BANNED_TOKENS` вместе с её строкой
+ * `BANNED_TOKENS_BASELINE` — неотличимо от «запрета не было»; это записанная
+ * цена статического сторожа.
  */
 
 import assert from 'node:assert/strict';
@@ -51,6 +63,52 @@ export const BANNED_TOKENS = [
   'mini-graph-mass-chip',
   'mini-graph-mass-trash',
 ] as const;
+
+/**
+ * Базовая линия реестра banned-идентификаторов: полный список, который нельзя
+ * сокращать. Снятие одной записи из `BANNED_TOKENS` с возвратом идентификатора
+ * в код краснит сторож — иначе возвращённый предел выпадает из проверки.
+ * Новая запрещённая механика добавляется в оба списка одним изменением.
+ */
+export const BANNED_TOKENS_BASELINE = [
+  'PERIPHERY_CAP',
+  'MASS_LINK_THRESHOLD',
+  'planGraphEdges',
+  'massChipTooltip',
+  'massByNeighbour',
+  'massChips',
+  'MASS_TRASH_OFFSET_Y',
+  'mini-graph-mass-chip',
+  'mini-graph-mass-trash',
+] as const;
+
+/**
+ * Область запрета `mass`/«+N»: файлы мини-графа и их тесты. Поле `mass:`
+ * (объект/тип) и выражение счёта чипа (`+${…}`) здесь не возвращаются.
+ * `mini-graph.ts` в область не входит: в его комментарии осталось
+ * историческое упоминание чипа «+N», а классы и токены чипа держит общий
+ * `BANNED_TOKENS`.
+ */
+export const MINI_GRAPH_SCOPED_FILES = [
+  'src/renderer/editor/mini-graph-model.ts',
+  'src/renderer/editor/graph-tab.ts',
+  'src/renderer/editor/graph-reload-coalescer.ts',
+  'tests/editor-mini-graph-model.test.ts',
+  'tests/editor-mini-graph.test.ts',
+] as const;
+
+/** Узкие запреты области мини-графа: имя для отчёта и регулярка. */
+export const MINI_GRAPH_BANNED_PATTERNS: ReadonlyArray<{
+  name: string;
+  pattern: RegExp;
+}> = [
+  // Поле `mass` в объекте/типе (`mass:`, `mass?:`) — старое поле плана.
+  { name: 'mass-field', pattern: /\bmass\s*\??\s*:/ },
+  // Счётчик чипа: `+${hidden}` (в том числе с пробелом после плюса).
+  { name: 'mass-chip-template', pattern: /\+\s*\$\{/ },
+  // Литеральный текст чипа «+N» в кавычках.
+  { name: 'mass-chip-literal', pattern: /(['"`])\+N\1/ },
+];
 
 /**
  * Файлы, которые обход обязан содержать: по одному из каждого корня.
@@ -83,6 +141,56 @@ export function miniGraphLimitViolations(sources: readonly SourceFile[]): LimitV
   for (const source of sources) {
     for (const token of BANNED_TOKENS) {
       if (source.text.includes(token)) violations.push({ file: source.file, token });
+    }
+  }
+  return violations;
+}
+
+/**
+ * Проверка реестра: базовая линия и текущий `BANNED_TOKENS` совпадают. Снятая
+ * отдельная запись (даже если идентификатор вернулся в код) и новая запись без
+ * базовой линии — красный. Граница: удаление записи и её строки базовой линии
+ * одновременно неотличимо от «так и было» — это цена статического реестра.
+ */
+export function bannedRegistryViolations(
+  baseline: readonly string[],
+  tokens: readonly string[],
+): string[] {
+  const problems: string[] = [];
+  if (baseline.length === 0) {
+    problems.push('BANNED_TOKENS_BASELINE пуст — реестр запретов не удержан');
+  }
+  if (tokens.length === 0) {
+    problems.push('BANNED_TOKENS пуст — запрещать нечего');
+  }
+  const tokenSet = new Set(tokens);
+  const baselineSet = new Set(baseline);
+  for (const token of baseline) {
+    if (!tokenSet.has(token)) problems.push(`из BANNED_TOKENS снята запись: ${token}`);
+  }
+  for (const token of tokens) {
+    if (!baselineSet.has(token)) {
+      problems.push(`BANNED_TOKENS содержит запись без базовой линии: ${token}`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * Узкий детектор области мини-графа: поле `mass:` и текст счёта чипа
+ * (`+${…}`/`'+N'`). Проверяется на синтетике; область — только файлы
+ * мини-графа и их тесты, поэтому историческое упоминание «+N» в
+ * `mini-graph.ts` ложных срабатываний не даёт.
+ */
+export function miniGraphScopedViolations(
+  sources: readonly SourceFile[],
+): LimitViolation[] {
+  const scoped = new Set<string>(MINI_GRAPH_SCOPED_FILES);
+  const violations: LimitViolation[] = [];
+  for (const source of sources) {
+    if (!scoped.has(source.file)) continue;
+    for (const { name, pattern } of MINI_GRAPH_BANNED_PATTERNS) {
+      if (pattern.test(source.text)) violations.push({ file: source.file, token: name });
     }
   }
   return violations;
@@ -214,6 +322,88 @@ const SELF_CHECK_CASE_NAMES = [
   'missing-tests-file',
 ] as const;
 
+/** Кейс реестра: базовая линия и текущий список, ожидание — красный/чисто. */
+interface RegistryCase {
+  name: string;
+  baseline: readonly string[];
+  tokens: readonly string[];
+  red: boolean;
+}
+
+const REGISTRY_CASES: readonly RegistryCase[] = [
+  {
+    name: 'coherent-registry',
+    baseline: BANNED_TOKENS_BASELINE,
+    tokens: BANNED_TOKENS,
+    red: false,
+  },
+  { name: 'empty-baseline', baseline: [], tokens: BANNED_TOKENS, red: true },
+  { name: 'empty-tokens', baseline: BANNED_TOKENS_BASELINE, tokens: [], red: true },
+  {
+    name: 'missing-entry',
+    baseline: BANNED_TOKENS_BASELINE,
+    tokens: BANNED_TOKENS.filter((token) => token !== 'PERIPHERY_CAP'),
+    red: true,
+  },
+  {
+    name: 'extra-entry',
+    baseline: BANNED_TOKENS_BASELINE,
+    tokens: [...BANNED_TOKENS, 'NEW_LIMIT'],
+    red: true,
+  },
+];
+
+const REGISTRY_CASE_NAMES = [
+  'coherent-registry',
+  'empty-baseline',
+  'empty-tokens',
+  'missing-entry',
+  'extra-entry',
+] as const;
+
+/** Кейс узкой области: файл мини-графа и текст с ожиданием. */
+interface ScopedCase {
+  name: string;
+  source: SourceFile;
+  red: boolean;
+}
+
+const SCOPED_CASES: readonly ScopedCase[] = [
+  {
+    name: 'clean-scoped-file',
+    source: { file: MINI_GRAPH_SCOPED_FILES[1], text: 'const groups = model.groups;' },
+    red: false,
+  },
+  {
+    name: 'mass-field',
+    source: { file: MINI_GRAPH_SCOPED_FILES[1], text: 'const opts = { mass: true };' },
+    red: true,
+  },
+  {
+    name: 'mass-chip-template',
+    source: { file: MINI_GRAPH_SCOPED_FILES[0], text: 'chip.textContent = `+${hidden}`;' },
+    red: true,
+  },
+  {
+    name: 'mass-chip-literal',
+    source: { file: MINI_GRAPH_SCOPED_FILES[3], text: "chip.textContent = '+N';" },
+    red: true,
+  },
+  {
+    name: 'outside-scope',
+    source: { file: 'src/renderer/editor/mini-graph.ts', text: 'const mass = 1;' },
+    red: false,
+  },
+];
+
+const SCOPED_CASE_NAMES = [
+  'clean-scoped-file',
+  'mass-field',
+  'mass-chip-template',
+  'mass-chip-literal',
+  'outside-scope',
+] as const;
+
 describe('сторож: пределы наглядности мини-графа сняты (T1, 608c9f2f)', () => {
   it('детектор краснеет на каждом banned-идентификаторе', () => {
     assert.deepEqual(
@@ -274,6 +464,66 @@ describe('сторож: пределы наглядности мини-граф�
       }),
       [],
       'обход или banned-список сторожа перестал удерживаться',
+    );
+  });
+
+  it('реестр запретов: каждая запись базовой линии на месте, снятие любой — красный', () => {
+    assert.deepEqual(
+      REGISTRY_CASES.map((testCase) => testCase.name),
+      [...REGISTRY_CASE_NAMES],
+      'таблица реестра разошлась с базовой линией',
+    );
+    for (const testCase of REGISTRY_CASES) {
+      const problems = bannedRegistryViolations(testCase.baseline, testCase.tokens);
+      if (testCase.red) {
+        assert.notDeepEqual(problems, [], `${testCase.name}: расхождение реестра должно краснить`);
+      } else {
+        assert.deepEqual(problems, [], `${testCase.name}: согласованный реестр должен быть чистым`);
+      }
+    }
+    // Снятие КАЖДОЙ записи с возвратом идентификатора в код: сторож обязан
+    // покраснеть на отсутствии записи, а не полагаться на детектор, который
+    // проверяет только оставшиеся токены.
+    for (const token of BANNED_TOKENS_BASELINE) {
+      const remaining = BANNED_TOKENS_BASELINE.filter((entry) => entry !== token);
+      assert.equal(
+        remaining.length,
+        BANNED_TOKENS_BASELINE.length - 1,
+        `базовая линия должна содержать ${token} ровно один раз`,
+      );
+      const problems = bannedRegistryViolations(BANNED_TOKENS_BASELINE, remaining);
+      assert.ok(
+        problems.some((problem) => problem.includes(token)),
+        `снятая запись ${token} не покраснила реестр`,
+      );
+    }
+  });
+
+  it('узкая область mass/«+N»: поле и счётчик чипа краснеют, посторонний файл — нет', () => {
+    assert.deepEqual(
+      SCOPED_CASES.map((testCase) => testCase.name),
+      [...SCOPED_CASE_NAMES],
+      'таблица узкой области разошлась с базовой линией',
+    );
+    for (const testCase of SCOPED_CASES) {
+      const violations = miniGraphScopedViolations([testCase.source]);
+      if (testCase.red) {
+        assert.notDeepEqual(
+          violations,
+          [],
+          `${testCase.name}: запрещённый mass/«+N» в области мини-графа должен краснить`,
+        );
+        assert.equal(violations.length, 1, `${testCase.name}: одно нарушение на строку`);
+      } else {
+        assert.deepEqual(violations, [], `${testCase.name}: ложное срабатывание`);
+      }
+    }
+    // Фактические файлы области: возвращённое поле `mass:` или счётчик чипа
+    // краснят сторож. Тесты сами не содержат запрещённых конструкций.
+    assert.deepEqual(
+      miniGraphScopedViolations(clientSources()),
+      [],
+      'в области мини-графа вернулись mass-поле или текст чипа «+N»',
     );
   });
 });
