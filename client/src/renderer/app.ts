@@ -1048,6 +1048,12 @@ export async function initCompatibilityState(): Promise<void> {
   }
 }
 
+/** Тестовая сборка (`--mode test`): ветки GUI-стенда, вырезанные из production.
+ *  В node-тестах `import.meta.env` нет — `typeof` держит проверку безопасной. */
+function isTestBuild(): boolean {
+  return typeof import.meta.env !== 'undefined' && import.meta.env.MODE === 'test';
+}
+
 /**
  * Boot: initialise realtime plumbing, then route to onboarding (no active
  * profile) or to the last-active tab (Q-bugfix) — when the user has
@@ -1064,7 +1070,7 @@ export async function boot(): Promise<void> {
   // GUI-стенда (задача e6374cd1): живая смена языка проверяется пользовательским
   // путём «настройки → язык», пока каталогов en/zh нет. В production-сборке
   // ветка статически ложна и фикстура в бандл не попадает.
-  if (import.meta.env.MODE === 'test') {
+  if (isTestBuild()) {
     const { registerTestLocale } = await import('./lib/locales/test.js');
     registerTestLocale();
     // Счётчик разбора markdown для GUI-стенда (ошибка 83785f1e): гейт «ввод
@@ -1729,6 +1735,18 @@ function globalKeyBindings(): KeyBindingDef[] {
       });
       return true;
     }),
+    // Тестовый шов GUI-стенда (задача c81342e0): обработчик действия без
+    // сочетания. Привязка без набора — это ровно то, что проверяет сценарий:
+    // клавиатура молчит, `runAction` из палитры исполняет. В production-сборке
+    // ветка статически ложна (как и регистрация записи в `main.ts`).
+    ...(isTestBuild()
+      ? [
+          binding('app.probeChordless', () => {
+            openShortcutEditor();
+            return true;
+          }),
+        ]
+      : []),
   ];
 }
 
