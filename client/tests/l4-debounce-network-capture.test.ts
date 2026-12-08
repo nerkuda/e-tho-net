@@ -17,22 +17,19 @@
  *     планирования, сеть — сеть планирования (замечание 2 проверки
  *     `47582f22-c542-4986-b2de-4cef45dd73d7`; раньше здесь читались подстроки
  *     исходника, и возврат чтения payload в момент записи проходил зелёным);
- *  5. панель задач использует тот же писатель с захватом ключа — проверка по
- *     исходнику (поведение помощника покрыто `debounced-writer.test.ts`).
+ *  5. панель задач: смонтированная компонента планирует высоту слайдера и
+ *     несёт payload снимка даже при уже поставленном в очередь таймере
+ *     (сворачивание панели меняет настройку, но не снимок).
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
 import { CANVAS_TOP_SPLIT_DEFAULT, UI_STATE_KEY } from '@etn/shared';
 
 import { ShimElement } from './dom-shim.js';
-
-const RENDERER = resolve(import.meta.dirname, '..', 'src', 'renderer');
 
 interface WriteCall {
   networkId: string;
@@ -245,6 +242,10 @@ describe('L4: отложенная запись несёт сеть и payload �
     const { mountEditor, editorInternals } = await import('../src/renderer/editor/editor.js');
     writes.length = 0;
     store.update({ networkId: 'net-A', focus: null, editorTarget: null });
+    // Контракт порядка: это ПЕРВОЕ монтирование редактора в файле — только оно
+    // запрашивает сохранённую вкладку (`loadActiveTab` одноразовый), и ответ
+    // этой загрузки отдаёт тест (гонка поздней загрузки сохранённой вкладки).
+    // Новый кейс с `mountEditor` выше по файлу сломает гонку.
     mountEditor(new ShimElement('div') as unknown as HTMLElement);
     // Монтирование запросило сохранённую вкладку — ответ ещё в пути. Пока он
     // не пришёл, пользователь выбирает «Свойства»: запись планируется.
@@ -297,12 +298,61 @@ describe('L4: отложенная запись несёт сеть и payload �
     );
   });
 
-  it('панель задач планирует запись через писатель с захватом ключа', () => {
-    const taskList = readFileSync(resolve(RENDERER, 'lib', 'ui', 'task-list.ts'), 'utf8');
-    assert.match(
-      taskList,
-      /const networkId = requireNetworkId\(\);\s*const payload = settingsPayload\(\);/,
-      'панель задач: сеть и payload снимаются до таймера, а не в нём',
-    );
+  it('настройки панели задач несут payload снимка, даже если таймер уже в очереди', async () => {
+    const { mountTaskList } = await import('../src/renderer/lib/ui/task-list.js');
+    writes.length = 0;
+    store.update({ networkId: 'net-A' });
+    const handle = mountTaskList(new ShimElement('div') as unknown as HTMLElement, {
+      source: { kind: 'period', getPeriod: () => ({ from: '2026-12-08', to: '2026-12-08' }) },
+      view: {
+        doneSection: 'toggle',
+        renderText: (node: HTMLElement) => {
+          void node;
+        },
+      },
+      persistence: { uiStateKey: 'task_panel_settings' },
+    });
+    // Настройки панели прочитаны (серверных строк в шиме нет — панель пустая).
+    await sleep(10);
+    const win = (globalThis as any).window as Record<string, any>;
+    const realSetTimeout = win.setTimeout;
+    const realClearTimeout = win.clearTimeout;
+    /** Таймеры, уже поставленные в очередь: `clearTimeout` их не снимает. */
+    const queued: Array<{ cb: () => void; ms: number }> = [];
+    win.setTimeout = (cb: () => void, ms?: number): number => {
+      queued.push({ cb, ms: ms ?? 0 });
+      return queued.length;
+    };
+    win.clearTimeout = (): void => undefined;
+    try {
+      // Драг слайдера: payload высоты снимается при планировании.
+      handle.setPanelHeight(420);
+      const pending = queued.find((entry) => entry.ms === 400)?.cb;
+      assert.ok(pending !== undefined, 'запись высоты запланирована с дебаунсом 400 мс');
+      // Сворачивание панели меняет настройку сразу, но callback записи уже в
+      // очереди: он обязан нести снимок планирования, а не текущее состояние.
+      handle.setPanelCollapsed(true);
+      pending();
+      assert.deepEqual(
+        writes,
+        [
+          {
+            networkId: 'net-A',
+            key: 'task_panel_settings',
+            payload: JSON.stringify({ showDone: false, collapsed: { panel: true }, height: 420 }),
+          },
+          {
+            networkId: 'net-A',
+            key: 'task_panel_settings',
+            payload: JSON.stringify({ showDone: false, collapsed: {}, height: 420 }),
+          },
+        ],
+        'отложенная запись несёт payload момента планирования, а не состояние на момент срабатывания',
+      );
+    } finally {
+      win.setTimeout = realSetTimeout;
+      win.clearTimeout = realClearTimeout;
+      handle.destroy();
+    }
   });
 });
