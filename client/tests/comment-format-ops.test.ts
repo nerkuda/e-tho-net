@@ -232,6 +232,110 @@ describe('comment-format-ops: перемещение строк и сдвиг', 
     assert.equal(canOutdent(snap('  a', 0)), true);
     assert.equal(canOutdent(snap('a', 0)), false);
   });
+
+  it('Tab/Shift+Tab оставляют каретку в её относительной позиции строки (dfbd68af)', () => {
+    // Ошибка dfbd68af: сдвиг строки выделял весь сдвинутый блок, и продолжать
+    // правку приходилось после ручного возврата каретки. Поведение обычного
+    // редактора: каретка едет вместе с символом, у которого стояла.
+    const cases: Array<{
+      title: string;
+      text: string;
+      caret: number;
+      direction: 'in' | 'out';
+      after: string;
+      selection: { anchor: number; head: number };
+    }> = [
+      {
+        title: 'Tab с кареткой в середине строки',
+        text: 'abc',
+        caret: 1,
+        direction: 'in',
+        after: '  abc',
+        selection: { anchor: 3, head: 3 },
+      },
+      {
+        title: 'Tab с кареткой в начале строки — каретка после вставленного отступа',
+        text: 'abc',
+        caret: 0,
+        direction: 'in',
+        after: '  abc',
+        selection: { anchor: 2, head: 2 },
+      },
+      {
+        title: 'Tab с кареткой в конце строки',
+        text: 'abc',
+        caret: 3,
+        direction: 'in',
+        after: '  abc',
+        selection: { anchor: 5, head: 5 },
+      },
+      {
+        title: 'Tab с кареткой на второй строке сдвигает только её',
+        text: 'aa\nbb',
+        caret: 4,
+        direction: 'in',
+        after: 'aa\n  bb',
+        selection: { anchor: 6, head: 6 },
+      },
+      {
+        title: 'Tab на строке после пустой — сдвигается только строка каретки',
+        text: 'aa\n\nbb',
+        caret: 4,
+        direction: 'in',
+        after: 'aa\n\n  bb',
+        selection: { anchor: 6, head: 6 },
+      },
+      {
+        title: 'Tab на пустой строке оставляет её и каретку без изменений',
+        text: 'aa\n\nbb',
+        caret: 3,
+        direction: 'in',
+        after: 'aa\n\nbb',
+        selection: { anchor: 3, head: 3 },
+      },
+      {
+        title: 'Shift+Tab снимает отступ и уводит каретку влево на два пробела',
+        text: '  abc',
+        caret: 4,
+        direction: 'out',
+        after: 'abc',
+        selection: { anchor: 2, head: 2 },
+      },
+      {
+        title: 'Shift+Tab с кареткой внутри снятого отступа схлопывает её в начало строки',
+        text: '    abc',
+        caret: 1,
+        direction: 'out',
+        after: '  abc',
+        selection: { anchor: 0, head: 0 },
+      },
+      {
+        title: 'Shift+Tab с кареткой в начале строки',
+        text: '  abc',
+        caret: 0,
+        direction: 'out',
+        after: 'abc',
+        selection: { anchor: 0, head: 0 },
+      },
+    ];
+    for (const testCase of cases) {
+      const edit = indentLines(snap(testCase.text, testCase.caret), testCase.direction);
+      assert.equal(apply(testCase.text, edit.changes), testCase.after, testCase.title);
+      assert.deepEqual(edit.selection, testCase.selection, testCase.title);
+    }
+  });
+
+  it('Tab/Shift+Tab сохраняют выделение, а не выделяют весь блок (dfbd68af)', () => {
+    // Существующее выделение обычный редактор оставляет выделенным: границы
+    // едут за теми же символами, а не схлопываются/разворачиваются на блок.
+    const selected = indentLines(snap('a\nbb', 0, 4), 'in');
+    assert.equal(apply('a\nbb', selected.changes), '  a\n  bb');
+    assert.deepEqual(selected.selection, { anchor: 2, head: 8 });
+
+    const wholeLine = indentLines(snap('abc', 0, 3), 'in');
+    assert.equal(apply('abc', wholeLine.changes), '  abc');
+    assert.deepEqual(wholeLine.selection, { anchor: 2, head: 5 });
+  });
 });
 
 describe('comment-format-ops: перепрокладка выделения (486d0ef1, 253b0dd3)', () => {
