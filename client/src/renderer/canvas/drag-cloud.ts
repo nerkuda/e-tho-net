@@ -885,8 +885,8 @@ export async function reorderZone(draggedId: string, dir: OrderableDir, insertIn
     requestZoneAnimation();
     scheduleRefresh();
   } catch (err) {
-    // Локальный порядок мог быть сдвинут оптимистически (автоповтор клавиатуры,
-    // круг 2 задачи 921ddb1c) — возвращаем состояние из сервера.
+    // Запись не удалась — локальный порядок остался на последней успешной
+    // записи; перечитываем окрестность, чтобы сойтись с сервером (921ddb1c).
     scheduleRefresh();
     noticeErr(t('contextMenu.editOrder'), err);
   }
