@@ -25,10 +25,8 @@ const { getLang, setLang, t } = await import('../src/renderer/lib/i18n.js');
 
 import type { MessageKey } from '../src/renderer/lib/i18n.js';
 
-/** OS-двойники 0.17.1: отдельные `.meta`-записи с базовой парой (блокер приёмки). */
+/** OS-двойники 0.17.2: отдельные `.meta`-записи с базовой парой (блокер приёмки). */
 const EXPECTED_TWINS = [
-  'canvas.reorderNext.meta',
-  'canvas.reorderPrev.meta',
   'structures.children.meta',
   'structures.parents.meta',
   'table.copy.meta',
@@ -82,7 +80,7 @@ describe('hotkeys-doc: полнота реестра', () => {
     const model = buildHotkeysModel('ru');
     const actions = allActions();
     const twins = twinIdsOf(actions);
-    assert.deepEqual(twins, EXPECTED_TWINS, 'OS-двойники реестра — ровно шесть записей');
+    assert.deepEqual(twins, EXPECTED_TWINS, 'OS-двойники реестра — ровно четыре записи');
     const visible = actions.filter((action) => !twins.includes(action.id));
     const rows = rowsById(model);
     assert.equal(rows.size, visible.length, 'в таблицах все действия, кроме OS-двойников');
@@ -161,14 +159,17 @@ describe('hotkeys-doc: полнота реестра', () => {
     // 1a4dbd86, задача d4286655).
     // +1 действие `list.activate.space` — пробел активирует строку
     // roving-списка отдельной записью реестра (ADR 53c47ec6, работа 0d842b67).
-    assert.equal(model.coverage.actions, 322);
+    // 0.17.2 (задача 921ddb1c): перестановка на карте переведена на Alt+↑/↓,
+    // два OS-двойника `canvas.reorderPrev/Next.meta` убраны без алиаса:
+    // 320 действий, 316 строк, 4 слияния, 284 локальных, 316 с сочетаниями.
+    assert.equal(model.coverage.actions, 320);
     assert.equal(model.coverage.rows, 316);
-    assert.equal(model.coverage.merged, 6);
+    assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 36);
-    assert.equal(model.coverage.local, 286);
+    assert.equal(model.coverage.local, 284);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 318);
+    assert.equal(model.coverage.withChords, 316);
 
     const rows = rowsById(model);
     for (const action of visible) {

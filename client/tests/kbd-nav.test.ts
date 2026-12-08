@@ -74,7 +74,7 @@ describe('pageZoneCandidates (PgUp/PgDn карты, требование 1008cd8
   });
 });
 
-describe('перестановка мысли в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка 6c93e893)', () => {
+describe('перестановка мысли в зоне — Alt+↑/↓ (требование b6d8edc7, ошибка 6c93e893, задача 921ddb1c)', () => {
   /** Умолчания записей перестановки: id → сочетания. */
   const reorderChords = new Map(
     UI_KEYMAP_ACTION_DEFS.filter((def) => def.id.startsWith('canvas.reorder')).map((def) => [
@@ -83,17 +83,27 @@ describe('перестановка мысли в зоне — Ctrl+Shift+↑/↓
     ]),
   );
 
-  it('перестановка объявлена только на Ctrl+Shift+↑/↓ и meta-двойниках', () => {
-    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Ctrl+Shift+ArrowUp']);
-    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Ctrl+Shift+ArrowDown']);
-    assert.deepEqual(reorderChords.get('canvas.reorderPrev.meta'), ['Shift+Meta+ArrowUp']);
-    assert.deepEqual(reorderChords.get('canvas.reorderNext.meta'), ['Shift+Meta+ArrowDown']);
+  it('перестановка объявлена только на Alt+↑/↓, без OS-двойников', () => {
+    assert.deepEqual([...reorderChords.keys()].sort(), [
+      'canvas.reorderNext',
+      'canvas.reorderPrev',
+    ]);
+    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Alt+ArrowUp']);
+    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Alt+ArrowDown']);
   });
 
-  it('Ctrl+Shift+←/→ перестановкой не заняты', () => {
-    const offenders = [...reorderChords]
-      .flatMap(([id, chords]) => chords.map((chord) => ({ id, chord })))
-      .filter(({ chord }) => /Arrow(Left|Right)/.test(chord));
-    assert.deepEqual(offenders, [], 'горизонтальные стрелки порядка не меняют');
+  it('прежнее Ctrl+Shift+↑/↓ убрано без алиаса, горизонтальные стрелки свободны', () => {
+    const chords = [...reorderChords]
+      .flatMap(([id, list]) => list.map((chord) => ({ id, chord })));
+    assert.deepEqual(
+      chords.filter(({ chord }) => /Ctrl|Meta|Shift/.test(chord)),
+      [],
+      'старое сочетание и мета-двойники не остались алиасом',
+    );
+    assert.deepEqual(
+      chords.filter(({ chord }) => /Arrow(Left|Right)/.test(chord)),
+      [],
+      'горизонтальные стрелки порядка не меняют',
+    );
   });
 });

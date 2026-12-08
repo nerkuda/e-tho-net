@@ -2,7 +2,7 @@
  * FLIP-переход при перестановке порядка в зоне карты (ошибка 4b14b468).
  *
  * Живой путь перестановки — не только сам модуль перехода:
- *   `reorderZone` (drag-cloud.ts, за ним стоят Ctrl+Shift+↑/↓ из kbd-nav.ts,
+ *   `reorderZone` (drag-cloud.ts, за ним стоят Alt+↑/↓ из kbd-nav.ts,
  *   Ctrl+Shift-drag и пункты меню) пишет порядок на сервер, зовёт
  *   `requestZoneAnimation()` и `scheduleRefresh()`; слой данных перечитывает
  *   окрестность фокуса, и переход обязан сыграть на рендере с НОВЫМ порядком.
@@ -336,7 +336,7 @@ describe('перестановка порядка в зоне: FLIP на жив�
 
     // Живой путь целиком: запись порядка → запрос анимации → отложенное
     // перечитывание окрестности (scheduleRefresh, 200 мс) → рендер с новым
-    // порядком. `reorderZone` — та же функция, что зовут Ctrl+Shift+↑/↓
+    // порядком. `reorderZone` — та же функция, что зовут Alt+↑/↓
     // (kbd-nav.ts), Ctrl+Shift-drag и пункты меню.
     await dragCloud.reorderZone(CHILD_C, 'children', 0);
     await waitFor(
