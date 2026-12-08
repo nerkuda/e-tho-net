@@ -34,6 +34,7 @@ import {
   isTrashedEdge,
   linkChangeAffectsGraph,
   linkPatchAffectsGraph,
+  loadAllNeighbours,
   neutralEdgeVisual,
   orientLink,
   resolveAllInBatches,
@@ -749,6 +750,48 @@ describe('mini-graph-model — полная загрузка данных (T1, 6
       return { items: [{ id: 'one' }], total: 1 };
     });
     assert.deepEqual(limits, [200]);
+  });
+
+  it('loadAllNeighbours скрывает link_active: false, схлопывает дубли и убирает центр', async () => {
+    // Страница соседей при настройке «показывать неактивное» возвращает концы
+    // неактивных рёбер; мини-граф их всегда скрывает (продуктовое умолчание).
+    // Дубль между зонами схлопывается, но неактивная строка одной зоны не
+    // скрывает активного соседа из другой.
+    const pages: Record<'parents' | 'children', Array<{
+      id: string;
+      title?: string;
+      link_active?: boolean;
+    }>> = {
+      parents: [
+        { id: 'inactive-parent', title: 'Скрытый родитель', link_active: false },
+        { id: 'shared', title: 'Общий родитель', link_active: true },
+        { id: 'reactivated', title: 'Неактивен у родителя', link_active: false },
+      ],
+      children: [
+        { id: 'shared', title: 'Общий потомок', link_active: true },
+        { id: 'inactive-child', title: 'Скрытый потомок', link_active: false },
+        { id: 'reactivated', title: 'Живой', link_active: true },
+        { id: 'active', title: 'Активный', link_active: true },
+        { id: 'untitled', link_active: true },
+        { id: 'center', title: 'Центр', link_active: true },
+      ],
+    };
+    const calls: Array<{ dir: string; offset: number; limit: number }> = [];
+    const neighbours = await loadAllNeighbours('center', async (dir, offset, limit) => {
+      calls.push({ dir, offset, limit });
+      const all = pages[dir];
+      return { items: all.slice(offset, offset + limit), total: all.length };
+    });
+    assert.deepEqual(calls, [
+      { dir: 'parents', offset: 0, limit: 200 },
+      { dir: 'children', offset: 0, limit: 200 },
+    ]);
+    assert.deepEqual(neighbours, [
+      { id: 'shared', title: 'Общий родитель' },
+      { id: 'reactivated', title: 'Живой' },
+      { id: 'active', title: 'Активный' },
+      { id: 'untitled', title: '' },
+    ]);
   });
 
   it('resolveAllInBatches резолвит >100 id порциями не больше 100', async () => {

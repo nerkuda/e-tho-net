@@ -275,6 +275,18 @@ export interface GraphPropertyRow {
 export interface GraphNeighbour {
   id: string;
   title?: string;
+  /**
+   * Ребро между центром и соседом активно. `false` — строка пришла из
+   * `show_inactive`-выборки, но ребра на графе нет: мини-граф всегда скрывает
+   * неактивные связи (продуктовое умолчание до ответа заказчика по настройке).
+   */
+  link_active?: boolean;
+}
+
+/** Сосед для мини-графа: id и гарантированная подпись. */
+export interface GraphNeighbourRef {
+  id: string;
+  title: string;
 }
 
 /**
@@ -787,6 +799,39 @@ export async function collectAllPages<T>(
     if (page.items.length === 0 || offset >= page.total) break;
   }
   return items;
+}
+
+/**
+ * Все прямые соседи мысли для мини-графа: обе зоны (`parents`/`children`)
+ * страницами до `total`, без самого центра, без дублей между зонами и без
+ * строк с `link_active: false`. Скрытие неактивного ребра — продуктовое
+ * умолчание мини-графа: страница соседей при включённой настройке
+ * «показывать неактивное» вернула бы такой конец, и на графе осталась бы
+ * пилюля без ребра (блокер круга 3). Дубль учитывается по зонам: неактивная
+ * строка одной зоны не скрывает активного соседа из другой.
+ */
+export async function loadAllNeighbours(
+  ownerId: string,
+  fetchPage: (
+    dir: 'parents' | 'children',
+    offset: number,
+    limit: number,
+  ) => Promise<GraphPage<GraphNeighbour>>,
+  limit = 200,
+): Promise<GraphNeighbourRef[]> {
+  const byId = new Map<string, string>();
+  for (const dir of ['parents', 'children'] as const) {
+    const items = await collectAllPages(
+      (offset, pageLimit) => fetchPage(dir, offset, pageLimit),
+      limit,
+    );
+    for (const item of items) {
+      if (item.id === ownerId || item.link_active === false) continue;
+      if (byId.has(item.id)) continue;
+      byId.set(item.id, item.title ?? '');
+    }
+  }
+  return [...byId].map(([id, title]) => ({ id, title }));
 }
 
 /**

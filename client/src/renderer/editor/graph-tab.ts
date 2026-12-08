@@ -30,10 +30,10 @@ import {
 import { createGraphReloadCoalescer } from './graph-reload-coalescer.js';
 import { buildMiniGraph, readMiniGraphView, type MiniGraphView } from './mini-graph.js';
 import {
-  collectAllPages,
   flattenThoughtLinks,
   graphEventAffects,
   isLinkPropertyRow,
+  loadAllNeighbours,
   resolveAllInBatches,
   type GraphPropertyRow,
 } from './mini-graph-model.js';
@@ -203,29 +203,6 @@ async function renderGraph(
 }
 
 /**
- * Все соседи мысли: обе стороны страницами до `total`. `thoughts.neighbors`
- * с limit 200 молча обрезал хвост при 500 связях — скрытого предела больше
- * нет. Дубли между родителями и потомками схлопываются по id.
- */
-async function loadNeighbours(
-  networkId: string,
-  ownerId: string,
-): Promise<Array<{ id: string; title: string }>> {
-  const byId = new Map<string, string>();
-  for (const dir of ['parents', 'children'] as const) {
-    const items = await collectAllPages(
-      (offset, limit) => etn.thoughts.neighborsPage(networkId, ownerId, dir, limit, offset),
-      NEIGHBOUR_PAGE,
-    );
-    for (const item of items) {
-      if (item.id === ownerId || byId.has(item.id)) continue;
-      byId.set(item.id, item.title);
-    }
-  }
-  return [...byId].map(([id, title]) => ({ id, title }));
-}
-
-/**
  * Тело вкладки: стягивает всех прямых соседей мысли (структурные
  * «Родители»/«Потомки» + типизированные связи в обе стороны), строки
  * свойств карточки центра и полный список связей; рисует мини-канвас,
@@ -267,7 +244,12 @@ async function buildGraphBody(
   const propertyRows: GraphPropertyRow[] = [];
   try {
     const [loadedNeighbours, grouped, values] = await Promise.all([
-      loadNeighbours(networkId, ctx.ownerId),
+      loadAllNeighbours(
+        ctx.ownerId,
+        (dir, offset, limit) =>
+          etn.thoughts.neighborsPage(networkId, ctx.ownerId, dir, limit, offset),
+        NEIGHBOUR_PAGE,
+      ),
       etn.links.listByThought(networkId, ctx.ownerId, true),
       etn.properties.get(networkId, 'thought', ctx.ownerId),
     ]);

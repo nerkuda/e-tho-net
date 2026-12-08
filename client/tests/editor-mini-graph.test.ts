@@ -339,9 +339,10 @@ describe('модель шариков и полная загрузка (T1, 608c
       'the page size is an explicit pagination step, not a hidden cap',
     );
     assert.ok(
-      /collectAllPages\(\s*\(offset, limit\) => etn\.thoughts\.neighborsPage\(networkId, ownerId, dir, limit, offset\)/.test(
-        graphTab,
-      ),
+      graphTab.includes('loadAllNeighbours(') &&
+        graphTab.includes(
+          'etn.thoughts.neighborsPage(networkId, ctx.ownerId, dir, limit, offset)',
+        ),
       'all neighbour pages are read through neighborsPage(limit, offset)',
     );
     assert.ok(
