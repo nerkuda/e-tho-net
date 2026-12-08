@@ -1,0 +1,186 @@
+/**
+ * Сторож раскладки строки поиска карты (задача 4c1d1fa6, ADR d5430278,
+ * сценарии A1–A3: cbfd72cf / 2618fb39 / 7087dec5).
+ *
+ * Раскладки в клиентских юнит-тестах нет (они идут на DOM-шиме, без геометрии),
+ * поэтому правила, нарушение которых видно только на экране, закрепляются
+ * структурно — здесь, чтобы возврат к прежней раскладке краснел в обычном
+ * прогоне, а не всплывал на живом стенде:
+ *
+ *  1. строка поиска и панель результатов — ДЕТИ контейнера холста
+ *     (`canvasHost.prepend/append` после `mountCanvas`), а не корня рабочей
+ *     области; поле — у левого края, воронка — у правого;
+ *  2. поле: `width: max(50ch, 30%)` — не более 30 % ширины холста и не менее
+ *     ширины 50 символов, при конфликте приоритет у минимума; строка
+ *     `flex-wrap`, чтобы воронка уходила под поле, а не обрезалась;
+ *  3. панель: `left: 0; right: 0` — по ширине холста; прежнего `right: 10%`
+ *     нет; `positionPanel` ставит только `top`;
+ *  4. цель входа панели `workspace.search` — ПОЛЕ (`firstFocusable`), а не
+ *     воронка; прыжок `Ctrl+Shift+F` входит с начала обхода (`tabFirst`) —
+ *     иначе запомненная воронка перехватывала бы фокус и панель не
+ *     открывалась; декларация экспортирована и используется и рабочим столом,
+ *     и тестом реестра действий;
+ *  5. воронка — фасад `iconButton`; в полосе отборов её нет (0 штук);
+ *     закрывающий клик — `isSearchPanelVisible()` + `hidePanel()` по
+ *     `pointerup` с подавлением следующего `click`;
+ *  6. клавиатура холста (`canvas/kbd-nav.ts`) не перехватывает `mousedown`,
+ *     `focusin` и вход F6 внутри `.search-row`/`.search-panel`.
+ *
+ * SAM-проверка: фикстура с прежним `right: 10%` обязана краснеть (см. блок
+ * «мутация»); сторож входит в обычный прогон `npm -w @etn/client test`.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+const RENDERER = path.resolve(import.meta.dirname, '..', 'src', 'renderer');
+
+/** Исходник рендерера (путь от `src/renderer`). */
+function read(rel: string): string {
+  return fs.readFileSync(path.join(RENDERER, rel), 'utf8');
+}
+
+/** Схлопывает пробелы и снимает комментарии: сверки CSS не зависят от переносов. */
+function norm(value: string): string {
+  return value.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Тело правила CSS по точному селектору; null — правила нет. */
+function ruleBody(css: string, selector: string): string | null {
+  const marker = `${selector} {`;
+  const start = css.indexOf(marker);
+  if (start === -1) return null;
+  const end = css.indexOf('}', start);
+  if (end === -1) return null;
+  return css.slice(start + marker.length, end);
+}
+
+/** Тело функции по сигнатуре до закрывающей скобки в начале строки. */
+function fnBody(source: string, signature: string): string {
+  const start = source.indexOf(signature);
+  assert.notEqual(start, -1, `в исходнике нет сигнатуры «${signature}»`);
+  const end = source.indexOf('\n}', start);
+  assert.notEqual(end, -1, `у функции «${signature}» не найдено закрытие`);
+  return source.slice(start, end);
+}
+
+/** Нарушения правила панели «по ширине холста» для текста CSS. */
+function panelWidthViolations(css: string): string[] {
+  const body = norm(ruleBody(css, '.search-panel') ?? '');
+  const out: string[] = [];
+  if (!body.includes('left: 0')) out.push('нет left: 0');
+  if (!/(^|;)\s*right:\s*0(;|$)/.test(body)) out.push('нет right: 0');
+  if (/right:\s*10%/.test(body)) out.push('вернулся right: 10%');
+  return out;
+}
+
+describe('сторожа раскладки строки поиска карты (4c1d1fa6)', () => {
+  it('поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', () => {
+    const layout = read(path.join('styles', 'layout.css'));
+    const row = norm(ruleBody(layout, '.search-row') ?? '');
+    assert.ok(row.includes('flex-wrap: wrap'), 'строка обязана переносить воронку на узком холсте');
+    const input = norm(ruleBody(layout, '.search-row .search-input') ?? '');
+    assert.match(
+      input,
+      /width:\s*max\(\s*50ch\s*,\s*30%\s*\)/,
+      'ширина поля: max(50ch, 30%) — минимум 50 символов приоритетнее потолка 30 %',
+    );
+    assert.ok(
+      !/(^|;)\s*flex:\s*1(;|$)/.test(input),
+      'поле не растягивается на всю строку (прежний flex: 1)',
+    );
+    const funnel = norm(ruleBody(layout, '.search-row .search-row-filter') ?? '');
+    assert.ok(funnel.includes('margin-left: auto'), 'воронка прижата к правому краю холста');
+  });
+
+  it('панель результатов — по ширине холста (left/right 0), прежнего right: 10% нет', () => {
+    const searchCss = read(path.join('styles', 'screens', 'search.css'));
+    assert.deepEqual(panelWidthViolations(searchCss), []);
+    const canvasCss = read(path.join('styles', 'canvas.css'));
+    assert.ok(
+      !canvasCss.includes('canvas-filter-strip-filter'),
+      'в полосе отборов нет стиля кнопки-воронки — она переехала в строку поиска',
+    );
+  });
+
+  it('positionPanel ставит только top; isSearchPanelVisible экспортирован', () => {
+    const searchTs = read(path.join('search', 'search.ts'));
+    assert.match(
+      searchTs,
+      /export function isSearchPanelVisible\(\): boolean/,
+      'предикат видимости панели — новый API политики закрывающего клика',
+    );
+    const pos = fnBody(searchTs, 'function positionPanel(): void {');
+    assert.ok(pos.includes('style.top'), 'top считается от низа строки поиска');
+    assert.ok(!pos.includes('style.left'), 'left задаёт CSS (панель по ширине холста)');
+  });
+
+  it('строка и панель монтируются детьми холста после mountCanvas', () => {
+    const ws = read(path.join('screens', 'workspace.ts'));
+    assert.match(
+      ws,
+      /export function declareSearchPanelRow\(root: HTMLElement, input: HTMLInputElement\): void/,
+      'декларация панели экспортирована — тест проверяет реальную, а не дабл',
+    );
+    assert.ok(ws.includes('firstFocusable: () => input'), 'цель входа панели — поле ввода');
+    assert.ok(ws.includes('declareSearchPanelRow(searchRow, searchInput);'));
+    const app = read('app.ts');
+    assert.match(
+      app,
+      /binding\('panel\.jump\.search', \(\) => jumpToPanel\('workspace\.search', 'tabFirst'\)\)/,
+      'прыжок Ctrl+Shift+F входит с начала обхода — фокус в поле, а не в запомненную воронку',
+    );
+    const mountAt = ws.indexOf('onWorkspaceTeardown(mountCanvas(canvasHost));');
+    const rowAt = ws.indexOf('canvasHost.prepend(searchRow);');
+    const panelAt = ws.indexOf('canvasHost.append(searchHost);');
+    assert.notEqual(mountAt, -1, 'mountCanvas вызывается в сборке рабочего стола');
+    assert.ok(rowAt > mountAt, 'строку монтируют ПОСЛЕ mountCanvas (он очищает хост)');
+    assert.ok(panelAt > mountAt, 'панель монтируют после mountCanvas');
+    assert.ok(
+      !/root\.append\([^;]*searchRow/.test(ws),
+      'строка поиска больше не прямой ребёнок корня рабочей области',
+    );
+    assert.ok(
+      !/root\.append\([^;]*searchHost/.test(ws),
+      'панель результатов больше не прямой ребёнок корня рабочей области',
+    );
+  });
+
+  it('воронка — фасад iconButton, в полосе отборов её нет; закрывающий клик — pointerup', () => {
+    const strip = read(path.join('canvas', 'focus-filter-strip.ts'));
+    assert.ok(!strip.includes('canvas-filter-strip-filter'), 'кнопки отбора типов связей в полосе нет');
+    assert.ok(!strip.includes('buildFilterButton'), 'строителя кнопки в полосе нет');
+    assert.ok(
+      !strip.includes('openCanvasLinkFilterDialog'),
+      'полоса отборов диалог фильтра не открывает',
+    );
+
+    const dialog = read(path.join('canvas', 'link-filter-dialog.ts'));
+    assert.match(dialog, /export function bindSearchRowLinkFilter\(\): HTMLButtonElement/);
+    assert.ok(dialog.includes('iconButton({'), 'кнопка собрана фасадом lib/ui');
+    assert.ok(dialog.includes("class: 'search-row-filter'"), 'модификатор раскладки строки');
+    assert.match(dialog, /isSearchPanelVisible\(\)/, 'видимость панели — через предикат');
+    assert.match(dialog, /addEventListener\('pointerup'/, 'закрытие — документная политика pointerup');
+    assert.match(dialog, /suppressNextClick = true/, 'клик закрытия не открывает диалог');
+    assert.match(dialog, /hideSearchPanel\(\)/, 'панель закрывает сам биндер воронки');
+  });
+
+  it('клавиатура холста не перехватывает mousedown/focusin/вход F6 в оснастке поиска', () => {
+    const kbd = read(path.join('canvas', 'kbd-nav.ts'));
+    assert.match(kbd, /const SEARCH_CHROME_SELECTOR = '\.search-row, \.search-panel'/);
+    assert.match(kbd, /function insideSearchChrome\(/);
+    const eventGuards = kbd.match(/insideSearchChrome\(event\.target\)/g) ?? [];
+    assert.ok(eventGuards.length >= 2, 'guard есть у mousedown и focusin');
+    assert.match(kbd, /insideSearchChrome\(active\)/, 'вход F6 в поиск не активирует каретку карты');
+  });
+
+  it('мутация: прежнее правило right: 10% краснеет', () => {
+    assert.deepEqual(panelWidthViolations('.search-panel { position: absolute; right: 10%; }'), [
+      'нет left: 0',
+      'нет right: 0',
+      'вернулся right: 10%',
+    ]);
+  });
+});

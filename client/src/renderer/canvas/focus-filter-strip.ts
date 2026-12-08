@@ -38,11 +38,9 @@ import { UI_STATE_KEY } from '@etn/shared';
 import type { FocusResponse, ThoughtRef, ThoughtViewScope } from '@etn/shared';
 
 import { openViewEditorDialog } from '../screens/thought-type/filter-dialog.js';
-import { openCanvasLinkFilterDialog } from './link-filter-dialog.js';
 import { confirmDialog } from '../lib/dialog.js';
 import { etn } from '../lib/etn.js';
 import { div, errText } from '../lib/dom.js';
-import { svgIcon } from '../lib/ui/icon.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { showMenuAt, menuAction, menuChoice, MENU_SEPARATOR, type MenuItem } from '../lib/menu.js';
 import {
@@ -709,7 +707,6 @@ export async function renderStrip(
   overflowBtn = buildOverflowButton(views, mode);
   buttonsEl.append(overflowBtn);
   buttonsEl.append(buildAddButton());
-  buttonsEl.append(buildFilterButton());
   stripEl.classList.remove('hidden');
   layoutStrip(views);
 }
@@ -1001,24 +998,6 @@ export function createFocusView(owner: ThoughtViewScope): boolean {
     });
   }
   return true;
-}
-
-/** Кнопка-воронка фильтра типов связей на карте (0.8.1, задача «Фильтр
- *  типов связей на карте мыслей», элемент интерфейса «Диалог фильтра типов
- *  связей на карте»). В отличие от «+» доступна всегда — фильтр является
- *  настройкой сети, а не типа мысли в фокусе. */
-function buildFilterButton(): HTMLButtonElement {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'canvas-filter-strip-btn canvas-filter-strip-filter';
-  btn.append(svgIcon('filter', 14));
-  btn.title = t('strip.linkFilter');
-  btn.addEventListener('click', () => {
-    const networkId = store.state.networkId;
-    if (networkId === null) return;
-    openCanvasLinkFilterDialog(networkId);
-  });
-  return btn;
 }
 
 /** Context menu for a view button (right-click). Spec `9984aa98` mentions

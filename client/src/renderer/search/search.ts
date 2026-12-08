@@ -585,18 +585,33 @@ function persistSettingsOpen(): void {
     .catch(() => undefined);
 }
 
-/** Anchors the drop panel: left edge under the search input, below its row. */
+/**
+ * Anchors the drop panel: under the search row, across the WHOLE canvas — the
+ * panel is an absolute child of the canvas container (задача 4c1d1fa6, ADR
+ * d5430278), its left/right edges come from CSS (`left: 0; right: 0`), so JS
+ * sets only `top` (the row's bottom + 6px). Прежний отсчёт `left` от корня
+ * рабочей области выпускал панель за холст и на редактор.
+ */
 function positionPanel(): void {
   if (chrome === null) return;
   const root = chrome.host.parentElement;
   if (root === null) return;
   const rootRect = root.getBoundingClientRect();
-  const inputRect = chrome.input.getBoundingClientRect();
   // The input lives in the map-view search row (L18), not in the toolbar.
   const row = chrome.input.parentElement;
   if (row === null) return;
-  chrome.host.style.left = `${Math.max(0, inputRect.left - rootRect.left)}px`;
   chrome.host.style.top = `${row.getBoundingClientRect().bottom - rootRect.top + 6}px`;
+}
+
+/**
+ * Видима ли выпадающая панель результатов. Новый API (задача 4c1d1fa6,
+ * требование 5): по нему кнопка-воронка фильтра типов связей отличает
+ * «клик закрывает панель» от «клик открывает диалог». Панель и поле живут в
+ * одном модуле, поэтому предикат — единственный источник истины о видимости;
+ * второго локального флага политика закрытия не заводит.
+ */
+export function isSearchPanelVisible(): boolean {
+  return chrome !== null && !chrome.host.classList.contains('hidden');
 }
 
 /** Hides the drop panel (query, results and the selected row are kept). */

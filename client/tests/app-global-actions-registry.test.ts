@@ -177,6 +177,10 @@ async function installApp() {
 /**
  * Панель строки поиска карты (требование 0c1e12f6): прыжок `panel.jump.search`
  * входит в зону и ставит фокус в поле — как F6+Enter в настоящем рабочем столе.
+ *
+ * Декларация — РЕАЛЬНАЯ, из `screens/workspace.ts` (задача 4c1d1fa6): дабл без
+ * `firstFocusable` не поймал бы регрессию «первой целью входа стала кнопка-
+ * воронка, вставленная в строку после поля».
  */
 async function declareSearchPanel(): Promise<ShimElement> {
   const panels = await import('../src/renderer/lib/ui/panel-nav.js');
@@ -184,12 +188,8 @@ async function declareSearchPanel(): Promise<ShimElement> {
   const root = new ShimElement('div', 'search-row');
   const input = new ShimElement('INPUT', 'search-input');
   root.append(input);
-  panels.declarePanel({
-    id: 'workspace.search',
-    labelKey: 'action.scope.global',
-    root: root as unknown as HTMLElement,
-    caretContainerId: null,
-  });
+  const { declareSearchPanelRow } = await import('../src/renderer/screens/workspace.js');
+  declareSearchPanelRow(root as unknown as HTMLElement, input as unknown as HTMLInputElement);
   return input;
 }
 

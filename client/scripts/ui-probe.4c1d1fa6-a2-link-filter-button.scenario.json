@@ -1,0 +1,103 @@
+{
+  "name": "4c1d1fa6-a2-link-filter-button",
+  "description": "Сценарий A2 задачи 4c1d1fa6 («Кнопка отбора типов связей без фокуса и без дубля», 2618fb39): воронка фильтра типов связей живёт в строке поиска карты, доступна без мысли в фокусе, не дублируется в полосе отборов, а клик при открытой панели результатов закрывает её и НЕ открывает диалог (политика pointerup); следующий клик открывает диалог; первое Tab-стоп в строке — поле ввода. Без фокуса проверяется в окне задержки `focus`: запуск с --delay-seed-ms 8000 --delay-seed-path focus. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.4c1d1fa6-a2-link-filter-button.scenario.json --delay-seed-ms 8000 --delay-seed-path focus --out .tmp/4c1d1fa6/a2",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 40000,
+      "waitFor": "(() => { const c = document.querySelector('.canvas'); return c !== null && document.querySelector('.search-row') !== null; })()"
+    },
+    {
+      "name": "nofocus-map",
+      "probe": {
+        "name": "nofocusMap",
+        "expression": "(() => { const s = document.querySelector('.canvas-filter-strip'); const r = document.querySelector('.canvas .search-row') || document.querySelector('.search-row'); const f = document.querySelector('.search-row .search-row-filter'); return { stripExists: s !== null, stripHidden: s !== null && s.classList.contains('hidden'), rowExists: r !== null, rowVisible: r !== null && !r.classList.contains('hidden'), funnelInRow: f !== null && r !== null && r.contains(f), funnelVisible: f !== null && f.getClientRects().length > 0 }; })()"
+      }
+    },
+    {
+      "name": "nofocus-check",
+      "probe": {
+        "name": "nofocusCheck",
+        "expression": "(() => { const s = document.querySelector('.canvas-filter-strip'); const r = document.querySelector('.canvas .search-row') || document.querySelector('.search-row'); const f = document.querySelector('.search-row .search-row-filter'); return { stripHidden: s !== null && s.classList.contains('hidden'), rowVisible: r !== null && !r.classList.contains('hidden'), funnelInRow: f !== null && r !== null && r.contains(f) }; })()"
+      },
+      "expect": { "stripHidden": true, "rowVisible": true, "funnelInRow": true }
+    },
+    { "name": "click-funnel-without-focus", "click": ".search-row .search-row-filter" },
+    {
+      "name": "dialog-open-without-focus",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-box') !== null"
+    },
+    { "name": "escape-dialog-1", "key": "Escape" },
+    {
+      "name": "dialog-closed-1",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-box') === null"
+    },
+    {
+      "name": "focus-arrived",
+      "timeout": 40000,
+      "waitFor": "(() => { const s = document.querySelector('.canvas-filter-strip'); return s !== null && !s.classList.contains('hidden'); })()"
+    },
+    { "name": "jump", "key": "f", "modifiers": ["ctrl", "shift"] },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p = document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "field-focused",
+      "probe": {
+        "name": "fieldFocused",
+        "expression": "(() => { const a = document.activeElement; return a !== null && a.classList.contains('search-input'); })()"
+      },
+      "expect": true
+    },
+    { "name": "click-funnel-closes", "click": ".search-row .search-row-filter" },
+    {
+      "name": "closing-click-state",
+      "probe": {
+        "name": "closingClickState",
+        "expression": "new Promise((resolve) => setTimeout(() => { const p = document.querySelector('.search-panel'); const d = document.querySelector('.dialog-box'); resolve({ panelHidden: p !== null && p.classList.contains('hidden'), dialogOpen: d !== null }); }, 800))"
+      },
+      "expect": { "panelHidden": true, "dialogOpen": false }
+    },
+    { "name": "click-funnel-opens", "click": ".search-row .search-row-filter" },
+    {
+      "name": "dialog-open-2",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-box') !== null"
+    },
+    { "name": "escape-dialog-2", "key": "Escape" },
+    {
+      "name": "dialog-closed-2",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.dialog-box') === null"
+    },
+    {
+      "name": "summary",
+      "probe": {
+        "name": "summary",
+        "expression": "(() => { const r = document.querySelector('.search-row'); const f = document.querySelector('.search-row .search-row-filter'); const stripFunnels = document.querySelectorAll('.canvas-filter-strip .canvas-filter-strip-filter').length; const focusables = r !== null ? Array.prototype.slice.call(r.querySelectorAll('button, input, [tabindex=\"0\"]')) : []; return { stripFunnelCount: stripFunnels, rowFunnelCount: document.querySelectorAll('.search-row .search-row-filter').length, funnelInRow: f !== null && r !== null && r.contains(f), inputFirstInRow: focusables.length > 0 && focusables[0] === r.querySelector('.search-input') }; })()"
+      },
+      "expect": { "stripFunnelCount": 0, "rowFunnelCount": 1, "funnelInRow": true, "inputFirstInRow": true }
+    }
+  ]
+}

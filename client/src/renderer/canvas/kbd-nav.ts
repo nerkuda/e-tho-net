@@ -106,6 +106,24 @@ function activeElementLike(): Element | null {
   return doc?.activeElement ?? null;
 }
 
+/**
+ * Оснастка поиска, вмонтированная в контейнер холста (задача 4c1d1fa6, ADR
+ * d5430278), НЕ принадлежит карте: строка поиска и панель результатов —
+ * обычные элементы управления. Клик и фокус в них не снимают фокус на холст,
+ * не кладут контекст карты поверх контекста поля и не активируют каретку
+ * карты — иначе набор в поле поиска уводил бы фокус на облачко, а стрелки
+ * двигали бы каретку карты вместо каретки поля.
+ */
+const SEARCH_CHROME_SELECTOR = '.search-row, .search-panel';
+
+/** Принадлежит ли узел оснастке поиска внутри хоста холста. */
+function insideSearchChrome(node: EventTarget | Element | null | undefined): boolean {
+  if (node == null) return false;
+  const el = node as Element & { closest?: (selector: string) => Element | null };
+  if (typeof el.closest !== 'function') return false;
+  return el.closest(SEARCH_CHROME_SELECTOR) !== null;
+}
+
 /** Клавиатурная команда карты; `true` — событие обработано (см. диспетчер). */
 function handleHostKey(event: KeyboardEvent): boolean {
   if (store.state.activeView !== 'map') return false;
@@ -192,6 +210,9 @@ export function initKbdNav(host: HTMLElement): void {
   enterWatch?.();
   enterWatch = onPanelEnter(() => {
     const active = activeElementLike();
+    // Вход F6 в строку поиска/панель результатов не активирует каретку карты
+    // (задача 4c1d1fa6, ADR d5430278).
+    if (insideSearchChrome(active)) return;
     if (cursorId !== null && active !== null && hostEl !== null && hostEl.contains(active)) {
       caretActive = true;
     }
@@ -204,6 +225,9 @@ export function initKbdNav(host: HTMLElement): void {
   host.tabIndex = 0;
   host.addEventListener('mousedown', (event) => {
     if (event.button !== 0) return;
+    // Оснастка поиска живёт в контейнере холста, но не на карте: клик по ней
+    // не переводит фокус на холст (задача 4c1d1fa6, ADR d5430278).
+    if (insideSearchChrome(event.target)) return;
     event.preventDefault();
     host.focus({ preventScroll: true });
   });
@@ -250,7 +274,10 @@ export function initKbdNav(host: HTMLElement): void {
     ],
   });
   let releaseContext: (() => void) | null = null;
-  const onFocusIn = (): void => {
+  const onFocusIn = (event: FocusEvent): void => {
+    // Фокус в строке поиска или панели результатов — это фокус ПОЛЯ, а не
+    // карты: контекст карты поверх него не кладём (задача 4c1d1fa6).
+    if (insideSearchChrome(event.target)) return;
     releaseContext ??= pushKeyContext(contextId);
   };
   const onFocusOut = (): void => {

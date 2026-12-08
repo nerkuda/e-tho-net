@@ -476,12 +476,6 @@ body.resizing-h {
   font-weight: 600;
 }
 
-/* Кнопка-воронка фильтра типов связей (0.8.1) — только иконка, тот же
- * компактный паддинг, что у «+» и «⋯». */
-.canvas-filter-strip-btn.canvas-filter-strip-filter {
-  padding: 4px 8px;
-}
-
 .canvas-filter-strip-btn:disabled {
   cursor: not-allowed;
   opacity: 0.4;

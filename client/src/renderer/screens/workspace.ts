@@ -64,6 +64,7 @@ import {
   truncateLayerMenuLabel,
 } from '../lib/pure.js';
 import { hidePanel as hideSearchPanel, mountSearch } from '../search/search.js';
+import { bindSearchRowLinkFilter } from '../canvas/link-filter-dialog.js';
 import { mountSelection } from '../selection/selection.js';
 import { mountUsagePanel } from './usage-panel.js';
 import { mountStructures } from './structures/structures.js';
@@ -171,6 +172,26 @@ export function teardownWorkspace(): void {
 /** Returns the mounted workspace handles (null before the first build). */
 export function getWorkspace(): WorkspaceHandles | null {
   return current;
+}
+
+/**
+ * Декларация экранной панели «Строка поиска карты» (`workspace.search`).
+ *
+ * Экспортируется отдельно, чтобы тест панельной навигации проверял РЕАЛЬНУЮ
+ * декларацию, а не собственный дабл (задача 4c1d1fa6, требование 6): цель
+ * входа в панель — ПОЛЕ ввода, а не кнопка-воронка фильтра, вставленная в
+ * строку после поля. Прыжок `panel.jump.search` и вход по F6 идут одним путём
+ * `firstFocusable` (`lib/ui/panel-nav.ts`).
+ */
+export function declareSearchPanelRow(root: HTMLElement, input: HTMLInputElement): void {
+  declarePanel({
+    id: 'workspace.search',
+    labelKey: 'panel.workspace.search',
+    root,
+    // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
+    isHidden: () => store.state.activeView !== 'map',
+    firstFocusable: () => input,
+  });
 }
 
 /** Visible status glyph: colour class, short caption and the tooltip. */
@@ -373,8 +394,13 @@ export function buildWorkspace(): HTMLElement {
 
   // The drop-panel settings gear used to sit here (задача a3247f84, 0.8.2);
   // it moved into the panel as the funnel toggle in its top corner.
+  //
+  // Кнопка-воронка фильтра типов связей — в строке поиска, у правого края
+  // холста (задача 4c1d1fa6, ADR d5430278): она действует на весь холст, а не
+  // на мысль в фокусе, поэтому не живёт в полосе отборов и доступна всегда.
+  // Биндер — `canvas/link-filter-dialog.ts` (политика закрывающего клика).
   const searchRow = div('search-row');
-  searchRow.append(searchInput);
+  searchRow.append(searchInput, bindSearchRowLinkFilter());
 
   const userMenuButton = uiButton({ role: 'ghost', title: t('workspace.userMenu.title') });
   const userMenuLabel = span('—', 'tb-label');
@@ -416,6 +442,11 @@ export function buildWorkspace(): HTMLElement {
   onWorkspaceTeardown(mountTabStrip(tabStripHost));
 
   // --- search drop panel -----------------------------------------------------
+  // Строка поиска и панель результатов принадлежат ХОЛСТУ (задача 4c1d1fa6,
+  // ADR d5430278): монтируются его детьми после `mountCanvas` (тот очищает
+  // хост), поэтому живут в границах `.canvas` и обрезаются его
+  // `overflow: hidden`. Прежнее размещение — прямыми детьми корня рабочей
+  // области — растягивало строку над редактором и выпускало панель за холст.
   const searchHost = div('search-panel hidden');
 
   // --- body -------------------------------------------------------------------
@@ -559,7 +590,7 @@ export function buildWorkspace(): HTMLElement {
   // — единственная точка напоминания (сторож guard-update-banner).
   const updateBannerHost = createUpdateBannerHost();
 
-  root.append(topRow, toolbar, searchRow, searchHost, body, updateBannerHost, statusbar);
+  root.append(topRow, toolbar, body, updateBannerHost, statusbar);
 
   const handles: WorkspaceHandles = {
     root,
@@ -601,6 +632,12 @@ export function buildWorkspace(): HTMLElement {
   initLayerOverridesTracking();
   wireUserMenu(handles);
   onWorkspaceTeardown(mountCanvas(canvasHost));
+  // Строка поиска и панель результатов — дети контейнера холста (задача
+  // 4c1d1fa6, ADR d5430278): строка — первый flex-ребёнок `.canvas`, панель —
+  // absolute-ребёнок, поэтому обе обрезаны границами холста и не наезжают на
+  // редактор. Монтирование ПОСЛЕ `mountCanvas` обязательно — он очищает хост.
+  canvasHost.prepend(searchRow);
+  canvasHost.append(searchHost);
   onWorkspaceTeardown(mountHistoryBar(historyHost));
   onWorkspaceTeardown(mountPinnedBar(pinnedHost));
   mountEditor(editorHost);
@@ -663,13 +700,7 @@ export function buildWorkspace(): HTMLElement {
     caretContainerId: null,
   });
   declarePanel({ id: panelIds[1], labelKey: 'panel.workspace.toolbar', root: toolbar });
-  declarePanel({
-    id: panelIds[2],
-    labelKey: 'panel.workspace.search',
-    root: searchRow,
-    // Строка поиска принадлежит карте (L18): в других видах её нет в дереве.
-    isHidden: () => store.state.activeView !== 'map',
-  });
+  declareSearchPanelRow(searchRow, searchInput);
   declarePanel({
     id: panelIds[3],
     labelKey: 'panel.workspace.selection',

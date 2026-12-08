@@ -372,19 +372,43 @@
 /* Search row of the map view (L18): the search input lives under the top bar
    and belongs to the map; the structures view hides the whole row. The old
    options gear moved into the drop panel as the funnel toggle (задача
-   a3247f84). */
+   a3247f84).
+
+   Строка — первый flex-ребёнок контейнера холста (задача 4c1d1fa6, ADR
+   d5430278): поле стоит у ЛЕВОГО края холста, кнопка-воронка фильтра типов
+   связей (`search-row-filter`) прижата к правому. `flex-wrap` держит воронку
+   в строке на сверхузком холсте: она уходит под поле, а не обрезается. */
 .search-row {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+  /* Строка живёт в контейнере холста, а его слои линий связи (absolute,
+     z-index 0; `.link-hit` перехватывает указатель полосой `stroke`) красятся
+     ПОВЕРХ статичных потомков — та же причина, что у `.canvas-filter-strip`
+     (баг 2bfd3e6d). Собственный positioned-слой поднимает поле и воронку над
+     линиями: иначе клик по строке уходил бы в невидимую линию связи. */
+  position: relative;
+  z-index: 2;
 }
 
+/* Поле поиска: не более 30 % ширины холста и не менее ширины 50 символов
+   (ширина 50 знаков «0» в шрифте поля, CSS `ch`); при конфликте ограничений
+   (узкий холст) приоритет у минимума 50 символов — решение заказчика
+   08.12.2026 (задача 4c1d1fa6). */
 .search-row .search-input {
-  flex: 1;
+  flex: 0 0 auto;
+  width: max(50ch, 30%);
+}
+
+/* Кнопка-воронка фильтра типов связей — у правого края холста. */
+.search-row .search-row-filter {
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 /* Pinned-thoughts panel in the toolbar (L18, 08-ui-spec.md §16): chips in one

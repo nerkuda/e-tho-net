@@ -1638,8 +1638,12 @@ function globalKeyBindings(): KeyBindingDef[] {
     binding('panel.jump.plex', () => jumpToPlex()),
     binding('panel.jump.feed', () => jumpToPanel('screen.chronicle')),
     // Прежний Ctrl+Shift+F — теперь прыжок в строку поиска карты с фокусом в поле
-    // (текст сохраняется; закрытие — Esc/клик вне, как раньше).
-    binding('panel.jump.search', () => jumpToPanel('workspace.search')),
+    // (текст сохраняется; закрытие — Esc/клик вне, как раньше). Вход — с начала
+    // Tab-обхода панели (`tabFirst` → `firstFocusable` = поле): после клика по
+    // воронке фильтра панель помнит её последним элементом, иначе обычный вход
+    // вернул бы фокус на кнопку, не открыв панель (задача 4c1d1fa6, сценарий A3
+    // `7087dec5`: «активный элемент — поле ввода, не кнопка-воронка»).
+    binding('panel.jump.search', () => jumpToPanel('workspace.search', 'tabFirst')),
     // Прежний Ctrl+Shift+O — прыжок в отборы: скрытую панель показать и войти.
     binding('panel.jump.filters', () => jumpToFilterPanels()),
     // Переходы к комментарию/дневнику ТЕКУЩЕЙ мысли (задача fd1ed139, п. 1–5

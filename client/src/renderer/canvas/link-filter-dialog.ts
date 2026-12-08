@@ -2,13 +2,16 @@
  * Диалог фильтра типов связей на карте (задача «Фильтр типов связей на карте
  * мыслей», 0.8.1, элемент интерфейса «Диалог фильтра типов связей на карте»).
  *
- * Открывается кнопкой-воронкой в полосе отборов (`focus-filter-strip.ts`),
- * справа от «+». Позволяет пользователю ограничить типы связей, видимые на
- * холсте: и состав зон (родители/дети/родственники), и сами рёбра — сервер
- * применяет тот же `link_filter`, что и обход графа (`etn.thoughts.focus`),
- * резолвя его из сохранённого предпочтения пользователя (`PREF_KEY.
- * CANVAS_LINK_FILTER`) или из живого дефолта по `show_on_map`, когда
- * предпочтение не задано (см. `resolveCanvasLinkFilter` на сервере).
+ * Открывается кнопкой-воронкой в СТРОКЕ ПОИСКА карты, у правого края холста
+ * (задача 4c1d1fa6, ADR d5430278; прежде — в полосе отборов справа от «+»).
+ * Кнопку создаёт и связывает {@link bindSearchRowLinkFilter}: она действует на
+ * весь холст, а не на мысль в фокусе, поэтому доступна всегда. Позволяет
+ * пользователю ограничить типы связей, видимые на холсте: и состав зон
+ * (родители/дети/родственники), и сами рёбра — сервер применяет тот же
+ * `link_filter`, что и обход графа (`etn.thoughts.focus`), резолвя его из
+ * сохранённого предпочтения пользователя (`PREF_KEY.CANVAS_LINK_FILTER`) или
+ * из живого дефолта по `show_on_map`, когда предпочтение не задано (см.
+ * `resolveCanvasLinkFilter` на сервере).
  *
  * Чек-лист рисует общий пикер сущностей (`lib/entity-picker.ts`, ADR «выбор
  * сущности — один пикер», задача a1f5141b): строки типов связей — облачками
@@ -27,6 +30,9 @@ import { t } from '../lib/i18n.js';
 import { PREF_KEY, computeDefaultCanvasLinkFilter, parseStoredCanvasLinkFilter } from '@etn/shared';
 
 import { refreshFocus } from '../app.js';
+import { iconButton } from '../lib/ui/button.js';
+import { svgIcon } from '../lib/ui/icon.js';
+import { hidePanel as hideSearchPanel, isSearchPanelVisible } from '../search/search.js';
 import {
   pickEntitiesModal,
   type EntityOption,
@@ -61,6 +67,59 @@ function structuralOption(): EntityOption {
  *  fresh on every open — infrequent action, no need to cache. */
 export function openCanvasLinkFilterDialog(networkId: string): void {
   void loadAndOpen(networkId);
+}
+
+/**
+ * Кнопка-воронка фильтра типов связей в строке поиска карты (задача
+ * 4c1d1fa6, ADR d5430278): фасад `iconButton`, роль `ghost`, значок `filter`,
+ * модификатор раскладки `search-row-filter` (прижат вправо, `margin-left:
+ * auto`). Кнопка доступна всегда, в том числе без мысли в фокусе, и НЕ
+ * дублируется в полосе отборов.
+ *
+ * **Политика закрывающего клика** (требование 5): клик по воронке при открытой
+ * панели результатов закрывает панель и НЕ открывает диалог на этом же клике —
+ * панель закрывается по `pointerup` (документная политика `search/search.ts`),
+ * поэтому следующий `click` подавляется; следующее нажатие открывает диалог.
+ * Флаг подавления живёт в замыкании ОДНОЙ кнопки и сбрасывается на
+ * `pointerdown`/`pointercancel` — жест без `click` (палец ушёл с кнопки) не
+ * съедает чужое нажатие. Второй политики закрытия не заводим: видимость панели
+ * спрашиваем у `isSearchPanelVisible()`. Pointer-слушатели в этом файле —
+ * закрывающий клик, а не drag строк: обоснованное исключение в стороже
+ * `guard-row-reorder`.
+ */
+export function bindSearchRowLinkFilter(): HTMLButtonElement {
+  let suppressNextClick = false;
+  const button = iconButton({
+    icon: svgIcon('filter', 14),
+    title: t('strip.linkFilter'),
+    role: 'ghost',
+    class: 'search-row-filter',
+    onClick: () => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      const networkId = store.state.networkId;
+      if (networkId === null) return;
+      openCanvasLinkFilterDialog(networkId);
+    },
+  });
+  // Новый жест начинается заново: непотреблённый флаг прошлого жеста (клик не
+  // пришёл — палец ушёл с кнопки) не должен гасить это нажатие.
+  button.addEventListener('pointerdown', () => {
+    suppressNextClick = false;
+  });
+  button.addEventListener('pointercancel', () => {
+    suppressNextClick = false;
+  });
+  // Панель закрывается на `pointerup` (документная политика) — воронка делает
+  // то же самое и помнит, что следующий `click` принадлежит закрытию.
+  button.addEventListener('pointerup', () => {
+    if (!isSearchPanelVisible()) return;
+    suppressNextClick = true;
+    hideSearchPanel();
+  });
+  return button;
 }
 
 async function loadAndOpen(networkId: string): Promise<void> {

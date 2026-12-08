@@ -65,6 +65,10 @@ const DND_ALLOW = new Set([
   'screens/tabs/tabs.ts',
   // Клик вне панели поиска (pointerdown — закрытие, не drag).
   'search/search.ts',
+  // Кнопка-воронка в строке поиска (задача 4c1d1fa6, ADR d5430278):
+  // pointerup при видимой панели результатов закрывает её и подавляет
+  // следующий click — закрывающий клик, не перестановка строк.
+  'canvas/link-filter-dialog.ts',
   // Зоны приёма файлов/мыслей и drop текста в редактор — не переупорядочивание строк.
   'canvas/add-dialog.ts',
   'editor/attachments.ts',
