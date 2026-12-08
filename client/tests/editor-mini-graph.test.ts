@@ -397,6 +397,13 @@ describe('модель шариков и полная загрузка (T1, 608c
       /for \(const link of activeLinks\) state\.linkIds\.add\(link\.id\);/.test(graphTab),
       'снимок панели не держит неактивные связи',
     );
+    // Но их id остаются отдельным набором: активация приходит `link.updated`
+    // без смены концов — по нему фильтр событий возвращает ребро на граф.
+    assert.ok(
+      /const inactiveLinks = links\.filter\(\(link\) => link\.active !== true\);/.test(graphTab) &&
+        /for \(const link of inactiveLinks\) state\.inactiveLinkIds\.add\(link\.id\);/.test(graphTab),
+      'неактивные id отложены для распознавания активации',
+    );
   });
 
   it('свёрнутость живёт в памяти вкладки по ownerId и переживает пересборку', () => {

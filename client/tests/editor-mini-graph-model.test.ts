@@ -879,6 +879,51 @@ describe('mini-graph-model — что требует пересборки гра
     assert.equal(graphEventAffects({ type: 'link.deleted', data: { id: 'postoronniy' } }, context), false);
   });
 
+  it('активация неактивной связи возвращает ребро на граф (регрессия e4aa6cca)', () => {
+    const withInactive = { ...context, inactiveLinkIds: new Set(['dormant']) };
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'dormant', changes: { active: true } } },
+        withInactive,
+      ),
+      true,
+      'активация без смены концов пересобирает панель',
+    );
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'dormant', changes: { width: 2 } } },
+        withInactive,
+      ),
+      false,
+      'правка неактивной связи без активации граф не трогает',
+    );
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'postoronniy', changes: { active: true } } },
+        withInactive,
+      ),
+      false,
+      'активация посторонней связи — не событие графа',
+    );
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'link-1', changes: { active: false } } },
+        withInactive,
+      ),
+      true,
+      'деактивация видимой связи тоже пересобирает панель',
+    );
+    // Граница: без набора неактивных id активация неотличима от посторонней
+    // правки — снимок панели обязан заполнять `inactiveLinkIds`.
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'dormant', changes: { active: true } } },
+        context,
+      ),
+      false,
+    );
+  });
+
   it('property-value.* пересобирают граф только для своей мысли/связи (проекция рёбер)', () => {
     assert.equal(
       graphEventAffects(

@@ -53,6 +53,12 @@ interface GraphPaneState {
   root: HTMLElement;
   ownerId: string;
   linkIds: Set<string>;
+  /**
+   * Неактивные связи мысли, которых нет на графе. Нужны фильтру событий:
+   * `link.updated { active: true }` концов не меняет, и без этого набора
+   * активированное ребро не пересобрало бы панель (регрессия e4aa6cca).
+   */
+  inactiveLinkIds: Set<string>;
   neighbourIds: Set<string>;
   propertyIds: Set<string>;
   reload: () => void;
@@ -147,6 +153,7 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
     root,
     ownerId: ctx.ownerId,
     linkIds: new Set(),
+    inactiveLinkIds: new Set(),
     neighbourIds: new Set(),
     propertyIds: new Set(),
     reload: () => undefined,
@@ -240,6 +247,7 @@ async function buildGraphBody(
   root.style.flex = '1 1 auto';
   root.style.minHeight = '0';
   state.linkIds.clear();
+  state.inactiveLinkIds.clear();
   state.neighbourIds.clear();
   state.propertyIds.clear();
   if (ctx.thought === null) {
@@ -269,6 +277,9 @@ async function buildGraphBody(
     // Отбрасываем такие рёбра сразу: иначе их конец попал бы в соседей и
     // нарисовался бы нейтральной линией без ребра (ложный «структурный»).
     const activeLinks = links.filter((link) => link.active === true);
+    // Неактивные рёбра остаются в снимке отдельным набором: их активация
+    // приходит `link.updated` без смены концов и должна вернуть ребро на граф.
+    const inactiveLinks = links.filter((link) => link.active !== true);
     for (const value of values) {
       if (!isLinkPropertyRow(value)) continue;
       propertyRows.push({
@@ -294,6 +305,7 @@ async function buildGraphBody(
     // не попадёт в DOM) не должна подменить снимок свежей.
     if (state.renderToken === token) {
       for (const link of activeLinks) state.linkIds.add(link.id);
+      for (const link of inactiveLinks) state.inactiveLinkIds.add(link.id);
       for (const nb of neighbours) state.neighbourIds.add(nb.id);
       for (const row of propertyRows) state.propertyIds.add(row.property_id);
     }

@@ -900,6 +900,13 @@ export interface GraphEventContext {
   linkIds: ReadonlySet<string>;
   /** id соседей из текущего снимка панели. */
   neighbourIds: ReadonlySet<string>;
+  /**
+   * id неактивных связей мысли (были в `listByThought`, но не на графе).
+   * Активация такой связи (`active: true` без смены концов) возвращает ребро
+   * на граф и обязана пересобрать панель — иначе ребро не появится до
+   * следующего события (регрессия e4aa6cca, блокер круга 3).
+   */
+  inactiveLinkIds?: ReadonlySet<string>;
   /** id свойств-связей карточки центра (фильтр `property-registry.*`). */
   propertyIds?: ReadonlySet<string>;
 }
@@ -914,8 +921,9 @@ export interface GraphEventLike {
  * Требует ли событие шины пересборки открытого графа. Явный перечень
  * (T1 608c9f2f):
  *  • `link.created` — ребро центра (создание/перенос узла);
- *  • `link.updated` — связь из снимка или перенос конца на центр, меняющий
- *    видимые поля;
+ *  • `link.updated` — связь из снимка, активация связи из `inactiveLinkIds`
+ *    (ребро возвращается на граф без смены концов) или перенос конца на
+ *    центр, меняющий видимые поля;
  *  • `link.deleted` — связь из снимка (purge из корзины);
  *  • `property-value.set/deleted` — серверная проекция того же изменения
  *    свойства-связи; событие приходит ВМЕСТЕ с `link.*`, поэтому панель
@@ -953,10 +961,13 @@ export function graphEventAffects(
           : null;
       if (!context.linkIds.has(id)) {
         // Перенос конца на центр: связи ещё нет в снимке, но ребро появляется.
-        return (
-          patch !== null &&
-          (patch['source_id'] === context.ownerId || patch['target_id'] === context.ownerId)
-        );
+        // Активация неактивной связи концов не меняет: её id приходит только
+        // в `inactiveLinkIds`, и без этой ветки ребро не вернулось бы на граф.
+        if (patch === null) return false;
+        if (patch['source_id'] === context.ownerId || patch['target_id'] === context.ownerId) {
+          return true;
+        }
+        return patch['active'] === true && context.inactiveLinkIds?.has(id) === true;
       }
       if (patch === null) return true;
       return GRAPH_LINK_FIELDS.some((field) => field in patch);
