@@ -8,6 +8,8 @@
  * виртуальная секция, заголовком которой становится первая непустая строка,
  * обрезанная до 255 символов — это адресация, а не правка форматирования,
  * поэтому сам текст при этом не меняется и `#` в тело не вставляется.
+ * Усечение — только имя для ответа и эха `sections[]`; адресом служит и
+ * полная первая строка (ошибка 1d0504aa): поиск секции принимает обе формы.
  *
  * Вводный абзац перед первым `#`-заголовком тоже адресуем: он становится
  * первой виртуальной секцией (ошибка a39046d9). До правки такой текст не
@@ -80,6 +82,10 @@ interface Section {
   /** Текст заголовка без решёток (для виртуальной — первая строка). У
    *  многострочного setext содержит `\n` — строки заголовка. */
   heading: string;
+  /** Полная первая непустая строка виртуальной секции — второй допустимый
+   *  адрес, когда `heading` усечён до {@link VIRTUAL_HEADING_MAX_CHARS}
+   *  (ошибка 1d0504aa). У реальных заголовков не заполняется. */
+  headingFull?: string;
   /** Содержимое секции без заголовка — дословно, строками: для текста без
    *  `#` — весь текст (чтобы сохранить содержимое дословно при обратной
    *  склейке), для реальной секции — всё после строки заголовка, включая
@@ -104,12 +110,23 @@ function collapseBlankRuns(input: string): string {
 }
 
 /**
+ * Первая непустая строка тела без ведущих и хвостовых пробелов — полное имя
+ * виртуальной секции (второй адрес, ошибка 1d0504aa) и основа для
+ * {@link virtualHeading}.
+ */
+function firstNonEmptyLine(body: string): string {
+  const trimmed = body.split('\n').find((line) => !BLANK_RE.test(line)) ?? '';
+  return trimmed.trim();
+}
+
+/**
  * Выделить первую непустую строку из тела. Виртуальный заголовок для текста
- * без `#`: обрезается до {@link VIRTUAL_HEADING_MAX_CHARS}.
+ * без `#`: обрезается до {@link VIRTUAL_HEADING_MAX_CHARS} — это имя секции
+ * для эха `sections[]`; полная строка тоже принимается при поиске секции
+ * ({@link findSectionIndex}, ошибка 1d0504aa).
  */
 function virtualHeading(body: string): string {
-  const trimmed = body.split('\n').find((line) => !BLANK_RE.test(line)) ?? '';
-  return trimmed.trim().slice(0, VIRTUAL_HEADING_MAX_CHARS);
+  return firstNonEmptyLine(body).slice(0, VIRTUAL_HEADING_MAX_CHARS);
 }
 
 /**
@@ -139,7 +156,13 @@ function parseSections(body: string): Section[] {
   const headings = collectHeadings(body);
   if (headings.length === 0) {
     return [
-      { level: 1, heading: virtualHeading(body), contentLines: body.split('\n'), virtual: true },
+      {
+        level: 1,
+        heading: virtualHeading(body),
+        headingFull: firstNonEmptyLine(body),
+        contentLines: body.split('\n'),
+        virtual: true,
+      },
     ];
   }
   const lines = body.split('\n');
@@ -154,6 +177,7 @@ function parseSections(body: string): Section[] {
     sections.push({
       level: 1,
       heading: virtualHeading(preamble),
+      headingFull: firstNonEmptyLine(preamble),
       contentLines: preambleLines,
       virtual: true,
     });
@@ -398,10 +422,26 @@ function applyOneOp(body: string, op: EditOp): string {
   }
 }
 
+/**
+ * Индекс адресованной секции. Имя виртуальной секции в `sections[]` усечено до
+ * {@link VIRTUAL_HEADING_MAX_CHARS}, поэтому адресом принимается и полная
+ * первая непустая строка из тела (ошибка 1d0504aa): агент копирует имя из
+ * ответа или передаёт строку как она есть — работают обе формы. Сначала
+ * строгое равенство по имени (реальные заголовки и усечённое эхо), затем
+ * полная строка виртуальной секции. `-1` — не найдена.
+ */
+function findSectionIndex(sections: Section[], section: string): number {
+  const target = section.trim();
+  const exact = sections.findIndex((s) => s.leading !== true && s.heading.trim() === target);
+  if (exact !== -1) return exact;
+  return sections.findIndex(
+    (s) => s.leading !== true && s.virtual && s.headingFull !== undefined && s.headingFull === target,
+  );
+}
+
 function replaceSection(body: string, section: string, text: string): string {
   const sections = parseSections(body);
-  const target = section.trim();
-  const idx = sections.findIndex((s) => s.leading !== true && s.heading.trim() === target);
+  const idx = findSectionIndex(sections, section);
   if (idx === -1) {
     throw new EtnError('NOT_FOUND', `section "${section}" not found`, {
       sections: sections.filter((s) => s.leading !== true).map((s) => s.heading),
@@ -419,6 +459,7 @@ function replaceSection(body: string, section: string, text: string): string {
     const replacement: Section = {
       level: 1,
       heading: virtualHeading(text),
+      headingFull: firstNonEmptyLine(text),
       contentLines: collapseBlankRuns(text).split('\n'),
       virtual: true,
     };
@@ -436,8 +477,7 @@ function replaceSection(body: string, section: string, text: string): string {
 
 function deleteSection(body: string, section: string): string {
   const sections = parseSections(body);
-  const target = section.trim();
-  const idx = sections.findIndex((s) => s.leading !== true && s.heading.trim() === target);
+  const idx = findSectionIndex(sections, section);
   if (idx === -1) {
     throw new EtnError('NOT_FOUND', `section "${section}" not found`, {
       sections: sections.filter((s) => s.leading !== true).map((s) => s.heading),

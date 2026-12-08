@@ -400,7 +400,7 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
             },
           }),
         );
-        // Виртуальный заголовок — первая непустая строка, обрезанная до 255.
+        // Виртуальный заголовок — первая непустая строка целиком (ошибка 1d0504aa).
         assert.deepEqual(result.sections, ['Просто текст без заголовков.']);
         const body = readBody(ndb, upserted.id);
         // Сам текст не меняется (нет `#`), добавка идёт через разделитель.
@@ -2412,5 +2412,163 @@ describe('etn.comments.edit — ведущие пустые строки док�
       ).body,
       'intro\n\n## A\nbody\n',
     );
+  });
+});
+
+describe('etn.comments.edit — виртуальная секция любой длины (1d0504aa)', { skip: !nativeAvailable() }, () => {
+  /** Выполнить ops над телом постоянного комментария; вернуть итоговое тело и sections[]. */
+  async function editDoc(
+    title: string,
+    doc: string,
+    ops: Record<string, unknown>[],
+  ): Promise<{ body: string; sections: string[] }> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        const result = toolJson<EditResult>(
+          await handle.client.callTool({
+            name: 'etn.comments.edit',
+            arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops },
+          }),
+        );
+        return { body: readBody(ndb, upserted.id).body_md, sections: result.sections };
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  /** Выполнить op, ожидая отказ; вернуть текст ошибки вместе с `details`. */
+  async function editDocError(
+    title: string,
+    doc: string,
+    op: Record<string, unknown>,
+  ): Promise<string> {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, title, ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, doc);
+        const res = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: { network_id: ctx.networkId, comment_id: upserted.id, ops: [op] },
+        });
+        assert.equal(res.isError, true, 'op обязана быть отвергнута');
+        return toolText(res);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  }
+
+  // Измерения класса: длина первой строки (255 — граница, 256 и 430 — длиннее
+  // неё), положение виртуальной секции (весь текст без заголовков / вводный
+  // абзац перед реальной секцией), op (replace_section и delete_section),
+  // концы строк (LF и CRLF), две формы адреса (усечённое имя из `sections[]`
+  // и полная первая строка), хвостовые пробелы первой строки.
+  const LONG_255 = 'Я'.repeat(255);
+  const LONG_256 = 'Ж'.repeat(256);
+  const LONG_430 = 'Д'.repeat(430);
+
+  it('граница: первая строка ровно 255 символов адресуется (replace_section)', async () => {
+    const { body, sections } = await editDoc('edit-long-255', `${LONG_255}\nвторая`, [
+      { op: 'replace_section', section: LONG_255, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+    assert.deepEqual(sections, ['Новое тело']);
+  });
+
+  it('256 символов: replace_section адресует первую строку целиком', async () => {
+    const { body } = await editDoc('edit-long-256', `${LONG_256}\nвторая`, [
+      { op: 'replace_section', section: LONG_256, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+
+  it('256 символов: delete_section адресует первую строку целиком', async () => {
+    const { body, sections } = await editDoc('edit-long-256-delete', `${LONG_256}\nвторая`, [
+      { op: 'delete_section', section: LONG_256 },
+    ]);
+    assert.equal(body, '');
+    assert.deepEqual(sections, []);
+  });
+
+  it('430 символов: эхо sections[] усечено до 255 и адресует ту же секцию', async () => {
+    const echoed = await editDoc('edit-long-430-echo', `${LONG_430}\nвторая`, [
+      { op: 'append', text: 'Хвост' },
+    ]);
+    assert.deepEqual(echoed.sections, [LONG_430.slice(0, 255)], 'эхо sections[] ограничено 255');
+    // Имя скопировано из ответа и передано обратно — секция найдена.
+    const replaced = await editDoc('edit-long-430-echo-address', `${LONG_430}\nвторая`, [
+      { op: 'replace_section', section: echoed.sections[0]!, text: 'Новое тело' },
+    ]);
+    assert.equal(replaced.body, 'Новое тело');
+  });
+
+  it('430 символов: полная первая строка — тоже адрес секции', async () => {
+    const { body } = await editDoc('edit-long-430-full', `${LONG_430}\nвторая`, [
+      { op: 'replace_section', section: LONG_430, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+
+  it('первая строка с хвостовыми пробелами длиннее 255: триммится, работают обе формы адреса', async () => {
+    const echoed = await editDoc('edit-long-trim-echo', `${LONG_256}   \nвторая`, [
+      { op: 'append', text: 'Хвост' },
+    ]);
+    assert.deepEqual(echoed.sections, [LONG_256.slice(0, 255)]);
+    const { body } = await editDoc('edit-long-trim', `${LONG_256}   \nвторая`, [
+      { op: 'replace_section', section: LONG_256, text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
+  });
+
+  it('вводный абзац перед `##` длиннее 255: replace_section целиком, реальные секции целы', async () => {
+    const doc = `${LONG_430}\n\n## Раздел\nТекст раздела`;
+    const { body } = await editDoc('edit-long-preamble-replace', doc, [
+      { op: 'replace_section', section: LONG_430, text: 'Новый вводный абзац' },
+    ]);
+    assert.equal(body, 'Новый вводный абзац\n## Раздел\nТекст раздела');
+  });
+
+  it('вводный абзац перед `##` длиннее 255: delete_section целиком, реальные секции целы', async () => {
+    const doc = `${LONG_430}\n\n## Раздел\nТекст раздела`;
+    const { body, sections } = await editDoc('edit-long-preamble-delete', doc, [
+      { op: 'delete_section', section: LONG_430 },
+    ]);
+    assert.equal(body, '## Раздел\nТекст раздела');
+    assert.deepEqual(sections, ['Раздел']);
+  });
+
+  it('CRLF: длинная первая строка адресуется, концы строк документа сохраняются', async () => {
+    const { body } = await editDoc('edit-long-crlf', `${LONG_256}\r\nвторая`, [
+      { op: 'replace_section', section: LONG_256, text: 'Новое\r\nтело' },
+    ]);
+    assert.equal(body, 'Новое\r\nтело');
+  });
+
+  it('чужой адрес: NOT_FOUND, а имя из details.sections адресует секцию', async () => {
+    const text = await editDocError('edit-long-wrong', `${LONG_430}\nвторая`, {
+      op: 'replace_section',
+      section: `${LONG_430}!`,
+      text: 'X',
+    });
+    assert.match(text, /NOT_FOUND/);
+    assert.ok(text.includes(LONG_430.slice(0, 255)), 'details.sections — усечённое имя');
+    // Имя из отказа (255 символов) находит ту же виртуальную секцию.
+    const { body } = await editDoc('edit-long-wrong-recover', `${LONG_430}\nвторая`, [
+      { op: 'replace_section', section: LONG_430.slice(0, 255), text: 'Новое тело' },
+    ]);
+    assert.equal(body, 'Новое тело');
   });
 });
