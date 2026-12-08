@@ -11,9 +11,9 @@
  *   virtualized zone to its edge;
  * - `Enter` acts as a single click (open in the editor + halo),
  *   `Ctrl+Enter` focuses the cursor thought;
- * - `Ctrl+Shift+Up`/`Down` move the cursor thought one slot up/down inside its
- *   zone — only while that zone is sorted `manual` (same action as the
- *   Ctrl+Shift cloud drag, drag-cloud.ts `reorderZone`);
+ * - `Alt+Up`/`Down` move the cursor thought one slot up/down inside its zone —
+ *   only while that zone is sorted `manual` (same action as the Ctrl+Shift
+ *   cloud drag, drag-cloud.ts `reorderZone`);
  * - `Space` — мысль курсорной рамки в выделение (toggle), тот же список, что
  *   собирает Ctrl+клик; постраничные переходы выделение не сбрасывают
  *   (требование 1008cd8f, задача e564bbf4);
@@ -577,9 +577,21 @@ function focusCursor(): void {
   focusFromUi(id);
 }
 
+/** Очередь клавиатурных перестановок: шаг не читает порядок, пока
+ *  предыдущая запись не подтверждена (автоповтор, круг 2 задачи 921ddb1c). */
+let reorderQueue: Promise<void> = Promise.resolve();
+
 /** Alt+Up/Down: move the cursor thought one slot inside its zone —
  *  only in the parents/children zones and only while sorted `manual`. */
-async function reorderCursor(delta: -1 | 1): Promise<void> {
+function reorderCursor(delta: -1 | 1): Promise<void> {
+  const step = reorderQueue.then(() => reorderStep(delta));
+  // Сбой одного шага не заклинивает очередь: следующий считает порядок заново.
+  reorderQueue = step.catch(() => undefined);
+  return step;
+}
+
+/** Один шаг перестановки; выполняется в хвосте {@link reorderQueue}. */
+async function reorderStep(delta: -1 | 1): Promise<void> {
   const id = cursorId;
   if (id === null) return;
   const zone = cloudEl(id)?.closest<HTMLElement>('.zone') ?? null;
