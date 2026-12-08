@@ -256,6 +256,16 @@ const SELF_CHECK_CASES: StandSelfCheckCase[] = [
     ),
   },
   {
+    name: 'линия: пустая линия',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', [], [{ name: 'fixture-a' }]),
+  },
+  {
+    name: 'линия: расхождение линии и кейсов',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', ['fixture-a'], [{ name: 'fixture-b' }]),
+  },
+  {
     name: 'сверка: совпадает с реестром',
     expected: 'clean',
     violations: standRegistryViolations({ 'fixture-release.scenario.json': 'edit.released' }, [
@@ -286,6 +296,11 @@ const SELF_CHECK_CASES: StandSelfCheckCase[] = [
       'edit.released',
     ),
   },
+  {
+    name: 'линия: согласована с кейсами',
+    expected: 'clean',
+    violations: caseLineViolations('fixtureLine', ['fixture-a'], [{ name: 'fixture-a' }]),
+  },
 ];
 
 /** Снимок кейсов самопроверки: перечень только растёт (удаление строки краснит). */
@@ -297,10 +312,13 @@ const SELF_CHECK_BASELINE = [
   'рост: базовая линия пуста',
   'флаг: явный CLI-флаг без объявления',
   'флаг: другое событие, чем в объявлении',
+  'линия: пустая линия',
+  'линия: расхождение линии и кейсов',
   'сверка: совпадает с реестром',
   'вне реестра: все объявления в реестре',
   'рост: линия включена полностью',
   'флаг: совпадает с объявлением',
+  'линия: согласована с кейсами',
 ];
 
 /** Фикстурный кейс извлечения объявления из значения ключа `stand`. */
