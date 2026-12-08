@@ -2337,4 +2337,40 @@ describe('etn.comments.edit — ведущие пустые строки док�
       'intro\n\n  \n## A\nbody\n',
     );
   });
+
+  it('prepend поглощает ведущую пустую строку CRLF-документа', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-prepend-crlf-blank', '\r\n## A\r\nbody\r\n', {
+          op: 'prepend',
+          text: 'intro',
+        })
+      ).body,
+      'intro\r\n\r\n## A\r\nbody\r\n',
+    );
+  });
+
+  it('prepend поглощает ведущую пустую строку CR-документа', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-prepend-cr-blank', '\r## A\rbody\r', {
+          op: 'prepend',
+          text: 'intro',
+        })
+      ).body,
+      'intro\r\r## A\rbody\r',
+    );
+  });
+
+  it('prepend поглощает ведущую CRLF-строку LF-документа: концы строк нормализуются до склейки', async () => {
+    assert.equal(
+      (
+        await editDoc('edit-prepend-mixed-lead', '\r\n## A\nbody\n', {
+          op: 'prepend',
+          text: 'intro',
+        })
+      ).body,
+      'intro\n\n## A\nbody\n',
+    );
+  });
 });
