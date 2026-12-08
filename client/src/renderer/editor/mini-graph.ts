@@ -35,14 +35,12 @@
  *  - клик — открыть в редакторе, двойной — в фокус (с активацией карты),
  *    правый/Shift+F10 — контекстное меню облачка.
  *
- * Правила рёбер и счётчиков шапки живут в чистой модели
+ * Правила рёбер, группировки и счётчиков шапки живут в чистой модели
  * `mini-graph-model.ts` (направление/имя типа/тултип, оформление линии,
- * массовые связи, показатели) — здесь только отрисовка. Массовые связи
- * (≥10 рёбер одного типа к одному соседу, считая обе стороны) дают по одной
- * линии на каждую присутствующую сторону пары, остальные видны числом в чипе
- * «+N»; лишние соседи сверх порога — счётчиком «Ещё не поместилось». План
- * рёбер и число на чипе строит одна функция {@link planGraphEdges} — линии и
- * счётчики не могут разойтись.
+ * шарики по строкам свойств карточки, показатели) — здесь только отрисовка.
+ * Пределов наглядности нет: показываются все соседи и все живые связи, а
+ * роль ограничителя отдана шарикам (T1 тех.проекта 32e63179): модель строит
+ * группы по строкам свойств, отрисовка шариков и веера — следующие задачи T2/T3.
  */
 
 import type { Link, Thought, ThoughtRef } from '@etn/shared';
@@ -76,20 +74,18 @@ import { createThoughtCloud } from '../lib/thought-cloud.js';
 import { store } from '../state.js';
 import { toggleSelection } from '../selection/selection.js';
 import {
-  PERIPHERY_CAP,
   assignEdgeLanes,
-  computeGraphStats,
+  buildMiniGraphModel,
   edgeTooltip,
   edgeTypeName,
   graphStatEntries,
   isTrashedEdge,
-  massChipTooltip,
   neutralEdgeVisual,
   orientLink,
-  planGraphEdges,
   resolveEdgeVisual,
   shiftEdgeByLane,
   type EdgeVisual,
+  type GraphPropertyRow,
 } from './mini-graph-model.js';
 import { t } from '../lib/i18n.js';
 import { notice } from '../lib/notice.js';
@@ -107,14 +103,8 @@ const ARROW_W = 7;
 /** Сторона метки корзины на помеченном ребре, px (мир графа). */
 const TRASH_BADGE_SIZE = 18;
 /**
- * Смещение метки корзины у массового чипа «+N» вверх, px (над текстом чипа):
- * справа и под чипом метка попадала под foreignObject облачка соседа —
- * точку клика перехватывал `cloud-title`, кнопка была недостижима.
- */
-const MASS_TRASH_OFFSET_Y = 22;
-/**
  * Где на ребре живёт метка корзины (доля от начала): не в середине — там
- * постоянная подпись типа связи и чип «+N» (ошибка 355319d4).
+ * постоянная подпись типа связи (ошибка 355319d4).
  */
 const TRASH_BADGE_T = 0.3;
 
@@ -143,6 +133,10 @@ export interface MiniGraphOptions {
   neighbours: ThoughtRef[];
   /** Связи текущей мысли (тип ребра и направление от центра). */
   links: Link[];
+  /** Строки свойств карточки центра — имена и границы шариков (T1). */
+  propertyRows: GraphPropertyRow[];
+  /** Ключи свёрнутых шариков в памяти вкладки по владельцу. */
+  collapsedKeys: ReadonlySet<string>;
   /**
    * Занять всю доступную высоту родителя (вкладка «Граф»). По умолчанию
    * `false` — фиксированные 280 px, как в группе «Локальный граф».
@@ -220,8 +214,17 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   }
   const center = opts.thought;
 
-  const totalNeighbours = opts.neighbours.length;
-  const visibleNeighbours = opts.neighbours.slice(0, PERIPHERY_CAP);
+  // Модель шариков: группы по строкам свойств карточки центра, счётчики и
+  // инвариант покрытия рёбер. Пределов наглядности нет — все соседи и все
+  // связи идут в отрисовку; шарики (T2/T3) используют те же группы.
+  const model = buildMiniGraphModel({
+    centerId: center.id,
+    properties: opts.propertyRows,
+    neighbours: opts.neighbours.map((nb) => ({ id: nb.id, title: nb.title })),
+    links: opts.links,
+    linkTypes: store.state.linkTypes,
+    collapsed: opts.collapsedKeys,
+  });
 
   // --- Модель симуляции -----------------------------------------------------
   // Скрытый пробник для замера реальной ширины фабричных облачков (раскладка
@@ -245,8 +248,8 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     y: centerSaved?.y ?? 0,
   });
   // Стартовые позиции по кругу — физике легче расходиться.
-  visibleNeighbours.forEach((nb, i) => {
-    const angle = (2 * Math.PI * i) / Math.max(visibleNeighbours.length, 1);
+  opts.neighbours.forEach((nb, i) => {
+    const angle = (2 * Math.PI * i) / Math.max(opts.neighbours.length, 1);
     const saved = savedPositions[nb.id];
     nodes.push({
       id: nb.id,
@@ -260,28 +263,22 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   });
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
-  // План рёбер: одна линия на пару (тип, сосед); в массовой паре — по одной
-  // на каждую присутствующую сторону, лишние рёбра — только числом в чипе
-  // «+N» и счётчике шапки (ошибка 42a7c0a1). План ограничен НАРИСОВАННЫМИ
-  // соседями: у соседа за PERIPHERY_CAP чипа нет, поэтому его рёбра не должны
-  // попадать в «скрыто массовых».
+  // Плоская отрисовка T1: каждое ребро из модели становится линией — из
+  // одиночных линий (свойства/структурные/fallback) или из шарика (когда
+  // развёрнут). Покрытие проверено моделью (`coverage.ok`), поэтому линий не
+  // больше и не меньше, чем рёбер мысли. Чипы «+N» и массовые пороги удалены.
+  const visibleLinks = [
+    ...model.balls.filter((ball) => !ball.collapsed).flatMap((ball) => ball.links),
+    ...model.lines.map((line) => line.link),
+  ];
   const linkTypes = store.state.linkTypes;
-  const plan = planGraphEdges(
-    opts.links,
-    center.id,
-    visibleNeighbours.map((nb) => nb.id),
-    linkTypes,
-  );
 
-  // Рёбра: для каждого видимого соседа возьмём только те связи, которым план
-  // оставил линию. Направление и имя типа берём у САМОЙ связи (фактический
+  // Рёбра: направление и имя типа берём у САМОЙ связи (фактический
   // источник → цель), а не «от центра»: входящая связь рисуется стрелкой в
   // центр (задача 6811d5e7, п.1).
   const edges: GEdge[] = [];
-  for (const nb of visibleNeighbours) {
-    const between = opts.links
-      .filter((l) => l.target_id === nb.id || l.source_id === nb.id)
-      .filter((l) => plan.drawnIds.has(l.id));
+  for (const nb of opts.neighbours) {
+    const between = visibleLinks.filter((l) => l.target_id === nb.id || l.source_id === nb.id);
     if (between.length === 0) {
       // Сосед без записи связи (структурное ребро вне списка) — нейтральная
       // линия от центра, без типа.
@@ -541,55 +538,6 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     nodesG.append(g);
   }
   probeHost.remove();
-  // Массовые чипы «+N» — рядом с узлом, позиция обновляется в tick. Число на
-  // чипе и подсказка строятся из того же плана, что и линии, — сумма линий и
-  // чипов сходится с фактическим числом рёбер нарисованных соседей. Если в
-  // скрытой части пары есть рёбра в корзине, у чипа появляется общая метка
-  // корзины (`.link-trash-badge`): клик открывает корзину — путь к
-  // восстановлению скрытых рёбер, иначе с графа до них не добраться.
-  const massChips: Array<{
-    g: SVGGElement;
-    node: GNode;
-    trash: SVGForeignObjectElement | null;
-  }> = [];
-  for (const nb of visibleNeighbours) {
-    const mass = plan.massByNeighbour.get(nb.id);
-    const entry = byId.get(nb.id);
-    if (mass === undefined || entry === undefined) continue;
-    const chip = svgEl('g');
-    chip.setAttribute('class', 'mini-graph-mass-chip');
-    const chipTitle = svgEl('title');
-    chipTitle.textContent = massChipTooltip(mass);
-    chip.append(chipTitle);
-    const chipText = svgEl('text');
-    chipText.textContent = `+${mass.hidden}`;
-    chip.append(chipText);
-    edgesG.append(chip);
-    let trash: SVGForeignObjectElement | null = null;
-    if (mass.trashed > 0) {
-      trash = svgEl('foreignObject');
-      trash.setAttribute('class', 'mini-graph-mass-trash');
-      trash.setAttribute('width', String(TRASH_BADGE_SIZE));
-      trash.setAttribute('height', String(TRASH_BADGE_SIZE));
-      const btn = el('button', 'link-trash-badge');
-      btn.type = 'button';
-      btn.append(svgIcon('trash', 11));
-      setTooltip(
-        btn,
-        t('miniGraph.linkTrashClickToOpenTrash', mass.trashed),
-      );
-      // Кнопка самостоятельна: mousedown не должен стартовать панораму
-      // холста (d3-zoom слушает svg), клик — открывать корзину.
-      btn.addEventListener('mousedown', (event) => event.stopPropagation());
-      btn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        void openTrashDialogForNetwork();
-      });
-      trash.append(btn);
-      edgesG.append(trash);
-    }
-    massChips.push({ g: chip, node: entry.node, trash });
-  }
 
   // --- Раскладка каждого кадра симуляции ------------------------------------
   const paintEdge = (draw: EdgeDraw): void => {
@@ -650,17 +598,6 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       entry.g.setAttribute('transform', `translate(${entry.node.x ?? 0},${entry.node.y ?? 0})`);
     }
     for (const draw of edgeDraws) paintEdge(draw);
-    for (const chip of massChips) {
-      const x = (chip.node.x ?? 0) + chip.node.w / 2 + 4;
-      const y = (chip.node.y ?? 0) - CLOUD_H / 2 - 4;
-      chip.g.setAttribute('transform', `translate(${x},${y})`);
-      // Метка корзины — над текстом чипа: под чипом и справа от него она
-      // попадала под foreignObject облачка соседа, и клик перехватывало оно.
-      chip.trash?.setAttribute(
-        'transform',
-        `translate(${x},${y - MASS_TRASH_OFFSET_Y})`,
-      );
-    }
   };
 
   // --- Симуляция -------------------------------------------------------------
@@ -761,12 +698,11 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   root.append(viewport);
 
   // Шапка: понятные показатели, каждый со своей подсказкой (задача 6811d5e7,
-  // п.6). «Соседей» — все прямые соседи; «скрыто массовых» — сумма чисел на
-  // чипах «+N» из того же плана, что и линии; «ещё не поместилось» — соседи
-  // сверх порога PERIPHERY_CAP. Механика и тексты — в mini-graph-model.
-  const stats = computeGraphStats(totalNeighbours, plan.hidden);
+  // п.6; новые счётчики — T1 608c9f2f). «Соседей» — уникальные мысли-соседи;
+  // «Скрыто мыслей» — уникальные мысли, скрытые свёрнутыми шариками (ноль не
+  // показывается). Числа считает модель от фактических рёбер, не от предела.
   const header = div('mini-graph-header');
-  for (const entry of graphStatEntries(stats)) {
+  for (const entry of graphStatEntries(model.stats)) {
     const stat = span(entry.text, 'mini-graph-header-stat');
     setTooltip(stat, entry.tooltip);
     header.append(stat);
@@ -843,23 +779,16 @@ function bindGraphZoomKeys(
   ]);
 }
 
+/**
+ * Клик по метке корзины помеченного ребра: диалог одной связи (восстановление
+ * или окончательное удаление). Общий диалог корзины нужен только для скрытых
+ * рёбер шарика — его подключит отрисовка шариков (T3).
+ */
 async function openTrashedLinkDialog(linkId: string): Promise<void> {
   const networkId = store.state.networkId;
   if (networkId === null) return;
   const { openLinkDeleteDialog } = await import('../trash.js');
   await openLinkDeleteDialog(networkId, linkId);
-}
-
-/**
- * Клик по метке корзины у массового чипа: скрытых рёбер в корзине может быть
- * несколько, поэтому открываем общий диалог корзины (там каждая связь —
- * отдельной строкой с восстановлением), а не диалог одного ребра.
- */
-async function openTrashDialogForNetwork(): Promise<void> {
-  const networkId = store.state.networkId;
-  if (networkId === null) return;
-  const { openTrashDialog } = await import('../trash.js');
-  await openTrashDialog(networkId);
 }
 
 async function focusLinkRef(id: string): Promise<void> {

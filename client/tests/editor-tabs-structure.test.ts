@@ -121,15 +121,18 @@ describe('вкладка «Граф» — мини-граф на всю высо
     const graphSrc = readText(SRC.graph);
     assert.ok(graphSrc.includes("registerTabContent('graph'"), 'graph tab content registered');
     assert.ok(graphSrc.includes('fillHeight: true'), 'mini-graph fills the tab');
-    // Резолв соседей до полных карточек переехал сюда из links-tab.
-    // С круга 4 ошибки 42a7c0a1 в том же батче резолвится ЦЕНТР (свежая
-    // подпись после чужого realtime-переименования), поэтому соседи занимают
-    // 99 слотов из 100.
+    // T1 608c9f2f: резолв больше не обрезается 99 соседями — центр и ВСЕ
+    // соседи резолвятся порциями по 100 до полного списка.
     assert.ok(
-      /etn\.thoughts\.resolve\(\s*networkId,\s*\[\s*ctx\.ownerId,\s*\.\.\.neighbours\.slice\(0,\s*(?:RESOLVE_BATCH|100)\s*-\s*1\)/.test(
-        graphSrc,
-      ),
-      'neighbours are batch-resolved in graph-tab',
+      /const ids = \[ctx\.ownerId, \.\.\.neighbours\.map\(\(nb\) => nb\.id\)\];/.test(graphSrc) &&
+        /resolveAllInBatches\(ids, RESOLVE_BATCH, \(batch\) =>\s*\n?\s*etn\.thoughts\.resolve\(networkId, \[\.\.\.batch\]\)/.test(
+          graphSrc,
+        ),
+      'center and all neighbours are batch-resolved in graph-tab',
+    );
+    assert.ok(
+      !/neighbours\.slice\(0,\s*(?:RESOLVE_BATCH|100)\s*-\s*1\)/.test(graphSrc),
+      'the old 99-neighbour slice is gone',
     );
   });
 

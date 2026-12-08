@@ -1,14 +1,15 @@
 /**
  * Editor tab «Граф» — мини-граф на всю высоту вкладки (d3-force/zoom/drag,
  * задача 8ab775d9, ADR «Локальный граф на d3-force/zoom/drag», приёмка
- * 0.8.1).
+ * 0.8.1; модель шариков и полная загрузка — T1 тех.проекта 32e63179,
+ * задача 608c9f2f).
  *
  * Содержимое прежней группы «Локальный граф» с вкладки «Связи» переехало
  * сюда целиком: центр = редактируемая мысль, вокруг — все прямые соседи
  * (структурные родители/потомки + типизированные связи в обе стороны).
- * Свёртку массовых связей (одна линия пары, остальные — числом в чипе «+N»)
- * считает чистая модель внутри `buildMiniGraph`. Граф строится при первом
- * открытии вкладки (ленивая активация панели редактора).
+ * Пределов наглядности нет: соседи дочитываются страницами до `total`, все
+ * связи мысли приходят из `links.listByThought`, а группировку по строкам
+ * свойств карточки считает чистая модель внутри `buildMiniGraph`.
  *
  * Здесь нет сворачиваемой группы: вкладка одна, мини-граф заполняет всё
  * доступное место (`fillHeight: true`).
@@ -27,15 +28,30 @@ import {
   type TabPaneLifecycle,
 } from './editor.js';
 import { buildMiniGraph, readMiniGraphView, type MiniGraphView } from './mini-graph.js';
-import { graphEventAffects } from './mini-graph-model.js';
+import {
+  collectAllPages,
+  flattenThoughtLinks,
+  graphEventAffects,
+  isLinkPropertyRow,
+  resolveAllInBatches,
+  type GraphPropertyRow,
+} from './mini-graph-model.js';
 import { t } from '../lib/i18n.js';
 
-/** Cap on the batched resolve call — server-side limit of `thoughts.resolve`. */
+/** Размер порции `thoughts.resolve` — серверный лимит 100 id за вызов. */
 const RESOLVE_BATCH = 100;
+/** Размер страницы `thoughts.neighborsPage` при полной загрузке соседей. */
+const NEIGHBOUR_PAGE = 200;
+/**
+ * Окно коалесценции пересборки по realtime-событиям, мс. Одно изменение
+ * свойства-связи приходит ДВУМЯ событиями (`property-value.*` и его проекция
+ * `link.*`) — панель должна пересобраться один раз, а не два.
+ */
+const RELOAD_COALESCE_MS = 50;
 
 /**
- * Состояние открытой панели «Граф» (одна на редактор): центр, снимок рёбер и
- * соседей для фильтра realtime-событий, перезагрузка и корень панели.
+ * Состояние открытой панели «Граф» (одна на редактор): центр, снимок рёбер,
+ * соседей и свойств для фильтра realtime-событий, перезагрузка и корень.
  * Заполняется после загрузки данных, сбрасывается при уничтожении панели.
  */
 interface GraphPaneState {
@@ -43,13 +59,13 @@ interface GraphPaneState {
   ownerId: string;
   linkIds: Set<string>;
   neighbourIds: Set<string>;
+  propertyIds: Set<string>;
   reload: () => void;
   /**
    * Номер текущей сборки панели. Своя мутация и её realtime-эхо дают ДВА
    * пересбора подряд; без счётчика устаревшая сборка дописывала свой граф
    * вторым телом (`host.replaceChildren` стоит ДО ожидания данных) — на
-   * панели оказывались два канваса, числа линий и чипов расходились
-   * (поймано GUI-сценарием круга 3).
+   * панели оказывались два канваса (поймано GUI-сценарием круга 3).
    */
   renderToken: number;
 }
@@ -62,6 +78,45 @@ let current: GraphPaneState | null = null;
  * без снимка пересборка сбрасывала бы вид в стартовый.
  */
 let savedView: { ownerId: string; view: MiniGraphView } | null = null;
+
+/**
+ * Свёрнутые шарики в памяти вкладки по `ownerId`: Set ключей
+ * `property_id|direction`. Пересборка панели и live-обновления его сохраняют,
+ * перезапуск приложения — нет (вид по умолчанию, ADR 7b4001a2). Toggle
+ * появится вместе с отрисовкой шариков (T3), модель уже принимает этот Set.
+ */
+const collapsedByOwner = new Map<string, Set<string>>();
+
+function collapsedKeysFor(ownerId: string): Set<string> {
+  let keys = collapsedByOwner.get(ownerId);
+  if (keys === undefined) {
+    keys = new Set();
+    collapsedByOwner.set(ownerId, keys);
+  }
+  return keys;
+}
+
+/** Отложенная коалесцированная пересборка текущей панели. */
+let pendingReload: { state: GraphPaneState; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** Схлопывает пачку realtime-событий в одну пересборку панели. */
+function scheduleReload(state: GraphPaneState): void {
+  if (pendingReload !== null && pendingReload.state === state) return;
+  if (pendingReload !== null) clearTimeout(pendingReload.timer);
+  const timer = setTimeout(() => {
+    if (pendingReload !== null && pendingReload.timer === timer) pendingReload = null;
+    state.reload();
+  }, RELOAD_COALESCE_MS);
+  pendingReload = { state, timer };
+}
+
+/** Снимает отложенную пересборку панели (панель уничтожена/пересобрана). */
+function cancelScheduledReload(state: GraphPaneState): void {
+  if (pendingReload !== null && pendingReload.state === state) {
+    clearTimeout(pendingReload.timer);
+    pendingReload = null;
+  }
+}
 
 let wired = false;
 
@@ -81,7 +136,8 @@ export function registerGraphTab(): void {
     const state = current;
     if (evt === null || state === null) return;
     if (!graphEventAffects(evt, state)) return;
-    state.reload();
+    // Пачка `property-value.*` + `link.*` — одна пересборка (T1 DoD).
+    scheduleReload(state);
   });
 }
 
@@ -102,11 +158,13 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
     ownerId: ctx.ownerId,
     linkIds: new Set(),
     neighbourIds: new Set(),
+    propertyIds: new Set(),
     reload: () => undefined,
     renderToken: 0,
   };
   const view = savedView !== null && savedView.ownerId === ctx.ownerId ? savedView.view : undefined;
   state.reload = () => {
+    cancelScheduledReload(state);
     if (!root.isConnected) {
       // Вкладка не показана: пересобирать отсоединённую панель некому, а кэш
       // с устаревшим снимком вернулся бы при переключении (блокер круга 4).
@@ -123,6 +181,7 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
   };
   current = state;
   lifecycle?.onDispose(() => {
+    cancelScheduledReload(state);
     if (current === state) current = null;
     const snapshot = readMiniGraphView(root);
     if (snapshot !== null) savedView = { ownerId: ctx.ownerId, view: snapshot };
@@ -147,9 +206,33 @@ async function renderGraph(
 }
 
 /**
+ * Все соседи мысли: обе стороны страницами до `total`. `thoughts.neighbors`
+ * с limit 200 молча обрезал хвост при 500 связях — скрытого предела больше
+ * нет. Дубли между родителями и потомками схлопываются по id.
+ */
+async function loadNeighbours(
+  networkId: string,
+  ownerId: string,
+): Promise<Array<{ id: string; title: string }>> {
+  const byId = new Map<string, string>();
+  for (const dir of ['parents', 'children'] as const) {
+    const items = await collectAllPages(
+      (offset, limit) => etn.thoughts.neighborsPage(networkId, ownerId, dir, limit, offset),
+      NEIGHBOUR_PAGE,
+    );
+    for (const item of items) {
+      if (item.id === ownerId || byId.has(item.id)) continue;
+      byId.set(item.id, item.title);
+    }
+  }
+  return [...byId].map(([id, title]) => ({ id, title }));
+}
+
+/**
  * Тело вкладки: стягивает всех прямых соседей мысли (структурные
- * «Родители»/«Потомки» + типизированные связи в обе стороны) и рисует
- * мини-канвас, занимающий всю высоту родителя.
+ * «Родители»/«Потомки» + типизированные связи в обе стороны), строки
+ * свойств карточки центра и полный список связей; рисует мини-канвас,
+ * занимающий всю высоту родителя.
  */
 async function buildGraphBody(
   ctx: EditorContext,
@@ -168,59 +251,62 @@ async function buildGraphBody(
   root.style.minHeight = '0';
   state.linkIds.clear();
   state.neighbourIds.clear();
+  state.propertyIds.clear();
   if (ctx.thought === null) {
     root.append(el('p', 'muted', t('graphTab.graphUnavailableThoughtMoreZagruzhaetsya')));
     return root;
   }
-  // Параллельно: соседи (оба направления), полный список связей мысли (для
-  // подписей/направления/оформления рёбер), сама мысль (уже есть в `ctx.thought`).
+  // Параллельно: соседи (обе стороны до total), полный список связей мысли,
+  // строки свойств карточки центра (имена шариков = `property_name`) и сама
+  // мысль (уже есть в `ctx.thought`).
   //
   // НЕЗАВИСИМОСТЬ ОТ ОТБОРОВ (задача 6811d5e7, п.5): граф показывает все связи
-  // мысли ВСЕГДА. Источник — собственные запросы этой вкладки:
-  //  - `thoughts.neighbors` (родители/потомки) и `links.listByThought` (все
-  //    типизированные и нетипизированные рёбра обеих сторон) без фильтра типов
-  //    связей и без `type_id` — отбор карты мыслей (фильтр типов связей на
-  //    карте и прочие её условия) сюда не передаётся и не должен передаваться.
+  // мысли ВСЕГДА. Источник — собственные запросы этой вкладки без фильтра
+  // типов связей и без `type_id` — отбор карты мыслей (фильтр типов связей на
+  // карте и прочие её условия) сюда не передаётся и не должен передаваться.
   const neighbours: Array<{ id: string; title: string }> = [];
   let links: Link[] = [];
+  const propertyRows: GraphPropertyRow[] = [];
   try {
-    const [parents, children, grouped] = await Promise.all([
-      etn.thoughts.neighbors(networkId, ctx.ownerId, 'parents', 200),
-      etn.thoughts.neighbors(networkId, ctx.ownerId, 'children', 200),
+    const [loadedNeighbours, grouped, values] = await Promise.all([
+      loadNeighbours(networkId, ctx.ownerId),
       etn.links.listByThought(networkId, ctx.ownerId, true),
+      etn.properties.get(networkId, 'thought', ctx.ownerId),
     ]);
-    const seen = new Set<string>();
-    const all = [...parents, ...children];
-    for (const item of all) {
-      if (item.id !== ctx.ownerId && !seen.has(item.id)) {
-        seen.add(item.id);
-        neighbours.push({ id: item.id, title: item.title });
-      }
+    neighbours.push(...loadedNeighbours);
+    links = flattenThoughtLinks(grouped);
+    for (const value of values) {
+      if (!isLinkPropertyRow(value)) continue;
+      propertyRows.push({
+        property_id: value.property_id,
+        property_name: value.property_name,
+        direction: value.direction,
+        link_type_id: value.link_type_id,
+        values: value.values.map((item) => ({ link_id: item.link_id })),
+      });
     }
-    // Группы «связи по типу» и нетипизированные пары несут связь вложенной
-    // (`{ link, target_thought }`) — разворачиваем её; направление и тип берём
-    // у самой связи, а не у обёртки (задача 6811d5e7, п.1/3/4).
-    links = [
-      ...grouped.by_type.flatMap((g) => g.items.map((i) => i.link)),
-      ...grouped.untyped_parents.map((u) => u.link),
-      ...grouped.untyped_children.map((u) => u.link),
-    ];
-    // Снимок для фильтра realtime-событий: событие о посторонней связи или
-    // посторонней мысли не должно пересобирать открытый граф. Пишет только
-    // актуальная сборка: устаревшая (её тело уже не попадёт в DOM) не должна
-    // подменить снимок свежей.
+    // Соседи по полному списку связей: ребро не должно остаться без пилюли,
+    // даже если страница соседей почему-то его не вернула (рассинхрон/корзина).
+    const known = new Set(neighbours.map((item) => item.id));
+    for (const link of links) {
+      const otherId = link.source_id === ctx.ownerId ? link.target_id : link.source_id;
+      if (otherId === ctx.ownerId || known.has(otherId)) continue;
+      known.add(otherId);
+      neighbours.push({ id: otherId, title: '' });
+    }
+    // Снимок для фильтра realtime-событий: событие о посторонней связи,
+    // посторонней мысли или постороннем свойстве не должно пересобирать
+    // открытый граф. Пишет только актуальная сборка: устаревшая (её тело уже
+    // не попадёт в DOM) не должна подменить снимок свежей.
     if (state.renderToken === token) {
       for (const link of links) state.linkIds.add(link.id);
       for (const nb of neighbours) state.neighbourIds.add(nb.id);
+      for (const row of propertyRows) state.propertyIds.add(row.property_id);
     }
   } catch (err) {
     root.append(el('p', 'muted', t('graphTab.notSucceededLoadGraph', errText(err))));
     return root;
   }
-
-  // План рёбер (одна линия на пару, скрытые массовые — в чипы «+N» и счётчик
-  // шапки) строит чистая модель внутри buildMiniGraph: там же, где рисуются
-  // линии, поэтому числа на чипах и счётчике не могут разойтись с DOM.
 
   if (neighbours.length === 0) {
     root.append(el('p', 'muted', t('graphTab.uThoughtNoPryamyhLinks')));
@@ -228,15 +314,13 @@ async function buildGraphBody(
   }
 
   // Соседи для мини-графа — полными карточками (значок/цвета/шрифт/пометки,
-  // приёмка 0.8.1 «облачка как везде»): батч-резолв; неудача — нейтральная
-  // карточка из id/title. Сервер отдаёт только собственные поля мысли
-  // (`null`, если значение задано на типе), поэтому вид типа разрешает сам
-  // мини-граф общими хелперами канваса — руками здесь ничего не достраиваем.
+  // приёмка 0.8.1 «облачка как везде»): резолв порциями ≤100 до полного
+  // списка; при сотнях соседей нейтральных пилюль не остаётся. Неудача
+  // резолва — сообщение об ошибке, а не молчаливое усечение (T3 DoD).
   //
-  // Центр резолвится В ТОМ ЖЕ батче: `ctx.thought` — снимок момента открытия
+  // Центр резолвится В ТОМ ЖЕ наборе: `ctx.thought` — снимок момента открытия
   // редактора, поэтому после realtime-переименования из другого клиента
-  // пересборка нарисовала бы старую подпись (замечание 1 круга 4). Лимит
-  // сервера — 100 id за вызов, центр занимает первый слот, соседи — 99.
+  // пересборка нарисовала бы старую подпись (замечание 1 круга 4).
   let centerRef: ThoughtRef = ctx.thought;
   let graphRefs: ThoughtRef[] = neighbours.map((nb) => ({
     id: nb.id,
@@ -256,15 +340,16 @@ async function buildGraphBody(
     font_strike: null,
   }));
   try {
-    const resolved = await etn.thoughts.resolve(networkId, [
-      ctx.ownerId,
-      ...neighbours.slice(0, RESOLVE_BATCH - 1).map((nb) => nb.id),
-    ]);
+    const ids = [ctx.ownerId, ...neighbours.map((nb) => nb.id)];
+    const resolved = await resolveAllInBatches(ids, RESOLVE_BATCH, (batch) =>
+      etn.thoughts.resolve(networkId, [...batch]),
+    );
     const byId = new Map(resolved.map((r) => [r.id, r]));
     graphRefs = graphRefs.map((r) => byId.get(r.id) ?? r);
     centerRef = byId.get(ctx.ownerId) ?? centerRef;
-  } catch {
-    // Оффлайн-мигание — граф рисуется с нейтральными пилюлями.
+  } catch (err) {
+    root.append(el('p', 'muted', t('graphTab.notSucceededLoadGraph', errText(err))));
+    return root;
   }
 
   root.append(
@@ -272,6 +357,8 @@ async function buildGraphBody(
       thought: centerRef,
       neighbours: graphRefs,
       links,
+      propertyRows,
+      collapsedKeys: collapsedKeysFor(ctx.ownerId),
       fillHeight: true,
       ...(view !== undefined ? { view } : {}),
     }),

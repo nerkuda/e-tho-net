@@ -381,13 +381,6 @@
   overflow: visible;
 }
 
-/* Метка корзины у массового чипа «+N»: в скрытой части пары есть помеченные
-   рёбра (ошибка 42a7c0a1, круг 2). Размер — foreignObject (18 px), вид —
-   общий `.link-trash-badge`; клик открывает корзину (восстановление). */
-.mini-graph-mass-trash {
-  overflow: visible;
-}
-
 .mini-node {
   cursor: pointer;
 }
@@ -415,10 +408,6 @@
 .mini-node.edge-hi .mini-node-cloud {
   border-color: var(--warn);
   border-width: 2px;
-}
-.mini-graph-mass-chip text {
-  font-size: 10px;
-  fill: var(--text-dim);
 }
 .mini-graph-hint {
   font-size: 11px;

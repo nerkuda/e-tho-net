@@ -1,20 +1,34 @@
 /**
- * Чистая модель локального графа редактора (вкладка «Граф», задача 6811d5e7).
+ * Чистая модель локального графа редактора (вкладка «Граф», задача 6811d5e7;
+ * модель шариков по свойствам — T1 тех.проекта 32e63179, задача 608c9f2f).
  *
- * Здесь нет ни DOM, ни d3 — только разбор рёбер, оформление и показатели.
+ * Здесь нет ни DOM, ни d3 — только группировка рёбер, оформление и показатели.
  * Вынесено отдельно от `mini-graph.ts` (который тянет d3-selection и требует
- * живого DOM), чтобы правила «направление стрелки/тултипа», «оформление линии»
- * и «счётчики шапки» проверялись обычными юнит-тестами без DOM-шима.
+ * живого DOM), чтобы правила группировки и счётчиков проверялись обычными
+ * юнит-тестами без DOM-шима.
  *
  * Единственный источник этих правил — спецификация «Вкладка «Граф» редактора»
- * (мысль 9a23c3b1) и решение пользователя в задаче 6811d5e7.
+ * (мысль 9a23c3b1), требование R1 (be3371e9) и ADR «Шарик мини-графа — узел-
+ * группа свойства центра» (7b4001a2).
+ *
+ * Группировка: единица — строка свойства-связи карточки центра
+ * (`property_id` + `direction`), а не тип связи. Шарик — строка с двумя и
+ * более ЖИВЫМИ связями; одна живая связь — одиночная линия с подписью
+ * стороны. Структурные строки (`link_type_id = null`, «Родители»/«Потомки»)
+ * не сворачиваются никогда. Рёбра, не попавшие ни в одну строку (рассинхрон
+ * карточки и списка связей), образуют fallback-группу по
+ * (`link_type_id`, `direction`) — ребро не теряется.
+ *
+ * Инвариант: каждое ребро мысли — либо одиночная линия, либо внутри ровно
+ * одной группы (шарика/структурной строки/fallback). Свёрнутость считается
+ * здесь же: свёрнутый шарик «скрывает» только те мысли, которые не видны ни
+ * через одну развёрнутую группу.
  */
 
-import type { Link, LinkStyle, LinkType } from '@etn/shared';
+import type { Link, LinkStyle, LinkType, ThoughtLinksGrouped } from '@etn/shared';
 
-import { tp } from '../lib/i18n.js';
-import { LINK_STYLE_DEFAULTS, resolveLinkTypeVisual } from '../lib/type-tree.js';
 import { t } from '../lib/i18n.js';
+import { LINK_STYLE_DEFAULTS, resolveLinkTypeVisual } from '../lib/type-tree.js';
 
 /**
  * Слово вместо имени типа связи, когда тип не задан (п.3 задачи).
@@ -23,22 +37,6 @@ import { t } from '../lib/i18n.js';
 export function untypedLinkLabel(): string {
   return t('clipboard.link');
 }
-
-/** Порог «массовости» пары (тип, сосед): избыточные рёбра прячутся за «+N». */
-export const MASS_LINK_THRESHOLD = 10;
-
-/** Где в клиенте живёт полный список прямых связей мысли (вкладка редактора). */
-export function linksTabTitle(): string {
-  return t('editor.title.properties');
-}
-
-/** Согласованная форма «связь/связи/связей» для числа скрытых рёбер. */
-function linksWord(n: number): string {
-  return tp('plurals.link', n);
-}
-
-/** Сколько соседей рисуется пилюлями; остальные — за счётчиком «не поместилось». */
-export const PERIPHERY_CAP = 40;
 
 /**
  * Ребро, ориентированное по ФАКТИЧЕСКОМУ направлению связи (source → target),
@@ -241,216 +239,577 @@ export function neutralEdgeVisual(): EdgeVisual {
   };
 }
 
-/** Сторона пары относительно центральной мысли: центр — источник или цель. */
-export type MassSide = 'out' | 'in';
+// ---------------------------------------------------------------------------
+// Модель шариков по свойствам карточки центра (T1, задача 608c9f2f)
+// ---------------------------------------------------------------------------
+
+/** Сторона связи относительно центральной мысли: центр — источник или цель. */
+export type GraphSide = 'out' | 'in';
 
 /**
- * Скрытые рёбра одной СТОРОНЫ массовой пары (тип связи, сосед). Пара свёртки
- * — без стороны: порог считается по сумме обеих сторон, а линия-представитель
- * рисуется на каждую присутствующую сторону (встречные рёбра, 6452c840).
+ * Строка свойства-связи карточки центра — подмножество `LinkPropertyValues`
+ * (`GET /thoughts/:id/properties`). Берём только поля, от которых зависит
+ * группировка; `values[].link_id` связывает живое ребро со строкой.
  */
-export interface MassPair {
-  /** Имя типа связи в направлении стороны (``name_forward`` для `out`,
-   *  ``name_reverse`` для `in`; «связь» у ребра без типа). */
+export interface GraphPropertyRow {
+  property_id: string;
+  property_name: string;
+  direction: GraphSide;
+  link_type_id: string | null;
+  values: readonly { link_id: string }[];
+}
+
+/** Сосед мысли — строка страницы `thoughts.neighborsPage`. */
+export interface GraphNeighbour {
+  id: string;
+  title?: string;
+}
+
+/**
+ * Вид группы веера: шарик свойства (`ball`), одиночная строка (`single`) или
+ * структурная строка «Родители»/«Потомки» (`structural`). Fallback-группа по
+ * типу связи получает `ball`/`single` по тому же порогу и флаг `fallback`.
+ */
+export type MiniGraphGroupKind = 'ball' | 'single' | 'structural';
+
+/** Одна группа веера — всё, что нужно раскладке (T2) и отрисовке (T3). */
+export interface MiniGraphGroup {
+  /**
+   * Ключ свёрнутости: `property_id|direction` у строки карточки; у
+   * fallback-группы — `type:<link_type_id>|direction` (property_id у неё нет).
+   */
+  key: string;
+  kind: MiniGraphGroupKind;
+  /** Подпись шарика/одиночной линии (с стороной при совпадении); у structural — имя строки. */
   label: string;
-  /** Сторона пары: центр — источник (`out`) или цель (`in`). */
-  side: MassSide;
-  /** Сколько рёбер стороны скрыто (одно ребро стороны остаётся линией). */
-  hidden: number;
-  /** Сколько из скрытых рёбер стороны помечено на удаление (корзина). */
-  trashed: number;
-}
-
-/** Скрытые массовые рёбра одного соседа — содержимое чипа «+N». */
-export interface MassInfo {
-  /** Всего скрыто у соседа — число на чипе и вклад в счётчик шапки. */
-  hidden: number;
-  /** Имена типов скрытых пар (через запятую) — короткая подпись чипа. */
-  label: string;
-  /** Разбивка по парам — точная подсказка «тип и число». */
-  pairs: MassPair[];
-  /** Сколько скрытых рёбер в корзине (пометка в подсказке чипа). */
-  trashed: number;
-}
-
-/** План рёбер мини-графа: что рисуем линиями и что показываем числом. */
-export interface GraphEdgePlan {
-  /** id связей, у которых есть нарисованная линия: по одной на пару. */
-  drawnIds: ReadonlySet<string>;
-  /** Скрытые массовые рёбра по id соседа — чипы «+N». */
-  massByNeighbour: ReadonlyMap<string, MassInfo>;
-  /** Всего скрыто массовых (сумма чисел на чипах) — счётчик шапки. */
-  hidden: number;
-}
-
-/** Накопитель рёбер одной пары (тип связи, сосед) при построении плана. */
-interface PairGroup {
-  otherId: string;
-  type: LinkType | undefined;
+  direction: GraphSide;
+  propertyId: string | null;
+  propertyName: string | null;
+  linkTypeId: string | null;
+  /** `true` — ребро не нашлось ни в одной строке карточки (рассинхрон). */
+  fallback: boolean;
+  /** Шарик свёрнут (только для `kind: 'ball'`). */
+  collapsed: boolean;
+  /** Все рёбра группы, включая помеченные на удаление и неактивные. */
   links: Link[];
+  /** Уникальные мысли группы в порядке первого появления. */
+  thoughtIds: string[];
+  /** Живых рёбер (не помечено на удаление) — порог шарика. */
+  liveLinks: number;
+  /** Рёбер в корзине. */
+  trashedLinks: number;
+  /** Мысли, которые этот свёрнутый шарик реально скрывает (без видимых в других группах). */
+  hiddenThoughtIds: string[];
 }
 
-/**
- * Строит план рёбер мини-графа для НАРИСОВАННЫХ соседей: какие связи
- * получают линию, а какие видны только числом в чипе «+N».
- *
- * Пара свёртки — (тип связи, сосед), БЕЗ стороны: порог
- * {@link MASS_LINK_THRESHOLD} считается по сумме рёбер обеих сторон (спека
- * «Вкладка «Граф» редактора», 9a23c3b1). В массовой паре рисуется не более
- * ОДНОЙ линии на каждую присутствующую сторону — так сохраняется требование
- * ошибки 6452c840 о встречных рёбрах (две параллельные линии со своими
- * стрелками и подписями), но повторные рёбра стороны не превращаются в
- * десяток наложенных линий. Примеры: 12 исходящих — 1 линия и 11 скрытых;
- * 5 исходящих + 5 входящих — 2 линии и 8 скрытых; 12 исходящих + 5 входящих —
- * 2 линии и 15 скрытых. Ниже порога рисуются все рёбра, как раньше.
- *
- * `visibleNeighbourIds` ограничивает план нарисованными соседями: массовые
- * рёбра соседа за `PERIPHERY_CAP` не имеют чипа, поэтому не должны попадать
- * ни в число скрытых, ни в счётчик шапки — иначе сумма линий и чипов не
- * сходится с фактическим числом рёбер.
- *
- * Представитель стороны — живое ребро, если оно есть: помеченное на удаление
- * ребро не должно «приглушать» линию, за которой стоят живые связи. Скрытые
- * рёбра в корзине считаются и попадают в подсказку чипа; путь к их
- * восстановлению — метка корзины у чипа (общий диалог корзины).
- */
-export function planGraphEdges(
-  links: readonly Link[],
-  centerId: string,
-  visibleNeighbourIds: readonly string[],
-  linkTypes: readonly LinkType[],
-  threshold: number = MASS_LINK_THRESHOLD,
-): GraphEdgePlan {
-  const visible = new Set(visibleNeighbourIds);
-  const groups = new Map<string, PairGroup>();
-  for (const link of links) {
-    const fromCenter = link.source_id === centerId;
-    const toCenter = link.target_id === centerId;
-    if (!fromCenter && !toCenter) continue;
-    const otherId = fromCenter ? link.target_id : link.source_id;
-    if (otherId === centerId || !visible.has(otherId)) continue;
-    const key = `${link.type_id ?? ''}|${otherId}`;
-    let group = groups.get(key);
-    if (group === undefined) {
-      group = {
-        otherId,
-        type:
-          link.type_id === null ? undefined : linkTypes.find((t) => t.id === link.type_id),
-        links: [],
-      };
-      groups.set(key, group);
-    }
-    group.links.push(link);
-  }
-
-  const drawnIds = new Set<string>();
-  const massByNeighbour = new Map<string, MassInfo>();
-  let hidden = 0;
-  for (const group of groups.values()) {
-    if (group.links.length < threshold) {
-      for (const link of group.links) drawnIds.add(link.id);
-      continue;
-    }
-    // Массовая пара: по одной линии-представителю на каждую сторону, которая
-    // в паре присутствует. Встречные рёбра (6452c840) остаются видимыми, а
-    // повторные рёбра стороны — только числом в чипе.
-    const sides = new Map<MassSide, Link[]>();
-    for (const link of group.links) {
-      const side: MassSide = link.source_id === centerId ? 'out' : 'in';
-      const list = sides.get(side);
-      if (list === undefined) sides.set(side, [link]);
-      else list.push(link);
-    }
-    let info = massByNeighbour.get(group.otherId);
-    for (const [side, sideLinks] of sides) {
-      const representative = sideLinks.find((link) => !isTrashedEdge(link)) ?? sideLinks[0]!;
-      drawnIds.add(representative.id);
-      const hiddenLinks = sideLinks.filter((link) => link !== representative);
-      if (hiddenLinks.length === 0) continue;
-      const trashed = hiddenLinks.filter((link) => isTrashedEdge(link)).length;
-      hidden += hiddenLinks.length;
-      if (info === undefined) {
-        info = { hidden: 0, label: '', pairs: [], trashed: 0 };
-        massByNeighbour.set(group.otherId, info);
-      }
-      info.hidden += hiddenLinks.length;
-      info.trashed += trashed;
-      const typeName = edgeTypeName(group.type, side === 'out');
-      info.pairs.push({
-        label: typeName === '' ? untypedLinkLabel() : typeName,
-        side,
-        hidden: hiddenLinks.length,
-        trashed,
-      });
-    }
-  }
-  for (const info of massByNeighbour.values()) {
-    info.label = [...new Set(info.pairs.map((pair) => pair.label))].join(', ');
-  }
-  return { drawnIds, massByNeighbour, hidden };
-}
-
-/** Перечень «тип: N» по сторонам пары; сторону печатаем, когда метки совпали. */
-function massPairList(pairs: readonly MassPair[]): string {
-  const sameLabel = new Set(pairs.map((pair) => pair.label)).size !== pairs.length;
-  return pairs
-    .map((pair) => {
-      // У симметричного имени типа (и у ребра без типа) прямое и обратное имена
-      // совпадают — без пометки стороны две встречные записи неразличимы.
-      const label = sameLabel
-        ? `${pair.label} (${pair.side === 'out' ? t('miniGraph.outgoing') : t('miniGraph.incoming')})`
-        : pair.label;
-      return `${label}: ${pair.hidden}`;
-    })
-    .join('; ');
-}
-
-/**
- * Подсказка чипа «+N»: тип/сторона и число скрытых связей, корзина, где
- * полный список. Полный список ЖИВЫХ прямых связей живёт на вкладке
- * «Свойства» (свойства-связи; вкладки «Связи» в клиенте нет — 42a7c0a1,
- * круг 2). Помеченные на удаление рёбра из значений свойства не приходят,
- * поэтому при непустой корзине подсказка честно говорит «живых», а путь к
- * помеченным — корзина через метку у чипа.
- */
-export function massChipTooltip(mass: MassInfo): string {
-  const only = mass.pairs.length === 1 ? mass.pairs[0]! : null;
-  const details =
-    only !== null ? t('miniGraph.more', [only.label, only.hidden, linksWord(only.hidden)]) : massPairList(mass.pairs);
-  const trashed =
-    mass.trashed > 0
-      ? t('miniGraph.inTrashMetkaTrashChipaVosstanovlenie', mass.trashed)
-      : '';
-  const liveWord = mass.trashed > 0 ? t('miniGraph.zhivyhLinks') : '';
-  return t('miniGraph.polnyyListVkladke', [details, trashed, liveWord, linksTabTitle()]);
+/** Одиночная линия графа: ребро вне шарика. */
+export interface MiniGraphLine {
+  /** Ключ группы, которой принадлежит линия (строка карточки/структурная/fallback). */
+  groupKey: string;
+  link: Link;
+  /** Мысль на другом конце ребра. */
+  thoughtId: string;
+  /** Подпись стороны на линии; у структурной линии пустая. */
+  label: string;
+  direction: GraphSide;
 }
 
 /** Показатели шапки графа. */
 export interface GraphStats {
-  /** Всего прямых соседей мысли. */
-  total: number;
-  /** Сколько соседей нарисовано пилюлями. */
-  visible: number;
-  /** Сколько рёбер скрыто как массовые (за чипами «+N»). */
-  massHidden: number;
-  /** Сколько соседей не поместилось за порогом {@link PERIPHERY_CAP}. */
-  peripheryHidden: number;
+  /** Уникальные мысли-соседи (все прямые связи обеих сторон). */
+  neighbours: number;
+  /** Уникальные мысли, скрытые свёрнутыми шариками (0 — счётчик не показывается). */
+  hiddenThoughts: number;
 }
 
-/** Сводит счётчики шапки в одну структуру. */
-export function computeGraphStats(total: number, massHidden: number): GraphStats {
-  const visible = Math.min(total, PERIPHERY_CAP);
-  return { total, visible, massHidden, peripheryHidden: total - visible };
+/** Покрытие рёбер моделью — проверяемый инвариант «ни одно ребро не потеряно». */
+export interface MiniGraphCoverage {
+  /** Сколько рёбер мысли пришло во входе (без self-loop — их сервер не создаёт). */
+  total: number;
+  /** Сколько рёбер разложено по группам. */
+  placed: number;
+  /** id рёбер, не попавших ни в одну группу. */
+  missing: string[];
+  /** id рёбер, попавших более чем в одну группу. */
+  duplicates: string[];
+  ok: boolean;
+}
+
+/** Вход чистой модели: строки карточки + соседи + все связи мысли + свёрнутость. */
+export interface MiniGraphInput {
+  centerId: string;
+  /**
+   * Строки свойств карточки центра в порядке карточки. Уже отфильтрованы
+   * `isLinkPropertyRow` (панель отсеивает скалярные свойства при чтении
+   * карточки); модель повторно не фильтрует — иначе терялись бы строки,
+   * переданные без служебного `value_type`.
+   */
+  properties: readonly GraphPropertyRow[];
+  /** Соседи из `thoughts.neighborsPage` (родители + потомки, без дублей). */
+  neighbours: readonly GraphNeighbour[];
+  /** Все связи мысли из `links.listByThought` (живые, корзина, неактивные). */
+  links: readonly Link[];
+  /** Типы связей — для fallback-подписей. */
+  linkTypes: readonly LinkType[];
+  /** Ключи свёрнутых шариков (в памяти вкладки по владельцу). */
+  collapsed?: ReadonlySet<string>;
+}
+
+/** Результат модели: группы веера, одиночные линии, счётчики и покрытие. */
+export interface MiniGraphModel {
+  centerId: string;
+  /**
+   * Группы в порядке веера: строки свойств карточки (неструктурные) в порядке
+   * карточки, затем структурные строки и fallback-группы. Раскладка T2
+   * сохраняет этот порядок.
+   */
+  groups: MiniGraphGroup[];
+  /** Шарики (строки с 2+ живыми связями) — узел-группа свойства. */
+  balls: MiniGraphGroup[];
+  /** Структурные строки — всегда развёрнуты, каждая мысль отдельно. */
+  structural: MiniGraphGroup[];
+  /** Одиночные связи по элементам (label — имя стороны, у structural пусто). */
+  lines: MiniGraphLine[];
+  /** Ключи существующих свёрнутых шариков (эхо входа, пересечённое с моделью). */
+  collapsedKeys: string[];
+  /** Все уникальные мысли-соседи модели. */
+  thoughtIds: string[];
+  stats: GraphStats;
+  coverage: MiniGraphCoverage;
+}
+
+/** Сторона ребра относительно центра. */
+function sideOf(link: Link, centerId: string): GraphSide {
+  return link.source_id === centerId ? 'out' : 'in';
+}
+
+/** Мысль на другом конце ребра от центра. */
+function otherThoughtId(link: Link, centerId: string): string {
+  return link.source_id === centerId ? link.target_id : link.source_id;
+}
+
+/** Ключ пары «тип связи + сторона» — общий для строк и fallback-групп. */
+function pairKey(linkTypeId: string | null, direction: GraphSide): string {
+  return `${linkTypeId ?? ''}|${direction}`;
+}
+
+/** Строка `properties.get` — свойство-связь с массивом живых рёбер. */
+export function isLinkPropertyRow(
+  value: unknown,
+): value is GraphPropertyRow & { values: readonly { link_id: string }[] } {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Record<string, unknown>;
+  if (row['value_type'] !== 'link') return false;
+  if (row['direction'] !== 'out' && row['direction'] !== 'in') return false;
+  return Array.isArray(row['values']);
+}
+
+/** Имя стороны типа связи; `''` — тип не найден/не задан. */
+function typeSideLabel(
+  typeById: ReadonlyMap<string, LinkType>,
+  linkTypeId: string | null,
+  direction: GraphSide,
+): string {
+  if (linkTypeId === null) return '';
+  const type = typeById.get(linkTypeId);
+  return type === undefined ? '' : edgeTypeName(type, direction === 'out');
+}
+
+/** Черновик группы до разрешения коллизий подписей и свёрнутости. */
+interface DraftGroup {
+  key: string;
+  kind: MiniGraphGroupKind;
+  labelBase: string;
+  direction: GraphSide;
+  propertyId: string | null;
+  propertyName: string | null;
+  linkTypeId: string | null;
+  fallback: boolean;
+  links: Link[];
+  thoughtIds: string[];
+  liveLinks: number;
+  trashedLinks: number;
+}
+
+/** Собирает уникальные мысли группы в порядке рёбер. */
+function thoughtIdsOf(links: readonly Link[], centerId: string): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const link of links) {
+    const id = otherThoughtId(link, centerId);
+    if (id === centerId || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+/** Досоздаёт черновик группы по строке карточки или fallback-паре. */
+function draftOf(
+  key: string,
+  kind: MiniGraphGroupKind,
+  labelBase: string,
+  direction: GraphSide,
+  links: readonly Link[],
+  centerId: string,
+  extra: {
+    propertyId: string | null;
+    propertyName: string | null;
+    linkTypeId: string | null;
+    fallback: boolean;
+  },
+): DraftGroup {
+  return {
+    key,
+    kind,
+    labelBase,
+    direction,
+    propertyId: extra.propertyId,
+    propertyName: extra.propertyName,
+    linkTypeId: extra.linkTypeId,
+    fallback: extra.fallback,
+    links: [...links],
+    thoughtIds: thoughtIdsOf(links, centerId),
+    liveLinks: links.filter((link) => !isTrashedEdge(link)).length,
+    trashedLinks: links.filter((link) => isTrashedEdge(link)).length,
+  };
+}
+
+/**
+ * Строит модель шариков по строкам свойств карточки центра.
+ *
+ * Порядок групп: неструктурные строки карточки в порядке входа, затем
+ * структурные строки (тоже в порядке карточки), затем fallback-группы в
+ * порядке появления рёбер — так раскладка T2 повторяет карточку и не
+ * «прыгает» между пересборками.
+ */
+export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
+  const centerId = input.centerId;
+  const typeById = new Map(input.linkTypes.map((type) => [type.id, type]));
+  const incident = input.links.filter(
+    (link) => link.source_id === centerId || link.target_id === centerId,
+  );
+  const byLinkId = new Map(incident.map((link) => [link.id, link]));
+  // Строки карточки приходят уже проверенными `isLinkPropertyRow` (graph-tab):
+  // повторная фильтрация здесь отвергала бы строки без служебного
+  // `value_type` и молча переводила их рёбра в fallback.
+  const rows = input.properties;
+
+  // 1. Живые рёбра — по link_id из значений строк карточки (порядок карточки).
+  const rowLinks: Link[][] = rows.map(() => []);
+  const assigned = new Set<string>();
+  rows.forEach((row, index) => {
+    for (const value of row.values) {
+      const link = byLinkId.get(value.link_id);
+      if (link === undefined || assigned.has(link.id)) continue;
+      assigned.add(link.id);
+      rowLinks[index]!.push(link);
+    }
+  });
+
+  // 2. Рёбра корзины и неактивные не приходят в значениях свойства
+  // (сервер отдаёт только active = 1 AND marked_for_deletion = 0), но граф их
+  // показывает. Достаиваем их к строке по уникальной паре (тип связи, сторона)
+  // — так метка корзины остаётся у своего свойства и может попасть в шарик.
+  const rowByPair = new Map<string, number>();
+  rows.forEach((row, index) => {
+    const key = pairKey(row.link_type_id, row.direction);
+    if (!rowByPair.has(key)) rowByPair.set(key, index);
+  });
+  for (const link of incident) {
+    if (assigned.has(link.id)) continue;
+    const index = rowByPair.get(pairKey(link.type_id, sideOf(link, centerId)));
+    if (index === undefined) continue;
+    assigned.add(link.id);
+    rowLinks[index]!.push(link);
+  }
+
+  // 3. Остаток (рассинхрон карточки и связей) — fallback по (тип, сторона).
+  const fallbackLinks = new Map<string, Link[]>();
+  const fallbackOrder: string[] = [];
+  for (const link of incident) {
+    if (assigned.has(link.id)) continue;
+    const key = pairKey(link.type_id, sideOf(link, centerId));
+    const list = fallbackLinks.get(key);
+    if (list === undefined) {
+      fallbackLinks.set(key, [link]);
+      fallbackOrder.push(key);
+    } else {
+      list.push(link);
+    }
+  }
+
+  // 4. Черновики групп: сначала строки свойств (неструктурные, затем
+  // структурные), потом fallback — в детерминированном порядке.
+  const drafts: DraftGroup[] = [];
+  const orderedRows = [
+    ...rows.map((row, index) => ({ row, index })).filter(({ row }) => row.link_type_id !== null),
+    ...rows.map((row, index) => ({ row, index })).filter(({ row }) => row.link_type_id === null),
+  ];
+  for (const { row, index } of orderedRows) {
+    const links = rowLinks[index]!;
+    if (links.length === 0) continue;
+    const structural = row.link_type_id === null;
+    const key = `${row.property_id}|${row.direction}`;
+    const liveLinks = links.filter((link) => !isTrashedEdge(link)).length;
+    const labelBase =
+      row.property_name.trim() !== ''
+        ? row.property_name.trim()
+        : typeSideLabel(typeById, row.link_type_id, row.direction) || untypedLinkLabel();
+    drafts.push(
+      draftOf(
+        key,
+        structural ? 'structural' : liveLinks >= 2 ? 'ball' : 'single',
+        labelBase,
+        row.direction,
+        links,
+        centerId,
+        {
+          propertyId: row.property_id,
+          propertyName: row.property_name,
+          linkTypeId: row.link_type_id,
+          fallback: false,
+        },
+      ),
+    );
+  }
+  for (const key of fallbackOrder) {
+    const links = fallbackLinks.get(key)!;
+    const [linkTypeRaw, directionRaw] = key.split('|');
+    const linkTypeId = linkTypeRaw === '' ? null : linkTypeRaw!;
+    const direction: GraphSide = directionRaw === 'in' ? 'in' : 'out';
+    const liveLinks = links.filter((link) => !isTrashedEdge(link)).length;
+    const labelBase = typeSideLabel(typeById, linkTypeId, direction) || untypedLinkLabel();
+    drafts.push(
+      draftOf(
+        `type:${linkTypeId ?? ''}|${direction}`,
+        liveLinks >= 2 ? 'ball' : 'single',
+        labelBase,
+        direction,
+        links,
+        centerId,
+        {
+          propertyId: null,
+          propertyName: null,
+          linkTypeId,
+          fallback: true,
+        },
+      ),
+    );
+  }
+
+  // 5. Подписи: при совпадении базовых подписей (две строки разных свойств с
+  // одинаковым property_name либо симметричные fallback-имена) добавляем
+  // сторону — иначе шарики/линии неразличимы (R1, be3371e9).
+  const labelCounts = new Map<string, number>();
+  for (const draft of drafts) {
+    if (draft.kind === 'structural') continue;
+    labelCounts.set(draft.labelBase, (labelCounts.get(draft.labelBase) ?? 0) + 1);
+  }
+  const sideWord = (direction: GraphSide): string =>
+    direction === 'out' ? t('miniGraph.outgoing') : t('miniGraph.incoming');
+  const labelOf = (draft: DraftGroup): string => {
+    if (draft.kind === 'structural') return draft.labelBase;
+    return (labelCounts.get(draft.labelBase) ?? 0) > 1
+      ? `${draft.labelBase} (${sideWord(draft.direction)})`
+      : draft.labelBase;
+  };
+
+  // 6. Свёрнутость: сначала собираем мысли всех развёрнутых групп — они
+  // видимы; свёрнутый шарик «скрывает» только остальные свои мысли (R2).
+  const collapsedInput = input.collapsed ?? new Set<string>();
+  const groups: MiniGraphGroup[] = drafts.map((draft) => ({
+    key: draft.key,
+    kind: draft.kind,
+    label: labelOf(draft),
+    direction: draft.direction,
+    propertyId: draft.propertyId,
+    propertyName: draft.propertyName,
+    linkTypeId: draft.linkTypeId,
+    fallback: draft.fallback,
+    collapsed: draft.kind === 'ball' && collapsedInput.has(draft.key),
+    links: draft.links,
+    thoughtIds: draft.thoughtIds,
+    liveLinks: draft.liveLinks,
+    trashedLinks: draft.trashedLinks,
+    hiddenThoughtIds: [],
+  }));
+  const visible = new Set<string>();
+  for (const group of groups) {
+    if (group.collapsed) continue;
+    for (const id of group.thoughtIds) visible.add(id);
+  }
+  const hiddenUnion = new Set<string>();
+  for (const group of groups) {
+    if (!group.collapsed) continue;
+    group.hiddenThoughtIds = group.thoughtIds.filter((id) => !visible.has(id));
+    for (const id of group.hiddenThoughtIds) hiddenUnion.add(id);
+  }
+
+  // 7. Одиночные линии: каждое ребро вне шарика — отдельная линия. У
+  // структурных подписи нет, у одиночной строки/fallback — имя стороны
+  // (после разрешения коллизий).
+  const lines: MiniGraphLine[] = [];
+  for (const group of groups) {
+    if (group.kind === 'ball') continue;
+    for (const link of group.links) {
+      lines.push({
+        groupKey: group.key,
+        link,
+        thoughtId: otherThoughtId(link, centerId),
+        label: group.kind === 'structural' ? '' : group.label,
+        direction: group.direction,
+      });
+    }
+  }
+
+  // 8. Инвариант покрытия: каждое ребро мысли — ровно в одной группе.
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const group of groups) {
+    for (const link of group.links) {
+      if (seen.has(link.id)) duplicates.push(link.id);
+      else seen.add(link.id);
+    }
+  }
+  const missing = incident.filter((link) => !seen.has(link.id)).map((link) => link.id);
+  const placed = incident.length - missing.length;
+
+  // 9. Счётчики: «Соседей» — уникальные мысли всех прямых связей (и страницы
+  // соседей), «Скрыто мыслей» — уникальные мысли, скрытые свёрнутыми шариками.
+  const neighbourIds = new Set<string>();
+  for (const neighbour of input.neighbours) {
+    if (neighbour.id !== centerId) neighbourIds.add(neighbour.id);
+  }
+  for (const link of incident) neighbourIds.add(otherThoughtId(link, centerId));
+
+  return {
+    centerId,
+    groups,
+    balls: groups.filter((group) => group.kind === 'ball'),
+    structural: groups.filter((group) => group.kind === 'structural'),
+    lines,
+    collapsedKeys: groups.filter((group) => group.collapsed).map((group) => group.key),
+    thoughtIds: [...neighbourIds],
+    stats: { neighbours: neighbourIds.size, hiddenThoughts: hiddenUnion.size },
+    coverage: {
+      total: incident.length,
+      placed,
+      missing,
+      duplicates,
+      ok: missing.length === 0 && duplicates.length === 0 && placed === incident.length,
+    },
+  };
+}
+
+/**
+ * Подсказка шарика: имя свойства, число мыслей и число связей. У свёрнутого
+ * шарика число мыслей — фактически скрываемые (R2, be3371e9/618c8c1d).
+ * Текст берётся в момент рендера (как и остальные подписи модели).
+ */
+export function ballTooltip(group: MiniGraphGroup): string {
+  const thoughts =
+    group.kind === 'ball' && group.collapsed
+      ? group.hiddenThoughtIds.length
+      : group.thoughtIds.length;
+  return t('miniGraph.ballTooltip', [group.label, thoughts, group.links.length]);
+}
+
+/** Строка шапки: текст и понятное объяснение во всплывающей подсказке. */
+export interface StatEntry {
+  text: string;
+  tooltip: string;
+}
+
+/**
+ * Показатели шапки понятными словами: «Соседей: N» всегда, «Скрыто мыслей: M»
+ * — только когда есть свёрнутые шарики (нулевые не показываются).
+ */
+export function graphStatEntries(stats: GraphStats): StatEntry[] {
+  const entries: StatEntry[] = [
+    {
+      text: t('miniGraph.neighbours', stats.neighbours),
+      tooltip: t('miniGraph.allPryamyeNeighboursThoughtStrukturnyeParents'),
+    },
+  ];
+  if (stats.hiddenThoughts > 0) {
+    entries.push({
+      text: t('miniGraph.hiddenThoughts', stats.hiddenThoughts),
+      tooltip: t('miniGraph.hiddenThoughtsTooltip'),
+    });
+  }
+  return entries;
 }
 
 // ---------------------------------------------------------------------------
-// Что требует пересборки графа (ошибка 42a7c0a1, круг 3)
+// Полная загрузка данных вкладки (T1, задача 608c9f2f)
+// ---------------------------------------------------------------------------
+
+/** Страница списка с общим числом — форма `NeighborPage`. */
+export interface GraphPage<T> {
+  items: readonly T[];
+  total: number;
+}
+
+/**
+ * Дочитывает страницы до `total` (больше не остаётся скрытого предела):
+ * `thoughts.neighbors` с limit 200 обрезал соседей при 500 связях молча.
+ * Останавливается, когда собрано не меньше total или сервер вернул пустую
+ * страницу (total мог измениться между запросами).
+ */
+export async function collectAllPages<T>(
+  fetchPage: (offset: number, limit: number) => Promise<GraphPage<T>>,
+  limit = 200,
+): Promise<T[]> {
+  const items: T[] = [];
+  for (let offset = 0; ; ) {
+    const page = await fetchPage(offset, limit);
+    items.push(...page.items);
+    offset += page.items.length;
+    if (page.items.length === 0 || offset >= page.total) break;
+  }
+  return items;
+}
+
+/**
+ * Резолв мыслей порциями не больше `batchSize` (лимит `thoughts.resolve` —
+ * 100 id за вызов). Возвращает все карточки в порядке id: без остатка
+ * нейтральных пилюль при сотнях соседей.
+ */
+export async function resolveAllInBatches<T>(
+  ids: readonly string[],
+  batchSize: number,
+  resolve: (batch: readonly string[]) => Promise<readonly T[]>,
+): Promise<T[]> {
+  if (batchSize < 1) throw new RangeError('batchSize must be positive');
+  const out: T[] = [];
+  for (let start = 0; start < ids.length; start += batchSize) {
+    out.push(...(await resolve(ids.slice(start, start + batchSize))));
+  }
+  return out;
+}
+
+/**
+ * Разворачивает ответ `links.listByThought` в плоский список связей: группы
+ * по типу и нетипизированные пары несут связь вложенной (`{ link, ... }`),
+ * направление и тип берутся у самой связи, а не у обёртки (задача 6811d5e7).
+ */
+export function flattenThoughtLinks(grouped: ThoughtLinksGrouped): Link[] {
+  return [
+    ...grouped.by_type.flatMap((group) => group.items.map((item) => item.link)),
+    ...grouped.untyped_parents.map((item) => item.link),
+    ...grouped.untyped_children.map((item) => item.link),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Что требует пересборки графа (ошибка 42a7c0a1, круг 3; T1 608c9f2f)
 // ---------------------------------------------------------------------------
 
 /**
  * Поля связи, которые видны на графе: концы (сосед/направление), тип
  * (подпись и оформление), собственные переопределения вида, активность и
- * метка корзины. Изменение любого из них обязано пересобрать план рёбер;
+ * метка корзины. Изменение любого из них обязано пересобрать группы;
  * правка прочих полей (комментарий и т.п.) граф не трогает — иначе панель
  * мигала бы на каждое сохранение.
  */
@@ -491,7 +850,7 @@ export const GRAPH_THOUGHT_FIELDS = [
  * Меняет ли обновление СВЯЗИ её отображение на графе. `before` — состояние до
  * обновления (нормализованный кэш): без него изменение считается значимым —
  * безопаснее пересобрать, чем показать устаревшую метку корзины (блокер
- * круга 3: restore из корзины не гасил `.mini-graph-mass-trash`).
+ * круга 3: restore из корзины не гасил метку корзины ребра).
  */
 export function linkChangeAffectsGraph(before: Link | undefined, after: Link): boolean {
   if (before === undefined) return true;
@@ -512,9 +871,9 @@ export function thoughtChangesAffectGraph(changes: Readonly<Record<string, unkno
 }
 
 /**
- * Какие realtime-события обязаны пересобрать открытый граф мысли-владельца.
- * `linkIds`/`neighbourIds` — текущий снимок панели: событие про постороннюю
- * связь или постороннюю мысль граф не трогает (нет мигания).
+ * Контекст события: снимок панели, по которому решается пересборка.
+ * `propertyIds` — id свойств карточки центра: переименование постороннего
+ * свойства реестра граф не трогает.
  */
 export interface GraphEventContext {
   /** Мысль-центр открытой вкладки. */
@@ -523,6 +882,8 @@ export interface GraphEventContext {
   linkIds: ReadonlySet<string>;
   /** id соседей из текущего снимка панели. */
   neighbourIds: ReadonlySet<string>;
+  /** id свойств-связей карточки центра (фильтр `property-registry.*`). */
+  propertyIds?: ReadonlySet<string>;
 }
 
 /** Минимальная форма события шины, достаточная для решения (без DOM/сети). */
@@ -532,21 +893,27 @@ export interface GraphEventLike {
 }
 
 /**
- * Требует ли событие шины пересборки открытого графа. Проверены все пути
- * изменения рёбер (таблица — в отчёте круга 3):
- *  • `link.created` — ребро центра с мыслью (создание/перенос узла);
- *  • `link.updated` — связь из снимка панели, меняющая видимые поля;
+ * Требует ли событие шины пересборки открытого графа. Явный перечень
+ * (T1 608c9f2f):
+ *  • `link.created` — ребро центра (создание/перенос узла);
+ *  • `link.updated` — связь из снимка или перенос конца на центр, меняющий
+ *    видимые поля;
  *  • `link.deleted` — связь из снимка (purge из корзины);
- *  • `thought.updated` — сосед сменил подпись/вид или ушёл в корзину, либо
- *    изменилась САМА центральная мысль (её пилюля в центре графа);
- *  • `thought.deleted` — сосед удалён или удалена центральная мысль;
+ *  • `property-value.set/deleted` — серверная проекция того же изменения
+ *    свойства-связи; событие приходит ВМЕСТЕ с `link.*`, поэтому панель
+ *    коалесцирует пересборку (один пересчёт на пару событий, не два);
+ *  • `property-definition.updated/deleted` — привязка свойства к типу:
+ *    строка карточки и подпись шарика (`property_name`);
+ *  • `property-registry.updated/deleted` — переименование/удаление свойства
+ *    реестра: подпись шарика; постороннее свойство (не из карточки) фильтруется
+ *    по `propertyIds`;
+ *  • `thought.updated` — сосед/центр сменил подпись, вид, активность или
+ *    корзину (trash/restore приходят этим же событием);
+ *  • `thought.deleted` — окончательное удаление соседа или центра;
  *  • `link-type.*` / `thought-type.*` — эффективное оформление линий/пилюль.
- *
- * `property-value.set/deleted` сюда НЕ входят: значения свойств-связей — это
- * проекция рёбер, и сервер публикует по ним отдельные `link.created` /
- * `link.deleted` / `link.updated` (`routes/properties.ts`). Скалярное
- * свойство рёбер не меняет — пересборка на него была бы миганием (круг 3,
- * п.3: инвалидировать только по фактическому изменению).
+ * Скалярное значение свойства рёбер не меняет — `property-value.*` для
+ * посторонней мысли/связи отсекается по владельцу, а пересборка идёт только
+ * на события своей мысли или своей связи.
  */
 export function graphEventAffects(
   event: GraphEventLike,
@@ -560,17 +927,45 @@ export function graphEventAffects(
       return link.source_id === context.ownerId || link.target_id === context.ownerId;
     }
     case 'link.updated': {
-      if (!context.linkIds.has(String(data.id))) return false;
+      const id = String(data.id);
       const changes = data.changes;
-      if (typeof changes !== 'object' || changes === null) return true;
-      return GRAPH_LINK_FIELDS.some((field) => field in (changes as Record<string, unknown>));
+      const patch =
+        typeof changes === 'object' && changes !== null
+          ? (changes as Record<string, unknown>)
+          : null;
+      if (!context.linkIds.has(id)) {
+        // Перенос конца на центр: связи ещё нет в снимке, но ребро появляется.
+        return (
+          patch !== null &&
+          (patch['source_id'] === context.ownerId || patch['target_id'] === context.ownerId)
+        );
+      }
+      if (patch === null) return true;
+      return GRAPH_LINK_FIELDS.some((field) => field in patch);
     }
     case 'link.deleted':
       return context.linkIds.has(String(data.id));
+    case 'property-value.set':
+    case 'property-value.deleted': {
+      // Проекция ребра/значения свойства: реагируем только на свою мысль или
+      // свою связь; скалярное свойство посторонней мысли — постороннее событие.
+      const ownerType = data.owner_type;
+      const ownerId = String(data.owner_id ?? '');
+      if (ownerType === 'thought') return ownerId === context.ownerId;
+      if (ownerType === 'link') return context.linkIds.has(ownerId);
+      return true;
+    }
+    case 'property-definition.updated':
+    case 'property-definition.deleted':
+      return true;
+    case 'property-registry.updated':
+    case 'property-registry.deleted': {
+      if (context.propertyIds === undefined) return true;
+      return context.propertyIds.has(String(data.id));
+    }
     case 'thought.updated': {
       // Центр графа — такая же пилюля, как соседи: его переименование/смена
-      // вида приходят тем же `thought.updated`, но в `neighbourIds` его нет
-      // (замечание 1 круга 4).
+      // вида приходят тем же `thought.updated`, но в `neighbourIds` его нет.
       const id = String(data.id);
       if (id !== context.ownerId && !context.neighbourIds.has(id)) return false;
       const changes = data.changes;
@@ -589,44 +984,4 @@ export function graphEventAffects(
     default:
       return false;
   }
-}
-
-
-/** Строка шапки: текст и понятное объяснение во всплывающей подсказке. */
-export interface StatEntry {
-  text: string;
-  tooltip: string;
-}
-
-/**
- * Показатели шапки понятными словами с подсказками (п.6 задачи). Порядок
- * стабилен: соседи → скрытые массовые → не поместившиеся.
- */
-export function graphStatEntries(stats: GraphStats): StatEntry[] {
-  const entries: StatEntry[] = [
-    {
-      text: t('miniGraph.neighbours', stats.total),
-      tooltip:
-        t('miniGraph.allPryamyeNeighboursThoughtStrukturnyeParents'),
-    },
-  ];
-  if (stats.massHidden > 0) {
-    entries.push({
-      text: t('miniGraph.hiddenMassovyh', stats.massHidden),
-      tooltip:
-        t('miniGraph.kogdaOdnimNeighbourSvyazanoMoreReber', [MASS_LINK_THRESHOLD, linksTabTitle()]),
-    });
-  }
-  if (stats.peripheryHidden > 0) {
-    entries.push({
-      text: t('miniGraph.moreNotPomestilos', stats.peripheryHidden),
-      tooltip:
-        t('miniGraph.onGraphPokazanyPervyeNeighboursOstalnye', [
-          PERIPHERY_CAP,
-          stats.peripheryHidden,
-          linksTabTitle(),
-        ]),
-    });
-  }
-  return entries;
 }

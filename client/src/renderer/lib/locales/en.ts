@@ -3415,22 +3415,14 @@ export const en = {
   'miniGraph.inTrash': '(in basket)',
   'miniGraph.outgoing': 'outgoing',
   'miniGraph.incoming': 'incoming',
-  'miniGraph.more': '%1: %2 more %3',
-  'miniGraph.inTrashMetkaTrashChipaVosstanovlenie':
-    ", in basket: %1 (the chip's basket mark means restore via the basket)",
-  'miniGraph.zhivyhLinks': 'live links ',
-  'miniGraph.polnyyListVkladke': '%1%2. The full list %3— is on the “%4” tab.',
   'miniGraph.neighbours': 'Neighbours: %1',
   'miniGraph.allPryamyeNeighboursThoughtStrukturnyeParents':
     'All direct neighbours of the thought: structural parents and children, plus typed links in both directions. The graph always shows all thought links — thought map filters do not affect it.',
-  'miniGraph.hiddenMassovyh': 'Bulk hidden: %1',
-  'miniGraph.kogdaOdnimNeighbourSvyazanoMoreReber':
-    'When %1 or more links of the same type connect one neighbour (counting both sides), one line is drawn per side of the pair, and the rest are combined into a “+N” chip at that neighbour (the chip tooltip shows the type, side and number of hidden links). The counter sums the numbers on chips. They cannot be expanded on the graph; the full list is on the “%2” tab.',
-  'miniGraph.moreNotPomestilos': 'Not fitted yet: %1',
-  'miniGraph.onGraphPokazanyPervyeNeighboursOstalnye':
-    'The graph shows the first %1 neighbours; the remaining %2 did not fit. The full list of neighbours and links is on the “%3” tab.',
-  'miniGraph.linkTrashClickToOpenTrash':
-    'Links in basket: %1 — click to open the basket and restore',
+  'miniGraph.hiddenThoughts': 'Hidden thoughts: %1',
+  'miniGraph.hiddenThoughtsTooltip':
+    'Unique thoughts hidden by collapsed balls. A thought visible through another expanded property or as a structural neighbour is not hidden and is not counted; one thought in two collapsed balls counts once. Expand a ball to see its thoughts.',
+  'miniGraph.ballTooltip':
+    'Ball “%1”: %2 thoughts, %3 links. Click to collapse or expand.',
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     'Wheel zooms, left button on empty space pans, nodes can be dragged. Hover a link to see its type and highlight. Ctrl+hover for preview.',
   'miniGraph.openLabel.openEditor': 'Open in editor',

@@ -290,6 +290,17 @@ function installEtn(): void {
       ],
       neighbors: async (_networkId: string, _id: string, dir: string) =>
         dir === 'parents' ? [{ id: 'p1', title: 'Родитель P1' }] : [],
+      // Вкладка «Граф» грузит соседей страницами до total (T1 608c9f2f).
+      neighborsPage: async (
+        _networkId: string,
+        _id: string,
+        dir: string,
+        limit: number,
+        offset: number,
+      ) => {
+        const items = dir === 'parents' ? [{ id: 'p1', title: 'Родитель P1' }] : [];
+        return { items, total: items.length, limit, offset };
+      },
       update: async () => thought('t1'),
     },
     properties: { get: async () => [] },

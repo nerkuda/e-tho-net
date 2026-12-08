@@ -2084,21 +2084,13 @@ export const zh = {
   'miniGraph.inTrash': '（在回收站中）',
   'miniGraph.outgoing': '出链',
   'miniGraph.incoming': '入链',
-  'miniGraph.more': '%1：还有 %2 %3',
-  'miniGraph.inTrashMetkaTrashChipaVosstanovlenie':
-    '，在回收站中：%1（标签为回收站标记——通过回收站恢复）',
-  'miniGraph.zhivyhLinks': '个有效链接 ',
-  'miniGraph.polnyyListVkladke': '%1%2。完整列表 %3——在「%4」标签页中。',
   'miniGraph.neighbours': '邻居：%1',
   'miniGraph.allPryamyeNeighboursThoughtStrukturnyeParents':
     '想法的所有直接邻居：结构父级与子级，以及双向的带类型链接。图谱始终显示想法的所有链接——想法地图的筛选不会影响它。',
-  'miniGraph.hiddenMassovyh': '已隐藏的批量链接：%1',
-  'miniGraph.kogdaOdnimNeighbourSvyazanoMoreReber':
-    '当一个邻居连接了 %1 条或更多同类型链接（计算两侧）时，每侧各画一条线，其余链接合并为该邻居旁的「+N」标签（标签提示类型、方向和隐藏数量）。计数器汇总各标签上的数字。无法在图谱上展开这些链接；完整列表见「%2」标签页。',
-  'miniGraph.moreNotPomestilos': '仍未显示：%1',
-  'miniGraph.onGraphPokazanyPervyeNeighboursOstalnye':
-    '图谱显示前 %1 个邻居，其余 %2 个未显示。完整邻居与链接列表见「%3」标签页。',
-  'miniGraph.linkTrashClickToOpenTrash': '回收站中的链接：%1——点击打开回收站并恢复',
+  'miniGraph.hiddenThoughts': '已隐藏想法：%1',
+  'miniGraph.hiddenThoughtsTooltip':
+    '被折叠球隐藏的唯一想法。通过其他展开属性或作为结构邻居可见的想法不会被隐藏，也不计入此数；同一想法在两个折叠球中只计一次。展开球即可查看其想法。',
+  'miniGraph.ballTooltip': '球「%1」：想法 %2 个，链接 %3 条。点击可折叠或展开。',
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     '滚轮缩放，左键点击空白处平移，节点可拖动。悬停链接可查看类型和高亮。Ctrl+悬停预览。',
   'miniGraph.openLabel.openEditor': '在编辑器中打开',
