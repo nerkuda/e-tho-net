@@ -459,10 +459,15 @@ export interface CommentFieldKeymapBinding {
  * Привязки `Prec.high`-перекрытия: команды `CM6_OVERRIDE_COMMANDS` с их
  * умолчальными сочетаниями в нотации CM6. Вынесены отдельно (чистая функция)
  * ради проверки: покрыты ли сочетания, которые перехватывает `defaultKeymap`.
+ * `defaults` — карта умолчаний; параметр нужен тесту, чтобы подать карту с
+ * пустой строкой действия без сочетания и проверить пропуск привязки на
+ * реальных данных, а не на «карте, где пустых значений и не было».
  */
-export function commentFieldKeymapBindings(): CommentFieldKeymapBinding[] {
+export function commentFieldKeymapBindings(
+  defaults: Readonly<Record<string, string>> = COMMENT_KEYMAP_DEFAULTS,
+): CommentFieldKeymapBinding[] {
   return CM6_OVERRIDE_COMMANDS.flatMap((command) => {
-    const chord = COMMENT_KEYMAP_DEFAULTS[command];
+    const chord = defaults[command];
     if (chord === undefined) return [];
     // Действие без сочетания (ADR fc1f92c9, задача c81342e0): пустая строка в
     // карте совместимости не должна давать CM6-привязку с пустым ключом —
