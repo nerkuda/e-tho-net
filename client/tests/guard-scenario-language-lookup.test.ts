@@ -794,6 +794,11 @@ describe('guard: сценарии стенда не ищут интерфейс 
       [],
       'линия позитивов разошлась с таблицей кейсов',
     );
+    // Помощник линий держится фикстурой: пустая линия и расхождение линии
+    // с кейсами краснят, согласованная пара — чиста (его заглушение краснит тест).
+    assert.notDeepEqual(caseLineViolations('fixtureLine', [], [{ name: 'a' }]), []);
+    assert.notDeepEqual(caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]), []);
+    assert.deepEqual(caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]), []);
     // Идентификаторы и данные нарушением не считаются: контекст вычитается
     // до сверки с корпусом, каждый негатив — отдельный пустой список.
     const cleanCases: Array<{ name: string; step: string }> = [
