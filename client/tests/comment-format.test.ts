@@ -246,6 +246,20 @@ describe('comment-format: регистрация тел команд', () => {
     assert.deepEqual(keysOf('comment.indentList'), ['Tab']);
   });
 
+  it('действие без сочетания не даёт CM6-привязки с пустым ключом', () => {
+    // Латентный пункт повторной проверки c81342e0: COMMENT_KEYMAP_DEFAULTS
+    // хранит '' для действия без сочетания, а chordToCm6Keys('') даёт [''].
+    // Перекрытие поля комментария не должно получать пустую клавишу.
+    assert.deepEqual(format.chordToCm6Keys(''), ['']);
+    const bindings = format.commentFieldKeymapBindings();
+    assert.ok(bindings.length > 0, 'привязки перекрытия не пусты');
+    assert.deepEqual(
+      bindings.filter((binding) => binding.key === ''),
+      [],
+      'пустых CM6-ключей нет: действие без сочетания пропускается',
+    );
+  });
+
   it('расширение перекрытия собирается без ошибок', () => {
     assert.notEqual(format.commentFieldKeymapExtension(), undefined);
   });

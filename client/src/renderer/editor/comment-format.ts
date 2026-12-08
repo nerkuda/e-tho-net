@@ -464,7 +464,12 @@ export function commentFieldKeymapBindings(): CommentFieldKeymapBinding[] {
   return CM6_OVERRIDE_COMMANDS.flatMap((command) => {
     const chord = COMMENT_KEYMAP_DEFAULTS[command];
     if (chord === undefined) return [];
-    return chordToCm6Keys(chord).map((key) => ({ command, key }));
+    // Действие без сочетания (ADR fc1f92c9, задача c81342e0): пустая строка в
+    // карте совместимости не должна давать CM6-привязку с пустым ключом —
+    // `chordToCm6Keys('')` возвращает `['']`, такая привязка бессмысленна.
+    return chordToCm6Keys(chord)
+      .filter((key) => key !== '')
+      .map((key) => ({ command, key }));
   });
 }
 
