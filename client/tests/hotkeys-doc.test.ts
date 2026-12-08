@@ -137,7 +137,9 @@ describe('hotkeys-doc: полнота реестра', () => {
       // Действие без сочетания — законная запись реестра (ADR fc1f92c9):
       // счётчик вычисляется, а не прибит нулём, иначе первая же реальная
       // команда без сочетания (задачи 10f61d81/32e63179) роняет тест.
-      missing: actions.filter(
+      // `missing` — по ВИДИМЫМ действиям (без OS-двойников), как в генераторе:
+      // иначе первый chordless-двойник даёт ложную красноту.
+      missing: visible.filter(
         (action) => action.gesture !== true && action.defaultChords.length === 0,
       ).length,
       withChords: actions.filter(
