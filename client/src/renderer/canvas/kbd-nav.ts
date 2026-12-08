@@ -147,12 +147,6 @@ function handleHostKey(event: KeyboardEvent): boolean {
       focusCursor();
       return true;
     }
-    // Перестановка в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка
-    // 6c93e893): Ctrl+Shift+←/→ остаются свободными и порядка не меняют.
-    if (event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-      void reorderCursor(event.key === 'ArrowUp' ? -1 : 1);
-      return true;
-    }
     return false; // other Ctrl-combos (zoom, search) keep their global handlers
   }
   switch (event.key) {
@@ -244,10 +238,18 @@ export function initKbdNav(host: HTMLElement): void {
       // выражен умолчаниями записей реестра, различение — в handleHostKey.
       binding('canvas.focusCursor', handleHostKey),
       binding('canvas.open', handleHostKey),
-      binding('canvas.reorderPrev', handleHostKey),
-      binding('canvas.reorderPrev.meta', handleHostKey),
-      binding('canvas.reorderNext', handleHostKey),
-      binding('canvas.reorderNext.meta', handleHostKey),
+      // Перестановка в зоне — Alt+↑/↓ из реестра (требование b6d8edc7, ошибка
+      // 6c93e893, задача 921ddb1c): свой обработчик, как у Space/PgUp/PgDn, —
+      // перестановка не разбирает event.key, а Alt+←/→ и Alt+Shift+↑/↓ не
+      // привязаны и порядка не меняют. Прежнее Ctrl+Shift+↑/↓ убрано без алиаса.
+      binding('canvas.reorderPrev', () => {
+        void reorderCursor(-1);
+        return true;
+      }),
+      binding('canvas.reorderNext', () => {
+        void reorderCursor(1);
+        return true;
+      }),
       binding('canvas.up', handleHostKey),
       binding('canvas.down', handleHostKey),
       binding('canvas.left', handleHostKey),
@@ -575,7 +577,7 @@ function focusCursor(): void {
   focusFromUi(id);
 }
 
-/** Ctrl+Shift+Up/Down: move the cursor thought one slot inside its zone —
+/** Alt+Up/Down: move the cursor thought one slot inside its zone —
  *  only in the parents/children zones and only while sorted `manual`. */
 async function reorderCursor(delta: -1 | 1): Promise<void> {
   const id = cursorId;

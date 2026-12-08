@@ -2821,7 +2821,7 @@ function renderZonePass(dir: 'parents' | 'siblings' | 'children'): ZonePassResul
     // entry with row-major index i — i.e. the same position it occupies in
     // the server-returned neighbours array (zoneOrder). This matches the
     // keyboard cursor model (↑/↓/←/→ step by row-major index) and
-    // `Ctrl+Shift+↑/↓` (which moves by one position in zoneOrder).
+    // `Alt+↑/↓` (which moves by one position in zoneOrder).
     const showPosition = dir !== 'siblings' && store.state.zoneSorts[dir].sort === 'manual';
     clear(grid);
     built = [];
@@ -2998,7 +2998,7 @@ function buildCloud(
   // the zone is sorted `manual` AND the thought has an actual entry in
   // `user_focus_order`. For newly added thoughts in a `manual`-sorted zone
   // there is no entry yet — the indicator stays hidden until the user gives
-  // it a position via Ctrl+Shift+↑/↓ or a drag.
+  // it a position via Alt+↑/↓ or a drag.
   const posBadge = div('cloud-pos');
   if (position === null) {
     posBadge.hidden = true;

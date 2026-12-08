@@ -1521,12 +1521,11 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
       'canvas-nav',
       modifierChordVariants('Enter').filter((c) => !(c.includes('Ctrl+') || c.includes('Meta+'))),
     ],
-    // Канон перестановки в зоне — Ctrl+Shift+↑/↓ (требование b6d8edc7, ошибка
-    // 6c93e893, пакет конвенций ea469a22): Ctrl+Shift+←/→ перестановкой не заняты.
-    ['canvas.reorderPrev', 'canvas-nav', ['Ctrl+Shift+ArrowUp']],
-    ['canvas.reorderPrev.meta', 'canvas-nav', ['Shift+Meta+ArrowUp']],
-    ['canvas.reorderNext', 'canvas-nav', ['Ctrl+Shift+ArrowDown']],
-    ['canvas.reorderNext.meta', 'canvas-nav', ['Shift+Meta+ArrowDown']],
+    // Канон перестановки в зоне — Alt+↑/↓ (требование b6d8edc7, ошибка
+    // 6c93e893, задача 921ddb1c): прежнее Ctrl+Shift+↑/↓ убрано без алиаса,
+    // горизонтальные стрелки перестановкой не заняты.
+    ['canvas.reorderPrev', 'canvas-nav', ['Alt+ArrowUp']],
+    ['canvas.reorderNext', 'canvas-nav', ['Alt+ArrowDown']],
     ['canvas.up', 'canvas-nav', ['ArrowUp']],
     ['canvas.down', 'canvas-nav', ['ArrowDown']],
     ['canvas.left', 'canvas-nav', ['ArrowLeft']],
