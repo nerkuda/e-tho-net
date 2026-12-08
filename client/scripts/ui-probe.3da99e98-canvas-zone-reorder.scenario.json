@@ -1,6 +1,6 @@
 {
   "name": "3da99e98-canvas-zone-reorder",
-  "description": "Ошибка 6c93e893 / требование b6d8edc7, задача 921ddb1c: перестановка мысли в зоне карты — Alt+↑/↓; прежнее Ctrl+Shift+↑/↓ убрано без алиаса, горизонтальные стрелки порядка не меняют. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, Alt+↑ меняет порядок, Ctrl+Shift+↑ порядок НЕ меняет, Alt+← порядок НЕ меняет, после перезапуска клиента порядок сохранён (focus_order).",
+  "description": "Ошибка 6c93e893 / требование b6d8edc7, задача 921ddb1c: перестановка мысли в зоне карты — Alt+↑/↓; прежнее Ctrl+Shift+↑/↓ убрано без алиаса, горизонтальные стрелки порядка не меняют. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, два нажатия Alt+↑ подряд двигают мысль с последней позиции на первую (рамка остаётся на мысли), третье на краю зоны проходит без ошибок и подсказок, Ctrl+Shift+↑ порядок НЕ меняет, Alt+← порядок НЕ меняет, после перезапуска клиента порядок сохранён (focus_order).",
   "timeout": 180000,
   "steps": [
     {
@@ -149,7 +149,14 @@
       "eval": "(() => { if (window.__zoneAnim === undefined) { window.__zoneAnim = { transforms: 0, ids: [], layerSeen: 0 }; const orig = Element.prototype.animate; Element.prototype.animate = function (frames, options) { try { if (window.__zoneAnim.on === true) { const list = Array.isArray(frames) ? frames : [frames]; const moved = list.some((f) => f !== null && f !== undefined && f.transform !== undefined); if (moved && this.classList !== undefined && this.classList.contains('cloud')) { window.__zoneAnim.transforms += 1; window.__zoneAnim.ids.push(this.dataset === undefined ? null : (this.dataset.id ?? null)); } } } catch (e) {} return orig.call(this, frames, options); }; new MutationObserver(() => { if (document.querySelector('.focus-anim-layer') !== null) window.__zoneAnim.layerSeen += 1; }).observe(document.body, { childList: true, subtree: true }); } window.__zoneAnim.transforms = 0; window.__zoneAnim.ids = []; window.__zoneAnim.layerSeen = 0; window.__zoneAnim.on = true; return true; })()"
     },
     {
-      "name": "reorder-up",
+      "name": "reorder-up-1",
+      "key": "ArrowUp",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "reorder-up-2",
       "key": "ArrowUp",
       "modifiers": [
         "alt"
@@ -158,7 +165,7 @@
     {
       "name": "order-changed",
       "timeout": 20000,
-      "waitFor": "JSON.stringify((() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))()) !== localStorage.getItem('probe.before')"
+      "waitFor": "(() => { const ids = [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id); const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); return before.length === 3 && JSON.stringify(ids) === JSON.stringify([before[2], before[0], before[1]]); })()"
     },
     {
       "name": "reorder-animated",
@@ -169,12 +176,28 @@
       }
     },
     {
-      "name": "order-after-up",
-      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const expected = before.slice(); const n = expected.length; [expected[n - 1], expected[n - 2]] = [expected[n - 2], expected[n - 1]]; localStorage.setItem('probe.after', JSON.stringify(ids)); return { swapped_last_two: JSON.stringify(ids) === JSON.stringify(expected), same_length: ids.length === before.length, cursor_moved_with_cloud: document.querySelector('.zone[data-dir=\"children\"] .cloud.kbd-cursor')?.dataset.id === before[before.length - 1] }; })()",
+      "name": "order-after-two-presses",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const expected = before.length === 3 ? [before[2], before[0], before[1]] : []; const cur = document.querySelector('.zone[data-dir=\"children\"] .zone-grid .cloud.kbd-cursor')?.dataset.id ?? null; localStorage.setItem('probe.after', JSON.stringify(ids)); return { moved_two_positions: JSON.stringify(ids) === JSON.stringify(expected), same_length: ids.length === before.length, cursor_stays: cur === before[before.length - 1] }; })()",
       "expect": {
-        "swapped_last_two": true,
+        "moved_two_positions": true,
         "same_length": true,
-        "cursor_moved_with_cloud": true
+        "cursor_stays": true
+      }
+    },
+    {
+      "name": "reorder-up-edge",
+      "key": "ArrowUp",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "order-after-edge",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); const cur = document.querySelector('.zone[data-dir=\"children\"] .zone-grid .cloud.kbd-cursor')?.dataset.id ?? null; const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); const errors = document.querySelectorAll('.notice.error, .notice.warning').length; return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after'), cursor_stays: cur === before[before.length - 1], no_errors: errors === 0 }; })()",
+      "expect": {
+        "unchanged": true,
+        "cursor_stays": true,
+        "no_errors": true
       }
     },
     {
