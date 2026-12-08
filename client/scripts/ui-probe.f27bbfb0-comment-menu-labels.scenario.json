@@ -1,0 +1,119 @@
+{
+  "name": "f27bbfb0-comment-menu-labels",
+  "description": "GUI-сценарий ошибки f27bbfb0: в контекстном меню поля комментария (режим правки) названия команд не помещаются по длине строки. Проверки: (1) в обычном окне ни одна подпись пункта не обрезана раскладкой (`scrollWidth <= clientWidth` у `.menu-item-label`), т.е. меню достаточно широкое; (2) у подписей, которые всё же не помещаются (принудительно узкое меню), строка несёт подсказку `title` с ПОЛНЫМ названием, а поместившиеся строки подсказки не несут; (3) режим подсказки не вакуумный: при узком меню обрезанные строки есть. Сценарий языко-независимый (признаки — классы и data-*), гоняется с --server-language ru и en; ширину меню доказывает прогон ru (длинные подписи).",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "map-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "open-focus-thought-in-editor",
+      "click": ".canvas-focus-row .focus-cloud"
+    },
+    {
+      "name": "editor-comment-mounted",
+      "timeout": 40000,
+      "waitFor": "(() => { const field = document.querySelector('[data-etn-comment-field]'); return field !== null && field.closest('.hidden') === null && document.querySelector('.editor-title-input') !== null; })()"
+    },
+    {
+      "name": "enter-comment-edit",
+      "eval": "(() => { const field = document.querySelector('[data-etn-comment-field]'); if (field === null) throw new Error('нет поля комментария'); const view = field.querySelector('.md-field-view') ?? field; view.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    {
+      "name": "comment-editing",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') !== null || document.querySelector('.md-field--editing [data-etn-comment-field]') !== null"
+    },
+    {
+      "name": "comment-menu-labels-fit",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const target = document.querySelector('.md-field--editing .cm-content') ?? document.querySelector('[data-etn-comment-field]'); if (target === null) return { error: 'no-editor' }; target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 140 })); for (let i = 0; i < 60 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); const root = document.querySelector('.menu'); if (root === null) return { error: 'no-menu' }; const rows = [...root.querySelectorAll('.menu-item')]; const measured = rows.map((row) => { const label = row.querySelector('.menu-item-label'); const text = (label?.textContent ?? '').trim(); const natural = label === null ? 0 : label.scrollWidth; const shown = label === null ? 0 : label.clientWidth; return { actionId: row.dataset.actionId ?? '', text, natural, shown, clipped: label !== null && natural > shown, title: row.getAttribute('title') ?? '' }; }); const clipped = measured.filter((r) => r.clipped); const fitting = measured.filter((r) => r.clipped === false && r.actionId !== ''); return { rows: measured.length, clippedCount: clipped.length, clipped: clipped.map((r) => ({ actionId: r.actionId, text: r.text, natural: r.natural, shown: r.shown, title: r.title })), untitledFitting: fitting.every((r) => r.title === '') }; })()",
+      "expect": {
+        "rows": 28,
+        "clippedCount": 0,
+        "clipped": [],
+        "untitledFitting": true
+      }
+    },
+    {
+      "name": "close-comment-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "comment-menu-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.menu') === null"
+    },
+    {
+      "name": "inject-narrow-menu",
+      "eval": "(() => { const style = document.createElement('style'); style.id = 'probe-narrow-menu'; style.textContent = '.menu { max-width: 120px !important; }'; document.head.append(style); return true; })()"
+    },
+    {
+      "name": "narrow-menu-tooltips",
+      "probe": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const target = document.querySelector('.md-field--editing .cm-content') ?? document.querySelector('[data-etn-comment-field]'); if (target === null) return { error: 'no-editor' }; target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 140 })); for (let i = 0; i < 60 && document.querySelector('.menu .menu-item') === null; i += 1) await sleep(25); const root = document.querySelector('.menu'); if (root === null) return { error: 'no-menu' }; const measure = (list) => list.map((row) => { const label = row.querySelector('.menu-item-label'); const text = (label?.textContent ?? '').trim(); const natural = label === null ? 0 : label.scrollWidth; const shown = label === null ? 0 : label.clientWidth; return { actionId: row.dataset.actionId ?? '', text, clipped: label !== null && natural > shown, title: row.getAttribute('title') ?? '' }; }); const rootRows = measure([...root.querySelectorAll(':scope > .menu-item')]); const rootClipped = rootRows.filter((r) => r.clipped); const rootFitting = rootRows.filter((r) => r.clipped === false && r.actionId !== ''); const parent = root.querySelector(':scope > .menu-item[data-has-submenu=\"1\"]'); if (parent === null) return { error: 'no-submenu-parent' }; parent.dispatchEvent(new MouseEvent('mouseenter')); for (let i = 0; i < 40 && root.querySelector('.menu-sub .menu-item') === null; i += 1) await sleep(25); const subRows = measure([...root.querySelectorAll('.menu-sub .menu-item')]); const subClipped = subRows.filter((r) => r.clipped); const subFitting = subRows.filter((r) => r.clipped === false && r.actionId !== ''); return { rows: rootRows.length, submenuRows: subRows.length, nonVacuous: rootClipped.length > 0 && subClipped.length > 0, everyClippedTitled: rootClipped.every((r) => r.title === r.text) && subClipped.every((r) => r.title === r.text), everyFittingUntitled: rootFitting.every((r) => r.title === '') && subFitting.every((r) => r.title === '') }; })()",
+      "expect": {
+        "rows": 28,
+        "submenuRows": 3,
+        "nonVacuous": true,
+        "everyClippedTitled": true,
+        "everyFittingUntitled": true
+      }
+    },
+    {
+      "name": "remove-narrow-menu",
+      "eval": "(() => { const style = document.getElementById('probe-narrow-menu'); if (style !== null) style.remove(); return true; })()"
+    },
+    {
+      "name": "close-narrow-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    }
+  ]
+}

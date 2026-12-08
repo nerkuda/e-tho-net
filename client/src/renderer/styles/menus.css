@@ -6,7 +6,12 @@
   position: fixed;
   z-index: 1000;
   min-width: 190px;
-  max-width: 320px;
+  /* Потолок ширины вмещает самую длинную команду меню вместе с колонкой
+   * сочетания справа: до правки 320px обрезали подписи «Создать мысль из
+   * раздела/выделенного» (ошибка f27bbfb0). Подписи, которым не хватит и
+   * этого, получают всплывающую подсказку с полным названием
+   * (`applyMenuLabelTitles` в lib/menu.ts). */
+  max-width: 420px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);

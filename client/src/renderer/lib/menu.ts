@@ -250,6 +250,54 @@ export function isInsideMenu(target: EventTarget | null): boolean {
  */
 const submenuBuilders = new WeakMap<HTMLElement, () => void>();
 
+/**
+ * Метрики подписи пункта для решения об обрезке: естественная ширина текста и
+ * видимая ширина колонки подписи (`.menu-item-label`).
+ */
+export interface MenuLabelExtent {
+  scrollWidth: number;
+  clientWidth: number;
+}
+
+/**
+ * Текст подсказки обрезанной подписи: подпись не помещается в колонку — полное
+ * название уходит во всплывающую подсказку (требование «Обрезка названия — по
+ * ширине контейнера, полный текст — подсказкой», `d29b8fd9`), помещается —
+ * подсказки нет. Пустая подпись подсказки не получает.
+ */
+export function menuLabelTooltip(text: string, extent: MenuLabelExtent): string | null {
+  if (text === '') return null;
+  return extent.scrollWidth > extent.clientWidth ? text : null;
+}
+
+/**
+ * Проставляет подсказку строкам меню, чью подпись обрезала раскладка (ошибка
+ * `f27bbfb0`): колонка сочетания справа сужает колонку подписи, и длинные
+ * названия команд видны не полностью. Полное название — в `title` СТРОКИ, а не
+ * только подписи: навести курсор можно и на значок/сочетание. Вызывается после
+ * вставки меню в документ (до этого раскладки нет и мерить нечего) — и для
+ * корня меню, и для каждого лениво построенного подменю.
+ *
+ * @returns число строк, получивших подсказку.
+ */
+export function applyMenuLabelTitles(root: HTMLElement): number {
+  let titled = 0;
+  for (const row of Array.from(root.querySelectorAll<HTMLElement>('.menu-item'))) {
+    const label = row.querySelector<HTMLElement>('.menu-item-label');
+    if (label === null) continue;
+    const tooltip = menuLabelTooltip((label.textContent ?? '').trim(), label);
+    if (tooltip === null) {
+      // Повторный замер не оставляет подсказку у поместившейся подписи
+      // (`title = ''` в браузере снимает и атрибут).
+      row.title = '';
+      continue;
+    }
+    row.title = tooltip;
+    titled += 1;
+  }
+  return titled;
+}
+
 /** Builds a menu DOM node with items; submenus attach to the root list. */
 function buildMenu(items: MenuItem[]): HTMLDivElement {
   const root = div('menu');
@@ -322,6 +370,9 @@ function buildMenu(items: MenuItem[]): HTMLDivElement {
         Array.from(root.querySelectorAll<HTMLElement>(':scope > .menu-item')).indexOf(row),
       );
       root.append(sub);
+      // Подменю построено заново — свои подсказки у обрезанных подписей (ошибка
+      // f27bbfb0). Мерить можно только после вставки в документ.
+      applyMenuLabelTitles(sub);
       const rect = row.getBoundingClientRect();
       const subRect = sub.getBoundingClientRect();
       const left =
@@ -610,6 +661,9 @@ export function showMenuAt(
   closeMenu();
   const root = buildMenu(items);
   document.body.append(root);
+  // Подсказки обрезанным подписям — только после вставки в документ: до неё
+  // раскладки нет и ширина текста не измеряется (ошибка f27bbfb0).
+  applyMenuLabelTitles(root);
   roots.push(root);
   currentOwner = options.owner ?? null;
   const keyboard = options.keyboard === false ? null : setupMenuKeyboard(root);
