@@ -134,7 +134,12 @@ describe('hotkeys-doc: полнота реестра', () => {
       global,
       local: actions.length - global,
       gestures: actions.filter((action) => action.gesture === true).length,
-      missing: 0,
+      // Действие без сочетания — законная запись реестра (ADR fc1f92c9):
+      // счётчик вычисляется, а не прибит нулём, иначе первая же реальная
+      // команда без сочетания (задачи 10f61d81/32e63179) роняет тест.
+      missing: actions.filter(
+        (action) => action.gesture !== true && action.defaultChords.length === 0,
+      ).length,
       withChords: actions.filter(
         (action) => action.gesture !== true && action.defaultChords.length > 0,
       ).length,
@@ -169,6 +174,17 @@ describe('hotkeys-doc: полнота реестра', () => {
       assert.ok(row !== undefined);
       if (action.gesture) {
         assert.deepEqual(row!.chords, [], `жест ${action.id} без подписи сочетания`);
+        continue;
+      }
+      if (action.defaultChords.length === 0) {
+        // Действие без сочетания — штатная форма (ADR fc1f92c9): строка есть,
+        // подписи сочетания нет; подпись «без сочетания» проверяет отдельный
+        // тест модели генератора (`noChord`).
+        assert.deepEqual(
+          row!.chords,
+          [],
+          `действие без сочетания ${action.id} — строки сочетаний нет`,
+        );
         continue;
       }
       assert.ok(row!.chords.length > 0, `умолчания ${action.id} показаны`);
