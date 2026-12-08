@@ -79,7 +79,7 @@ import {
   type ActionDef,
 } from '../src/renderer/lib/action-registry.js';
 import { normalizeChord } from '../src/renderer/lib/keymap.js';
-import { chordEquivalents } from '../src/renderer/lib/keymap-chords.js';
+import { chordInternals, chordsConflict } from '../src/renderer/lib/keymap-chords.js';
 import { en } from '../src/renderer/lib/locales/en.js';
 import { ru } from '../src/renderer/lib/locales/ru.js';
 import { zh } from '../src/renderer/lib/locales/zh.js';
@@ -256,7 +256,7 @@ function chordModelProblems(
       }
       continue;
     }
-    const seen = new Set<string>();
+    const accepted: string[] = [];
     for (const chord of chords as readonly string[]) {
       if (isNoChordMarker(chord)) {
         problems.push(`${action.id}: псевдо-сочетание "${chord}" — маркер «сочетания нет»`);
@@ -270,13 +270,14 @@ function chordModelProblems(
       if (canonical !== chord) {
         problems.push(`${action.id}: сочетание "${chord}" не канонично (ждали "${canonical}")`);
       }
-      const forms = chordEquivalents(canonical);
-      const duplicate = forms.find((form) => seen.has(form));
+      // Дубль — пара форм, которую может дать ОДНО нажатие (общее событие):
+      // `Ctrl+Period` и `Ctrl+NumpadDecimal` делят токен «.», но не событие.
+      const duplicate = accepted.find((other) => chordsConflict(other, canonical));
       if (duplicate !== undefined) {
         problems.push(`${action.id}: сочетание "${chord}" повторяется (эквивалент "${duplicate}")`);
         continue;
       }
-      for (const form of forms) seen.add(form);
+      accepted.push(canonical);
     }
   }
   return problems;
@@ -313,10 +314,21 @@ const MODEL_CASES: readonly ModelCase[] = [
   },
   {
     name: 'code-формы клавиш диспетчера',
-    // Equal-класс теперь шире (включает Add/+/NumpadAdd), поэтому позитив
-    // строится на РАЗНЫХ классах: Equal и NumpadDivide не эквивалентны.
+    // Позитив строится на РАЗНЫХ событиях: Equal и NumpadDivide не пересекаются.
     action: { id: 'probe.code', defaultChords: ['Ctrl+Equal', 'Ctrl+NumpadDivide'] },
     expected: [],
+  },
+  {
+    name: 'Period и NumpadDecimal — разные нажатия',
+    // Контрпример 5-го круга: общий токен «.» событие не образует, набор законен.
+    action: { id: 'probe.periodDecimal', defaultChords: ['Ctrl+Period', 'Ctrl+NumpadDecimal'] },
+    expected: [],
+  },
+  {
+    name: 'точка и Period — общее нажатие',
+    // А «.» принадлежит событию Period — дубль с формой Period.
+    action: { id: 'probe.dotPeriodDup', defaultChords: ['Ctrl+.', 'Ctrl+Period'] },
+    expected: [/повторяется/],
   },
   {
     name: 'реальные key- и code-формы клавиш',
@@ -421,6 +433,8 @@ const MODEL_CASE_LINE: readonly string[] = [
   'действие без сочетания',
   'непустой канонический набор',
   'code-формы клавиш диспетчера',
+  'Period и NumpadDecimal — разные нажатия',
+  'точка и Period — общее нажатие',
   'реальные key- и code-формы клавиш',
   'жест из модификаторов',
   'псевдо-сочетание «*»',
@@ -463,6 +477,94 @@ function caseLineViolations(
     ...[...names]
       .filter((name) => !baseline.includes(name))
       .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/** Подпись строки таблицы code↔key для линии включения. */
+function keyFormSignature(form: {
+  readonly code: string;
+  readonly key: string;
+  readonly shift: string;
+}): string {
+  return `${form.code}|${form.key}|${form.shift}`;
+}
+
+/**
+ * Базовая линия таблицы code↔key: снимок фактических строк. Удаление ЛЮБОЙ
+ * строки таблицы (и добавление новой без строки линии) — красный, поэтому
+ * таблица не может сократиться молча (блокер 2 пятого круга: строка Digit4/$
+ * удалялась при зелёном полном прогоне). Граница та же, что у
+ * {@link caseLineViolations}: строку линии вместе со строкой таблицы удалить
+ * неотличимо — обе стороны данные этого файла.
+ */
+const CODE_KEY_FORM_LINE: readonly string[] = [
+  'Space| |any',
+  'Equal|=|off',
+  'Equal|+|any',
+  'Minus|-|off',
+  'Minus|_|on',
+  'Semicolon|;|off',
+  'Semicolon|:|on',
+  'BracketLeft|[|off',
+  'BracketLeft|{|on',
+  'BracketRight|]|off',
+  'BracketRight|}|on',
+  'Backslash|\\|off',
+  'Backslash|||on',
+  "Quote|'|off",
+  'Quote|"|on',
+  'Comma|,|off',
+  'Comma|<|on',
+  'Period|.|off',
+  'Period|>|on',
+  'Slash|/|off',
+  'Slash|?|on',
+  'Backquote|`|off',
+  'Backquote|~|on',
+  'Digit1|!|on',
+  'Digit2|@|on',
+  'Digit3|#|on',
+  'Digit4|$|on',
+  'Digit5|%|on',
+  'Digit6|^|on',
+  'Digit7|&|on',
+  'Digit8|*|on',
+  'Digit9|(|on',
+  'Digit0|)|on',
+  'Numpad0|0|any',
+  'Numpad1|1|any',
+  'Numpad2|2|any',
+  'Numpad3|3|any',
+  'Numpad4|4|any',
+  'Numpad5|5|any',
+  'Numpad6|6|any',
+  'Numpad7|7|any',
+  'Numpad8|8|any',
+  'Numpad9|9|any',
+  'NumpadAdd|+|any',
+  'NumpadSubtract|-|any',
+  'NumpadMultiply|*|any',
+  'NumpadDivide|/|any',
+  'NumpadEnter|Enter|any',
+  'NumpadDecimal|.|any',
+];
+
+/** Нарушения линии таблицы code↔key: пустая линия, снятая и лишняя строка. */
+function keyFormLineViolations(
+  baseline: readonly string[],
+  actual: readonly string[],
+): string[] {
+  if (baseline.length === 0) {
+    return ['линия строк code↔key пуста — таблица не сокращается до нуля'];
+  }
+  const actualSet = new Set(actual);
+  return [
+    ...baseline.filter((signature) => !actualSet.has(signature)).map(
+      (signature) => `${signature}: строка таблицы code↔key снята`,
+    ),
+    ...actual.filter((signature) => !baseline.includes(signature)).map(
+      (signature) => `${signature}: строки нет в линии code↔key`,
+    ),
   ];
 }
 
@@ -697,6 +799,35 @@ describe('guard: записи реестра действий', () => {
     }
   });
 
+  it('линия таблицы code↔key держит каждую строку: удаление любой — красный', () => {
+    const actual = chordInternals.codeKeyForms.map(keyFormSignature);
+    assert.deepEqual(
+      keyFormLineViolations(CODE_KEY_FORM_LINE, actual),
+      [],
+      'таблица code↔key совпадает с линией один к одному',
+    );
+    // Самопроверка детектора: пустая линия, снятая строка и лишняя строка краснят.
+    assert.notDeepEqual(keyFormLineViolations([], actual), [], 'пустая линия — красный');
+    // Строка линии, которой нет в таблице: лишних строк таблицы здесь нет,
+    // поэтому только ветка «снята» может дать нарушение — детектор обязан
+    // назвать именно её (иначе ветка маскируется веткой «лишняя»).
+    const removedLine = keyFormLineViolations([...CODE_KEY_FORM_LINE, 'Probe|Y|on'], actual);
+    assert.equal(removedLine.length, 1, 'снятая строка линии — ровно одно нарушение');
+    assert.match(removedLine[0]!, /Probe\|Y\|on: строка таблицы code↔key снята/);
+    // Лишняя строка таблицы при всех строках линии на месте: только ветка
+    // «лишняя» может дать нарушение.
+    assert.notDeepEqual(
+      keyFormLineViolations(CODE_KEY_FORM_LINE.slice(1), actual),
+      [],
+      'строка таблицы не из линии — красный',
+    );
+    assert.notDeepEqual(
+      keyFormLineViolations(CODE_KEY_FORM_LINE, [...actual, 'Probe|X|off']),
+      [],
+      'строка таблицы вне линии — красный',
+    );
+  });
+
   it('детектор модели и модель реестра согласны: реальные клавиши законны, маркеры отвергнуты', () => {
     // Модель НЕ держит списка клавиш (ADR fc1f92c9): любая каноническая строка,
     // которую разбирает normalizeChord, принимается — включая code-формы
@@ -771,7 +902,7 @@ describe('guard: записи реестра действий', () => {
       );
     }
     // Эквивалентные key- и code-формы одной клавиши — дубль для обоих:
-    // сломанный `chordEquivalents` модели или помощника обязан покраснить
+    // сломанный `chordsConflict` модели или помощника обязан покраснить
     // этот тест (блокеры 1-2 третьего и четвёртого кругов c81342e0).
     actionRegistryInternals.reset();
     for (const [keyForm, codeForm] of [
@@ -815,6 +946,30 @@ describe('guard: записи реестра действий', () => {
         `${pairIndex}: модель отвергает эквивалентный дубль`,
       );
     }
+    // Контрпример 5-го круга: Period и NumpadDecimal делят токен «.», но не
+    // событие — оба обязаны принять законный набор.
+    actionRegistryInternals.reset();
+    assert.deepEqual(
+      chordModelProblems([
+        { id: 'probe.periodDecimal', defaultChords: ['Ctrl+Period', 'Ctrl+NumpadDecimal'] },
+      ]),
+      [],
+      'детектор не склеивает разные нажатия через общий токен',
+    );
+    assert.doesNotThrow(
+      () =>
+        defineActions([
+          {
+            id: 'probe.periodDecimal.model',
+            titleKey: 'action.scope.global',
+            scopeTitleKey: 'action.scope.global',
+            scope: GLOBAL_ACTION_SCOPE,
+            class: 'navigation',
+            defaultChords: ['Ctrl+Period', 'Ctrl+NumpadDecimal'],
+          },
+        ]),
+      'модель принимает Period + NumpadDecimal',
+    );
   });
 
   it('линии включения не пусты: каждая группа записей и таблица кейсов содержат данные', () => {
@@ -835,6 +990,12 @@ describe('guard: записи реестра действий', () => {
       MODEL_CASE_LINE.length,
       MODEL_CASES.length,
       'линия кейсов покрывает таблицу один к одному',
+    );
+    assert.ok(CODE_KEY_FORM_LINE.length > 0, 'линия строк code↔key не пуста');
+    assert.equal(
+      CODE_KEY_FORM_LINE.length,
+      chordInternals.codeKeyForms.length,
+      'линия строк code↔key покрывает таблицу один к одному',
     );
     assert.ok(
       MODEL_CASES.some((testCase) => testCase.expected.length === 0),

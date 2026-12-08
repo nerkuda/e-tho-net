@@ -34,7 +34,9 @@ import {
 } from '../src/renderer/lib/action-registry.js';
 import { GLOBAL_CONTEXT_ID } from '../src/renderer/lib/keymap.js';
 import {
-  chordEquivalents,
+  chordEventForms,
+  chordInternals,
+  chordsConflict,
   eventChordCandidates,
 } from '../src/renderer/lib/keymap-chords.js';
 
@@ -485,7 +487,7 @@ describe('регистрация', () => {
   });
 });
 
-describe('эквивалентность форм: единый помощник (блокер 1 четвёртого круга)', () => {
+describe('эквивалентность форм: конфликт ⇔ общее событие (блокер 1 пятого круга)', () => {
   /** События клавиатуры: поддерживаемые пары (event.key, event.code). */
   const EVENTS: ReadonlyArray<{ key: string; code: string; shift?: boolean }> = [
     { key: 'b', code: 'KeyB' },
@@ -494,6 +496,16 @@ describe('эквивалентность форм: единый помощник
     { key: '*', code: 'Digit8', shift: true },
     { key: '1', code: 'Digit1' },
     { key: '!', code: 'Digit1', shift: true },
+    // Верхние символы цифр: каждая строка CODE_KEY_FORMS должна попасть в перебор.
+    { key: '@', code: 'Digit2', shift: true },
+    { key: '#', code: 'Digit3', shift: true },
+    { key: '$', code: 'Digit4', shift: true },
+    { key: '%', code: 'Digit5', shift: true },
+    { key: '^', code: 'Digit6', shift: true },
+    { key: '&', code: 'Digit7', shift: true },
+    { key: '(', code: 'Digit9', shift: true },
+    { key: ')', code: 'Digit0', shift: true },
+    { key: '0', code: 'Digit0' },
     { key: ';', code: 'Semicolon' },
     { key: ':', code: 'Semicolon', shift: true },
     { key: '[', code: 'BracketLeft' },
@@ -519,7 +531,16 @@ describe('эквивалентность форм: единый помощник
     { key: ' ', code: 'Space' },
     { key: 'Enter', code: 'Enter' },
     { key: 'Enter', code: 'NumpadEnter' },
+    { key: '0', code: 'Numpad0' },
+    { key: '1', code: 'Numpad1' },
+    { key: '2', code: 'Numpad2' },
+    { key: '3', code: 'Numpad3' },
+    { key: '4', code: 'Numpad4' },
+    { key: '5', code: 'Numpad5' },
+    { key: '6', code: 'Numpad6' },
+    { key: '7', code: 'Numpad7' },
     { key: '8', code: 'Numpad8' },
+    { key: '9', code: 'Numpad9' },
     { key: '+', code: 'NumpadAdd' },
     { key: '-', code: 'NumpadSubtract' },
     { key: '*', code: 'NumpadMultiply' },
@@ -532,32 +553,112 @@ describe('эквивалентность форм: единый помощник
     { key: 'Backspace', code: 'Backspace' },
   ];
 
-  it('все кандидаты одного события — один класс эквивалентности', () => {
+  /** Синтетическое событие теста с Ctrl и заданным Shift. */
+  function eventOf(sample: { key: string; code: string; shift?: boolean }): KeyboardEvent {
+    return {
+      key: sample.key,
+      code: sample.code,
+      ctrlKey: true,
+      altKey: false,
+      shiftKey: sample.shift === true,
+      metaKey: false,
+    } as unknown as KeyboardEvent;
+  }
+
+  it('все кандидаты одного события попарно конфликтуют', () => {
     for (const sample of EVENTS) {
-      const event = {
-        key: sample.key,
-        code: sample.code,
-        ctrlKey: true,
-        altKey: false,
-        shiftKey: sample.shift === true,
-        metaKey: false,
-      } as unknown as KeyboardEvent;
-      const candidates = eventChordCandidates(event);
+      const candidates = eventChordCandidates(eventOf(sample));
       assert.ok(candidates.length > 0, `${sample.key}/${sample.code}: кандидаты есть`);
-      const reference = new Set(chordEquivalents(candidates[0]!));
-      for (const candidate of candidates) {
-        const forms = new Set(chordEquivalents(candidate));
-        assert.deepEqual(
-          [...forms].sort(),
-          [...reference].sort(),
-          `${sample.key}/${sample.code}: формы "${candidate}" — тот же класс`,
-        );
-        assert.ok(
-          reference.has(candidate),
-          `${sample.key}/${sample.code}: кандидат "${candidate}" в классе`,
-        );
+      for (let i = 0; i < candidates.length; i += 1) {
+        for (let j = i + 1; j < candidates.length; j += 1) {
+          assert.ok(
+            chordsConflict(candidates[i]!, candidates[j]!),
+            `${sample.key}/${sample.code}: "${candidates[i]}" и "${candidates[j]}" — общее событие`,
+          );
+          assert.ok(
+            chordEventForms(candidates[i]!).size > 0,
+            `${sample.key}/${sample.code}: у формы "${candidates[i]}" есть событие`,
+          );
+        }
       }
     }
+  });
+
+  it('перебор покрывает каждую строку таблицы code↔key', () => {
+    for (const row of chordInternals.codeKeyForms) {
+      const covered = EVENTS.some((sample) => {
+        // Shift строки: `on` — только сдвинутое событие, `off` — только
+        // несдвинутое, `any` — годится любой вариант перебора.
+        if (row.shift === 'on' && sample.shift !== true) return false;
+        if (row.shift === 'off' && sample.shift === true) return false;
+        const shift = sample.shift === true;
+        const candidates = eventChordCandidates(eventOf(sample));
+        const prefix = shift ? 'Ctrl+Shift' : 'Ctrl';
+        const keyToken = row.key === ' ' ? 'Space' : row.key;
+        return (
+          candidates.includes(`${prefix}+${keyToken}`) &&
+          candidates.includes(`${prefix}+${row.code}`)
+        );
+      });
+      assert.ok(
+        covered,
+        `${row.code}/${row.key} (shift ${row.shift}): строка входит в перебор событий`,
+      );
+    }
+  });
+
+  it('негатив: Ctrl+Period и Ctrl+NumpadDecimal — разные нажатия', () => {
+    // Контрпример верификатора: общий токен «.» не образует общего события.
+    assert.equal(chordsConflict('Ctrl+Period', 'Ctrl+NumpadDecimal'), false);
+    actionRegistryInternals.reset();
+    assert.doesNotThrow(
+      () =>
+        defineAction(
+          localDef({ id: 'comment.numPair', defaultChords: ['Ctrl+Period', 'Ctrl+NumpadDecimal'] }),
+        ),
+      'набор из двух разных нажатий законен',
+    );
+    actionRegistryInternals.reset();
+    defineActions([
+      localDef({ id: 'comment.period', defaultChords: ['Ctrl+Period'] }),
+      localDef({ id: 'comment.decimal', defaultChords: ['Ctrl+NumpadDecimal'] }),
+    ]);
+    assert.deepEqual(chordConflicts('comment-field'), [], 'занятости нет');
+    assert.deepEqual(chordShadowing(), [], 'затенения нет');
+  });
+
+  it('позитив: Ctrl+. принадлежит событиям обеих клавиш', () => {
+    assert.ok(chordsConflict('Ctrl+.', 'Ctrl+Period'));
+    assert.ok(chordsConflict('Ctrl+.', 'Ctrl+NumpadDecimal'));
+    for (const [first, second] of [
+      ['Ctrl+.', 'Ctrl+Period'],
+      ['Ctrl+Period', 'Ctrl+.'],
+      ['Ctrl+.', 'Ctrl+NumpadDecimal'],
+      ['Ctrl+NumpadDecimal', 'Ctrl+.'],
+    ]) {
+      actionRegistryInternals.reset();
+      assert.throws(
+        () =>
+          defineAction(
+            localDef({ id: 'comment.dotDup', defaultChords: [first!, second!] }),
+          ),
+        /повторяется/,
+        `${first} и ${second}: общее событие — дубль`,
+      );
+    }
+    actionRegistryInternals.reset();
+    defineActions([
+      globalDef({ id: 'app.dot', defaultChords: ['Ctrl+.'] }),
+      localDef({ id: 'comment.period', defaultChords: ['Ctrl+Period'] }),
+    ]);
+    assert.deepEqual(chordShadowing(), [
+      {
+        chord: 'Ctrl+.',
+        shadowedActionId: 'app.dot',
+        byActionId: 'comment.period',
+        byScopeTitleKey: 'comment.cmd.underline',
+      },
+    ]);
   });
 });
 
@@ -659,11 +760,10 @@ describe('занятость сочетаний', () => {
     }
   });
 
-  it('тройка форм одного нажатия объединяется в один конфликт (компонента)', () => {
+  it('тройка форм одного нажатия объединяется в один конфликт (общее событие)', () => {
     // Связующее действие получает обе формы из резолвера действующих
-    // сочетаний (легально объявить обе в наборе модель не даст — это дубль).
-    // Группировка «первая группа с пересечением» дала бы две записи,
-    // компонента — одну (латентность группировки, закрыта в 4-м круге).
+    // сочетаний. Все три формы — кандидаты события NumpadAdd, поэтому группа
+    // одна; группировка per событие, а не по транзитивному замыканию токенов.
     defineActions([
       localDef({ id: 'comment.a', defaultChords: ['Ctrl+Add'] }),
       localDef({ id: 'comment.c', defaultChords: ['Ctrl+NumpadAdd'] }),
@@ -674,6 +774,21 @@ describe('занятость сочетаний', () => {
     );
     assert.deepEqual(conflicts, [
       { chord: 'Ctrl+Add', actions: ['comment.a', 'comment.b', 'comment.c'] },
+    ]);
+  });
+
+  it('нетранзитивность: Period и NumpadDecimal не конфликтуют, хотя оба делят «.»', () => {
+    // Тройка из контрпримера верификатора: связующее действие ЛЕГАЛЬНО
+    // объявляет обе code-формы — они не делят событие; общий токен «.» их не
+    // склеивает. Конфликтов ровно два — по одному на событие.
+    defineActions([
+      localDef({ id: 'comment.period', defaultChords: ['Ctrl+Period'] }),
+      localDef({ id: 'comment.pair', defaultChords: ['Ctrl+Period', 'Ctrl+NumpadDecimal'] }),
+      localDef({ id: 'comment.decimal', defaultChords: ['Ctrl+NumpadDecimal'] }),
+    ]);
+    assert.deepEqual(chordConflicts('comment-field'), [
+      { chord: 'Ctrl+NumpadDecimal', actions: ['comment.decimal', 'comment.pair'] },
+      { chord: 'Ctrl+Period', actions: ['comment.pair', 'comment.period'] },
     ]);
   });
 

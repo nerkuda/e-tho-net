@@ -56,8 +56,8 @@ import { COMMENT_ACTION_DEFS, getAction, isActionAvailable } from './action-regi
 import {
   KEY_MODIFIERS,
   chordCandidates,
-  chordEquivalents,
   chordInternals,
+  chordsConflict,
   eventChordCandidates,
 } from './keymap-chords.js';
 import { t } from './i18n.js';
@@ -853,7 +853,6 @@ export function shadowing(actionId: string, stackIds?: readonly string[]): KeySh
   if (bindingGesture(ownBinding)) return null;
   const ownEvent = bindingEvent(ownBinding);
   const ownPhase = bindingPhase(ownBinding);
-  const wanted = new Set(own.flatMap((chord) => chordEquivalents(chord)));
   for (const context of resolutionOrder(stackIds)) {
     for (const binding of context.bindings) {
       if (binding.command === actionId) return null;
@@ -861,7 +860,13 @@ export function shadowing(actionId: string, stackIds?: readonly string[]): KeySh
       // (задача acb882ac): затенение считается только внутри фазы и типа.
       if (bindingEvent(binding) !== ownEvent || bindingPhase(binding) !== ownPhase) continue;
       const chords = bindingChords(binding);
-      if (!chords.some((chord) => chordEquivalents(chord).some((c) => wanted.has(c)))) continue;
+      // Конфликт форм — общее событие (семантика `chordsConflict`), а не
+      // совпадение key-токенов: Period и NumpadDecimal делят «.», но нажатия
+      // разные. Мутации этой ветки валидны только при снятии семантики с ОБЕИХ
+      // сторон сравнения — помощник один и симметричен.
+      if (!chords.some((chord) => own.some((ownChord) => chordsConflict(ownChord, chord)))) {
+        continue;
+      }
       return { byContextId: context.id, byActionId: binding.command };
     }
   }

@@ -259,7 +259,7 @@ export function eventChordCandidates(event: KeyboardEvent): string[] {
 }
 
 /* ------------------------------------------------------------------ *
- * Эквивалентность форм клавиши.
+ * Семантика нажатия: формы конфликтуют ⇔ их кандидаты даёт ОДНО событие.
  * ------------------------------------------------------------------ */
 
 /**
@@ -281,7 +281,7 @@ interface KeyCodeForm {
  * `codeVariants` не связывают: символьные клавиши основной раскладки,
  * клавиши Numpad и верхние символы цифр. Набор выведен из семантики события:
  * одно нажатие даёт пару (`event.key`, `event.code`), и все кандидаты этого
- * события (`eventChordCandidates`) эквивалентны. Буквы, обычные цифры,
+ * события (`eventChordCandidates`) — одно нажатие. Буквы, обычные цифры,
  * функциональные и служебные клавиши уже покрыты `keyVariants`/`codeVariants`;
  * их здесь нет, чтобы не держать вторую копию.
  *
@@ -289,13 +289,12 @@ interface KeyCodeForm {
  * иной, и эквивалентность строится от того key-токена, который реально пришёл
  * (семантика события, а не предположение о раскладке).
  */
-const CODE_KEY_FORMS: readonly KeyCodeForm[] = [
+const CODE_KEY_FORMS: readonly KeyCodeForm[] = Object.freeze([
   { code: 'Space', key: ' ', shift: 'any' },
   // Символьные клавиши основной раскладки: нижний и верхний символ.
   { code: 'Equal', key: '=', shift: 'off' },
-  // `keyVariants('+')` связывает «+» с Equal без условия Shift — эта пара
-  // тоже `any`, иначе класс эквивалентности теряет симметрию (`Ctrl+=`,
-  // `Ctrl++` и `Ctrl+NumpadAdd` — одно нажатие по кандидатам события).
+  // `keyVariants('+')` связывает «+» с code `Equal` без условия Shift —
+  // событие `Shift+=` реально даёт key `+`, поэтому пара тоже `any`.
   { code: 'Equal', key: '+', shift: 'any' },
   { code: 'Minus', key: '-', shift: 'off' },
   { code: 'Minus', key: '_', shift: 'on' },
@@ -329,63 +328,157 @@ const CODE_KEY_FORMS: readonly KeyCodeForm[] = [
   { code: 'Digit9', key: '(', shift: 'on' },
   { code: 'Digit0', key: ')', shift: 'on' },
   // Numpad: токен не зависит от Shift; code-формы уже даёт `codeVariants`.
+  // Строки — только реальные пары события (`event.key`, `event.code`): алиасы
+  // Add/Subtract/Multiply/Divide — кандидаты события, а не отдельные события.
   ...['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map(
     (digit): KeyCodeForm => ({ code: `Numpad${digit}`, key: digit, shift: 'any' }),
   ),
   { code: 'NumpadAdd', key: '+', shift: 'any' },
-  { code: 'NumpadAdd', key: 'Add', shift: 'any' },
   { code: 'NumpadSubtract', key: '-', shift: 'any' },
-  { code: 'NumpadSubtract', key: 'Subtract', shift: 'any' },
   { code: 'NumpadMultiply', key: '*', shift: 'any' },
-  { code: 'NumpadMultiply', key: 'Multiply', shift: 'any' },
   { code: 'NumpadDivide', key: '/', shift: 'any' },
-  { code: 'NumpadDivide', key: 'Divide', shift: 'any' },
   { code: 'NumpadEnter', key: 'Enter', shift: 'any' },
   { code: 'NumpadDecimal', key: '.', shift: 'any' },
-];
+]);
 
-/** Пара применима при текущем Shift-статусе формы. */
-function shiftAllows(condition: ShiftCondition, shift: boolean): boolean {
-  if (condition === 'any') return true;
-  return condition === 'on' ? shift : !shift;
+/**
+ * Базовые события без символьных сдвинутых пар: буквы, несдвинутые цифры,
+ * функциональные и служебные клавиши. Их кандидаты уже связывают
+ * `keyVariants`/`codeVariants`; каталог нужен, чтобы у формы было «своё»
+ * событие (конфликт считается по общему событию, а не по общим токенам).
+ */
+const BASE_KEY_EVENTS: readonly KeyCodeForm[] = Object.freeze([
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(
+    (letter): KeyCodeForm => ({ code: `Key${letter}`, key: letter, shift: 'any' }),
+  ),
+  ...['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map(
+    (digit): KeyCodeForm => ({ code: `Digit${digit}`, key: digit, shift: 'off' }),
+  ),
+  ...Array.from({ length: 24 }, (_, index) => `F${index + 1}`).map(
+    (name): KeyCodeForm => ({ code: name, key: name, shift: 'any' }),
+  ),
+  ...[
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'Tab',
+    'Enter',
+    'Escape',
+    'Backspace',
+    'Delete',
+    'Insert',
+    'Home',
+    'End',
+    'PageUp',
+    'PageDown',
+    'ContextMenu',
+  ].map((name): KeyCodeForm => ({ code: name, key: name, shift: 'any' })),
+]);
+
+/** Событие клавиатуры каталога: пара (`event.key`, `event.code`) и Shift. */
+interface SupportedKeyEvent {
+  readonly key: string;
+  readonly code: string;
+  readonly shift: boolean;
+}
+
+/** Идентификатор события: физическая клавиша, key-токен и Shift. */
+function eventId(code: string, key: string, shift: boolean): string {
+  return `${code}|${key}|${shift ? 'S' : 'N'}`;
+}
+
+/** Каталог поддерживаемых событий: каждая пара ключей и её Shift-варианты. */
+const SUPPORTED_EVENTS: readonly SupportedKeyEvent[] = (() => {
+  const events = new Map<string, SupportedKeyEvent>();
+  const add = (form: KeyCodeForm): void => {
+    const shifts = form.shift === 'any' ? [false, true] : [form.shift === 'on'];
+    for (const shift of shifts) {
+      const id = eventId(form.code, form.key, shift);
+      if (!events.has(id)) {
+        events.set(id, Object.freeze({ key: form.key, code: form.code, shift }));
+      }
+    }
+  };
+  for (const form of CODE_KEY_FORMS) add(form);
+  for (const form of BASE_KEY_EVENTS) add(form);
+  return Object.freeze([...events.values()]);
+})();
+
+/** Токены клавиши события — ровно то, что даёт {@link eventChordCandidates}. */
+function eventTokens(event: SupportedKeyEvent): string[] {
+  const tokens = new Set<string>();
+  for (const token of keyVariants(canonKey(event.key))) tokens.add(token);
+  for (const token of codeVariants(event.code)) tokens.add(token);
+  return [...tokens];
+}
+
+/** Токен клавиши (+ Shift) → события, в чьих кандидатах он встречается. */
+const EVENTS_BY_TOKEN: ReadonlyMap<string, readonly string[]> = (() => {
+  const map = new Map<string, string[]>();
+  for (const event of SUPPORTED_EVENTS) {
+    const id = eventId(event.code, event.key, event.shift);
+    for (const token of eventTokens(event)) {
+      if (token === '') continue;
+      const formKey = `${event.shift ? 'S' : 'N'}:${token}`;
+      const list = map.get(formKey) ?? [];
+      if (!list.includes(id)) list.push(id);
+      map.set(formKey, list);
+    }
+  }
+  return map;
+})();
+
+/**
+ * События, которые могут дать сочетание: множество идентификаторов
+ * `модификаторы|code|key|shift`. Форма принадлежит событию, если любая её
+ * key-форма (`keyVariants`) есть среди кандидатов события — ровно так диспетчер
+ * сопоставляет привязку нажатию (`chordCandidates` против
+ * `eventChordCandidates`). Транзитивного замыкания по общим key-токенам нет:
+ * `Ctrl+Period` и `Ctrl+NumpadDecimal` делят токен «.», но не делят событие,
+ * поэтому не конфликтуют; `Ctrl+.` принадлежит событиям обеих клавиш и
+ * конфликтует с каждой.
+ */
+export function chordEventForms(chord: string): ReadonlySet<string> {
+  const { mods, key } = parseChord(chord);
+  if (key === '') return new Set<string>();
+  const prefix = modifierPrefix(mods);
+  const shift = mods.has('Shift');
+  const forms = new Set<string>();
+  for (const token of keyVariants(key)) {
+    for (const id of EVENTS_BY_TOKEN.get(`${shift ? 'S' : 'N'}:${token}`) ?? []) {
+      forms.add(`${prefix}|${id}`);
+    }
+  }
+  return forms;
 }
 
 /**
- * Все канонические формы сочетания, эквивалентные данному: key-формы
- * (`chordCandidates`) и code-формы физической клавиши, замкнутые транзитивно по
- * паре «одно событие — один набор кандидатов» (`eventChordCandidates`).
- * Модификаторы формы сохраняются; Shift-условия таблицы учитываются: `Ctrl+*`
- * (без Shift) эквивалентен `Ctrl+NumpadMultiply`, но не `Ctrl+8`; с Shift
- * `Ctrl+Shift+*`, `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно нажатие
- * (событие Shift+Digit8).
- *
- * Единственная точка знания об эквивалентности форм на клиент: её используют
- * реестр действий (дубли, занятость, затенение) и диспетчер (runtime-затенение);
- * канонизация и разбор события не меняются.
+ * Конфликтуют ли два сочетания: существует событие, чьи кандидаты содержат обе
+ * формы (одинаковые канонические строки конфликтуют всегда — их нажатие общее
+ * по определению, даже если такого события нет в каталоге: модель не проверяет
+ * существование клавиши).
+ */
+export function chordsConflict(left: string, right: string): boolean {
+  if (left === right) return true;
+  const rightForms = chordEventForms(right);
+  if (rightForms.size === 0) return false;
+  for (const form of chordEventForms(left)) {
+    if (rightForms.has(form)) return true;
+  }
+  return false;
+}
+
+/**
+ * Прежнее имя диагностического помощника после смены семантики (круг 5
+ * c81342e0): массив идентификаторов СОБЫТИЙ, которые может дать сочетание.
+ * Списка «эквивалентных форм» больше нет — отношение конфликта не транзитивно
+ * (`Ctrl+Period` ↔ `Ctrl+.` ↔ `Ctrl+NumpadDecimal`, но крайние не конфликтуют);
+ * решения о дублях и затенении принимает {@link chordsConflict}. Оставлено
+ * только для внешних диагностических проб; в продакшн-коде не использовать.
  */
 export function chordEquivalents(chord: string): string[] {
-  const { mods, key } = parseChord(chord);
-  if (key === '') return [];
-  const shift = mods.has('Shift');
-  const tokens = new Set<string>();
-  const queue: string[] = [];
-  const add = (token: string): void => {
-    if (token === '' || tokens.has(token)) return;
-    tokens.add(token);
-    queue.push(token);
-  };
-  add(key);
-  while (queue.length > 0) {
-    const token = queue.pop() as string;
-    for (const variant of keyVariants(token)) add(variant);
-    for (const variant of codeVariants(token)) add(variant);
-    for (const form of CODE_KEY_FORMS) {
-      if (!shiftAllows(form.shift, shift)) continue;
-      if (form.code === token) add(form.key);
-      else if (form.key === token) add(form.code);
-    }
-  }
-  return [...tokens].map((token) => composeChord(mods, token));
+  return [...chordEventForms(chord)];
 }
 
 /** Внутренние помощники для диспетчера (разбор и токены события). */
@@ -394,4 +487,7 @@ export const chordInternals = {
   composeChord,
   keyVariants,
   codeVariants,
+  codeKeyForms: CODE_KEY_FORMS,
+  supportedEvents: SUPPORTED_EVENTS,
 };
+

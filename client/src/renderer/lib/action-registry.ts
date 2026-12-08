@@ -47,12 +47,12 @@
  * фаза перехвата для расширенного диспетчера (задача acb882ac).
  *
  * Канонизация сочетаний не дублируется: используется {@link normalizeChord}
- * диспетчера, эквивалентные формы — {@link chordEquivalents} разборщика
- * (единый помощник: key- и code-формы, символьные клавиши, Numpad, транзитивное
- * замыкание по кандидатам одного события) — одна семантика на весь клиент.
- * Списка клавиш модель не держит: существование клавиши проверяет не она, а
- * диспетчер и сторож реестра; модель отвергает только маркеры «сочетания нет»
- * (ADR `fc1f92c9`).
+ * диспетчера; конфликт форм — {@link chordsConflict} разборщика (формы
+ * конфликтуют тогда и только тогда, когда существует событие, чьи кандидаты
+ * содержат обе, — без транзитивного замыкания по общим key-токенам) — одна
+ * семантика на весь клиент. Списка клавиш модель не держит: существование
+ * клавиши проверяет не она, а диспетчер и сторож реестра; модель отвергает
+ * только маркеры «сочетания нет» (ADR `fc1f92c9`).
  *
  * **Контракт регистрации и чтения.**
  * - Повторная регистрация той же записи — идемпотентна; `enabled` — исключение:
@@ -67,7 +67,8 @@
 
 import {
   KEY_MODIFIERS,
-  chordEquivalents,
+  chordEventForms,
+  chordsConflict,
   modifierChordVariants,
   normalizeChord,
 } from './keymap-chords.js';
@@ -292,7 +293,7 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
   if (gesture && chords.length === 0) {
     throw invalid(id, 'жестовое действие обязано иметь непустой набор модификаторов: пустой набор несовместим с gesture'); // i18n: technical — ошибка модели записи, не пользовательская строка
   }
-  const seen = new Set<string>();
+  const accepted: string[] = [];
   const resolved: string[] = [];
   for (const chord of chords as readonly unknown[]) {
     if (typeof chord !== 'string') throw invalid(id, 'сочетание обязано быть строкой'); // i18n: technical — ошибка модели записи, не пользовательская строка
@@ -304,7 +305,7 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
       if (canonical !== chord) {
         throw invalid(id, `жестовое сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
       }
-      seen.add(chord);
+      accepted.push(chord);
       resolved.push(chord);
       continue;
     }
@@ -320,11 +321,13 @@ function resolveChords(id: string, gesture: boolean, chords: unknown): readonly 
     if (canonical !== chord) {
       throw invalid(id, `сочетание "${chord}" не канонично — ожидается "${canonical}"`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
-    const candidates = chordEquivalents(canonical);
-    if (candidates.some((candidate) => seen.has(candidate))) {
+    // Дубль — пара форм, которую может дать ОДНО нажатие (общее событие), а не
+    // совпадение токенов: `Ctrl+Period` и `Ctrl+NumpadDecimal` делят «.», но
+    // таких событий два, и это разные нажатия.
+    if (accepted.some((existing) => chordsConflict(existing, canonical))) {
       throw invalid(id, `сочетание "${chord}" повторяется в наборе умолчаний`); // i18n: technical — ошибка модели записи, не пользовательская строка
     }
-    for (const candidate of candidates) seen.add(candidate);
+    accepted.push(canonical);
     resolved.push(canonical);
   }
   return Object.freeze(resolved);
@@ -557,13 +560,15 @@ export function actionsForScope(scope: ActionScope): readonly RegisteredAction[]
  * затенение, его считает диспетчер. Жестовые действия и модификатор-онли
  * сочетания в занятости не участвуют.
  *
- * Сочетания сравниваются по эквивалентным формам ({@link chordEquivalents}):
- * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно и то же нажатие, `Ctrl+Semicolon`
- * и `Ctrl+;` — тоже. Группировка — компоненты связности по пересечению форм, а
- * не «первая группа с пересечением»: тройка `A{...x}`, `C{...y}`,
- * `B{...x,y}` даёт ОДИН конфликт, а не два. Результат не зависит от порядка
- * регистрации: записи отсортированы по сочетанию, действия в записи — по
- * идентификатору.
+ * Сочетания сравниваются по событийной семантике ({@link chordsConflict}):
+ * формы конфликтуют ⇔ существует событие, чьи кандидаты содержат обе.
+ * `Ctrl+Shift+8` и `Ctrl+Shift+Digit8` — одно нажатие, `Ctrl+Semicolon` и
+ * `Ctrl+;` — тоже, а `Ctrl+Period` и `Ctrl+NumpadDecimal` — разные (общий
+ * токен «.» событие не образует). Группировка — по САМОМУ НАЖАТИЮ (событию), а
+ * не по компонентам связности: `Ctrl+.` принадлежит событиям обеих клавиш и
+ * даёт две записи, тогда как сами code-формы между собой не конфликтуют.
+ * Результат не зависит от порядка регистрации: записи отсортированы по
+ * сочетанию, затем по списку действий.
  */
 export function chordConflicts(
   scope: ActionScope,
@@ -578,71 +583,62 @@ export function chordConflicts(
   interface ChordEntry {
     chord: string;
     actionId: string;
-    forms: ReadonlySet<string>;
+    events: ReadonlySet<string>;
   }
-  // Все объявленные сочетания области с их эквивалентными формами.
+  // Все объявленные сочетания области с их событиями. У сочетания с ключом вне
+  // каталога событий своего нажатия нет — оно занимает только само себя
+  // (`literal`), поэтому одинаковые строки конфликтуют, разные — нет.
   const entries: ChordEntry[] = [];
   for (const action of actionsForScope(scope)) {
     if (action.gesture) continue;
     for (const chord of chordsOf(action)) {
-      const candidates = chordEquivalents(chord);
-      if (candidates.length === 0) continue;
-      entries.push({ chord, actionId: action.id, forms: new Set(candidates) });
+      entries.push({ chord, actionId: action.id, events: chordEventForms(chord) });
     }
   }
 
-  // Компоненты связности по пересечению форм (union-find): одинаковое нажатие
-  // может связывать формы транзитивно, и все они — одна занятость.
-  const parent = entries.map((_, index) => index);
-  const find = (index: number): number => {
-    let root = index;
-    while (parent[root] !== root) root = parent[root] as number;
-    while (parent[index] !== root) {
-      const next = parent[index] as number;
-      parent[index] = root;
-      index = next;
-    }
-    return root;
-  };
-  const union = (left: number, right: number): void => {
-    const leftRoot = find(left);
-    const rightRoot = find(right);
-    if (leftRoot === rightRoot) return;
-    // Корень меньше по индексу: результат не зависит от порядка пар.
-    if (leftRoot < rightRoot) parent[rightRoot] = leftRoot;
-    else parent[leftRoot] = rightRoot;
-  };
-  for (let i = 0; i < entries.length; i += 1) {
-    for (let j = i + 1; j < entries.length; j += 1) {
-      const left = entries[i] as ChordEntry;
-      const right = entries[j] as ChordEntry;
-      if ([...left.forms].some((form) => right.forms.has(form))) union(i, j);
+  // Группа — одно нажатие (событие). Одно и то же сочетание-метка может дать
+  // несколько групп, если принадлежит нескольким событиям (`Ctrl+.`).
+  const groups = new Map<string, { chords: Set<string>; actions: Set<string> }>();
+  for (const entry of entries) {
+    const keys =
+      entry.events.size > 0 ? [...entry.events] : [`literal|${entry.chord}`];
+    for (const key of keys) {
+      let group = groups.get(key);
+      if (group === undefined) {
+        group = { chords: new Set<string>(), actions: new Set<string>() };
+        groups.set(key, group);
+      }
+      group.chords.add(entry.chord);
+      group.actions.add(entry.actionId);
     }
   }
 
-  const groups = new Map<number, { chords: Set<string>; actions: Set<string> }>();
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index] as ChordEntry;
-    const root = find(index);
-    let group = groups.get(root);
-    if (group === undefined) {
-      group = { chords: new Set<string>(), actions: new Set<string>() };
-      groups.set(root, group);
+  // Слияние групп с ОДНИМ И ТЕМ ЖЕ составом действий: одно нажатие может
+  // описываться несколькими событиями (Ctrl+Shift+8 и Ctrl+Shift+Digit8
+  // совпадают и на Digit8, и на Numpad8) — это одна занятость, а не две.
+  const merged = new Map<string, { chords: Set<string>; actions: Set<string> }>();
+  for (const group of groups.values()) {
+    if (group.actions.size < 2) continue;
+    const actions = [...group.actions].sort();
+    const key = actions.join('\u0000');
+    let target = merged.get(key);
+    if (target === undefined) {
+      target = { chords: new Set<string>(), actions: new Set(group.actions) };
+      merged.set(key, target);
     }
-    group.chords.add(entry.chord);
-    group.actions.add(entry.actionId);
+    for (const chord of group.chords) target.chords.add(chord);
   }
 
   const conflicts: ChordConflict[] = [];
-  for (const group of groups.values()) {
-    if (group.actions.size < 2) continue;
+  for (const group of merged.values()) {
     const chord = [...group.chords].sort()[0];
     if (chord === undefined) continue;
     conflicts.push(Object.freeze({ chord, actions: Object.freeze([...group.actions].sort()) }));
   }
-  conflicts.sort((left, right) =>
-    left.chord < right.chord ? -1 : left.chord > right.chord ? 1 : 0,
-  );
+  conflicts.sort((left, right) => {
+    if (left.chord !== right.chord) return left.chord < right.chord ? -1 : 1;
+    return left.actions.join('\u0000') < right.actions.join('\u0000') ? -1 : 1;
+  });
   return Object.freeze(conflicts);
 }
 
@@ -675,36 +671,33 @@ export interface ChordShadowing {
   readonly byScopeTitleKey: string;
 }
 
-/** Сочетание действия с набором эквивалентных форм нажатия. */
+/** Сочетание действия с множеством событий, которые его дают. */
 interface ChordForms {
   readonly chord: string;
-  readonly candidates: ReadonlySet<string>;
+  readonly events: ReadonlySet<string>;
 }
 
 /**
- * Формы набора сочетаний для сравнения: строки разбираются ОДИН раз на
+ * События набора сочетаний для сравнения: строки разбираются ОДИН раз на
  * действие, а не на каждую пару «локальное ↔ глобальное» (редактор зовёт
- * запрос на каждую перерисовку). Модификатор-онли сочетание форм не даёт.
+ * запрос на каждую перерисовку). Модификатор-онли сочетание событий не даёт —
+ * остаётся только его буквальная строка (пустой набор событий сравнивается по
+ * равенству сочетаний).
  */
 function chordFormsOf(chords: readonly string[]): ChordForms[] {
-  const forms: ChordForms[] = [];
-  for (const chord of chords) {
-    const candidates = chordEquivalents(chord);
-    if (candidates.length === 0) continue;
-    forms.push({ chord, candidates: new Set(candidates) });
-  }
-  return forms;
+  return chords.map((chord) => ({ chord, events: chordEventForms(chord) }));
 }
 
-/** Первое сочетание из `left`, эквивалентное какому-либо из `right`. */
+/** Первое сочетание из `left`, конфликтующее с каким-либо из `right`. */
 function firstSharedChord(
   left: readonly ChordForms[],
   right: readonly ChordForms[],
 ): string | null {
   for (const chord of left) {
     for (const other of right) {
-      for (const candidate of chord.candidates) {
-        if (other.candidates.has(candidate)) return chord.chord;
+      if (chord.chord === other.chord) return chord.chord;
+      for (const event of chord.events) {
+        if (other.events.has(event)) return chord.chord;
       }
     }
   }
