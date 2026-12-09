@@ -1,17 +1,22 @@
 /**
- * Мини-граф редактора (задача 8ab775d9, единая модель связей; переработан по
- * приёмке 0.8.1 на d3-force/d3-drag/d3-zoom — ADR «Локальный граф на d3»).
+ * Мини-граф редактора (задача 8ab775d9, единая модель связей; веерная
+ * раскладка — T2 тех.проекта 32e63179, задача 0a8eef07).
  *
  * В стиле Obsidian: центральный узел — редактируемая мысль, вокруг — все
  * мысли, до которых из центра доходит одно ребро любого типа (структурное
  * «Родители»/«Потомки» или типизированное свойство-связь, оба направления).
  *
  * Интерактив:
- *  - force-физика (притягивание по рёбрам, отталкивание, столкновения
- *    пилюль) — узлы можно перетаскивать, симуляция «дожимает» соседей;
+ *  - детерминированный веер без физики (ADR «веерная раскладка мини-графа
+ *    вместо d3-force»): сектора групп считает чистая раскладка
+ *    `editor/mini-graph-layout.ts`, DOM не пересчитывается каждый кадр; узлы
+ *    можно перетаскивать, после drag рисуются только рёбра перемещаемой ветви;
  *  - колесо — зум, ПАН — левой кнопкой по пустому месту; ЛИНИИ И УЗЛЫ ЖИВУТ В
  *    ОДНОМ пространстве координат (единый трансформ world-группы), поэтому
  *    облачка всегда «приклеяны» к концам связей;
+ *  - стартовый вид — fit по границам веера с отступами; нижняя граница зума
+ *    берётся из раскладки (`min(0.3, fitScale)`), поэтому большой граф всегда
+ *    помещается целиком;
  *  - hover на связи — tooltip «тип: источник -> назначение», линия
  *    подсвечивается, связанные мысли получают оранжевую рамку и всплывают
  *    наверх (важно, когда облачка перекрывают друг друга);
@@ -37,24 +42,16 @@
  *
  * Правила рёбер, группировки и счётчиков шапки живут в чистой модели
  * `mini-graph-model.ts` (направление/имя типа/тултип, оформление линии,
- * шарики по строкам свойств карточки, показатели) — здесь только отрисовка.
+ * шарики по строкам свойств карточки, показатели), геометрия веера и рёбер —
+ * в `mini-graph-layout.ts`; здесь только отрисовка и интерактив.
  * Пределов наглядности нет: показываются все соседи и все живые связи, а
  * роль ограничителя отдана шарикам (T1 тех.проекта 32e63179): модель строит
- * группы по строкам свойств, отрисовка шариков и веера — следующие задачи T2/T3.
+ * группы по строкам свойств, T2 раскладывает веером, отрисовка шариков,
+ * сворачивание и «Вернуть расположение» — T3.
  */
 
 import type { Link, Thought, ThoughtRef } from '@etn/shared';
 import { drag } from 'd3-drag';
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-  type Simulation,
-  type SimulationNodeDatum,
-} from 'd3-force';
 import { select } from 'd3-selection';
 import {
   zoom,
@@ -62,6 +59,7 @@ import {
   zoomTransform,
   type D3ZoomEvent,
   type ZoomBehavior,
+  type ZoomTransform,
 } from 'd3-zoom';
 
 import { div, el, setTooltip, span } from '../lib/dom.js';
@@ -74,16 +72,19 @@ import { createThoughtCloud } from '../lib/thought-cloud.js';
 import { store } from '../state.js';
 import { toggleSelection } from '../selection/selection.js';
 import {
-  assignEdgeLanes,
+  buildMiniGraphEdgeGeometry,
+  computeMiniGraphLayout,
+  MINI_GRAPH_LAYOUT_DEFAULTS,
+  type MiniGraphPill,
+} from './mini-graph-layout.js';
+import {
   buildMiniGraphModel,
   edgeTooltip,
   edgeTypeName,
   graphStatEntries,
   isTrashedEdge,
-  neutralEdgeVisual,
   orientLink,
   resolveEdgeVisual,
-  shiftEdgeByLane,
   type EdgeVisual,
   type GraphPropertyRow,
 } from './mini-graph-model.js';
@@ -97,9 +98,10 @@ const CLOUD_H = 24;
 const CLOUD_MAX_W = 220;
 /** Минимальная ширина пилюли — узкие названия не схлопываются в точку. */
 const CLOUD_MIN_W = 48;
-/** Размер стрелки направления на ребре, px. */
-const ARROW_LEN = 9;
-const ARROW_W = 7;
+/** Высота foreignObject облачка: видимая рамка профиля `graph`, px. */
+const PILL_H = CLOUD_H + 6;
+/** Верхняя граница зума; нижняя приходит из раскладки (`minScale`). */
+const MAX_ZOOM_SCALE = 3;
 /** Сторона метки корзины на помеченном ребре, px (мир графа). */
 const TRASH_BADGE_SIZE = 18;
 /**
@@ -146,29 +148,32 @@ export interface MiniGraphOptions {
   view?: MiniGraphView;
 }
 
-/** Узел симуляции: пилюля-облачко. */
-interface GNode extends SimulationNodeDatum {
+/** Узел веера: пилюля-облачко в мировых координатах (не узел симуляции). */
+interface GNode {
   id: string;
   title: string;
   /** Полная карточка для отрисовки в цветах/шрифте мысли. */
   ref: ThoughtRef | Thought;
-  /** Ширина пилюли (по тексту), px. */
-  w: number;
+  /** Позиция и размер пилюли в мировых координатах, px. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
   center: boolean;
   /** SVG-группа узла (проставляется при отрисовке). */
   g?: SVGGElement;
 }
 
-/** Ребро симуляции. */
+/** Ребро веера: оба конца — пилюли раскладки. */
 interface GEdge {
-  /** Ключ ребра: id связи, для ребра без записи связи — синтетический. */
+  /** Ключ ребра — id связи. */
   key: string;
   source: GNode;
   target: GNode;
   /** Имя типа связи в направлении источника→цели ('' — связи без типа). */
   label: string;
-  /** Исходная связь — для эффективного оформления линии (`null` — без записи). */
-  link: Link | null;
+  /** Исходная связь — для эффективного оформления линии. */
+  link: Link;
   /**
    * Смещение полосы (px мира) вдоль канонической нормали пары — разводит
    * встречные связи одной пары мыслей, чтобы они не накладывались друг на
@@ -226,41 +231,72 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     collapsed: opts.collapsedKeys,
   });
 
-  // --- Модель симуляции -----------------------------------------------------
+  // --- Раскладка T2: детерминированный веер ---------------------------------
   // Скрытый пробник для замера реальной ширины фабричных облачков (раскладка
   // ограничивает видимую длину названия, а не подсчёт символов).
   const probeHost = div('mini-graph-probe');
   probeHost.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;';
   document.body.append(probeHost);
 
+  const pills: MiniGraphPill[] = [];
+  const refById = new Map<string, ThoughtRef | Thought>();
+  pills.push({
+    id: center.id,
+    title: center.title,
+    width: measureCloudWidth(probeHost, center),
+    height: PILL_H,
+  });
+  refById.set(center.id, center);
+  for (const nb of opts.neighbours) {
+    pills.push({
+      id: nb.id,
+      title: nb.title,
+      width: measureCloudWidth(probeHost, nb),
+      height: PILL_H,
+    });
+    refById.set(nb.id, nb);
+  }
+  probeHost.remove();
+
+  const layoutInput = {
+    centerId: center.id,
+    groups: model.groups,
+    pills,
+    manualPositions: opts.view?.positions ?? {},
+  };
+  // Первый проход — без viewport: позиции веера от него не зависят. Когда
+  // контейнер получит размер, пересчёт даст fitScale/minScale (S2).
+  const layout = computeMiniGraphLayout(layoutInput);
+
+  // Узлы плоской отрисовки T2: одна пилюля на мысль (`layout.nodes`), центр
+  // отдельно. Шарики (`layout.balls`) резервируют место в bbox, их отрисовка
+  // и сворачивание — T3.
   const nodes: GNode[] = [];
-  // Позиции из снимка вида (пересборка панели не должна «прыгать» узлами):
-  // для новых/незнакомых узлов остаются стартовые координаты по кругу.
-  const savedPositions = opts.view?.positions ?? {};
-  const centerSaved = savedPositions[center.id];
-  nodes.push({
+  const centerNode: GNode = {
     id: center.id,
     title: center.title,
     ref: center,
-    w: measureCloudWidth(probeHost, center),
+    x: layout.center.x,
+    y: layout.center.y,
+    width: layout.center.width,
+    height: layout.center.height,
     center: true,
-    x: centerSaved?.x ?? 0,
-    y: centerSaved?.y ?? 0,
-  });
-  // Стартовые позиции по кругу — физике легче расходиться.
-  opts.neighbours.forEach((nb, i) => {
-    const angle = (2 * Math.PI * i) / Math.max(opts.neighbours.length, 1);
-    const saved = savedPositions[nb.id];
+  };
+  nodes.push(centerNode);
+  for (const node of layout.nodes) {
+    const ref = refById.get(node.id);
+    if (ref === undefined) continue;
     nodes.push({
-      id: nb.id,
-      title: nb.title,
-      ref: nb,
-      w: measureCloudWidth(probeHost, nb),
+      id: node.id,
+      title: ref.title,
+      ref,
+      x: node.x,
+      y: node.y,
+      width: node.width,
+      height: node.height,
       center: false,
-      x: saved?.x ?? 120 * Math.cos(angle),
-      y: saved?.y ?? 90 * Math.sin(angle),
     });
-  });
+  }
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
   // Плоская отрисовка T1: каждое ребро из модели становится линией — из
@@ -272,61 +308,35 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     ...model.lines.map((line) => line.link),
   ];
   const linkTypes = store.state.linkTypes;
+  const linkById = new Map(visibleLinks.map((link) => [link.id, link]));
 
-  // Рёбра: направление и имя типа берём у САМОЙ связи (фактический
+  // Рёбра: список и полосы встречных связей берём у раскладки (она обошла те
+  // же группы модели), направление и имя типа — у САМОЙ связи (фактический
   // источник → цель), а не «от центра»: входящая связь рисуется стрелкой в
   // центр (задача 6811d5e7, п.1).
   const edges: GEdge[] = [];
-  for (const nb of opts.neighbours) {
-    const between = visibleLinks.filter((l) => l.target_id === nb.id || l.source_id === nb.id);
-    if (between.length === 0) {
-      // Сосед без записи связи (структурное ребро вне списка) — нейтральная
-      // линия от центра, без типа.
-      const c = nodeById.get(center.id);
-      const t = nodeById.get(nb.id);
-      if (c !== undefined && t !== undefined) {
-        edges.push({
-          key: `struct:${c.id}>${t.id}`,
-          source: c,
-          target: t,
-          label: '',
-          link: null,
-          laneOffset: 0,
-        });
-      }
-      continue;
-    }
-    for (const link of between) {
-      const c = nodeById.get(center.id);
-      const t = nodeById.get(nb.id);
-      if (c === undefined || t === undefined) continue;
-      const oriented = orientLink(link, center.id);
-      const type =
-        link.type_id === null ? undefined : linkTypes.find((lt) => lt.id === link.type_id);
-      edges.push({
-        key: link.id,
-        source: oriented.sourceId === center.id ? c : t,
-        target: oriented.targetId === center.id ? c : t,
-        label: edgeTypeName(type, oriented.fromCenter),
-        link,
-        laneOffset: 0,
-      });
-    }
+  for (const layoutEdge of layout.edges) {
+    const link = linkById.get(layoutEdge.key);
+    const other = nodeById.get(layoutEdge.thoughtId);
+    if (link === undefined || other === undefined) continue;
+    const oriented = orientLink(link, center.id);
+    const type =
+      link.type_id === null ? undefined : linkTypes.find((lt) => lt.id === link.type_id);
+    edges.push({
+      key: link.id,
+      source: oriented.fromCenter ? centerNode : other,
+      target: oriented.fromCenter ? other : centerNode,
+      label: edgeTypeName(type, oriented.fromCenter),
+      link,
+      laneOffset: layoutEdge.laneOffset,
+    });
   }
-  // Встречные связи одной пары мыслей (A -> B и B -> A) разводим по
-  // параллельным полосам: наложенные линии читаются как «одна связь с двумя
-  // стрелками», а подпись стороны видна только одна (верхняя). У каждой связи
-  // остаётся ровно одна стрелка её фактического направления и своя подпись.
-  const lanes = assignEdgeLanes(
-    edges.map((e) => ({ key: e.key, sourceId: e.source.id, targetId: e.target.id })),
-  );
-  for (const edge of edges) edge.laneOffset = lanes.get(edge.key) ?? 0;
 
   // --- SVG-холст: единое пространство координат -----------------------------
   const svg = svgEl('svg');
   svg.setAttribute('class', 'mini-graph-canvas');
-  // Мировые координаты: центр (0,0); viewBox центрирует стартовый вид.
-  svg.setAttribute('viewBox', '-240 -170 480 340');
+  // Без viewBox: мировые координаты графа = CSS-пиксели контейнера, а
+  // единственный масштаб/сдвиг даёт трансформ world-группы (d3-zoom).
   const world = svgEl('g');
   world.setAttribute('class', 'mini-graph-world');
   const edgesG = svgEl('g');
@@ -335,19 +345,6 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   nodesG.setAttribute('class', 'mini-graph-nodes');
   world.append(edgesG, nodesG);
   svg.append(world);
-
-  /** Точка на границе эллипса пилюли `n` в направлении к `other`. */
-  const edgePoint = (n: GNode, other: GNode): { x: number; y: number } => {
-    const dx = other.x! - n.x!;
-    const dy = other.y! - n.y!;
-    const len = Math.hypot(dx, dy) || 1;
-    const ux = dx / len;
-    const uy = dy / len;
-    const rx = n.w / 2 + 2;
-    const ry = CLOUD_H / 2 + 2;
-    const t = 1 / Math.sqrt((ux / rx) ** 2 + (uy / ry) ** 2);
-    return { x: n.x! + ux * t, y: n.y! + uy * t };
-  };
 
   // --- Рёбра: линия + стрелка + постоянная подпись типа + зона ховера ------
   interface EdgeDraw {
@@ -360,8 +357,7 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     hit: SVGLineElement;
     /**
      * Метка корзины помеченного ребра (ошибка 355319d4) — кликабельна,
-     * позиционируется в `paintEdge`. `null` у живых рёбер и у ребра без
-     * записи связи (структурное ребро вне списка связей).
+     * позиционируется в `paintEdge`. `null` у живых рёбер.
      */
     badge: SVGForeignObjectElement | null;
   }
@@ -373,7 +369,7 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     // приглушается и становится пунктирным (dash даёт модель), как помеченная
     // мысль-пилюля.
     const trashed = isTrashedEdge(edge.link);
-    const visual = edge.link === null ? neutralEdgeVisual() : resolveEdgeVisual(linkTypes, edge.link);
+    const visual = resolveEdgeVisual(linkTypes, edge.link);
     const line = svgEl('line');
     line.setAttribute('class', trashed ? 'mini-graph-edge trashed' : 'mini-graph-edge');
     // Цвет — кастомным свойством, а не inline `stroke`: иначе inline-стиль
@@ -413,10 +409,9 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     edgesG.append(hit);
     // Метка корзины помеченного ребра: кликом открывается диалог связи
     // («Вернуть из корзины» / «Удалить совсем») — та же симметрия с мыслью,
-    // что и на карте (ошибка 355319d4). Ставим её только когда есть сама
-    // запись связи (у структурного ребра без записи восстанавливать нечего).
+    // что и на карте (ошибка 355319d4).
     let badge: SVGForeignObjectElement | null = null;
-    if (trashed && edge.link !== null) {
+    if (trashed) {
       const linkId = edge.link.id;
       badge = svgEl('foreignObject');
       badge.setAttribute('class', 'mini-graph-edge-trash');
@@ -524,12 +519,12 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     });
 
     const fo = svgEl('foreignObject');
-    fo.setAttribute('width', String(node.w));
-    fo.setAttribute('height', String(CLOUD_H + 6));
+    fo.setAttribute('width', String(node.width));
+    fo.setAttribute('height', String(node.height));
     // Пилюля центрирована на узле (как прежний rect): без x/y контейнер
     // рисовался бы от точки узла вправо-вниз, а облачко отклеивалось бы.
-    fo.setAttribute('x', String(-node.w / 2));
-    fo.setAttribute('y', String(-(CLOUD_H + 6) / 2));
+    fo.setAttribute('x', String(-node.width / 2));
+    fo.setAttribute('y', String(-node.height / 2));
     fo.append(cloud);
     g.append(fo);
 
@@ -537,17 +532,18 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     byId.set(node.id, { node, g, cloud });
     nodesG.append(g);
   }
-  probeHost.remove();
 
-  // --- Раскладка каждого кадра симуляции ------------------------------------
+  // --- Геометрия рёбер (чистая раскладка) -----------------------------------
   const paintEdge = (draw: EdgeDraw): void => {
     const { edge, line, arrow, label, hit, badge } = draw;
-    const a0 = edgePoint(edge.source, edge.target);
-    const b0 = edgePoint(edge.target, edge.source);
-    // Полоса ребра: встречные связи пары уходят в РАЗНЫЕ стороны канонической
-    // нормали, поэтому перестают накладываться (зум/перетаскивание двигают
-    // узлы — смещение считается каждым кадром).
-    const { a, b } = shiftEdgeByLane(a0, b0, edge.source.id, edge.target.id, edge.laneOffset);
+    // Общая геометрия с раскладкой: обрезка по эллипсу пилюли, полоса
+    // встречных рёбер, стрелка у фактической цели, подпись над серединой.
+    const geometry = buildMiniGraphEdgeGeometry(edge.source, edge.target, {
+      laneOffset: edge.laneOffset,
+      hasLabel: edge.label !== '',
+      labelOffset: MINI_GRAPH_LAYOUT_DEFAULTS.labelOffset,
+    });
+    const { source: a, target: b } = geometry;
     line.setAttribute('x1', String(a.x));
     line.setAttribute('y1', String(a.y));
     line.setAttribute('x2', String(b.x));
@@ -557,34 +553,17 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     hit.setAttribute('x2', String(b.x));
     hit.setAttribute('y2', String(b.y));
     // Ровно одна стрелка на ребро — у конца (цель), по вектору ребра.
-    const ang = Math.atan2(b.y - a.y, b.x - a.x);
-    const bx = b.x - Math.cos(ang) * 2;
-    const by = b.y - Math.sin(ang) * 2;
-    const pts: Array<[number, number]> = [
-      [bx, by],
-      [bx - ARROW_LEN * Math.cos(ang) - (ARROW_W / 2) * Math.sin(ang), by - ARROW_LEN * Math.sin(ang) + (ARROW_W / 2) * Math.cos(ang)],
-      [bx - ARROW_LEN * Math.cos(ang) + (ARROW_W / 2) * Math.sin(ang), by - ARROW_LEN * Math.sin(ang) - (ARROW_W / 2) * Math.cos(ang)],
-    ];
     arrow.setAttribute(
       'points',
-      pts.map(([x, y]) => `${x},${y}`).join(' '),
+      geometry.arrow.map((point) => `${point.x},${point.y}`).join(' '),
     );
-    // Подпись типа — над серединой линии (перпендикуляр вверх).
-    if (label !== null) {
-      const mx = (a.x + b.x) / 2;
-      const my = (a.y + b.y) / 2;
-      let px = -Math.sin(ang);
-      let py = Math.cos(ang);
-      if (py > 0) {
-        px = -px;
-        py = -py;
-      }
-      label.setAttribute('x', String(mx + px * 6));
-      label.setAttribute('y', String(my + py * 6));
+    if (label !== null && geometry.label !== null) {
+      label.setAttribute('x', String(geometry.label.x));
+      label.setAttribute('y', String(geometry.label.y));
     }
     // Метка корзины — на трети ребра (не в середине: там подпись типа), в
-    // мировых координатах; положение пересчитывается каждый кадр, чтобы метка
-    // не отклеивалась от линии при перетаскивании узлов (ошибка 355319d4).
+    // мировых координатах; положение пересчитывается при перетаскивании
+    // узлов, чтобы метка не отклеивалась от линии (ошибка 355319d4).
     if (badge !== null) {
       const bx = a.x + (b.x - a.x) * TRASH_BADGE_T;
       const by = a.y + (b.y - a.y) * TRASH_BADGE_T;
@@ -593,40 +572,22 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     }
   };
 
-  const ticked = (): void => {
+  const paintAll = (): void => {
     for (const entry of byId.values()) {
-      entry.g.setAttribute('transform', `translate(${entry.node.x ?? 0},${entry.node.y ?? 0})`);
+      entry.g.setAttribute('transform', `translate(${entry.node.x},${entry.node.y})`);
     }
     for (const draw of edgeDraws) paintEdge(draw);
   };
-
-  // --- Симуляция -------------------------------------------------------------
-  const simulation: Simulation<GNode, undefined> = forceSimulation<GNode>(nodes)
-    .force(
-      'link',
-      forceLink<GNode, GEdge>(edges)
-        .id((d) => d.id)
-        .distance(95)
-        .strength(0.25),
-    )
-    .force('charge', forceManyBody<GNode>().strength(-170))
-    .force(
-      'collide',
-      forceCollide<GNode>()
-        .radius((d) => d.w / 2 + 6)
-        .iterations(2),
-    )
-    .force('x', forceX<GNode>(0).strength(0.045))
-    .force('y', forceY<GNode>(0).strength(0.045))
-    .on('tick', ticked);
-  ticked();
+  paintAll();
 
   // --- Зум (колесо) и пан (ЛЕВАЯ кнопка) единым трансформом world ----------
   // Левая кнопка по пустому месту — панорама; на узле d3-drag перехватывает
   // mousedown и гасит распространение, поэтому узел тащится, а не панорамирует
   // холст. Правая кнопка холст не двигает: контекстные меню работают как есть.
+  // Нижняя граница зума — из раскладки (`min(0.3, fitScale)`), а не константа:
+  // иначе граф на 500+ пилюль нельзя было бы увидеть целиком (S2).
   const zoomBehavior = zoom<SVGSVGElement, unknown>()
-    .scaleExtent([0.3, 3])
+    .scaleExtent([layout.minScale, MAX_ZOOM_SCALE])
     .filter((event) => event.type === 'wheel' || (event.type === 'mousedown' && event.button === 0))
     .on('zoom', (event: D3ZoomEvent<SVGSVGElement, unknown>) => {
       world.setAttribute('transform', event.transform.toString());
@@ -644,6 +605,23 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     );
   }
 
+  // Текущий fit-вид (стартовый S2) и вид сброса к 100% (Ctrl+Alt+0); оба
+  // считаются после замера контейнера, когда известны его размеры.
+  let fitTransform: ZoomTransform = zoomIdentity;
+  let resetTransform: ZoomTransform = zoomIdentity;
+  /**
+   * Держит нижнюю границу зума не выше уже показанного масштаба: сохранённый
+   * вид из прошлой сборки законен, даже если новый fit оказался крупнее.
+   */
+  const applyScaleExtent = (minScale: number): void => {
+    const current = zoomTransform(svg).k;
+    const lower = Math.min(
+      minScale,
+      Number.isFinite(current) && current > 0 ? current : minScale,
+    );
+    zoomBehavior.scaleExtent([Math.max(1e-4, lower), MAX_ZOOM_SCALE]);
+  };
+
   // --- Локальный зум с клавиатуры (требование 8866647b, задача 8572ef40) ----
   // Канвас — точка остановки Tab: пока фокус в нём, действует область
   // `editor-graph`; её сочетания Ctrl+Alt+=/Ctrl+Alt+-/Ctrl+Alt+0 (ошибка
@@ -652,20 +630,24 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   svg.setAttribute('tabindex', '0');
   svg.setAttribute('role', 'application');
   svg.setAttribute('aria-label', t('graphTab.zoomCanvasLabel'));
-  bindGraphZoomKeys(svg, zoomBehavior);
+  bindGraphZoomKeys(svg, zoomBehavior, () => resetTransform);
 
   // --- Drag узлов ------------------------------------------------------------
-  for (const entry of byId.values()) {
-    const { node, g, cloud } = entry;
+  // Позиции веера детерминированы; перетаскивание — ручное смещение поверх
+  // веера. Перерисовываются только рёбра перемещаемой мысли (соседи стоят).
+  const drawsByNode = new Map<GNode, EdgeDraw[]>();
+  for (const draw of edgeDraws) {
+    for (const node of new Set<GNode>([draw.edge.source, draw.edge.target])) {
+      const list = drawsByNode.get(node);
+      if (list === undefined) drawsByNode.set(node, [draw]);
+      else list.push(draw);
+    }
+  }
+  for (const { node, g, cloud } of byId.values()) {
     select(g)
       .datum(node)
       .call(
         drag<SVGGElement, GNode>()
-          .on('start', () => {
-            node.fx = node.x;
-            node.fy = node.y;
-            simulation.alphaTarget(0.3).restart();
-          })
           .on('drag', (event) => {
             // d3-drag стартует уже на mousedown — помечаем «было
             // перетаскивание» только при реальном движении, иначе любой
@@ -673,13 +655,10 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
             // Метка на облачке: клик, который браузер отправит сразу после
             // drag, подавляется в onClick фабричных действий.
             draggedByDrag.add(cloud);
-            node.fx = event.x;
-            node.fy = event.y;
-          })
-          .on('end', () => {
-            // Узел остаётся там, куда его положили (fx/fy закреплены) —
-            // как в Obsidian; остальной граф «дожимается» физикой.
-            simulation.alphaTarget(0);
+            node.x = event.x;
+            node.y = event.y;
+            g.setAttribute('transform', `translate(${node.x},${node.y})`);
+            for (const draw of drawsByNode.get(node) ?? []) paintEdge(draw);
           }),
       );
   }
@@ -697,6 +676,38 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
 
   root.append(viewport);
 
+  // --- Стартовый вид: fit по границам веера (S2) -----------------------------
+  // Контейнер получает размер только после вставки root в DOM, поэтому fit
+  // считается по первому измерению; до него действует сохранённый вид или
+  // единичный масштаб. Нижняя граница зума — из раскладки.
+  let fitted = opts.view !== undefined;
+  const applyMeasuredView = (): void => {
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    const measured = computeMiniGraphLayout({
+      ...layoutInput,
+      viewport: { width, height },
+    });
+    fitTransform = zoomIdentity
+      .translate(width / 2, height / 2)
+      .scale(measured.fitScale)
+      .translate(-measured.bbox.centerX, -measured.bbox.centerY);
+    // Сброс зума клавиатурой — к 100% с центром мысли в центре вида
+    // (прежняя семантика viewBox), раскладка не пересобирается.
+    resetTransform = zoomIdentity.translate(width / 2, height / 2);
+    applyScaleExtent(measured.minScale);
+    if (!fitted) {
+      fitted = true;
+      select(svg).call(zoomBehavior.transform, fitTransform);
+    }
+  };
+  applyMeasuredView();
+  if (typeof ResizeObserver === 'function') {
+    const resizeObserver = new ResizeObserver(() => applyMeasuredView());
+    resizeObserver.observe(viewport);
+  }
+
   // Шапка: понятные показатели, каждый со своей подсказкой (задача 6811d5e7,
   // п.6; новые счётчики — T1 608c9f2f). «Соседей» — уникальные мысли-соседи;
   // «Скрыто мыслей» — уникальные мысли, скрытые свёрнутыми шариками (ноль не
@@ -713,21 +724,6 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   hint.textContent =
     t('miniGraph.kolesoZumLevayaKnopkaPustomuMestu');
   root.append(hint);
-
-  // Останавливаем физику, когда граф скрыт (группа свёрнута/вкладка сменилась),
-  // и оживляем при показе — без холостых тиков в фоне.
-  if (typeof IntersectionObserver === 'function') {
-    const io = new IntersectionObserver((entries) => {
-      for (const e of entries) {
-        if (e.isIntersecting) {
-          if (simulation.alpha() > 0) simulation.restart();
-        } else {
-          simulation.stop();
-        }
-      }
-    });
-    io.observe(root);
-  }
 
   return root;
 }
@@ -761,12 +757,15 @@ const KEY_ZOOM_STEP = 1.2;
 function bindGraphZoomKeys(
   svg: SVGSVGElement,
   zoomBehavior: ZoomBehavior<SVGSVGElement, unknown>,
+  resetTransform: () => ZoomTransform,
 ): void {
   const zoomTo = (factor: number | 'reset'): boolean => {
     // Панель могли пересобрать, пока контекст держал фокус: мёртвый канвас
     // ничего не масштабирует, нажатие остаётся слоям ниже.
     if (svg.isConnected !== true) return false;
-    if (factor === 'reset') zoomBehavior.transform(select(svg), zoomIdentity);
+    // Сброс — к стартовому fit-виду веера, а не к identity: у веера центр
+    // мира (0,0) не совпадает с центром экрана (S2).
+    if (factor === 'reset') zoomBehavior.transform(select(svg), resetTransform());
     else zoomBehavior.scaleBy(select(svg), factor);
     notice(t('editor.command.zoomValue', [String(Math.round(zoomTransform(svg).k * 100))]));
     return true;

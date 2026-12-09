@@ -1,16 +1,18 @@
 /**
- * Structural checks for the d3-based local graph (задача 8ab775d9 + приёмка
- * 0.8.1, ADR «Локальный граф на d3-force/zoom/drag»; модель шариков и полная
- * загрузка — T1 тех.проекта 32e63179, задача 608c9f2f).
+ * Structural checks for the local graph (задача 8ab775d9 + приёмка 0.8.1;
+ * веерная раскладка T2 — задача 0a8eef07, ADR «веерная раскладка мини-графа
+ * вместо d3-force»; модель шариков и полная загрузка — T1 608c9f2f).
  *
  * Прежний тест гонял buildMiniGraph под DOM-шином; после перехода на
  * d3-selection/zoom/drag модуль требует живого DOM (selection-обвязка,
  * ownerDocument, событийная система d3) — как соседние структурные тесты
  * (editor-tabs-structure, editor-splitter-fixed-height), проверяем якоря
  * исходника: единое пространство координат (мысли приклеены к линиям),
- * физика, drag узлов, зум/пан, стрелки направления, hover-подсветка рёбер,
- * облачка с оформлением мысли, Ctrl-hover предпросмотр, а также проводку
- * чистой модели шариков и полную загрузку соседей/связей/свойств.
+ * детерминированный веер вместо физики (позиции из чистой раскладки, fit и
+ * нижняя граница зума — из неё), drag без пересчёта соседей, зум/пан, стрелки
+ * направления, hover-подсветка рёбер, облачка с оформлением мысли,
+ * Ctrl-hover предпросмотр, а также проводку чистой модели шариков и полную
+ * загрузку соседей/связей/свойств.
  */
 
 import assert from 'node:assert/strict';
@@ -43,27 +45,26 @@ function readText(path: string): string {
   return readFileSync(path, 'utf8');
 }
 
-describe('локальный граф на d3 (приёмка 0.8.1)', () => {
-  it('d3-force/zoom/drag — зависимости используются, физика и drag настроены', () => {
+describe('локальный граф: веерная раскладка и d3-zoom/drag (T2, 0a8eef07)', () => {
+  it('d3-force выведен, позиции — из чистой веерной раскладки; drag и зум на месте', () => {
     const src = readText(SRC.graph);
-    assert.ok(src.includes("from 'd3-force'"), 'imports d3-force (T3 выведет его)');
+    assert.ok(
+      !src.includes("from 'd3-force'") && !src.includes('forceSimulation'),
+      'физика d3-force удалена ADR «веерная раскладка вместо d3-force»',
+    );
     assert.ok(src.includes("from 'd3-zoom'"), 'imports d3-zoom');
     assert.ok(src.includes("from 'd3-drag'"), 'imports d3-drag');
-    for (const anchor of [
-      'forceSimulation',
-      'forceLink',
-      'forceManyBody',
-      'forceCollide',
-    ]) {
-      assert.ok(src.includes(anchor), `simulation uses ${anchor}`);
-    }
+    assert.ok(
+      src.includes('computeMiniGraphLayout('),
+      'позиции узлов считает чистая раскладка T2',
+    );
     assert.ok(
       /drag<SVGGElement, GNode>\(\)/.test(src),
       'node drag behaviour is wired',
     );
     assert.ok(
-      /alphaTarget\(0\.3\)\.restart\(\)/.test(src),
-      'drag re-heats the simulation (притягивание/отталкивание живьём)',
+      !src.includes('alphaTarget'),
+      'drag не «дожимает» симуляцию — соседи стоят на месте',
     );
   });
 
@@ -78,11 +79,11 @@ describe('локальный граф на d3 (приёмка 0.8.1)', () => {
       'zoom applies one transform to the world group (not per-layer viewBox)',
     );
     assert.ok(
-      src.indexOf("setAttribute('viewBox'") === src.lastIndexOf("setAttribute('viewBox'"),
-      'viewBox is set exactly once (a static frame — panning/zooming never mutate it)',
+      !src.includes("setAttribute('viewBox'"),
+      'статика viewBox не масштабирует второй раз — единственный масштаб даёт трансформ',
     );
     assert.ok(
-      /translate\(\$\{entry\.node\.x \?\? 0\},\$\{entry\.node\.y \?\? 0\}\)/.test(src),
+      /translate\(\$\{entry\.node\.x\},\$\{entry\.node\.y\}\)/.test(src),
       'nodes are positioned in world coordinates',
     );
   });
@@ -176,11 +177,11 @@ describe('локальный граф на d3 (приёмка 0.8.1)', () => {
   it('пилюля центрирована на узле (foreignObject x/y) — облачко внутри неё', () => {
     const src = readText(SRC.graph);
     assert.ok(
-      src.includes("fo.setAttribute('x', String(-node.w / 2))"),
+      src.includes("fo.setAttribute('x', String(-node.width / 2))"),
       'cloud container is centered horizontally',
     );
     assert.ok(
-      src.includes("fo.setAttribute('y', String(-(CLOUD_H + 6) / 2))"),
+      src.includes("fo.setAttribute('y', String(-node.height / 2))"),
       'cloud container is centered vertically',
     );
   });
@@ -219,12 +220,16 @@ describe('локальный граф на d3 (приёмка 0.8.1)', () => {
       1,
       'the arrow is drawn once per edge',
     );
-    assert.ok(src.includes('assignEdgeLanes('), 'lanes are planned by the pure model');
     assert.ok(
-      /shiftEdgeByLane\(a0, b0, edge\.source\.id, edge\.target\.id, edge\.laneOffset\)/.test(src),
-      'the lane shift is applied from the model, for both directions of the pair',
+      /for \(const layoutEdge of layout\.edges\)/.test(src),
+      'рёбра и полосы берутся у чистой раскладки T2',
     );
-    assert.ok(src.includes('laneOffset'), 'every edge carries its lane offset');
+    assert.ok(src.includes('laneOffset: layoutEdge.laneOffset'), 'every edge carries its lane offset');
+    assert.ok(
+      src.includes('buildMiniGraphEdgeGeometry(') &&
+        src.includes('laneOffset: edge.laneOffset'),
+      'the lane shift and arrow are applied by the shared pure geometry',
+    );
     assert.ok(
       /edgeTypeName\(type, oriented\.fromCenter\)/.test(src),
       'the line label is the side name of the central thought',
@@ -275,6 +280,39 @@ describe('локальный граф на d3 (приёмка 0.8.1)', () => {
     const model = readText(SRC.model);
     assert.ok(model.includes('TRASHED_EDGE_DASH'), 'the dash rule lives in the model');
     assert.ok(model.includes('isTrashedEdge(link)'), 'the model decides the trashed dash');
+  });
+
+  it('T2: fit и нижняя граница зума — из раскладки, drag перерисовывает только свои рёбра', () => {
+    const src = readText(SRC.graph);
+    assert.ok(
+      src.includes('scaleExtent([layout.minScale, MAX_ZOOM_SCALE])'),
+      'd3-zoom получает нижнюю границу из раскладки, а не константу 0.3',
+    );
+    assert.ok(
+      /computeMiniGraphLayout\(\{\s*\.\.\.layoutInput,\s*viewport: \{ width, height \}/.test(src) &&
+        src.includes('applyScaleExtent(measured.minScale)'),
+      'после замера контейнера fitScale/minScale пересчитываются',
+    );
+    assert.ok(
+      /zoomIdentity\s*\.translate\(width \/ 2, height \/ 2\)\s*\.scale\(measured\.fitScale\)\s*\.translate\(-measured\.bbox\.centerX, -measured\.bbox\.centerY\)/.test(
+        src,
+      ),
+      'стартовый вид центрирует bbox веера и вписывает его в контейнер (S2)',
+    );
+    assert.ok(
+      src.includes('new ResizeObserver(') && src.includes('resizeObserver.observe(viewport)'),
+      'fit применяется по фактическому размеру вкладки',
+    );
+    assert.ok(
+      src.includes('drawsByNode.get(node)') && src.includes('paintEdge(draw)'),
+      'при перетаскивании перерисовываются только рёбра перемещаемой мысли',
+    );
+    assert.ok(
+      src.includes('bindGraphZoomKeys(svg, zoomBehavior, () => resetTransform)') &&
+        src.includes('zoomBehavior.transform(select(svg), resetTransform())') &&
+        src.includes('resetTransform = zoomIdentity.translate(width / 2, height / 2)'),
+      'сброс зума — 100% с центром мысли в центре вида, раскладка не пересобирается',
+    );
   });
 });
 
@@ -715,8 +753,8 @@ describe('граф пересобирается при изменении сос
       'nodes are addressable so their positions can be snapshotted',
     );
     assert.ok(
-      graph.includes('const savedPositions = opts.view?.positions ?? {};'),
-      'saved node positions seed the rebuilt simulation',
+      graph.includes('manualPositions: opts.view?.positions ?? {}'),
+      'saved node positions are applied over the fan by the layout',
     );
     const graphTab = readText(SRC.graphTab);
     assert.ok(
