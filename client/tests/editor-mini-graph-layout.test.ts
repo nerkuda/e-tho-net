@@ -526,6 +526,50 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     assert.equal(member?.manual, false, 'мысли шарика остаются на веере');
   });
 
+  it('ребро ведёт к своему экземпляру мысли, а не к первому в раскладке', () => {
+    // Одна и та же мысль x входит в две группы: у каждой свой экземпляр.
+    // Ребро второй группы обязано якориться на ЕЁ экземпляре, иначе линия
+    // приходит из чужого сектора (T3; мутация uniqueNodes.get выживала).
+    const edges = [link('l-1', CENTER, 'x'), link('l-2', CENTER, 'x')];
+    const result = layout({
+      groups: [
+        group({ key: 'p-1|out', kind: 'single', links: [edges[0] as Link] }),
+        group({ key: 'p-2|out', kind: 'single', links: [edges[1] as Link] }),
+      ],
+      pills: [
+        { id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT },
+        ...pills(['x']),
+      ],
+    });
+    const first = result.instances.find(
+      (item) => item.groupKey === 'p-1|out' && item.id === 'x',
+    );
+    const second = result.instances.find(
+      (item) => item.groupKey === 'p-2|out' && item.id === 'x',
+    );
+    const edge = result.edges.find((item) => item.groupKey === 'p-2|out');
+    assert.ok(first !== undefined && second !== undefined && edge !== undefined);
+    const toFirst = Math.hypot(edge.target.x - first.x, edge.target.y - first.y);
+    const toSecond = Math.hypot(edge.target.x - second.x, edge.target.y - second.y);
+    assert.ok(
+      toSecond < toFirst,
+      `ребро p-2 идёт к своему экземпляру (${toSecond.toFixed(1)} < ${toFirst.toFixed(1)})`,
+    );
+  });
+
+  it('на линиях шарика подписи нет, одиночная типизированная линия подписана', () => {
+    const ballEdges = layout(fixtureForty()).edges.filter(
+      (edge) => edge.groupKey === 'pa|out',
+    );
+    assert.ok(ballEdges.length > 0, 'у шарика есть видимые линии');
+    for (const edge of ballEdges) {
+      assert.equal(edge.label, null, `линия шарика без подписи: ${edge.key}`);
+    }
+    const single = layout(fixtureOne()).edges[0];
+    assert.ok(single !== undefined);
+    assert.notEqual(single.label, null, 'одиночная типизированная линия подписана');
+  });
+
   it('сектор группы пропорционален содержимому', () => {
     const fixture = fixtureForty();
     const result = layout(fixture);
