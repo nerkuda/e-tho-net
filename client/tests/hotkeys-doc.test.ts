@@ -165,14 +165,17 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +1 действие без сочетания `editorGraph.resetLayout` — «Вернуть
     // расположение» (T3, задача 107e53d1, ADR fc1f92c9): 321 действие,
     // 317 строк, 285 локальных, сочетаний по-прежнему 316, missing = 1.
-    assert.equal(model.coverage.actions, 321);
-    assert.equal(model.coverage.rows, 317);
+    // +1 действие `listSearch.menu` — Shift+F10/ContextMenu из поля поиска
+    // списка (задача 9ccc567b, круг 2): 322 действия, 318 строк, 286
+    // локальных, сочетаний 317.
+    assert.equal(model.coverage.actions, 322);
+    assert.equal(model.coverage.rows, 318);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 36);
-    assert.equal(model.coverage.local, 285);
+    assert.equal(model.coverage.local, 286);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 316);
+    assert.equal(model.coverage.withChords, 317);
 
     const rows = rowsById(model);
     for (const action of visible) {

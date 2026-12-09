@@ -1640,6 +1640,9 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
     ['listSearch.enter', 'search-nav', ['Enter']],
     ['listSearch.collapse', 'search-nav', ['Ctrl+ArrowUp']],
     ['listSearch.expand', 'search-nav', ['Ctrl+ArrowDown']],
+    // Меню текущей строки из поля поиска — единственная остановка Tab списка
+    // (задача 9ccc567b, круг 2): тот же путь `onMenu`, что `Shift+F10` строки.
+    ['listSearch.menu', 'search-nav', ['Shift+F10', 'ContextMenu']],
     ['splitter.commit', 'splitter', modifierChordVariants('Enter')],
     ['splitter.cancel', 'splitter', ['Escape']],
     ['splitter.left', 'splitter', ['ArrowLeft']],

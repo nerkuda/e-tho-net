@@ -525,18 +525,35 @@ function pressEscape(): void {
 }
 
 /** Нажатие из поля поиска: контекст моста кладёт `focusin` поля. */
-function pressInSearch(input: ShimElement, key: string, ctrlKey = false): void {
+function pressInSearch(
+  input: ShimElement,
+  key: string,
+  ctrlKey = false,
+  shiftKey = false,
+): void {
   input.emit('focusin', {});
   pressThroughDispatcher({
     key,
     ctrlKey,
     metaKey: false,
-    shiftKey: false,
+    shiftKey,
     altKey: false,
     target: input,
     preventDefault: () => undefined,
   });
   input.emit('focusout', {});
+}
+
+/** Открытые меню в теле документа: корень `.menu` (`lib/menu.ts`). */
+function menusOf(): ShimElement[] {
+  return body().children.filter((child) => child.classList.contains('menu'));
+}
+
+/** Подписи пунктов меню в порядке DOM. */
+function menuLabelsOf(menu: ShimElement): string[] {
+  return menu
+    .querySelectorAll('.menu-item-label')
+    .map((label) => label.textContent ?? '');
 }
 
 /** Нажатие на самом узле (заголовок-раскрывашка вне поля поиска). */
@@ -1474,6 +1491,73 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
 
     pressOn(header, 'Enter');
     assert.equal(header.getAttribute('aria-expanded'), 'true', 'повторный Enter развернул группу');
+  });
+
+  it('Shift+F10 из единственного Tab-стопа открывает меню текущей строки', () => {
+    // Строка с пользовательским сочетанием: в меню два пункта — «Назначить»
+    // и «Сбросить к умолчанию» (задача 9ccc567b, круг 2: кнопки строки из Tab
+    // выведены, поэтому клавиатурный путь к сбросу — меню строки).
+    keymap.setKeymapOverrides({ 'panel.jump.editor': 'Ctrl+Shift+U' });
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    const row = rowOf(backdrop, 'panel.jump.editor');
+
+    // Единственная остановка Tab списка — поле поиска.
+    assert.equal(input.tabIndex, 0, 'поле поиска — остановка Tab');
+    assert.equal(
+      (row.querySelector('[data-record]') as ShimElement).tabIndex,
+      -1,
+      'кнопка «Назначить» вне Tab',
+    );
+    assert.equal(
+      (row.querySelector('[data-reset]') as ShimElement).tabIndex,
+      -1,
+      'кнопка «Сбросить» вне Tab',
+    );
+
+    pressInSearch(input, 'ArrowDown');
+    assert.equal(input.getAttribute('aria-activedescendant'), row.id, 'текущая — нужная строка');
+
+    pressInSearch(input, 'F10', false, true);
+
+    const menu = menusOf().at(-1);
+    assert.ok(menu !== undefined, 'Shift+F10 из поля открыл меню строки');
+    assert.deepEqual(
+      menuLabelsOf(menu),
+      [t('shortcutEditor.record'), t('shortcutEditor.resetRow')],
+      'пункты меню — те же операции, что у кнопок строки',
+    );
+
+    const reset = menu
+      .querySelectorAll('.menu-item')
+      .find((item) => item.textContent === t('shortcutEditor.resetRow'));
+    assert.ok(reset !== undefined, 'пункт «Сбросить» есть в меню');
+    reset!.click();
+
+    assert.equal(
+      mainChordOf(backdrop, 'panel.jump.editor'),
+      'Ctrl+Shift+E',
+      'сброс из меню вернул основную комбинацию',
+    );
+    assert.equal(activeElement(), input, 'после сброса фокус в поле поиска');
+  });
+
+  it('ContextMenu из поля поиска — тот же путь меню, без пункта сброса у строки в умолчании', () => {
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+
+    pressInSearch(input, 'ArrowDown');
+    pressInSearch(input, 'ContextMenu');
+
+    const menu = menusOf().at(-1);
+    assert.ok(menu !== undefined, 'ContextMenu из поля открыл меню строки');
+    assert.deepEqual(
+      menuLabelsOf(menu),
+      [t('shortcutEditor.record')],
+      'у строки в умолчании только «Назначить»',
+    );
   });
 });
 

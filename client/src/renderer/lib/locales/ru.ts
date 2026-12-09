@@ -394,6 +394,7 @@ export const ru = {
   'action.listSearch.enter': 'Выбрать',
   'action.listSearch.collapse': 'Свернуть',
   'action.listSearch.expand': 'Развернуть',
+  'action.listSearch.menu': 'Меню строки',
   'action.splitter.commit': 'Подтвердить',
   'action.splitter.cancel': 'Отмена',
   'action.splitter.left': 'Влево',

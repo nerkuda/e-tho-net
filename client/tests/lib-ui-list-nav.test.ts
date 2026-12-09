@@ -1115,6 +1115,10 @@ describe('lib/ui/search-nav: передача клавиш и модификат
     assert.equal(dispatch(input, 'Enter'), true);
     assert.equal(dispatch(input, 'ArrowDown', { ctrlKey: true }), true);
     assert.equal(dispatch(input, 'ArrowUp', { ctrlKey: true }), true);
+    // Меню текущей строки — из единственной остановки Tab (задача 9ccc567b,
+    // круг 2): обе клавиши уходят в штатный handleKey списка, как `list.menu`.
+    assert.equal(dispatch(input, 'F10', { shiftKey: true }), true);
+    assert.equal(dispatch(input, 'ContextMenu'), true);
     assert.deepEqual(
       calls.map((call) => call.key),
       [
@@ -1127,12 +1131,16 @@ describe('lib/ui/search-nav: передача клавиш и модификат
         'Enter',
         'ArrowDown',
         'ArrowUp',
+        'F10',
+        'ContextMenu',
       ],
-      'Ctrl+↑/↓ доходят той же клавишей, а не теряются',
+      'Ctrl+↑/↓ и клавиши меню доходят до списка, а не теряются',
     );
     assert.equal(calls[0]?.modifiers?.ctrlKey, false, 'обычная ↓ — без Ctrl');
     assert.equal(calls[7]?.modifiers?.ctrlKey, true, 'Ctrl+↓ — с Ctrl (иначе фасад прочтёт как ↓)');
     assert.equal(calls[8]?.modifiers?.ctrlKey, true, 'Ctrl+↑ — с Ctrl');
+    assert.equal(calls[9]?.modifiers?.shiftKey, true, 'Shift+F10 — с Shift (иначе не меню)');
+    assert.equal(calls[10]?.modifiers?.shiftKey, false, 'ContextMenu — без модификаторов');
     // ←/→ не входят в набор моста: в поле это клавиши каретки.
     assert.deepEqual(
       [...SEARCH_NAV_KEYS],
@@ -1146,11 +1154,13 @@ describe('lib/ui/search-nav: передача клавиш и модификат
         'Enter',
         'Ctrl+ArrowDown',
         'Ctrl+ArrowUp',
+        'Shift+F10',
+        'ContextMenu',
       ],
     );
     assert.equal(dispatch(input, 'ArrowLeft'), false, '← полю, не списку');
     assert.equal(dispatch(input, 'ArrowRight'), false, '→ полю, не списку');
-    assert.equal(calls.length, 9, '←/→ до списка не дошли');
+    assert.equal(calls.length, 11, '←/→ до списка не дошли');
     unbind();
     assert.equal(
       dispatch(input, 'ArrowDown'),

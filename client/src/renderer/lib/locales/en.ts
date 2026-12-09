@@ -386,6 +386,7 @@ export const en = {
   'action.listSearch.enter': 'Select',
   'action.listSearch.collapse': 'Collapse',
   'action.listSearch.expand': 'Expand',
+  'action.listSearch.menu': 'Row menu',
   'action.splitter.commit': 'Confirm',
   'action.splitter.cancel': 'Cancel',
   'action.splitter.left': 'Left',

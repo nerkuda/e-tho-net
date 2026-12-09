@@ -298,6 +298,7 @@ export const zh = {
   'action.listSearch.enter': '选择',
   'action.listSearch.collapse': '折叠',
   'action.listSearch.expand': '展开',
+  'action.listSearch.menu': '行菜单',
   'action.splitter.commit': '确认',
   'action.splitter.cancel': '取消',
   'action.splitter.left': '向左',
