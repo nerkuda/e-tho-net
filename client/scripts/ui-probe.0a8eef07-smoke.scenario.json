@@ -1,6 +1,6 @@
 {
   "name": "0a8eef07-smoke-flat-graph",
-  "description": "Живой smoke плоской отрисовки T1 перед раскладкой T2 (задача 0a8eef07): большая мысль — 500 типизированных связей через свойство «Смок-связи» + 200 структурных потомков + структурный родитель HOME. Проверяется: вкладка «Граф» открывается без ошибок, модель T1 отдаёт все 701 ребро и 702 пилюли, d3-force ставит их в плоские координаты (пилюли и прямые линии, без веера — веер появится в T2). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.0a8eef07-smoke.scenario.json --scenario-seed client/scripts/ui-probe.0a8eef07-seed.mjs",
+  "description": "Живой smoke модели T1 и интеграции T2 (задача 0a8eef07): большая мысль — 500 типизированных связей через свойство «Смок-связи» + 200 структурных потомков + структурный родитель HOME. Проверяется: вкладка «Граф» открывается без ошибок, модель T1 отдаёт все 701 ребро и 702 пилюли, координаты ставит детерминированная веерная раскладка mini-graph-layout (d3-force выведен из клиента; сценарий сохранён как регресс модели T1 и открытия вкладки). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.0a8eef07-smoke.scenario.json --scenario-seed client/scripts/ui-probe.0a8eef07-seed.mjs",
   "timeout": 180000,
   "steps": [
     {
