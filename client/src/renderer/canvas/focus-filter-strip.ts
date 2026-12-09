@@ -41,6 +41,7 @@ import { openViewEditorDialog } from '../screens/thought-type/filter-dialog.js';
 import { confirmDialog } from '../lib/dialog.js';
 import { etn } from '../lib/etn.js';
 import { div, errText } from '../lib/dom.js';
+import { definitionUsesKeywords } from '../lib/filter-definition.js';
 import { isInBaseLayer } from '../lib/layer-base.js';
 import { showMenuAt, menuAction, menuChoice, MENU_SEPARATOR, type MenuItem } from '../lib/menu.js';
 import {
@@ -1470,6 +1471,11 @@ function resetViewRunState(): void {
  * отбора. Нужен холсту, чтобы решать, переисполнять ли отбор на правку заголовка/
  * синонимов мысли (блокер G3): без `keywords` такие поля состав отбора не меняют.
  *
+ * Разбор определения — в `lib/filter-definition.ts` ({@link definitionUsesKeywords}):
+ * он понимает и легаси-плоскую форму, и AST-дерево (блокер круга 4 проверки
+ * 10f61d81: AST-лист `keywords` раньше не распознавался, и правка заголовков не
+ * доходила до сброса кэша состава зоны).
+ *
  * Полоса НЕ ведёт собственного мнения о сортировке: сохранённую сортировку
  * (плоскую пару `sort`/`order` либо многоуровневый `ast.sort`, в т.ч. по
  * свойству реестра) читает ИСПОЛНИТЕЛЬ из определения отбора
@@ -1479,13 +1485,6 @@ function resetViewRunState(): void {
  * 33a3e285/119b314f).
  */
 const viewKeywordsCache = new Map<string, boolean>();
-
-/** Есть ли в определении непустой критерий `keywords`. */
-function definitionUsesKeywords(parsed: unknown): boolean {
-  if (typeof parsed !== 'object' || parsed === null) return false;
-  const kw = (parsed as { keywords?: unknown }).keywords;
-  return typeof kw === 'string' && kw.trim() !== '';
-}
 
 /**
  * Использует ли `keywords` активный отбор холста. `false`, пока определение не
