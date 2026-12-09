@@ -12,9 +12,9 @@
  *     области; поле — у левого края, воронка — у правого;
  *  2. поле: ширина `max(50ch, 30%)` — не более 30 % ширины холста и не менее
  *     ширины 50 символов, при конфликте приоритет у минимума; носитель ширины —
- *     обёртка крестика очистки (`ui-clearable`, задача 5e4b3ddb), само поле
- *     заполняет её на 100 %; строка `flex-wrap`, чтобы воронка уходила под
- *     поле, а не обрезалась;
+ *     обёртка крестика очистки (`ui-clearable`, задача 5e4b3ddb) с жёстким
+ *     `flex: 0 0 auto`, само поле заполняет её на 100 %; строка `flex-wrap`,
+ *     чтобы воронка уходила под поле, а не обрезалась;
  *  3. панель: `left: 0; right: 0` — по ширине холста; прежнего `right: 10%`
  *     нет; `positionPanel` ставит только `top`;
  *  4. цель входа панели `workspace.search` — ПОЛЕ (`firstFocusable`), а не
@@ -28,10 +28,11 @@
  *  6. клавиатура холста (`canvas/kbd-nav.ts`) не перехватывает `mousedown`,
  *     `focusin` и вход F6 внутри `.search-row`/`.search-panel`.
  *
- * SAM-проверка: фикстуры с прежним `right: 10%` и с поломанными width-правилами
+ * SAM-проверка: фикстуры с прежним `right: 10%`, с поломанными width-правилами
  * поля (поле растянуто, ширина не `max(50ch, 30%)`, поле не заполняет обёртку,
- * правила нет) обязаны краснеть — блоки «мутация»; сторож входит в обычный
- * прогон `npm -w @etn/client test`.
+ * правила нет) и с каскадными дублями правил (побеждает объявление из
+ * последнего вхождения) обязаны краснеть — блоки «мутация»; сторож входит в
+ * обычный прогон `npm -w @etn/client test`.
  */
 
 import assert from 'node:assert/strict';
@@ -51,14 +52,41 @@ function norm(value: string): string {
   return value.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Тело правила CSS по точному селектору; null — правила нет. */
-function ruleBody(css: string, selector: string): string | null {
+/** Тела ВСЕХ правил CSS по точному селектору — в порядке каскада. */
+function ruleBodies(css: string, selector: string): string[] {
   const marker = `${selector} {`;
-  const start = css.indexOf(marker);
-  if (start === -1) return null;
-  const end = css.indexOf('}', start);
-  if (end === -1) return null;
-  return css.slice(start + marker.length, end);
+  const out: string[] = [];
+  let from = 0;
+  for (;;) {
+    const start = css.indexOf(marker, from);
+    if (start === -1) break;
+    const end = css.indexOf('}', start);
+    if (end === -1) break;
+    out.push(css.slice(start + marker.length, end));
+    from = end + 1;
+  }
+  return out;
+}
+
+/** Тело ПОСЛЕДНЕГО правила по селектору (каскад: побеждает последнее); null — правила нет. */
+function ruleBody(css: string, selector: string): string | null {
+  const bodies = ruleBodies(css, selector);
+  return bodies.length === 0 ? null : bodies[bodies.length - 1]!;
+}
+
+/**
+ * Последнее объявление свойства в каскаде тел правил: дубль правила ниже по
+ * файлу перекрывает прежнее значение, а свойства из разных вхождений
+ * складываются (CSS каскад по свойствам, а не по блокам). null — не объявлено.
+ */
+function lastDeclaration(bodies: readonly string[], property: string): string | null {
+  const re = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'g');
+  let value: string | null = null;
+  for (const body of bodies) {
+    re.lastIndex = 0;
+    for (const match of body.matchAll(re)) value = match[1]!.trim();
+  }
+  return value;
 }
 
 /** Тело функции по сигнатуре до закрывающей скобки в начале строки. */
@@ -70,35 +98,43 @@ function fnBody(source: string, signature: string): string {
   return source.slice(start, end);
 }
 
-/** Нарушения правила панели «по ширине холста» для текста CSS. */
+/** Нарушения правила панели «по ширине холста» для текста CSS (по каскаду). */
 function panelWidthViolations(css: string): string[] {
-  const body = norm(ruleBody(css, '.search-panel') ?? '');
+  const bodies = ruleBodies(css, '.search-panel').map(norm);
+  if (bodies.length === 0) return ['нет правила .search-panel'];
   const out: string[] = [];
-  if (!body.includes('left: 0')) out.push('нет left: 0');
-  if (!/(^|;)\s*right:\s*0(;|$)/.test(body)) out.push('нет right: 0');
-  if (/right:\s*10%/.test(body)) out.push('вернулся right: 10%');
+  const left = lastDeclaration(bodies, 'left');
+  const right = lastDeclaration(bodies, 'right');
+  if (left !== '0') out.push('нет left: 0');
+  if (right !== '0') out.push('нет right: 0');
+  if (right === '10%') out.push('вернулся right: 10%');
   return out;
 }
 
 /**
  * Нарушения ширины поля поиска (задача 5e4b3ddb): ширину `max(50ch, 30%)`
- * держит обёртка крестика очистки (`ui-clearable`), а поле заполняет её
- * (`width: 100%`). Пустое правило — тоже нарушение: без него проверка на
- * отсутствующий селектор молча проходила бы.
+ * держит обёртка крестика очистки (`ui-clearable`) с жёстким
+ * `flex: 0 0 auto` — любое другое значение или отсутствие строки растягивает
+ * обёртку на всю строку; само поле заполняет её на 100 %. Проверка идёт по
+ * каскаду: все вхождения селектора сводятся, побеждает последнее объявление
+ * свойства — дубль правила ниже по файлу ловится. Пустое правило — тоже
+ * нарушение: без него проверка на отсутствующий селектор молча проходила бы.
  */
 function fieldWidthViolations(css: string): string[] {
   const out: string[] = [];
-  const field = norm(ruleBody(css, '.search-row .ui-clearable') ?? '');
-  if (field === '') out.push('нет правила .search-row .ui-clearable');
+  const fieldBodies = ruleBodies(css, '.search-row .ui-clearable').map(norm);
+  if (fieldBodies.length === 0) out.push('нет правила .search-row .ui-clearable');
   else {
-    if (!/width:\s*max\(\s*50ch\s*,\s*30%\s*\)/.test(field)) {
+    if (lastDeclaration(fieldBodies, 'width') !== 'max(50ch, 30%)') {
       out.push('ширина поля не max(50ch, 30%)');
     }
-    if (/(^|;)\s*flex:\s*1(;|$)/.test(field)) out.push('поле растягивается на всю строку (flex: 1)');
+    const flex = lastDeclaration(fieldBodies, 'flex');
+    if (flex === null) out.push('flex обёртки не 0 0 auto (flex-строки нет)');
+    else if (flex !== '0 0 auto') out.push(`flex обёртки не 0 0 auto (найдено «${flex}»)`);
   }
-  const input = norm(ruleBody(css, '.search-row .search-input') ?? '');
-  if (input === '') out.push('нет правила .search-row .search-input');
-  else if (!/(^|;)\s*width:\s*100%(;|$)/.test(input)) {
+  const inputBodies = ruleBodies(css, '.search-row .search-input').map(norm);
+  if (inputBodies.length === 0) out.push('нет правила .search-row .search-input');
+  else if (lastDeclaration(inputBodies, 'width') !== '100%') {
     out.push('поле не заполняет обёртку (width: 100%)');
   }
   return out;
@@ -205,40 +241,66 @@ describe('сторожа раскладки строки поиска карты
     ]);
   });
 
-  // Самопроверка width-правил поля (5e4b3ddb, стандарт f36a5207): на каждое
+  // Самопроверка width/flex-правил поля (5e4b3ddb, стандарт f36a5207): на каждое
   // правило — красная фикстура и чистый контроль; пустое правило тоже красное,
   // иначе удаление селектора не отличалось бы от «правило не требовалось».
+  // Каскад: дубль правила ниже по файлу обязан краснить (побеждает последнее
+  // объявление), а свойства разных вхождений складываются.
   const widthCases: Array<{ name: string; css: string; violations: string[] }> = [
     {
-      name: 'чистый контроль: правило поля и поле в обёртке',
+      name: 'чистый контроль: flex обёртки, ширина поля и поле в обёртке',
       css:
         '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); } ' +
         '.search-row .search-input { width: 100%; }',
       violations: [],
     },
     {
-      name: 'поле растянуто на всю строку (flex: 1)',
+      name: 'обёртка растянута (flex: 1)',
       css: '.search-row .ui-clearable { flex: 1; width: max(50ch, 30%); } .search-row .search-input { width: 100%; }',
-      violations: ['поле растягивается на всю строку (flex: 1)'],
+      violations: ['flex обёртки не 0 0 auto (найдено «1»)'],
+    },
+    {
+      name: 'обёртка растянута (flex: 1 1 auto — базовое значение .ui-clearable)',
+      css:
+        '.search-row .ui-clearable { flex: 1 1 auto; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; }',
+      violations: ['flex обёртки не 0 0 auto (найдено «1 1 auto»)'],
+    },
+    {
+      name: 'flex-строка обёртки удалена — красный, а не «вакуумно чисто»',
+      css: '.search-row .ui-clearable { width: max(50ch, 30%); } .search-row .search-input { width: 100%; }',
+      violations: ['flex обёртки не 0 0 auto (flex-строки нет)'],
     },
     {
       name: 'ширина поля не max(50ch, 30%)',
-      css: '.search-row .ui-clearable { width: 20%; } .search-row .search-input { width: 100%; }',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; width: 20%; } ' +
+        '.search-row .search-input { width: 100%; }',
+      violations: ['ширина поля не max(50ch, 30%)'],
+    },
+    {
+      name: 'каскадный дубль ширины ниже по файлу — красный',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; } ' +
+        '.search-row .ui-clearable { width: 20%; }',
       violations: ['ширина поля не max(50ch, 30%)'],
     },
     {
       name: 'поле не заполняет обёртку',
-      css: '.search-row .ui-clearable { width: max(50ch, 30%); } .search-row .search-input { width: 50%; }',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 50%; }',
       violations: ['поле не заполняет обёртку (width: 100%)'],
     },
     {
-      name: 'правила обёртки нет — красный, а не «вакуумно чисто»',
+      name: 'правила обёртки нет — красный',
       css: '.search-row .search-input { width: 100%; }',
       violations: ['нет правила .search-row .ui-clearable'],
     },
     {
       name: 'правила поля нет — красный',
-      css: '.search-row .ui-clearable { width: max(50ch, 30%); }',
+      css: '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); }',
       violations: ['нет правила .search-row .search-input'],
     },
   ];
