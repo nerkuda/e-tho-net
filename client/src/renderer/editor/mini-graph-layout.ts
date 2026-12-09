@@ -7,6 +7,10 @@
  * карточки, — плюс ИЗМЕРЕННЫЕ размеры пилюль и размер viewport. Выход —
  * позиции узлов (центр, шарики на внутреннем кольце, мысли на внешнем),
  * геометрия линий/стрелок/подписей, bbox, `fitScale` и нижняя граница зума.
+ * Линия развёрнутого шарика в раскладке по умолчанию идёт от центра и
+ * проходит под шариком (T2); подписи на ней нет — имя свойства стоит на
+ * шарике. Отрисовка якорит линию на шарике, когда шарик сдвинут вручную, —
+ * тогда линия тянется за ним (T3).
  *
  * Здесь нет DOM, d3-force, i18n и глобального состояния: модуль проверяется
  * обычными юнит-тестами (`client/tests/editor-mini-graph-layout.test.ts`).
@@ -155,7 +159,13 @@ export interface MiniGraphLayoutEdge extends MiniGraphEdgeGeometry {
   groupKey: string;
   /** Мысль на другом конце ребра. */
   thoughtId: string;
-  /** Смещение встречных рёбер одной пары (0 — центральная полоса). */
+  /**
+   * Смещение встречных рёбер одной пары (0 — центральная полоса).
+   * Линия шарика в раскладке по умолчанию идёт от центра и проходит под
+   * шариком (T2); отрисовка якорит её на шарике только когда шарик сдвинут
+   * вручную — тогда линия тянется за ним (T3). Подписи у линий шарика нет:
+   * имя свойства уже на шарике.
+   */
   laneOffset: number;
 }
 
@@ -591,6 +601,12 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     if (!uniqueNodes.has(node.id)) uniqueNodes.set(node.id, node);
   }
   const nodes = [...uniqueNodes.values()];
+  // Ребро ведёт к СВОЕМУ экземпляру мысли: одна и та же мысль может стоять в
+  // нескольких секторах (разные свойства), и линия из чужого сектора была бы
+  // неверной (T3).
+  const instanceByGroupThought = new Map(
+    instances.map((node) => [`${node.groupKey}|${node.id}`, node]),
+  );
 
   // 6. Группы результата: сектор (объединение единиц structural-группы),
   //    шарик и экземпляры мыслей.
@@ -641,18 +657,16 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   for (const { group, link } of visibleLinks) {
     const thoughtId = link.source_id === input.centerId ? link.target_id : link.source_id;
     if (thoughtId === input.centerId) continue;
-    const node = uniqueNodes.get(thoughtId);
+    const node = instanceByGroupThought.get(`${group.key}|${thoughtId}`);
     if (node === undefined) continue;
     const fromCenter = link.source_id === input.centerId;
-    const geometry = buildMiniGraphEdgeGeometry(
-      fromCenter ? center : node,
-      fromCenter ? node : center,
-      {
-        laneOffset: lanes.get(link.id) ?? 0,
-        hasLabel: link.type_id !== null,
-        labelOffset: options.labelOffset,
-      },
-    );
+    const geometry = buildMiniGraphEdgeGeometry(fromCenter ? center : node, fromCenter ? node : center, {
+      laneOffset: lanes.get(link.id) ?? 0,
+      // Имя свойства уже написано на шарике; подпись на каждой из N линий
+      // была бы шумом (решение заказчика 08.12.2026, R1/п.4).
+      hasLabel: group.kind !== 'ball' && link.type_id !== null,
+      labelOffset: options.labelOffset,
+    });
     edges.push({
       key: link.id,
       groupKey: group.key,
@@ -817,8 +831,8 @@ function ballPill(
 ): MiniGraphBallPill {
   const measured = balls.get(group.key);
   if (measured !== undefined) return measured;
-  // До T3 шарики не рисуются, но место на внутреннем кольце резервируется:
-  // оценка по подписи консервативна и детерминирована.
+  // Отсутствующий замер (юнит-тест без DOM/шрифтов) оценивается по подписи:
+  // оценка консервативна и детерминирована.
   return {
     groupKey: group.key,
     label: group.label,

@@ -162,12 +162,15 @@ describe('hotkeys-doc: полнота реестра', () => {
     // 0.17.2 (задача 921ddb1c): перестановка на карте переведена на Alt+↑/↓,
     // два OS-двойника `canvas.reorderPrev/Next.meta` убраны без алиаса:
     // 320 действий, 316 строк, 4 слияния, 284 локальных, 316 с сочетаниями.
-    assert.equal(model.coverage.actions, 320);
-    assert.equal(model.coverage.rows, 316);
+    // +1 действие без сочетания `editorGraph.resetLayout` — «Вернуть
+    // расположение» (T3, задача 107e53d1, ADR fc1f92c9): 321 действие,
+    // 317 строк, 285 локальных, сочетаний по-прежнему 316, missing = 1.
+    assert.equal(model.coverage.actions, 321);
+    assert.equal(model.coverage.rows, 317);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 36);
-    assert.equal(model.coverage.local, 284);
+    assert.equal(model.coverage.local, 285);
     assert.equal(model.coverage.gestures, 4);
     assert.equal(model.coverage.withChords, 316);
 
@@ -236,9 +239,17 @@ describe('hotkeys-doc: полнота реестра', () => {
       }
       // Число строк действий в таблицах совпадает со снимком: пропуск действия
       // (мутация «не добавлять») обязан краснить и эту проверку.
+      // Строка без сочетания тоже строка действия: её ячейка — подпись
+      // `noChord` языка, а не backtick/тире (первая такая запись — T3).
+      const noChordRow = `| ${model.labels.noChord} |`;
       const actionRows = text
         .split('\n')
-        .filter((line) => line.startsWith('| `') || line.startsWith('| —')).length;
+        .filter(
+          (line) =>
+            line.startsWith('| `') ||
+            line.startsWith('| —') ||
+            line.startsWith(noChordRow),
+        ).length;
       assert.equal(actionRows, model.coverage.rows, `${lang}: строк действий в таблицах`);
     }
   });

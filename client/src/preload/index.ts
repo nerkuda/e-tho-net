@@ -98,7 +98,7 @@ function buildApi(): EtnBridgeApi {
         invoke('thoughts.remove', networkId, id, expectedVersion),
       neighbors: (networkId, id, dir, limit, offset, linkFilter) =>
         invoke('thoughts.neighbors', networkId, id, dir, limit, offset, linkFilter),
-      neighborsPage: (networkId, id, dir, limit, offset, sort, order, linkFilter) =>
+      neighborsPage: (networkId, id, dir, limit, offset, sort, order, linkFilter, showInactive) =>
         invoke(
           'thoughts.neighborsPage',
           networkId,
@@ -109,6 +109,7 @@ function buildApi(): EtnBridgeApi {
           sort,
           order,
           linkFilter,
+          showInactive,
         ),
       batch: (networkId, input) => invoke('thoughts.batch', networkId, input),
       copyBatch: (networkId, input) => invoke('thoughts.copyBatch', networkId, input),

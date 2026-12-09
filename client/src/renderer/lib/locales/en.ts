@@ -486,6 +486,8 @@ export const en = {
   'action.editorGraph.zoomOut': 'Zoom graph out',
   /** Command title «reset the graph zoom» (100 %). */
   'action.editorGraph.zoomReset': 'Reset graph zoom',
+  /** Command title «restore the fan layout and fit the graph». */
+  'action.editorGraph.resetLayout': 'Restore graph layout',
   /** Command title «zoom the text in». */
   'action.markdownZoom.zoomIn': 'Zoom text in',
   /** Command title «zoom the text out». */
@@ -3424,6 +3426,11 @@ export const en = {
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     'Wheel zooms, left button on empty space pans, nodes can be dragged. Hover a link to see its type and highlight. Ctrl+hover for preview.',
   'miniGraph.openLabel.openEditor': 'Open in editor',
+  'miniGraph.resetLayout': 'Restore layout',
+  'miniGraph.resetLayoutTooltip':
+    'Reset manual positions of thoughts and balls and fit the whole fan. Data and ball collapse state are unchanged; resetting zoom to 100% is Ctrl+Alt+0.',
+  'miniGraph.ballTrashHint': 'Links in the basket: %1.',
+  'miniGraph.ballTrashBadge': 'Open the basket: links in the basket — %1',
 
   // -- properties --------------------------------------------------------
   'properties.propertyNotFoundSpravochnikeNetwork':

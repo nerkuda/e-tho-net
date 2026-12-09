@@ -1590,6 +1590,7 @@ export class RestClient {
       offset?: number;
       type_id?: string[];
       linkFilter?: import('@etn/shared').LinkTypeFilterInput;
+      show_inactive?: boolean;
     },
   ): Promise<ResponseEnvelope<import('@etn/shared').FocusNeighbor[]>> {
     const q: QueryRecord = {};
@@ -1600,6 +1601,7 @@ export class RestClient {
       if (query.limit !== undefined) q['limit'] = query.limit;
       if (query.offset !== undefined) q['offset'] = query.offset;
       if (query.type_id !== undefined) q['type_id'] = query.type_id;
+      if (query.show_inactive !== undefined) q['show_inactive'] = query.show_inactive;
       if (query.linkFilter !== undefined) {
         if (query.linkFilter.type_ids !== undefined) q['link_type_id'] = query.linkFilter.type_ids;
         if (query.linkFilter.include_structural !== undefined) {
@@ -1632,6 +1634,8 @@ export class RestClient {
       offset?: number;
       type_id?: string[];
       linkFilter?: import('@etn/shared').LinkTypeFilterInput;
+      /** `show_inactive` — панель «Граф» сама скрывает неактивных из отрисовки. */
+      show_inactive?: boolean;
     },
   ): Promise<import('@etn/shared').NeighborPage> {
     const { data: items, meta } = await this.getNeighborsEnvelope(networkId, id, query);

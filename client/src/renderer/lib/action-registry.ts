@@ -1422,8 +1422,12 @@ export const EDITOR_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
 ]);
 
 /**
- * Записи локального зума: шаг и сброс для мини-графа и markdown-поля.
- * Сочетания — те же, что у глобального зума холста; различие даёт область.
+ * Записи локального зума и восстановления раскладки: шаг и сброс для
+ * мини-графа, «Вернуть расположение» и markdown-поле. Сочетания зума — те же,
+ * что у глобального зума холста; различие даёт область. У восстановления
+ * сочетания нет: пустой `defaultChords` — штатная форма действия без
+ * клавиатуры (ADR fc1f92c9, задача c81342e0), назначение отложено до запроса
+ * заказчика (решение 08.12.2026).
  */
 export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   Object.freeze({
@@ -1451,6 +1455,14 @@ export const EDITOR_ZOOM_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     scopeTitleKey: 'action.scope.editorGraph',
     scope: EDITOR_GRAPH_ZOOM_SCOPE,
     defaultChords: Object.freeze(['Ctrl+Alt+0', 'Alt+Meta+0']),
+  }),
+  Object.freeze({
+    id: 'editorGraph.resetLayout',
+    titleKey: 'action.editorGraph.resetLayout',
+    scopeTitleKey: 'action.scope.editorGraph',
+    scope: EDITOR_GRAPH_ZOOM_SCOPE,
+    // Сочетания нет: команда исполняется кнопкой шапки и палитрой (T3, R6).
+    defaultChords: Object.freeze([]),
   }),
   Object.freeze({
     id: 'markdownZoom.zoomIn',

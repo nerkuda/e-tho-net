@@ -752,6 +752,8 @@ export interface EtnApi {
       sort?: import('@etn/shared').SortKind,
       order?: import('@etn/shared').SortOrder,
       linkFilter?: LinkTypeFilterInput,
+      /** Показать и неактивных соседей (панель «Граф» фильтрует их сама). */
+      showInactive?: boolean,
     ): Promise<import('@etn/shared').NeighborPage>;
     batch(networkId: string, input: ThoughtBatchInput): Promise<ThoughtBatchResult>;
     /**

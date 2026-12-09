@@ -101,7 +101,7 @@ describe('«лупа» на SVG-иконках (ошибка e4ef6a27)', () => {
     // передаёт фабрике полную карточку мысли (с `icon_attachment_id`).
     const graph = readText(SRC.graph);
     assert.ok(
-      graph.includes('createThoughtCloud(node.ref'),
+      graph.includes('createThoughtCloud(ref,'),
       'the local graph hands the full thought card to the factory',
     );
     const cloud = readFileSync(

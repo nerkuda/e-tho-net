@@ -494,6 +494,7 @@ export const ru = {
   'action.editorGraph.zoomOut': 'Уменьшить масштаб графа',
   /** Название команды «сбросить масштаб графа» (100 %). */
   'action.editorGraph.zoomReset': 'Сбросить масштаб графа',
+  'action.editorGraph.resetLayout': 'Вернуть расположение графа',
   /** Название команды «увеличить масштаб текста». */
   'action.markdownZoom.zoomIn': 'Увеличить масштаб текста',
   /** Название команды «уменьшить масштаб текста». */
@@ -3483,6 +3484,11 @@ export const ru = {
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     'Колесо — зум, левая кнопка по пустому месту — панорама, узлы можно таскать. Наведите на связь — тип и подсветка. Ctrl+hover — предпросмотр.',
   'miniGraph.openLabel.openEditor': 'Открыть в редакторе',
+  'miniGraph.resetLayout': 'Вернуть расположение',
+  'miniGraph.resetLayoutTooltip':
+    'Сбросить ручные позиции мыслей и шариков и показать веер целиком. Данные и свёрнутость шариков не меняются; сброс масштаба к 100% — Ctrl+Alt+0.',
+  'miniGraph.ballTrashHint': 'В корзине связей: %1.',
+  'miniGraph.ballTrashBadge': 'Открыть корзину: связей в корзине — %1',
 
   // -- properties --------------------------------------------------------
   'properties.propertyNotFoundSpravochnikeNetwork': 'Свойство не найдено в справочнике сети.',

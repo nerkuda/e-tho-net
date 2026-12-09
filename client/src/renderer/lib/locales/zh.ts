@@ -398,6 +398,8 @@ export const zh = {
   'action.editorGraph.zoomOut': '缩小图表',
   /** 命令名称「重置图表缩放」（100 %）。 */
   'action.editorGraph.zoomReset': '重置图表缩放',
+  /** 命令名称「恢复扇形布局并适配图表」。 */
+  'action.editorGraph.resetLayout': '恢复图表布局',
   /** 命令名称「放大文本」。 */
   'action.markdownZoom.zoomIn': '放大文本',
   /** 命令名称「缩小文本」。 */
@@ -2092,6 +2094,11 @@ export const zh = {
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     '滚轮缩放，左键点击空白处平移，节点可拖动。悬停链接可查看类型和高亮。Ctrl+悬停预览。',
   'miniGraph.openLabel.openEditor': '在编辑器中打开',
+  'miniGraph.resetLayout': '恢复布局',
+  'miniGraph.resetLayoutTooltip':
+    '重置想法和球的手动位置，并完整显示扇形布局。数据与球的折叠状态不变；将缩放重置为 100% 请按 Ctrl+Alt+0。',
+  'miniGraph.ballTrashHint': '回收站中的链接：%1。',
+  'miniGraph.ballTrashBadge': '打开回收站：回收站中的链接 — %1',
   'properties.propertyNotFoundSpravochnikeNetwork': '网络目录中未找到该属性。',
   'properties.editProperty': '编辑属性',
   'properties.pomechennyhLinksThisPropertiesNo': '该属性没有标记的链接。',

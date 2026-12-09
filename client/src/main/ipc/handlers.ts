@@ -467,6 +467,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         sort?: import('@etn/shared').SortKind,
         order?: import('@etn/shared').SortOrder,
         linkFilter?: LinkTypeFilterInput,
+        showInactive?: boolean,
       ) =>
         requireRest(deps).getNeighborsPage(networkId, id, {
           dir,
@@ -475,6 +476,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           sort,
           order,
           linkFilter,
+          show_inactive: showInactive,
         }),
     ),
   );

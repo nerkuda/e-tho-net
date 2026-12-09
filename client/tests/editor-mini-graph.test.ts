@@ -38,6 +38,11 @@ const SRC = {
   properties: resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'properties.ts'),
   trash: resolve(import.meta.dirname, '..', 'src', 'renderer', 'trash.ts'),
   contextMenu: resolve(import.meta.dirname, '..', 'src', 'renderer', 'canvas', 'context-menu.ts'),
+  registry: resolve(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'action-registry.ts'),
+  routes: resolve(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'locales', 'ru.ts'),
+  en: resolve(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'locales', 'en.ts'),
+  zh: resolve(import.meta.dirname, '..', 'src', 'renderer', 'lib', 'locales', 'zh.ts'),
+  layout: resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'mini-graph-layout.ts'),
   css: assembledStylesFile(),
 };
 
@@ -75,16 +80,20 @@ describe('локальный граф: веерная раскладка и d3-z
       'a single world group carries the zoom transform',
     );
     assert.ok(
-      /world\.setAttribute\('transform', event\.transform\.toString\(\)\)/.test(src),
-      'zoom applies one transform to the world group (not per-layer viewBox)',
+      /applyWorldTransform\(event\.transform\.toString\(\)\)/.test(src),
+      'zoom applies one transform to the world layers (not per-layer viewBox)',
+    );
+    assert.ok(
+      /const worldLayers = \[world, overlayWorld, ballOverlayWorld\]/.test(src),
+      'основной слой, слой узлов и слой шарика двигаются одним трансформом',
     );
     assert.ok(
       !src.includes("setAttribute('viewBox'"),
       'статика viewBox не масштабирует второй раз — единственный масштаб даёт трансформ',
     );
     assert.ok(
-      /translate\(\$\{entry\.node\.x\},\$\{entry\.node\.y\}\)/.test(src),
-      'nodes are positioned in world coordinates',
+      /translate\(\$\{node\.x\},\$\{node\.y\}\)/.test(src),
+      'nodes and balls are positioned in world coordinates',
     );
   });
 
@@ -129,8 +138,10 @@ describe('локальный граф: веерная раскладка и d3-z
       'hovering an edge highlights both endpoint clouds',
     );
     assert.ok(
-      /nodesG\.append\(edge\.source\.g!/.test(src),
-      'highlighted clouds are raised above the rest',
+      /raiseNode\(hoverAnchor\)/.test(src) &&
+        /raiseNode\(edge\.member\)/.test(src) &&
+        src.includes('node.g?.parentNode?.appendChild(node.g)'),
+      'highlighted nodes and balls are raised inside their own layer',
     );
     const css = readText(SRC.css);
     assert.ok(
@@ -259,7 +270,7 @@ describe('локальный граф: веерная раскладка и d3-z
       'the dimming class is applied to the line and its arrow',
     );
     assert.ok(
-      /edgeTooltip\(edge\.label, edge\.source\.title, edge\.target\.title, trashed\)/.test(src),
+      /edgeTooltip\(\s*typeName,/.test(src) && /trashed,\s*\)/.test(src),
       'the edge tooltip carries the «(в корзине)» marker',
     );
     assert.ok(
@@ -271,7 +282,7 @@ describe('локальный граф: веерная раскладка и d3-z
       'the badge opens the link delete/restore dialog (lazy import, no cycle)',
     );
     assert.ok(
-      /badge\.setAttribute\('x', String\(bx - TRASH_BADGE_SIZE \/ 2\)\)/.test(src),
+      /badgeEl\.setAttribute\('x', String\(bx - TRASH_BADGE_SIZE \/ 2\)\)/.test(src),
       'the badge follows the edge geometry every frame',
     );
     const css = readText(SRC.css);
@@ -308,7 +319,9 @@ describe('локальный граф: веерная раскладка и d3-z
       'при перетаскивании перерисовываются только рёбра перемещаемой мысли',
     );
     assert.ok(
-      src.includes('bindGraphZoomKeys(svg, zoomBehavior, () => resetTransform)') &&
+      src.includes(
+        'bindGraphZoomKeys(svg, zoomBehavior, () => resetTransform, resetLayout)',
+      ) &&
         src.includes('zoomBehavior.transform(select(svg), resetTransform())') &&
         src.includes('resetTransform = zoomIdentity.translate(width / 2, height / 2)'),
       'сброс зума — 100% с центром мысли в центре вида, раскладка не пересобирается',
@@ -378,10 +391,10 @@ describe('модель шариков и полная загрузка (T1, 608c
     );
     assert.ok(
       graphTab.includes('loadAllNeighbours(') &&
-        graphTab.includes(
-          'etn.thoughts.neighborsPage(networkId, ctx.ownerId, dir, limit, offset)',
+        /etn\.thoughts\.neighborsPage\(\s*networkId,\s*ctx\.ownerId,\s*dir,\s*limit,\s*offset,[\s\S]{0,220}?true,\s*\)/.test(
+          graphTab,
         ),
-      'all neighbour pages are read through neighborsPage(limit, offset)',
+      'all neighbour pages are read through neighborsPage(limit, offset, showInactive)',
     );
     assert.ok(
       !/etn\.thoughts\.neighbors\(networkId, ctx\.ownerId/.test(graphTab),
@@ -608,6 +621,250 @@ describe('модель шариков и полная загрузка (T1, 608c
   });
 });
 
+describe('отрисовка шариков, взаимодействие и восстановление (T3, 107e53d1)', () => {
+  it('шарики и каждый экземпляр мысли рисуются по геометрии раскладки T2', () => {
+    const graph = readText(SRC.graph);
+    for (const anchor of [
+      'layout.instances', // все вхождения мыслей, а не одна «главная» пилюля
+      'layout.balls', // шарики на внутреннем кольце
+      'instancePositionKey(instance.groupKey, instance.id)',
+      "kind: 'ball'",
+      'miniGraphBallNodeId(ball.groupKey)',
+      'ballPills',
+    ]) {
+      assert.ok(graph.includes(anchor), `отрисовка шариков включает ${anchor}`);
+    }
+    assert.ok(
+      !graph.includes('for (const node of layout.nodes)'),
+      'плоская отрисовка T2 (одна пилюля на мысль) больше не используется',
+    );
+    assert.ok(
+      graph.includes('buildMiniGraphEdgeGeometry('),
+      'геометрия линий остаётся общей с чистой раскладкой',
+    );
+  });
+
+  it('имя свойства — на шарике; у линии шарика подписи нет, у одиночной — сторона', () => {
+    const graph = readText(SRC.graph);
+    assert.ok(
+      graph.includes("label: group?.kind === 'ball' ? '' : typeName"),
+      'у ветвей шарика подпись на линии пустая',
+    );
+    assert.ok(
+      graph.includes('edgeTooltip(') && graph.includes('typeName,'),
+      'тултип линии по-прежнему называет тип и фактическое направление',
+    );
+    const layout = readText(SRC.layout);
+    assert.ok(
+      layout.includes("hasLabel: group.kind !== 'ball' && link.type_id !== null"),
+      'подпись геометрии рисуется только у одиночной типизированной связи',
+    );
+    assert.ok(
+      graph.includes('const ballMoved = (ball: GNode)') &&
+        graph.includes('edge.ball !== null && ballMoved(edge.ball) ? edge.ball : centerNode') &&
+        graph.includes('paintNodeEdges(ball)'),
+      'линия якорится на шарике только после ручного сдвига — иначе T2-гарантия непересечения',
+    );
+  });
+
+  it('шарик — эталонный тумблер и бейдж; свёрнутый показывает число скрытых мыслей', () => {
+    const graph = readText(SRC.graph);
+    for (const anchor of [
+      "from '../lib/ui/toggle.js'",
+      "from '../lib/ui/badge.js'",
+      'toggleButton({',
+      'pressed: group.collapsed',
+      'badge(String(group.hiddenThoughtIds.length)',
+      "extraClass: 'mini-graph-ball-count'",
+      'ballTooltip(group)',
+    ]) {
+      assert.ok(graph.includes(anchor), `шарик собран из эталонов: ${anchor}`);
+    }
+    assert.ok(
+      /group\.collapsed\s*\?\s*'mini-graph-ball mini-graph-ball--collapsed'/.test(graph),
+      'свёрнутое состояние отличимо классом (и aria-pressed тумблера)',
+    );
+    assert.ok(
+      !graph.includes("'miniGraph.ballCount'") && !/\+\$\{.*length\}/.test(graph),
+      'число мыслей — не «+N» и не склеено с подписью вручную',
+    );
+    assert.ok(
+      graph.includes('onChange: (pressed) => onToggle?.(group.key, pressed)'),
+      'клик/Enter/Space переключают свёрнутость через фасад',
+    );
+  });
+
+  it('drag шарика двигает только шарик, линии тянутся; клик после drag гасится по 3 px', () => {
+    const graph = readText(SRC.graph);
+    for (const anchor of [
+      'const CLICK_SUPPRESS_PX = 3;',
+      'const ballDrags = new Map<string,',
+      'Math.hypot(event.x - state.startX, event.y - state.startY)',
+      'ball.x = event.x',
+      'paintNodeEdges(ball)',
+      'state.moved = false;',
+      'select(g)',
+    ]) {
+      assert.ok(graph.includes(anchor), `drag шарика: ${anchor}`);
+    }
+    assert.ok(
+      /g\.addEventListener\(\s*'click',[\s\S]{0,220}?event\.stopPropagation\(\)/.test(graph),
+      'клик после реального drag не доходит до кнопки-тумблера',
+    );
+    assert.ok(
+      !/for \(const member of .*\)[^}]*member\.x = ball\.x/s.test(graph),
+      'мысли шарика при его перетаскивании остаются на местах',
+    );
+  });
+
+  it('составной ключ позиций: property|direction + мысль, шарик group:<key>, старые записи читаются', () => {
+    const graph = readText(SRC.graph);
+    const layout = readText(SRC.layout);
+    assert.ok(
+      graph.includes('positionKey: instancePositionKey(instance.groupKey, instance.id)'),
+      'позиция экземпляра адресуется группой и мыслью',
+    );
+    assert.ok(
+      graph.includes('g.setAttribute(\'data-position-key\', node.positionKey)') &&
+        graph.includes('g.dataset.positionKey ?? g.dataset.thoughtId'),
+      'снимок вида читает составной ключ и падает на старый id мысли',
+    );
+    assert.ok(
+      layout.includes('candidates.push(`${groupKey}|${thoughtId}`, thoughtId)') &&
+        layout.includes('candidates.push(miniGraphBallNodeId(groupKey), groupKey)'),
+      'раскладка применяет составной ключ, затем старый id/ключ шарика',
+    );
+  });
+
+  it('«Вернуть расположение»: кнопка шапки + действие реестра без сочетания + fit', () => {
+    const graph = readText(SRC.graph);
+    for (const anchor of [
+      "from '../lib/ui/button.js'",
+      "label: t('miniGraph.resetLayout')",
+      'onClick: () => resetLayout()',
+      'manualPositions = {};',
+      'layoutInput.manualPositions = manualPositions;',
+      'select(svg).call(zoomBehavior.transform, fitTransform)',
+      "actionId: 'editorGraph.resetLayout'",
+    ]) {
+      assert.ok(graph.includes(anchor), `команда восстановления: ${anchor}`);
+    }
+    assert.ok(
+      graph.includes("actionId: 'editorGraph.zoomReset'") &&
+        graph.includes('resetTransform = zoomIdentity.translate(width / 2, height / 2)'),
+      'Ctrl+Alt+0 остаётся сбросом масштаба к 100% и раскладку не перестраивает',
+    );
+    const registry = readText(SRC.registry);
+    assert.ok(
+      /id: 'editorGraph\.resetLayout',[\s\S]{0,240}?scope: EDITOR_GRAPH_ZOOM_SCOPE,[\s\S]{0,160}?defaultChords: Object\.freeze\(\[\]\)/.test(
+        registry,
+      ),
+      'запись реестра объявлена без сочетания (пустой defaultChords)',
+    );
+    for (const path of [SRC.routes, SRC.en, SRC.zh]) {
+      const locale = readText(path);
+      for (const key of [
+        'action.editorGraph.resetLayout',
+        'miniGraph.resetLayout',
+        'miniGraph.resetLayoutTooltip',
+        'miniGraph.ballTrashHint',
+        'miniGraph.ballTrashBadge',
+      ]) {
+        assert.ok(locale.includes(`'${key}'`), `${path}: перевод ${key}`);
+      }
+    }
+  });
+
+  it('корзина свёрнутого шарика: метка, общий диалог, число в подсказке', () => {
+    const graph = readText(SRC.graph);
+    assert.ok(
+      graph.includes('base.group.trashedLinks > 0') &&
+        graph.includes('mini-graph-ball-trash') &&
+        graph.includes('link-trash-badge'),
+      'метка корзины появляется на свёрнутом шарике со скрытыми рёбрами',
+    );
+    assert.ok(
+      graph.includes('openTrashDialogForNetwork') &&
+        graph.includes("const { openTrashDialog } = await import('../trash.js')"),
+      'клик по метке открывает общий диалог корзины',
+    );
+    assert.ok(
+      graph.includes("t('miniGraph.ballTrashHint', group.trashedLinks)") &&
+        graph.includes("t('miniGraph.ballTrashBadge', base.group.trashedLinks)"),
+      'число помеченных связей названо в подсказке и на метке',
+    );
+    const css = readText(SRC.css);
+    assert.ok(
+      css.includes('.mini-graph-ball-trash') && css.includes('.mini-ball.edge-hi .mini-graph-ball'),
+      'CSS оформляет метку и подсветку шарика',
+    );
+  });
+
+  it('toggle переживает пересборку: состояние в памяти вкладки, фокус возвращается', () => {
+    const graphTab = readText(SRC.graphTab);
+    assert.ok(
+      graphTab.includes('onToggleBall: (groupKey, collapsed) =>') &&
+        graphTab.includes('if (collapsed) keys.add(groupKey);') &&
+        graphTab.includes('else keys.delete(groupKey);'),
+      'вкладка хранит свёрнутость по ownerId, а не в данных',
+    );
+    assert.ok(
+      graphTab.includes('focusBallKey = miniGraphBallNodeId(groupKey)') &&
+        graphTab.includes("g.dataset.ballKey !== focusBallKey") &&
+        graphTab.includes("g.querySelector<HTMLButtonElement>('.ui-toggle')?.focus()"),
+      'после пересборки фокус возвращается на тот же шарик',
+    );
+    assert.ok(
+      graphTab.includes('focusBallKey: null,') && graphTab.includes('state.focusBallKey = null;'),
+      'ключ фокуса одноразовый и не копится между пересборками',
+    );
+  });
+
+  it('неактивные мысли и их связи в мини-графе всегда скрыты', () => {
+    const graphTab = readText(SRC.graphTab);
+    assert.ok(
+      /\.filter\(\(item\) => item\.id !== ctx\.ownerId && item\.active !== true\)/.test(
+        graphTab,
+      ),
+      'resolve-карточки с active=false исключаются из соседей',
+    );
+    assert.ok(
+      /links = links\.filter\(\s*\(link\) => !inactive\.has\(link\.source_id\) && !inactive\.has\(link\.target_id\)/.test(
+        graphTab,
+      ),
+      'рёбра неактивных мыслей не попадают в отрисовку',
+    );
+    assert.ok(
+      !graphTab.includes('state.neighbourIds.delete(id)') &&
+        /for \(const nb of neighbours\) state\.neighbourIds\.add\(nb\.id\)/.test(
+          graphTab,
+        ),
+      'снимок realtime-фильтра хранит и скрытых неактивных — их возврат в актуальность пересобирает граф',
+    );
+  });
+
+  it('стили шарика и кнопки — на токенах, без литеральных цветов', () => {
+    const css = readText(SRC.css);
+    for (const anchor of [
+      '.mini-graph-ball {',
+      ".mini-graph-ball[aria-pressed='true']",
+      '.mini-graph-ball:focus-visible',
+      '.mini-graph-reset',
+      '.mini-graph-ball-count',
+    ]) {
+      assert.ok(css.includes(anchor), `CSS шарика включает ${anchor}`);
+    }
+    const ballBlock = css.slice(
+      css.indexOf('.mini-graph-ball {'),
+      css.indexOf('.mini-graph-ball-trash'),
+    );
+    assert.ok(
+      !/#[0-9a-fA-F]{3,8}\b/.test(ballBlock),
+      'в блоке шарика нет литеральных цветов — только токены',
+    );
+  });
+});
+
 /**
  * Панель «Граф» строит снимок соседей/связей/свойств, поэтому любое изменение
  * состава рёбер обязано её инвалидировать — иначе метка корзины, шарики и
@@ -743,9 +1000,10 @@ describe('граф пересобирается при изменении сос
       'the view snapshot reads the live zoom transform',
     );
     assert.ok(
-      /zoomIdentity\s*\.translate\(opts\.view\.zoom\.x, opts\.view\.zoom\.y\)\s*\.scale\(opts\.view\.zoom\.k\)/.test(
-        graph,
-      ),
+      /pendingView\s*=\s*opts\.view/.test(graph) &&
+        /zoomIdentity\s*\.translate\(saved\.zoom\.x, saved\.zoom\.y\)\s*\.scale\(saved\.zoom\.k\)/.test(
+          graph,
+        ),
       'the snapshot is re-applied after the rebuild',
     );
     assert.ok(
@@ -753,17 +1011,19 @@ describe('граф пересобирается при изменении сос
       'nodes are addressable so their positions can be snapshotted',
     );
     assert.ok(
-      graph.includes('manualPositions: opts.view?.positions ?? {}'),
+      graph.includes('{ ...(opts.view?.positions ?? {}) }'),
       'saved node positions are applied over the fan by the layout',
     );
     const graphTab = readText(SRC.graphTab);
     assert.ok(
       /const next = readMiniGraphView\(root\) \?\? view;/.test(graphTab) &&
-        /savedView = \{ ownerId: ctx\.ownerId, view: next \};/.test(graphTab),
-      'the pane snapshots the view before rebuilding',
+        /if \(next !== undefined\) savedViews\.set\(ctx\.ownerId, next\);/.test(graphTab),
+      'the pane snapshots the view before rebuilding (per owner)',
     );
     assert.ok(
-      /lifecycle\?\.onDispose\(\(\) => \{[\s\S]*?readMiniGraphView\(root\)/.test(graphTab),
+      /lifecycle\?\.onDispose\(\(\) => \{[\s\S]*?savedViews\.set\(ctx\.ownerId, snapshot\)/.test(
+        graphTab,
+      ),
       'closing the pane keeps the last view for the next open',
     );
   });

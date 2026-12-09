@@ -315,6 +315,43 @@
   display: block;
   width: 100%;
   height: 100%;
+  /* Основной SVG — нижний слой: линии под предпросмотром drag (R5). */
+  position: relative;
+  z-index: 1;
+}
+/* Пакетный предпросмотр перетаскивания шарика (R5): рёбра шарика сводятся в
+   один path-элемент на вариант оформления в основном SVG поверх обычных линий;
+   облачка на время drag уходят в слой выше, поэтому линии остаются под ними. */
+.mini-graph-drag-preview {
+  pointer-events: none;
+}
+/* На время drag шарики и мысли поднимаются в слой выше предпросмотра:
+   визуальный порядок «линии под узлами» сохраняется, а события остаются у
+   самих узлов (корневой SVG слой событий не перехватывает). */
+.mini-graph-nodes-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+.mini-graph-nodes-overlay .mini-graph-balls,
+.mini-graph-nodes-overlay .mini-graph-nodes {
+  pointer-events: auto;
+}
+/* Перетаскиваемый шарик — верхний слой: его transform не должен перерисовывать
+   слой с сотнями облачков (R5). */
+.mini-graph-ball-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+.mini-graph-ball-overlay .mini-ball {
+  pointer-events: auto;
 }
 /* Канвас — точка остановки Tab (зум с клавиатуры, задача 8572ef40): рамка
    фокуса показывает, что Ctrl+=/Ctrl+-/Ctrl+0 действуют на граф, а не холст. */
@@ -362,6 +399,12 @@
   stroke-width: 14;
   pointer-events: stroke;
   cursor: help;
+}
+/* Пакетный предпросмотр перетаскивания шарика (R5): на время drag сотни
+   поштучных линий и стрелок скрыты, их геометрия идёт одним path-элементом на
+   вариант оформления (mini-graph.ts). После drag элементы возвращаются. */
+.mini-graph-edge--drag-preview {
+  display: none;
 }
 
 /* Помеченное на удаление ребро (ошибка 355319d4): остаётся на графе, но
@@ -411,6 +454,65 @@
 }
 .mini-graph-hint {
   font-size: 11px;
+}
+/* Кнопка «Вернуть расположение» — в шапке справа, эталонный фасад lib/ui. */
+.mini-graph-reset {
+  margin-left: auto;
+}
+/* Шарик свойства (T3, ADR 7b4001a2): узел-группа на внутреннем кольце.
+   Поведение и ARIA даёт lib/ui/toggle, вид владельца — здесь, только токены. */
+.mini-graph-ball {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-6);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--transition-hover) ease,
+    border-color var(--transition-hover) ease,
+    color var(--transition-hover) ease;
+}
+.mini-graph-ball:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.mini-graph-ball:active {
+  background: var(--bg-active);
+}
+.mini-graph-ball:focus-visible {
+  outline: var(--focus-ring-width) solid var(--accent);
+  outline-offset: 2px;
+}
+/* Свёрнутый шарик — состояние «нажато» тумблера: акцентная заливка. */
+.mini-graph-ball[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: var(--font-weight-semibold);
+}
+/* Бейдж скрытых мыслей — эталонный lib/ui/badge, только размер в пилюле. */
+.mini-graph-ball-count {
+  flex: none;
+}
+.mini-ball {
+  cursor: pointer;
+}
+/* Hover на связи: связанный шарик получает ту же янтарную рамку, что и мысли. */
+.mini-ball.edge-hi .mini-graph-ball {
+  border-color: var(--warn);
+  border-width: 2px;
+}
+/* Метка корзины на свёрнутом шарике (скрытые рёбра в корзине). */
+.mini-graph-ball-trash {
+  overflow: visible;
 }
 
 /* DnD-подсветка чипов поля выбора сущностей (lib/entity-picker.ts, 0.11.1):

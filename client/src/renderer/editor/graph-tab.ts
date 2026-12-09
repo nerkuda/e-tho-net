@@ -28,6 +28,7 @@ import {
   type TabPaneLifecycle,
 } from './editor.js';
 import { createGraphReloadCoalescer } from './graph-reload-coalescer.js';
+import { miniGraphBallNodeId } from './mini-graph-layout.js';
 import { buildMiniGraph, readMiniGraphView, type MiniGraphView } from './mini-graph.js';
 import {
   flattenThoughtLinks,
@@ -59,8 +60,19 @@ interface GraphPaneState {
    * активированное ребро не пересобрало бы панель (регрессия e4aa6cca).
    */
   inactiveLinkIds: Set<string>;
+  /**
+   * id мыслей, события о которых касаются графа: все соседи снимка, включая
+   * скрытых неактивных (их возврат в актуальность обязан пересобрать панель,
+   * сценарий S6).
+   */
   neighbourIds: Set<string>;
   propertyIds: Set<string>;
+  /**
+   * Ключ шарика, которому вернуть фокус после пересборки: toggle меняет
+   * свёрнутость и перестраивает панель — без восстановления фокус улетал бы
+   * в body и клавиатурное переключение прерывалось (T3).
+   */
+  focusBallKey: string | null;
   reload: () => void;
   /**
    * Номер текущей сборки панели. Своя мутация и её realtime-эхо дают ДВА
@@ -74,11 +86,13 @@ interface GraphPaneState {
 let current: GraphPaneState | null = null;
 
 /**
- * Вид графа (зум/панорама + позиции узлов), переживающий пересборку панели.
+ * Вид графа (зум/панорама + ручные позиции), переживающий пересборку панели,
+ * ПО ВЛАДЕЛЬЦУ: один слот терял вид центра, пока пользователь смотрел граф
+ * другой мысли, — возврат к центру показывал стартовый вид (S6, шаг 5).
  * Обновление состава рёбер инвалидирует вкладку (ошибка 42a7c0a1, круг 3) —
  * без снимка пересборка сбрасывала бы вид в стартовый.
  */
-let savedView: { ownerId: string; view: MiniGraphView } | null = null;
+const savedViews = new Map<string, MiniGraphView>();
 
 /**
  * Свёрнутые шарики в памяти вкладки по `ownerId`: Set ключей
@@ -156,10 +170,11 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
     inactiveLinkIds: new Set(),
     neighbourIds: new Set(),
     propertyIds: new Set(),
+    focusBallKey: null,
     reload: () => undefined,
     renderToken: 0,
   };
-  const view = savedView !== null && savedView.ownerId === ctx.ownerId ? savedView.view : undefined;
+  const view = savedViews.get(ctx.ownerId);
   state.reload = () => {
     cancelScheduledReload(state);
     if (!root.isConnected) {
@@ -173,7 +188,7 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
     }
     // Свежий снимок вида перед пересборкой: пользователь мог изменить зум.
     const next = readMiniGraphView(root) ?? view;
-    if (next !== undefined) savedView = { ownerId: ctx.ownerId, view: next };
+    if (next !== undefined) savedViews.set(ctx.ownerId, next);
     void renderGraph(root, ctx, state, next);
   };
   current = state;
@@ -181,7 +196,7 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
     cancelScheduledReload(state);
     if (current === state) current = null;
     const snapshot = readMiniGraphView(root);
-    if (snapshot !== null) savedView = { ownerId: ctx.ownerId, view: snapshot };
+    if (snapshot !== null) savedViews.set(ctx.ownerId, snapshot);
   });
 
   void renderGraph(root, ctx, state, view);
@@ -200,6 +215,17 @@ async function renderGraph(
   // её realtime-эхо) — устаревшее тело не дописываем вторым графом.
   if (token !== state.renderToken) return;
   host.replaceChildren(body);
+  // Фокус после toggle шарика: клавиатурный пользователь продолжает с того же
+  // шарика, а не с начала документа (доступность R2/T3).
+  const focusBallKey = state.focusBallKey;
+  if (focusBallKey !== null) {
+    state.focusBallKey = null;
+    for (const g of host.querySelectorAll<SVGGElement>('.mini-ball[data-ball-key]')) {
+      if (g.dataset.ballKey !== focusBallKey) continue;
+      g.querySelector<HTMLButtonElement>('.ui-toggle')?.focus();
+      break;
+    }
+  }
 }
 
 /**
@@ -247,7 +273,21 @@ async function buildGraphBody(
       loadAllNeighbours(
         ctx.ownerId,
         (dir, offset, limit) =>
-          etn.thoughts.neighborsPage(networkId, ctx.ownerId, dir, limit, offset),
+          // `showInactive: true` — панель обязана ЗНАТЬ неактивных соседей:
+          // они не рисуются, но их возврат в актуальность приходит
+          // `thought.updated`, и без id в снимке событие отфильтровалось бы
+          // (S6, шаг 3). Фильтрацию отрисовки панель делает сама ниже.
+          etn.thoughts.neighborsPage(
+            networkId,
+            ctx.ownerId,
+            dir,
+            limit,
+            offset,
+            undefined,
+            undefined,
+            undefined,
+            true,
+          ),
         NEIGHBOUR_PAGE,
       ),
       etn.links.listByThought(networkId, ctx.ownerId, true),
@@ -335,6 +375,34 @@ async function buildGraphBody(
     const byId = new Map(resolved.map((r) => [r.id, r]));
     graphRefs = graphRefs.map((r) => byId.get(r.id) ?? r);
     centerRef = byId.get(ctx.ownerId) ?? centerRef;
+    // Неактивные мысли и их связи в мини-графе не показываются всегда:
+    // пунктир «show_inactive», как на карте, здесь не воспроизводится.
+    // Активный сосед мог быть скрыт страницей, но resolve вернул карточку с
+    // `active=false` — убираем и мысль, и её рёбра (центр остаётся: его
+    // редактируют).
+    const inactive = new Set(
+      resolved
+        .filter((item) => item.id !== ctx.ownerId && item.active !== true)
+        .map((item) => item.id),
+    );
+    if (inactive.size > 0) {
+      graphRefs = graphRefs.filter((r) => !inactive.has(r.id));
+      links = links.filter(
+        (link) => !inactive.has(link.source_id) && !inactive.has(link.target_id),
+      );
+      // Из снимка событий неактивного соседа НЕ убираем: его возврат в
+      // актуальность приходит `thought.updated`, и без id в снимке панель
+      // отфильтровала бы событие — сосед не вернулся бы на граф до следующей
+      // посторонней пересборки (сценарий S6, шаг 3). На отрисовку снимок не
+      // влияет: `graphRefs`/`links` уже отфильтрованы выше.
+      // Соседи пришли с `showInactive: true`, поэтому единственный сосед,
+      // скрытый из-за неактивности, — это не пустой граф, а отсутствие
+      // видимых соседей: показываем то же явное пустое состояние.
+      if (graphRefs.length === 0) {
+        root.append(el('p', 'muted', t('graphTab.uThoughtNoPryamyhLinks')));
+        return root;
+      }
+    }
   } catch (err) {
     root.append(el('p', 'muted', t('graphTab.notSucceededLoadGraph', errText(err))));
     return root;
@@ -347,6 +415,15 @@ async function buildGraphBody(
       links,
       propertyRows,
       collapsedKeys: collapsedKeysFor(ctx.ownerId),
+      onToggleBall: (groupKey, collapsed) => {
+        // Свёрнутость — состояние вкладки, не данные: набор живёт по ownerId
+        // весь сеанс, пересборка и live-события его сохраняют (ADR 7b4001a2).
+        const keys = collapsedKeysFor(ctx.ownerId);
+        if (collapsed) keys.add(groupKey);
+        else keys.delete(groupKey);
+        state.focusBallKey = miniGraphBallNodeId(groupKey);
+        state.reload();
+      },
       fillHeight: true,
       ...(view !== undefined ? { view } : {}),
     }),
