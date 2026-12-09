@@ -877,6 +877,29 @@ describe('меню просмотра: выделение → диапазон �
     assert.equal(commentViewSelectionSourceRange(view, map!, raw.length), null);
   });
 
+  it('выделение внутри ВЕРХНЕУРОВНЕВОЙ трансклюзии схлопывается на её ссылку', () => {
+    // Поведение верное (решение 6 постановки, круг 2 задачи c410ab3c): весь
+    // развёрнутый текст блока переводится в позицию ссылки `![[#…]]`, поэтому
+    // `from === to` — среза исходника нет, обработчик меню оставляет нативное
+    // меню. Это НЕ `null`: позиция ссылки в `body_md` существует.
+    const raw = `Перед блоком.\n\n![[#${TR_ID}]]\n\nПосле блока.\n`;
+    const expanded = expandOnce(raw, 'Текст источника.');
+    const map = buildExpandedSourceMap(raw, expanded);
+    assert.ok(map !== null);
+    const inside = expanded.indexOf('Текст источника.');
+    const block = expandedBlock(inside, 'Текст источника.');
+    const view = viewWithSelection(
+      { node: block.childNodes[0], offset: 0 },
+      { node: block.childNodes[0], offset: 'Текст'.length },
+      true,
+      'Текст',
+    );
+    const range = commentViewSelectionSourceRange(view, map!, raw.length);
+    assert.ok(range !== null, 'диапазон есть — позиция ссылки в исходнике');
+    assert.equal(range.from, raw.indexOf('![['), 'начало — ссылка трансклюзии');
+    assert.equal(range.to, range.from, 'схлопнут: меню просмотра не открывается');
+  });
+
   it('с viewMap хвост после блока переводится в исходник', () => {
     const raw = `Перед блоком.\n\n![[#${TR_ID}]]\n\nПосле блока.\n`;
     const expanded = expandOnce(raw, 'Текст источника.');

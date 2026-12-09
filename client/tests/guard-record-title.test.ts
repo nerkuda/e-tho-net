@@ -15,7 +15,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
@@ -28,6 +28,26 @@ function read(...parts: string[]): string {
 const LIB = read('lib', 'record-title.ts');
 const DIARY = read('screens', 'chronicle', 'diary.ts');
 const CHRONO_TAB = read('editor', 'chrono-tab.ts');
+
+/**
+ * Зависимость `editor/` от экрана «Дневник» — и статическая, и ЛЕНИВАЯ
+ * (0.17.2, задача `c410ab3c`, круг 2): прежний шаблон проверял только
+ * `from '…'`, поэтому `await import('../screens/chronicle/chronicle.js')`
+ * проходил мимо сторожа. Навигационные входы экрана достаются через
+ * `lib/chronicle-nav.ts`, привязка мысли — через `lib/record-attach.ts`:
+ * других причин тянуть экран из редактора нет.
+ */
+const CHRONICLE_IMPORT = /(?:\bfrom\s*|\bimport\(\s*)['"]\.\.\/screens\/chronicle\//;
+
+/** Все исходники редактора: правило действует на каталог, а не на один файл. */
+function editorSources(): Array<{ file: string; source: string }> {
+  return readdirSync(resolve(RENDERER, 'editor'))
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => ({
+      file: `editor/${name}`,
+      source: readFileSync(resolve(RENDERER, 'editor', name), 'utf8'),
+    }));
+}
 
 describe('сторож: единый разбор производного заголовка записи (8e4a965f)', () => {
   it('разбор и пределы длины живут в lib/record-title.ts', () => {
@@ -65,10 +85,31 @@ describe('сторож: единый разбор производного за�
     );
   });
 
-  it('редактор не тянет разбор заголовка из экранов', () => {
+  it('редактор не тянет экран «Дневник» ни статически, ни лениво', () => {
+    const offenders = editorSources()
+      .filter(({ source }) => CHRONICLE_IMPORT.test(source))
+      .map(({ file }) => file);
+    assert.deepEqual(
+      offenders,
+      [],
+      `нет зависимости editor/ ← screens/chronicle (в т.ч. динамических импортов): ${offenders.join(', ')}`,
+    );
+  });
+
+  it('правило краснеет и на статическом, и на ленивом импорте экрана', () => {
+    assert.match(
+      "import { openChronicleDay } from '../screens/chronicle/chronicle.js';",
+      CHRONICLE_IMPORT,
+      'статический импорт',
+    );
+    assert.match(
+      "const m = await import('../screens/chronicle/chronicle.js');",
+      CHRONICLE_IMPORT,
+      'ленивый динамический импорт',
+    );
     assert.ok(
-      !/from '\.\.\/screens\/chronicle\//.test(CHRONO_TAB),
-      'нет зависимости editor/ ← screens/chronicle',
+      !CHRONICLE_IMPORT.test("import { openChronicleDay } from '../lib/chronicle-nav.js';"),
+      'посредник нижнего слоя правилу не соответствует — он и предписан',
     );
   });
 });
