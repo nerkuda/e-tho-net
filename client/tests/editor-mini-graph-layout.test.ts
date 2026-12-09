@@ -176,6 +176,28 @@ function fixtureHuge(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
   };
 }
 
+/**
+ * Фикстура «bounding-окружности»: пять отдельных одиночных связей с
+ * синтетическими квадратными пилюлями 600×600. Дуговой радиус ≈ 503 px,
+ * клиренс от центра ≈ 519 px — оба меньше ≈ 722 px, которые требуют
+ * bounding-окружности соседей при угловом шаге 72°. Без финального
+ * `adjacentRadius` квадраты перекрываются, поэтому фикстура различает
+ * bounding-ветку и рост радиуса по дуге.
+ */
+function fixtureBounding(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const ids = ['b-0', 'b-1', 'b-2', 'b-3', 'b-4'];
+  const edges = ids.map((id, index) => link(`lb-${index}`, CENTER, id));
+  return {
+    groups: edges.map((edge, index) =>
+      group({ key: `pb-${index}|out`, kind: 'single', links: [edge] }),
+    ),
+    pills: [
+      { id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT },
+      ...ids.map((id) => ({ id, title: `Квадрат ${id}`, width: 600, height: 600 })),
+    ],
+  };
+}
+
 function layout(
   fixture: { groups: MiniGraphGroup[]; pills: MiniGraphPill[] },
   extra: Partial<Parameters<typeof computeMiniGraphLayout>[0]> = {},
@@ -386,6 +408,21 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     assertNoPillOverlaps(result);
     assertNoLineCrossings(result);
     assertEdgesMissForeignPills(result);
+  });
+
+  it('bounding-окружности: радиус задают соседи, дуги и клиренса не хватает', () => {
+    const result = layout(fixtureBounding());
+    assert.equal(result.instances.length, 5);
+    // Угловой шаг между соседями 72°: (r + r) / (2·sin 36°) = r / sin 36°.
+    // Дуговой радиус этой фикстуры ≈ 503, клиренс от центра ≈ 519 — без
+    // bounding-окружностей вышло бы 519, и квадраты 600×600 перекрылись бы.
+    const required = Math.hypot(300, 300) / Math.sin(Math.PI / 5);
+    assert.ok(
+      Math.abs(result.outerRadius - required) < 1e-6,
+      `радиус задаёт adjacentRadius (${result.outerRadius}, ожидалось ${required})`,
+    );
+    assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
   });
 
   it('500+200: все мысли на месте, без пересечений, укладывается в бюджет', () => {
