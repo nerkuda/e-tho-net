@@ -2501,32 +2501,34 @@ function buildUsagePanel(
 
   const tableWrap = div('admin-table-wrap');
   tableWrap.style.maxHeight = '180px';
-  // Таб-вход один: фокус на корне списка привязок, каретка — `current` на
-  // строке (стандарт b6b2821d, требование cfcafe9c).
-  tableWrap.tabIndex = 0;
+  // Список привязок — одна остановка Tab (стандарт 6136196f, задача 9ccc567b):
+  // roving по строкам, стоп строки — ячейка имени (как у списка свойств типа),
+  // кнопка-ссылка внутри ячейки выведена из Tab-обхода фасадом; Enter на
+  // строке открывает редактор типа.
   tableWrap.append(loadingState());
   host.append(tableWrap);
 
-  /** Текущий набор привязок и строки по ключу — для общего ядра навигации. */
+  /** Текущий набор привязок и узлы строк по ключу — для общего ядра навигации. */
   let usageRows: PropertyUsageRow[] = [];
-  const usageRowByKey = new Map<string, HTMLElement>();
+  const usageRowByKey = new Map<string, { tr: HTMLElement; nameCell: HTMLElement }>();
   const usageKeyOf = (row: PropertyUsageRow): string => `${row.owner_type}:${row.owner_id}`;
   const usageNav = createListNav<PropertyUsageRow>(tableWrap, {
     entries: () => usageRows,
     tokenOf: usageKeyOf,
-    elementOf: (row) => usageRowByKey.get(usageKeyOf(row)) ?? null,
+    elementOf: (row) => usageRowByKey.get(usageKeyOf(row))?.tr ?? null,
+    targetOf: (row) => usageRowByKey.get(usageKeyOf(row))?.nameCell ?? null,
     applyHighlight: (row) => {
       const active =
         row === null
           ? (usageRows[0] === undefined ? null : usageKeyOf(usageRows[0]))
           : usageKeyOf(row);
-      for (const [key, tr] of usageRowByKey) tr.classList.toggle('current', key === active);
+      for (const [key, node] of usageRowByKey) node.tr.classList.toggle('current', key === active);
     },
     onActivate: (row) => void openTypeEditorByUsage(row),
     onClick: (target) => {
       const tr = target.closest?.('tr') as HTMLElement | null;
-      for (const [key, rowEl] of usageRowByKey) {
-        if (rowEl === tr) {
+      for (const [key, node] of usageRowByKey) {
+        if (node.tr === tr) {
           const row = usageRows.find((candidate) => usageKeyOf(candidate) === key);
           if (row !== undefined) usageNav.setCurrent(row);
           return;
@@ -2586,7 +2588,7 @@ function buildUsagePanel(
       const countCell = el('td', 'muted', String(b.values_in_type_count));
       countCell.style.textAlign = 'right';
       tr.append(nameCell, countCell);
-      usageRowByKey.set(usageKeyOf(b), tr);
+      usageRowByKey.set(usageKeyOf(b), { tr, nameCell });
       tbody.append(tr);
     }
     table.append(tbody);
