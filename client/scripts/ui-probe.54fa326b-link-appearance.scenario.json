@@ -1,0 +1,110 @@
+{
+  "name": "54fa326b-link-appearance",
+  "description": "GUI-проба задачи 54fa326b для третьей кнопки: шапка редактора СВЯЗИ. Сценарий сам засеивает связь с постоянным комментарием «Маркер54fa», находит её через поиск (хит группы связей), открывает редактор связи кликом по строке; в шапке — кнопка оформления с палитрой, title и aria-label совпадают («Оформление (цвета и стили)»); клик открывает диалог «Настройки связи», Esc закрывает. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.54fa326b-link-appearance.scenario.json --out .tmp/etn-54fa326b/out",
+  "timeout": 180000,
+  "texts": {
+    "appearance": { "ru": "Оформление (цвета и стили)", "en": "Appearance (colors and styles)" },
+    "linkSettings": { "ru": "Настройки связи", "en": "Link settings" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "seed-link-hit",
+      "eval": "(async () => { const nid='{{networkId}}'; const target=await window.etn.thoughts.create(nid,{title:'Цель ссылки 54fa326b', create_link:{direction:'parent', target_thought_id:'{{thoughtId}}'}}); const grouped=await window.etn.links.listByThought(nid,'{{thoughtId}}',false); const items=[...(grouped.by_type ?? []).flatMap((g)=>g.items ?? []), ...(grouped.untyped_parents ?? []), ...(grouped.untyped_children ?? [])]; const hit=items.find((it)=>it.link && it.target_thought && it.target_thought.id===target.id); if (!hit) return 'no-link'; await window.etn.comments.create(nid,'link',hit.link.id,{kind:'permanent',body_md:'В этой связи есть Маркер54fa для поиска.'}); return 'ok'; })()"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "workspace-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "open-search",
+      "expect": "ok",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if (!i) return 'no-input'; i.focus(); return 'ok'; })()"
+    },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "(() => { const p=document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); })()"
+    },
+    {
+      "name": "query-typed",
+      "probe": "(() => { const i=document.querySelector('.search-input'); if (!i) return 'no-input'; i.value='Маркер54fa'; i.dispatchEvent(new Event('input',{bubbles:true})); return i.value; })()",
+      "expect": "Маркер54fa"
+    },
+    {
+      "name": "link-hit-visible",
+      "timeout": 25000,
+      "waitFor": "document.querySelector('.search-results .search-hit[data-key^=\"link:\"]') !== null"
+    },
+    {
+      "name": "click-link-hit",
+      "expect": "ok",
+      "probe": "(() => { const r=document.querySelector('.search-results .search-hit[data-key^=\"link:\"]'); if (!r) return 'no-row'; r.click(); return 'ok'; })()"
+    },
+    {
+      "name": "link-editor-visible",
+      "timeout": 25000,
+      "waitFor": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); return p !== null && p.querySelector('.editor-header-row') !== null && p.querySelector('.editor-title-input') === null; })()"
+    },
+    {
+      "name": "appearance-button-in-link-header",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const b=p?.querySelector('button[aria-label=\"{{text:appearance}}\"]'); if (!b) return 'no-button'; return { label: b.getAttribute('aria-label'), title: b.getAttribute('title'), svg: b.querySelector('svg') !== null }; })()",
+      "expect": {
+        "label": "{{text:appearance}}",
+        "title": "{{text:appearance}}",
+        "svg": true
+      }
+    },
+    {
+      "name": "open-link-appearance-dialog",
+      "expect": "ok",
+      "probe": "(() => { const p=document.querySelector('[data-panel-id=\"workspace.editor\"]'); const b=p?.querySelector('button[aria-label=\"{{text:appearance}}\"]'); if (!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "link-appearance-dialog-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); return d !== undefined && (d.querySelector('.dialog-title')?.textContent ?? '').trim() === '{{text:linkSettings}}'; })()"
+    },
+    {
+      "name": "close-link-appearance-dialog",
+      "key": "Escape"
+    },
+    {
+      "name": "link-appearance-dialog-closed",
+      "timeout": 10000,
+      "waitFor": "(() => [...document.querySelectorAll('.dialog-backdrop')].every((d)=>((d.querySelector('.dialog-title')?.textContent ?? '').trim() !== '{{text:linkSettings}}')))()"
+    }
+  ]
+}

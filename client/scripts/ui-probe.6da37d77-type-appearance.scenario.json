@@ -1,0 +1,136 @@
+{
+  "name": "6da37d77-type-appearance",
+  "description": "GUI-проба сценария 6da37d77 (шаг 1 «Новый тип»: имя, иконка, цвет и стиль по умолчанию) после задачи 54fa326b: в шапке редактора типа мысли кнопка оформления — палитра с доступным именем «Оформление (цвета и стили)» (title и aria-label совпадают); клик открывает диалог «Настройки типа мысли»; выбранный цвет текста уходит в черновик, «Применить и закрыть» сохраняет его на сервере (проверка через window.etn.types.listThoughtTypes). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.6da37d77-type-appearance.scenario.json --out .tmp/etn-6da37d77/out",
+  "timeout": 120000,
+  "texts": {
+    "netMenuThoughtTypes": { "ru": "Типы мыслей", "en": "Thought types" },
+    "addType": { "ru": "Добавить", "en": "Add" },
+    "appearance": { "ru": "Оформление (цвета и стили)", "en": "Appearance (colors and styles)" },
+    "typeSettings": { "ru": "Настройки типа мысли", "en": "Thought type settings" },
+    "namePlaceholder": { "ru": "Название типа (обязательно)", "en": "Type name (required)" },
+    "close": { "ru": "Закрыть", "en": "Close" },
+    "applyClose": { "ru": "Применить и закрыть", "en": "Apply and close" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "toolbar-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.toolbar button[data-menu-trigger=\"1\"]') !== null"
+    },
+    {
+      "name": "open-net-menu",
+      "expect": "ok",
+      "probe": "(() => { const list=[...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const b=list[list.length-1]; if (b===undefined) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "menu-visible",
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "open-thought-types",
+      "expect": "ok",
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').includes('{{text:netMenuThoughtTypes}}')); if (!it) return 'no-item'; it.click(); return 'ok'; })()"
+    },
+    {
+      "name": "catalogue-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.ui-tree-row').length > 0"
+    },
+    {
+      "name": "click-add-type",
+      "expect": "ok",
+      "probe": "(() => { const b=[...document.querySelectorAll('.type-list-toolbar button')].find((x)=>(x.textContent||'').trim()==='{{text:addType}}'); if (!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "type-editor-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('input[placeholder=\"{{text:namePlaceholder}}\"]') !== null"
+    },
+    {
+      "name": "appearance-button-in-type-header",
+      "probe": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); if (d===undefined) return 'no-dialog'; const b=d.querySelector('button[aria-label=\"{{text:appearance}}\"]'); if (b===null) return 'no-button'; return { label: b.getAttribute('aria-label'), title: b.getAttribute('title'), svg: b.querySelector('svg') !== null }; })()",
+      "expect": {
+        "label": "{{text:appearance}}",
+        "title": "{{text:appearance}}",
+        "svg": true
+      }
+    },
+    {
+      "name": "open-appearance-dialog",
+      "expect": "ok",
+      "probe": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=d?.querySelector('button[aria-label=\"{{text:appearance}}\"]'); if (!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "appearance-dialog-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); return d !== undefined && (d.querySelector('.dialog-title')?.textContent ?? '').trim() === '{{text:typeSettings}}'; })()"
+    },
+    {
+      "name": "pick-text-color",
+      "probe": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); const p=d?.querySelector('input[type=color].ui-color-input'); if (!p) return 'no-picker'; p.value='#ff0000'; p.dispatchEvent(new Event('input',{bubbles:true})); return p.value; })()",
+      "expect": "#ff0000"
+    },
+    {
+      "name": "close-appearance-dialog",
+      "expect": "ok",
+      "probe": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(d?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:close}}'); if (!b) return 'no-button'; b.click(); return 'ok'; })()"
+    },
+    {
+      "name": "appearance-dialog-closed",
+      "timeout": 10000,
+      "waitFor": "(() => [...document.querySelectorAll('.dialog-backdrop')].every((d)=>((d.querySelector('.dialog-title')?.textContent ?? '').trim() !== '{{text:typeSettings}}')))()"
+    },
+    {
+      "name": "type-name-typed",
+      "probe": "(() => { const name='Тип оформления '+String(Date.now()).slice(-6); window.__appearanceTypeName=name; const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); const i=d?.querySelector('input[placeholder=\"{{text:namePlaceholder}}\"]'); if (!i) return 'no-input'; const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; setter.call(i,name); i.dispatchEvent(new Event('input',{bubbles:true})); return i.value===name ? 'ok' : 'mismatch'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "apply-and-close",
+      "probe": "(() => { const d=[...document.querySelectorAll('.dialog-backdrop')].pop(); const b=[...(d?.querySelectorAll('button') ?? [])].find((x)=>(x.textContent||'').trim()==='{{text:applyClose}}'); if (!b) return 'no-button'; if (b.disabled) return 'disabled'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "type-editor-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('input[placeholder=\"{{text:namePlaceholder}}\"]') === null"
+    },
+    {
+      "name": "created-type-style-saved",
+      "probe": "(async () => { const list=await window.etn.types.listThoughtTypes('{{networkId}}'); const t=list.find((x)=>x.name===window.__appearanceTypeName); return t === undefined ? 'missing' : String(t.fg_color); })()",
+      "expect": "#ff0000"
+    }
+  ]
+}

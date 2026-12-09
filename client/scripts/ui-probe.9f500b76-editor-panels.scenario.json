@@ -1,6 +1,10 @@
 {
   "name": "9f500b76-editor-panels",
-  "description": "GUI-проба задачи 9f500b76 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): панельное дерево редактора мысли. Программные ассерты: полный круг F6 по фактическому составу панелей «Основного» (переключатели → поиск → плекс → редактор → задачи → нижняя панель → верхняя строка) замыкается, вкладка редактора не меняется; F6 ставит рамку на редактор, Enter входит ПОЛЕМ НАИМЕНОВАНИЯ (textarea.editor-title-input); Tab+Enter на кнопке вкладки открывает вкладку и уводит фокус в её панель, а не оставляет на кнопке; заголовки сворачиваемых групп — точки остановки Tab, Space и Ctrl+↑/Ctrl+↓ сворачивают и разворачивают; F2 на текущей строке свойства (требование 1a4dbd86, задача d4286655) ставит каретку в поле значения; вход в панель редактора после F6/Shift+F6 возвращает последний активный заголовок группы (память входа по вкладке, требование c3aeba74); меню ▾N вкладок закрывается по F6, при этом рамка встаёт на панель редактора; Enter возвращает каретку на ту же строку зоны «Задачи» после ухода по F6/Shift+F6, позиция пишется в L4 (editor_caret_positions). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9f500b76-editor-panels.scenario.json",
+  "description": "GUI-проба задачи 9f500b76 (версия 0.17.1; пересобрана под двухуровневую панельную навигацию 7a3e8ded): панельное дерево редактора мысли. Программные ассерты: полный круг F6 по фактическому составу панелей «Основного» (переключатели → поиск → плекс → редактор → задачи → нижняя панель → верхняя строка) замыкается, вкладка редактора не меняется; F6 ставит рамку на редактор, Enter входит ПОЛЕМ НАИМЕНОВАНИЯ (textarea.editor-title-input); Tab с наименования — кнопка оформления (палитра, доступное имя «Оформление (цвета и стили)» совпадает с подсказкой), Enter открывает диалог «Настройки мысли», Esc возвращает фокус; Tab+Enter на кнопке вкладки открывает вкладку и уводит фокус в её панель, а не оставляет на кнопке; заголовки сворачиваемых групп — точки остановки Tab, Space и Ctrl+↑/Ctrl+↓ сворачивают и разворачивают; F2 на текущей строке свойства (требование 1a4dbd86, задача d4286655) ставит каретку в поле значения; вход в панель редактора после F6/Shift+F6 возвращает последний активный заголовок группы (память входа по вкладке, требование c3aeba74); меню ▾N вкладок закрывается по F6, при этом рамка встаёт на панель редактора; Enter возвращает каретку на ту же строку зоны «Задачи» после ухода по F6/Shift+F6, позиция пишется в L4 (editor_caret_positions). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9f500b76-editor-panels.scenario.json",
+  "texts": {
+    "appearance": { "ru": "Оформление (цвета и стили)", "en": "Appearance (colors and styles)" },
+    "thoughtSettings": { "ru": "Настройки мысли", "en": "Thought settings" }
+  },
   "timeout": 300000,
   "steps": [
     {
@@ -186,6 +190,43 @@
       "name": "editor-entry-is-title",
       "probe": "(() => { const a = document.activeElement; return [a?.closest?.('[data-panel-id]')?.dataset.panelId ?? 'outside', String(a?.classList?.contains?.('editor-title-input') === true)].join('|'); })()",
       "expect": "workspace.editor|true"
+    },
+    {
+      "name": "appearance-button-next-tab",
+      "key": "Tab"
+    },
+    {
+      "name": "appearance-button-name-and-title",
+      "probe": "(() => { const a = document.activeElement; if (a === null) return 'no-active'; return { tag: String(a.tagName), label: a.getAttribute('aria-label'), title: a.getAttribute('title'), svg: a.querySelector('svg') !== null }; })()",
+      "expect": {
+        "tag": "BUTTON",
+        "label": "{{text:appearance}}",
+        "title": "{{text:appearance}}",
+        "svg": true
+      }
+    },
+    {
+      "name": "appearance-dialog-open",
+      "key": "Enter"
+    },
+    {
+      "name": "appearance-dialog-visible",
+      "timeout": 10000,
+      "waitFor": "(() => { const d = [...document.querySelectorAll('.dialog-backdrop')].pop(); return d !== undefined && (d.querySelector('.dialog-title')?.textContent ?? '').trim() === '{{text:thoughtSettings}}'; })()"
+    },
+    {
+      "name": "appearance-dialog-close",
+      "key": "Escape"
+    },
+    {
+      "name": "appearance-dialog-closed",
+      "timeout": 10000,
+      "waitFor": "document.querySelectorAll('.dialog-backdrop').length === 0"
+    },
+    {
+      "name": "focus-title-again",
+      "probe": "(() => { const el = document.querySelector('[data-panel-id=\"workspace.editor\"] .editor-title-input'); if (el === null) return 'no-field'; el.focus(); return document.activeElement === el ? 'ok' : 'no-focus'; })()",
+      "expect": "ok"
     },
     {
       "name": "focus-second-editor-tab",
