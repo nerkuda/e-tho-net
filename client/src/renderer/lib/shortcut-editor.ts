@@ -168,6 +168,7 @@ import {
   normalizeChord,
   type KeymapOverrides,
 } from './keymap.js';
+import { menuAction, showMenuAt, type MenuItem } from './menu.js';
 import { notice } from './notice.js';
 import { uiButton, iconButton } from './ui/button.js';
 import { collapsibleSection, type CollapsibleSection } from './ui/collapsible.js';
@@ -1326,6 +1327,21 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
     searchInput.focus();
   };
 
+  /**
+   * Сбросить пользовательское сочетание строки (кнопка «Сбросить» и пункт меню
+   * строки — один и тот же путь). После перерисовки кнопка сброса выключена, а
+   * сфокусированный disabled-элемент теряет фокус, поэтому маршрут продолжается
+   * из поля поиска (замечание верификатора по кругу 1).
+   */
+  const resetRow = (id: string): void => {
+    if (saving) return;
+    if (!Object.prototype.hasOwnProperty.call(draft, id)) return;
+    delete draft[id];
+    errorLine.clear();
+    render();
+    focusNavTarget();
+  };
+
   const groupNode = (key: string): HTMLElement | null =>
     list.querySelector<HTMLElement>(`[data-key="${key}"]`);
 
@@ -1485,6 +1501,27 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       // кнопка строки): маршрут набора запроса продолжается в поиске.
       focusNavTarget();
     },
+    // Shift+F10/клавиша ContextMenu на текущей строке (требование 07ab244c):
+    // тот же состав действий, что у кнопок строки, — меню встаёт у строки.
+    // Кнопки «Записать»/«Сбросить» выведены из Tab (стандарт 6136196f, решение
+    // оркестратора 2026-12-09): клавиатурный путь строки — Enter (запись) и
+    // это меню (сброс).
+    onMenu: (entry) => {
+      if (entry.kind !== 'row') return false;
+      const node = elementOfRow(entry);
+      if (node === null) return false;
+      const rect = node.getBoundingClientRect();
+      const items: MenuItem[] = [
+        menuAction(t('shortcutEditor.record'), () =>
+          (options.onRequestCapture ?? startCapture)(entry.id),
+        ),
+      ];
+      if (entry.custom) {
+        items.push(menuAction(t('shortcutEditor.resetRow'), () => resetRow(entry.id)));
+      }
+      showMenuAt(rect.left, rect.bottom, items);
+      return true;
+    },
     onClick: (target) => {
       const node = target.closest<HTMLElement>('[data-key]');
       if (node === null) return;
@@ -1575,10 +1612,13 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       body: bodyBox,
     });
     sectionRef.current = section;
-    // Заголовок-раскрывашка — в Tab: Enter/Space сворачивает и разворачивает
-    // группу (WAI-ARIA disclosure, прецедент `editor/group.ts`, задача 9f500b76).
-    // Он же — строка навигации: DOM-id служит целью `aria-activedescendant`.
-    section.header.tabIndex = 0;
+    // Заголовок-раскрывашка остаётся клавиатурным disclosure (Enter/Space из
+    // каретки списка и собственный контракт `collapsibleSection`), но отдельной
+    // остановкой Tab не служит (стандарт 6136196f, задача 9ccc567b): список —
+    // одна остановка (поле поиска), заголовок кликабелен и фокусируем
+    // программно. Он же — строка навигации: DOM-id служит целью
+    // `aria-activedescendant`.
+    section.header.tabIndex = -1;
     section.header.id = groupOptionId(seq, group.key);
     section.root.setAttribute('role', 'group');
     section.root.setAttribute('aria-label', group.title);
@@ -1643,20 +1683,14 @@ export function openShortcutEditor(options: ShortcutEditorOptions = {}): () => v
       role: 'ghost',
       size: 's',
       disabled: !row.custom,
-      onClick: () => {
-        if (saving) return;
-        if (!Object.prototype.hasOwnProperty.call(draft, row.id)) return;
-        delete draft[row.id];
-        errorLine.clear();
-        render();
-        // Кнопка сброса после перерисовки выключена, а сфокусированный
-        // disabled-элемент теряет фокус (он уходит в body). Возвращаем фокус в
-        // поле поиска — клавиатурный маршрут диалога продолжается оттуда
-        // (замечание верификатора по кругу 1).
-        focusNavTarget();
-      },
+      onClick: () => resetRow(row.id),
     });
     reset.dataset['reset'] = row.id;
+    // Операции строки — не отдельные остановки Tab (стандарт 6136196f, решение
+    // оркестратора 2026-12-09): список — одна остановка (поле поиска), Enter на
+    // строке назначает сочетание, «Сбросить» доступен меню строки (Shift+F10).
+    record.tabIndex = -1;
+    reset.tabIndex = -1;
     mainLine.append(record, reset);
 
     // Вторая строка — «также: …» мелким шрифтом; отдельный узел, поэтому
