@@ -43,7 +43,7 @@ import { MENU_SEPARATOR, menuAction, showMenuAt } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
 import { TABLE_ROW_KEY_ATTR } from '../lib/ui/table.js';
 import { staleTaskRowOf } from '../lib/ui/task-panel.js';
-import { openChronicleDay } from '../screens/chronicle/chronicle.js';
+import { openChronicleDay } from '../lib/chronicle-nav.js';
 import { COMMENT_FIELD_ATTR, commentSourceForField } from './comment-source.js';
 
 /** Сдвиг дат: ровно один из `days`/`months` (как у серверной операции move). */

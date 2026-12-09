@@ -108,6 +108,15 @@ import {
 import { iconButton, uiButton } from '../../lib/ui/button.js';
 import { commentShell } from '../../lib/ui/comment.js';
 import { bindWikiCreateContext } from '../../lib/wiki-create-context.js';
+import { foreignCommentLockBlocks, type CommentLockTarget } from '../../lib/lock-guard.js';
+import {
+  attachThoughtsToRecord,
+  registerRecordAttachRefresh,
+} from '../../lib/record-attach.js';
+import {
+  selectViewTextRange,
+  viewSelectionTextRange,
+} from '../../lib/view-text-selection.js';
 import { operationError } from '../../lib/ui/messages.js';
 import { reconcileKeyed } from '../../lib/ui/keyed-list.js';
 import { splitterElement, wireSplitter, type SplitterPlan } from '../../lib/ui/splitter.js';
@@ -1125,6 +1134,10 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
 
   // Лента — запрос слоя: подписка на инвалидации ключа `chronicle-feed` (G3).
   bindChronicleFeed();
+  // Привязка мысли к записи — общая операция нижнего слоя
+  // (`lib/record-attach.ts`): экран даёт ей свежий DOM ленты, если она
+  // смонтирована (0.17.2, задача c410ab3c, круг 2).
+  registerRecordAttachRefresh(refreshFeedAndCalendar);
 
   wireChronicleApplyShortcut(hostEl);
   registerDropActions({
@@ -2165,6 +2178,20 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
   const currentOwner = (): { ownerType: 'thought'; ownerId: string } | null =>
     attachmentOwnerForRow(row.targets, currentHomeId());
 
+  /**
+   * Цели записи для проверки чужого захвата (0.17.2, задача `c410ab3c`,
+   * круг 2): сервер запрещает запись комментария при захвате ЛЮБОЙ его цели
+   * (`comment_targets`, ошибка 68be6829), поэтому гейт правки и действий
+   * ПРОСМОТРА спрашивает весь набор чипсов, а не только владельца вложения.
+   * Геттер: привязки могут смениться, пока карточка открыта.
+   */
+  const recordLockTargets = (): CommentLockTarget[] =>
+    row.targets.map((target) =>
+      target.kind === 'thought'
+        ? { owner_type: 'thought', owner_id: target.thought.id }
+        : { owner_type: 'link', owner_id: target.link.id },
+    );
+
   // Просмотр записи — статичный `body_html` БЕЗ поля markdown (`.md-field`),
   // поэтому клик по легаси-ссылке `[[Имя]]` в ленте не находил контекста
   // владельца и показывал «Мысль «…» не найдена.» вместо диалога создания
@@ -2248,6 +2275,10 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
             },
           }
         : {}),
+      // Чужой захват любой цели записи — вход в правку не начинается, а пункт
+      // «Создать мысль» недоступен: причина показывается тем же тостом, что у
+      // комментария мысли (ошибка 132c80bd, задача c410ab3c).
+      beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),
       onInput: (md) => {
         bodyDraft = md;
       },
@@ -2263,6 +2294,55 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
     shell.setField(widget);
     return widget;
   };
+
+  /**
+   * Меню ПРОСМОТРА для статичного тела ленты (0.17.2, задача `c410ab3c`,
+   * круг 2). Тело записи в ленте — готовый `body_html`, поля markdown у него
+   * нет, поэтому обработчик меню (`markdown-field.ts`) не срабатывал и
+   * оставалось только нативное меню. По правому клику на непустом выделении
+   * лениво монтируем поле ЭТОЙ записи (`ensureWidget` — штатная дозагрузка
+   * `body_md`), переносим выделение в его просмотр и отдаём событие штатному
+   * обработчику поля: меню и тела команд остаются единственной реализацией
+   * `markdown-field.ts`. Поле создаётся только у записи, где меню вызвали, —
+   * вся лента тяжёлыми полями не обвешивается.
+   */
+  const openViewMenuFromStatic = (event: MouseEvent): void => {
+    if (editing || widget !== null) return;
+    // Меню — только для правого клика по самому телу: иначе выделение в теле
+    // перехватывало бы нативное меню шапки и облачков записи.
+    const target = event.target;
+    if (!(target instanceof Node) || !recordView.contains(target)) return;
+    const selection = viewSelectionTextRange(recordView);
+    if (selection === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const point = { x: event.clientX, y: event.clientY };
+    void ensureWidget().then((created) => {
+      if (created === null) return;
+      const fieldView = created.querySelector<HTMLElement>('.md-field-view');
+      if (fieldView === null) return;
+      const replay = (): void => {
+        if (!selectViewTextRange(fieldView, selection)) return;
+        fieldView.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            clientX: point.x,
+            clientY: point.y,
+          }),
+        );
+      };
+      const networkId = store.state.networkId;
+      if (networkId === null) {
+        replay();
+        return;
+      }
+      // Имена ID-форм дорезолвлены в обоих просмотрах: иначе текстовые
+      // смещения выделения разойдутся (пустой span против имени мысли).
+      void resolveWikiLinksInDom(fieldView, networkId).then(replay, replay);
+    });
+  };
+  shell.root.addEventListener('contextmenu', openViewMenuFromStatic);
 
   // Просмотр тела в ленте — готовый серверный `body_html`, собранный из
   // ИСХОДНОГО `body_md`, поэтому ссылка-трансклюзия в нём не развёрнута и блок
@@ -2437,6 +2517,9 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
       label: recordTitleLabel(row),
       editHint: t('diary.titleEditHint'),
       placeholder: t('diary.titlePlaceholder'),
+      // Тот же гейт, что у тела: заголовок пишется тем же PATCH записи, поэтому
+      // чужой захват цели запрещает и вход в его правку (задача c410ab3c).
+      beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),
       // Единая правка: уход фокуса заголовок↔тело правку не закрывает.
       commitOnBlur: false,
       // Одиночный клик в просмотре сворачивает/разворачивает тело записи.
@@ -2903,36 +2986,15 @@ async function recordParentThoughtIds(networkId: string, rowId: string): Promise
 }
 
 /**
- * Привязать мысли к дневниковой записи (слот мыслей записи) — общий путь
- * «+ мысль», перетаскивания облачка и команд вставки мысли из текста записи
- * (требование `d6361b9c`). Экспортируется для вкладки «Дневник» редактора
- * (`editor/chrono-tab.ts`, правка и действия ПРОСМОТРА, 0.17.2): там тот же
- * контракт, что у карточки ленты, а дубль записи привязки не заводится.
+ * Привязать мысли к дневниковой записи — экранный вход общей операции
+ * `lib/record-attach.ts` (требование `d6361b9c`): «+ мысль», перетаскивание
+ * облачка, команды вставки мысли из текста записи и вкладка «Дневник»
+ * редактора идут одним путём. Сеть берётся у экрана; свежий DOM ленты после
+ * локальной мутации заказывает зарегистрированное обновление
+ * (`registerRecordAttachRefresh`).
  */
-export async function attachToRecord(rowId: string, thoughtIds: string[]): Promise<void> {
-  const networkId = requireNetworkId();
-  if (thoughtIds.length === 0) return;
-  try {
-    const fresh = await etn.comments.get(networkId, rowId);
-    // Привязка мысли НЕ меняет позицию записи в ленте: сортировка — только по
-    // дате/времени (требование c6ddc1ea, ревизия 2026-10-09), класс записи в
-    // порядке не участвует. Поэтому прокрутка к записи не требуется.
-    let version = fresh.version;
-    let attached = 0;
-    for (const id of thoughtIds) {
-      if (fresh.targets.some((tg) => tg.owner_type === 'thought' && tg.owner_id === id)) continue;
-      const updated = await etn.comments.addTarget(networkId, rowId, 'thought', id, version);
-      version = updated.version;
-      attached++;
-    }
-    if (attached === 0) notice(t('diary.alreadyAttached'), 'info');
-    // Локальная мутация — через слой: гасим ключ ленты и ДОЖИДАЕМСЯ свежего DOM
-    // (снятый отложенный перезапрос — `refreshFeedAndCalendar`).
-    invalidateQueries(queryKeys.chronicleFeedAll());
-    await refreshFeedAndCalendar();
-  } catch (err) {
-    notice(t('diary.attachFailed', [errText(err)]), 'error');
-  }
+async function attachToRecord(rowId: string, thoughtIds: string[]): Promise<void> {
+  await attachThoughtsToRecord(requireNetworkId(), rowId, thoughtIds);
 }
 
 // Calendar wiring

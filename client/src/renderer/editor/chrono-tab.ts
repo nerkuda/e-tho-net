@@ -48,6 +48,9 @@ import { operationError } from '../lib/ui/messages.js';
 import { etn } from '../lib/etn.js';
 import { ensureLoaded, resolve as resolveUser } from '../lib/users.js';
 import { notice } from '../lib/notice.js';
+import { foreignCommentLockBlocks } from '../lib/lock-guard.js';
+import { attachThoughtsToRecord } from '../lib/record-attach.js';
+import { openChronicleRecord } from '../lib/chronicle-nav.js';
 import {
   refreshTabCount,
   registerTabContent,
@@ -296,8 +299,8 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
 
   /** Opens the diary screen on this record (calendar date + current record). */
   async function openInDiary(comment: Comment): Promise<void> {
-    // Ленивый импорт: статический замкнул бы цикл editor → chronicle → editor.
-    const { openChronicleRecord } = await import('../screens/chronicle/chronicle.js');
+    // Переход — вход экрана из нижнего слоя (`lib/chronicle-nav.ts`): сам
+    // `editor/` экран не импортирует (сторож `guard-record-title`).
     await openChronicleRecord({
       id: comment.id,
       valid_from: comment.valid_from,
@@ -375,6 +378,14 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     let editing = false;
     let widget: HTMLElement | null = null;
 
+    /**
+     * Гейт чужого захвата (0.17.2, задача `c410ab3c`, круг 2): сервер запрещает
+     * запись записи при захвате ЛЮБОЙ её цели (`comment_targets`, ошибка
+     * 68be6829), поэтому правка тела и заголовка спрашивает весь набор целей, а
+     * не только владельца вкладки; причина — общий тост `beforeEdit`.
+     */
+    const canEditRecord = (): boolean => !foreignCommentLockBlocks(existing.targets);
+
     // Дата/период правятся диалогом (0.10.1): значение — кликабельная подпись.
     const dateBtn = uiButton({
       label: formatRecordPeriod(fromInstant, toInstant, useTime),
@@ -446,6 +457,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
 
     /** Показать заголовок полем ввода; клавиши — через диспетчер контекстов. */
     function showTitleEdit(focus: boolean): void {
+      // Чужой захват цели записи: правка заголовка не начинается, причина —
+      // тот же тост `beforeEdit`, что у тела. Уже открытую правку не рвём.
+      if (!titleBox.contains(titleInput) && !canEditRecord()) return;
       titleInput.value = titleValue;
       titleBox.replaceChildren(titleInput);
       if (releaseTitleKeys === null) {
@@ -508,17 +522,18 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
               .map((target) => target.owner_id),
           // Мысль, созданная командой из текста записи (правка и действия
           // ПРОСМОТРА), привязывается к самой записи (требование `d6361b9c`):
-          // тот же путь, что «+ мысль» карточки ленты, — общий `attachToRecord`
-          // (ленивый импорт: статический замкнул бы цикл screen → editor).
-          attachCreatedThought: async (thoughtId) => {
-            const { attachToRecord } = await import('../screens/chronicle/chronicle.js');
-            await attachToRecord(commentId, [thoughtId]);
-          },
+          // тот же путь, что «+ мысль» карточки ленты, — общая операция
+          // `lib/record-attach.ts` (нижний слой, без импорта экрана).
+          attachCreatedThought: (thoughtId) =>
+            attachThoughtsToRecord(networkId, commentId, [thoughtId]),
           // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`):
           // только `body_md`, без заголовка/дат и без пересборки таблицы —
           // просмотр перерисует поле по возвращённому HTML.
           saveBodyMd: (md) => saveRecordBody(md),
         },
+        // Чужой захват цели записи — правка не начинается и пункт «Создать
+        // мысль» недоступен: тот же тост, что у комментария мысли (132c80bd).
+        beforeEdit: canEditRecord,
         onInput: (md) => {
           bodyDraft = md;
         },
@@ -629,7 +644,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
         return;
       }
       editMarkdownField(w);
-      if (focus === 'title') showTitleEdit(true);
+      // Тело не открылось (чужой захват — тост уже показан `beforeEdit`):
+      // заголовок не открываем, чтобы не показать причину вторым тостом.
+      if (focus === 'title' && editing) showTitleEdit(true);
     };
 
     // Шапка записи — одна строка: период (клик — диалог) и заголовок во всю
