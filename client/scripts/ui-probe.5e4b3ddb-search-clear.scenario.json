@@ -1,6 +1,6 @@
 {
   "name": "5e4b3ddb-search-clear",
-  "description": "GUI-проба задачи 5e4b3ddb: крестик очистки в строке поиска вида «Карта мыслей». У пустого поля кнопки нет; при непустом — видна, подпись/aria-label локализованы; клик очищает значение, возвращает фокус в поле, оставляет панель и результаты в штатном для ручной очистки состоянии (подсказка «введите запрос»). Клавиатура: Tab доводит фокус до кнопки, Enter и Space очищают и возвращают фокус в поле. Контрол — фасад lib/ui (ui-clearable-btn), своих классов нет. Запуск: node client/scripts/ui-probe-stand.mjs --server-language en --scenario client/scripts/ui-probe.5e4b3ddb-search-clear.scenario.json; повтор на ru. Без скриншотов.",
+  "description": "GUI-проба задачи 5e4b3ddb: крестик очистки в строке поиска вида «Карта мыслей». Восстановление search_state: сохранённый запрос появляется в поле при открытии сети, крестик виден сразу, результаты приходят без дополнительного нажатия. У пустого поля кнопки нет; при непустом — видна, подпись/aria-label локализованы; клик очищает значение, возвращает фокус в поле, оставляет панель и результаты в штатном для ручной очистки состоянии (подсказка «введите запрос»). Клавиатура: Tab доводит фокус до кнопки, Enter и Space очищают и возвращают фокус в поле. Контрол — фасад lib/ui (ui-clearable-btn), своих классов нет. Запуск: node client/scripts/ui-probe-stand.mjs --server-language en --scenario client/scripts/ui-probe.5e4b3ddb-search-clear.scenario.json; повтор на ru. Без скриншотов.",
   "timeout": 150000,
   "texts": {
     "clear": { "ru": "Очистить", "en": "Clear" },
@@ -41,6 +41,10 @@
       "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
     },
     {
+      "name": "seed-search-state",
+      "eval": "window.etn.ui.setState('{{networkId}}', 'search_state', JSON.stringify({ q: 'Проба', options: {} }))"
+    },
+    {
       "name": "open-network",
       "click": ".networks-list .network-item"
     },
@@ -54,40 +58,19 @@
       "eval": "(() => { window.__sc = { input: () => document.querySelector('.search-row .search-input'), btn: () => document.querySelector('.search-row .ui-clearable-btn'), value: () => window.__sc.input().value, btnHidden: () => window.__sc.btn().hidden, activeInput: () => document.activeElement === window.__sc.input(), activeBtn: () => document.activeElement === window.__sc.btn(), panelOpen: () => { const p = document.querySelector('.search-panel'); return p !== null && !p.classList.contains('hidden'); }, hits: () => document.querySelectorAll('.search-panel .search-hit').length, resultsText: () => (document.querySelector('.search-results')?.textContent || '') }; return true; })()"
     },
     {
-      "name": "initial-hidden",
-      "probe": {
-        "name": "initial",
-        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), hits: window.__sc.hits() })"
-      },
-      "expect": {
-        "value": "",
-        "btnHidden": true,
-        "hits": 0
-      }
-    },
-    {
       "name": "focus-input",
       "click": ".search-row .search-input"
     },
     {
-      "name": "panel-open",
-      "timeout": 15000,
-      "waitFor": "window.__sc.panelOpen() === true"
-    },
-    {
-      "name": "type-first",
-      "text": "Проба"
-    },
-    {
-      "name": "results-first",
+      "name": "restore-applied",
       "timeout": 20000,
-      "waitFor": "window.__sc.hits() > 0"
+      "waitFor": "window.__sc.value() === 'Проба' && window.__sc.btnHidden() === false && window.__sc.hits() > 0"
     },
     {
-      "name": "visible-and-labelled",
+      "name": "restored-from-state",
       "probe": {
-        "name": "afterType",
-        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), label: window.__sc.btn().getAttribute('aria-label'), title: window.__sc.btn().title, tag: window.__sc.btn().tagName, type: window.__sc.btn().type })"
+        "name": "restored",
+        "expression": "({ value: window.__sc.value(), btnHidden: window.__sc.btnHidden(), label: window.__sc.btn().getAttribute('aria-label'), title: window.__sc.btn().title, tag: window.__sc.btn().tagName, type: window.__sc.btn().type, hitsRun: window.__sc.hits() > 0 })"
       },
       "expect": {
         "value": "Проба",
@@ -95,8 +78,14 @@
         "label": "{{text:clear}}",
         "title": "{{text:clear}}",
         "tag": "BUTTON",
-        "type": "button"
+        "type": "button",
+        "hitsRun": true
       }
+    },
+    {
+      "name": "panel-open",
+      "timeout": 15000,
+      "waitFor": "window.__sc.panelOpen() === true"
     },
     {
       "name": "click-clear",
