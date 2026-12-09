@@ -3793,11 +3793,10 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
   ]);
 
   const settingsBtn = iconButton({
-    icon: svgIcon('settings', 14),
-    title: t('editor.title.cvetStil'),
+    icon: svgIcon('palette', 14),
+    title: t('common.appearance'),
     onClick: () => openThoughtSettings(thought),
   });
-  settingsBtn.setAttribute('aria-label', t('editor.settingsThought'));
 
   topRow.append(iconBox, titleArea, settingsBtn);
   box.append(topRow);
@@ -4244,8 +4243,8 @@ function buildLinkHeader(initial: Link): HTMLElement {
   });
 
   const settingsBtn = iconButton({
-    icon: svgIcon('settings', 14),
-    title: t('editor.title.cvetStilLinii'),
+    icon: svgIcon('palette', 14),
+    title: t('common.appearance'),
     onClick: () => openLinkSettings(link),
   });
 

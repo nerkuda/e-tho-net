@@ -1123,8 +1123,8 @@ export function showThoughtTypeEditor(
   nameInput.maxLength = 200;
   nameInput.placeholder = t('typeManager.titleTypeObyazatelno');
   const settingsBtn = iconButton({
-    icon: svgIcon('settings', 14),
-    title: t('typeManager.title.settingsType'),
+    icon: svgIcon('palette', 14),
+    title: t('common.appearance'),
     onClick: openStyle,
   });
   topRow.append(iconBox, nameInput, settingsBtn);

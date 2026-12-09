@@ -60,6 +60,7 @@ import {
   MessageSquareCode,
   Minus,
   Network,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -93,6 +94,9 @@ export const ICON_CLASS = 'icon';
 export type IconName =
   | 'network'
   | 'settings'
+  // Кнопки оформления мысли/связи/типа (задача 54fa326b): палитра вместо
+  // шестерёнки — шестерёнка остаётся за настоящими настройками.
+  | 'palette'
   | 'user'
   | 'menu'
   | 'chevron-down'
@@ -190,6 +194,7 @@ export type IconName =
 const CHROME_ICONS: Record<IconName, IconNode> = {
   network: Network,
   settings: Settings,
+  palette: Palette,
   user: User,
   menu: Menu,
   'chevron-down': ChevronDown,

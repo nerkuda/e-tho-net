@@ -583,6 +583,8 @@ export const ru = {
 
   // -- Общие тексты --------------------------------------------------------
   'common.loading': 'Загрузка…',
+  /** Кнопка оформления мысли/связи/типа (задача 54fa326b): палитра в шапке. */
+  'common.appearance': 'Оформление (цвета и стили)',
 
   // -- Пустые состояния и загрузка (lib/ui/empty-state.ts) -----------------
   /** Заголовок пустого состояния по умолчанию: данных нет. */
@@ -3414,7 +3416,6 @@ export const ru = {
   'editor.linkChangedDrugimPolzovatelem': '⚠ Связь изменена другим пользователем.',
   'editor.vosstanovlenNesohranennyyChernovikTitle':
     'Восстановлен несохранённый черновик заголовка.',
-  'editor.title.cvetStil': 'Цвет и стиль',
   'editor.settingsThought': 'Настройки мысли',
   'editor.synonymsViaZapyatuyu': 'Синонимы (через запятую)',
   'editor.label.aktualno': 'актуально',
@@ -3423,7 +3424,6 @@ export const ru = {
   'editor.loadingThought': 'Загрузка мысли',
   'editor.loading': '…загрузка %1',
   'editor.loadingLink': '…загрузка связи %1',
-  'editor.title.cvetStilLinii': 'Цвет и стиль линии',
 
   // -- graphTab ----------------------------------------------------------
   'graphTab.loadingGraph': 'Загрузка графа…',
@@ -4803,7 +4803,6 @@ export const ru = {
   'typeManager.typeTakimNameAlreadySuschestvuet': 'Тип с таким именем уже существует.',
   'typeManager.iconType': 'Иконка типа',
   'typeManager.titleTypeObyazatelno': 'Название типа (обязательно)',
-  'typeManager.title.settingsType': 'Настройки типа',
   'typeManager.parentNasledovaniePropertiesStilya': 'Родитель (наследование свойств и стиля)',
   'typeManager.kornevoyTypeParentNotImeet': 'Корневой тип — родителя не имеет.',
   'typeManager.kommentariyDescriptionTypePravilaPrimeneniya':

@@ -576,6 +576,8 @@ export const en = {
 
   // -- Общие тексты --------------------------------------------------------
   'common.loading': 'Loading…',
+  /** Кнопка оформления мысли/связи/типа (задача 54fa326b): палитра в шапке. */
+  'common.appearance': 'Appearance (colors and styles)',
 
   // -- Пустые состояния и загрузка (lib/ui/empty-state.ts) -----------------
   /** Заголовок пустого состояния по умолчанию: данных нет. */
@@ -3354,7 +3356,6 @@ export const en = {
     '⚠ The thought was changed by another user — data updated.',
   'editor.linkChangedDrugimPolzovatelem': '⚠ The link was changed by another user.',
   'editor.vosstanovlenNesohranennyyChernovikTitle': 'An unsaved title draft has been restored.',
-  'editor.title.cvetStil': 'Color and style',
   'editor.settingsThought': 'Thought settings',
   'editor.synonymsViaZapyatuyu': 'Synonyms (comma-separated)',
   'editor.label.aktualno': 'active',
@@ -3363,7 +3364,6 @@ export const en = {
   'editor.loadingThought': 'Loading thought',
   'editor.loading': '…loading %1',
   'editor.loadingLink': '…loading link %1',
-  'editor.title.cvetStilLinii': 'Line color and style',
 
   // -- graphTab ----------------------------------------------------------
   'graphTab.loadingGraph': 'Loading graph…',
@@ -4747,7 +4747,6 @@ export const en = {
   'typeManager.typeTakimNameAlreadySuschestvuet': 'A type with this name already exists.',
   'typeManager.iconType': 'Type icon',
   'typeManager.titleTypeObyazatelno': 'Type name (required)',
-  'typeManager.title.settingsType': 'Type settings',
   'typeManager.parentNasledovaniePropertiesStilya': 'Parent (property and style inheritance)',
   'typeManager.kornevoyTypeParentNotImeet': 'Root type — has no parent.',
   'typeManager.kommentariyDescriptionTypePravilaPrimeneniya':
