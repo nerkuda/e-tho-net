@@ -175,6 +175,14 @@ const TAB_STOP_BASELINE = [
   'selection/selection.ts',
 ];
 
+/**
+ * Перепись roving-вызовов `createListNav` (адаптер объявляет `targetOf`):
+ * attachments 1, links-tab 2, properties 2, filter-tree 1, layers 1,
+ * property-manager 1, type-manager 1. Снимок держит сканер destroy честным:
+ * если он перестанет видеть вызовы, тест краснеет, а не молчит.
+ */
+const ROVING_LIST_NAV_BASELINE = 9;
+
 /** Сверка механики: маркер каждой строки реестра обязан жить в файле. */
 function mechanismViolations(
   surfaces: readonly TabStopSurface[],
@@ -267,6 +275,101 @@ function unregisteredRovingViolations(
       ([file]) =>
         `${file}: roving-строка (targetOf:) вне реестра — добавьте строку в TAB_STOP_SURFACES`,
     );
+}
+
+/** Вызов `createListNav` с roving-строкой: имя переменной и номер строки. */
+interface RovingListNavCall {
+  variable: string;
+  line: number;
+}
+
+/**
+ * Текст вызова от открывающей скобки до парной закрывающей. Строки и
+ * комментарии пропускаются: скобки в подписях/регулярках не должны ломать
+ * баланс (иначе `targetOf:` соседнего вызова приписывался бы не тому списку).
+ */
+function balancedCallText(source: string, openIndex: number): string {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openIndex; i < source.length; i += 1) {
+    const char = source[i]!;
+    if (quote !== null) {
+      if (char === '\\') {
+        i += 1;
+      } else if (char === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+      continue;
+    }
+    if (char === '/' && source[i + 1] === '/') {
+      const lineEnd = source.indexOf('\n', i);
+      i = lineEnd < 0 ? source.length : lineEnd;
+      continue;
+    }
+    if (char === '/' && source[i + 1] === '*') {
+      const blockEnd = source.indexOf('*/', i + 2);
+      i = blockEnd < 0 ? source.length : blockEnd + 1;
+      continue;
+    }
+    if (char === '(') depth += 1;
+    if (char === ')') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openIndex, i + 1);
+    }
+  }
+  return source.slice(openIndex);
+}
+
+/** Все вызовы `createListNav`, чей адаптер объявляет `targetOf` (roving). */
+function rovingListNavCalls(source: string): RovingListNavCall[] {
+  const out: RovingListNavCall[] = [];
+  const call = /(?<![\w$.])createListNav(?:<[^()]*>)?\s*\(/g;
+  for (let match = call.exec(source); match !== null; match = call.exec(source)) {
+    const open = source.indexOf('(', match.index + 'createListNav'.length);
+    const args = balancedCallText(source, open);
+    if (!/targetOf\s*:/.test(args)) continue;
+    const lineStart = source.lastIndexOf('\n', match.index) + 1;
+    const head = source.slice(lineStart, match.index);
+    const declared = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*$/.exec(head);
+    const assigned = /(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*=\s*$/.exec(head);
+    const variable = declared?.[1] ?? assigned?.[1] ?? '?';
+    out.push({ variable, line: source.slice(0, match.index).split('\n').length });
+  }
+  return out;
+}
+
+/**
+ * У каждого roving-списка (`createListNav` с `targetOf`) навигация обязана
+ * сниматься: в файле есть `<имя>.destroy()` (замечание верификатора круга 2 —
+ * `usageNav` менеджера свойств и панель вложений публикации переживали
+ * закрытие: документный клик-слушатель и контекст клавиатуры оставались).
+ */
+function listNavDestroyViolations(texts: ReadonlyMap<string, string>): string[] {
+  const out: string[] = [];
+  for (const [file, text] of texts) {
+    for (const call of rovingListNavCalls(text)) {
+      if (call.variable === '?') {
+        out.push(
+          `${file}:${call.line}: у createListNav с targetOf не найдено имя переменной — ` +
+            'форма `const name = createListNav(...)` обязательна для проверки destroy',
+        );
+        continue;
+      }
+      const escaped = call.variable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const destroyed = new RegExp(`(?<![\\w$.])${escaped}\\s*(?:\\?\\.|\\.)\\s*destroy\\s*\\(`);
+      if (!destroyed.test(text)) {
+        out.push(
+          `${file}: ${call.variable}.destroy() не найден — навигация roving-списка ` +
+            `(строка ${call.line}) переживёт закрытие/пересборку`,
+        );
+      }
+    }
+  }
+  return out.sort();
 }
 
 /** Линия роста реестра контейнеров: строка линии обязана остаться в реестре. */
@@ -445,6 +548,15 @@ const SELF_CHECK_CASES: TabStopSelfCheckCase[] = [
     violations: unregisteredRovingViolations([FIXTURE_ROVING], new Map()),
   },
   {
+    name: 'destroy: roving-список без снятия навигации',
+    expected: 'red',
+    violations: listNavDestroyViolations(
+      textsOf({
+        'fixture-roving.ts': 'const rows = createListNav(root, { targetOf: (row) => row });\n',
+      }),
+    ),
+  },
+  {
     name: 'рост: пустая линия',
     expected: 'red',
     violations: growthViolations([], [FIXTURE_ROVING]),
@@ -540,6 +652,25 @@ const SELF_CHECK_CASES: TabStopSelfCheckCase[] = [
     expected: 'clean',
     violations: caseLineViolations('FIXTURE_LINE', ['fixture-a'], [{ name: 'fixture-a' }]),
   },
+  {
+    name: 'destroy: roving-список снимает навигацию',
+    expected: 'clean',
+    violations: listNavDestroyViolations(
+      textsOf({
+        'fixture-roving.ts':
+          'const rows = createListNav(root, { targetOf: (row) => row });\nrows?.destroy();\n',
+      }),
+    ),
+  },
+  {
+    name: 'destroy: не-roving-список без destroy — не нарушение',
+    expected: 'clean',
+    violations: listNavDestroyViolations(
+      textsOf({
+        'fixture-plain.ts': 'const plain = createListNav(root, { entries: () => [] });\n',
+      }),
+    ),
+  },
 ];
 
 /** Снимок кейсов самопроверки: перечень только растёт (удаление строки краснит). */
@@ -554,6 +685,7 @@ const SELF_CHECK_BASELINE = [
   'стоп: пустой фактический набор',
   'вне линии: roving-строка без строки линии',
   'вне линии: пустой фактический набор',
+  'destroy: roving-список без снятия навигации',
   'рост: пустая линия',
   'рост: строка линии снята из перечня',
   'линия: пустая линия',
@@ -568,6 +700,8 @@ const SELF_CHECK_BASELINE = [
   'вне линии: все roving-строки в линии',
   'рост: линия включена полностью',
   'линия: согласована с кейсами',
+  'destroy: roving-список снимает навигацию',
+  'destroy: не-roving-список без destroy — не нарушение',
 ];
 
 describe('одна остановка Tab на контейнерах: механика и литеральные стопы (6136196f)', () => {
@@ -598,6 +732,25 @@ describe('одна остановка Tab на контейнерах: меха�
   it('реестр контейнеров только растёт (9ccc567b)', () => {
     const found = growthViolations(TAB_STOP_BASELINE, TAB_STOP_SURFACES);
     assert.deepEqual(found, [], `базовая линия реестра контейнеров нарушена:\n${found.join('\n')}`);
+  });
+
+  it('навигация roving-списков снимается вызовом destroy (замечание круга 2)', () => {
+    const texts = rendererTexts();
+    const calls = [...texts.values()].flatMap(rovingListNavCalls);
+    assert.equal(
+      calls.length,
+      ROVING_LIST_NAV_BASELINE,
+      'перепись roving-вызовов разошлась со сканером: новый roving-список ' +
+        'добавляется вместе с destroy и строкой линии (сканер не должен молчать)',
+    );
+    const found = listNavDestroyViolations(texts);
+    assert.deepEqual(
+      found,
+      [],
+      'roving-список живёт до закрытия/пересборки представления: без `destroy()` ' +
+        'остаются документный клик-слушатель и контекст клавиатуры ' +
+        `(замечание верификатора круга 2):\n${found.join('\n')}`,
+    );
   });
 
   it('самопроверка: фикстурные кейсы краснят и остаются чистыми (9ccc567b)', () => {
