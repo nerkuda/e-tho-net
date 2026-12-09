@@ -1629,9 +1629,17 @@ export function openPropertyManagerEditor(
   rerenderBody();
 
   // ---- Метаданные -------------------------------------------------------
+  /**
+   * Навигация панели «Использование» — снимается на `onClose` диалога
+   * (замечание верификатора круга 2: без destroy оставались документный
+   * клик-слушатель и контекст клавиатуры; `createListNav` живёт до закрытия).
+   */
+  let usagePanel: { destroy: () => void } | null = null;
   if (property !== null) {
     metadataHost.append(buildMetadataRowsFromProperty(property));
-    metadataHost.append(buildUsagePanel(networkId, property.id, onChanged));
+    const panel = buildUsagePanel(networkId, property.id, onChanged);
+    usagePanel = panel;
+    metadataHost.append(panel.element);
   } else {
     metadataHost.append(el('p', 'muted', t('propertyManager.metadataPoyavyatsyaAfterSave')));
   }
@@ -2047,6 +2055,8 @@ export function openPropertyManagerEditor(
       }
     },
     onClose: () => {
+      usagePanel?.destroy();
+      usagePanel = null;
       unbindLock();
       void releaseHeld(editLock);
     },
@@ -2493,7 +2503,7 @@ function buildUsagePanel(
   networkId: string,
   propertyId: string,
   onChanged: () => void,
-): HTMLElement {
+): { element: HTMLElement; destroy: () => void } {
   const host = div('form-stack');
   const label = el('p', 'muted', t('propertyManager.ispolzovanie'));
   label.style.margin = '12px 0 2px';
@@ -2627,7 +2637,10 @@ function buildUsagePanel(
   }
 
   void reload();
-  return host;
+  // Навигация привязок снимается вместе с диалогом: `onClose` редактора зовёт
+  // `destroy` (документный клик-слушатель и контекст клавиатуры не переживают
+  // пересборку/закрытие).
+  return { element: host, destroy: () => usageNav.destroy() };
 }
 
 // ---------------------------------------------------------------------------

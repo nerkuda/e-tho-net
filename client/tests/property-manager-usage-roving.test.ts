@@ -30,15 +30,29 @@ let listCalls = 0;
 /** После взведения — реестр «обрывается» (проверка Enter-активации). */
 let listFails = false;
 
+/** Слушатели документа: по ним видно, снята ли навигация при закрытии диалога. */
+const documentListeners = new Map<string, Set<unknown>>();
+
+function documentClickListeners(): number {
+  return documentListeners.get('click')?.size ?? 0;
+}
+
 function shimDom(): void {
+  documentListeners.clear();
   const doc: any = {
     createElement: (tag: string) => new ShimEl(tag),
     createElementNS: (_ns: string, tag: string) => new ShimEl(tag),
     body: new ShimEl('body'),
     documentElement: new ShimEl('html'),
     head: new ShimEl('head'),
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+    addEventListener: (type: string, handler: unknown) => {
+      const set = documentListeners.get(type) ?? new Set();
+      set.add(handler);
+      documentListeners.set(type, set);
+    },
+    removeEventListener: (type: string, handler: unknown) => {
+      documentListeners.get(type)?.delete(handler);
+    },
     querySelector: () => null,
     querySelectorAll: () => [],
     activeElement: null,
@@ -253,5 +267,23 @@ describe('менеджер свойств: roving-каретка таблицы 
     assert.ok(dialogs.length >= 1, 'открылся диалог (отказ реестра показан видимой ошибкой)');
     const text = textOf(dialogs[dialogs.length - 1]!);
     assert.ok(text.includes('сеть недоступна'), 'Enter повёл тем же путём, что клик по типу');
+  });
+
+  it('закрытие редактора снимает навигацию привязок (destroy, замечание круга 2)', async () => {
+    const { closeDialog } = await import('../src/renderer/lib/dialog.js');
+    // Диалог предыдущего теста живёт в стеке модуля — сначала закрываем его.
+    for (let i = 0; i < 10; i += 1) closeDialog();
+
+    await mountUsagePanel();
+    const before = documentClickListeners();
+    assert.ok(before >= 1, 'навигация привязок подписала документ на клик');
+
+    closeDialog();
+
+    assert.equal(
+      documentClickListeners(),
+      0,
+      'destroy панели снял документный клик-слушатель навигации (замечание круга 2)',
+    );
   });
 });
