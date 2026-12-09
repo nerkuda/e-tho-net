@@ -79,6 +79,12 @@ export interface ZoneBulkAvailability {
  * обязан снова стать доступным, даже если кэш почему-то не сбросили. Штатный
  * путь сброса — обновление результата отбора и смена режима нижней зоны
  * (`canvas.ts`, `onViewResultUpdated`/`onStripModeChange`).
+ *
+ * Граница второго слоя: покрытие считается по ИЗВЕСТНЫМ id. Замена мысли на
+ * недогруженной странице при частичном известном составе здесь не видна — в
+ * снимке нет версии или подписи состава. От такой смены защищает событийный
+ * сброс кэша (`canvas.ts`), а не эта проверка (замечание круга 2 проверки
+ * 10f61d81; поведение зафиксировано юнит-кейсом).
  */
 export function zoneBulkAvailability(
   snapshot: ZoneBulkSnapshot,
@@ -90,6 +96,8 @@ export function zoneBulkAvailability(
   const selected = new Set(selection);
   const complete = snapshot.completeIds ?? [];
   const completeSet = new Set(complete);
+  // Покрытие — по известным id; id на недогруженных страницах здесь не видны
+  // (граница второго слоя — в комментарии функции выше).
   const completeCoversKnown = snapshot.knownIds.every((id) => completeSet.has(id));
   const knownLoadedAll =
     snapshot.knownIds.length > 0 && snapshot.knownIds.length >= snapshot.total;

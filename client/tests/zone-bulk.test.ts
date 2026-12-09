@@ -143,6 +143,23 @@ describe('доступность массовых команд зоны', () => 
     });
   });
 
+  it('кэш покрывает известные id при частично известном составе — граница второго слоя', () => {
+    // Известны первые 100 id из 120, кэш — все 120 старых. Покрытие есть,
+    // поэтому кэш применяется и «всё выделено» считается достоверным. Замена
+    // мысли на недогруженной странице вторым слоем НЕ видна: в снимке нет
+    // версии/подписи состава. От такой смены защищает событийный сброс кэша
+    // (canvas.ts, onViewResultUpdated/onStripModeChange) — поведение
+    // зафиксировано осознанно (замечание круга 2 проверки 10f61d81).
+    const oldIds = Array.from({ length: 120 }, (_, index) => `old${index}`);
+    const partial = snapshot({
+      mode: 'view',
+      total: 120,
+      knownIds: oldIds.slice(0, 100),
+      completeIds: oldIds,
+    });
+    assert.deepEqual(zoneBulkAvailability(partial, oldIds), { add: false, remove: true });
+  });
+
   it('отбор: размер и известная часть берутся из прогона представления', () => {
     const view = snapshot({
       mode: 'view',
