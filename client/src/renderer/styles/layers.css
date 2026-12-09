@@ -157,14 +157,17 @@
   cursor: default;
 }
 
-/* Изменённая мысль — кликабельна: открывает отдельный диалог текстового диффа. */
+/* Изменённая мысль — кликабельна: открывает отдельный диалог текстового диффа.
+ * `is-current` — каретка roving-списка (стандарт 6136196f): подсветка видна и
+ * когда DOM-фокус ушёл в диалог постраничного диффа. */
 .diff-row-thought {
   cursor: pointer;
   border-radius: var(--radius-sm);
 }
 
 .diff-row-thought:hover,
-.diff-row-thought:focus-visible {
+.diff-row-thought:focus-visible,
+.diff-row-thought.is-current {
   background: var(--surface-2);
   outline: none;
 }
