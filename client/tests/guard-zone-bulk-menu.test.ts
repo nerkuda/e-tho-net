@@ -19,27 +19,35 @@
  * Самопроверка. Логика сторожа — чистые функции {@link bulkPresenceViolations},
  * {@link availabilityViolations}, {@link existingItemsViolations}; фикстурные
  * кейсы {@link PRESENCE_CASES}, {@link AVAILABILITY_CASES}, {@link EXISTING_CASES}
- * держат «должно краснить» и «должно быть чисто». Линии включения по данным:
- * {@link ZONE_DIRS_BASELINE} (направления зоны, которые обязан обойти сторож),
- * {@link BULK_LABEL_BASELINE} (реестр подписей) и линии кейсов
- * {@link PRESENCE_BASELINE}, {@link AVAILABILITY_BASELINE},
- * {@link EXISTING_BASELINE}: пустая линия — красный, у линий кейсов сверка
- * строгая (кейс и линия в одном файле).
+ * держат «должно краснить» и «должно быть чисто». Линии включения по данным —
+ * все пять — ЛИТЕРАЛЬНЫЕ снимки, а не вычисление из таблиц:
+ * {@link ZONE_DIRS_BASELINE} (направления зоны), {@link BULK_LABEL_BASELINE}
+ * (реестр подписей) и линии кейсов {@link PRESENCE_BASELINE},
+ * {@link AVAILABILITY_BASELINE}, {@link EXISTING_BASELINE}. Снятие кейса из
+ * таблицы, строки из линии или лишний кейс краснят сторож.
+ *
+ * Ветки линий проверяются собственной таблицей {@link LINE_SELF_CHECK_CASES}:
+ * на каждую из пяти линий — пустая линия без кейсов (различима только своей
+ * веткой), снятая строка (пустой фактический набор), лишняя запись и
+ * согласованность; плюс фикстурные кейсы самих `caseLineViolations` и
+ * `entryLineViolations`. Собственная линия таблицы —
+ * {@link LINE_SELF_CHECK_BASELINE} (тоже литерал).
  *
  * Мутационная удержанность. Снятие `...bulkItems` из `buildZoneMenuItems`
  * краснит проверку наличия (круг 1: 7 fail/20 pass); включение `actionId` у
  * зонной команды краснит присутствие; возврат доступности на пустой зоне —
  * `availabilityViolations`; снятие запрета «Добавить мысль» у родственников и
  * снятие `disabled` у сортировки при отборе — `existingItemsViolations`.
+ * Удаление кейса из таблицы краснит линию кейсов и кейс «согласована»;
+ * отключение любой ветки линий краснит `LINE_SELF_CHECK_CASES`.
  *
- * Граница. Линия кейсов — снимок таблицы: одновременное удаление кейса и его
- * строки линии неотличимо от «так и было» (сверка строгая ловит одну сторону,
- * пустую линию — отдельный кейс). Линия направлений — снимок `ZONE_DIRS`;
- * одновременно снять направление из константы и линии тоже неотличимо, поэтому
- * новое направление зоны добавляется в оба места вместе (набор зон продукта
- * ограничен типом `parents | siblings | children`). Сторож проверяет состав и
- * доступность собранного меню, а не фактическую догрузку зоны — её держат
- * юнит-тесты `zone-bulk.test.ts` и GUI-стенды задачи.
+ * Граница. Одновременное удаление кейса и его строки линии неотличимо от
+ * «так и было» (сверка строгая ловит одну сторону); по той же причине новое
+ * направление зоны добавляется в `ZONE_DIRS` и линию вместе, а новая
+ * фикстурная таблица — в `LINE_SELF_CHECK_BASELINE` отдельной строкой.
+ * Набор зон продукта ограничен типом `parents | siblings | children`. Сторож
+ * проверяет состав и доступность собранного меню, а не фактическую догрузку
+ * зоны — её держат юнит-тесты `zone-bulk.test.ts` и GUI-стенды задачи.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -429,10 +437,267 @@ const EXISTING_CASES: SelfCheckCase[] = [
   },
 ];
 
-/** Снимки линий кейсов: перечень только растёт (снятие строки краснит). */
-const PRESENCE_BASELINE: readonly string[] = PRESENCE_CASES.map((testCase) => testCase.name);
-const AVAILABILITY_BASELINE: readonly string[] = AVAILABILITY_CASES.map((testCase) => testCase.name);
-const EXISTING_BASELINE: readonly string[] = EXISTING_CASES.map((testCase) => testCase.name);
+/**
+ * Снимки линий кейсов — ЛИТЕРАЛЬНЫЕ перечни, не `map` из таблиц: снятие кейса
+ * из таблицы обязано краснить сторож, а не пересчитывать линию. Перечень
+ * только растёт; одновременное удаление кейса и строки линии неотличимо —
+ * граница описана в шапке файла.
+ */
+const PRESENCE_BASELINE: readonly string[] = [
+  'наличие: нет «Добавить все»',
+  'наличие: нет «Удалить все»',
+  'наличие: у команды задан actionId',
+  'наличие: пункт оказался подменю',
+  'наличие: оба пункта на месте',
+];
+
+/** Снимок линии кейсов доступности (литерал, см. выше). */
+const AVAILABILITY_BASELINE: readonly string[] = [
+  'доступность: «Добавить все» погашен, ожидался доступным',
+  'доступность: «Удалить все» погашен, ожидался доступным',
+  'доступность: «Добавить все» доступен, ожидался погашенным',
+  'доступность: «Удалить все» доступен, ожидался погашенным',
+  'доступность: пункта нет — проверить нельзя',
+  'доступность: оба пункта доступны',
+  'доступность: оба пункта погашены',
+  'доступность: только «Добавить все»',
+];
+
+/** Снимок линии кейсов существующих пунктов (литерал, см. выше). */
+const EXISTING_BASELINE: readonly string[] = [
+  'существующие: у родственников «Добавить мысль»',
+  'существующие: у родителей нет «Добавить мысль»',
+  'существующие: нет подменю сортировки',
+  'существующие: при отборе сортировка доступна',
+  'существующие: родители — пункт и подменю на месте',
+  'существующие: родственники — без пункта, с подменю',
+  'существующие: при отборе сортировка погашена',
+];
+
+/** Лишний кейс, которого нет ни в одной линии: проверка ветки «кейс вне линии». */
+const EXTRA_CASE: SelfCheckCase = {
+  name: 'лишний кейс вне линии включения',
+  expected: 'clean',
+  violations: [],
+};
+
+/**
+ * Самопроверка веток линий включения. На каждую из пяти линий по четыре
+ * кейса: пустая линия БЕЗ кейсов (без своей ветки функция вернёт пусто —
+ * маскировка снята), снятая строка (фактический набор пуст), лишняя запись и
+ * согласованность. Плюс фикстурные кейсы самих функций линий.
+ */
+const LINE_SELF_CHECK_CASES: SelfCheckCase[] = [
+  // Линия кейсов наличия.
+  {
+    name: 'линия PRESENCE_BASELINE: пустая линия без кейсов',
+    expected: 'red',
+    violations: caseLineViolations('PRESENCE_BASELINE', [], []),
+  },
+  {
+    name: 'линия PRESENCE_BASELINE: строка линии снята',
+    expected: 'red',
+    violations: caseLineViolations('PRESENCE_BASELINE', PRESENCE_BASELINE, []),
+  },
+  {
+    name: 'линия PRESENCE_BASELINE: лишний кейс вне линии',
+    expected: 'red',
+    violations: caseLineViolations('PRESENCE_BASELINE', PRESENCE_BASELINE, [
+      ...PRESENCE_CASES,
+      EXTRA_CASE,
+    ]),
+  },
+  {
+    name: 'линия PRESENCE_BASELINE: согласована',
+    expected: 'clean',
+    violations: caseLineViolations('PRESENCE_BASELINE', PRESENCE_BASELINE, PRESENCE_CASES),
+  },
+  // Линия кейсов доступности.
+  {
+    name: 'линия AVAILABILITY_BASELINE: пустая линия без кейсов',
+    expected: 'red',
+    violations: caseLineViolations('AVAILABILITY_BASELINE', [], []),
+  },
+  {
+    name: 'линия AVAILABILITY_BASELINE: строка линии снята',
+    expected: 'red',
+    violations: caseLineViolations('AVAILABILITY_BASELINE', AVAILABILITY_BASELINE, []),
+  },
+  {
+    name: 'линия AVAILABILITY_BASELINE: лишний кейс вне линии',
+    expected: 'red',
+    violations: caseLineViolations('AVAILABILITY_BASELINE', AVAILABILITY_BASELINE, [
+      ...AVAILABILITY_CASES,
+      EXTRA_CASE,
+    ]),
+  },
+  {
+    name: 'линия AVAILABILITY_BASELINE: согласована',
+    expected: 'clean',
+    violations: caseLineViolations(
+      'AVAILABILITY_BASELINE',
+      AVAILABILITY_BASELINE,
+      AVAILABILITY_CASES,
+    ),
+  },
+  // Линия кейсов существующих пунктов.
+  {
+    name: 'линия EXISTING_BASELINE: пустая линия без кейсов',
+    expected: 'red',
+    violations: caseLineViolations('EXISTING_BASELINE', [], []),
+  },
+  {
+    name: 'линия EXISTING_BASELINE: строка линии снята',
+    expected: 'red',
+    violations: caseLineViolations('EXISTING_BASELINE', EXISTING_BASELINE, []),
+  },
+  {
+    name: 'линия EXISTING_BASELINE: лишний кейс вне линии',
+    expected: 'red',
+    violations: caseLineViolations('EXISTING_BASELINE', EXISTING_BASELINE, [
+      ...EXISTING_CASES,
+      EXTRA_CASE,
+    ]),
+  },
+  {
+    name: 'линия EXISTING_BASELINE: согласована',
+    expected: 'clean',
+    violations: caseLineViolations('EXISTING_BASELINE', EXISTING_BASELINE, EXISTING_CASES),
+  },
+  // Линия направлений зоны.
+  {
+    name: 'линия ZONE_DIRS_BASELINE: пустая линия без записей',
+    expected: 'red',
+    violations: entryLineViolations('ZONE_DIRS_BASELINE', [], []),
+  },
+  {
+    name: 'линия ZONE_DIRS_BASELINE: строка линии снята',
+    expected: 'red',
+    violations: entryLineViolations('ZONE_DIRS_BASELINE', ZONE_DIRS_BASELINE, []),
+  },
+  {
+    name: 'линия ZONE_DIRS_BASELINE: запись вне линии',
+    expected: 'red',
+    violations: entryLineViolations('ZONE_DIRS_BASELINE', ZONE_DIRS_BASELINE, [
+      ...ZONE_DIRS,
+      '__extra__',
+    ]),
+  },
+  {
+    name: 'линия ZONE_DIRS_BASELINE: согласована',
+    expected: 'clean',
+    violations: entryLineViolations('ZONE_DIRS_BASELINE', ZONE_DIRS_BASELINE, ZONE_DIRS),
+  },
+  // Линия реестра подписей.
+  {
+    name: 'линия BULK_LABEL_BASELINE: пустая линия без записей',
+    expected: 'red',
+    violations: entryLineViolations('BULK_LABEL_BASELINE', [], []),
+  },
+  {
+    name: 'линия BULK_LABEL_BASELINE: строка линии снята',
+    expected: 'red',
+    violations: entryLineViolations('BULK_LABEL_BASELINE', BULK_LABEL_BASELINE, []),
+  },
+  {
+    name: 'линия BULK_LABEL_BASELINE: запись вне линии',
+    expected: 'red',
+    violations: entryLineViolations('BULK_LABEL_BASELINE', BULK_LABEL_BASELINE, [
+      ...Object.keys(BULK_LABEL_REGISTRY),
+      'contextMenu.zoneBulkExtra',
+    ]),
+  },
+  {
+    name: 'линия BULK_LABEL_BASELINE: согласована',
+    expected: 'clean',
+    violations: entryLineViolations(
+      'BULK_LABEL_BASELINE',
+      BULK_LABEL_BASELINE,
+      Object.keys(BULK_LABEL_REGISTRY),
+    ),
+  },
+  // Фикстурные кейсы функции линий кейсов.
+  {
+    name: 'линия кейсов: пустая линия без кейсов',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', [], []),
+  },
+  {
+    name: 'линия кейсов: строка линии без кейса',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', ['fixture-a', 'fixture-b'], [
+      { name: 'fixture-a' },
+    ]),
+  },
+  {
+    name: 'линия кейсов: кейс без строки линии',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', ['fixture-a'], [
+      { name: 'fixture-a' },
+      { name: 'fixture-b' },
+    ]),
+  },
+  {
+    name: 'линия кейсов: согласована',
+    expected: 'clean',
+    violations: caseLineViolations('fixtureLine', ['fixture-a'], [{ name: 'fixture-a' }]),
+  },
+  // Фикстурные кейсы функции линий записей.
+  {
+    name: 'линия записей: пустая линия без записей',
+    expected: 'red',
+    violations: entryLineViolations('fixtureEntryLine', [], []),
+  },
+  {
+    name: 'линия записей: строка линии снята',
+    expected: 'red',
+    violations: entryLineViolations('fixtureEntryLine', ['fixture-a', 'fixture-b'], [
+      'fixture-a',
+    ]),
+  },
+  {
+    name: 'линия записей: запись вне линии',
+    expected: 'red',
+    violations: entryLineViolations('fixtureEntryLine', ['fixture-a'], ['fixture-a', 'fixture-b']),
+  },
+  {
+    name: 'линия записей: согласована',
+    expected: 'clean',
+    violations: entryLineViolations('fixtureEntryLine', ['fixture-a'], ['fixture-a']),
+  },
+];
+
+/** Снимок кейсов самопроверки линий — литерал (удаление строки краснит). */
+const LINE_SELF_CHECK_BASELINE: readonly string[] = [
+  'линия PRESENCE_BASELINE: пустая линия без кейсов',
+  'линия PRESENCE_BASELINE: строка линии снята',
+  'линия PRESENCE_BASELINE: лишний кейс вне линии',
+  'линия PRESENCE_BASELINE: согласована',
+  'линия AVAILABILITY_BASELINE: пустая линия без кейсов',
+  'линия AVAILABILITY_BASELINE: строка линии снята',
+  'линия AVAILABILITY_BASELINE: лишний кейс вне линии',
+  'линия AVAILABILITY_BASELINE: согласована',
+  'линия EXISTING_BASELINE: пустая линия без кейсов',
+  'линия EXISTING_BASELINE: строка линии снята',
+  'линия EXISTING_BASELINE: лишний кейс вне линии',
+  'линия EXISTING_BASELINE: согласована',
+  'линия ZONE_DIRS_BASELINE: пустая линия без записей',
+  'линия ZONE_DIRS_BASELINE: строка линии снята',
+  'линия ZONE_DIRS_BASELINE: запись вне линии',
+  'линия ZONE_DIRS_BASELINE: согласована',
+  'линия BULK_LABEL_BASELINE: пустая линия без записей',
+  'линия BULK_LABEL_BASELINE: строка линии снята',
+  'линия BULK_LABEL_BASELINE: запись вне линии',
+  'линия BULK_LABEL_BASELINE: согласована',
+  'линия кейсов: пустая линия без кейсов',
+  'линия кейсов: строка линии без кейса',
+  'линия кейсов: кейс без строки линии',
+  'линия кейсов: согласована',
+  'линия записей: пустая линия без записей',
+  'линия записей: строка линии снята',
+  'линия записей: запись вне линии',
+  'линия записей: согласована',
+];
 
 /* -------------------------------------------------------------------------- */
 /* Проверки продукта                                                           */
@@ -632,6 +897,24 @@ describe('сторож: массовые команды в меню зоны', (
       ),
     ];
     assert.deepEqual(found, [], `линии включения сторожа нарушены:\n${found.join('\n')}`);
+  });
+
+  it('самопроверка: линии включения краснят на пустой линии, снятой строке и лишней записи', () => {
+    const failures = selfCheck(LINE_SELF_CHECK_CASES);
+    assert.deepEqual(
+      failures,
+      [],
+      `самопроверка линий включения разошлась с логикой:\n${failures.join('\n')}`,
+    );
+  });
+
+  it('линия кейсов самопроверки линий только растёт (пустая линия — красный)', () => {
+    const found = caseLineViolations(
+      'LINE_SELF_CHECK_BASELINE',
+      LINE_SELF_CHECK_BASELINE,
+      LINE_SELF_CHECK_CASES,
+    );
+    assert.deepEqual(found, [], `линия кейсов самопроверки линий нарушена:\n${found.join('\n')}`);
   });
 });
 
