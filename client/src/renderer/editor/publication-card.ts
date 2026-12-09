@@ -183,6 +183,24 @@ let allShelvesCache: Shelf[] = [];
 const updaters: Array<(publication: Publication) => void> = [];
 
 /**
+ * Отписки ленивых панелей карточки. `uiTabs` не сообщает о размонтировании
+ * панели, поэтому карточка сама ведёт их жизненный цикл и снимает накопленное
+ * в {@link disposePublicationCard} (замечание верификатора круга 2: панель
+ * «Вложения» без lifecycle оставляла `listNav` живым — документный
+ * клик-слушатель и контекст клавиатуры переживали закрытие карточки).
+ */
+const paneDisposers: Array<() => void> = [];
+
+/** Жизненный цикл одной панели карточки — форма `TabPaneLifecycle`. */
+const cardPaneLifecycle = {
+  onDispose(callback: () => void): void {
+    paneDisposers.push(callback);
+  },
+  /** Ленивые панели карточки строятся при показе — догрузка не нужна. */
+  onShow(): void {},
+};
+
+/**
  * Запрос документа «живые правки — на запись» (общее правило ошибки b48d4737,
  * класс ceb98de2). `openNetwork` рассылает событие до публикации новой сети,
  * пока сеть и сессионный слой ещё прежние; нативная запись по blur сюда не
@@ -234,6 +252,9 @@ export function disposePublicationCard(): void {
   // Ленивая вкладка «Рецепт» могла быть построена: её редактор отбора снимает
   // клавиатурные контексты только по явному сигналу (DOM удаляется без событий).
   cardRoot?.querySelector('.pub-card-recipe')?.dispatchEvent(new CustomEvent('etn:recipe-dispose'));
+  // Панели, зарегистрировавшие свой жизненный цикл (вложения), снимают
+  // навигацию и документные слушатели явно — DOM карточки удаляется без событий.
+  for (const dispose of paneDisposers.splice(0)) dispose();
   coverThumbRef = null;
   tabsHandleRef = null;
   rebuildButtonRef = null;
@@ -979,6 +1000,9 @@ function buildAttachmentsTabPane(): HTMLElement {
               ),
             ]
           : [],
+      // Жизненный цикл панели: `listNav` вложений снимается вместе с карточкой
+      // (замечание верификатора круга 2 — панель публикации была без dispose).
+      lifecycle: cardPaneLifecycle,
     }),
   );
   return pane;

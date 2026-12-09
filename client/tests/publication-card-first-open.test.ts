@@ -27,7 +27,15 @@ import { store } from '../src/renderer/state.js';
 
 const NETWORK_ID = 'net-1';
 
+/** Слушатели документа: по ним видно, снята ли навигация панели при закрытии. */
+const documentListeners = new Map<string, Set<unknown>>();
+
+function documentClickListeners(): number {
+  return documentListeners.get('click')?.size ?? 0;
+}
+
 function installShim(): ShimElement {
+  documentListeners.clear();
   const body = new ShimElement('body');
   (globalThis as any).HTMLElement = ShimElement;
   (globalThis as any).document = {
@@ -36,8 +44,14 @@ function installShim(): ShimElement {
     body,
     documentElement: new ShimElement('html'),
     activeElement: body,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+    addEventListener: (type: string, handler: unknown) => {
+      const set = documentListeners.get(type) ?? new Set();
+      set.add(handler);
+      documentListeners.set(type, set);
+    },
+    removeEventListener: (type: string, handler: unknown) => {
+      documentListeners.get(type)?.delete(handler);
+    },
     dispatchEvent: () => undefined,
   };
   const win = ((globalThis as any).window ?? ((globalThis as any).window = {})) as Record<
@@ -50,6 +64,7 @@ function installShim(): ShimElement {
     propertyRegistry: { list: async () => [] },
     linkTypes: { list: async () => [] },
     admin: { listUsers: async () => [] },
+    attachments: { list: async () => [] },
   };
   win.setTimeout = setTimeout;
   win.clearTimeout = clearTimeout;
@@ -219,6 +234,34 @@ describe('карточка публикации: первое открытие (
       publication({ id: 'pub-3' }),
     );
     assert.equal(activeTabLabel(fresh), 'Резюме', 'после сброса — первая вкладка');
+  });
+
+  it('вкладка «Вложения» снимает навигацию при закрытии карточки (замечание круга 2)', async () => {
+    const mod = await cardModule();
+    stubSummaryField(mod);
+
+    mod.showPublicationTarget(
+      { scrollBox: scrollBox as unknown as HTMLElement },
+      'pub-1',
+      publication(),
+    );
+    // Ленивая вкладка строится при показе — вместе с ней навигация списка.
+    mod.publicationCardInternals.activateTab('attachments');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.ok(
+      documentClickListeners() >= 1,
+      'навигация вложений подписала документ на клик (listNav активен)',
+    );
+
+    mod.disposePublicationCard();
+
+    assert.equal(
+      documentClickListeners(),
+      0,
+      'закрытие карточки сняло документный клик-слушатель навигации ' +
+        '(панель публикации обязана получать lifecycle — замечание круга 2)',
+    );
   });
 });
 
