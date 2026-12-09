@@ -19,6 +19,7 @@ import type { Link, LinkType, ThoughtLinksGrouped, ThoughtRef } from '@etn/share
 import {
   EDGE_LANE_GAP,
   GRAPH_LINK_FIELDS,
+  GRAPH_VISIBILITY_DEFAULTS,
   TRASHED_EDGE_DASH,
   untypedLinkLabel,
   assignEdgeLanes,
@@ -31,6 +32,8 @@ import {
   graphEventAffects,
   graphStatEntries,
   isLinkPropertyRow,
+  isLinkVisible,
+  isThoughtVisible,
   isTrashedEdge,
   linkChangeAffectsGraph,
   linkPatchAffectsGraph,
@@ -39,6 +42,7 @@ import {
   orientLink,
   resolveAllInBatches,
   resolveEdgeVisual,
+  resolveGraphVisibility,
   shiftEdgeByLane,
   thoughtChangesAffectGraph,
   type GraphPropertyRow,
@@ -715,6 +719,230 @@ describe('mini-graph-model — шарики по строкам свойств �
   });
 });
 
+describe('mini-graph-model — видимость по сетевым настройкам (задача 2028c5e8)', () => {
+  const type = linkType({ id: 't-vis', name_forward: 'включает', name_reverse: 'входит в' });
+  const OFF = GRAPH_VISIBILITY_DEFAULTS;
+
+  it('умолчания клиента и дополнение частичных настроек', () => {
+    assert.deepEqual(OFF, { showInactive: false, showTrash: true });
+    assert.deepEqual(resolveGraphVisibility(), { showInactive: false, showTrash: true });
+    assert.deepEqual(resolveGraphVisibility({ showInactive: true }), {
+      showInactive: true,
+      showTrash: true,
+    });
+    assert.deepEqual(resolveGraphVisibility({ showTrash: false }), {
+      showInactive: false,
+      showTrash: false,
+    });
+  });
+
+  it('isThoughtVisible: неактивность и корзина — независимые настройки', () => {
+    assert.equal(isThoughtVisible({ active: true, marked_for_deletion: false }, OFF), true);
+    assert.equal(isThoughtVisible({ active: false }, OFF), false, 'неактивная скрыта умолчанием');
+    assert.equal(
+      isThoughtVisible({ marked_for_deletion: true }, OFF),
+      true,
+      'умолчание корзины — показывать помеченные',
+    );
+    assert.equal(
+      isThoughtVisible({ active: false }, { ...OFF, showInactive: true }),
+      true,
+      'настройка неактуальных возвращает мысль',
+    );
+    assert.equal(
+      isThoughtVisible({ marked_for_deletion: true }, { ...OFF, showTrash: false }),
+      false,
+      'выключенная корзина скрывает помеченную мысль',
+    );
+    assert.equal(
+      isThoughtVisible(
+        { active: false, marked_for_deletion: true },
+        { showInactive: true, showTrash: false },
+      ),
+      false,
+      'каждая настройка фильтрует своё измерение независимо',
+    );
+    assert.equal(
+      isThoughtVisible({ active: undefined }, OFF),
+      true,
+      'лёгкая ссылка без флага активности считается актуальной',
+    );
+  });
+
+  it('isLinkVisible: неактивная связь — по настройке неактуальных, помеченная — по корзине', () => {
+    assert.equal(isLinkVisible(link({ active: true }), OFF), true);
+    assert.equal(isLinkVisible(link({ active: false }), OFF), false, 'неактивная скрыта умолчанием');
+    assert.equal(
+      isLinkVisible(link({ active: false }), { ...OFF, showInactive: true }),
+      true,
+      'настройка неактуальных возвращает ребро',
+    );
+    assert.equal(
+      isLinkVisible(link({ marked_for_deletion: true }), OFF),
+      true,
+      'умолчание корзины — помеченное ребро видно с меткой',
+    );
+    assert.equal(
+      isLinkVisible(link({ marked_for_deletion: true }), { ...OFF, showTrash: false }),
+      false,
+      'выключенная корзина скрывает помеченное ребро',
+    );
+  });
+
+  it('включённая настройка неактуальных возвращает неактивную связь и её соседа', () => {
+    const live = link({ id: 'vis-live', target_id: OTHER, type_id: type.id });
+    const inactive = link({
+      id: 'vis-inactive',
+      target_id: THIRD,
+      type_id: type.id,
+      active: false,
+    });
+    const row = propRow({
+      property_id: 'p-vis',
+      link_type_id: type.id,
+      link_ids: [live.id, inactive.id],
+    });
+    const neighbours = [
+      { id: OTHER, title: 'Другой' },
+      { id: THIRD, title: 'Третий', link_active: false },
+    ];
+    const hidden = build({
+      properties: [row],
+      neighbours,
+      links: [live, inactive],
+      linkTypes: [type],
+    });
+    assert.deepEqual(
+      hidden.groups[0]!.links.map((item) => item.id),
+      ['vis-live'],
+      'по умолчанию неактивная связь в модель не попадает',
+    );
+    assert.equal(hidden.stats.neighbours, 1, 'и её мысль не в счётчике соседей');
+
+    const shown = build({
+      properties: [row],
+      neighbours,
+      links: [live, inactive],
+      linkTypes: [type],
+      visibility: { showInactive: true, showTrash: true },
+    });
+    assert.deepEqual(
+      shown.groups[0]!.links.map((item) => item.id),
+      ['vis-live', 'vis-inactive'],
+      'включённая настройка возвращает неактивное ребро в строку свойства',
+    );
+    assert.equal(shown.lines.length, 2, 'обе связи — отдельные линии (одна живая)');
+    assert.equal(shown.stats.neighbours, 2, 'неактивный сосед входит в фактический набор');
+    assert.deepEqual(shown.thoughtIds, [OTHER, THIRD]);
+    assert.equal(shown.coverage.total, 2, 'покрытие считает видимые рёбра');
+    assert.equal(shown.coverage.ok, true);
+  });
+
+  it('выключенная настройка корзины скрывает помеченную связь и мысль', () => {
+    const alive = link({ id: 'vis-alive', target_id: OTHER, type_id: type.id });
+    const trashed = link({
+      id: 'vis-trashed',
+      target_id: THIRD,
+      type_id: type.id,
+      marked_for_deletion: true,
+    });
+    const row = propRow({
+      property_id: 'p-vis',
+      link_type_id: type.id,
+      link_ids: [alive.id],
+    });
+    const neighbours = [
+      { id: OTHER, title: 'Другой' },
+      { id: THIRD, title: 'Третий', marked_for_deletion: true },
+    ];
+    const shown = build({
+      properties: [row],
+      neighbours,
+      links: [alive, trashed],
+      linkTypes: [type],
+    });
+    assert.deepEqual(
+      shown.groups[0]!.links.map((item) => item.id),
+      ['vis-alive', 'vis-trashed'],
+      'по умолчанию помеченное ребро видно с меткой корзины',
+    );
+    assert.equal(shown.groups[0]!.trashedLinks, 1);
+    assert.equal(shown.stats.neighbours, 2);
+
+    const hidden = build({
+      properties: [row],
+      neighbours,
+      links: [alive, trashed],
+      linkTypes: [type],
+      visibility: { showInactive: false, showTrash: false },
+    });
+    assert.deepEqual(
+      hidden.groups[0]!.links.map((item) => item.id),
+      ['vis-alive'],
+      'выключенная корзина убирает помеченное ребро',
+    );
+    assert.equal(hidden.groups[0]!.trashedLinks, 0);
+    assert.equal(hidden.lines.length, 1);
+    assert.equal(hidden.stats.neighbours, 1, 'помеченная мысль не в счётчике соседей');
+    assert.equal(hidden.coverage.total, 1);
+    assert.equal(hidden.coverage.ok, true);
+  });
+
+  it('числа шарика и шапки считаются от фактического видимого набора', () => {
+    const liveA = link({ id: 'vis-a', target_id: OTHER, type_id: type.id });
+    const liveB = link({ id: 'vis-b', target_id: THIRD, type_id: type.id });
+    const trashed = link({
+      id: 'vis-c',
+      target_id: HIDDEN,
+      type_id: type.id,
+      marked_for_deletion: true,
+    });
+    const row = propRow({
+      property_id: 'p-ball-vis',
+      property_name: 'Включает',
+      link_type_id: type.id,
+      link_ids: [liveA.id, liveB.id],
+    });
+    const collapsed = new Set(['p-ball-vis|out']);
+    const neighbours = [
+      { id: OTHER, title: 'Другой' },
+      { id: THIRD, title: 'Третий' },
+      { id: HIDDEN, title: 'В корзине', marked_for_deletion: true },
+    ];
+    const withTrash = build({
+      properties: [row],
+      neighbours,
+      links: [liveA, liveB, trashed],
+      linkTypes: [type],
+      collapsed,
+    });
+    assert.equal(withTrash.balls.length, 1);
+    assert.deepEqual(withTrash.balls[0]!.hiddenThoughtIds, [OTHER, THIRD, HIDDEN]);
+    assert.match(ballTooltip(withTrash.balls[0]!), /3/);
+    assert.deepEqual(
+      graphStatEntries(withTrash.stats).map((entry) => entry.text),
+      ['Соседей: 3', 'Скрыто мыслей: 3'],
+    );
+
+    const withoutTrash = build({
+      properties: [row],
+      neighbours,
+      links: [liveA, liveB, trashed],
+      linkTypes: [type],
+      collapsed,
+      visibility: { showInactive: false, showTrash: false },
+    });
+    assert.equal(withoutTrash.balls.length, 1, 'двух живых связей хватает на шарик');
+    assert.deepEqual(withoutTrash.balls[0]!.hiddenThoughtIds, [OTHER, THIRD]);
+    assert.match(ballTooltip(withoutTrash.balls[0]!), /2/);
+    assert.deepEqual(
+      graphStatEntries(withoutTrash.stats).map((entry) => entry.text),
+      ['Соседей: 2', 'Скрыто мыслей: 2'],
+      'оба счётчика уменьшились вместе с видимым набором',
+    );
+  });
+});
+
 describe('mini-graph-model — полная загрузка данных (T1, 608c9f2f)', () => {
   it('collectAllPages дочитывает соседей до total (450 строк — три страницы)', async () => {
     const all = Array.from({ length: 450 }, (_, i) => ({ id: `n${i}` }));
@@ -752,11 +980,11 @@ describe('mini-graph-model — полная загрузка данных (T1, 6
     assert.deepEqual(limits, [200]);
   });
 
-  it('loadAllNeighbours скрывает link_active: false, схлопывает дубли и убирает центр', async () => {
-    // Страница соседей при настройке «показывать неактивное» возвращает концы
-    // неактивных рёбер; мини-граф их всегда скрывает (продуктовое умолчание).
-    // Дубль между зонами схлопывается, но неактивная строка одной зоны не
-    // скрывает активного соседа из другой.
+  it('loadAllNeighbours по умолчанию скрывает link_active: false, схлопывает дубли и убирает центр', async () => {
+    // Страница соседей при настройке «показывать неактуальное» возвращает концы
+    // неактивных рёбер; при выключенной настройке мини-граф их скрывает
+    // (умолчание клиента). Дубль между зонами схлопывается, но неактивная
+    // строка одной зоны не скрывает активного соседа из другой.
     const pages: Record<'parents' | 'children', Array<{
       id: string;
       title?: string;
@@ -777,11 +1005,12 @@ describe('mini-graph-model — полная загрузка данных (T1, 6
       ],
     };
     const calls: Array<{ dir: string; offset: number; limit: number }> = [];
-    const neighbours = await loadAllNeighbours('center', async (dir, offset, limit) => {
+    const fetchPage = async (dir: 'parents' | 'children', offset: number, limit: number) => {
       calls.push({ dir, offset, limit });
       const all = pages[dir];
       return { items: all.slice(offset, offset + limit), total: all.length };
-    });
+    };
+    const neighbours = await loadAllNeighbours('center', fetchPage);
     assert.deepEqual(calls, [
       { dir: 'parents', offset: 0, limit: 200 },
       { dir: 'children', offset: 0, limit: 200 },
@@ -789,6 +1018,19 @@ describe('mini-graph-model — полная загрузка данных (T1, 6
     assert.deepEqual(neighbours, [
       { id: 'shared', title: 'Общий родитель' },
       { id: 'reactivated', title: 'Живой' },
+      { id: 'active', title: 'Активный' },
+      { id: 'untitled', title: '' },
+    ]);
+
+    // Настройка «Показывать неактуальные мысли и связи» включена: концы
+    // неактивных рёбер остаются соседями — иначе граф потерял бы пилюлю
+    // видимой неактивной линии (задача 2028c5e8).
+    const withInactive = await loadAllNeighbours('center', fetchPage, 200, true);
+    assert.deepEqual(withInactive, [
+      { id: 'inactive-parent', title: 'Скрытый родитель' },
+      { id: 'shared', title: 'Общий родитель' },
+      { id: 'reactivated', title: 'Неактивен у родителя' },
+      { id: 'inactive-child', title: 'Скрытый потомок' },
       { id: 'active', title: 'Активный' },
       { id: 'untitled', title: '' },
     ]);
@@ -964,6 +1206,52 @@ describe('mini-graph-model — что требует пересборки гра
         context,
       ),
       false,
+    );
+  });
+
+  it('восстановление скрытой настройкой связи пересобирает граф (hiddenLinkIds)', () => {
+    // Связь, скрытая сетевой настройкой (неактивная/корзина/скрытый конец),
+    // не входит ни в `linkIds`, ни в отрисовку; активация и restore приходят
+    // `link.updated` без смены концов и обязаны вернуть ребро на граф.
+    const hiddenContext = {
+      ...context,
+      hiddenLinkIds: new Set(['hidden-inactive', 'hidden-trashed']),
+      inactiveLinkIds: new Set(['hidden-inactive']),
+    };
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'hidden-inactive', changes: { active: true } } },
+        hiddenContext,
+      ),
+      true,
+      'активация неактивной связи, скрытой настройкой, пересобирает граф',
+    );
+    assert.equal(
+      graphEventAffects(
+        {
+          type: 'link.updated',
+          data: { id: 'hidden-trashed', changes: { marked_for_deletion: false } },
+        },
+        hiddenContext,
+      ),
+      true,
+      'восстановление помеченной связи из корзины пересобирает граф',
+    );
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'hidden-trashed', changes: { comment: 'x' } } },
+        hiddenContext,
+      ),
+      false,
+      'невидимая правка скрытой связи граф не трогает',
+    );
+    assert.equal(
+      graphEventAffects(
+        { type: 'link.updated', data: { id: 'postoronniy', changes: { active: true } } },
+        hiddenContext,
+      ),
+      false,
+      'посторонняя связь вне снимка — не событие графа',
     );
   });
 

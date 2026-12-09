@@ -1,0 +1,330 @@
+{
+  "name": "2028c5e8-visibility-settings",
+  "description": "GUI-стенд задачи 2028c5e8: показ неактуальных мыслей/связей и содержимого корзины в мини-графе редактора по сетевым настройкам. Фикстура: строка P1 с неактивной мыслью и неактивной связью, шарик P2 с помеченной связью, строка P3 с помеченной мыслью. Настройки переключаются живыми API-запросами PUT /networks/{{networkId}}/preferences/show_inactive|show_trash; граф обязан пересобраться без перезапуска. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.2028c5e8.scenario.json --scenario-seed client/scripts/ui-probe.2028c5e8-seed.mjs",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"].cloud') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-graph-tab",
+      "eval": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[5]; if (tab === undefined) return false; tab.click(); return true; })()"
+    },
+    {
+      "name": "graph-ready",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedDefaultNodes}} && document.querySelectorAll('.mini-graph-edge').length === {{expectedDefaultEdges}}"
+    },
+    {
+      "name": "settle",
+      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 500))"
+    },
+    {
+      "name": "default-state",
+      "probe": {
+        "name": "defaultState",
+        "expression": "(() => { const q = (s) => document.querySelectorAll(s).length; const stats = [...document.querySelectorAll('.mini-graph-header-stat')].map((s) => (s.textContent.match(/\\d+/) ?? [''])[0]); const cloud = (id) => document.querySelector('.mini-node[data-thought-id=\"' + id + '\"] .mini-node-cloud'); return { nodes: q('.mini-node'), clouds: q('.mini-node-cloud'), edges: q('.mini-graph-edge'), edgeTrashBadges: q('.mini-graph-edge-trash .link-trash-badge'), dim: q('.mini-node-cloud.dim'), inactivePill: q('.mini-node[data-thought-id=\"{{inactiveThought}}\"]'), inactiveLinkPill: q('.mini-node[data-thought-id=\"{{inactiveLinkTarget}}\"]'), trashedThoughtPill: q('.mini-node[data-thought-id=\"{{trashedThought}}\"]'), trashedThoughtDim: cloud('{{trashedThought}}')?.classList.contains('dim') ?? false, trashedThoughtBadge: cloud('{{trashedThought}}')?.querySelector('.cloud-trash-badge') !== undefined && cloud('{{trashedThought}}')?.querySelector('.cloud-trash-badge') !== null, balls: q('.mini-ball'), collapsed: q('.mini-graph-ball--collapsed'), ballTrash: q('.mini-graph-ball-trash'), stats }; })()"
+      },
+      "expect": {
+        "nodes": 6,
+        "clouds": 6,
+        "edges": 5,
+        "edgeTrashBadges": 1,
+        "dim": 1,
+        "inactivePill": 0,
+        "inactiveLinkPill": 0,
+        "trashedThoughtPill": 1,
+        "trashedThoughtDim": true,
+        "trashedThoughtBadge": true,
+        "balls": 1,
+        "collapsed": 0,
+        "ballTrash": 0,
+        "stats": [
+          "5"
+        ]
+      }
+    },
+    {
+      "name": "collapse-ball",
+      "click": ".mini-ball[data-ball-key=\"{{ballNode}}\"] .mini-graph-ball"
+    },
+    {
+      "name": "ball-collapsed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNode}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.mini-node').length === {{expectedCollapsedNodes}}"
+    },
+    {
+      "name": "collapsed-probe",
+      "probe": {
+        "name": "collapsed",
+        "expression": "(() => { const g = document.querySelector('.mini-ball[data-ball-key=\"{{ballNode}}\"]'); return { pressed: g?.querySelector('.mini-graph-ball')?.getAttribute('aria-pressed') ?? null, count: g?.querySelector('.mini-graph-ball-count')?.textContent ?? null, ballTrash: g?.querySelector('.mini-graph-ball-trash .link-trash-badge') !== undefined && g?.querySelector('.mini-graph-ball-trash .link-trash-badge') !== null, edges: document.querySelectorAll('.mini-graph-edge').length, edgeTrashBadges: document.querySelectorAll('.mini-graph-edge-trash .link-trash-badge').length, nodes: document.querySelectorAll('.mini-node').length }; })()"
+      },
+      "expect": {
+        "pressed": "true",
+        "count": "3",
+        "ballTrash": true,
+        "edges": 2,
+        "edgeTrashBadges": 0,
+        "nodes": 3
+      }
+    },
+    {
+      "name": "api-trash-off",
+      "api": {
+        "name": "trashOff",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_trash",
+        "body": {
+          "value": false
+        }
+      }
+    },
+    {
+      "name": "trash-off-applied",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedNoTrashBallNodes}} && document.querySelector('.mini-ball[data-ball-key=\"{{ballNode}}\"] .mini-graph-ball-count')?.textContent === '2' && document.querySelector('.mini-graph-ball-trash') === null && document.querySelectorAll('.link-trash-badge').length === 0"
+    },
+    {
+      "name": "trash-off-probe",
+      "probe": {
+        "name": "trashOff",
+        "expression": "(() => { const g = document.querySelector('.mini-ball[data-ball-key=\"{{ballNode}}\"]'); const stats = [...document.querySelectorAll('.mini-graph-header-stat')].map((s) => (s.textContent.match(/\\d+/) ?? [''])[0]); return { nodes: document.querySelectorAll('.mini-node').length, edges: document.querySelectorAll('.mini-graph-edge').length, dim: document.querySelectorAll('.mini-node-cloud.dim').length, trashBadges: document.querySelectorAll('.link-trash-badge').length, count: g?.querySelector('.mini-graph-ball-count')?.textContent ?? null, ballTrash: document.querySelector('.mini-graph-ball-trash') !== null, trashedThoughtPill: document.querySelectorAll('.mini-node[data-thought-id=\"{{trashedThought}}\"]').length, stats }; })()"
+      },
+      "expect": {
+        "nodes": 2,
+        "edges": 1,
+        "dim": 0,
+        "trashBadges": 0,
+        "count": "2",
+        "ballTrash": false,
+        "trashedThoughtPill": 0,
+        "stats": [
+          "3",
+          "2"
+        ]
+      }
+    },
+    {
+      "name": "api-trash-on",
+      "api": {
+        "name": "trashOn",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_trash",
+        "body": {
+          "value": true
+        }
+      }
+    },
+    {
+      "name": "trash-on-applied",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNode}}\"] .mini-graph-ball-count')?.textContent === '3' && document.querySelector('.mini-graph-ball-trash') !== null && document.querySelectorAll('.mini-node').length === 3"
+    },
+    {
+      "name": "expand-ball",
+      "click": ".mini-ball[data-ball-key=\"{{ballNode}}\"] .mini-graph-ball"
+    },
+    {
+      "name": "ball-expanded",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedDefaultNodes}} && document.querySelectorAll('.mini-graph-edge').length === {{expectedDefaultEdges}}"
+    },
+    {
+      "name": "api-inactive-on",
+      "api": {
+        "name": "inactiveOn",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_inactive",
+        "body": {
+          "value": true
+        }
+      }
+    },
+    {
+      "name": "inactive-on-applied",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedInactiveNodes}} && document.querySelectorAll('.mini-graph-edge').length === {{expectedInactiveEdges}}"
+    },
+    {
+      "name": "inactive-on-probe",
+      "probe": {
+        "name": "inactiveOn",
+        "expression": "(() => { const q = (s) => document.querySelectorAll(s).length; const cloud = (id) => document.querySelector('.mini-node[data-thought-id=\"' + id + '\"] .mini-node-cloud'); const stats = [...document.querySelectorAll('.mini-graph-header-stat')].map((s) => (s.textContent.match(/\\d+/) ?? [''])[0]); return { nodes: q('.mini-node'), edges: q('.mini-graph-edge'), dim: q('.mini-node-cloud.dim'), inactivePill: q('.mini-node[data-thought-id=\"{{inactiveThought}}\"]'), inactivePillDim: cloud('{{inactiveThought}}')?.classList.contains('dim') ?? false, inactiveLinkPill: q('.mini-node[data-thought-id=\"{{inactiveLinkTarget}}\"]'), inactiveLinkPillDim: cloud('{{inactiveLinkTarget}}')?.classList.contains('dim') ?? false, inactivePillBadges: cloud('{{inactiveThought}}')?.querySelectorAll('.cloud-trash-badge').length ?? -1, edgeTrashBadges: q('.mini-graph-edge-trash .link-trash-badge'), trashedThoughtPill: q('.mini-node[data-thought-id=\"{{trashedThought}}\"]'), balls: q('.mini-ball'), stats }; })()"
+      },
+      "expect": {
+        "nodes": 8,
+        "edges": 7,
+        "dim": 2,
+        "inactivePill": 1,
+        "inactivePillDim": true,
+        "inactiveLinkPill": 1,
+        "inactiveLinkPillDim": false,
+        "inactivePillBadges": 0,
+        "edgeTrashBadges": 1,
+        "trashedThoughtPill": 1,
+        "balls": 1,
+        "stats": [
+          "7"
+        ]
+      }
+    },
+    {
+      "name": "api-inactive-off",
+      "api": {
+        "name": "inactiveOff",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_inactive",
+        "body": {
+          "value": false
+        }
+      }
+    },
+    {
+      "name": "inactive-off-applied",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedDefaultNodes}} && document.querySelectorAll('.mini-graph-edge').length === {{expectedDefaultEdges}}"
+    },
+    {
+      "name": "inactive-off-probe",
+      "probe": {
+        "name": "inactiveOff",
+        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, edges: document.querySelectorAll('.mini-graph-edge').length, dim: document.querySelectorAll('.mini-node-cloud.dim').length, inactivePill: document.querySelectorAll('.mini-node[data-thought-id=\"{{inactiveThought}}\"]').length, stats: [...document.querySelectorAll('.mini-graph-header-stat')].map((s) => (s.textContent.match(/\\d+/) ?? [''])[0]) })"
+      },
+      "expect": {
+        "nodes": 6,
+        "edges": 5,
+        "dim": 1,
+        "inactivePill": 0,
+        "stats": [
+          "5"
+        ]
+      }
+    },
+    {
+      "name": "api-both-off",
+      "api": {
+        "name": "trashOffAgain",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_trash",
+        "body": {
+          "value": false
+        }
+      }
+    },
+    {
+      "name": "both-off-applied",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedNoneNodes}} && document.querySelectorAll('.mini-graph-edge').length === {{expectedNoneEdges}}"
+    },
+    {
+      "name": "both-off-probe",
+      "probe": {
+        "name": "bothOff",
+        "expression": "(() => { const stats = [...document.querySelectorAll('.mini-graph-header-stat')].map((s) => (s.textContent.match(/\\d+/) ?? [''])[0]); return { nodes: document.querySelectorAll('.mini-node').length, edges: document.querySelectorAll('.mini-graph-edge').length, dim: document.querySelectorAll('.mini-node-cloud.dim').length, trashBadges: document.querySelectorAll('.link-trash-badge').length, inactivePill: document.querySelectorAll('.mini-node[data-thought-id=\"{{inactiveThought}}\"]').length, trashedThoughtPill: document.querySelectorAll('.mini-node[data-thought-id=\"{{trashedThought}}\"]').length, stats }; })()"
+      },
+      "expect": {
+        "nodes": 4,
+        "edges": 3,
+        "dim": 0,
+        "trashBadges": 0,
+        "inactivePill": 0,
+        "trashedThoughtPill": 0,
+        "stats": [
+          "3"
+        ]
+      }
+    },
+    {
+      "name": "api-both-on",
+      "api": {
+        "name": "bothOn",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_inactive",
+        "body": {
+          "value": true
+        }
+      }
+    },
+    {
+      "name": "api-both-on-trash",
+      "api": {
+        "name": "bothOnTrash",
+        "method": "PUT",
+        "path": "/networks/{{networkId}}/preferences/show_trash",
+        "body": {
+          "value": true
+        }
+      }
+    },
+    {
+      "name": "both-on-applied",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === {{expectedInactiveNodes}} && document.querySelectorAll('.mini-graph-edge').length === {{expectedInactiveEdges}} && document.querySelectorAll('.mini-graph-edge-trash .link-trash-badge').length === 1"
+    },
+    {
+      "name": "final-state",
+      "probe": {
+        "name": "finalState",
+        "expression": "(() => { const stats = [...document.querySelectorAll('.mini-graph-header-stat')].map((s) => (s.textContent.match(/\\d+/) ?? [''])[0]); return { nodes: document.querySelectorAll('.mini-node').length, edges: document.querySelectorAll('.mini-graph-edge').length, dim: document.querySelectorAll('.mini-node-cloud.dim').length, edgeTrashBadges: document.querySelectorAll('.mini-graph-edge-trash .link-trash-badge').length, stats, errors: window.__errs }; })()"
+      },
+      "expect": {
+        "nodes": 8,
+        "edges": 7,
+        "dim": 2,
+        "edgeTrashBadges": 1,
+        "stats": [
+          "7"
+        ],
+        "errors": []
+      }
+    }
+  ]
+}

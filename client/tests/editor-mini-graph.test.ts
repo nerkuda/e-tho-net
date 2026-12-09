@@ -338,6 +338,7 @@ describe('модель шариков и полная загрузка (T1, 608c
       'links: opts.links',
       'linkTypes: store.state.linkTypes',
       'collapsed: opts.collapsedKeys',
+      'visibility,',
     ]) {
       assert.ok(graph.includes(anchor), `the model receives ${anchor}`);
     }
@@ -373,8 +374,10 @@ describe('модель шариков и полная загрузка (T1, 608c
       'only link-property rows are passed to the grouping model',
     );
     assert.ok(
-      /propertyRows,\s*\n\s*collapsedKeys: collapsedKeysFor\(ctx\.ownerId\)/.test(graphTab),
-      'the graph receives rows and the session collapse set',
+      /propertyRows,\s*\n\s*visibility,\s*\n\s*collapsedKeys: collapsedKeysFor\(ctx\.ownerId\)/.test(
+        graphTab,
+      ),
+      'the graph receives rows, the network visibility snapshot and the session collapse set',
     );
     const model = readText(SRC.model);
     assert.ok(
@@ -391,18 +394,18 @@ describe('модель шариков и полная загрузка (T1, 608c
     );
     assert.ok(
       graphTab.includes('loadAllNeighbours(') &&
-        /etn\.thoughts\.neighborsPage\(\s*networkId,\s*ctx\.ownerId,\s*dir,\s*limit,\s*offset,[\s\S]{0,220}?true,\s*\)/.test(
+        /etn\.thoughts\.neighborsPage\(\s*networkId,\s*ctx\.ownerId,\s*dir,\s*limit,\s*offset,[\s\S]{0,220}?true,\s*true,\s*\)/.test(
           graphTab,
         ),
-      'all neighbour pages are read through neighborsPage(limit, offset, showInactive)',
+      'all neighbour pages are read through neighborsPage(limit, offset, showInactive, showTrash)',
     );
     assert.ok(
       !/etn\.thoughts\.neighbors\(networkId, ctx\.ownerId/.test(graphTab),
       'the old single-page neighbours call is gone',
     );
     assert.ok(
-      /etn\.links\.listByThought\(networkId, ctx\.ownerId, true\)/.test(graphTab),
-      'all links come from listByThought without a type filter',
+      /etn\.links\.listByThought\(networkId, ctx\.ownerId, true, true\)/.test(graphTab),
+      'all links come from listByThought with both visibility flags, without a type filter',
     );
     assert.ok(
       graphTab.includes('flattenThoughtLinks(grouped)'),
@@ -429,32 +432,40 @@ describe('модель шариков и полная загрузка (T1, 608c
     );
   });
 
-  it('неактивные связи не попадают в соседей и снимок панели', () => {
-    // Неактивное ребро скрыто карточкой и моделью; его конец не должен
-    // становиться соседом, иначе плоская отрисовка нарисует ложную
-    // нейтральную линию без реального ребра.
+  it('скрытые настройками связи не рисуются, но остаются в снимке событий', () => {
+    // Связь, скрытая сетевой настройкой (неактивная при выключенной настройке
+    // неактуальных, помеченная при выключенной корзине, ребро к скрытому
+    // концу), не даёт пилюлю без ребра. Её id остаётся в `hiddenLinkIds`:
+    // активация/восстановление приходят `link.updated` без смены концов, и по
+    // этому набору фильтр событий пересобирает граф (задача 2028c5e8).
     const graphTab = readText(SRC.graphTab);
-    assert.match(
-      graphTab,
-      /const activeLinks = links\.filter\(\(link\) => link\.active === true\);/,
-      'graph-tab отбрасывает неактивные связи до набора соседей',
-    );
     assert.ok(
-      /for \(const link of activeLinks\) \{[\s\S]*?neighbours\.push\(\{ id: otherId, title: '' \}\);/.test(
+      /for \(const link of links\) \{[\s\S]*?neighbours\.push\(\{ id: otherId, title: '' \}\);/.test(
         graphTab,
       ),
-      'концы неактивных связей не добавляются в соседей',
+      'снимок соседей строится по полному списку связей — скрытый конец не теряется',
     );
     assert.ok(
-      /for \(const link of activeLinks\) state\.linkIds\.add\(link\.id\);/.test(graphTab),
-      'снимок панели не держит неактивные связи',
+      /const visibleLinks = links\.filter\(/.test(graphTab) &&
+        /isLinkVisible\(link, visibility\)/.test(graphTab) &&
+        /thoughtVisible\(link\.source_id\)/.test(graphTab) &&
+        /thoughtVisible\(link\.target_id\)/.test(graphTab) &&
+        /links = visibleLinks;/.test(graphTab),
+      'в отрисовку попадают только связи, видимые по сетевым настройкам',
     );
-    // Но их id остаются отдельным набором: активация приходит `link.updated`
-    // без смены концов — по нему фильтр событий возвращает ребро на граф.
     assert.ok(
-      /const inactiveLinks = links\.filter\(\(link\) => link\.active !== true\);/.test(graphTab) &&
-        /for \(const link of inactiveLinks\) state\.inactiveLinkIds\.add\(link\.id\);/.test(graphTab),
-      'неактивные id отложены для распознавания активации',
+      /for \(const link of links\) \{\s*\n\s*if \(!visibleLinkIds\.has\(link\.id\)\) state\.hiddenLinkIds\.add\(link\.id\);/.test(
+        graphTab,
+      ),
+      'скрытые id отложены в снимке панели для пересборки при возврате',
+    );
+    // Активация неактивной связи остаётся отдельной веткой: её id есть и в
+    // `inactiveLinkIds`, и (при выключенной настройке) в `hiddenLinkIds`.
+    assert.ok(
+      /for \(const link of links\) \{\s*\n\s*if \(link\.active !== true\) state\.inactiveLinkIds\.add\(link\.id\);/.test(
+        graphTab,
+      ),
+      'неактивные id по-прежнему отложены для распознавания активации',
     );
   });
 
@@ -824,26 +835,53 @@ describe('отрисовка шариков, взаимодействие и в�
     );
   });
 
-  it('неактивные мысли и их связи в мини-графе всегда скрыты', () => {
+  it('неактивные мысли и корзина показываются по сетевым настройкам', () => {
     const graphTab = readText(SRC.graphTab);
     assert.ok(
-      /\.filter\(\(item\) => item\.id !== ctx\.ownerId && item\.active !== true\)/.test(
+      /function graphVisibility\(\): GraphVisibility \{[\s\S]*?showInactive: store\.state\.showInactive,[\s\S]*?showTrash: store\.state\.showTrash,/.test(
         graphTab,
       ),
-      'resolve-карточки с active=false исключаются из соседей',
+      'граф читает сетевые настройки из общего store, а не своё умолчание',
     );
     assert.ok(
-      /links = links\.filter\(\s*\(link\) => !inactive\.has\(link\.source_id\) && !inactive\.has\(link\.target_id\)/.test(
+      /const visibility = graphVisibility\(\);/.test(graphTab),
+      'снимок настроек берётся один раз на сборку панели',
+    );
+    assert.ok(
+      /const thoughtVisible = \(id: string\): boolean =>/.test(graphTab) &&
+        /isThoughtVisible\(ref, visibility\)/.test(graphTab),
+      'видимость мысли-соседа решают настройки (isThoughtVisible)',
+    );
+    assert.ok(
+      /isLinkVisible\(link, visibility\)/.test(graphTab),
+      'видимость ребра решают настройки (isLinkVisible)',
+    );
+    assert.ok(
+      /for \(const nb of neighbours\) state\.neighbourIds\.add\(nb\.id\);/.test(graphTab) &&
+        !graphTab.includes('state.neighbourIds.delete(id)'),
+      'снимок realtime-фильтра хранит и скрытых — их возврат в актуальность пересобирает граф',
+    );
+  });
+
+  it('смена сетевой настройки пересобирает открытый граф без перезапуска', () => {
+    const graphTab = readText(SRC.graphTab);
+    assert.ok(
+      /function visibilitySignature\(\): string \{\s*\n\s*return `\$\{store\.state\.showInactive \? '1' : '0'\}\|\$\{store\.state\.showTrash \? '1' : '0'\}`;/.test(
         graphTab,
       ),
-      'рёбра неактивных мыслей не попадают в отрисовку',
+      'подпись сравнивает обе настройки дешёвым способом',
     );
     assert.ok(
-      !graphTab.includes('state.neighbourIds.delete(id)') &&
-        /for \(const nb of neighbours\) state\.neighbourIds\.add\(nb\.id\)/.test(
+      /wireGraphVisibility\(\);/.test(graphTab) &&
+        /store\.subscribe\(\(\) => \{[\s\S]*?const next = visibilitySignature\(\);[\s\S]*?if \(next === visibilitySeen\) return;[\s\S]*?scheduleReload\(state\);/.test(
           graphTab,
         ),
-      'снимок realtime-фильтра хранит и скрытых неактивных — их возврат в актуальность пересобирает граф',
+      'store.subscribe ловит изменение настроек и пересобирает текущую панель тем же коалесцером',
+    );
+    assert.ok(
+      /let visibilityWired = false;/.test(graphTab) &&
+        /if \(visibilityWired\) return;/.test(graphTab),
+      'подписка ставится один раз на процесс',
     );
   });
 
