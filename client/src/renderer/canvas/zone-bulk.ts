@@ -70,8 +70,15 @@ export interface ZoneBulkAvailability {
  * «Вся зона уже выделена» проверяется по полному составу, если он собран;
  * иначе — только когда полный состав уже ЗАГРУЖЕН (известных id не меньше
  * счётчика): до этого утверждать «всё выделено» нельзя, и пункт остаётся
- * доступным. Кэш полного состава сбрасывается при изменении окрестности или
- * фокуса, поэтому повтор после полного добавления пункт не активирует.
+ * доступным.
+ *
+ * Кэш полного состава применим, только пока он ПОКРЫВАЕТ известный состав:
+ * состав отбора может пересобраться при том же `total` (одна мысль вышла из
+ * типа, внешняя вошла — блокер 1 круга 2 проверки 10f61d81). Тогда в зоне
+ * появились id вне кэша, «вся зона выделена» — неверно, и «Добавить все»
+ * обязан снова стать доступным, даже если кэш почему-то не сбросили. Штатный
+ * путь сброса — обновление результата отбора и смена режима нижней зоны
+ * (`canvas.ts`, `onViewResultUpdated`/`onStripModeChange`).
  */
 export function zoneBulkAvailability(
   snapshot: ZoneBulkSnapshot,
@@ -81,17 +88,17 @@ export function zoneBulkAvailability(
     return { add: false, remove: false };
   }
   const selected = new Set(selection);
-  const complete = snapshot.completeIds;
+  const complete = snapshot.completeIds ?? [];
+  const completeSet = new Set(complete);
+  const completeCoversKnown = snapshot.knownIds.every((id) => completeSet.has(id));
   const knownLoadedAll =
     snapshot.knownIds.length > 0 && snapshot.knownIds.length >= snapshot.total;
-  const allSelected =
-    complete !== null
-      ? complete.length > 0 && complete.every((id) => selected.has(id))
-      : knownLoadedAll && snapshot.knownIds.every((id) => selected.has(id));
-  const anySelected =
-    complete !== null
-      ? complete.some((id) => selected.has(id))
-      : snapshot.knownIds.some((id) => selected.has(id));
+  const allSelected = completeCoversKnown
+    ? complete.length > 0 && complete.every((id) => selected.has(id))
+    : knownLoadedAll && snapshot.knownIds.every((id) => selected.has(id));
+  const anySelected = completeCoversKnown
+    ? complete.some((id) => selected.has(id))
+    : snapshot.knownIds.some((id) => selected.has(id));
   return { add: !allSelected, remove: anySelected };
 }
 
