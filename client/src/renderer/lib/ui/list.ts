@@ -65,7 +65,7 @@
  * ({@link ListNavAdapter.onCollapse}), в том числе в последовательном режиме.
  */
 
-import { binding, defineKeyContext, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, pushKeyContext, undefineKeyContext } from '../keymap.js';
 import {
   isEditingTarget as coreIsEditingTarget,
   listTargetIndex,
@@ -753,7 +753,11 @@ export function createListNav<E>(
   root.addEventListener('focusin', onFocusIn as EventListener);
   root.addEventListener('focusout', onFocusOut as EventListener);
   root.addEventListener('click', onClick as EventListener);
-  ownerDocument?.addEventListener('click', onDocumentClick as EventListener, true);
+  // Минимальный DOM-шим без событий документа (тесты панели отбора) —
+  // клик-усыновление строк просто не подключается; в браузере метод есть.
+  if (typeof ownerDocument?.addEventListener === 'function') {
+    ownerDocument.addEventListener('click', onDocumentClick as EventListener, true);
+  }
 
   /**
    * Активация текущей строки тем же путём, что Enter: шов `F2`
@@ -834,7 +838,13 @@ export function createListNav<E>(
       releaseContext?.();
       releaseContext = null;
       root.removeEventListener('click', onClick as EventListener);
-      ownerDocument?.removeEventListener('click', onDocumentClick as EventListener, true);
+      if (typeof ownerDocument?.removeEventListener === 'function') {
+        ownerDocument.removeEventListener('click', onDocumentClick as EventListener, true);
+      }
+      // Объявление контекста снимается вместе с представлением: пересборка
+      // списка не копит записи реестра (жизненный цикл — как у `drag-tree`;
+      // проверка деревьев условий `filter-tree-drag`).
+      undefineKeyContext(contextId);
     },
   };
 }
