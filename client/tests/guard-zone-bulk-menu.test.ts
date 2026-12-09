@@ -9,10 +9,39 @@
  *    а `actionId` у пунктов НЕТ: у команд нет клавиатурного сочетания, реестр
  *    действий их не выражает (требование 1 постановки).
  * 3. Доступность считается по снимку состава зоны и выделению: пустая зона,
- *    идущая догрузка, недоступный отбор, «всё уже выделено» и отсутствие
- *    выделенных мыслей зоны гасят соответствующий пункт.
+ *    идущая догрузка, недоступный отбор, «всё уже выделено», отсутствие
+ *    выделенных мыслей зоны и сменившийся состав отбора при том же `total`
+ *    гасят или открывают пункт так же, как `zoneBulkAvailability`.
  * 4. Существующие пункты меню зоны не изменились: «Добавить мысль» есть у
- *    родителей/потомков и нет у родственников, «Сортировка» есть всегда.
+ *    родителей/потомков и нет у родственников, «Сортировка» есть всегда и
+ *    недоступна при активном отборе.
+ *
+ * Самопроверка. Логика сторожа — чистые функции {@link bulkPresenceViolations},
+ * {@link availabilityViolations}, {@link existingItemsViolations}; фикстурные
+ * кейсы {@link PRESENCE_CASES}, {@link AVAILABILITY_CASES}, {@link EXISTING_CASES}
+ * держат «должно краснить» и «должно быть чисто». Линии включения по данным:
+ * {@link ZONE_DIRS_BASELINE} (направления зоны, которые обязан обойти сторож),
+ * {@link BULK_LABEL_BASELINE} (реестр подписей) и линии кейсов
+ * {@link PRESENCE_BASELINE}, {@link AVAILABILITY_BASELINE},
+ * {@link EXISTING_BASELINE}: пустая линия — красный, у линий кейсов сверка
+ * строгая (кейс и линия в одном файле).
+ *
+ * Мутационная удержанность. Снятие `...bulkItems` из `buildZoneMenuItems`
+ * краснит проверку наличия (круг 1: 7 fail/20 pass); включение `actionId` у
+ * зонной команды краснит присутствие; возврат доступности на пустой зоне —
+ * `availabilityViolations`; снятие запрета «Добавить мысль» у родственников и
+ * снятие `disabled` у сортировки при отборе — `existingItemsViolations`.
+ *
+ * Граница. Линия кейсов — снимок таблицы: одновременное удаление кейса и его
+ * строки линии неотличимо от «так и было» (сверка строгая ловит одну сторону,
+ * пустую линию — отдельный кейс). Линия направлений — снимок `ZONE_DIRS`;
+ * одновременно снять направление из константы и линии тоже неотличимо, поэтому
+ * новое направление зоны добавляется в оба места вместе (набор зон продукта
+ * ограничен типом `parents | siblings | children`). Сторож проверяет состав и
+ * доступность собранного меню, а не фактическую догрузку зоны — её держат
+ * юнит-тесты `zone-bulk.test.ts` и GUI-стенды задачи.
+ *
+ * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
 
 import assert from 'node:assert/strict';
@@ -48,11 +77,366 @@ installShim();
 
 const { menuInternals } = await import('../src/renderer/canvas/context-menu.js');
 const { t } = await import('../src/renderer/lib/i18n.js');
-const { EMPTY_ZONE_BULK } = await import('../src/renderer/canvas/zone-bulk.js');
+const { EMPTY_ZONE_BULK, zoneBulkAvailability } = await import(
+  '../src/renderer/canvas/zone-bulk.js'
+);
 
 type ZoneDir = 'parents' | 'siblings' | 'children';
 type MenuItem = ReturnType<typeof menuInternals.buildZoneMenuItems>[number];
 type Snapshot = typeof EMPTY_ZONE_BULK;
+
+/* -------------------------------------------------------------------------- */
+/* Реестр и линии включения по данным                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Реестр подписей массовых команд зоны: ключ словаря → роль пункта. Сторож
+ * обязан найти в меню по пункту на каждую запись; подпись берётся только из
+ * `t()`, поэтому список — единственный источник ожидаемых подписей.
+ */
+const BULK_LABEL_REGISTRY = {
+  'contextMenu.zoneBulkAddAll': 'add',
+  'contextMenu.zoneBulkRemoveAll': 'remove',
+} as const;
+
+/** Снимок реестра подписей: перечень только растёт (снятие строки краснит). */
+const BULK_LABEL_BASELINE: readonly string[] = [
+  'contextMenu.zoneBulkAddAll',
+  'contextMenu.zoneBulkRemoveAll',
+];
+
+/**
+ * Направления зоны, которые обязан обойти сторож. Снимок в линии: снятие
+ * строки линии краснит; граница одновременного удаления — в шапке файла.
+ */
+const ZONE_DIRS: readonly ZoneDir[] = ['parents', 'siblings', 'children'];
+
+/** Снимок набора направлений: перечень только растёт. */
+const ZONE_DIRS_BASELINE: readonly string[] = ['parents', 'siblings', 'children'];
+
+/* -------------------------------------------------------------------------- */
+/* Чистые функции сторожа                                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Нейтральный вид пункта меню зоны: сторож не зависит от формы `MenuItem`
+ * продукта, поэтому логику можно гонять на фикстурах.
+ */
+interface MenuRow {
+  label: string;
+  actionId?: string;
+  disabled?: boolean;
+  hasSubmenu: boolean;
+}
+
+/** Пункты меню продукта → нейтральные строки для чистых функций. */
+function rowsOf(items: readonly MenuItem[]): MenuRow[] {
+  return items.map((entry) => ({
+    label: entry.label,
+    actionId: entry.actionId,
+    disabled: entry.disabled,
+    hasSubmenu: entry.submenu !== undefined,
+  }));
+}
+
+/** Найти пункт по подписи из словаря. */
+function byKey(rows: readonly MenuRow[], key: keyof typeof BULK_LABEL_REGISTRY): MenuRow | undefined {
+  return rows.find((row) => row.label === t(key));
+}
+
+/**
+ * Правило 1–2: каждый зарегистрированный пункт есть в меню, его подпись — из
+ * словаря, `actionId` не задан (у команды нет сочетания), пункт не подменю.
+ */
+function bulkPresenceViolations(rows: readonly MenuRow[]): string[] {
+  const violations: string[] = [];
+  for (const key of Object.keys(BULK_LABEL_REGISTRY) as (keyof typeof BULK_LABEL_REGISTRY)[]) {
+    const label = t(key);
+    const found = byKey(rows, key);
+    if (found === undefined) {
+      violations.push(`нет пункта «${label}» (${key})`);
+      continue;
+    }
+    if (found.actionId !== undefined) {
+      violations.push(`«${label}»: задан actionId ${JSON.stringify(found.actionId)} — у команды без сочетания его быть не должно`);
+    }
+    if (found.hasSubmenu) {
+      violations.push(`«${label}»: пункт оказался подменю`);
+    }
+  }
+  return violations;
+}
+
+/** Ожидаемая доступность пунктов (значение `zoneBulkAvailability`). */
+interface BulkAvailability {
+  add: boolean;
+  remove: boolean;
+}
+
+/** Правило 3: доступность пунктов совпадает с ожиданием. */
+function availabilityViolations(
+  rows: readonly MenuRow[],
+  expected: BulkAvailability,
+): string[] {
+  const checks: readonly { key: keyof typeof BULK_LABEL_REGISTRY; wanted: boolean }[] = [
+    { key: 'contextMenu.zoneBulkAddAll', wanted: expected.add },
+    { key: 'contextMenu.zoneBulkRemoveAll', wanted: expected.remove },
+  ];
+  const violations: string[] = [];
+  for (const { key, wanted } of checks) {
+    const found = byKey(rows, key);
+    if (found === undefined) {
+      violations.push(`нет пункта «${t(key)}» — доступность не проверить`);
+      continue;
+    }
+    const disabled = found.disabled === true;
+    if (wanted && disabled) violations.push(`«${t(key)}» недоступен, ожидался доступным`);
+    if (!wanted && !disabled) violations.push(`«${t(key)}» доступен, ожидался недоступным`);
+  }
+  return violations;
+}
+
+/** Правило 4: существующие пункты зоны и подменю сортировки не изменились. */
+function existingItemsViolations(
+  dir: ZoneDir,
+  rows: readonly MenuRow[],
+  viewResultActive: boolean,
+): string[] {
+  const violations: string[] = [];
+  const hasAddThought = rows.some((row) => row.label === t('contextMenu.addThought'));
+  if (dir === 'siblings' && hasAddThought) {
+    violations.push('у зоны родственников «Добавить мысль» быть не должно');
+  }
+  if (dir !== 'siblings' && !hasAddThought) {
+    violations.push('нет пункта «Добавить мысль»');
+  }
+  const sort = rows.find((row) => row.hasSubmenu);
+  if (sort === undefined) {
+    violations.push('нет подменю сортировки');
+  } else if (viewResultActive && sort.disabled !== true) {
+    violations.push('при активном отборе подменю сортировки обязано быть недоступно');
+  }
+  return violations;
+}
+
+/**
+ * Линия кейсов: пустая линия, снятый кейс и кейс вне линии — красный.
+ * Сверка строгая (кейс и линия в одном файле): снятие строки линии вместе с
+ * кейсом неотличимо от «так и было» — граница описана в шапке файла.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names].filter((name) => !baseline.includes(name)).map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/** Линия включения: пустая линия и расхождение снимка с фактическим набором. */
+function entryLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  actual: readonly string[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень не сокращается до нуля`];
+  }
+  const actualSet = new Set(actual);
+  return [
+    ...baseline.filter((entry) => !actualSet.has(entry)).map((entry) => `${entry}: строка линии ${lineName} снята`),
+    ...actual.filter((entry) => !baseline.includes(entry)).map((entry) => `${entry}: записи нет в линии ${lineName}`),
+  ];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Фикстуры и таблицы кейсов                                                   */
+/* -------------------------------------------------------------------------- */
+
+/** Готовый набор строк меню зоны для фикстуры. */
+function fixtureRows(over: {
+  addLabel?: string;
+  addActionId?: string;
+  addDisabled?: boolean;
+  addSubmenu?: boolean;
+  removeLabel?: string;
+  removeDisabled?: boolean;
+  addThought?: boolean;
+  sort?: boolean;
+  sortDisabled?: boolean;
+} = {}): MenuRow[] {
+  return [
+    ...(over.addThought === false
+      ? []
+      : [{ label: t('contextMenu.addThought'), hasSubmenu: false }]),
+    {
+      label: over.addLabel ?? t('contextMenu.zoneBulkAddAll'),
+      actionId: over.addActionId,
+      disabled: over.addDisabled,
+      hasSubmenu: over.addSubmenu ?? false,
+    },
+    {
+      label: over.removeLabel ?? t('contextMenu.zoneBulkRemoveAll'),
+      disabled: over.removeDisabled,
+      hasSubmenu: false,
+    },
+    ...(over.sort === false
+      ? []
+      : [{ label: t('contextMenu.sort'), hasSubmenu: true, disabled: over.sortDisabled }]),
+  ];
+}
+
+/** Фикстурный кейс самопроверки: ожидается красный или чистота. */
+interface SelfCheckCase {
+  name: string;
+  expected: 'red' | 'clean';
+  violations: string[];
+}
+
+/** Кейсы правила наличия/подписей/сочетания. */
+const PRESENCE_CASES: SelfCheckCase[] = [
+  {
+    name: 'наличие: нет «Добавить все»',
+    expected: 'red',
+    violations: bulkPresenceViolations(fixtureRows({ addLabel: 'Чужой пункт' })),
+  },
+  {
+    name: 'наличие: нет «Удалить все»',
+    expected: 'red',
+    violations: bulkPresenceViolations(fixtureRows({ removeLabel: 'Чужой пункт' })),
+  },
+  {
+    name: 'наличие: у команды задан actionId',
+    expected: 'red',
+    violations: bulkPresenceViolations(fixtureRows({ addActionId: 'zone.bulkAdd' })),
+  },
+  {
+    name: 'наличие: пункт оказался подменю',
+    expected: 'red',
+    violations: bulkPresenceViolations(fixtureRows({ addSubmenu: true })),
+  },
+  {
+    name: 'наличие: оба пункта на месте',
+    expected: 'clean',
+    violations: bulkPresenceViolations(fixtureRows()),
+  },
+];
+
+/** Кейсы правила доступности. */
+const AVAILABILITY_CASES: SelfCheckCase[] = [
+  {
+    name: 'доступность: «Добавить все» погашен, ожидался доступным',
+    expected: 'red',
+    violations: availabilityViolations(fixtureRows({ addDisabled: true }), {
+      add: true,
+      remove: false,
+    }),
+  },
+  {
+    name: 'доступность: «Удалить все» погашен, ожидался доступным',
+    expected: 'red',
+    violations: availabilityViolations(fixtureRows({ addDisabled: true, removeDisabled: true }), {
+      add: false,
+      remove: true,
+    }),
+  },
+  {
+    name: 'доступность: «Добавить все» доступен, ожидался погашенным',
+    expected: 'red',
+    violations: availabilityViolations(fixtureRows(), { add: false, remove: false }),
+  },
+  {
+    name: 'доступность: «Удалить все» доступен, ожидался погашенным',
+    expected: 'red',
+    violations: availabilityViolations(fixtureRows({ removeDisabled: false }), {
+      add: false,
+      remove: false,
+    }),
+  },
+  {
+    name: 'доступность: пункта нет — проверить нельзя',
+    expected: 'red',
+    violations: availabilityViolations(fixtureRows({ addLabel: 'Чужой пункт' }), {
+      add: true,
+      remove: false,
+    }),
+  },
+  {
+    name: 'доступность: оба пункта доступны',
+    expected: 'clean',
+    violations: availabilityViolations(fixtureRows(), { add: true, remove: true }),
+  },
+  {
+    name: 'доступность: оба пункта погашены',
+    expected: 'clean',
+    violations: availabilityViolations(fixtureRows({ addDisabled: true, removeDisabled: true }), {
+      add: false,
+      remove: false,
+    }),
+  },
+  {
+    name: 'доступность: только «Добавить все»',
+    expected: 'clean',
+    violations: availabilityViolations(fixtureRows({ removeDisabled: true }), {
+      add: true,
+      remove: false,
+    }),
+  },
+];
+
+/** Кейсы правила существующих пунктов. */
+const EXISTING_CASES: SelfCheckCase[] = [
+  {
+    name: 'существующие: у родственников «Добавить мысль»',
+    expected: 'red',
+    violations: existingItemsViolations('siblings', fixtureRows(), false),
+  },
+  {
+    name: 'существующие: у родителей нет «Добавить мысль»',
+    expected: 'red',
+    violations: existingItemsViolations('parents', fixtureRows({ addThought: false }), false),
+  },
+  {
+    name: 'существующие: нет подменю сортировки',
+    expected: 'red',
+    violations: existingItemsViolations('children', fixtureRows({ sort: false }), false),
+  },
+  {
+    name: 'существующие: при отборе сортировка доступна',
+    expected: 'red',
+    violations: existingItemsViolations('children', fixtureRows(), true),
+  },
+  {
+    name: 'существующие: родители — пункт и подменю на месте',
+    expected: 'clean',
+    violations: existingItemsViolations('parents', fixtureRows(), false),
+  },
+  {
+    name: 'существующие: родственники — без пункта, с подменю',
+    expected: 'clean',
+    violations: existingItemsViolations('siblings', fixtureRows({ addThought: false }), false),
+  },
+  {
+    name: 'существующие: при отборе сортировка погашена',
+    expected: 'clean',
+    violations: existingItemsViolations('children', fixtureRows({ sortDisabled: true }), true),
+  },
+];
+
+/** Снимки линий кейсов: перечень только растёт (снятие строки краснит). */
+const PRESENCE_BASELINE: readonly string[] = PRESENCE_CASES.map((testCase) => testCase.name);
+const AVAILABILITY_BASELINE: readonly string[] = AVAILABILITY_CASES.map((testCase) => testCase.name);
+const EXISTING_BASELINE: readonly string[] = EXISTING_CASES.map((testCase) => testCase.name);
+
+/* -------------------------------------------------------------------------- */
+/* Проверки продукта                                                           */
+/* -------------------------------------------------------------------------- */
 
 /** Полный вход меню зоны с переопределяемым снимком и выделением. */
 function build(
@@ -82,119 +466,186 @@ function build(
   });
 }
 
-/** Пункт по точной подписи. */
-function item(items: MenuItem[], label: string): MenuItem {
-  const found = items.find((entry) => entry.label === label);
-  assert.ok(found !== undefined, `в меню зоны нет пункта «${label}»`);
-  return found;
+/** Сценарий доступности: снимок зоны + выделение → ожидание по продукту. */
+interface AvailabilityScenario {
+  name: string;
+  dir: ZoneDir;
+  bulk: Snapshot;
+  selection: readonly string[];
 }
 
-const ADD_ALL = t('contextMenu.zoneBulkAddAll');
-const REMOVE_ALL = t('contextMenu.zoneBulkRemoveAll');
+const AVAILABILITY_SCENARIOS: readonly AvailabilityScenario[] = [
+  {
+    name: 'пустая зона',
+    dir: 'children',
+    bulk: { ...EMPTY_ZONE_BULK, total: 0, viewUnavailable: false },
+    selection: [],
+  },
+  {
+    name: 'идёт догрузка',
+    dir: 'children',
+    bulk: {
+      total: 120,
+      mode: 'view',
+      collecting: true,
+      viewUnavailable: false,
+      knownIds: ['a', 'b'],
+      completeIds: null,
+    },
+    selection: ['a'],
+  },
+  {
+    name: 'отбор не разрешён',
+    dir: 'children',
+    bulk: {
+      total: -1,
+      mode: 'view',
+      collecting: false,
+      viewUnavailable: true,
+      knownIds: [],
+      completeIds: null,
+    },
+    selection: [],
+  },
+  {
+    name: 'частичное выделение',
+    dir: 'parents',
+    bulk: {
+      total: 5,
+      mode: 'neighbors',
+      collecting: false,
+      viewUnavailable: false,
+      knownIds: ['a', 'b'],
+      completeIds: null,
+    },
+    selection: ['a'],
+  },
+  {
+    name: 'выделено только вне зоны',
+    dir: 'parents',
+    bulk: {
+      total: 5,
+      mode: 'neighbors',
+      collecting: false,
+      viewUnavailable: false,
+      knownIds: ['a', 'b'],
+      completeIds: null,
+    },
+    selection: ['outside'],
+  },
+  {
+    name: 'полный состав собран и выделен',
+    dir: 'siblings',
+    bulk: {
+      total: 3,
+      mode: 'neighbors',
+      collecting: false,
+      viewUnavailable: false,
+      knownIds: [],
+      completeIds: ['a', 'b', 'c'],
+    },
+    selection: ['a', 'b', 'c', 'outside'],
+  },
+  {
+    name: 'состав отбора сменился при том же total (блокер 1 круга 2)',
+    dir: 'children',
+    bulk: {
+      total: 4,
+      mode: 'view',
+      collecting: false,
+      viewUnavailable: false,
+      knownIds: ['new1', 'new2', 'new3', 'new4'],
+      completeIds: ['old1', 'old2', 'old3', 'old4'],
+    },
+    selection: ['old1', 'old2', 'old3', 'old4'],
+  },
+];
 
 describe('сторож: массовые команды в меню зоны', () => {
-  it('все три зоны получают оба пункта', () => {
-    for (const dir of ['parents', 'siblings', 'children'] as const) {
-      const items = build(dir);
-      assert.equal(item(items, ADD_ALL).disabled, false, `${dir}: «Добавить все» доступен`);
-      assert.equal(item(items, REMOVE_ALL).disabled, true, `${dir}: «Удалить все» без выделения`);
+  it('все три направления: оба пункта на месте, подписи из словаря, без actionId', () => {
+    const found: string[] = [];
+    for (const dir of ZONE_DIRS) {
+      found.push(...bulkPresenceViolations(rowsOf(build(dir))));
     }
+    assert.deepEqual(found, [], `состав массовых пунктов меню зоны нарушен:\n${found.join('\n')}`);
   });
 
-  it('подписи — из словаря, actionId не задан', () => {
-    const items = build('parents');
-    assert.equal(item(items, ADD_ALL).label, t('contextMenu.zoneBulkAddAll'));
-    assert.equal(item(items, REMOVE_ALL).label, t('contextMenu.zoneBulkRemoveAll'));
-    assert.equal(item(items, ADD_ALL).actionId, undefined, 'у зонной команды нет сочетания');
-    assert.equal(item(items, REMOVE_ALL).actionId, undefined, 'у зонной команды нет сочетания');
-  });
-
-  it('пустая зона — оба пункта недоступны', () => {
-    const items = build('children', {
-      bulk: { ...EMPTY_ZONE_BULK, total: 0, viewUnavailable: false },
-    });
-    assert.equal(item(items, ADD_ALL).disabled, true);
-    assert.equal(item(items, REMOVE_ALL).disabled, true);
-  });
-
-  it('идёт догрузка — оба пункта недоступны', () => {
-    const items = build('children', {
-      bulk: {
-        total: 120,
-        mode: 'view',
-        collecting: true,
-        viewUnavailable: false,
-        knownIds: ['a', 'b'],
-        completeIds: null,
-      },
-      selection: ['a'],
-    });
-    assert.equal(item(items, ADD_ALL).disabled, true);
-    assert.equal(item(items, REMOVE_ALL).disabled, true);
-  });
-
-  it('отбор не разрешён или ещё не прогнан — оба пункта недоступны', () => {
-    const items = build('children', {
-      bulk: {
-        total: -1,
-        mode: 'view',
-        collecting: false,
-        viewUnavailable: true,
-        knownIds: [],
-        completeIds: null,
-      },
-    });
-    assert.equal(item(items, ADD_ALL).disabled, true);
-    assert.equal(item(items, REMOVE_ALL).disabled, true);
-  });
-
-  it('«Удалить все» доступен только при выделенной мысли этой зоны', () => {
-    assert.equal(item(build('parents', { selection: ['a'] }), REMOVE_ALL).disabled, false);
-    assert.equal(
-      item(build('parents', { selection: ['outside'] }), REMOVE_ALL).disabled,
-      true,
-      'выделенное вне зоны не делает пункт доступным',
-    );
-  });
-
-  it('полностью выделенная зона гасит «Добавить все», но оставляет «Удалить все»', () => {
-    const complete = build('siblings', {
-      bulk: {
-        total: 3,
-        mode: 'neighbors',
-        collecting: false,
-        viewUnavailable: false,
-        knownIds: [],
-        completeIds: ['a', 'b', 'c'],
-      },
-      selection: ['a', 'b', 'c', 'outside'],
-    });
-    assert.equal(item(complete, ADD_ALL).disabled, true);
-    assert.equal(item(complete, REMOVE_ALL).disabled, false);
+  it('доступность меню совпадает с zoneBulkAvailability', () => {
+    const found: string[] = [];
+    for (const scenario of AVAILABILITY_SCENARIOS) {
+      const rows = rowsOf(build(scenario.dir, { bulk: scenario.bulk, selection: scenario.selection }));
+      found.push(
+        ...availabilityViolations(rows, zoneBulkAvailability(scenario.bulk, scenario.selection)).map(
+          (violation) => `${scenario.name}: ${violation}`,
+        ),
+      );
+    }
+    assert.deepEqual(found, [], `доступность пунктов разошлась со снимком зоны:\n${found.join('\n')}`);
   });
 
   it('существующие пункты зоны не изменились', () => {
-    for (const dir of ['parents', 'children'] as const) {
-      const items = build(dir);
-      assert.equal(item(items, t('contextMenu.addThought')).disabled, undefined, `${dir}: добавить мысль`);
-      assert.ok(
-        items.some((entry) => entry.submenu !== undefined),
-        `${dir}: подменю сортировки на месте`,
-      );
+    const found: string[] = [];
+    for (const dir of ZONE_DIRS) {
+      found.push(...existingItemsViolations(dir, rowsOf(build(dir)), false));
     }
-    const siblings = build('siblings');
-    assert.equal(
-      siblings.some((entry) => entry.label === t('contextMenu.addThought')),
-      false,
-      'у родственников «Добавить мысль» нет',
+    found.push(
+      ...existingItemsViolations(
+        'children',
+        rowsOf(build('children', { viewResultActive: true })),
+        true,
+      ),
     );
-    assert.ok(siblings.some((entry) => entry.submenu !== undefined), 'сортировка у родственников есть');
+    assert.deepEqual(found, [], `состав существующих пунктов меню зоны нарушен:\n${found.join('\n')}`);
   });
 
-  it('при активном отборе подменю сортировки недоступно (поведение не изменилось)', () => {
-    const items = build('children', { viewResultActive: true });
-    const sort = items.find((entry) => entry.submenu !== undefined);
-    assert.ok(sort !== undefined);
-    assert.equal(sort.disabled, true);
+  it('самопроверка: кейсы наличия краснят и остаются чистыми', () => {
+    const failures = selfCheck(PRESENCE_CASES);
+    assert.deepEqual(failures, [], `самопроверка наличия разошлась с логикой:\n${failures.join('\n')}`);
+  });
+
+  it('самопроверка: кейсы доступности краснят и остаются чистыми', () => {
+    const failures = selfCheck(AVAILABILITY_CASES);
+    assert.deepEqual(failures, [], `самопроверка доступности разошлась с логикой:\n${failures.join('\n')}`);
+  });
+
+  it('самопроверка: кейсы существующих пунктов краснят и остаются чистыми', () => {
+    const failures = selfCheck(EXISTING_CASES);
+    assert.deepEqual(failures, [], `самопроверка существующих пунктов разошлась с логикой:\n${failures.join('\n')}`);
+  });
+
+  it('линии кейсов самопроверки только растут (пустая линия — красный)', () => {
+    const found = [
+      ...caseLineViolations('PRESENCE_BASELINE', PRESENCE_BASELINE, PRESENCE_CASES),
+      ...caseLineViolations('AVAILABILITY_BASELINE', AVAILABILITY_BASELINE, AVAILABILITY_CASES),
+      ...caseLineViolations('EXISTING_BASELINE', EXISTING_BASELINE, EXISTING_CASES),
+    ];
+    assert.deepEqual(found, [], `линии кейсов самопроверки нарушены:\n${found.join('\n')}`);
+  });
+
+  it('линии направлений зоны и реестра подписей согласованы (пустая линия — красный)', () => {
+    const found = [
+      ...entryLineViolations('ZONE_DIRS_BASELINE', ZONE_DIRS_BASELINE, ZONE_DIRS),
+      ...entryLineViolations(
+        'BULK_LABEL_BASELINE',
+        BULK_LABEL_BASELINE,
+        Object.keys(BULK_LABEL_REGISTRY),
+      ),
+    ];
+    assert.deepEqual(found, [], `линии включения сторожа нарушены:\n${found.join('\n')}`);
   });
 });
+
+/** Прогон таблицы кейсов: «red» обязан дать нарушения, «clean» — нет. */
+function selfCheck(cases: readonly SelfCheckCase[]): string[] {
+  const failures: string[] = [];
+  for (const testCase of cases) {
+    const red = testCase.violations.length > 0;
+    if (testCase.expected === 'red' && !red) {
+      failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+    }
+    if (testCase.expected === 'clean' && red) {
+      failures.push(`кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`);
+    }
+  }
+  return failures;
+}

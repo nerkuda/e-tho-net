@@ -105,6 +105,44 @@ describe('доступность массовых команд зоны', () => 
     assert.deepEqual(zoneBulkAvailability(complete, ['a']), { add: true, remove: true });
   });
 
+  it('кэш полного состава покрывает известный состав — «всё выделено» достоверно', () => {
+    // Известные id входят в собранный состав; выделены все и, кроме того,
+    // мысль вне зоны — повторное добавление недоступно.
+    const complete = snapshot({ completeIds: ['a', 'b', 'c'], knownIds: ['a', 'b'], total: 3 });
+    assert.deepEqual(zoneBulkAvailability(complete, ['a', 'b', 'c', 'outside']), {
+      add: false,
+      remove: true,
+    });
+  });
+
+  it('состав отбора сменился при том же total — кэш недействителен (блокер 1 круга 2)', () => {
+    // После «Добавить все» (4 мысли) отбор пересобрался: одна мысль вышла из
+    // типа, внешняя вошла. `total` тот же 4, окрестность не менялась; кэш
+    // хранит старые id. «Вся зона выделена» — неверно: в известном составе
+    // есть id вне кэша, и «Добавить все» обязан быть доступен.
+    const recomposed = snapshot({
+      mode: 'view',
+      total: 4,
+      knownIds: ['new1', 'new2', 'new3', 'new4'],
+      completeIds: ['old1', 'old2', 'old3', 'old4'],
+    });
+    assert.deepEqual(zoneBulkAvailability(recomposed, ['old1', 'old2', 'old3', 'old4']), {
+      add: true,
+      remove: false,
+    });
+    // Как только новый состав собран полностью и выделен — пункт гаснет.
+    const collected = snapshot({
+      mode: 'view',
+      total: 4,
+      knownIds: ['new1', 'new2', 'new3', 'new4'],
+      completeIds: ['new1', 'new2', 'new3', 'new4'],
+    });
+    assert.deepEqual(zoneBulkAvailability(collected, ['new1', 'new2', 'new3', 'new4']), {
+      add: false,
+      remove: true,
+    });
+  });
+
   it('отбор: размер и известная часть берутся из прогона представления', () => {
     const view = snapshot({
       mode: 'view',
@@ -166,6 +204,21 @@ describe('полный сбор состава зоны страницами', (
       50,
     );
     assert.deepEqual(collected.ids, ['a']);
+  });
+
+  it('предохранитель цикла ограничивает 10 000 СТРАНИЦ, а не id (замечание 2)', async () => {
+    // Каждая страница несёт один новый id, сервер обещает 20 000: цикл обязан
+    // остановиться на 10 000-й странице. Это граница фактического поведения
+    // (защита от зацикливания на битом ответе), а не обещание «10 000 id»:
+    // при pageSize 50 предел — 500 000 id, при 100 — 1 000 000.
+    let calls = 0;
+    const collected = await collectZonePages((offset) => {
+      calls += 1;
+      return Promise.resolve(page([`id${offset}`], 20_000));
+    }, 1);
+    assert.equal(calls, 10_000, 'итераций ровно на предохранителе');
+    assert.equal(collected.ids.length, 10_000, 'собрано по одному id со страницы');
+    assert.equal(collected.total, 20_000);
   });
 });
 

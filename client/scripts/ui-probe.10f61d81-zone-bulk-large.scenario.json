@@ -1,6 +1,6 @@
 {
   "name": "10f61d81-zone-bulk-large",
-  "description": "GUI-стенд задачи 10f61d81 (сценарий 4e226f47 «Зона: большая зона и отбор», версия 0.17.2). Фикстура: у фокуса 120 потомков (> страниц зоны и отбора) и два внетиповых отбора — «ZoneBulkChildren» (120, две страницы прогона 100+20) и «ZoneBulkParents» (1, HOME). Стенд задерживает прогоны «ZoneBulkChildren» на 1500 мс (--delay-seed-rule '1500:zonebulkchildren'). Проверки: (1) «Добавить все» в режиме отбора догружает ВСЕ страницы прогона (120) и во время сбора пункт недоступен; (2) повторный пункт недоступен, выделение не меняется; (3) «Удалить все» убирает только мысли зоны (120), уведомление с числом; (4) после смены отбора на «ZoneBulkParents» команда берёт результат отбора (1), а не 120 сырых потомков. Пункты находятся по позиции перед подменю «Сортировка» — сценарий не зависит от языка. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-large.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-seed.mjs --scenario-seed-arg --mode --scenario-seed-arg large --delay-seed-rule '1500:zonebulkchildren'",
+  "description": "GUI-стенд задачи 10f61d81 (сценарий 4e226f47 «Зона: большая зона и отбор», версия 0.17.2). Фикстура: у фокуса 120 потомков (> страниц зоны и отбора) и два внетиповых отбора — «ZoneBulkChildren» (120, две страницы прогона 100+20) и «ZoneBulkParents» (1, HOME). Стенд задерживает прогоны «ZoneBulkChildren» на 1500 мс (--delay-seed-rule '1500:zonebulkchildren'). Проверки: (1) в ОБЫЧНОЙ зоне «Добавить все» собирает все 120 потомков (три страницы зоны) и уведомляет числом, «Удалить все» снимает 120; (2) «Добавить все» в режиме отбора догружает ВСЕ страницы прогона (120) и во время сбора пункт недоступен; (3) повторный пункт недоступен, выделение не меняется; (4) «Удалить все» убирает только мысли зоны (120), уведомление с числом; (5) после смены отбора на «ZoneBulkParents» команда берёт результат отбора (1), а не 120 сырых потомков. Пункты находятся по позиции перед подменю «Сортировка» — сценарий не зависит от языка. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-large.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-seed.mjs --scenario-seed-arg --mode --scenario-seed-arg large --delay-seed-rule '1500:zonebulkchildren'",
   "timeout": 300000,
   "steps": [
     {
@@ -72,6 +72,62 @@
           true
         ],
         "total": "120"
+      }
+    },
+    {
+      "name": "click-add-all-normal",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "normal-added-all",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === {{children}} && (document.querySelector('.selection-title')?.textContent ?? '').match(/\\d+/)?.[0] === String({{children}})"
+    },
+    {
+      "name": "normal-added-notice",
+      "probe": {
+        "name": "normalAddedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, focusInSelection: [...document.querySelectorAll('[data-selection-id]')].some((row) => row.dataset.selectionId === '{{thoughtId}}'), errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 120,
+        "status": "120",
+        "focusInSelection": false,
+        "errors": []
+      }
+    },
+    {
+      "name": "normal-menu-after-add",
+      "probe": {
+        "name": "normalMenuAfterAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ]
+      }
+    },
+    {
+      "name": "click-remove-all-normal",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 1].click(); return 'ok'; })()"
+    },
+    {
+      "name": "normal-removed-all",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 0"
+    },
+    {
+      "name": "normal-removed-notice",
+      "probe": {
+        "name": "normalRemovedNotice",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, status: (document.querySelector('.sb-message')?.textContent ?? '').match(/\\d+/)?.[0] ?? null, errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 0,
+        "status": "120",
+        "errors": []
       }
     },
     {
