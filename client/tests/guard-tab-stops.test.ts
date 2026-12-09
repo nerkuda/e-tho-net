@@ -8,7 +8,7 @@
  * aria-activedescendant. Таблицы Vaadin Grid — исключение стандарта (v3):
  * обёртка `lib/ui/table.ts` держит стоп как якорь возврата фокуса.
  *
- * Держат три правила:
+ * Держат четыре правила:
  * 1. Реестр контейнеров {@link TAB_STOP_SURFACES} («файл → механика + маркер»):
  *    маркер механики обязан жить в файле (`targetOf:` / `aria-activedescendant` /
  *    `vaadinGridAdapter`); пропал маркер — механика одной остановки снята.
@@ -19,15 +19,19 @@
  *    объявленный стоп механизма (`requiresStopLine`) обязан остаться.
  * 3. Рост: файл, объявивший roving-строку (`targetOf:`), обязан иметь строку
  *    реестра — новая roving-поверхность входит в линию осознанно.
+ * 4. Снятие навигации: у каждого roving-вызова `createListNav` (`targetOf:`)
+ *    в файле есть вызов `destroy()` — иначе список переживёт закрытие или
+ *    пересборку представления.
  *
  * Самопроверка (стандарт f36a5207). Логика сторожа — чистые функции; фикстурные
  * кейсы {@link SELF_CHECK_CASES} держат «должно краснить» и «должно быть чисто».
- * Две линии включения — {@link TAB_STOP_BASELINE} и `SELF_CHECK_BASELINE`:
- * пустая линия — красный. У линии кейсов сверка строгая (кейс и линия в одном
- * файле), у линии контейнеров — включение (новый контейнер линию не требует, но
- * roving-строка без записи краснит третье правило). Ветки пустоты подаются
- * отдельными кейсами с пустой линией и пустым фактическим набором: пустая линия
- * контейнеров, пустой набор файлов, пустая линия без кейсов.
+ * Три линии включения — {@link TAB_STOP_BASELINE}, `SELF_CHECK_BASELINE` и
+ * `ROVING_LIST_NAV_BASELINE`: пустая линия — красный. У линии кейсов сверка
+ * строгая (кейс и линия в одном файле), у линии контейнеров — включение (новый
+ * контейнер линию не требует, но roving-строка без записи краснит третье
+ * правило), у линии roving-вызовов — сверка данных «файл:переменная». Ветки
+ * пустоты подаются отдельными кейсами с пустой линией и пустым фактическим
+ * набором: пустая линия контейнеров, пустой набор файлов, пустая линия без кейсов.
  *
  * Граница правила. Статически проверяется наличие механики и инвентарь
  * литеральных стопов, а не поведение: каретка/фокус/Enter доказываются тестами
@@ -176,12 +180,22 @@ const TAB_STOP_BASELINE = [
 ];
 
 /**
- * Перепись roving-вызовов `createListNav` (адаптер объявляет `targetOf`):
- * attachments 1, links-tab 2, properties 2, filter-tree 1, layers 1,
- * property-manager 1, type-manager 1. Снимок держит сканер destroy честным:
- * если он перестанет видеть вызовы, тест краснеет, а не молчит.
+ * Базовая линия roving-вызовов — снимок пар «файл:переменная» (стандарт
+ * f36a5207: линия — данные, а не числовой счётчик). Новый roving-вызов или
+ * исчезнувший вызов краснят сверку, значит сканер destroy молча не сокращается.
+ * `editor/properties.ts:nav` в линии дважды — два независимых списка свойств.
  */
-const ROVING_LIST_NAV_BASELINE = 9;
+const ROVING_LIST_NAV_BASELINE: readonly string[] = [
+  'editor/attachments.ts:listNav',
+  'editor/links-tab.ts:boxNav',
+  'editor/links-tab.ts:publicationNav',
+  'editor/properties.ts:nav',
+  'editor/properties.ts:nav',
+  'lib/filter-tree.ts:rowList',
+  'screens/layers.ts:diffList',
+  'screens/property-manager.ts:usageNav',
+  'screens/type-manager.ts:ownNav',
+];
 
 /** Сверка механики: маркер каждой строки реестра обязан жить в файле. */
 function mechanismViolations(
@@ -736,10 +750,18 @@ describe('одна остановка Tab на контейнерах: меха�
 
   it('навигация roving-списков снимается вызовом destroy (замечание круга 2)', () => {
     const texts = rendererTexts();
-    const calls = [...texts.values()].flatMap(rovingListNavCalls);
-    assert.equal(
-      calls.length,
-      ROVING_LIST_NAV_BASELINE,
+    const calls = [...texts.entries()]
+      .flatMap(([file, text]) =>
+        rovingListNavCalls(text).map((call) => `${file}:${call.variable}`),
+      )
+      .sort();
+    assert.ok(
+      ROVING_LIST_NAV_BASELINE.length > 0,
+      'линия ROVING_LIST_NAV_BASELINE пуста — перепись roving-вызовов не сокращается до нуля',
+    );
+    assert.deepEqual(
+      calls,
+      [...ROVING_LIST_NAV_BASELINE].sort(),
       'перепись roving-вызовов разошлась со сканером: новый roving-список ' +
         'добавляется вместе с destroy и строкой линии (сканер не должен молчать)',
     );
