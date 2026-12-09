@@ -235,7 +235,11 @@ function registerClipboardCommands(): void {
     run: (ctx) => {
       const snap = ctx.editor.snapshot();
       if (snap.from !== snap.to) {
-        void commentClipboard().writeText(snap.text.slice(snap.from, snap.to)).catch(() => undefined);
+        // Сбой буфера отдаём полю: тост там, где есть кому его показать
+        // (в просмотре и в правке — задача `c410ab3c`).
+        void commentClipboard()
+          .writeText(snap.text.slice(snap.from, snap.to))
+          .catch((error) => ctx.onError?.(error));
       }
       return true;
     },
@@ -316,7 +320,9 @@ function registerClipboardAsTextCommands(): void {
       if (snap.from === snap.to) return true;
       const selected = snap.text.slice(snap.from, snap.to);
       void expanded(selected).then((text) =>
-        commentClipboard().writeText(text).catch(() => undefined),
+        commentClipboard()
+          .writeText(text)
+          .catch((error) => ctx.onError?.(error)),
       );
       return true;
     },

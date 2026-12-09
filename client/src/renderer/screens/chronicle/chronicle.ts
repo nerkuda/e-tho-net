@@ -2241,6 +2241,10 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
               // самой записи (0.12.2, задача e36d23a3, требование d6361b9c) —
               // тем же механизмом, что «+ мысль» (attachToRecord).
               attachCreatedThought: (thoughtId) => attachToRecord(row.id, [thoughtId]),
+              // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`):
+              // только `body_md` с актуальной версией; строку ленты и
+              // заголовок обновляет тот же `applySaved`, что у коммита правки.
+              saveBodyMd: (md) => saveRecordBody(md),
             },
           }
         : {}),
@@ -2378,6 +2382,27 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
       title.setContent(updated.title ?? '', derivedTitleLabel(updated.title, updated.body_md));
       refreshDerivedTitle(title, updated.title, updated.body_md);
     }
+  };
+
+  /**
+   * Запись ТОЛЬКО тела записи из действий ПРОСМОТРА (0.17.2, задача
+   * `c410ab3c`): свежая версия, один PATCH `body_md`; заголовок и даты не
+   * трогаются. Возвращает новое тело и HTML для перерисовки поля.
+   */
+  const saveRecordBody = async (
+    md: string,
+  ): Promise<{ body_md: string; body_html: string }> => {
+    const networkId = requireNetworkId();
+    const fresh = await etn.comments.get(networkId, row.id);
+    const updated = await etn.comments.update(
+      networkId,
+      row.id,
+      { body_md: md },
+      fresh.version,
+    );
+    applySaved(updated);
+    invalidateQueries(queryKeys.chronicleFeedAll());
+    return { body_md: updated.body_md, body_html: updated.body_html };
   };
 
   /** Откат ОБОИХ полей к сохранённым значениям (Esc / «Отменить»). */

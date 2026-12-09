@@ -127,6 +127,13 @@ export interface CommentCommandHost {
    * иметь редактора — тогда подписка на будущий (возвращается no-op).
    */
   subscribe?(listener: () => void): () => void;
+  /**
+   * Ошибка команды, которую тело само не показывает (например, запись в буфер
+   * обмена не удалась). Поле решает, как сообщить (тост). Введено действиями
+   * ПРОСМОТРА (задача `c410ab3c`): сбой копирования обязан быть виден и без
+   * входа в правку; поля без обработчика сохраняют прежнее молчание.
+   */
+  onError?(error: unknown): void;
 }
 
 /** Владелец комментария: мысль (родитель новых мыслей) или связь. */
@@ -175,6 +182,8 @@ export interface CommentCommandContext {
    * (см. {@link CommentCommandHost.getActiveInsertEditor}).
    */
   getActiveInsertEditor?(): CommentInsertTarget | null;
+  /** Сообщить об ошибке команды (см. {@link CommentCommandHost.onError}). */
+  onError?(error: unknown): void;
 }
 
 /** Состояние команды для кнопки тулбара (элемент `1ab005ca`). */
@@ -242,6 +251,7 @@ function contextOf(host: CommentCommandHost, editor: MdEditor): CommentCommandCo
     attachCreatedThought: (thoughtId) => host.attachCreatedThought?.(thoughtId),
     run: (nested) => runCommentCommand(nested, host),
     getActiveInsertEditor: () => host.getActiveInsertEditor?.() ?? null,
+    onError: (error) => host.onError?.(error),
   };
 }
 
@@ -658,6 +668,48 @@ export function buildTransclusionMenuItems(
       menuAction(t(def.labelKey), handler, {
         icon: renderIcon(def.icon),
         disabled: handler === undefined,
+      }),
+    );
+  }
+  return items;
+}
+
+/**
+ * Раскладка контекстного меню поля комментария в ПРОСМОТРЕ (задача
+ * `c410ab3c`): действия с ГОТОВЫМ текстом над непустым выделением без входа в
+ * правку. Форматирование, вырезать/вставить, отмена и сохранение сюда не
+ * входят: они меняют текст и живут только в правке (требование `6f8575a5`).
+ * Порядок — как в карточке заказчика: создание мысли, затем копирование.
+ */
+export const COMMENT_VIEW_MENU_LAYOUT: readonly string[] = Object.freeze([
+  'comment.createFromSelection',
+  'comment.copy',
+  'comment.copyAsText',
+]);
+
+/**
+ * Собирает пункты меню ПРОСМОТРА на общем словаре (`lib/menu.ts` и
+ * `COMMENT_COMMANDS`). Обработчики задаёт поле (`markdown-field`), недоступные
+ * команды — множеством `disabled` (пробельное/непереводимое выделение, чужая
+ * блокировка записи, отсутствие порта записи).
+ *
+ * `actionId` пунктам НЕ ставится: сочетания команд действуют только в правке,
+ * а контекст `comment-field` в просмотре уже активен — колонка показала бы
+ * неработающее сочетание (технический шов постановки задачи `c410ab3c`).
+ */
+export function buildCommentViewMenuItems(
+  handlers: Readonly<Record<string, (() => void) | undefined>>,
+  disabled: ReadonlySet<string> = new Set<string>(),
+): MenuItem[] {
+  const items: MenuItem[] = [];
+  for (const id of COMMENT_VIEW_MENU_LAYOUT) {
+    const def = COMMENT_COMMANDS[id];
+    if (def === undefined) continue;
+    const handler = handlers[id];
+    items.push(
+      menuAction(t(def.labelKey), handler, {
+        icon: renderIcon(def.icon),
+        disabled: handler === undefined || disabled.has(id),
       }),
     );
   }

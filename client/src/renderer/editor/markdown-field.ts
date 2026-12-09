@@ -66,13 +66,17 @@ import { bindWikiCreateContext } from '../lib/wiki-create-context.js';
 import {
   buildCommentMenuItems,
   buildCommentToolbar,
+  buildCommentViewMenuItems,
+  commentCommandState,
   createCommentModeActions,
   enterCommentEdit,
   pushCommentCommandHost,
   registerCommentActions,
+  runCommentCommand,
   type CommentCommandHost,
 } from './comment-commands.js';
 import { commentFieldKeymapExtension } from './comment-format.js';
+import { createViewCommentCommandHost } from './comment-view-actions.js';
 import { commentThoughtInsertMenuItems } from './comment-thought-insert.js';
 import { showInsertImageDialog, type InsertResourceResult } from './insert-image-dialog.js';
 import {
@@ -86,7 +90,7 @@ import {
 } from './comment-collapse.js';
 import { createCommentSearch } from './comment-search.js';
 import { registerCommentField } from './comment-source.js';
-import { createMdEditor, type MdEditor } from './md-editor.js';
+import { createMdEditor, type MdEditor, type MdEditorSnapshot } from './md-editor.js';
 import { wireTaskCheckboxes } from './task-checkbox-toggle.js';
 import { markOverdueTaskItems } from './task-lines-view.js';
 import type { TaskHintContext } from './md-live.js';
@@ -587,6 +591,54 @@ export function viewSelectionToSourceRange(
 }
 
 /**
+ * Диапазон ИСХОДНИКА для непустого выделения просмотра — вход действий меню
+ * ПРОСМОТРА (0.17.2, задача `c410ab3c`): «Создать мысль из выделенного»,
+ * «Копировать», «Копировать как текст». В отличие от
+ * {@link viewSelectionToSourceRange} концы нормализуются (`from` — меньший),
+ * а конец развёрнутого текста (`viewMap`) переводится в конец исходника:
+ * выделение до последнего символа иначе не имело бы позиции (карта покрывает
+ * `[0, length)`). `null` — выделения нет, оно пробельное/схлопнутое, концы вне
+ * поля или в тексте ВЛОЖЕННОЙ трансклюзии (позиции в `body_md` не существует,
+ * ошибка `5ecb9f0b`): кастомное меню не открывается, остаётся нативное.
+ */
+export function commentViewSelectionSourceRange(
+  view: HTMLElement,
+  viewMap: ViewOffsetMap | null,
+  sourceLength: number,
+): { from: number; to: number } | null {
+  if (isBlankViewSelection(view)) return null;
+  const nodes = viewSelectionNodes(view);
+  if (nodes === null) return null;
+  const anchor = sourceOffsetFromCaret(
+    nodes.anchor.node as unknown as SourceMapNode,
+    nodes.anchor.offset,
+  );
+  const focus = sourceOffsetFromCaret(
+    nodes.focus.node as unknown as SourceMapNode,
+    nodes.focus.offset,
+  );
+  if (anchor === null || focus === null) return null;
+  const expandedEnd =
+    viewMap === null
+      ? null
+      : viewMap.segments.reduce((max, segment) => Math.max(max, segment.expEnd), 0);
+  const toSource = (offset: number): number | null => {
+    if (viewMap === null) return offset;
+    // Конец развёрнутого текста — конец исходника: карта отрезков покрывает
+    // полуинтервал, и сама граница `expEnd` позиции не даёт.
+    if (expandedEnd !== null && offset === expandedEnd) return sourceLength;
+    return mapViewOffsetToSource(viewMap, offset);
+  };
+  const fromSource = toSource(anchor);
+  const toSourceEnd = toSource(focus);
+  if (fromSource === null || toSourceEnd === null) return null;
+  return {
+    from: Math.min(fromSource, toSourceEnd),
+    to: Math.max(fromSource, toSourceEnd),
+  };
+}
+
+/**
  * Выделение просмотра пустое (`isCollapsed`) или состоит только из пробельных
  * символов — пробелов, табов, переводов строк (ошибка `0e39d301`). Нужно, чтобы
  * двойной клик по пустому месту не тащил в правку выделение пустого участка.
@@ -953,6 +1005,14 @@ export function createMarkdownField(opts: {
      * Возвращает освобождение метки.
      */
     beginTaskSave?: (commentId: string) => () => void;
+    /**
+     * Запись изменённого `body_md` из действий ПРОСМОТРА (0.17.2, задача
+     * `c410ab3c`): «Создать мысль из выделенного» меняет тело без входа в
+     * правку. Владелец пишет штатной механикой (актуальная версия, черновики,
+     * сигналы) и возвращает новое тело с готовым HTML для перерисовки
+     * просмотра. Не задан — пункт создания в меню просмотра недоступен.
+     */
+    saveBodyMd?: (md: string) => Promise<{ body_md: string; body_html: string }>;
   };
   /**
    * Плейсхолдер для пустого комментария (задача 8ab775d9). Показывается
@@ -1418,6 +1478,9 @@ export function createMarkdownField(opts: {
     },
     // Состояние кнопок тулбара обновляется по изменениям выделения/текста.
     subscribe: (listener) => editor?.subscribe(listener) ?? (() => {}),
+    // Сбой команды (например, буфер обмена недоступен) — тост: команды
+    // просмотра используют тот же канал, что и правка (задача `c410ab3c`).
+    onError: () => notice(t('comment.transclusion.menu.copyError'), 'error'),
   };
 
   /**
@@ -2375,6 +2438,106 @@ export function createMarkdownField(opts: {
       return;
     }
     showEdit(undefined, selectionInView(), blockTarget);
+  });
+
+  /**
+   * Точка окна для позиции ИСХОДНИКА в просмотре — анкер поповера дедупа
+   * «Создать мысль из выделенного» (требование `14539728`): блок разметки
+   * единого рендерера, в который попадает позиция (внутри блока трансклюзии
+   * карта переводит позицию в её ссылку). Точности до блока хватает поповеру.
+   */
+  const viewPointAtSource = (position: number): { x: number; y: number } | null => {
+    const blocks = Array.from(view.querySelectorAll<HTMLElement>(`[${MD_SOURCE_START_ATTR}]`));
+    let hit: HTMLElement | null = null;
+    for (const block of blocks) {
+      const raw = Number.parseInt(block.getAttribute(MD_SOURCE_START_ATTR) ?? '', 10);
+      if (!Number.isFinite(raw)) continue;
+      const source = viewMap === null ? raw : mapViewOffsetToSource(viewMap, raw);
+      if (source === null || source > position) continue;
+      hit = block;
+    }
+    if (hit === null) return null;
+    const rect = hit.getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  };
+
+  /**
+   * Контекстное меню ПРОСМОТРА (0.17.2, задача `c410ab3c`): по правому клику
+   * на непустом выделении — «Создать мысль из выделенного», «Копировать»,
+   * «Копировать как текст» без входа в правку. Меню собирает общий словарь
+   * (`buildCommentViewMenuItems`), выделение не снимается (`guardMenuFocus`),
+   * сочетания пунктам не подписываются (в просмотре они не действуют). Без
+   * непустого выделения, вне поля, в пробельном выделении и в тексте вложенной
+   * трансклюзии остаётся нативное меню: исходного markdown-среза для такого
+   * выделения нет (решение 6 постановки — нативное копирование остаётся).
+   */
+  view.addEventListener('contextmenu', (event) => {
+    if (editing || opts.commentContext === undefined) return;
+    const cc = opts.commentContext;
+    const range = commentViewSelectionSourceRange(view, viewMap, currentMd.length);
+    if (range === null || range.from === range.to) return;
+    const snapshot: MdEditorSnapshot = { text: currentMd, from: range.from, to: range.to };
+    // Порт записи владельца — условие доступности создания: чужие блокировки
+    // (`beforeEdit`) действуют и на запись из просмотра, причина — тот же
+    // тост, что у входа в правку (ошибка 132c80bd).
+    const canCreate = cc.saveBodyMd !== undefined;
+    const blocked = canCreate && opts.beforeEdit !== undefined && !opts.beforeEdit();
+    const disabled = new Set<string>();
+    if (!canCreate || blocked) disabled.add('comment.createFromSelection');
+    for (const id of ['comment.createFromSelection', 'comment.copy', 'comment.copyAsText']) {
+      if (commentCommandState(id, snapshot).disabled === true) disabled.add(id);
+    }
+    /** Исполняет команду тем же телом, что в правке, — через хост-снимок. */
+    const run = (command: string): void => {
+      // Кэш захватов мог измениться, пока меню было открыто: перед записью
+      // проверяем блокировку ещё раз (причина — тост `beforeEdit`).
+      if (
+        command === 'comment.createFromSelection' &&
+        canCreate &&
+        opts.beforeEdit !== undefined &&
+        !opts.beforeEdit()
+      ) {
+        return;
+      }
+      const live = commentViewSelectionSourceRange(view, viewMap, currentMd.length);
+      if (live === null || live.from === live.to) return;
+      const host = createViewCommentCommandHost({
+        root,
+        snapshot: { text: currentMd, from: live.from, to: live.to },
+        currentText: () => currentMd,
+        getCommentOwner: () => ({ ownerType: cc.ownerType, ownerId: cc.ownerId }),
+        getCommentParents: () => cc.getParentThoughtIds?.() ?? null,
+        attachCreatedThought: (thoughtId) => cc.attachCreatedThought?.(thoughtId),
+        writeBodyMd: (md) => {
+          const save = cc.saveBodyMd;
+          return save === undefined
+            ? Promise.reject(new Error('comment view write port is not set')) // i18n: technical — недостижимо: без порта пункт недоступен
+            : save(md);
+        },
+        onSaved: ({ body_md, body_html }) => {
+          // Поле могли снять с документа, пока шла запись: перерисовывать нечего.
+          if (root.isConnected === false) return;
+          setMarkdownField(root, body_md, body_html);
+        },
+        onError: (err) => notice(t('comment.save.failed', errText(err)), 'error'),
+        onStale: () =>
+          notice(t('comment.save.failed', t('workspace.conflict.changed')), 'error'),
+        onClipboardError: () => notice(t('comment.transclusion.menu.copyError'), 'error'),
+        pointAt: viewPointAtSource,
+      });
+      runCommentCommand(command, host);
+    };
+    const items = buildCommentViewMenuItems(
+      {
+        'comment.createFromSelection': () => run('comment.createFromSelection'),
+        'comment.copy': () => run('comment.copy'),
+        'comment.copyAsText': () => run('comment.copyAsText'),
+      },
+      disabled,
+    );
+    event.preventDefault();
+    const menuRoot = showMenuAt(event.clientX, event.clientY, items);
+    guardMenuFocus(menuRoot);
   });
 
   handles.set(root, {

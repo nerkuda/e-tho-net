@@ -506,6 +506,10 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
             existing.targets
               .filter((target) => target.owner_type === 'thought')
               .map((target) => target.owner_id),
+          // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`):
+          // только `body_md`, без заголовка/дат и без пересборки таблицы —
+          // просмотр перерисует поле по возвращённому HTML.
+          saveBodyMd: (md) => saveRecordBody(md),
         },
         onInput: (md) => {
           bodyDraft = md;
@@ -548,6 +552,29 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       signalOwnerActivity(ctx.ownerId);
       await reload();
       return updated.body_html;
+    };
+
+    /**
+     * Запись ТОЛЬКО тела записи из действий ПРОСМОТРА (0.17.2, задача
+     * `c410ab3c`): свежая версия записи, один PATCH `body_md`; заголовок и
+     * даты не трогаются. Возвращает новое тело и HTML для перерисовки поля.
+     */
+    const saveRecordBody = async (
+      md: string,
+    ): Promise<{ body_md: string; body_html: string }> => {
+      const fresh = await etn.comments.get(networkId, commentId);
+      const updated = await etn.comments.update(
+        networkId,
+        commentId,
+        { body_md: md },
+        fresh.version,
+      );
+      bodyDraft = updated.body_md;
+      invalidateQueries(queryKeys.indicators(ctx.ownerId));
+      // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
+      // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
+      signalOwnerActivity(ctx.ownerId);
+      return { body_md: updated.body_md, body_html: updated.body_html };
     };
 
     /** Запись дат диалога (правку текстовых полей не закрывает). */
