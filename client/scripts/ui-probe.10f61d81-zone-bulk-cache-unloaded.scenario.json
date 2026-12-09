@@ -163,22 +163,10 @@
       }
     },
     {
-      "name": "wait-background-settle",
-      "probe": {
-        "name": "waitBackgroundSettle",
-        "expression": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return { selection: document.querySelectorAll('[data-selection-id]').length, total: document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? null, errors: window.__errs }; })()"
-      },
-      "expect": {
-        "selection": 120,
-        "total": "120",
-        "errors": []
-      }
-    },
-    {
       "name": "menu-after-unloaded-change",
       "probe": {
         "name": "menuAfterUnloadedChange",
-        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), selection: document.querySelectorAll('[data-selection-id]').length, total: document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? null, errors: window.__errs }; })()"
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); const readMenu = () => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { rows: rows.length, sortIndex, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; }; let state = { rows: 0, sortIndex: -1, disabled: [] }; for (let attempt = 0; attempt < 40; attempt += 1) { if (document.querySelector('.menu > .menu-item') !== null) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true })); await sleep(20); } zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 20 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(10); state = readMenu(); if (state.disabled[0] === false && state.disabled[1] === false) break; await sleep(50); } return { disabled: state.disabled, selection: document.querySelectorAll('[data-selection-id]').length, total: document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? null, errors: window.__errs }; })()"
       },
       "expect": {
         "disabled": [
