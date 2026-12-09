@@ -1,0 +1,136 @@
+{
+  "name": "0a8eef07-smoke-flat-graph",
+  "description": "Живой smoke плоской отрисовки T1 перед раскладкой T2 (задача 0a8eef07): большая мысль — 500 типизированных связей через свойство «Смок-связи» + 200 структурных потомков + структурный родитель HOME. Проверяется: вкладка «Граф» открывается без ошибок, модель T1 отдаёт все 701 ребро и 702 пилюли, d3-force ставит их в плоские координаты (пилюли и прямые линии, без веера — веер появится в T2). Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.0a8eef07-smoke.scenario.json --scenario-seed client/scripts/ui-probe.0a8eef07-seed.mjs",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"].cloud') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-graph-tab-timed",
+      "eval": "(() => { window.__smokeT0 = performance.now(); /* Граф — индекс 5 в фиксированном наборе TABS_THOUGHT (editor.ts). */ const tab = Array.from(document.querySelectorAll('.editor-tab'))[5]; if (tab === undefined) return false; tab.click(); return true; })()"
+    },
+    {
+      "name": "graph-model-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === 702 && document.querySelectorAll('.mini-graph-edge').length === 701"
+    },
+    {
+      "name": "open-time",
+      "probe": {
+        "name": "openMs",
+        "expression": "Math.round(performance.now() - window.__smokeT0)"
+      }
+    },
+    {
+      "name": "graph-counts",
+      "probe": {
+        "name": "counts",
+        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, center: document.querySelectorAll('.mini-node-center').length, clouds: document.querySelectorAll('.mini-node-cloud').length, edges: document.querySelectorAll('.mini-graph-edge').length, arrows: document.querySelectorAll('.mini-graph-edge-arrow').length, labels: document.querySelectorAll('.mini-graph-edge-label').length })"
+      },
+      "expect": {
+        "nodes": 702,
+        "center": 1,
+        "clouds": 702,
+        "edges": 701,
+        "arrows": 701,
+        "labels": 500
+      }
+    },
+    {
+      "name": "graph-header",
+      "probe": {
+        "name": "header",
+        "expression": "[...document.querySelectorAll('.mini-graph-header-stat')].map((s) => s.textContent)"
+      }
+    },
+    {
+      "name": "graph-errors-early",
+      "probe": {
+        "name": "errorsEarly",
+        "expression": "window.__errs.slice()"
+      },
+      "expect": []
+    },
+    {
+      "name": "settle-layout",
+      "eval": "new Promise((resolve) => setTimeout(() => resolve('ok'), 2500))"
+    },
+    {
+      "name": "layout-collect",
+      "eval": "window.__geom = (() => { const nodes = [...document.querySelectorAll('.mini-node')]; let finite = 0; const seen = new Set(); let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity; for (const n of nodes) { const tr = n.transform && n.transform.baseVal ? n.transform.baseVal.consolidate() : null; if (tr === null) continue; const x = tr.matrix.e, y = tr.matrix.f; if (!Number.isFinite(x) || !Number.isFinite(y)) continue; finite += 1; seen.add(x.toFixed(1) + ',' + y.toFixed(1)); minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); } return { total: nodes.length, finite, uniqueCenters: seen.size, bbox: [Math.round(maxX - minX), Math.round(maxY - minY)], hidden: document.hidden, visibility: document.visibilityState }; })(); 'collected'"
+    },
+    {
+      "name": "layout-assert",
+      "probe": {
+        "name": "geometry",
+        "expression": "({ total: window.__geom.total, finite: window.__geom.finite, hidden: window.__geom.hidden })"
+      },
+      "expect": {
+        "total": 702,
+        "finite": 702,
+        "hidden": false
+      }
+    },
+    {
+      "name": "layout-info",
+      "probe": {
+        "name": "geometryInfo",
+        "expression": "window.__geom"
+      }
+    },
+    {
+      "name": "graph-errors-final",
+      "probe": {
+        "name": "errorsFinal",
+        "expression": "window.__errs.slice()"
+      },
+      "expect": []
+    }
+  ]
+}

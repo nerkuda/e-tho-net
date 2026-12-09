@@ -1,0 +1,126 @@
+{
+  "name": "0a8eef07-singles-structural",
+  "description": "Сценарий S3 для T2 (задача 0a8eef07): каждая типизированная связь встречается ровно один раз (2 линии с подписью стороны), 12 структурных потомков и структурный родитель HOME. Проверяется: одиночные связи — отдельные линии со стрелкой, структурные соседи — отдельными мыслями, шариков нет, веер без наложений, счётчик «Соседей» = 15. Прогон: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.0a8eef07-singles.scenario.json --scenario-seed client/scripts/ui-probe.0a8eef07-single-seed.mjs",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"].cloud') !== null"
+    },
+    {
+      "name": "open-thought",
+      "click": "[data-id=\"{{thoughtId}}\"].cloud"
+    },
+    {
+      "name": "thought-opened",
+      "waitFor": "document.querySelector('.editor-title-input')?.value === '{{seedTitle}}'"
+    },
+    {
+      "name": "open-graph-tab",
+      "eval": "(() => { const tab = Array.from(document.querySelectorAll('.editor-tab'))[5]; if (tab === undefined) return false; tab.click(); return true; })()"
+    },
+    {
+      "name": "graph-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.mini-node').length === 16 && document.querySelectorAll('.mini-graph-edge').length === 15"
+    },
+    {
+      "name": "graph-counts",
+      "probe": {
+        "name": "counts",
+        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, center: document.querySelectorAll('.mini-node-center').length, edges: document.querySelectorAll('.mini-graph-edge').length, arrows: document.querySelectorAll('.mini-graph-edge-arrow').length, labels: document.querySelectorAll('.mini-graph-edge-label').length, balls: document.querySelectorAll('.mini-graph-ball').length })"
+      },
+      "expect": {
+        "nodes": 16,
+        "center": 1,
+        "edges": 15,
+        "arrows": 15,
+        "labels": 2,
+        "balls": 0
+      }
+    },
+    {
+      "name": "graph-header",
+      "probe": {
+        "name": "header",
+        "expression": "(() => { const s = [...document.querySelectorAll('.mini-graph-header-stat')].map((e) => e.textContent); return { stats: s.length, neighbours: Number((s[0] || '').replace(/[^0-9]+/g, '')) }; })()"
+      },
+      "expect": {
+        "stats": 1,
+        "neighbours": 15
+      }
+    },
+    {
+      "name": "fan-collect",
+      "eval": "window.__fan = (() => { const svg = document.querySelector('.mini-graph-canvas'); const viewport = document.querySelector('.mini-graph-viewport'); const z = svg.__zoom; const t = z === undefined || z === null ? { k: 1, x: 0, y: 0 } : { k: z.k, x: z.x, y: z.y }; const nodePos = (el) => { const m = el.transform.baseVal.consolidate(); return m === null ? { x: 0, y: 0 } : { x: m.matrix.e, y: m.matrix.f }; }; const all = [...document.querySelectorAll('.mini-node[data-thought-id]')]; const center = document.querySelector('.mini-node-center'); const c = nodePos(center); const angles = []; const rects = []; let finite = 0; let minR = Infinity; let maxR = -Infinity; let outside = 0; const vw = viewport.clientWidth; const vh = viewport.clientHeight; for (const n of all) { if (n === center) continue; const p = nodePos(n); if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue; finite += 1; const r = Math.hypot(p.x - c.x, p.y - c.y); minR = Math.min(minR, r); maxR = Math.max(maxR, r); angles.push(Math.atan2(p.y - c.y, p.x - c.x)); const fo = n.querySelector('foreignObject'); const w = Number(fo.getAttribute('width')); const h = Number(fo.getAttribute('height')); const left = p.x - w / 2; const right = p.x + w / 2; const top = p.y - h / 2; const bottom = p.y + h / 2; rects.push([left, top, right, bottom]); const sl = t.x + t.k * left; const sr = t.x + t.k * right; const st = t.y + t.k * top; const sb = t.y + t.k * bottom; if (sl < -1 || st < -1 || sr > vw + 1 || sb > vh + 1) outside += 1; } let overlaps = 0; for (let i = 0; i < rects.length; i += 1) { for (let j = i + 1; j < rects.length; j += 1) { const a = rects[i]; const b = rects[j]; if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) overlaps += 1; } } angles.sort((a, b) => a - b); let duplicate = 0; let minGap = Infinity; for (let i = 1; i < angles.length; i += 1) { const g = angles[i] - angles[i - 1]; if (g < 1e-9) duplicate += 1; minGap = Math.min(minGap, g); } let edgeCount = 0; let nonRadial = 0; for (const line of document.querySelectorAll('.mini-graph-edge')) { const x1 = Number(line.getAttribute('x1')); const y1 = Number(line.getAttribute('y1')); const x2 = Number(line.getAttribute('x2')); const y2 = Number(line.getAttribute('y2')); const vx = x2 - x1; const vy = y2 - y1; const len = Math.hypot(vx, vy); if (len < 1e-9) { nonRadial += 1; continue; } const dist = Math.abs(vx * (c.y - y1) - vy * (c.x - x1)) / len; edgeCount += 1; if (dist > 0.01) nonRadial += 1; } return { k: t.k, outer: finite, outside, overlaps, duplicate, minGap, minR, maxR, sameRing: Math.abs(maxR - minR) <= 0.5, edgeCount, nonRadial, hidden: document.hidden }; })(); 'collected'"
+    },
+    {
+      "name": "fan-assert",
+      "probe": {
+        "name": "fan",
+        "expression": "({ outer: window.__fan.outer, uniqueAngles: window.__fan.duplicate === 0, outside: window.__fan.outside, overlaps: window.__fan.overlaps, sameRing: window.__fan.sameRing, nonRadial: window.__fan.nonRadial, edges: window.__fan.edgeCount, hidden: window.__fan.hidden })"
+      },
+      "expect": {
+        "outer": 15,
+        "uniqueAngles": true,
+        "outside": 0,
+        "overlaps": 0,
+        "sameRing": true,
+        "nonRadial": 0,
+        "edges": 15,
+        "hidden": false
+      }
+    },
+    {
+      "name": "fan-info",
+      "probe": {
+        "name": "fanInfo",
+        "expression": "window.__fan"
+      }
+    },
+    {
+      "name": "graph-errors-final",
+      "probe": {
+        "name": "errorsFinal",
+        "expression": "window.__errs.slice()"
+      },
+      "expect": []
+    }
+  ]
+}
