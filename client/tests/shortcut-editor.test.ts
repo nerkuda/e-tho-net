@@ -1559,6 +1559,49 @@ describe('shortcut-editor: клавиатура и фокус (54334971, реш�
       'у строки в умолчании только «Назначить»',
     );
   });
+
+  it('после назначения сочетания меню строки сразу предлагает «Сбросить» (круг 3)', async () => {
+    // Воспроизведение верификатора: Ctrl+F2 → ↓ → Shift+F10 → Enter (Назначить)
+    // → Ctrl+Shift+U → Enter → Shift+F10. Перерисовка списка заменяет объекты
+    // строк; каретка обязана указывать на свежую запись, иначе меню читает
+    // `entry.custom` устаревшего объекта и теряет пункт сброса до ухода
+    // каретки на другую строку.
+    openShortcutEditor();
+    const backdrop = editorBackdrop();
+    const input = searchOf(backdrop);
+    stubSettings('ok');
+
+    pressInSearch(input, 'ArrowDown');
+    pressInSearch(input, 'F10', false, true);
+    const firstMenu = menusOf().at(-1);
+    assert.ok(firstMenu !== undefined, 'меню строки открыто');
+    const record = firstMenu
+      .querySelectorAll('.menu-item')
+      .find((item) => item.textContent === t('shortcutEditor.record'));
+    assert.ok(record !== undefined, 'в меню есть «Назначить»');
+    record!.click();
+
+    const capture = captureDialogOf();
+    pressCaptured({ key: 'u', code: 'KeyU', ctrlKey: true, shiftKey: true });
+    await settle();
+    applyCapture(capture);
+    await settle();
+
+    assert.equal(
+      rowOf(backdrop, 'panel.jump.editor').dataset['custom'],
+      'true',
+      'строка стала пользовательской',
+    );
+
+    pressInSearch(input, 'F10', false, true);
+    const menu = menusOf().at(-1);
+    assert.ok(menu !== undefined, 'Shift+F10 сразу после назначения открыл меню');
+    assert.deepEqual(
+      menuLabelsOf(menu),
+      [t('shortcutEditor.record'), t('shortcutEditor.resetRow')],
+      'меню свежей строки содержит «Сбросить» без ухода каретки',
+    );
+  });
 });
 
 describe('shortcut-editor: запись сочетания (4a50cfcd, 858243b5, ревизия 2026-11-29)', () => {

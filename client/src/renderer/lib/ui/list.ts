@@ -795,10 +795,22 @@ export function createListNav<E>(
   return {
     refresh(): void {
       const entries = list();
-      if (current !== null && indexOf(entries, current) < 0) {
+      // Пересборка строк создаёт новые объекты: `current` обязан указывать на
+      // живой объект, иначе потребитель читает устаревшие поля (меню строки
+      // редактора сочетаний после назначения показывало один пункт по
+      // `entry.custom` старого объекта). Идентичность строки между
+      // перерисовками — `tokenOf`, по нему и находится свежая запись.
+      const previous = current;
+      const fresh =
+        previous === null
+          ? null
+          : (entries.find((entry) => adapter.tokenOf(entry) === adapter.tokenOf(previous)) ??
+            null);
+      if (previous !== null && fresh === null) {
         setCurrent(null);
       } else {
-        adapter.applyHighlight(current);
+        current = fresh;
+        adapter.applyHighlight(fresh);
         syncRovingTabStops();
       }
       const active = (ownerDocument?.activeElement ?? null) as HTMLElement | null;
