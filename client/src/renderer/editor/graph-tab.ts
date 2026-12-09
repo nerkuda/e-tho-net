@@ -19,6 +19,7 @@ import type { Link, ThoughtRef } from '@etn/shared';
 import { requireNetworkId } from '../app.js';
 import { div, el, errText } from '../lib/dom.js';
 import { etn } from '../lib/etn.js';
+import { store } from '../state.js';
 import { asRealtimeCause, onQueryInvalidated } from '../lib/live/index.js';
 import { queryKeys } from '../lib/live/query-keys.js';
 import {
@@ -34,9 +35,12 @@ import {
   flattenThoughtLinks,
   graphEventAffects,
   isLinkPropertyRow,
+  isLinkVisible,
+  isThoughtVisible,
   loadAllNeighbours,
   resolveAllInBatches,
   type GraphPropertyRow,
+  type GraphVisibility,
 } from './mini-graph-model.js';
 import { t } from '../lib/i18n.js';
 
@@ -44,6 +48,45 @@ import { t } from '../lib/i18n.js';
 const RESOLVE_BATCH = 100;
 /** Размер страницы `thoughts.neighborsPage` при полной загрузке соседей. */
 const NEIGHBOUR_PAGE = 200;
+
+/**
+ * Снимок сетевых настроек видимости — тот же источник, что у карты и
+ * «Структур»: срезы `store.state` (L3). Своё чтение настроек панель не
+ * заводит (задача 2028c5e8).
+ */
+function graphVisibility(): GraphVisibility {
+  return {
+    showInactive: store.state.showInactive,
+    showTrash: store.state.showTrash,
+  };
+}
+
+/** Подпись настроек видимости для дешёвого сравнения тиков store. */
+function visibilitySignature(): string {
+  return `${store.state.showInactive ? '1' : '0'}|${store.state.showTrash ? '1' : '0'}`;
+}
+
+let visibilityWired = false;
+let visibilitySeen = '';
+
+/**
+ * Смена сетевой настройки пересобирает открытый граф без перезапуска:
+ * `realtime-effects` и диалог настроек обновляют `store.state`, панель ловит
+ * изменение подписи и перечитывает данные тем же путём, что и live-события.
+ */
+function wireGraphVisibility(): void {
+  if (visibilityWired) return;
+  visibilityWired = true;
+  visibilitySeen = visibilitySignature();
+  store.subscribe(() => {
+    const next = visibilitySignature();
+    if (next === visibilitySeen) return;
+    visibilitySeen = next;
+    const state = current;
+    if (state === null) return;
+    scheduleReload(state);
+  });
+}
 
 /**
  * Состояние открытой панели «Граф» (одна на редактор): центр, снимок рёбер,
@@ -60,6 +103,13 @@ interface GraphPaneState {
    * активированное ребро не пересобрало бы панель (регрессия e4aa6cca).
    */
   inactiveLinkIds: Set<string>;
+  /**
+   * id связей, скрытых сетевыми настройками (неактивные при выключенной
+   * настройке неактуальных, помеченные при выключенной корзине, скрытый
+   * конец). Их активация/восстановление возвращает ребро на граф без смены
+   * концов — панель обязана пересобраться (задача 2028c5e8).
+   */
+  hiddenLinkIds: Set<string>;
   /**
    * id мыслей, события о которых касаются графа: все соседи снимка, включая
    * скрытых неактивных (их возврат в актуальность обязан пересобрать панель,
@@ -135,6 +185,7 @@ export function registerGraphTab(): void {
   registerTabContent('graph', buildGraphTab);
   if (wired) return;
   wired = true;
+  wireGraphVisibility();
   // Realtime-путь и свои мутации, погасившие focus-ключи (корзина, правка
   // свойств-связей, удаление цели из другой вкладки): событие шины решает по
   // снимку панели, касается ли оно графа, — посторонние правки не мигают.
@@ -168,6 +219,7 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
     ownerId: ctx.ownerId,
     linkIds: new Set(),
     inactiveLinkIds: new Set(),
+    hiddenLinkIds: new Set(),
     neighbourIds: new Set(),
     propertyIds: new Set(),
     focusBallKey: null,
@@ -251,12 +303,16 @@ async function buildGraphBody(
   root.style.minHeight = '0';
   state.linkIds.clear();
   state.inactiveLinkIds.clear();
+  state.hiddenLinkIds.clear();
   state.neighbourIds.clear();
   state.propertyIds.clear();
   if (ctx.thought === null) {
     root.append(el('p', 'muted', t('graphTab.graphUnavailableThoughtMoreZagruzhaetsya')));
     return root;
   }
+  // Сетевые настройки видимости — тот же снимок store, что у карты и
+  // «Структур» (L3): неактуальные и содержимое корзины (задача 2028c5e8).
+  const visibility = graphVisibility();
   // Параллельно: соседи (обе стороны до total), полный список связей мысли,
   // строки свойств карточки центра (имена шариков = `property_name`) и сама
   // мысль (уже есть в `ctx.thought`).
@@ -273,10 +329,10 @@ async function buildGraphBody(
       loadAllNeighbours(
         ctx.ownerId,
         (dir, offset, limit) =>
-          // `showInactive: true` — панель обязана ЗНАТЬ неактивных соседей:
-          // они не рисуются, но их возврат в актуальность приходит
-          // `thought.updated`, и без id в снимке событие отфильтровалось бы
-          // (S6, шаг 3). Фильтрацию отрисовки панель делает сама ниже.
+          // Полные флаги: панель обязана ЗНАТЬ неактивных и помеченных
+          // соседей — их возврат/восстановление приходят `thought.updated`, и
+          // без id в снимке событие отфильтровалось бы (S6). Что рисовать,
+          // решают сетевые настройки ниже (задача 2028c5e8).
           etn.thoughts.neighborsPage(
             networkId,
             ctx.ownerId,
@@ -287,21 +343,18 @@ async function buildGraphBody(
             undefined,
             undefined,
             true,
+            true,
           ),
         NEIGHBOUR_PAGE,
+        visibility.showInactive,
       ),
-      etn.links.listByThought(networkId, ctx.ownerId, true),
+      // Обе настройки читаются полностью: скрытое остаётся в снимке панели,
+      // чтобы восстановление/активация пересобрали граф без перезапуска.
+      etn.links.listByThought(networkId, ctx.ownerId, true, true),
       etn.properties.get(networkId, 'thought', ctx.ownerId),
     ]);
     neighbours.push(...loadedNeighbours);
     links = flattenThoughtLinks(grouped);
-    // Неактивная связь скрыта карточкой по умолчанию — в графе её нет.
-    // Отбрасываем такие рёбра сразу: иначе их конец попал бы в соседей и
-    // нарисовался бы нейтральной линией без ребра (ложный «структурный»).
-    const activeLinks = links.filter((link) => link.active === true);
-    // Неактивные рёбра остаются в снимке отдельным набором: их активация
-    // приходит `link.updated` без смены концов и должна вернуть ребро на граф.
-    const inactiveLinks = links.filter((link) => link.active !== true);
     for (const value of values) {
       if (!isLinkPropertyRow(value)) continue;
       propertyRows.push({
@@ -312,10 +365,12 @@ async function buildGraphBody(
         values: value.values.map((item) => ({ link_id: item.link_id })),
       });
     }
-    // Соседи по полному списку связей: ребро не должно остаться без пилюли,
+    // Соседи по ПОЛНОМУ списку связей: ребро не должно остаться без пилюли,
     // даже если страница соседей почему-то его не вернула (рассинхрон/корзина).
+    // Скрытые настройкой концы остаются в снимке событий, но в отрисовку не
+    // попадут ниже.
     const known = new Set(neighbours.map((item) => item.id));
-    for (const link of activeLinks) {
+    for (const link of links) {
       const otherId = link.source_id === ctx.ownerId ? link.target_id : link.source_id;
       if (otherId === ctx.ownerId || known.has(otherId)) continue;
       known.add(otherId);
@@ -326,10 +381,12 @@ async function buildGraphBody(
     // открытый граф. Пишет только актуальная сборка: устаревшая (её тело уже
     // не попадёт в DOM) не должна подменить снимок свежей.
     if (state.renderToken === token) {
-      for (const link of activeLinks) state.linkIds.add(link.id);
-      for (const link of inactiveLinks) state.inactiveLinkIds.add(link.id);
       for (const nb of neighbours) state.neighbourIds.add(nb.id);
       for (const row of propertyRows) state.propertyIds.add(row.property_id);
+      for (const link of links) {
+        if (link.active !== true) state.inactiveLinkIds.add(link.id);
+        if (!isLinkVisible(link, visibility)) state.hiddenLinkIds.add(link.id);
+      }
     }
   } catch (err) {
     root.append(el('p', 'muted', t('graphTab.notSucceededLoadGraph', errText(err))));
@@ -350,61 +407,69 @@ async function buildGraphBody(
   // редактора, поэтому после realtime-переименования из другого клиента
   // пересборка нарисовала бы старую подпись (замечание 1 круга 4).
   let centerRef: ThoughtRef = ctx.thought;
-  let graphRefs: ThoughtRef[] = neighbours.map((nb) => ({
-    id: nb.id,
-    title: nb.title,
-    type_id: null,
-    icon: null,
-    icon_kind: 'emoji' as const,
-    icon_attachment_id: null,
-    icon_color: null,
-    active: true,
-    marked_for_deletion: false,
-    fg_color: null,
-    bg_color: null,
-    font_bold: null,
-    font_italic: null,
-    font_underline: null,
-    font_strike: null,
-  }));
+  const graphRefs: ThoughtRef[] = [];
   try {
     const ids = [ctx.ownerId, ...neighbours.map((nb) => nb.id)];
     const resolved = await resolveAllInBatches(ids, RESOLVE_BATCH, (batch) =>
       etn.thoughts.resolve(networkId, [...batch]),
     );
     const byId = new Map(resolved.map((r) => [r.id, r]));
-    graphRefs = graphRefs.map((r) => byId.get(r.id) ?? r);
     centerRef = byId.get(ctx.ownerId) ?? centerRef;
-    // Неактивные мысли и их связи в мини-графе не показываются всегда:
-    // пунктир «show_inactive», как на карте, здесь не воспроизводится.
-    // Активный сосед мог быть скрыт страницей, но resolve вернул карточку с
-    // `active=false` — убираем и мысль, и её рёбра (центр остаётся: его
-    // редактируют).
-    const inactive = new Set(
-      resolved
-        .filter((item) => item.id !== ctx.ownerId && item.active !== true)
-        .map((item) => item.id),
+    // Фактический видимый набор: настройки сети + скрытые концы. Скрытая
+    // мысль не появляется, а ребро к ней не тянется; центр остаётся всегда —
+    // его редактируют (задача 2028c5e8).
+    const thoughtVisible = (id: string): boolean => {
+      if (id === ctx.ownerId) return true;
+      const ref = byId.get(id);
+      return ref !== undefined && isThoughtVisible(ref, visibility);
+    };
+    const visibleLinks = links.filter(
+      (link) =>
+        isLinkVisible(link, visibility) &&
+        thoughtVisible(link.source_id) &&
+        thoughtVisible(link.target_id),
     );
-    if (inactive.size > 0) {
-      graphRefs = graphRefs.filter((r) => !inactive.has(r.id));
-      links = links.filter(
-        (link) => !inactive.has(link.source_id) && !inactive.has(link.target_id),
-      );
-      // Из снимка событий неактивного соседа НЕ убираем: его возврат в
-      // актуальность приходит `thought.updated`, и без id в снимке панель
-      // отфильтровала бы событие — сосед не вернулся бы на граф до следующей
-      // посторонней пересборки (сценарий S6, шаг 3). На отрисовку снимок не
-      // влияет: `graphRefs`/`links` уже отфильтрованы выше.
-      // Соседи пришли с `showInactive: true`, поэтому единственный сосед,
-      // скрытый из-за неактивности, — это не пустой граф, а отсутствие
-      // видимых соседей: показываем то же явное пустое состояние.
-      if (graphRefs.length === 0) {
-        root.append(el('p', 'muted', t('graphTab.uThoughtNoPryamyhLinks')));
-        return root;
+    const visibleLinkIds = new Set(visibleLinks.map((link) => link.id));
+    // Связь, скрытая из-за конца, тоже в снимке событий: восстановление
+    // мысли вернёт ребро на граф (S6, шаг 3).
+    if (state.renderToken === token) {
+      for (const link of visibleLinks) state.linkIds.add(link.id);
+      for (const link of links) {
+        if (!visibleLinkIds.has(link.id)) state.hiddenLinkIds.add(link.id);
       }
     }
+    const visibleNeighbourIds = new Set<string>();
+    for (const link of visibleLinks) {
+      const otherId = link.source_id === ctx.ownerId ? link.target_id : link.source_id;
+      if (otherId !== ctx.ownerId) visibleNeighbourIds.add(otherId);
+    }
+    // Порядок пилюль — порядок страницы соседей. Мысль без видимой связи не
+    // рисуется: иначе осталась бы пилюля без ребра (блокер круга 3).
+    const seen = new Set<string>();
+    for (const nb of neighbours) {
+      if (!visibleNeighbourIds.has(nb.id) || seen.has(nb.id)) continue;
+      const ref = byId.get(nb.id);
+      if (ref === undefined) continue;
+      seen.add(nb.id);
+      graphRefs.push(ref);
+    }
+    // Страховка на рассинхрон страницы и списка связей: видимый конец ребра
+    // не теряется, даже если страница соседей его не вернула.
+    for (const id of visibleNeighbourIds) {
+      if (seen.has(id)) continue;
+      const ref = byId.get(id);
+      if (ref === undefined) continue;
+      seen.add(id);
+      graphRefs.push(ref);
+    }
+    links = visibleLinks;
   } catch (err) {
     root.append(el('p', 'muted', t('graphTab.notSucceededLoadGraph', errText(err))));
+    return root;
+  }
+
+  if (graphRefs.length === 0) {
+    root.append(el('p', 'muted', t('graphTab.uThoughtNoPryamyhLinks')));
     return root;
   }
 
@@ -414,6 +479,7 @@ async function buildGraphBody(
       neighbours: graphRefs,
       links,
       propertyRows,
+      visibility,
       collapsedKeys: collapsedKeysFor(ctx.ownerId),
       onToggleBall: (groupKey, collapsed) => {
         // Свёрнутость — состояние вкладки, не данные: набор живёт по ownerId

@@ -468,6 +468,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         order?: import('@etn/shared').SortOrder,
         linkFilter?: LinkTypeFilterInput,
         showInactive?: boolean,
+        showTrash?: boolean,
       ) =>
         requireRest(deps).getNeighborsPage(networkId, id, {
           dir,
@@ -477,6 +478,7 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
           order,
           linkFilter,
           show_inactive: showInactive,
+          show_trash: showTrash,
         }),
     ),
   );
@@ -810,8 +812,14 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
   );
   handlers.set(
     'links.listByThought',
-    bind((networkId: string, thoughtId: string, showInactive?: boolean) =>
-      requireRest(deps).listLinksByThought(networkId, thoughtId, showInactive),
+    bind(
+      (
+        networkId: string,
+        thoughtId: string,
+        showInactive?: boolean,
+        showTrash?: boolean,
+      ) =>
+        requireRest(deps).listLinksByThought(networkId, thoughtId, showInactive, showTrash),
     ),
   );
   handlers.set(

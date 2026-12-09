@@ -107,8 +107,10 @@ import {
   isTrashedEdge,
   orientLink,
   resolveEdgeVisual,
+  resolveGraphVisibility,
   type EdgeVisual,
   type GraphPropertyRow,
+  type GraphVisibility,
   type MiniGraphGroup,
 } from './mini-graph-model.js';
 import { t } from '../lib/i18n.js';
@@ -186,6 +188,12 @@ export interface MiniGraphOptions {
   fillHeight?: boolean;
   /** Восстановить зум/панораму и стартовые позиции узлов после пересборки. */
   view?: MiniGraphView;
+  /**
+   * Видимость неактуальных и корзины по сетевым настройкам. Панель передаёт
+   * снимок `store.state` того же момента, что и фильтрацию соседей/связей;
+   * без опции берутся текущие настройки store.
+   */
+  visibility?: GraphVisibility;
 }
 
 /** Узел веера: пилюля-облачко или шарик-группа в мировых координатах. */
@@ -321,13 +329,27 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
 
   // Модель шариков: группы по строкам свойств карточки центра, счётчики и
   // инвариант покрытия рёбер. Пределов наглядности нет — все соседи и все
-  // связи идут в отрисовку; шарики используют те же группы.
+  // связи идут в отрисовку; шарики используют те же группы. Невидимое по
+  // сетевым настройкам отсекает модель (задача 2028c5e8) — панель передаёт
+  // тот же снимок настроек, по которому фильтровала данные.
+  const visibility = resolveGraphVisibility(
+    opts.visibility ?? {
+      showInactive: store.state.showInactive,
+      showTrash: store.state.showTrash,
+    },
+  );
   const model = buildMiniGraphModel({
     centerId: center.id,
     properties: opts.propertyRows,
-    neighbours: opts.neighbours.map((nb) => ({ id: nb.id, title: nb.title })),
+    neighbours: opts.neighbours.map((nb) => ({
+      id: nb.id,
+      title: nb.title,
+      active: nb.active,
+      marked_for_deletion: nb.marked_for_deletion,
+    })),
     links: opts.links,
     linkTypes: store.state.linkTypes,
+    visibility,
     collapsed: opts.collapsedKeys,
   });
   const groupByKey = new Map(model.groups.map((group) => [group.key, group]));

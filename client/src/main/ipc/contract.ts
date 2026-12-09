@@ -754,6 +754,8 @@ export interface EtnApi {
       linkFilter?: LinkTypeFilterInput,
       /** Показать и неактивных соседей (панель «Граф» фильтрует их сама). */
       showInactive?: boolean,
+      /** Показать и содержимое корзины (панель «Граф» фильтрует его сама). */
+      showTrash?: boolean,
     ): Promise<import('@etn/shared').NeighborPage>;
     batch(networkId: string, input: ThoughtBatchInput): Promise<ThoughtBatchResult>;
     /**
@@ -960,11 +962,15 @@ export interface EtnApi {
       expectedVersion: number,
     ): Promise<Link>;
     /** `showInactive` — передать `preferences.show_inactive` (сервер иначе
-     *  фильтрует неактуальные связи/мысли, 03-server-api.md §7.2). */
+     *  фильтрует неактуальные связи/мысли, 03-server-api.md §7.2).
+     *  `showTrash` — передать `preferences.show_trash`: панель «Граф» читает
+     *  содержимое корзины полностью и фильтрует его настройкой сама
+     *  (задача 2028c5e8). */
     listByThought(
       networkId: string,
       thoughtId: string,
       showInactive?: boolean,
+      showTrash?: boolean,
     ): Promise<ThoughtLinksGrouped>;
     /** `POST /links/deletion-check-batch` (S13, 03-server-api.md §6.5a). */
     deletionCheck(

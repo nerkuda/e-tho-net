@@ -1591,6 +1591,7 @@ export class RestClient {
       type_id?: string[];
       linkFilter?: import('@etn/shared').LinkTypeFilterInput;
       show_inactive?: boolean;
+      show_trash?: boolean;
     },
   ): Promise<ResponseEnvelope<import('@etn/shared').FocusNeighbor[]>> {
     const q: QueryRecord = {};
@@ -1602,6 +1603,7 @@ export class RestClient {
       if (query.offset !== undefined) q['offset'] = query.offset;
       if (query.type_id !== undefined) q['type_id'] = query.type_id;
       if (query.show_inactive !== undefined) q['show_inactive'] = query.show_inactive;
+      if (query.show_trash !== undefined) q['show_trash'] = query.show_trash;
       if (query.linkFilter !== undefined) {
         if (query.linkFilter.type_ids !== undefined) q['link_type_id'] = query.linkFilter.type_ids;
         if (query.linkFilter.include_structural !== undefined) {
@@ -1636,6 +1638,8 @@ export class RestClient {
       linkFilter?: import('@etn/shared').LinkTypeFilterInput;
       /** `show_inactive` — панель «Граф» сама скрывает неактивных из отрисовки. */
       show_inactive?: boolean;
+      /** `show_trash` — панель «Граф» сама скрывает корзину по настройке. */
+      show_trash?: boolean;
     },
   ): Promise<import('@etn/shared').NeighborPage> {
     const { data: items, meta } = await this.getNeighborsEnvelope(networkId, id, query);
@@ -1757,6 +1761,7 @@ export class RestClient {
     networkId: string,
     thoughtId: string,
     showInactive?: boolean,
+    showTrash?: boolean,
   ): Promise<import('@etn/shared').ThoughtLinksGrouped> {
     return this.request(
       'GET',
@@ -1765,6 +1770,7 @@ export class RestClient {
         query: {
           group: 'type',
           ...(showInactive === undefined ? {} : { show_inactive: showInactive }),
+          ...(showTrash === undefined ? {} : { show_trash: showTrash }),
         },
       },
     );

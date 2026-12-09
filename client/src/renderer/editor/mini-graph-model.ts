@@ -181,6 +181,53 @@ export function neutralEdgeVisual(): EdgeVisual {
 export type GraphSide = 'out' | 'in';
 
 /**
+ * Видимость мыслей и связей на графе по сетевым настройкам L3:
+ * «Показывать неактуальные мысли и связи в этой сети» (`showInactive`) и
+ * «Показывать содержимое корзины в этой сети» (`showTrash`). Тот же источник,
+ * что у карты и «Структур», — срезы `store.state` (задача 2028c5e8).
+ */
+export interface GraphVisibility {
+  showInactive: boolean;
+  showTrash: boolean;
+}
+
+/** Умолчания клиента: неактуальные скрыты, корзина показана (`state.ts`). */
+export const GRAPH_VISIBILITY_DEFAULTS: GraphVisibility = {
+  showInactive: false,
+  showTrash: true,
+};
+
+/** Дополнить частичные настройки умолчаниями клиента. */
+export function resolveGraphVisibility(
+  visibility?: Partial<GraphVisibility>,
+): GraphVisibility {
+  return { ...GRAPH_VISIBILITY_DEFAULTS, ...(visibility ?? {}) };
+}
+
+/**
+ * Мысль видна на графе по настройкам сети. Центр графа вызывающий не
+ * фильтрует: его редактируют независимо от настроек. Неизвестная активность
+ * (`undefined`) считается актуальной — так приходят лёгкие ссылки соседей.
+ */
+export function isThoughtVisible(
+  thought: { active?: boolean | null; marked_for_deletion?: boolean | null },
+  visibility: GraphVisibility,
+): boolean {
+  return (
+    (visibility.showInactive || thought.active !== false) &&
+    (visibility.showTrash || thought.marked_for_deletion !== true)
+  );
+}
+
+/** Связь видна на графе по настройкам сети. */
+export function isLinkVisible(link: Link, visibility: GraphVisibility): boolean {
+  return (
+    (visibility.showInactive || link.active === true) &&
+    (visibility.showTrash || link.marked_for_deletion !== true)
+  );
+}
+
+/**
  * Строка свойства-связи карточки центра — подмножество `LinkPropertyValues`
  * (`GET /thoughts/:id/properties`). Берём только поля, от которых зависит
  * группировка; `values[].link_id` связывает живое ребро со строкой.
@@ -199,10 +246,14 @@ export interface GraphNeighbour {
   title?: string;
   /**
    * Ребро между центром и соседом активно. `false` — строка пришла из
-   * `show_inactive`-выборки, но ребра на графе нет: мини-граф всегда скрывает
-   * неактивные связи (продуктовое умолчание до ответа заказчика по настройке).
+   * `show_inactive`-выборки: при выключенной настройке «Показывать
+   * неактуальные» мини-граф её скрывает (задача 2028c5e8).
    */
   link_active?: boolean;
+  /** Актуальность мысли-соседа — фильтр по той же настройке. */
+  active?: boolean;
+  /** Мысль помечена на удаление — фильтр по настройке корзины. */
+  marked_for_deletion?: boolean;
 }
 
 /** Сосед для мини-графа: id и гарантированная подпись. */
@@ -293,10 +344,15 @@ export interface MiniGraphInput {
   properties: readonly GraphPropertyRow[];
   /** Соседи из `thoughts.neighborsPage` (родители + потомки, без дублей). */
   neighbours: readonly GraphNeighbour[];
-  /** Все связи мысли из `links.listByThought`; неактивные модель отбрасывает. */
+  /** Все связи мысли из `links.listByThought`; невидимые по настройкам модель отбрасывает. */
   links: readonly Link[];
   /** Типы связей — для fallback-подписей. */
   linkTypes: readonly LinkType[];
+  /**
+   * Видимость по сетевым настройкам (L3). Не задано — умолчания клиента:
+   * неактуальные скрыты, содержимое корзины показано.
+   */
+  visibility?: GraphVisibility;
   /** Ключи свёрнутых шариков (в памяти вкладки по владельцу). */
   collapsed?: ReadonlySet<string>;
 }
@@ -431,14 +487,15 @@ function draftOf(
  */
 export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
   const centerId = input.centerId;
+  const visibility = resolveGraphVisibility(input.visibility);
   const typeById = new Map(input.linkTypes.map((type) => [type.id, type]));
-  // Неактивные связи исключаются, как карточка скрывает их по умолчанию
-  // (уточнение круга 2). Рёбра из корзины остаются: граф показывает их с
-  // меткой корзины, но в `liveLinks` они не входят.
+  // Невидимые по настройкам сети связи исключаются так же, как их прячет
+  // карточка: неактивные — при выключенной настройке неактуальных, помеченные
+  // на удаление — при выключенной настройке корзины (задача 2028c5e8).
   const incident = input.links.filter(
     (link) =>
-      link.active === true &&
-      (link.source_id === centerId || link.target_id === centerId),
+      (link.source_id === centerId || link.target_id === centerId) &&
+      isLinkVisible(link, visibility),
   );
   const byLinkId = new Map(incident.map((link) => [link.id, link]));
   // Строки карточки приходят уже проверенными `isLinkPropertyRow` (graph-tab):
@@ -458,11 +515,12 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
     }
   });
 
-  // 2. Рёбра из корзины не приходят в значениях свойства (сервер отдаёт только
-  // active = 1 AND marked_for_deletion = 0), но граф их показывает. Достаиваем
-  // их к строке по уникальной паре (тип связи, сторона) — так метка корзины
-  // остаётся у своего свойства и может попасть в шарик. Неактивные рёбра сюда
-  // не доходят: `incident` их уже отбросил, как карточка скрывает по умолчанию.
+  // 2. Связи из корзины и неактивные связи не приходят в значениях свойства
+  // (сервер отдаёт только active = 1 AND marked_for_deletion = 0), но при
+  // включённой настройке граф их показывает. Достаиваем их к строке по
+  // уникальной паре (тип связи, сторона) — так метка корзины и неактивная
+  // линия остаются у своего свойства и могут попасть в шарик. Скрытые
+  // настройкой связи сюда не доходят: `incident` их уже отбросил.
   const rowByPair = new Map<string, number>();
   rows.forEach((row, index) => {
     const key = pairKey(row.link_type_id, row.direction);
@@ -631,7 +689,15 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
   // соседей), «Скрыто мыслей» — уникальные мысли, скрытые свёрнутыми шариками.
   const neighbourIds = new Set<string>();
   for (const neighbour of input.neighbours) {
-    if (neighbour.id !== centerId) neighbourIds.add(neighbour.id);
+    if (neighbour.id === centerId) continue;
+    // Соседи приходят и скрытыми настройкой (страница читается с полными
+    // флагами): в фактический видимый набор они не входят (2028c5e8).
+    if (!isThoughtVisible(neighbour, visibility)) continue;
+    // Строка, достижимая только по неактивной связи, — не видимый сосед при
+    // выключенной настройке неактуальных (`loadAllNeighbours` такие строки
+    // отбрасывает; модель не полагается на это и считает сама).
+    if (neighbour.link_active === false && !visibility.showInactive) continue;
+    neighbourIds.add(neighbour.id);
   }
   for (const link of incident) neighbourIds.add(otherThoughtId(link, centerId));
 
@@ -725,12 +791,13 @@ export async function collectAllPages<T>(
 
 /**
  * Все прямые соседи мысли для мини-графа: обе зоны (`parents`/`children`)
- * страницами до `total`, без самого центра, без дублей между зонами и без
- * строк с `link_active: false`. Скрытие неактивного ребра — продуктовое
- * умолчание мини-графа: страница соседей при включённой настройке
- * «показывать неактивное» вернула бы такой конец, и на графе осталась бы
- * пилюля без ребра (блокер круга 3). Дубль учитывается по зонам: неактивная
- * строка одной зоны не скрывает активного соседа из другой.
+ * страницами до `total`, без самого центра и без дублей между зонами.
+ * `includeInactiveLinks` — настройка «Показывать неактуальные мысли и связи»:
+ * при выключенной строки `link_active: false` (конец неактивного ребра)
+ * скрываются — иначе на графе осталась бы пилюля без видимой линии (блокер
+ * круга 3). Дубль учитывается по зонам: неактивная строка одной зоны не
+ * скрывает активного соседа из другой. Содержимое корзины фильтрует
+ * вызывающий по карточкам резолва: строка соседа не несёт пометки мысли.
  */
 export async function loadAllNeighbours(
   ownerId: string,
@@ -740,6 +807,7 @@ export async function loadAllNeighbours(
     limit: number,
   ) => Promise<GraphPage<GraphNeighbour>>,
   limit = 200,
+  includeInactiveLinks = false,
 ): Promise<GraphNeighbourRef[]> {
   const byId = new Map<string, string>();
   for (const dir of ['parents', 'children'] as const) {
@@ -748,7 +816,8 @@ export async function loadAllNeighbours(
       limit,
     );
     for (const item of items) {
-      if (item.id === ownerId || item.link_active === false) continue;
+      if (item.id === ownerId) continue;
+      if (item.link_active === false && !includeInactiveLinks) continue;
       if (byId.has(item.id)) continue;
       byId.set(item.id, item.title ?? '');
     }
@@ -874,6 +943,13 @@ export interface GraphEventContext {
    * следующего события (регрессия e4aa6cca, блокер круга 3).
    */
   inactiveLinkIds?: ReadonlySet<string>;
+  /**
+   * id связей, скрытых настройками (неактивные при выключенной настройке
+   * неактуальных, помеченные при выключенной корзине, скрытый конец). Их
+   * активация/восстановление возвращает ребро на граф без смены концов и
+   * обязана пересобрать панель (задача 2028c5e8).
+   */
+  hiddenLinkIds?: ReadonlySet<string>;
   /** id свойств-связей карточки центра (фильтр `property-registry.*`). */
   propertyIds?: ReadonlySet<string>;
 }
@@ -932,6 +1008,16 @@ export function graphEventAffects(
         // в `inactiveLinkIds`, и без этой ветки ребро не вернулось бы на граф.
         if (patch === null) return false;
         if (patch['source_id'] === context.ownerId || patch['target_id'] === context.ownerId) {
+          return true;
+        }
+        // Связь скрыта настройкой: её восстановление из корзины или
+        // активация меняет видимое поле и возвращает ребро на граф без смены
+        // концов. Пересобираем на любую видимую правку скрытой связи —
+        // безопаснее, чем пропустить появление (задача 2028c5e8).
+        if (
+          context.hiddenLinkIds?.has(id) === true &&
+          GRAPH_LINK_FIELDS.some((field) => field in patch)
+        ) {
           return true;
         }
         return patch['active'] === true && context.inactiveLinkIds?.has(id) === true;
