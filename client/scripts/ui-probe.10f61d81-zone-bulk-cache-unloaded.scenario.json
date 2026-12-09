@@ -1,0 +1,194 @@
+{
+  "name": "10f61d81-zone-bulk-cache-unloaded",
+  "description": "GUI-стенд задачи 10f61d81 (блокер круга 3 проверки b9752fca, версия 0.17.2). Фикстура `ui-probe.10f61d81-zone-bulk-cache-unloaded-seed.mjs`: small-зоны задачи, тип «ZB cache type» со 120 мыслями и внетиповой отбор «ZB cache type view» (type eq <typeId>) — первая страница прогона (100) загружена, вторая (20) остаётся недогруженной. Проверки: (1) «Добавить все» в отборе собирает все 120 строк и гасит пункт; (2) снаружи одна мысль выведена из типа, внешняя введена — замена на НЕДОГРУЖЕННОЙ странице, total остаётся 120, первая страница не меняется; (3) фоновый прогон отбора отработал (`views.run`), и событие состава отбора сбросило кэш ДО его результата: «Добавить все» снова доступен ([false,false]), «Удалить все» доступен, выделение прежнее (120). Если пункт остался погашен ([true,false]) — кэш пережил смену состава на недогруженной странице (регресс блокера круга 3). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-cache-unloaded.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-cache-unloaded-seed.mjs",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-seeded-thought",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "small-zones-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.zone-parents .cloud').length === {{parents}} && document.querySelectorAll('.zone-children .cloud').length === {{children}} && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === String({{children}})"
+    },
+    {
+      "name": "view-button-visible",
+      "timeout": 60000,
+      "waitFor": "[...document.querySelectorAll('.canvas-filter-strip-btn')].some((e) => (e.textContent || '').trim() === '{{cacheViewName}}')"
+    },
+    {
+      "name": "click-cache-view",
+      "eval": "(() => { const btn = [...document.querySelectorAll('.canvas-filter-strip-btn')].find((e) => (e.textContent || '').trim() === '{{cacheViewName}}'); if (btn === undefined) return 'no-btn'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "view-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.zone-children')?.dataset.viewResult === 'normal' && document.querySelectorAll('.zone-children .cloud').length > 0 && document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent === '120'"
+    },
+    {
+      "name": "menu-before-add",
+      "probe": {
+        "name": "menuBeforeAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { rows: rows.length, sortIndex, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "rows": 4,
+        "sortIndex": 3,
+        "disabled": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "click-add-all-view",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "all-selected",
+      "timeout": 90000,
+      "waitFor": "document.querySelectorAll('[data-selection-id]').length === 120"
+    },
+    {
+      "name": "menu-after-add",
+      "probe": {
+        "name": "menuAfterAdd",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), selection: document.querySelectorAll('[data-selection-id]').length }; })()"
+      },
+      "expect": {
+        "disabled": [
+          true,
+          false
+        ],
+        "selection": 120
+      }
+    },
+    {
+      "name": "close-menu",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "api-page2-member-out",
+      "api": {
+        "name": "page2MemberOut",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{cachePage2MemberId}}",
+        "body": {
+          "type_id": null
+        }
+      }
+    },
+    {
+      "name": "api-outside-in",
+      "api": {
+        "name": "outsideIn",
+        "method": "PATCH",
+        "path": "/networks/{{networkId}}/thoughts/{{cacheOutsideId}}",
+        "body": {
+          "type_id": "{{cacheTypeId}}"
+        }
+      }
+    },
+    {
+      "name": "api-outside-type-after",
+      "api": {
+        "name": "outsideTypeAfter",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{cacheOutsideId}}",
+        "expression": "data.type_id"
+      },
+      "expect": "{{cacheTypeId}}"
+    },
+    {
+      "name": "api-page2-member-type-after",
+      "api": {
+        "name": "page2MemberTypeAfter",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{cachePage2MemberId}}",
+        "expression": "data.type_id"
+      },
+      "expect": null
+    },
+    {
+      "name": "api-view-page2-after",
+      "api": {
+        "name": "viewPage2After",
+        "method": "POST",
+        "path": "/networks/{{networkId}}/thoughts/{{thoughtId}}/views/{{cacheViewName}}/run",
+        "body": {
+          "limit": 100,
+          "offset": 100
+        },
+        "expression": "({ count: data.length, outside: data.some((row) => row.id === '{{cacheOutsideId}}'), removed: data.some((row) => row.id === '{{cachePage2MemberId}}') })"
+      },
+      "expect": {
+        "count": 20,
+        "outside": true,
+        "removed": false
+      }
+    },
+    {
+      "name": "wait-background-settle",
+      "probe": {
+        "name": "waitBackgroundSettle",
+        "expression": "(async () => { await new Promise((r) => setTimeout(r, 1200)); return { selection: document.querySelectorAll('[data-selection-id]').length, total: document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? null, errors: window.__errs }; })()"
+      },
+      "expect": {
+        "selection": 120,
+        "total": "120",
+        "errors": []
+      }
+    },
+    {
+      "name": "menu-after-unloaded-change",
+      "probe": {
+        "name": "menuAfterUnloadedChange",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-children'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')), selection: document.querySelectorAll('[data-selection-id]').length, total: document.querySelector('.zone-count[data-dir=\"children\"]')?.textContent ?? null, errors: window.__errs }; })()"
+      },
+      "expect": {
+        "disabled": [
+          false,
+          false
+        ],
+        "selection": 120,
+        "total": "120",
+        "errors": []
+      }
+    }
+  ]
+}
