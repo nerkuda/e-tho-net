@@ -10,9 +10,11 @@
  *  1. строка поиска и панель результатов — ДЕТИ контейнера холста
  *     (`canvasHost.prepend/append` после `mountCanvas`), а не корня рабочей
  *     области; поле — у левого края, воронка — у правого;
- *  2. поле: `width: max(50ch, 30%)` — не более 30 % ширины холста и не менее
- *     ширины 50 символов, при конфликте приоритет у минимума; строка
- *     `flex-wrap`, чтобы воронка уходила под поле, а не обрезалась;
+ *  2. поле: ширина `max(50ch, 30%)` — не более 30 % ширины холста и не менее
+ *     ширины 50 символов, при конфликте приоритет у минимума; носитель ширины —
+ *     обёртка крестика очистки (`ui-clearable`, задача 5e4b3ddb), само поле
+ *     заполняет её на 100 %; строка `flex-wrap`, чтобы воронка уходила под
+ *     поле, а не обрезалась;
  *  3. панель: `left: 0; right: 0` — по ширине холста; прежнего `right: 10%`
  *     нет; `positionPanel` ставит только `top`;
  *  4. цель входа панели `workspace.search` — ПОЛЕ (`firstFocusable`), а не
@@ -26,8 +28,10 @@
  *  6. клавиатура холста (`canvas/kbd-nav.ts`) не перехватывает `mousedown`,
  *     `focusin` и вход F6 внутри `.search-row`/`.search-panel`.
  *
- * SAM-проверка: фикстура с прежним `right: 10%` обязана краснеть (см. блок
- * «мутация»); сторож входит в обычный прогон `npm -w @etn/client test`.
+ * SAM-проверка: фикстуры с прежним `right: 10%` и с поломанными width-правилами
+ * поля (поле растянуто, ширина не `max(50ch, 30%)`, поле не заполняет обёртку,
+ * правила нет) обязаны краснеть — блоки «мутация»; сторож входит в обычный
+ * прогон `npm -w @etn/client test`.
  */
 
 import assert from 'node:assert/strict';
@@ -76,6 +80,30 @@ function panelWidthViolations(css: string): string[] {
   return out;
 }
 
+/**
+ * Нарушения ширины поля поиска (задача 5e4b3ddb): ширину `max(50ch, 30%)`
+ * держит обёртка крестика очистки (`ui-clearable`), а поле заполняет её
+ * (`width: 100%`). Пустое правило — тоже нарушение: без него проверка на
+ * отсутствующий селектор молча проходила бы.
+ */
+function fieldWidthViolations(css: string): string[] {
+  const out: string[] = [];
+  const field = norm(ruleBody(css, '.search-row .ui-clearable') ?? '');
+  if (field === '') out.push('нет правила .search-row .ui-clearable');
+  else {
+    if (!/width:\s*max\(\s*50ch\s*,\s*30%\s*\)/.test(field)) {
+      out.push('ширина поля не max(50ch, 30%)');
+    }
+    if (/(^|;)\s*flex:\s*1(;|$)/.test(field)) out.push('поле растягивается на всю строку (flex: 1)');
+  }
+  const input = norm(ruleBody(css, '.search-row .search-input') ?? '');
+  if (input === '') out.push('нет правила .search-row .search-input');
+  else if (!/(^|;)\s*width:\s*100%(;|$)/.test(input)) {
+    out.push('поле не заполняет обёртку (width: 100%)');
+  }
+  return out;
+}
+
 describe('сторожа раскладки строки поиска карты (4c1d1fa6)', () => {
   it('поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', () => {
     const layout = read(path.join('styles', 'layout.css'));
@@ -83,18 +111,7 @@ describe('сторожа раскладки строки поиска карты
     assert.ok(row.includes('flex-wrap: wrap'), 'строка обязана переносить воронку на узком холсте');
     // Крестик очистки (задача 5e4b3ddb) приходит из фасада поля: flex-ребёнком
     // строки стала обёртка `ui-clearable`, поэтому ширину поля держит она.
-    const field = norm(ruleBody(layout, '.search-row .ui-clearable') ?? '');
-    assert.match(
-      field,
-      /width:\s*max\(\s*50ch\s*,\s*30%\s*\)/,
-      'ширина поля: max(50ch, 30%) — минимум 50 символов приоритетнее потолка 30 %',
-    );
-    assert.ok(
-      !/(^|;)\s*flex:\s*1(;|$)/.test(field),
-      'поле не растягивается на всю строку (прежний flex: 1)',
-    );
-    const input = norm(ruleBody(layout, '.search-row .search-input') ?? '');
-    assert.ok(input.includes('width: 100%'), 'поле заполняет обёртку с крестиком очистки');
+    assert.deepEqual(fieldWidthViolations(layout), []);
     const funnel = norm(ruleBody(layout, '.search-row .search-row-filter') ?? '');
     assert.ok(funnel.includes('margin-left: auto'), 'воронка прижата к правому краю холста');
   });
@@ -186,5 +203,49 @@ describe('сторожа раскладки строки поиска карты
       'нет right: 0',
       'вернулся right: 10%',
     ]);
+  });
+
+  // Самопроверка width-правил поля (5e4b3ddb, стандарт f36a5207): на каждое
+  // правило — красная фикстура и чистый контроль; пустое правило тоже красное,
+  // иначе удаление селектора не отличалось бы от «правило не требовалось».
+  const widthCases: Array<{ name: string; css: string; violations: string[] }> = [
+    {
+      name: 'чистый контроль: правило поля и поле в обёртке',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; }',
+      violations: [],
+    },
+    {
+      name: 'поле растянуто на всю строку (flex: 1)',
+      css: '.search-row .ui-clearable { flex: 1; width: max(50ch, 30%); } .search-row .search-input { width: 100%; }',
+      violations: ['поле растягивается на всю строку (flex: 1)'],
+    },
+    {
+      name: 'ширина поля не max(50ch, 30%)',
+      css: '.search-row .ui-clearable { width: 20%; } .search-row .search-input { width: 100%; }',
+      violations: ['ширина поля не max(50ch, 30%)'],
+    },
+    {
+      name: 'поле не заполняет обёртку',
+      css: '.search-row .ui-clearable { width: max(50ch, 30%); } .search-row .search-input { width: 50%; }',
+      violations: ['поле не заполняет обёртку (width: 100%)'],
+    },
+    {
+      name: 'правила обёртки нет — красный, а не «вакуумно чисто»',
+      css: '.search-row .search-input { width: 100%; }',
+      violations: ['нет правила .search-row .ui-clearable'],
+    },
+    {
+      name: 'правила поля нет — красный',
+      css: '.search-row .ui-clearable { width: max(50ch, 30%); }',
+      violations: ['нет правила .search-row .search-input'],
+    },
+  ];
+
+  it('мутации width-правил поля: каждый кейс краснеет или чист по фикстуре', () => {
+    for (const item of widthCases) {
+      assert.deepEqual(fieldWidthViolations(item.css), item.violations, item.name);
+    }
   });
 });
