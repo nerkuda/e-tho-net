@@ -81,16 +81,20 @@ describe('сторожа раскладки строки поиска карты
     const layout = read(path.join('styles', 'layout.css'));
     const row = norm(ruleBody(layout, '.search-row') ?? '');
     assert.ok(row.includes('flex-wrap: wrap'), 'строка обязана переносить воронку на узком холсте');
-    const input = norm(ruleBody(layout, '.search-row .search-input') ?? '');
+    // Крестик очистки (задача 5e4b3ddb) приходит из фасада поля: flex-ребёнком
+    // строки стала обёртка `ui-clearable`, поэтому ширину поля держит она.
+    const field = norm(ruleBody(layout, '.search-row .ui-clearable') ?? '');
     assert.match(
-      input,
+      field,
       /width:\s*max\(\s*50ch\s*,\s*30%\s*\)/,
       'ширина поля: max(50ch, 30%) — минимум 50 символов приоритетнее потолка 30 %',
     );
     assert.ok(
-      !/(^|;)\s*flex:\s*1(;|$)/.test(input),
+      !/(^|;)\s*flex:\s*1(;|$)/.test(field),
       'поле не растягивается на всю строку (прежний flex: 1)',
     );
+    const input = norm(ruleBody(layout, '.search-row .search-input') ?? '');
+    assert.ok(input.includes('width: 100%'), 'поле заполняет обёртку с крестиком очистки');
     const funnel = norm(ruleBody(layout, '.search-row .search-row-filter') ?? '');
     assert.ok(funnel.includes('margin-left: auto'), 'воронка прижата к правому краю холста');
   });
