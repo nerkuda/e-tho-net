@@ -232,12 +232,27 @@
       "click": ".mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball"
     },
     {
+      "name": "expanded-b",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'false' && document.querySelectorAll('.mini-graph-edge').length === 16"
+    },
+    {
       "name": "expand-c",
       "click": ".mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball"
     },
     {
+      "name": "expanded-c",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'false' && document.querySelectorAll('.mini-graph-edge').length === 18"
+    },
+    {
       "name": "expand-e",
       "click": ".mini-ball[data-ball-key=\"{{ballNodeE}}\"] .mini-graph-ball"
+    },
+    {
+      "name": "expanded-e",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeE}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'false' && document.querySelectorAll('.mini-graph-edge').length === 20"
     },
     {
       "name": "all-expanded",
@@ -255,6 +270,50 @@
         "badges": 0,
         "edges": 20,
         "xInstances": 2
+      }
+    },
+    {
+      "name": "threshold-2px",
+      "eval": "(async () => { const el = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball'); await window.__t3.drag(el, 2, 0); return 'ok'; })()"
+    },
+    {
+      "name": "threshold-2px-result",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelectorAll('.mini-graph-edge').length < 20"
+    },
+    {
+      "name": "threshold-2px-probe",
+      "probe": {
+        "name": "thresholdTwo",
+        "expression": "(() => { const ball = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball'); return { pressed: ball?.getAttribute('aria-pressed') ?? null, edges: document.querySelectorAll('.mini-graph-edge').length }; })()"
+      },
+      "expect": {
+        "pressed": "true",
+        "edges": 18
+      }
+    },
+    {
+      "name": "threshold-restore-click",
+      "click": ".mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball"
+    },
+    {
+      "name": "threshold-restored",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'false' && document.querySelectorAll('.mini-graph-edge').length === 20"
+    },
+    {
+      "name": "threshold-4px",
+      "eval": "(async () => { const el = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball'); await window.__t3.drag(el, 4, 0); return 'ok'; })()"
+    },
+    {
+      "name": "threshold-4px-probe",
+      "probe": {
+        "name": "thresholdFour",
+        "expression": "(() => { const ball = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"]'); const pressed = ball?.querySelector('.mini-graph-ball')?.getAttribute('aria-pressed') ?? null; return { pressed, moved: (ball?.getAttribute('transform') ?? '') !== window.__t3initial.ball }; })()"
+      },
+      "expect": {
+        "pressed": "false",
+        "moved": true
       }
     },
     {
@@ -484,7 +543,7 @@
     {
       "name": "ball-space-probe",
       "timeout": 10000,
-      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && (document.activeElement?.closest('.mini-ball')?.getAttribute('data-ball-key') ?? '').replace(/^group:/, '') === '{{ballKeyB}}'"
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball-count')?.textContent === '2' && (document.activeElement?.closest('.mini-ball')?.getAttribute('data-ball-key') ?? '').replace(/^group:/, '') === '{{ballKeyB}}'"
     },
     {
       "name": "s6-start",

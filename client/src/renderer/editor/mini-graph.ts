@@ -773,8 +773,30 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   }
 
   // --- Шарики: тумблер свойства + бейдж скрытых мыслей + корзина -------------
+  /**
+   * Координаты указателя в КЛИЕНТСКИХ пикселях — та же метрика, что у
+   * `drag.clickDistance` d3: порог подавления клика не зависит от зума
+   * (вердикт 92026ff5: мировой сдвиг при k≠1 расходился с d3).
+   */
+  const pointerClientPoint = (
+    source: MouseEvent | TouchEvent | null,
+  ): { x: number; y: number } | null => {
+    if (source === null) return null;
+    if ('clientX' in source) return { x: source.clientX, y: source.clientY };
+    const touch = source.touches[0] ?? source.changedTouches[0];
+    return touch === undefined ? null : { x: touch.clientX, y: touch.clientY };
+  };
   /** Состояние перетаскивания шарика: порог подавления клика — 3 px (R2). */
-  const ballDrags = new Map<string, { moved: boolean; startX: number; startY: number }>();
+  const ballDrags = new Map<
+    string,
+    {
+      moved: boolean;
+      startX: number;
+      startY: number;
+      startClientX: number | null;
+      startClientY: number | null;
+    }
+  >();
   for (const ball of ballNodes) {
     const base = ballBases.get(ball.groupKey ?? '');
     if (base === undefined) continue;
@@ -1319,20 +1341,39 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       .datum(ball)
       .call(
         drag<SVGGElement, GNode>()
+          // Порог d3-drag — в клиентских пикселях: иначе (по умолчанию 0)
+          // d3 ставит capture-подавитель клика уже при любом сдвиге и
+          // «перебивает» собственный порог 3 px (вердикт 92026ff5).
+          .clickDistance(CLICK_SUPPRESS_PX)
           .on('start', (event) => {
+            const client = pointerClientPoint(
+              event.sourceEvent as MouseEvent | TouchEvent | null,
+            );
             ballDrags.set(ball.positionKey, {
               moved: false,
               startX: event.x,
               startY: event.y,
+              startClientX: client?.x ?? null,
+              startClientY: client?.y ?? null,
             });
           })
           .on('drag', (event) => {
             const state = ballDrags.get(ball.positionKey);
             if (state !== undefined) {
-              if (
-                Math.hypot(event.x - state.startX, event.y - state.startY) >
-                CLICK_SUPPRESS_PX
-              ) {
+              // Сравниваем клиентские пиксели, как d3; мировой сдвиг — только
+              // запасной путь, если источник события не дал координат.
+              const client = pointerClientPoint(
+                event.sourceEvent as MouseEvent | TouchEvent | null,
+              );
+              const dx =
+                client !== null && state.startClientX !== null
+                  ? client.x - state.startClientX
+                  : event.x - state.startX;
+              const dy =
+                client !== null && state.startClientY !== null
+                  ? client.y - state.startClientY
+                  : event.y - state.startY;
+              if (Math.hypot(dx, dy) > CLICK_SUPPRESS_PX) {
                 state.moved = true;
               }
             }

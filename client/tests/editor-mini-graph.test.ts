@@ -698,8 +698,12 @@ describe('отрисовка шариков, взаимодействие и в�
     const graph = readText(SRC.graph);
     for (const anchor of [
       'const CLICK_SUPPRESS_PX = 3;',
-      'const ballDrags = new Map<string,',
-      'Math.hypot(event.x - state.startX, event.y - state.startY)',
+      // Порог d3-drag обязан совпадать с собственным: по умолчанию 0 d3
+      // подавляет клик уже при любом сдвиге (вердикт 92026ff5).
+      '.clickDistance(CLICK_SUPPRESS_PX)',
+      'client.x - state.startClientX',
+      'const ballDrags = new Map<',
+      'Math.hypot(dx, dy) > CLICK_SUPPRESS_PX',
       'ball.x = event.x',
       'paintNodeEdges(ball)',
       'state.moved = false;',
