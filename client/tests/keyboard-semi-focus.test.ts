@@ -7,8 +7,10 @@
  *     (поведение фабрики — `thought-cloud.test.ts`, здесь — контракт экрана);
  *   • wiki-ссылка и date-чип в просмотре комментария получают tabIndex/role и
  *     Enter/Space исполняют то же, что клик (`wireWikiLinkKeys`);
- *   • авто-упоминание и фраза диагностики условия отбора — точка Tab с
- *     Enter/Space-активацией;
+ *   • авто-упоминание и фраза диагностики условия отбора — клавиатурная
+ *     активация Enter/Space; фраза живёт внутри roving-строки дерева и достижима
+ *     Tab-обходом контролов строки после входа в неё (стандарт 6136196f,
+ *     задача 9ccc567b; спецификация b0be323e v2);
  *   • рамка фокуса у этих элементов — существующее состояние lib/ui
  *     (`:focus-visible` с токеном кольца), без новых CSS-классов.
  */
@@ -156,9 +158,14 @@ describe('авто-упоминание и фраза диагностики: т
     assert.match(code, /event\.key !== 'Enter' && event\.key !== ' '/, 'Enter и Space равнозначны');
   });
 
-  it('фраза диагностики условия отбора — точка Tab с Enter/Space', () => {
+  it('фраза диагностики условия отбора — Enter/Space из roving-строки (b0be323e v2)', () => {
     const code = source('lib/filter-tree.ts');
-    assert.match(code, /text\.tabIndex = 0;/, 'фраза встаёт в Tab-порядок');
+    assert.match(
+      code,
+      /text\.tabIndex = -1;/,
+      'фраза вне Tab-порядка: в строку входят кареткой, фраза — её контрол',
+    );
+    assert.match(code, /text\.setAttribute\('tabindex', '-1'\);/, 'атрибут согласован со свойством');
     assert.match(code, /text\.setAttribute\('role', 'button'\);/, 'роль кнопки');
     assert.match(code, /event\.key !== 'Enter' && event\.key !== ' '/, 'Enter и Space равнозначны');
   });

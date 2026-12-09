@@ -1070,15 +1070,21 @@ export class ShimElement {
     return this.tagName === rest;
   }
 
-  /** Предикат части-атрибута селектора (`data-x` или `data-x="v"`). */
+  /** Предикат части-атрибута селектора (`data-x`, `data-x="v"` или `[tabindex]`). */
   private matchesAttribute(inner: string): boolean {
     const eq = inner.indexOf('=');
     if (eq >= 0) {
       const name = inner.slice(0, eq);
       const value = inner.slice(eq + 1).replace(/"/g, '');
-      return this.attributeVariants(name).some((key) => this.dataset[key] === value);
+      return this.attributeVariants(name).some(
+        (key) => this.dataset[key] === value || this.attributes[key] === value,
+      );
     }
-    return this.attributeVariants(inner).some((key) => key in this.dataset);
+    // Присутствие атрибута — как `[name]` в DOM: не только `data-*`, но и
+    // любой явно выставленный атрибут (`[tabindex]`, `[disabled]`).
+    return this.attributeVariants(inner).some(
+      (key) => key in this.dataset || key in this.attributes,
+    );
   }
 
   private attributeVariants(name: string): string[] {

@@ -42,6 +42,14 @@
  * **Профиль контекста — параметр** (`ctx.profile`): он задаёт состав операндов
  * списка «Что», набор операторов и подпись целевой сущности в заголовке. Сам
  * каркас от профиля не зависит.
+ *
+ * **Фокус строк — roving** (стандарт 6136196f, задача 9ccc567b): дерево —
+ * одна остановка Tab. Каретка живёт на `.ft-item`, DOM-фокус следует за ней,
+ * внутренние контролы (поля, кнопки) и фраза диагностики выведены из
+ * Tab-обхода и достижимы после входа в строку Enter/Space. Ход по строкам и
+ * Home/End/PgUp/PgDn — правила `lib/ui/nav-core` через фасад списка
+ * (`lib/ui/list.ts`); своего разбора стрелок дерево не заводит. Команды
+ * переноса `Alt+↑/↓/←/→` не меняются.
  */
 
 import {
@@ -117,6 +125,7 @@ import { fieldInput, wrapClearable } from './ui/field.js';
 import { svgIcon, type IconName } from './ui/icon.js';
 import { openPopover, type PopoverHandle } from './ui/popover.js';
 import { toggleButton } from './ui/toggle.js';
+import { createListNav, type ListNavHandle } from './ui/list.js';
 import { t } from './i18n.js';
 import { captureFocusWithin } from './focus-keep.js';
 
@@ -1949,6 +1958,100 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     { handleSelector: `.${FILTER_TREE_CONNECTOR_CLASS}` },
   );
 
+  // -----------------------------------------------------------------------
+  // Фокус строк: одна остановка Tab (стандарт 6136196f, задача 9ccc567b)
+  // -----------------------------------------------------------------------
+
+  /** Строки ЭТОГО дерева в порядке DOM (вложенные деревья не входят). */
+  const rovingItems = (): HTMLElement[] =>
+    (Array.from(root.querySelectorAll(`.${FILTER_TREE_ITEM_CLASS}`)) as HTMLElement[]).filter(
+      (item) => closestFilterTreeRoot(item) === root,
+    );
+
+  /** Живая строка по ключу пути; `null` — строки уже нет в DOM. */
+  const rovingItemByKey = (key: string | null): HTMLElement | null =>
+    key === null ? null : (rovingItems().find((item) => item.dataset['path'] === key) ?? null);
+
+  /** Ближайшая строка-предок элемента, принадлежащая этому дереву. */
+  const rovingItemOf = (node: Element | null): HTMLElement | null => {
+    const item = closestElementWithClass(node, FILTER_TREE_ITEM_CLASS);
+    return item !== null && closestFilterTreeRoot(item) === root ? item : null;
+  };
+
+  /**
+   * Фокусируемые контролы ОДНОЙ строки в порядке DOM (контролы вложенных
+   * строк не входят): первый — точка входа Enter, остальные — ход Tab внутри
+   * строки до её конца.
+   */
+  const rowFocusables = (item: HTMLElement): HTMLElement[] => {
+    const nodes = Array.from(
+      item.querySelectorAll(
+        'a[href], button, input, select, textarea, [contenteditable="true"], [tabindex]',
+      ),
+    ) as HTMLElement[];
+    return nodes.filter((node) => {
+      if (node.classList?.contains(FILTER_TREE_ITEM_CLASS) === true) return false;
+      if ((node as HTMLButtonElement).disabled === true) return false;
+      return closestElementWithClass(node, FILTER_TREE_ITEM_CLASS) === item;
+    });
+  };
+
+  /** Подсветить каретку: `is-current` на строке (фокус может быть в контроле). */
+  const highlightRovingRow = (entry: HTMLElement | null): void => {
+    const key = entry?.dataset['path'] ?? null;
+    for (const item of rovingItems()) {
+      if (key !== null && item.dataset['path'] === key) item.classList?.add?.('is-current');
+      else item.classList?.remove?.('is-current');
+    }
+  };
+
+  /**
+   * Фасад списка ведёт roving дерева: строки — сущности в порядке DOM, ключ —
+   * путь модели. Заданный `targetOf` включает режим «одна остановка Tab»:
+   * `tabindex` строк пересогласует фасад, внутренние фокусируемые получают
+   * `-1` (стандарт 6136196f). Enter/Space на строке — вход в неё (первый
+   * контрол строки), Tab из контрола идёт по контролам этой же строки.
+   */
+  let rowList: ListNavHandle<HTMLElement> | null = null;
+  rowList = createListNav<HTMLElement>(root, {
+    entries: rovingItems,
+    tokenOf: (entry) => entry.dataset['path'] ?? '',
+    elementOf: (entry) => rovingItemByKey(entry.dataset['path'] ?? null),
+    targetOf: (entry) => rovingItemByKey(entry.dataset['path'] ?? null),
+    applyHighlight: highlightRovingRow,
+    onActivate: (entry) => {
+      // Правка условия достижима с клавиатуры (стандарт b0be323e, ревизия
+      // 2026-12-09): Enter/Space на строке переводит фокус в первый
+      // фокусируемый контрол строки. Фраза диагностики — последний контрол:
+      // достигается ходом Tab из вошедшей строки.
+      const item = rovingItemByKey(entry.dataset['path'] ?? null);
+      if (item !== null) rowFocusables(item)[0]?.focus?.();
+    },
+    onClick: (target) => {
+      const clicked = rovingItemOf(target);
+      // Перерисовка могла заменить узел (клик по «свернуть»): каретка — по ключу.
+      const live = clicked === null ? null : rovingItemByKey(clicked.dataset['path'] ?? null);
+      if (live !== null) rowList?.setCurrent(live, { activate: true });
+    },
+    onKey: (key, event) => {
+      // Tab из КОНТРОЛА строки идёт по контролам этой же строки (включая фразу
+      // диагностики) и только с последнего покидает дерево: одна остановка Tab
+      // на контейнер сохраняется, правка условия и переход по фразе достижимы.
+      if (key !== 'Tab') return false;
+      const target = (event.target ?? null) as HTMLElement | null;
+      const item = rovingItemOf(target);
+      if (item === null || item === target) return false;
+      const focusables = rowFocusables(item);
+      const index = focusables.indexOf(target as HTMLElement);
+      if (index < 0) return false;
+      const next = focusables[index + (event.shiftKey === true ? -1 : 1)];
+      if (next === undefined) return false;
+      event.preventDefault?.();
+      next.focus?.();
+      return true;
+    },
+  });
+
   /** Записи диагностики — перечитываются на каждой отрисовке дерева. */
   let issueMap: FilterIssue[] = [];
   /**
@@ -1976,7 +2079,10 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     const text = span(filterIssueReason(issue), 'ft-issue__text');
     // Клик по тексту причины = переход к строке (доступная автоправка), и тот же
     // переход доступен с клавиатуры (требование b0be323e, задача edf978c4):
-    // фраза — точка Tab, Enter и Space исполняют то же, что клик. Обработчик
+    // фраза — контрол roving-строки. Отдельной остановкой Tab она не служит
+    // (стандарт 6136196f, ревизия 2026-12-09): Tab-стоп у строки один, фраза
+    // достигается после входа в строку (Enter) ходом Tab по её контролам;
+    // Enter и Space на самой фразе исполняют то же, что клик. Обработчик
     // привязан к самому элементу (категория «element» сторожа
     // `guard-keymap-single-point`), глобальных keydown-перехватов нет.
     text.classList.add('ft-issue__text--action');
@@ -1985,7 +2091,8 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
       focus();
       ctx.onFixPath?.(issue.path);
     };
-    text.tabIndex = 0;
+    text.tabIndex = -1;
+    text.setAttribute('tabindex', '-1');
     text.setAttribute('role', 'button');
     text.addEventListener('click', activate);
     text.addEventListener('keydown', (event) => {
@@ -2052,13 +2159,18 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     if (pendingItemFocusPath !== null) {
       const key = pendingItemFocusPath;
       pendingItemFocusPath = null;
-      const target = (Array.from(
-        root.querySelectorAll(`.${FILTER_TREE_ITEM_CLASS}`),
-      ) as HTMLElement[]).find((node) => node.dataset['path'] === key);
-      target?.focus?.();
+      const target = rovingItemByKey(key);
+      if (target !== null) {
+        // Каретка фасада переезжает вместе со строкой: путь модели сменился,
+        // прежний ключ указывал бы на соседа, занявшего старый индекс.
+        rowList?.setCurrent(target, { activate: true });
+        target.focus?.();
+      }
     }
     // Перепривязать ручки И/ИЛИ к новым `.ft-item` после полной перерисовки.
     dragTree.refresh();
+    // Согласовать Tab-стопы roving-строк с кареткой (стандарт 6136196f).
+    rowList?.refresh();
   };
 
   /**
@@ -2267,8 +2379,10 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
         const item = div(FILTER_TREE_ITEM_CLASS);
         item.dataset['path'] = filterTreePathKey(childPath);
         item.dataset['kind'] = child.kind;
-        // Строка достижима фокусом: без мыши условие/группу переносят команды
-        // Alt+↑/↓/←/→ (критерий доступности 7, сторож обнаружимости).
+        // Строка — каретка дерева и его Tab-стоп (стандарт 6136196f): roving-синк
+        // фасада списка (`rowList`) оставляет `0` ровно на одной строке, а без
+        // мыши условие/группу переносят команды Alt+↑/↓/←/→ (критерий
+        // доступности 7, сторож обнаружимости).
         item.tabIndex = 0;
         item.setAttribute('tabindex', '0');
         item.setAttribute('aria-label', child.kind === 'group' ? t('filterTree.groupConditions') : t('filterTree.conditionView'));
@@ -2542,6 +2656,9 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     filterTreeKeyRouters.delete(root);
     // Снимает и собственный контекст `ui-drag-tree-N` (реестр `lib/keymap`).
     dragTree.destroy();
+    // Roving-каретка: снять контекст клавиатуры списка и шов F2.
+    rowList?.destroy();
+    rowList = null;
     undefineKeyContext(keyContextId);
   };
 

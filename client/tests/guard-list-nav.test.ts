@@ -114,6 +114,16 @@ const SEARCH_LIST_CONSUMERS = [
 const SEARCH_LIST_DEBT: ReadonlyMap<string, { error: string; reason: string }> = new Map();
 
 /**
+ * Файлы, чьё поле поиска — НЕ поиск списка этого файла. `lib/filter-tree.ts`
+ * объявляет `createListNav` для roving-строк дерева (у строк поиска нет), а
+ * единственное поле поиска в файле — внутри общего меню выбора
+ * `openChoiceMenu`: клавиатуру меню (включая ↑/↓ из его поиска) ведёт
+ * собственный контейнер меню (исключение `NON_LIST_NAV_ALLOW` выше). Без этой
+ * записи признак «список + поле поиска» даёт ложное срабатывание.
+ */
+const SEARCH_FIELD_OUTSIDE_LIST = new Set(['lib/filter-tree.ts']);
+
+/**
  * Признаки спискового компонента в исходнике. `attachLibraryNav` — адаптер
  * библиотеки «Публикаций»: список живёт в `library-nav.ts`, экран подключает
  * его дескриптором (ошибка be095da7), поэтому это тоже списковый фасад.
@@ -127,6 +137,7 @@ const SEARCH_FIELD_MARKER =
 /** Список с полем поиска без моста навигации — нарушение стандарта b6b2821d. */
 function isMissingSearchNav(rel: string, source: string): boolean {
   if (SEARCH_LIST_DEBT.has(rel)) return false;
+  if (SEARCH_FIELD_OUTSIDE_LIST.has(rel)) return false;
   if (!LIST_MARKERS.some((marker) => marker.test(source))) return false;
   if (!SEARCH_FIELD_MARKER.test(source)) return false;
   return !/bindSearchNav\(/.test(source);
@@ -308,6 +319,17 @@ describe('guard: поле поиска списка ведёт навигаци�
         'utf8',
       );
       assert.deepEqual(findMissingSearchNav(dir), ['fresh/new-dialog.ts']);
+      // Исключение: поле поиска принадлежит меню выбора, а не списку файла.
+      assert.equal(
+        isMissingSearchNav(
+          'lib/filter-tree.ts',
+          "const input = fieldInput({ extraClass: 'x-search' });\n" +
+            'const rows = createListNav(root, adapter);\n',
+        ),
+        false,
+        'исключение `SEARCH_FIELD_OUTSIDE_LIST` снимает ложное срабатывание ' +
+          'фильтр-дерева (поиск — у меню выбора, не у roving-списка строк)',
+      );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

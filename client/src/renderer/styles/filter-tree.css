@@ -153,8 +153,11 @@
   min-width: 0;
 }
 
-/* Строка достижима фокусом: без мыши условие/группу переносят Alt+↑/↓/←/→. */
-.ft-item:focus-visible {
+/* Строка — каретка дерева (стандарт 6136196f): фокус на самой строке и вход
+ * в её контролы (Enter) показывают одно и то же место — `is-current`. Без
+ * мыши условие/группу переносят Alt+↑/↓/←/→. */
+.ft-item:focus-visible,
+.ft-item.is-current {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   border-radius: var(--radius-s);
