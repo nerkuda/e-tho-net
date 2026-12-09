@@ -255,6 +255,10 @@ export function wrapClearable(input: HTMLElement, onClear: () => void): HTMLElem
   const btn = el('button', FIELD_CLEAR_BTN_CLASS, '✕');
   btn.type = 'button';
   btn.title = t('actions.reset');
+  // Доступное имя — тот же локализованный текст: собственный «✕» ничего не
+  // сообщает скринридеру, а подсказка `title` служит лишь fallback (задача
+  // `5e4b3ddb`: aria-label кнопки очистки локализован ru/en/zh).
+  btn.setAttribute('aria-label', btn.title);
   const sync = (): void => {
     const node = input as HTMLInputElement;
     btn.hidden = typeof node.value === 'string' && node.value === '';

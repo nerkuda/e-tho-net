@@ -123,6 +123,7 @@ import { isMapViewActive, store } from '../state.js';
 import { requireNetworkId } from '../app.js';
 import { iconButton, uiButton } from '../lib/ui/button.js';
 import { checkboxRow } from '../lib/ui/choice-row.js';
+import { wrapClearable } from '../lib/ui/field.js';
 
 /**
  * Настройки строки поиска карты (§3.2): критерии — общая модель конструктора
@@ -229,6 +230,31 @@ function resetSearchState(): void {
 }
 
 /**
+ * Крестик очистки строки поиска (0.17.2, задача `5e4b3ddb`): штатное поле с
+ * очисткой фасада `lib/ui/field.ts` (`wrapClearable`) — своего крестика и
+ * своих классов не заводим. У пустого поля кнопки нет. Клик и клавиатура
+ * (Tab до кнопки, Enter/Space на нативной кнопке) очищают значение, после
+ * чего в поле уходит событие `input` — тот же путь, что ручное стирание:
+ * debounce поиска и отрисовка подсказки идут существующим функционалом;
+ * фокус возвращается в поле.
+ *
+ * Обёртка вставляется в строку на прежнее место поля (перед воронкой):
+ * `wrapClearable` забирает поле внутрь себя, поэтому родителя и следующего
+ * брата запоминаем ДО обёртки.
+ */
+export function attachSearchClear(input: HTMLInputElement): HTMLElement {
+  const parent = input.parentElement;
+  const next = input.nextSibling;
+  const field = wrapClearable(input, () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+  });
+  if (parent !== null) parent.insertBefore(field, next);
+  return field;
+}
+
+/**
  * Mounts the search panel (called from the workspace builder). The panel holds
  * the results zone plus the toggleable settings zone; the funnel toggle sits in
  * the panel's top corner (the old toolbar gear is gone, задача a3247f84).
@@ -240,6 +266,9 @@ export function mountSearch(next: SearchChrome): () => void {
   chrome = next;
 
   const { host, input } = next;
+  // Поле получает крестик очистки до разметки панели: обёртка становится
+  // flex-ребёнком строки (ширину поля держит CSS строки), `input` живёт внутри.
+  const searchField = attachSearchClear(input);
   const fieldContextId = `search-field-${(searchContextSeq += 1)}`;
   const panelContextId = `search-panel-${(searchContextSeq += 1)}`;
   host.replaceChildren();
@@ -341,7 +370,9 @@ export function mountSearch(next: SearchChrome): () => void {
   // закрытием не считается — иначе панель гасла бы в момент, когда её выбрали
   // клавиатурой. Уход из зоны настроек тоже ловится: слушатель смотрит на весь
   // хост, а не на строку ввода.
-  const searchRow = input.parentElement;
+  // Поле обёрнуто крестиком очистки (`searchField`), поэтому «родитель поля» —
+  // обёртка: границу строки ищем её классом, запасной вариант — родитель.
+  const searchRow = input.closest('.search-row') ?? input.parentElement;
   const stopPanelEnter = onPanelEnter(() => {
     const active = document.activeElement;
     // Фокус в строке поиска или в самой панели (зона настроек) — не уход:
@@ -459,7 +490,9 @@ export function mountSearch(next: SearchChrome): () => void {
     if (
       !searchPanelClosesOnTap({
         // Панель и её поле поиска (поле живёт в строке L18, вне хоста панели).
-        insidePanel: host.contains(target) || input.contains(target),
+        // Обёртка поля включает крестик очистки: клик по нему — не «клик вне»
+        // и панель с результатами не закрывает (задача `5e4b3ddb`).
+        insidePanel: host.contains(target) || searchField.contains(target),
         insideSuggest: isInsideSuggestDropdown(target),
         insideDialog: isInsideDialog(target),
         // Списки выбора редактора отбора (и прочие панели `lib/ui`) порталятся в
@@ -598,7 +631,9 @@ function positionPanel(): void {
   if (root === null) return;
   const rootRect = root.getBoundingClientRect();
   // The input lives in the map-view search row (L18), not in the toolbar.
-  const row = chrome.input.parentElement;
+  // Поле обёрнуто крестиком очистки, поэтому строку ищем классом; запасной
+  // вариант — родитель (у голого поля в тестах это и есть строка/обёртка).
+  const row = chrome.input.closest('.search-row') ?? chrome.input.parentElement;
   if (row === null) return;
   chrome.host.style.top = `${row.getBoundingClientRect().bottom - rootRect.top + 6}px`;
 }
@@ -760,6 +795,16 @@ async function restoreState(): Promise<void> {
     const parsed = JSON.parse(raw) as { q?: unknown; options?: unknown };
     if (typeof parsed.q === 'string' && chrome !== null) {
       chrome.input.value = parsed.q;
+      // Крестик очистки (`wrapClearable`) пересчитывает видимость по событию
+      // `input`: после восстановления сохранённого запроса кнопка обязана
+      // показаться сразу, а не после первого нажатия клавиши (задача
+      // `5e4b3ddb`). Debounce, поставленный этим событием, снимаем — поиск
+      // ниже запускается сразу, как и прежде.
+      chrome.input.dispatchEvent(new Event('input'));
+      if (searchTimer !== null) {
+        window.clearTimeout(searchTimer);
+        searchTimer = null;
+      }
     }
     if (typeof parsed.options === 'object' && parsed.options !== null) {
       options = parseSearchCriteria(parsed.options);
