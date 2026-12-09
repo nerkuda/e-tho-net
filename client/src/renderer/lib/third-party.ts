@@ -132,7 +132,7 @@ export const THIRD_PARTY_COMPONENTS: readonly ThirdPartyComponent[] = [
     license: 'ISC',
     copyright: 'Mike Bostock',
     url: 'https://d3js.org/',
-    packages: ['d3-drag', 'd3-force', 'd3-selection', 'd3-zoom'],
+    packages: ['d3-drag', 'd3-selection', 'd3-zoom'],
   },
   // Позиционирование меню и удержание фокуса диалогов (задача 611d47d1,
   // решение заказчика по библиотекам): меню ставятся `@floating-ui/dom`,
