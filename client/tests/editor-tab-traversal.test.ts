@@ -579,7 +579,19 @@ describe('остановки Tab по вкладкам мысли (требов�
       const pane = h.pane()!;
       const list = pane.querySelector('.attachments-list') as unknown as ShimElement;
       assert.ok(list, 'список вложений собран');
-      assert.equal(list.tabIndex, 0, 'список вложений — одна остановка Tab');
+      // Roving-режим (стандарт 6136196f, задача 9ccc567b): корень списка вне
+      // Tab-обхода, единственная остановка — строка вложения (без каретки первая).
+      assert.equal(list.tabIndex, -1, 'корень списка вложений вне Tab-обхода');
+      const rows = list.querySelectorAll('.attachment-item') as unknown as ShimElement[];
+      assert.ok(rows.length >= 1, 'строки вложений построены');
+      const rowStops = rows.filter((row) => row.tabIndex === 0);
+      assert.equal(rowStops.length, 1, 'у списка вложений ровно одна остановка Tab — у строки');
+      assert.equal(rowStops[0], rows[0], 'без каретки остановка — первая строка');
+      for (const row of rows) {
+        for (const control of row.querySelectorAll('button, [tabindex]') as unknown as ShimElement[]) {
+          assert.ok(control.tabIndex < 0, 'кнопки строки выведены из Tab-обхода');
+        }
+      }
       const drop = pane.querySelector('.attachments-drop') as unknown as ShimElement;
       assert.ok(drop, 'зона перетаскивания есть');
       assert.equal(drop.hasAttribute('tabindex'), false, 'зона перетаскивания НЕ остановка Tab (фокуса нет)');
@@ -611,7 +623,14 @@ describe('остановки Tab по вкладкам мысли (требов�
       await flush();
       const body = mentionsGroup.querySelector('.mentions-body') as unknown as ShimElement;
       assert.ok(body, 'тело группы упоминаний построено');
-      assert.equal(body.tabIndex, 0, 'корень списка упоминаний — одна остановка Tab');
+      // Roving-режим (стандарт 6136196f, задача 9ccc567b): корень списка вне
+      // Tab-обхода, остановка — строка упоминания (без каретки первая).
+      assert.equal(body.tabIndex, -1, 'корень списка упоминаний вне Tab-обхода');
+      const rows = body.querySelectorAll('.mention-item') as unknown as ShimElement[];
+      assert.ok(rows.length >= 1, 'строки упоминаний построены');
+      const rowStops = rows.filter((row) => row.tabIndex === 0);
+      assert.equal(rowStops.length, 1, 'у списка упоминаний ровно одна остановка Tab — у строки');
+      assert.equal(rowStops[0], rows[0], 'без каретки остановка — первая строка');
     } finally {
       h.destroy();
     }

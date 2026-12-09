@@ -430,13 +430,14 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
   const rowById = new Map<string, HTMLElement>();
   /** Текущий набор вложений — для общего ядра навигации (строки в rowById). */
   let attachments: Attachment[] = [];
-  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
-  // (стандарт b6b2821d, требование cfcafe9c).
-  list.tabIndex = 0;
+  // Список — одна остановка Tab (стандарт 6136196f, задача 9ccc567b): roving
+  // по строкам вложений, DOM-фокус следует за кареткой, кнопки строки выведены
+  // из Tab-обхода фасадом; Enter на строке — выбор вложения, Shift+F10 — меню.
   const listNav = createListNav<Attachment>(list, {
     entries: () => attachments,
     tokenOf: (attachment) => attachment.id,
     elementOf: (attachment) => rowById.get(attachment.id) ?? null,
+    targetOf: (attachment) => rowById.get(attachment.id) ?? null,
     applyHighlight: (attachment) => {
       const currentId = attachment?.id ?? attachments[0]?.id ?? null;
       for (const [id, row] of rowById) row.classList.toggle('is-current', id === currentId);

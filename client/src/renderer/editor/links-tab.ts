@@ -207,8 +207,12 @@ export function registerLinksTab(): void {
   registerTabContent('links', buildLinksTab);
 }
 
-/** Builds the whole tab pane content for the entity. */
-function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
+/**
+ * Builds the whole tab pane content for the entity. Публичный вход — монтаж
+ * панели вне каркаса редактора (тесты): каркас регистрирует тот же построитель
+ * через {@link registerLinksTab}.
+ */
+export function buildLinksTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
   if (ctx.ownerType === 'link' && ctx.link !== null) {
     return buildLinkThoughtsTab(ctx, lifecycle);
   }
@@ -433,9 +437,9 @@ function buildHitListBody(
 ): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('mentions-body');
-  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
-  // (стандарт b6b2821d, требование cfcafe9c).
-  box.tabIndex = 0;
+  // Список — одна остановка Tab (стандарт 6136196f, задача 9ccc567b): roving
+  // по строкам-упоминаниям, DOM-фокус следует за кареткой, фокусируемые узлы
+  // строки (облачко, действия) выводит из Tab-обхода фасад списка.
   /** Видимые строки-упоминания и их узлы — для общего ядра навигации. */
   let visibleHits: MentionHit[] = [];
   const mentionRowByKey = new Map<string, HTMLElement>();
@@ -444,6 +448,7 @@ function buildHitListBody(
     entries: () => visibleHits,
     tokenOf: mentionKeyOf,
     elementOf: (hit) => mentionRowByKey.get(mentionKeyOf(hit)) ?? null,
+    targetOf: (hit) => mentionRowByKey.get(mentionKeyOf(hit)) ?? null,
     applyHighlight: (hit) => {
       const active =
         hit === null
@@ -732,9 +737,9 @@ function publicationRoleLabel(item: PublicationUsageItem): string {
 function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('mentions-body');
-  // Таб-вход один: фокус на корне списка, каретка — `is-current` на строке
-  // (стандарт b6b2821d, требование cfcafe9c).
-  box.tabIndex = 0;
+  // Список — одна остановка Tab (стандарт 6136196f, задача 9ccc567b): roving
+  // по строкам-публикациям, DOM-фокус следует за кареткой, облачко и действия
+  // строки выведены из Tab-обхода фасадом списка.
   /** Видимые строки-публикации и их узлы — для общего ядра навигации. */
   let visiblePublications: PublicationUsageItem[] = [];
   const publicationRowById = new Map<string, HTMLElement>();
@@ -742,6 +747,7 @@ function buildPublicationsBody(ctx: EditorContext, lifecycle: TabPaneLifecycle):
     entries: () => visiblePublications,
     tokenOf: (item) => item.publication_id,
     elementOf: (item) => publicationRowById.get(item.publication_id) ?? null,
+    targetOf: (item) => publicationRowById.get(item.publication_id) ?? null,
     applyHighlight: (item) => {
       const active = item?.publication_id ?? visiblePublications[0]?.publication_id ?? null;
       for (const [id, row] of publicationRowById) row.classList.toggle('is-current', id === active);
