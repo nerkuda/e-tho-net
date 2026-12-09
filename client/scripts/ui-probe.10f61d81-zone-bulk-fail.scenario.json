@@ -1,0 +1,101 @@
+{
+  "name": "10f61d81-zone-bulk-fail",
+  "description": "GUI-стенд задачи 10f61d81: all-or-nothing и повтор при отказе страницы (сценарий 4e226f47, «Ветвления и ошибки», версия 0.17.2). Фикстура маленькой зоны (3 родителя). Стенд подменяет клиенту ответы догрузки зоны родителей на 404 (--fail-seed-path 'neighbors?dir=parents&sort=created&order=asc&limit=50'), сервер при этом запросы получает. Проверки: (1) «Добавить все» при отказе страницы НЕ добавляет ничего — выделение пустое; (2) показывается тост сбоя с кнопкой повтора; (3) повтор из тоста снова собирает состав и при том же отказе оставляет выделение пустым и показывает тост (дедупликация стека); (4) необработанных ошибок нет. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.10f61d81-zone-bulk-fail.scenario.json --scenario-seed client/scripts/ui-probe.10f61d81-zone-bulk-seed.mjs --scenario-seed-arg --mode --scenario-seed-arg small --fail-seed-path 'neighbors?dir=parents&sort=created&order=asc&limit=50' --fail-seed-status 500",
+  "timeout": 300000,
+  "steps": [
+    {
+      "name": "install-error-collectors",
+      "eval": "(() => { window.__errs = []; window.addEventListener('error', (e) => { window.__errs.push('error: ' + (e.message || (e.error && e.error.message) || 'unknown')); }); window.addEventListener('unhandledrejection', (e) => { const r = e.reason; window.__errs.push('rejection: ' + ((r && r.message) || String(r))); }); return true; })()"
+    },
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas') !== null && document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "focus-seeded-thought",
+      "eval": "(() => { const cloud = document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]'); if (cloud === null) return 'no-cloud'; cloud.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clickCount: 2 })); return 'ok'; })()"
+    },
+    {
+      "name": "zones-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.zone-parents .cloud').length === {{parents}} && document.querySelector('.zone-count[data-dir=\"parents\"]')?.textContent === String({{parents}})"
+    },
+    {
+      "name": "open-parents-menu",
+      "probe": {
+        "name": "openParentsMenu",
+        "expression": "(async () => { const sleep = (ms) => new Promise((r) => setTimeout(r, ms)); const zone = document.querySelector('.zone-parents'); zone.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })); for (let i = 0; i < 40 && document.querySelector('.menu > .menu-item') === null; i += 1) await sleep(25); const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); return { rows: rows.length, disabled: rows.slice(sortIndex - 2, sortIndex).map((r) => r.classList.contains('menu-item-disabled')) }; })()"
+      },
+      "expect": {
+        "rows": 4,
+        "disabled": [false, true]
+      }
+    },
+    {
+      "name": "click-add-all-failing",
+      "eval": "(() => { const rows = [...document.querySelectorAll('.menu > .menu-item')]; const sortIndex = rows.findIndex((r) => r.querySelector('.menu-item-arrow') !== null); if (sortIndex < 2) return 'no-bulk'; rows[sortIndex - 2].click(); return 'ok'; })()"
+    },
+    {
+      "name": "failure-toast",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.notice.error') !== null && document.querySelector('.notice.error .notice-action') !== null && document.querySelectorAll('[data-selection-id]').length === 0"
+    },
+    {
+      "name": "failure-state",
+      "probe": {
+        "name": "failureState",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, toasts: document.querySelectorAll('.notice.error').length, retries: document.querySelectorAll('.notice.error .notice-action').length, errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 0,
+        "toasts": 1,
+        "retries": 1,
+        "errors": []
+      }
+    },
+    {
+      "name": "click-retry",
+      "eval": "(() => { const btn = document.querySelector('.notice.error .notice-action'); if (btn === null) return 'no-retry'; btn.click(); return 'ok'; })()"
+    },
+    {
+      "name": "retry-failed-again",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.notice.error') !== null && document.querySelector('.notice.error .notice-action') !== null && document.querySelectorAll('[data-selection-id]').length === 0"
+    },
+    {
+      "name": "retry-state",
+      "probe": {
+        "name": "retryState",
+        "expression": "(() => ({ selection: document.querySelectorAll('[data-selection-id]').length, toasts: document.querySelectorAll('.notice.error').length, retries: document.querySelectorAll('.notice.error .notice-action').length, errors: window.__errs }))()"
+      },
+      "expect": {
+        "selection": 0,
+        "toasts": 1,
+        "retries": 1,
+        "errors": []
+      }
+    }
+  ]
+}
