@@ -4,8 +4,8 @@
  * H8 ships the shell and the header:
  *  - position switcher (left/right/top/bottom/hidden → L4 `editor_position`);
  *  - thought header (3 строки, задача 8ab775d9): иконка/заголовок, синонимы,
- *    тип ▾ + «актуально» + подменю «Действия» + «Настройки мысли» ⚙; все правки
- *    сохраняются через `thoughts.update` с `If-Match`;
+ *    тип ▾ + «актуально» + подменю «Действия» + «Оформление (цвета и стили)»
+ *    (палитра); все правки сохраняются через `thoughts.update` с `If-Match`;
  *  - link header (when a link is picked): type + active via `links.update`.
  *
  * L7 turns the group stack below the header into tabs (08-ui-spec.md §6.3).
@@ -1232,7 +1232,7 @@ export function mountEditor(editorHost: HTMLElement): void {
   });
 
   // The link context menu ("Изменить свойства") opens the same settings dialog
-  // as the editor's ⚙ button.
+  // as the editor's appearance (palette) button.
   setLinkSettingsOpener(openLinkSettings);
 
   // Editor sections and tabs (H9–H12, L7). Registered once: mountEditor runs
@@ -2108,7 +2108,7 @@ function applyDefinitionChange(facts: DefinitionChangeFacts): void {
  *    сервер (вкладка запрашивает определения по нему). У связи вкладки
  *    «Свойства» нет, поэтому там смена родителя видимого эффекта не имеет:
  *    вид линии резолвится по цепочке (`resolveLinkTypeVisual`) на каждом
- *    построении списка выбора типа и диалога ⚙;
+ *    построении списка выбора типа и диалога оформления (палитра);
  *  - удаление типа (`deleted`) — {@link markTypeDeleted} уже отметил его как
  *    исчезнувший, поэтому вкладка прочитает набор по корневому типу (L21), а не
  *    по удалённому; если удалён СОБСТВЕННЫЙ тип показанной сущности, её нужно
@@ -3626,7 +3626,7 @@ function synonymsEqual(a: string[], b: string[]): boolean {
  * Builds the thought header form (08-ui-spec.md §6.2.1).
  *
  * Структура — три строки (задача 8ab775d9):
- *   1. иконка · заголовок · ⚙ (Настройки мысли)
+ *   1. иконка · заголовок · палитра («Оформление (цвета и стили)»)
  *   2. синонимы
  *   3. тип ▾ · «актуально» · подменю «Действия»
  *
@@ -3654,7 +3654,7 @@ function buildThoughtHeader(initial: Thought): HTMLElement {
   const box = div('editor-fields');
   const networkId = requireNetworkId();
 
-  // --- Строка 1: иконка · заголовок · ⚙ (Настройки мысли) -----------------
+  // --- Строка 1: иконка · заголовок · палитра («Оформление») --------------
   const topRow = div('editor-top-row');
 
   const iconBox = el('button', 'editor-icon-box') as HTMLButtonElement;
@@ -4196,7 +4196,8 @@ function buildLinkHeader(initial: Link): HTMLElement {
   const networkId = requireNetworkId();
   const box = div('editor-fields');
 
-  // Single row: link type + settings (⚙) + active toggle (08-ui-spec.md §6.2.2).
+  // Single row: link type + appearance (palette) + active toggle
+  // (08-ui-spec.md §6.2.2).
   const row = div('editor-header-row');
 
   // Searchable type picker (L6/L21): the link-type tree without the root;

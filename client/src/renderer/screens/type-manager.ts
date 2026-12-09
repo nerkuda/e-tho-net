@@ -55,7 +55,7 @@
  *    effective value. For a type that is still being created the section
  *    previews what the picked parent will pass down.
  *
- * Link-type editor: forward/reverse names, ⚙ (line-style dialog, type mode —
+ * Link-type editor: forward/reverse names, palette (line-style dialog, type mode —
  * a reset inherits the parent's style since L21), description and the same
  * property sections (link types gained a property table in L21).
  */
@@ -1027,13 +1027,13 @@ export function showThoughtTypeEditor(
   // Полоса вкладок и панели — общий механизм каркаса диалога
   // (`DialogOptions.tabs`, lib/ui/tabs.ts): панели не пересобираются, высота
   // диалога задана ролью и при переключении не меняется.
-  // Панели вкладок. Идентичность типа (иконка · название · ⚙ и родитель)
+  // Панели вкладок. Идентичность типа (иконка · название · палитра и родитель)
   // живёт в постоянной шапке диалога НАД вкладками (`headerBox` ниже) — она
   // общая для всех вкладок, а не принадлежит первой (ошибка 58807d03).
   const descriptionPane = div('type-editor-pane type-editor-basic');
   const propertiesPane = div('type-editor-pane type-editor-properties');
   const viewsPane = div('type-editor-pane');
-  /** Постоянная шапка: строка «иконка + название + шестерёнка» и строка
+  /** Постоянная шапка: строка «иконка + название + палитра» и строка
    *  «родитель»; под ними — вкладки (каркас диалога, опция `headerExtra`). */
   const headerBox = div('type-editor-header');
 
@@ -1088,7 +1088,7 @@ export function showThoughtTypeEditor(
   let dirtyBase = { ...draft };
   let templateBase = templateMd;
 
-  // Top row: icon · name · settings (⚙) — all active from the very start.
+  // Top row: icon · name · appearance (palette) — all active from the very start.
   const topRow = div('editor-top-row');
   const iconBox = el('button', 'editor-icon-box') as HTMLButtonElement;
   iconBox.type = 'button';
@@ -1555,7 +1555,7 @@ export function showThoughtTypeEditor(
     showDialog({
       title: type === null ? t('typeManager.novyyTypeThought') : t('addDialog.label.typeThought'),
       size: 'l',
-      // Постоянная шапка над вкладками: иконка · название · ⚙ и родитель
+      // Постоянная шапка над вкладками: иконка · название · палитра и родитель
       // (ошибка 58807d03). Общая для всех вкладок — на «Свойствах» и
       // «Отборах» тип тоже виден и правится.
       headerExtra: headerBox,
