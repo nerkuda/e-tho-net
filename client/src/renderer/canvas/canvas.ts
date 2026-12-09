@@ -153,7 +153,7 @@ import {
   type ViewResult,
 } from './focus-filter-strip.js';
 import { queryKeys } from '../lib/live/query-keys.js';
-import { onQueryInvalidated } from '../lib/live/query-registry.js';
+import { asRealtimeCause, onQueryInvalidated } from '../lib/live/query-registry.js';
 import { resolveThoughtRefs } from '../lib/thought-ref-batch.js';
 import { openThoughtDeleteDialog } from '../trash.js';
 import {
@@ -562,14 +562,26 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
       (ownFocusId !== undefined && prefix === queryKeys.focus(ownFocusId)) ||
       (prefix.startsWith('focus:@') && isThoughtInViewResult(prefix.slice('focus:@'.length)));
     if (!touchesCanvas) return;
-    // Любое событие, способное поменять состав отбора, снимает кэш полного
-    // состава ДО фонового прогона: прогон может не дойти до
-    // `onViewResultUpdated` — `refreshViewResultInBackground` сравнивает только
-    // сигнатуру загруженных страниц, и замена мысли на недогруженной странице
-    // её не меняет (блокер круга 3 проверки 10f61d81). Сброс консервативный:
-    // лишний раз открытый пункт безопасен — повторная команда просто заново
-    // соберёт состав; в режиме «Потомки» состав держит `reconcileZoneTotals`.
-    if (getStripActiveMode().kind === 'view') zoneBulkComplete.delete('children');
+    // Любое событие, способное поменять состав зоны/отбора, снимает кэш
+    // полного состава ДО фонового перечитывания:
+    //  • отбор — прогон может не дойти до `onViewResultUpdated`:
+    //    `refreshViewResultInBackground` сравнивает только сигнатуру
+    //    загруженных страниц, и замена мысли на недогруженной странице её не
+    //    меняет (блокер круга 3 проверки 10f61d81);
+    //  • зона «Потомки» — `reconcileZoneTotals` сверяет ТОЛЬКО первые порции
+    //    ответа `focus` (`ZONE_PAGE_SIZE`): атомарная замена ребра за префиксом
+    //    при неизменном total сигнатуру не меняет и кэш переживал смену состава
+    //    (проба круга 5 той же проверки — меню оставалось с погашенным пунктом).
+    // Кэш направлений снимается целиком: изменение ребра меняет окрестность
+    // обоих концов (у одного — потомки, у другого — родители). Сброс
+    // консервативный: лишний раз открытый пункт безопасен — повторная команда
+    // просто заново соберёт состав.
+    const realtimeCause = asRealtimeCause(cause);
+    if (realtimeCause === null || realtimeCause.type.startsWith('link.')) {
+      zoneBulkComplete.clear();
+    } else if (getStripActiveMode().kind === 'view') {
+      zoneBulkComplete.delete('children');
+    }
     // Режим отбора: результат обновляется В ФОНЕ, холст перерисует его готовым
     // ответом — одним FLIP-переходом, без очистки и «Загрузки…» (ошибка
     // adb00b04). Немедленная перерисовка нужна только когда держать на экране
