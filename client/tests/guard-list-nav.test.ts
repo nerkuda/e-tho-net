@@ -114,14 +114,28 @@ const SEARCH_LIST_CONSUMERS = [
 const SEARCH_LIST_DEBT: ReadonlyMap<string, { error: string; reason: string }> = new Map();
 
 /**
- * Файлы, чьё поле поиска — НЕ поиск списка этого файла. `lib/filter-tree.ts`
+ * Поле поиска, принадлежащее ДРУГОМУ компоненту файла: исключение — не файл, а
+ * конкретное объявление поля (замечание верификатора круга 2). Перед проверкой
+ * признака `SEARCH_FIELD_MARKER` эти фрагменты вырезаются из исходника, поэтому
+ * новое поле поиска в том же файле снова даёт нарушение. `lib/filter-tree.ts`
  * объявляет `createListNav` для roving-строк дерева (у строк поиска нет), а
- * единственное поле поиска в файле — внутри общего меню выбора
+ * единственное поле поиска — `ft-choice__search` внутри общего меню выбора
  * `openChoiceMenu`: клавиатуру меню (включая ↑/↓ из его поиска) ведёт
- * собственный контейнер меню (исключение `NON_LIST_NAV_ALLOW` выше). Без этой
- * записи признак «список + поле поиска» даёт ложное срабатывание.
+ * собственный контейнер меню (исключение `NON_LIST_NAV_ALLOW` выше).
  */
-const SEARCH_FIELD_OUTSIDE_LIST = new Set(['lib/filter-tree.ts']);
+const SEARCH_FIELDS_OUTSIDE_LIST: ReadonlyMap<
+  string,
+  { snippets: readonly string[]; reason: string }
+> = new Map([
+  [
+    'lib/filter-tree.ts',
+    {
+      snippets: ["extraClass: 'ft-choice__search'"],
+      reason:
+        'поле поиска принадлежит меню выбора openChoiceMenu, а не roving-списку строк дерева',
+    },
+  ],
+]);
 
 /**
  * Признаки спискового компонента в исходнике. `attachLibraryNav` — адаптер
@@ -137,10 +151,14 @@ const SEARCH_FIELD_MARKER =
 /** Список с полем поиска без моста навигации — нарушение стандарта b6b2821d. */
 function isMissingSearchNav(rel: string, source: string): boolean {
   if (SEARCH_LIST_DEBT.has(rel)) return false;
-  if (SEARCH_FIELD_OUTSIDE_LIST.has(rel)) return false;
   if (!LIST_MARKERS.some((marker) => marker.test(source))) return false;
-  if (!SEARCH_FIELD_MARKER.test(source)) return false;
-  return !/bindSearchNav\(/.test(source);
+  let ownSource = source;
+  const outside = SEARCH_FIELDS_OUTSIDE_LIST.get(rel);
+  if (outside !== undefined) {
+    for (const snippet of outside.snippets) ownSource = ownSource.split(snippet).join('');
+  }
+  if (!SEARCH_FIELD_MARKER.test(ownSource)) return false;
+  return !/bindSearchNav\(/.test(ownSource);
 }
 
 /** Найти списки с поиском без моста в каталоге (рекурсивно). */
@@ -320,15 +338,23 @@ describe('guard: поле поиска списка ведёт навигаци�
       );
       assert.deepEqual(findMissingSearchNav(dir), ['fresh/new-dialog.ts']);
       // Исключение: поле поиска принадлежит меню выбора, а не списку файла.
+      const menuField =
+        "const input = fieldInput({ extraClass: 'ft-choice__search' });\n" +
+        'const rows = createListNav<Row>(root, adapter);\n';
+      assert.equal(
+        isMissingSearchNav('lib/filter-tree.ts', menuField),
+        false,
+        'исключение по конкретному полю снимает ложное срабатывание ' +
+          'фильтр-дерева (поиск — у меню выбора, не у roving-списка строк)',
+      );
+      // Исключение не на весь файл: новое поле поиска в нём — нарушение.
       assert.equal(
         isMissingSearchNav(
           'lib/filter-tree.ts',
-          "const input = fieldInput({ extraClass: 'x-search' });\n" +
-            'const rows = createListNav(root, adapter);\n',
+          menuField + "const own = fieldInput({ extraClass: 'ft-own-search' });\n",
         ),
-        false,
-        'исключение `SEARCH_FIELD_OUTSIDE_LIST` снимает ложное срабатывание ' +
-          'фильтр-дерева (поиск — у меню выбора, не у roving-списка строк)',
+        true,
+        'второе поле поиска в том же файле не прикрыто исключением по openChoiceMenu',
       );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
