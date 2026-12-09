@@ -1220,6 +1220,12 @@ export function mountChronicle(hostEl: HTMLElement): () => void {
     trashUnsub();
     feedNav?.destroy();
     feedNav = null;
+    // Привязка мысли к записи больше не зовёт обновление ленты этого экрана
+    // (0.17.2, задача `c410ab3c`, микрокруг 2): снимаем регистрацию и отпускаем
+    // узел списка — иначе вкладка редактора дёргала бы запрос ленты и рисовала
+    // в отсоединённый DOM.
+    registerRecordAttachRefresh(null);
+    feedList = null;
     tasksPanel?.destroy();
     tasksPanel = null;
     // Календарь снимает каретку сетки дней и её регистрацию (fd6aa128).
@@ -2096,6 +2102,13 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
   /** Версия записи, для которой черновик уже сверен с источником. */
   let knownVersion = row.version;
   let widget: HTMLElement | null = null;
+  /**
+   * Догрузка `body_md` и создание поля — ОДИН промис на карточку (0.17.2,
+   * задача `c410ab3c`, микрокруг 2): два быстрых contextmenu/двойных клика во
+   * время догрузки ждут ту же загрузку, а не шлют второй GET и не создают
+   * второе поле. Неудача кеш не держит — повторный вход пробует снова.
+   */
+  let widgetLoad: Promise<HTMLElement | null> | null = null;
   let title: RecordTitleHandle | null = null;
 
   /**
@@ -2205,8 +2218,9 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
    * Создать поле markdown тела при первом входе в правку (ленивое создание).
    * Полный `body_md` ленты не несёт — он точечно дочитывается `etn.comments.get`
    * (как и раньше). `null` — загрузка не удалась (сообщение уже показано).
+   * Зовётся только через `ensureWidget` — тот кеширует незавершённую загрузку.
    */
-  const ensureWidget = async (): Promise<HTMLElement | null> => {
+  const loadWidget = async (): Promise<HTMLElement | null> => {
     if (widget !== null) return widget;
     if (!bodyLoaded) {
       try {
@@ -2293,6 +2307,25 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
     });
     shell.setField(widget);
     return widget;
+  };
+
+  /**
+   * Ленивое поле тела с защитой от повторной догрузки (0.17.2, задача
+   * `c410ab3c`, микрокруг 2). Пока `loadWidget` не завершилась, повторные
+   * вызовы (второй contextmenu, двойной клик во время загрузки) ждут ТОТ ЖЕ
+   * промис: один GET `etn.comments.get`, одно поле. После неудачи кеш
+   * снимается — следующий вход пробует снова.
+   */
+  const ensureWidget = (): Promise<HTMLElement | null> => {
+    if (widget !== null) return Promise.resolve(widget);
+    if (widgetLoad !== null) return widgetLoad;
+    const loading = loadWidget();
+    widgetLoad = loading;
+    const release = (): void => {
+      if (widgetLoad === loading) widgetLoad = null;
+    };
+    void loading.then(release, release);
+    return loading;
   };
 
   /**
