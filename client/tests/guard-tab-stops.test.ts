@@ -1,0 +1,627 @@
+/**
+ * Сторож одной остановки Tab на контейнерах со списками (стандарт 6136196f,
+ * задача 9ccc567b).
+ *
+ * Стандарт 6136196f: у списка/таблицы-контейнера — ОДНА остановка Tab; каретка и
+ * DOM-фокус согласованы; внутренние фокусируемые выведены из Tab-обхода;
+ * механику даёт roving (фасад `lib/ui/list.ts`, опция `targetOf`) либо
+ * aria-activedescendant. Таблицы Vaadin Grid — исключение стандарта (v3):
+ * обёртка `lib/ui/table.ts` держит стоп как якорь возврата фокуса.
+ *
+ * Держат три правила:
+ * 1. Реестр контейнеров {@link TAB_STOP_SURFACES} («файл → механика + маркер»):
+ *    маркер механики обязан жить в файле (`targetOf:` / `aria-activedescendant` /
+ *    `vaadinGridAdapter`); пропал маркер — механика одной остановки снята.
+ * 2. Литеральные Tab-стопы: строка `tabIndex = 0` /
+ *    `setAttribute('tabindex', '0')` в файле контейнера допустима только там, где
+ *    объявлена механизмом (`allowedStopLines`); у roving/activedescendant-
+ *    контейнеров литеральных стопов быть не должно — остановку ставит механика;
+ *    объявленный стоп механизма (`requiresStopLine`) обязан остаться.
+ * 3. Рост: файл, объявивший roving-строку (`targetOf:`), обязан иметь строку
+ *    реестра — новая roving-поверхность входит в линию осознанно.
+ *
+ * Самопроверка (стандарт f36a5207). Логика сторожа — чистые функции; фикстурные
+ * кейсы {@link SELF_CHECK_CASES} держат «должно краснить» и «должно быть чисто».
+ * Две линии включения — {@link TAB_STOP_BASELINE} и `SELF_CHECK_BASELINE`:
+ * пустая линия — красный. У линии кейсов сверка строгая (кейс и линия в одном
+ * файле), у линии контейнеров — включение (новый контейнер линию не требует, но
+ * roving-строка без записи краснит третье правило). Ветки пустоты подаются
+ * отдельными кейсами с пустой линией и пустым фактическим набором: пустая линия
+ * контейнеров, пустой набор файлов, пустая линия без кейсов.
+ *
+ * Граница правила. Статически проверяется наличие механики и инвентарь
+ * литеральных стопов, а не поведение: каретка/фокус/Enter доказываются тестами
+ * по местам (`filter-tree-roving`, `layers-diff-roving`,
+ * `property-manager-usage-roving`, `attachments-list-roving`,
+ * `links-tab-roving`). Механизмы-реализации (`lib/ui/list.ts`,
+ * `lib/ui/current-element.ts`) вне реестра — они сами ставят стопы. Литеральный
+ * стоп в тернарной форме (`tabIndex = условие ? 0 : -1`) правилом не виден — его
+ * ставит механизм, а не разметка контейнера. aria-activedescendant-потребители,
+ * которых задача не касалась (палитра команд, дерево `lib/ui`), в реестр не
+ * входят — линия растёт по мере перевода поверхностей.
+ *
+ * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+const RENDERER_ROOT = path.join(path.resolve(import.meta.dirname, '..'), 'src', 'renderer');
+
+/** Литеральный Tab-стоп разметки: свойство или атрибут. */
+const TAB_STOP_LITERAL = /\.tabIndex\s*=\s*0\b|\.setAttribute\(\s*['"]tabindex['"]\s*,\s*['"]0['"]\s*\)/;
+
+/** Объявление roving-строки фасаду списка (опция `targetOf`). */
+const ROVING_TARGET = /targetOf:\s*\(/;
+
+/** Механика одной остановки Tab на контейнере. */
+type TabStopMechanic = 'roving' | 'activedescendant' | 'table-exception';
+
+/** Контейнер с механикой одной остановки: что, где и чем доказано статически. */
+interface TabStopSurface {
+  /** Файл относительно `client/src/renderer` (прямые слэши). */
+  file: string;
+  /** Роль контейнера — для сообщений. */
+  container: string;
+  mechanic: TabStopMechanic;
+  /** Маркер механики в тексте файла. */
+  marker: RegExp;
+  /**
+   * Разрешённые строки с литеральным Tab-стопом (не-стоповые фокусируемые вроде
+   * ручки-разделителя или стоп механизма). Пусто/нет — литеральных стопов быть
+   * не должно.
+   */
+  allowedStopLines?: readonly RegExp[];
+  /** Объявленный стоп механизма обязан остаться в файле. */
+  requiresStopLine?: boolean;
+}
+
+/**
+ * Реестр контейнеров с механикой одной остановки Tab. Строки только растут:
+ * новая roving-поверхность (`targetOf:`) обязана появиться здесь, а снятие
+ * механики или стопа краснит сверку.
+ */
+const TAB_STOP_SURFACES: readonly TabStopSurface[] = [
+  {
+    file: 'editor/attachments.ts',
+    container: 'список вложений',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+  },
+  {
+    file: 'editor/links-tab.ts',
+    container: 'упоминания и публикации',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+  },
+  {
+    file: 'editor/properties.ts',
+    container: 'списки свойств (образец)',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+  },
+  {
+    file: 'lib/filter-tree.ts',
+    container: 'строки дерева фильтров',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+    // Литерал строки обязателен: roving-синк оставляет `0` ровно одной строке,
+    // а сторож `guard-ui-discoverability` требует литерал в файле-потребителе.
+    allowedStopLines: [/item\.tabIndex = 0;/, /item\.setAttribute\('tabindex', '0'\);/],
+    requiresStopLine: true,
+  },
+  {
+    file: 'lib/shortcut-editor.ts',
+    container: 'строки редактора сочетаний',
+    mechanic: 'activedescendant',
+    marker: /aria-activedescendant/,
+  },
+  {
+    file: 'lib/ui/table.ts',
+    container: 'обёртка таблицы (исключение Vaadin Grid, 6136196f v3)',
+    mechanic: 'table-exception',
+    marker: /vaadinGridAdapter/,
+    // Стоп обёртки — якорь возврата фокуса и владелец keydown-навигации
+    // (правило 10 требования 11ddd910, ошибка 28d69bc6); стандарт v3 выводит
+    // таблицы Vaadin Grid из roving — стоп объявлен исключением.
+    allowedStopLines: [/wrapper\.tabIndex = 0;/],
+    requiresStopLine: true,
+  },
+  {
+    file: 'screens/layers.ts',
+    container: 'строки списка отличий слоя',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+  },
+  {
+    file: 'screens/property-manager.ts',
+    container: 'строки таблицы использования',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+  },
+  {
+    file: 'screens/type-manager.ts',
+    container: 'строки таблицы привязок типа',
+    mechanic: 'roving',
+    marker: /targetOf:/,
+    // `tabindex=0` у ручки-разделителя — не стоп контейнера: это отдельный
+    // фокусируемый орган изменения ширины колонок.
+    allowedStopLines: [/splitter\.setAttribute\('tabindex', '0'\)/],
+  },
+  {
+    file: 'selection/selection.ts',
+    container: 'строки панели выделения (образец)',
+    mechanic: 'roving',
+    marker: /mechanic: 'roving'/,
+  },
+];
+
+/**
+ * Базовая линия реестра контейнеров — снимок на момент доработки (задача
+ * 9ccc567b). Тест роста краснит, если строка линии снята из реестра или линия
+ * пуста. Добавление контейнера линию не требует — проверка на включение.
+ */
+const TAB_STOP_BASELINE = [
+  'editor/attachments.ts',
+  'editor/links-tab.ts',
+  'editor/properties.ts',
+  'lib/filter-tree.ts',
+  'lib/shortcut-editor.ts',
+  'lib/ui/table.ts',
+  'screens/layers.ts',
+  'screens/property-manager.ts',
+  'screens/type-manager.ts',
+  'selection/selection.ts',
+];
+
+/** Сверка механики: маркер каждой строки реестра обязан жить в файле. */
+function mechanismViolations(
+  surfaces: readonly TabStopSurface[],
+  texts: ReadonlyMap<string, string>,
+): string[] {
+  if (surfaces.length === 0) {
+    return [
+      'линия TAB_STOP_SURFACES пуста — перечень контейнеров одной остановки не сокращается до нуля',
+    ];
+  }
+  if (texts.size === 0) {
+    return ['фактический набор файлов пуст — механики одной остановки не проверены'];
+  }
+  const violations: string[] = [];
+  for (const surface of surfaces) {
+    const text = texts.get(surface.file);
+    if (text === undefined) {
+      violations.push(`${surface.file}: файл линии не найден (${surface.container})`);
+      continue;
+    }
+    if (!surface.marker.test(text)) {
+      violations.push(
+        `${surface.file}: механика «${surface.mechanic}» не найдена (${surface.container}) — ` +
+          `маркер ${String(surface.marker)} отсутствует`,
+      );
+    }
+  }
+  return violations;
+}
+
+/**
+ * Литеральные Tab-стопы: каждая строка стопа обязана совпасть с разрешённым
+ * шаблоном строки реестра, а объявленный стоп механизма — остаться в файле.
+ */
+function stopLineViolations(
+  surfaces: readonly TabStopSurface[],
+  texts: ReadonlyMap<string, string>,
+): string[] {
+  if (surfaces.length === 0) {
+    return [
+      'линия TAB_STOP_SURFACES пуста — перечень контейнеров одной остановки не сокращается до нуля',
+    ];
+  }
+  if (texts.size === 0) {
+    return ['фактический набор файлов пуст — литеральные Tab-стопы не проверены'];
+  }
+  const violations: string[] = [];
+  for (const surface of surfaces) {
+    const text = texts.get(surface.file);
+    if (text === undefined) continue; // отсутствие файла краснит сверка механики
+    const allowed = surface.allowedStopLines ?? [];
+    let stopLines = 0;
+    for (const [index, line] of text.split('\n').entries()) {
+      if (!TAB_STOP_LITERAL.test(line)) continue;
+      stopLines += 1;
+      if (!allowed.some((pattern) => pattern.test(line))) {
+        violations.push(
+          `${surface.file}:${index + 1}: литеральный Tab-стоп вне объявленной механики ` +
+            `«${surface.mechanic}» — ${line.trim()}`,
+        );
+      }
+    }
+    if (surface.requiresStopLine === true && stopLines === 0) {
+      violations.push(
+        `${surface.file}: объявленный Tab-стоп механизма «${surface.mechanic}» снят ` +
+          `(${surface.container})`,
+      );
+    }
+  }
+  return violations;
+}
+
+/** Рост: roving-строка (`targetOf:`) обязана иметь строку реестра. */
+function unregisteredRovingViolations(
+  surfaces: readonly TabStopSurface[],
+  texts: ReadonlyMap<string, string>,
+): string[] {
+  if (surfaces.length === 0) {
+    return [
+      'линия TAB_STOP_SURFACES пуста — перечень контейнеров одной остановки не сокращается до нуля',
+    ];
+  }
+  if (texts.size === 0) {
+    return ['фактический набор файлов пуст — roving-строки не проверены'];
+  }
+  const registered = new Set(surfaces.map((surface) => surface.file));
+  return [...texts.entries()]
+    .filter(([file, text]) => !registered.has(file) && ROVING_TARGET.test(text))
+    .map(
+      ([file]) =>
+        `${file}: roving-строка (targetOf:) вне реестра — добавьте строку в TAB_STOP_SURFACES`,
+    );
+}
+
+/** Линия роста реестра контейнеров: строка линии обязана остаться в реестре. */
+function growthViolations(
+  baseline: readonly string[],
+  surfaces: readonly TabStopSurface[],
+): string[] {
+  if (baseline.length === 0) {
+    return [
+      'базовая линия TAB_STOP_BASELINE пуста — перечень контейнеров не сокращается до нуля',
+    ];
+  }
+  const files = new Set(surfaces.map((surface) => surface.file));
+  return baseline
+    .filter((file) => !files.has(file))
+    .map((file) => `${file}: строка базовой линии снята из реестра контейнеров`);
+}
+
+/**
+ * Линия кейсов самопроверки: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Проверка строгая (кейс и линия в одном файле): линия — снимок
+ * таблицы кейсов, новый кейс заводится вместе со строкой линии.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/** Все `.ts` файлы рендерера рекурсивно (детерминированный порядок). */
+function rendererFiles(dir: string): string[] {
+  const files: string[] = [];
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((left, right) => left.name.localeCompare(right.name));
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...rendererFiles(full));
+    else if (entry.name.endsWith('.ts')) files.push(full);
+  }
+  return files;
+}
+
+/** Тексты всех файлов рендерера по относительному пути с прямыми слэшами. */
+function rendererTexts(): Map<string, string> {
+  const texts = new Map<string, string>();
+  for (const file of rendererFiles(RENDERER_ROOT)) {
+    const relative = path.relative(RENDERER_ROOT, file).split(path.sep).join('/');
+    texts.set(relative, fs.readFileSync(file, 'utf8'));
+  }
+  return texts;
+}
+
+/** Фикстурный кейс логики сторожа: ожидается красный или чистота. */
+interface TabStopSelfCheckCase {
+  name: string;
+  expected: 'red' | 'clean';
+  violations: string[];
+}
+
+/** Фикстура: карта текстов «файл → содержимое». */
+function textsOf(entries: Record<string, string>): Map<string, string> {
+  return new Map(Object.entries(entries));
+}
+
+const FIXTURE_ROVING: TabStopSurface = {
+  file: 'fixture-roving.ts',
+  container: 'фикстурный roving-список',
+  mechanic: 'roving',
+  marker: /targetOf:/,
+};
+
+const FIXTURE_DECLARED: TabStopSurface = {
+  file: 'fixture-declared.ts',
+  container: 'фикстурный контейнер с объявленным стопом',
+  mechanic: 'roving',
+  marker: /targetOf:/,
+  allowedStopLines: [/row\.tabIndex = 0;/],
+  requiresStopLine: true,
+};
+
+const FIXTURE_RESIZER: TabStopSurface = {
+  file: 'fixture-resizer.ts',
+  container: 'фикстурный список с ручкой-разделителем',
+  mechanic: 'roving',
+  marker: /targetOf:/,
+  allowedStopLines: [/splitter\.setAttribute\('tabindex', '0'\)/],
+};
+
+/**
+ * Самопроверка логики: каждый кейс гоняет чистые функции на фикстуре. Кейсы
+ * «red» держат маркер механики, отсутствующий файл, литеральные стопы (вне
+ * механики, снятый стоп, мимо разрешённых строк), рост реестра и обе ветки
+ * пустоты; кейсы «clean» — позитив всех правил.
+ */
+const SELF_CHECK_CASES: TabStopSelfCheckCase[] = [
+  {
+    name: 'механика: маркер roving снят',
+    expected: 'red',
+    violations: mechanismViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-roving.ts': 'const list = createListNav(root, options);' }),
+    ),
+  },
+  {
+    name: 'механика: файл линии не найден',
+    expected: 'red',
+    violations: mechanismViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-other.ts': 'targetOf: (row) => row;' }),
+    ),
+  },
+  {
+    name: 'механика: пустая линия контейнеров',
+    expected: 'red',
+    violations: mechanismViolations([], textsOf({ 'fixture-roving.ts': 'targetOf: (row) => row;' })),
+  },
+  {
+    name: 'механика: пустой фактический набор',
+    expected: 'red',
+    violations: mechanismViolations([FIXTURE_ROVING], new Map()),
+  },
+  {
+    name: 'стоп: литеральный стоп вне объявленной механики',
+    expected: 'red',
+    violations: stopLineViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-roving.ts': 'targetOf: (row) => row;\nbox.tabIndex = 0;' }),
+    ),
+  },
+  {
+    name: 'стоп: объявленный стоп механизма снят',
+    expected: 'red',
+    violations: stopLineViolations(
+      [FIXTURE_DECLARED],
+      textsOf({ 'fixture-declared.ts': 'targetOf: (row) => row;' }),
+    ),
+  },
+  {
+    name: 'стоп: стоп мимо разрешённых строк',
+    expected: 'red',
+    violations: stopLineViolations(
+      [FIXTURE_RESIZER],
+      textsOf({ 'fixture-resizer.ts': 'targetOf: (row) => row;\nlist.tabIndex = 0;' }),
+    ),
+  },
+  {
+    name: 'стоп: пустой фактический набор',
+    expected: 'red',
+    violations: stopLineViolations([FIXTURE_ROVING], new Map()),
+  },
+  {
+    name: 'вне линии: roving-строка без строки линии',
+    expected: 'red',
+    violations: unregisteredRovingViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-new.ts': 'targetOf: (row) => row;' }),
+    ),
+  },
+  {
+    name: 'вне линии: пустой фактический набор',
+    expected: 'red',
+    violations: unregisteredRovingViolations([FIXTURE_ROVING], new Map()),
+  },
+  {
+    name: 'рост: пустая линия',
+    expected: 'red',
+    violations: growthViolations([], [FIXTURE_ROVING]),
+  },
+  {
+    name: 'рост: строка линии снята из перечня',
+    expected: 'red',
+    violations: growthViolations(['fixture-ghost.ts'], [FIXTURE_ROVING]),
+  },
+  {
+    name: 'линия: пустая линия',
+    expected: 'red',
+    violations: caseLineViolations('FIXTURE_LINE', [], [{ name: 'fixture-a' }]),
+  },
+  {
+    name: 'линия: расхождение линии и кейсов',
+    expected: 'red',
+    violations: caseLineViolations('FIXTURE_LINE', ['fixture-a'], [{ name: 'fixture-b' }]),
+  },
+  // Пустота и каждая сторона сверки различимы только отдельным кейсом: в паре с
+  // непустой таблицей обе стороны отчитываются одновременно и маскируют друг
+  // друга, а пустую линию с кейсами закрывает сторона «кейса нет в линии».
+  {
+    name: 'линия: пустая линия без кейсов',
+    expected: 'red',
+    violations: caseLineViolations('FIXTURE_LINE', [], []),
+  },
+  {
+    name: 'линия: строка линии без кейса',
+    expected: 'red',
+    violations: caseLineViolations('FIXTURE_LINE', ['fixture-a', 'fixture-b'], [
+      { name: 'fixture-a' },
+    ]),
+  },
+  {
+    name: 'линия: кейс без строки линии',
+    expected: 'red',
+    violations: caseLineViolations('FIXTURE_LINE', ['fixture-a'], [
+      { name: 'fixture-a' },
+      { name: 'fixture-b' },
+    ]),
+  },
+  {
+    name: 'механика: маркер на месте',
+    expected: 'clean',
+    violations: mechanismViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-roving.ts': 'targetOf: (row) => row;' }),
+    ),
+  },
+  {
+    name: 'стоп: литеральных стопов нет',
+    expected: 'clean',
+    violations: stopLineViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-roving.ts': 'targetOf: (row) => row;' }),
+    ),
+  },
+  {
+    name: 'стоп: разрешённый стоп механизма на месте',
+    expected: 'clean',
+    violations: stopLineViolations(
+      [FIXTURE_DECLARED],
+      textsOf({ 'fixture-declared.ts': 'targetOf: (row) => row;\nrow.tabIndex = 0;' }),
+    ),
+  },
+  {
+    name: 'стоп: ручка-разделитель не нарушает',
+    expected: 'clean',
+    violations: stopLineViolations(
+      [FIXTURE_RESIZER],
+      textsOf({
+        'fixture-resizer.ts':
+          "targetOf: (row) => row;\nif (!splitter.hasAttribute('tabindex')) splitter.setAttribute('tabindex', '0');",
+      }),
+    ),
+  },
+  {
+    name: 'вне линии: все roving-строки в линии',
+    expected: 'clean',
+    violations: unregisteredRovingViolations(
+      [FIXTURE_ROVING],
+      textsOf({ 'fixture-roving.ts': 'targetOf: (row) => row;' }),
+    ),
+  },
+  {
+    name: 'рост: линия включена полностью',
+    expected: 'clean',
+    violations: growthViolations(['fixture-roving.ts'], [FIXTURE_ROVING]),
+  },
+  {
+    name: 'линия: согласована с кейсами',
+    expected: 'clean',
+    violations: caseLineViolations('FIXTURE_LINE', ['fixture-a'], [{ name: 'fixture-a' }]),
+  },
+];
+
+/** Снимок кейсов самопроверки: перечень только растёт (удаление строки краснит). */
+const SELF_CHECK_BASELINE = [
+  'механика: маркер roving снят',
+  'механика: файл линии не найден',
+  'механика: пустая линия контейнеров',
+  'механика: пустой фактический набор',
+  'стоп: литеральный стоп вне объявленной механики',
+  'стоп: объявленный стоп механизма снят',
+  'стоп: стоп мимо разрешённых строк',
+  'стоп: пустой фактический набор',
+  'вне линии: roving-строка без строки линии',
+  'вне линии: пустой фактический набор',
+  'рост: пустая линия',
+  'рост: строка линии снята из перечня',
+  'линия: пустая линия',
+  'линия: расхождение линии и кейсов',
+  'линия: пустая линия без кейсов',
+  'линия: строка линии без кейса',
+  'линия: кейс без строки линии',
+  'механика: маркер на месте',
+  'стоп: литеральных стопов нет',
+  'стоп: разрешённый стоп механизма на месте',
+  'стоп: ручка-разделитель не нарушает',
+  'вне линии: все roving-строки в линии',
+  'рост: линия включена полностью',
+  'линия: согласована с кейсами',
+];
+
+describe('одна остановка Tab на контейнерах: механика и литеральные стопы (6136196f)', () => {
+  it('механика одного стопа на месте, литеральных стопов сверх объявленных нет', () => {
+    const texts = rendererTexts();
+    const found = [
+      ...mechanismViolations(TAB_STOP_SURFACES, texts),
+      ...stopLineViolations(TAB_STOP_SURFACES, texts),
+    ];
+    assert.deepEqual(
+      found,
+      [],
+      `реестр контейнеров и код разошлись (стандарт 6136196f, задача 9ccc567b):\n${found.join('\n')}`,
+    );
+  });
+
+  it('roving-строка вне реестра контейнеров не появляется', () => {
+    const found = unregisteredRovingViolations(TAB_STOP_SURFACES, rendererTexts());
+    assert.deepEqual(
+      found,
+      [],
+      'Каждый файл с roving-строкой (`targetOf:`) входит в реестр контейнеров одной остановки;\n' +
+        'новая поверхность добавляется строкой TAB_STOP_SURFACES вместе с тестом по месту:\n' +
+        found.join('\n'),
+    );
+  });
+
+  it('реестр контейнеров только растёт (9ccc567b)', () => {
+    const found = growthViolations(TAB_STOP_BASELINE, TAB_STOP_SURFACES);
+    assert.deepEqual(found, [], `базовая линия реестра контейнеров нарушена:\n${found.join('\n')}`);
+  });
+
+  it('самопроверка: фикстурные кейсы краснят и остаются чистыми (9ccc567b)', () => {
+    const failures: string[] = [];
+    for (const testCase of SELF_CHECK_CASES) {
+      const red = testCase.violations.length > 0;
+      if (testCase.expected === 'red' && !red) {
+        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+      }
+      if (testCase.expected === 'clean' && red) {
+        failures.push(
+          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`,
+        );
+      }
+    }
+    assert.deepEqual(
+      failures,
+      [],
+      `самопроверка сторожа разошлась с его логикой:\n${failures.join('\n')}`,
+    );
+  });
+
+  it('реестр кейсов самопроверки только растёт (9ccc567b)', () => {
+    const found = caseLineViolations('SELF_CHECK_BASELINE', SELF_CHECK_BASELINE, SELF_CHECK_CASES);
+    assert.deepEqual(found, [], `линия кейсов самопроверки нарушена:\n${found.join('\n')}`);
+  });
+});
