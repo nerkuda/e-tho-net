@@ -506,6 +506,14 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
             existing.targets
               .filter((target) => target.owner_type === 'thought')
               .map((target) => target.owner_id),
+          // Мысль, созданная командой из текста записи (правка и действия
+          // ПРОСМОТРА), привязывается к самой записи (требование `d6361b9c`):
+          // тот же путь, что «+ мысль» карточки ленты, — общий `attachToRecord`
+          // (ленивый импорт: статический замкнул бы цикл screen → editor).
+          attachCreatedThought: async (thoughtId) => {
+            const { attachToRecord } = await import('../screens/chronicle/chronicle.js');
+            await attachToRecord(commentId, [thoughtId]);
+          },
           // Запись тела из действий ПРОСМОТРА (0.17.2, задача `c410ab3c`):
           // только `body_md`, без заголовка/дат и без пересборки таблицы —
           // просмотр перерисует поле по возвращённому HTML.

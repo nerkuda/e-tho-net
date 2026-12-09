@@ -2902,7 +2902,14 @@ async function recordParentThoughtIds(networkId: string, rowId: string): Promise
   }
 }
 
-async function attachToRecord(rowId: string, thoughtIds: string[]): Promise<void> {
+/**
+ * Привязать мысли к дневниковой записи (слот мыслей записи) — общий путь
+ * «+ мысль», перетаскивания облачка и команд вставки мысли из текста записи
+ * (требование `d6361b9c`). Экспортируется для вкладки «Дневник» редактора
+ * (`editor/chrono-tab.ts`, правка и действия ПРОСМОТРА, 0.17.2): там тот же
+ * контракт, что у карточки ленты, а дубль записи привязки не заводится.
+ */
+export async function attachToRecord(rowId: string, thoughtIds: string[]): Promise<void> {
   const networkId = requireNetworkId();
   if (thoughtIds.length === 0) return;
   try {
