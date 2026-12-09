@@ -1,0 +1,322 @@
+{
+  "name": "c410ab3c-view-comment-actions",
+  "description": "GUI-проба задачи c410ab3c: полезные действия для комментариев в режиме ПРОСМОТРА. По правому клику на непустом выделении открывается меню «Создать мысль из выделенного», «Копировать», «Копировать как текст» (ровно три пункта, порядок, без actionId и подписей сочетаний); меню управляется клавиатурой, не снимает выделение, Esc закрывает. Создание идёт тем же путём, что в правке (диалог с предзаполнением, короткое — ссылка, длинное — трансклюзия), body_md записывается сразу, поле остаётся в просмотре. «Копировать» отдаёт сырой срез исходника (включая ![[#id]]), «Копировать как текст» — развёрнутый текст трансклюзии. Пустое выделение — кастомного меню нет (нативное). Регресс в этом же сценарии: двойной клик в просмотре по-прежнему входит в правку. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.c410ab3c-view-comment-actions.scenario.json. Без скриншотов.",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "seeded-cloud-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+
+    {
+      "name": "install-helpers",
+      "eval": "(() => { const nid = '{{networkId}}', seed = '{{thoughtId}}', home = '{{homeId}}'; const st = { nid: nid, seed: seed, setBody: async (md) => { const cs = await window.etn.comments.list(nid, 'thought', seed); const p = cs.find((c) => c.kind === 'permanent'); if (p) await window.etn.comments.update(nid, p.id, { body_md: md }, p.version); else await window.etn.comments.create(nid, 'thought', seed, { kind: 'permanent', body_md: md }); return true; }, setBodyOf: async (id, md) => { const cs = await window.etn.comments.list(nid, 'thought', id); const p = cs.find((c) => c.kind === 'permanent'); if (p) await window.etn.comments.update(nid, p.id, { body_md: md }, p.version); else await window.etn.comments.create(nid, 'thought', id, { kind: 'permanent', body_md: md }); return true; }, body: async () => { const cs = await window.etn.comments.list(nid, 'thought', seed); const p = cs.find((c) => c.kind === 'permanent'); return p ? p.body_md : ''; }, focus: (id) => { const el = document.querySelector('[data-id=\"' + id + '\"].cloud'); if (!el) return false; el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; }, reloadHome: () => st.focus(home), root: () => document.querySelector('.ui-comment .md-field-view'), viewMode: () => document.querySelector(\".ui-comment[data-mode='view']\") !== null, editMode: () => document.querySelector(\".ui-comment[data-mode='edit']\") !== null, select: (fromText, toText, sel) => { const root = sel ? document.querySelector(sel) : st.root(); if (!root) throw new Error('нет просмотра'); const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const nodes = []; let full = ''; while (walker.nextNode()) { const n = walker.currentNode; nodes.push({ n: n, start: full.length, end: full.length + n.data.length }); full += n.data; } const i = full.indexOf(fromText); if (i < 0) throw new Error('нет начала: ' + fromText); const j = toText === fromText ? i : full.indexOf(toText, i + fromText.length); if (j < 0) throw new Error('нет конца: ' + toText); const endPos = j + toText.length; const locate = (pos) => { for (const s of nodes) { if (pos >= s.start && pos <= s.end) return { node: s.n, offset: pos - s.start }; } return null; }; const a = locate(i), b = locate(endPos); if (!a || !b) throw new Error('нет узлов диапазона'); const range = document.createRange(); range.setStart(a.node, a.offset); range.setEnd(b.node, b.offset); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); return full.slice(i, endPos); }, menu: (sel) => { const root = sel ? document.querySelector(sel) : st.root(); if (!root) throw new Error('нет просмотра'); const r = root.getBoundingClientRect(); root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 12, clientY: r.top + 12 })); return true; }, labels: () => [...document.querySelectorAll('.menu > .menu-item')].map((row) => (row.textContent || '').trim()), actionIds: () => [...document.querySelectorAll('.menu > .menu-item')].map((row) => row.getAttribute('data-action-id')), chords: () => document.querySelectorAll('.menu .menu-item-chord').length, pick: (label) => { const row = [...document.querySelectorAll('.menu > .menu-item')].find((e) => (e.textContent || '').trim().includes(label)); if (!row) throw new Error('нет пункта: ' + label); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; }, menuOpen: () => document.querySelectorAll('.menu > .menu-item').length > 0, selectedIndex: () => [...document.querySelectorAll('.menu > .menu-item')].findIndex((row) => row.getAttribute('aria-selected') === 'true'), patchClipboard: () => { window.__clip = null; const fake = { writeText: async (t) => { window.__clip = t; }, readText: async () => window.__clip ?? '' }; try { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: fake }); } catch (e) { try { navigator.clipboard.writeText = fake.writeText; } catch (e2) { return false; } } return true; }, clip: () => window.__clip, chronoRoot: () => document.querySelector('.chrono-tab .chrono-editor .md-field-view'), chronoEdit: () => document.querySelector('.chrono-tab .chrono-editor .md-field--editing') !== null, bodyOf: async (id) => { const c = await window.etn.comments.get(nid, id); return c ? c.body_md : ''; }, targetsOf: async (id) => { const c = await window.etn.comments.get(nid, id); return ((c && c.targets) || []).map((t) => t.owner_id); }, selected: () => { const s = window.getSelection(); return s ? s.toString() : ''; }, find: async (title) => { const r = await window.etn.thoughts.search(nid, { q: title, scope: 'names', limit: 20 }); const h = (r.by_names || []).find((x) => x.title === title); if (!h) return null; const cs = await window.etn.comments.list(nid, 'thought', h.thought_id); const p = cs.find((c) => c.kind === 'permanent'); return { id: h.thought_id, title: h.title, body: p ? p.body_md : null }; }, children: async () => { const r = await window.etn.thoughts.neighbors(nid, seed, 'children', 100, 0); const list = Array.isArray(r) ? r : (r && (r.items || r.data)) || []; return list.map((x) => x.title || (x.thought && x.thought.title) || ''); } }; window.__st = st; return true; })()"
+    },
+
+    {
+      "name": "V1-seed-short",
+      "eval": "window.__st.setBody('Короткая заметка стенда')"
+    },
+    { "name": "V1-reload-home", "eval": "window.__st.reloadHome()" },
+    { "name": "V1-home-ok", "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'" },
+    { "name": "V1-reload-seed", "eval": "window.__st.focus('{{thoughtId}}')" },
+    {
+      "name": "V1-view-visible",
+      "waitFor": "window.__st.root()?.textContent?.includes('Короткая заметка стенда') === true"
+    },
+    {
+      "name": "V1-select",
+      "eval": "window.__st.select('Короткая заметка стенда', 'Короткая заметка стенда')"
+    },
+    { "name": "V1-menu-open", "eval": "window.__st.menu()" },
+    { "name": "V1-menu-visible", "waitFor": "window.__st.menuOpen()" },
+    {
+      "name": "V1-menu-exact",
+      "probe": "window.__st.labels()",
+      "expect": ["Создать мысль из выделенного", "Копировать", "Копировать как текст"]
+    },
+    {
+      "name": "V1-no-action-ids",
+      "probe": "window.__st.actionIds()",
+      "expect": [null, null, null]
+    },
+    { "name": "V1-no-chords", "probe": "window.__st.chords()", "expect": 0 },
+    { "name": "V1-first-selected", "probe": "window.__st.selectedIndex()", "expect": 0 },
+    { "name": "V1-down", "key": "ArrowDown" },
+    { "name": "V1-selected-second", "probe": "window.__st.selectedIndex()", "expect": 1 },
+    { "name": "V1-up", "key": "ArrowUp" },
+    { "name": "V1-back-first", "probe": "window.__st.selectedIndex()", "expect": 0 },
+    { "name": "V1-esc", "key": "Escape" },
+    { "name": "V1-menu-closed", "waitFor": "!window.__st.menuOpen()" },
+    {
+      "name": "V1-selection-kept",
+      "probe": "window.__st.selected()",
+      "expect": "Короткая заметка стенда"
+    },
+
+    { "name": "V2-menu-again", "eval": "window.__st.menu()" },
+    { "name": "V2-menu-visible", "waitFor": "window.__st.menuOpen()" },
+    { "name": "V2-pick-create", "eval": "window.__st.pick('Создать мысль из выделенного')" },
+    {
+      "name": "V2-dialog-open",
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null",
+      "timeout": 15000
+    },
+    {
+      "name": "V2-prefill",
+      "probe": "document.querySelector('.dialog-body textarea[placeholder^=\"Введите название\"]')?.value ?? null",
+      "expect": "Короткая заметка стенда"
+    },
+    { "name": "V2-apply", "click": ".dialog-footer .ui-btn--primary" },
+    { "name": "V2-dialog-closed", "waitFor": "document.querySelector('.dialog-backdrop') === null" },
+    {
+      "name": "V2-body-written",
+      "waitFor": "(async () => /^\\[\\[#[0-9a-f-]+\\]\\]$/.test(await window.__st.body()))()",
+      "timeout": 15000
+    },
+    { "name": "V2-still-view", "probe": "window.__st.viewMode()", "expect": true },
+    {
+      "name": "V2-new-thought",
+      "probe": "(async () => { const t = await window.__st.find('Короткая заметка стенда'); return t ? { body: t.body } : null; })()",
+      "expect": { "body": null }
+    },
+    {
+      "name": "V2-child-of-owner",
+      "probe": "(async () => (await window.__st.children()).includes('Короткая заметка стенда'))()",
+      "expect": true
+    },
+
+    {
+      "name": "V3-seed-long",
+      "eval": "window.__st.setBody('Заголовок стенда\\nдлинное тело мысли стенда')"
+    },
+    { "name": "V3-reload-home", "eval": "window.__st.reloadHome()" },
+    { "name": "V3-home-ok", "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'" },
+    { "name": "V3-reload-seed", "eval": "window.__st.focus('{{thoughtId}}')" },
+    {
+      "name": "V3-view-visible",
+      "waitFor": "window.__st.root()?.textContent?.includes('длинное тело мысли стенда') === true"
+    },
+    {
+      "name": "V3-select",
+      "eval": "window.__st.select('Заголовок стенда', 'длинное тело мысли стенда')"
+    },
+    { "name": "V3-menu-open", "eval": "window.__st.menu()" },
+    { "name": "V3-menu-visible", "waitFor": "window.__st.menuOpen()" },
+    { "name": "V3-pick-create", "eval": "window.__st.pick('Создать мысль из выделенного')" },
+    {
+      "name": "V3-dialog-open",
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null",
+      "timeout": 15000
+    },
+    {
+      "name": "V3-prefill",
+      "probe": "document.querySelector('.dialog-body textarea[placeholder^=\"Введите название\"]')?.value ?? null",
+      "expect": "Заголовок стенда"
+    },
+    { "name": "V3-apply", "click": ".dialog-footer .ui-btn--primary" },
+    { "name": "V3-dialog-closed", "waitFor": "document.querySelector('.dialog-backdrop') === null" },
+    {
+      "name": "V3-body-transclusion",
+      "waitFor": "(async () => /^!\\[\\[#[0-9a-f-]+\\]\\]$/.test(await window.__st.body()))()",
+      "timeout": 15000
+    },
+    { "name": "V3-still-view", "probe": "window.__st.viewMode()", "expect": true },
+    {
+      "name": "V3-new-thought-body",
+      "probe": "(async () => { const t = await window.__st.find('Заголовок стенда'); return t ? { body: t.body } : null; })()",
+      "expect": { "body": "длинное тело мысли стенда" }
+    },
+    {
+      "name": "V3-child-of-owner",
+      "probe": "(async () => (await window.__st.children()).includes('Заголовок стенда'))()",
+      "expect": true
+    },
+
+    {
+      "name": "V4-create-target",
+      "eval": "(async () => { const t = await window.etn.thoughts.create('{{networkId}}', { title: 'Цель стенда копирования' }); window.__known = t.id; await window.__st.setBodyOf(t.id, 'ТЕЛО ЦЕЛИ КОПИРОВАНИЯ'); return t.id; })()"
+    },
+    {
+      "name": "V4-seed-with-ref",
+      "eval": "(async () => { await window.__st.setBody('Начало ![[#' + window.__known + ']] конец'); return true; })()"
+    },
+    { "name": "V4-reload-home", "eval": "window.__st.reloadHome()" },
+    { "name": "V4-home-ok", "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'" },
+    { "name": "V4-reload-seed", "eval": "window.__st.focus('{{thoughtId}}')" },
+    {
+      "name": "V4-view-expanded",
+      "waitFor": "window.__st.root()?.textContent?.includes('ТЕЛО ЦЕЛИ КОПИРОВАНИЯ') === true",
+      "timeout": 15000
+    },
+    {
+      "name": "V4-chip-present",
+      "probe": "document.querySelectorAll('.ui-comment .md-field-view .md-transclusion').length > 0",
+      "expect": true
+    },
+    { "name": "V4-patch-clipboard", "eval": "window.__st.patchClipboard()" },
+    { "name": "V4-select-span", "eval": "window.__st.select('Начало', 'конец')" },
+    { "name": "V4-menu-open", "eval": "window.__st.menu()" },
+    { "name": "V4-menu-visible", "waitFor": "window.__st.menuOpen()" },
+    { "name": "V4-down-to-copy", "key": "ArrowDown" },
+    { "name": "V4-copy-selected", "probe": "window.__st.selectedIndex()", "expect": 1 },
+    { "name": "V4-copy-activate", "key": "Enter" },
+    {
+      "name": "V4-raw-slice",
+      "waitFor": "(() => { const want = 'Начало ![[#' + window.__known + ']] конец'; return window.__clip === want; })()",
+      "timeout": 15000
+    },
+    { "name": "V4-menu-closed-after-copy", "probe": "window.__st.menuOpen()", "expect": false },
+    {
+      "name": "V4-body-unchanged",
+      "probe": "(async () => (await window.__st.body()) === 'Начало ![[#' + window.__known + ']] конец')()",
+      "expect": true
+    },
+    { "name": "V4-menu-for-text", "eval": "window.__st.menu()" },
+    { "name": "V4-menu-text-visible", "waitFor": "window.__st.menuOpen()" },
+    { "name": "V4-pick-as-text", "eval": "window.__st.pick('Копировать как текст')" },
+    {
+      "name": "V4-expanded-text",
+      "waitFor": "(() => { const c = window.__clip; return typeof c === 'string' && c.includes('ТЕЛО ЦЕЛИ КОПИРОВАНИЯ') && !c.includes('[['); })()",
+      "timeout": 15000
+    },
+    {
+      "name": "V4-expanded-edges",
+      "probe": "(() => { const c = window.__clip || ''; return { body: c.includes('ТЕЛО ЦЕЛИ КОПИРОВАНИЯ'), noRef: !c.includes('[['), head: c.includes('Начало'), tail: c.includes('конец') }; })()",
+      "expect": { "body": true, "noRef": true, "head": true, "tail": true }
+    },
+
+    {
+      "name": "V5-seed-plain",
+      "eval": "window.__st.setBody('Двойной клик стенда')"
+    },
+    { "name": "V5-reload-home", "eval": "window.__st.reloadHome()" },
+    { "name": "V5-home-ok", "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'" },
+    { "name": "V5-reload-seed", "eval": "window.__st.focus('{{thoughtId}}')" },
+    {
+      "name": "V5-view-visible",
+      "waitFor": "window.__st.root()?.textContent?.includes('Двойной клик стенда') === true"
+    },
+    {
+      "name": "V5-dblclick",
+      "eval": "(() => { const root = window.__st.root(); const r = root.getBoundingClientRect(); root.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10 })); return true; })()"
+    },
+    { "name": "V5-edit-opened", "waitFor": "window.__st.editMode()", "timeout": 15000 },
+    { "name": "V5-esc", "key": "Escape" },
+    { "name": "V5-view-back", "waitFor": "window.__st.viewMode()", "timeout": 15000 },
+
+    {
+      "name": "V7-create-record",
+      "eval": "(async () => { const now = new Date().toISOString(); const r = await window.etn.comments.create('{{networkId}}', 'thought', '{{thoughtId}}', { kind: 'chronological', title: null, body_md: 'Запись дневника стенда', valid_from: now, valid_to: now, use_time: false }); window.__rec = r.id; return r.id; })()"
+    },
+    { "name": "V7-reload-home", "eval": "window.__st.reloadHome()" },
+    { "name": "V7-home-ok", "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'" },
+    { "name": "V7-reload-seed", "eval": "window.__st.focus('{{thoughtId}}')" },
+    {
+      "name": "V7-open-diary-tab",
+      "eval": "(() => { const t = document.querySelectorAll('.editor-tab')[4]; if (!t) return false; t.click(); return true; })()"
+    },
+    {
+      "name": "V7-record-selected",
+      "waitFor": "(document.querySelector('.chrono-title-view')?.textContent || '').includes('Запись дневника стенда')",
+      "timeout": 20000
+    },
+    {
+      "name": "V7-view-visible",
+      "waitFor": "window.__st.chronoRoot()?.textContent?.includes('Запись дневника стенда') === true",
+      "timeout": 20000
+    },
+    {
+      "name": "V7-select",
+      "eval": "window.__st.select('Запись дневника стенда', 'Запись дневника стенда', '.chrono-tab .chrono-editor .md-field-view')"
+    },
+    {
+      "name": "V7-menu-open",
+      "eval": "window.__st.menu('.chrono-tab .chrono-editor .md-field-view')"
+    },
+    { "name": "V7-menu-visible", "waitFor": "window.__st.menuOpen()" },
+    {
+      "name": "V7-menu-exact",
+      "probe": "window.__st.labels()",
+      "expect": ["Создать мысль из выделенного", "Копировать", "Копировать как текст"]
+    },
+    { "name": "V7-pick-create", "eval": "window.__st.pick('Создать мысль из выделенного')" },
+    {
+      "name": "V7-dialog-open",
+      "waitFor": "document.querySelector('.dialog-backdrop') !== null",
+      "timeout": 15000
+    },
+    {
+      "name": "V7-prefill",
+      "probe": "document.querySelector('.dialog-body textarea[placeholder^=\"Введите название\"]')?.value ?? null",
+      "expect": "Запись дневника стенда"
+    },
+    { "name": "V7-apply", "click": ".dialog-footer .ui-btn--primary" },
+    { "name": "V7-dialog-closed", "waitFor": "document.querySelector('.dialog-backdrop') === null" },
+    {
+      "name": "V7-body-written",
+      "waitFor": "(async () => /^\\[\\[#[0-9a-f-]+\\]\\]$/.test(await window.__st.bodyOf(window.__rec)))()",
+      "timeout": 15000
+    },
+    {
+      "name": "V7-still-view",
+      "probe": "window.__st.chronoRoot() !== null && !window.__st.chronoEdit()",
+      "expect": true
+    },
+    {
+      "name": "V7-record-attached",
+      "probe": "(async () => { const t = await window.__st.find('Запись дневника стенда'); if (!t) return false; const targets = await window.__st.targetsOf(window.__rec); return targets.includes(t.id); })()",
+      "expect": true
+    },
+    {
+      "name": "V7-comment-view-restored",
+      "eval": "(() => { const t = document.querySelectorAll('.editor-tab')[0]; if (!t) return false; t.click(); return true; })()"
+    },
+    {
+      "name": "V7-comment-view-visible",
+      "waitFor": "window.__st.root() !== null",
+      "timeout": 20000
+    },
+
+    {
+      "name": "V6-seed-empty-selection",
+      "eval": "window.__st.setBody('Выделения нет стенда')"
+    },
+    { "name": "V6-reload-home", "eval": "window.__st.reloadHome()" },
+    { "name": "V6-home-ok", "waitFor": "document.querySelector('.editor-title-input')?.value === 'HOME'" },
+    { "name": "V6-reload-seed", "eval": "window.__st.focus('{{thoughtId}}')" },
+    {
+      "name": "V6-view-visible",
+      "waitFor": "window.__st.root()?.textContent?.includes('Выделения нет стенда') === true"
+    },
+    { "name": "V6-focus-view", "click": ".ui-comment .md-field-view" },
+    {
+      "name": "V6-selection-empty",
+      "probe": "window.__st.selected()",
+      "expect": ""
+    },
+    { "name": "V6-native-menu-only", "eval": "window.__st.menu()" },
+    {
+      "name": "V6-no-custom-menu",
+      "probe": "window.__st.menuOpen()",
+      "expect": false
+    }
+  ]
+}
