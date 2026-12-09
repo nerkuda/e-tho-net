@@ -1,0 +1,534 @@
+/**
+ * Тесты чистой веерной раскладки мини-графа (T2 тех.проекта 32e63179, задача
+ * 0a8eef07): детерминизм, непересечение линий и пилюль, bbox/fitScale для
+ * узкого и широкого viewport, вырожденные группы, ручные позиции и порог
+ * производительности 500+200.
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import type { Link } from '@etn/shared';
+
+import type { MiniGraphGroup } from '../src/renderer/editor/mini-graph-model.js';
+import {
+  buildMiniGraphEdgeGeometry,
+  computeMiniGraphLayout,
+  miniGraphBallNodeId,
+  type MiniGraphLayoutNode,
+  type MiniGraphLayoutResult,
+  type MiniGraphPill,
+  type MiniGraphPoint,
+} from '../src/renderer/editor/mini-graph-layout.js';
+
+const CENTER = 'center';
+const PILL_HEIGHT = 24;
+
+/** Связь с умолчаниями; поля, влияющие на раскладку, задаются явно. */
+function link(
+  id: string,
+  sourceId: string,
+  targetId: string,
+  typeId: string | null = 'type-1',
+): Link {
+  return {
+    id,
+    source_id: sourceId,
+    target_id: targetId,
+    type_id: typeId,
+    color: null,
+    style: null,
+    width: null,
+    active: true,
+    marked_for_deletion: false,
+    marked_for_deletion_at: null,
+    marked_for_deletion_by: null,
+    version: 1,
+    created_at: '2026-12-09T00:00:00.000Z',
+    updated_at: '2026-12-09T00:00:00.000Z',
+  };
+}
+
+interface GroupSpec {
+  key: string;
+  kind: MiniGraphGroup['kind'];
+  label?: string;
+  direction?: MiniGraphGroup['direction'];
+  links: Link[];
+  collapsed?: boolean;
+}
+
+/** Группа модели T1 с минимально нужными раскладке полями. */
+function group(spec: GroupSpec): MiniGraphGroup {
+  const thoughtIds: string[] = [];
+  for (const edge of spec.links) {
+    const other = edge.source_id === CENTER ? edge.target_id : edge.source_id;
+    if (!thoughtIds.includes(other)) thoughtIds.push(other);
+  }
+  const liveLinks = spec.links.filter((edge) => edge.active && !edge.marked_for_deletion).length;
+  return {
+    key: spec.key,
+    kind: spec.kind,
+    label: spec.label ?? spec.key,
+    direction: spec.direction ?? 'out',
+    propertyId: spec.kind === 'structural' ? null : spec.key,
+    propertyName: spec.kind === 'structural' ? null : (spec.label ?? spec.key),
+    linkTypeId: spec.kind === 'structural' ? null : 'type-1',
+    fallback: false,
+    collapsed: spec.collapsed === true,
+    links: spec.links,
+    thoughtIds,
+    liveLinks,
+    trashedLinks: spec.links.length - liveLinks,
+    hiddenThoughtIds: [],
+  };
+}
+
+function pills(ids: readonly string[], width = 120): MiniGraphPill[] {
+  return ids.map((id) => ({ id, title: `Мысль ${id}`, width, height: PILL_HEIGHT }));
+}
+
+/** Фикстура «одна мысль»: центр + одиночная связь. */
+function fixtureOne(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const edges = [link('l-1', CENTER, 't-1')];
+  return {
+    groups: [group({ key: 'p-1|out', kind: 'single', links: edges })],
+    pills: [{ id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT }, ...pills(['t-1'])],
+  };
+}
+
+/** Фикстура «две мысли»: две одиночные группы. */
+function fixtureTwo(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const edges = [link('l-1', CENTER, 't-1'), link('l-2', CENTER, 't-2')];
+  return {
+    groups: [
+      group({ key: 'p-1|out', kind: 'single', links: [edges[0] as Link] }),
+      group({ key: 'p-2|out', kind: 'single', links: [edges[1] as Link] }),
+    ],
+    pills: [{ id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT }, ...pills(['t-1', 't-2'])],
+  };
+}
+
+/** Фикстура «40»: шарик из 20, шарик из 10 и 10 структурных потомков. */
+function fixtureForty(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const ballA: Link[] = [];
+  const ballB: Link[] = [];
+  const structural: Link[] = [];
+  const ids: string[] = [];
+  for (let index = 0; index < 20; index += 1) {
+    const id = `a-${String(index).padStart(2, '0')}`;
+    ids.push(id);
+    ballA.push(link(`la-${index}`, CENTER, id));
+  }
+  for (let index = 0; index < 10; index += 1) {
+    const id = `b-${String(index).padStart(2, '0')}`;
+    ids.push(id);
+    ballB.push(link(`lb-${index}`, CENTER, id));
+  }
+  for (let index = 0; index < 10; index += 1) {
+    const id = `s-${String(index).padStart(2, '0')}`;
+    ids.push(id);
+    structural.push(link(`ls-${index}`, CENTER, id, null));
+  }
+  return {
+    groups: [
+      group({ key: 'pa|out', kind: 'ball', label: 'Свойство A', links: ballA }),
+      group({ key: 'pb|out', kind: 'ball', label: 'Свойство B', links: ballB }),
+      group({
+        key: 'structural-children',
+        kind: 'structural',
+        label: 'Потомки',
+        links: structural,
+      }),
+    ],
+    pills: [{ id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT }, ...pills(ids)],
+  };
+}
+
+/** Большая фикстура: 500 типизированных связей + 200 структурных потомков. */
+function fixtureHuge(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const typed: Link[] = [];
+  const structural: Link[] = [];
+  const ids: string[] = [];
+  for (let index = 0; index < 500; index += 1) {
+    const id = `t-${String(index).padStart(3, '0')}`;
+    ids.push(id);
+    typed.push(link(`lt-${index}`, CENTER, id));
+  }
+  for (let index = 0; index < 200; index += 1) {
+    const id = `s-${String(index).padStart(3, '0')}`;
+    ids.push(id);
+    structural.push(link(`ls-${index}`, CENTER, id, null));
+  }
+  return {
+    groups: [
+      group({ key: 'p|out', kind: 'ball', label: 'Смок-связи', links: typed }),
+      group({
+        key: 'structural-children',
+        kind: 'structural',
+        label: 'Потомки',
+        links: structural,
+      }),
+    ],
+    pills: [{ id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT }, ...pills(ids)],
+  };
+}
+
+function layout(
+  fixture: { groups: MiniGraphGroup[]; pills: MiniGraphPill[] },
+  extra: Partial<Parameters<typeof computeMiniGraphLayout>[0]> = {},
+): MiniGraphLayoutResult {
+  return computeMiniGraphLayout({
+    centerId: CENTER,
+    groups: fixture.groups,
+    pills: fixture.pills,
+    ...extra,
+  });
+}
+
+function rectOf(node: MiniGraphLayoutNode): {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+} {
+  return {
+    left: node.x - node.width / 2,
+    right: node.x + node.width / 2,
+    top: node.y - node.height / 2,
+    bottom: node.y + node.height / 2,
+  };
+}
+
+/** Пересечение прямоугольников по площади (касание не считается). */
+function rectsOverlap(left: MiniGraphLayoutNode, right: MiniGraphLayoutNode): boolean {
+  const a = rectOf(left);
+  const b = rectOf(right);
+  const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return overlapX > 1e-6 && overlapY > 1e-6;
+}
+
+function assertNoPillOverlaps(result: MiniGraphLayoutResult): void {
+  const nodes = [result.center, ...result.instances, ...result.balls];
+  for (let i = 0; i < nodes.length; i += 1) {
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const left = nodes[i];
+      const right = nodes[j];
+      if (left === undefined || right === undefined) continue;
+      assert.equal(
+        rectsOverlap(left, right),
+        false,
+        `пилюли не пересекаются: ${left.id} и ${right.id}`,
+      );
+    }
+  }
+}
+
+/** Пересечение двух отрезков во внутренних точках (общие концы — норма). */
+function segmentsCross(
+  a1: MiniGraphPoint,
+  a2: MiniGraphPoint,
+  b1: MiniGraphPoint,
+  b2: MiniGraphPoint,
+): boolean {
+  const same = (p: MiniGraphPoint, q: MiniGraphPoint): boolean =>
+    Math.abs(p.x - q.x) < 1e-9 && Math.abs(p.y - q.y) < 1e-9;
+  if (same(a1, b1) || same(a1, b2) || same(a2, b1) || same(a2, b2)) return false;
+  const cross = (p: MiniGraphPoint, q: MiniGraphPoint, r: MiniGraphPoint): number =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(b1, b2, a1);
+  const d2 = cross(b1, b2, a2);
+  const d3 = cross(a1, a2, b1);
+  const d4 = cross(a1, a2, b2);
+  return d1 * d2 < -1e-9 && d3 * d4 < -1e-9;
+}
+
+function assertNoLineCrossings(result: MiniGraphLayoutResult): void {
+  const edges = result.edges;
+  for (let i = 0; i < edges.length; i += 1) {
+    for (let j = i + 1; j < edges.length; j += 1) {
+      const left = edges[i];
+      const right = edges[j];
+      if (left === undefined || right === undefined) continue;
+      assert.equal(
+        segmentsCross(left.source, left.target, right.source, right.target),
+        false,
+        `линии не пересекаются: ${left.key} и ${right.key}`,
+      );
+    }
+  }
+}
+
+/** Отрезок задевает прямоугольник (включая касание). */
+function segmentHitsRect(
+  point: MiniGraphPoint,
+  other: MiniGraphPoint,
+  node: MiniGraphLayoutNode,
+): boolean {
+  const rect = rectOf(node);
+  let t0 = 0;
+  let t1 = 1;
+  const dx = other.x - point.x;
+  const dy = other.y - point.y;
+  const clip = (p: number, q: number): boolean => {
+    if (Math.abs(p) < 1e-12) return q >= 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+  return (
+    clip(-dx, point.x - rect.left) &&
+    clip(dx, rect.right - point.x) &&
+    clip(-dy, point.y - rect.top) &&
+    clip(dy, rect.bottom - point.y)
+  );
+}
+
+/**
+ * Линия не проходит через ЧУЖИЕ пилюли: концы ребра (центр и цель) и шарик
+ * своей группы исключаются — собственный шарик стоит на пути луча, это
+ * допускается требованием («другой группы»).
+ */
+function assertEdgesMissForeignPills(result: MiniGraphLayoutResult): void {
+  const obstacles = [result.center, ...result.instances, ...result.balls];
+  for (const edge of result.edges) {
+    for (const node of obstacles) {
+      if (node.ring === 'center') continue;
+      if (node.id === edge.thoughtId) continue;
+      // Свой шарик стоит на пути луча своей группы — это допускается
+      // требованием («другой группы»); чужие пилюли и шарики — нет.
+      if (node.thoughtId === null && node.groupKey === edge.groupKey) continue;
+      assert.equal(
+        segmentHitsRect(edge.source, edge.target, node),
+        false,
+        `ребро ${edge.key} не проходит через пилюлю ${node.id} чужой группы`,
+      );
+    }
+  }
+}
+
+describe('веерная раскладка мини-графа (0a8eef07)', () => {
+  it('детерминизм: повторный вызов и перемешанный список пилюль дают тот же результат', () => {
+    const fixture = fixtureForty();
+    const first = layout(fixture);
+    const second = layout(fixture);
+    assert.deepEqual(second, first);
+    const shuffled = layout({ ...fixture, pills: [...fixture.pills].reverse() });
+    assert.deepEqual(shuffled.nodes, first.nodes);
+    assert.deepEqual(shuffled.balls, first.balls);
+    assert.deepEqual(shuffled.edges, first.edges);
+  });
+
+  it('порядок: группы — как в модели, мысли внутри — по названию и id', () => {
+    const fixture = fixtureForty();
+    // Перемешаем названия, чтобы порядок задавался именами, а не id.
+    const renamed = fixture.pills.map((pill) => {
+      if (pill.id === CENTER) return pill;
+      return { ...pill, title: `Я-${String(1000 - Number(pill.id.split('-')[1] ?? 0))}` };
+    });
+    const result = layout({ ...fixture, pills: renamed });
+    assert.deepEqual(
+      result.groups.map((item) => item.key),
+      ['pa|out', 'pb|out', 'structural-children'],
+    );
+    for (const groupResult of result.groups) {
+      const angles = groupResult.members.map((node) => node.angle);
+      assert.deepEqual(angles, [...angles].sort((a, b) => a - b));
+      const titles = groupResult.members.map(
+        (node) => renamed.find((pill) => pill.id === node.id)?.title ?? '',
+      );
+      assert.deepEqual(titles, [...titles].sort((a, b) => a.localeCompare(b)));
+    }
+  });
+
+  it('одна мысль: линия и пилюля, без NaN и с положительным bbox', () => {
+    const result = layout(fixtureOne());
+    assert.equal(result.nodes.length, 1);
+    assert.equal(result.edges.length, 1);
+    assert.equal(result.balls.length, 0);
+    assert.ok(Number.isFinite(result.nodes[0]?.x ?? NaN));
+    assert.ok(Number.isFinite(result.nodes[0]?.y ?? NaN));
+    assert.ok(result.bbox.width > 0 && result.bbox.height > 0);
+    assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
+    assertEdgesMissForeignPills(result);
+  });
+
+  it('две мысли: сектора не пересекаются, порядок стабилен', () => {
+    const result = layout(fixtureTwo());
+    assert.equal(result.groups.length, 2);
+    const [first, second] = result.groups;
+    assert.ok(first !== undefined && second !== undefined);
+    assert.ok(first.endAngle <= second.startAngle + 1e-9);
+    assert.ok(second.endAngle - second.startAngle > 0);
+    assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
+  });
+
+  it('40 мыслей: пилюли и линии не пересекаются, шарики на внутреннем кольце', () => {
+    const result = layout(fixtureForty());
+    const ballNodes = result.balls;
+    assert.equal(ballNodes.length, 2, 'два шарика свойств');
+    for (const ball of ballNodes) {
+      assert.equal(ball.ring, 'inner');
+      assert.ok(result.innerRadius > 0 && result.innerRadius < result.outerRadius);
+    }
+    for (const node of result.instances) assert.equal(node.ring, 'outer');
+    assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
+    assertEdgesMissForeignPills(result);
+  });
+
+  it('500+200: все мысли на месте, без пересечений, укладывается в бюджет', () => {
+    const fixture = fixtureHuge();
+    const started = performance.now();
+    const result = layout(fixture);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed <= 300, `раскладка 500+200 ≤ 300 мс (факт ${elapsed.toFixed(1)} мс)`);
+    assert.equal(result.nodes.length, 700);
+    assert.equal(result.edges.length, 700);
+    assert.equal(result.balls.length, 1);
+    assert.ok(result.outerRadius > 5_000, `радиус растёт под 500 пилюль (${result.outerRadius})`);
+    assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
+    assertEdgesMissForeignPills(result);
+  });
+
+  it('fitScale: узкий viewport меньше широкого, формула и нижняя граница min(0.3, fit)', () => {
+    const fixture = fixtureForty();
+    const narrow = layout(fixture, { viewport: { width: 800, height: 600 } });
+    const wide = layout(fixture, { viewport: { width: 2400, height: 1400 } });
+    assert.ok(narrow.fitScale < wide.fitScale, 'узкий вид требует меньшего масштаба');
+    const expected = (result: MiniGraphLayoutResult, width: number, height: number): number =>
+      Math.min(
+        1,
+        Math.min((width - 48) / result.bbox.width, (height - 48) / result.bbox.height),
+      );
+    assert.ok(Math.abs(narrow.fitScale - expected(narrow, 800, 600)) < 1e-9);
+    assert.ok(Math.abs(wide.fitScale - expected(wide, 2400, 1400)) < 1e-9);
+    assert.equal(narrow.minScale, Math.min(0.3, narrow.fitScale));
+    assert.equal(wide.minScale, 0.3, 'обычный граф сохраняет привычный минимум 0.3');
+
+    const huge = layout(fixtureHuge(), { viewport: { width: 1200, height: 800 } });
+    assert.ok(huge.fitScale < 0.3, `для 500 пилюль fit меньше 0.3 (${huge.fitScale})`);
+    assert.ok(huge.fitScale > 0.005 && huge.fitScale < 0.1, `fit ≈ 0.02…0.05 (${huge.fitScale})`);
+    assert.equal(huge.minScale, Math.min(0.3, huge.fitScale), 'нижняя граница опускается до fit');
+  });
+
+  it('вырожденные случаи: пустой граф, пустая группа, свёрнутый шарик', () => {
+    const empty = computeMiniGraphLayout({ centerId: CENTER, groups: [], pills: [] });
+    assert.equal(empty.groups.length, 0);
+    assert.equal(empty.nodes.length, 0);
+    assert.equal(empty.edges.length, 0);
+    assert.equal(empty.balls.length, 0);
+    assert.ok(Number.isFinite(empty.bbox.width));
+    assert.equal(empty.fitScale, 1);
+
+    const emptyGroup = group({ key: 'empty|out', kind: 'single', links: [] });
+    const emptyResult = layout({ groups: [emptyGroup], pills: [] });
+    assert.equal(emptyResult.groups.length, 1);
+    assert.equal(emptyResult.groups[0]?.members.length, 0);
+    assert.ok((emptyResult.groups[0]?.endAngle ?? 0) > (emptyResult.groups[0]?.startAngle ?? 0));
+
+    const base = fixtureForty();
+    const expanded = layout(base);
+    const collapsedFixture = {
+      ...base,
+      groups: base.groups.map((item) =>
+        item.kind === 'ball' ? { ...item, collapsed: true } : item,
+      ),
+    };
+    const collapsed = layout(collapsedFixture);
+    const collapsedBall = collapsed.balls.find((ball) => ball.groupKey === 'pa|out');
+    assert.ok(collapsedBall !== undefined);
+    assert.equal(
+      collapsed.instances.filter((node) => node.groupKey === 'pa|out').length,
+      0,
+      'свёрнутый шарик не резервирует место под скрытые мысли',
+    );
+    assert.ok(collapsed.outerRadius <= expanded.outerRadius);
+  });
+
+  it('ручные позиции: id мысли двигает её, составной ключ важнее, шарик не тянет мысли', () => {
+    const base = fixtureForty();
+    const target = base.pills.find((pill) => pill.id === 'a-00');
+    assert.ok(target !== undefined);
+    const moved = layout(base, { manualPositions: { 'a-00': { x: 40, y: 80 } } });
+    const node = moved.nodes.find((item) => item.id === 'a-00');
+    assert.deepEqual({ x: node?.x, y: node?.y, manual: node?.manual }, { x: 40, y: 80, manual: true });
+
+    const composite = layout(base, {
+      manualPositions: {
+        'pa|out|a-00': { x: 10, y: 20 },
+        'a-00': { x: 40, y: 80 },
+      },
+    });
+    const compositeNode = composite.instances.find(
+      (item) => item.groupKey === 'pa|out' && item.id === 'a-00',
+    );
+    assert.deepEqual(
+      { x: compositeNode?.x, y: compositeNode?.y },
+      { x: 10, y: 20 },
+      'составной ключ property|direction + мысль важнее id',
+    );
+
+    const ballKey = miniGraphBallNodeId('pa|out');
+    const ballMoved = layout(base, { manualPositions: { [ballKey]: { x: -5, y: 7 } } });
+    const ball = ballMoved.balls.find((item) => item.groupKey === 'pa|out');
+    assert.deepEqual({ x: ball?.x, y: ball?.y, manual: ball?.manual }, { x: -5, y: 7, manual: true });
+    const member = ballMoved.nodes.find((item) => item.id === 'a-00');
+    assert.equal(member?.manual, false, 'мысли шарика остаются на веере');
+  });
+
+  it('сектор группы пропорционален содержимому', () => {
+    const fixture = fixtureForty();
+    const result = layout(fixture);
+    const [ballA, ballB, structural] = result.groups;
+    assert.ok(ballA !== undefined && ballB !== undefined && structural !== undefined);
+    const span = (item: MiniGraphLayoutResult['groups'][number]): number =>
+      item.endAngle - item.startAngle;
+    // 20 против 10 мыслей одинаковой ширины — вдвое шире (плюс равные зазоры).
+    const ratio = span(ballA) / span(ballB);
+    assert.ok(ratio > 1.7 && ratio < 2.3, `20 мыслей ≈ вдвое шире 10 (${ratio.toFixed(2)})`);
+  });
+
+  it('геометрия ребра: обрезка по пилюле, стрелка у цели, подпись над серединой', () => {
+    const source = { id: 'a', x: 0, y: 0, width: 100, height: 24 };
+    const target = { id: 'b', x: 200, y: 0, width: 80, height: 24 };
+    const geometry = buildMiniGraphEdgeGeometry(source, target, { hasLabel: true });
+    assert.ok(geometry.source.x > 0 && geometry.source.x < 200, 'начало обрезано по источнику');
+    assert.ok(geometry.target.x < 200 && geometry.target.x > geometry.source.x, 'конец обрезан по цели');
+    const tip = geometry.arrow[0] as MiniGraphPoint;
+    assert.ok(Math.abs(tip.x - geometry.target.x) <= 2.5, 'стрелка стоит у цели');
+    assert.ok(geometry.label !== null && geometry.label.y < geometry.source.y, 'подпись над линией');
+    assert.equal(
+      buildMiniGraphEdgeGeometry(source, target, { hasLabel: false }).label,
+      null,
+      'связь без типа подписи не имеет',
+    );
+  });
+
+  it('модуль чистый: без d3, DOM и i18n', () => {
+    const source = fs.readFileSync(
+      path.resolve(import.meta.dirname, '..', 'src', 'renderer', 'editor', 'mini-graph-layout.ts'),
+      'utf8',
+    );
+    assert.doesNotMatch(source, /from\s+['"]d3[^'"]*['"]/, 'd3 не импортируется');
+    assert.doesNotMatch(source, /from\s+['"][^'"]*lib\/i18n[^'"]*['"]/, 'i18n не импортируется');
+    assert.doesNotMatch(source, /\bdocument\.|\bwindow\./, 'DOM не читается');
+    assert.match(
+      source,
+      /import type \{[^}]*MiniGraphGroup[^}]*\} from '\.\/mini-graph-model\.js'/,
+      'модель T1 подключается только как тип (i18n не тянется в рантайм)',
+    );
+  });
+});
