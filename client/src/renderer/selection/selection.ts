@@ -17,7 +17,11 @@
 
 import { focusFromUi, scheduleRefresh, requireNetworkId } from '../app.js';
 import { t } from '../lib/i18n.js';
-import { setAddToSelectionHook, showOutOfCanvasThoughtMenu } from '../canvas/context-menu.js';
+import {
+  setAddToSelectionHook,
+  setBulkSelectionHook,
+  showOutOfCanvasThoughtMenu,
+} from '../canvas/context-menu.js';
 import { buildMultiThoughtSnapshot, type SnapshotDeps } from '../canvas/clipboard.js';
 import {
   getRef,
@@ -228,6 +232,12 @@ export function mountSelection(
   // Ctrl+click wiring (spec §5.1) and list drag-n-drop (§5.5): rows drag onto
   // canvas clouds/zones, and canvas drags can be dropped into the list.
   setAddToSelectionHook((id) => toggleSelection([id]));
+  // Массовые команды зоны (задача 10f61d81) — весь состав зоны одной
+  // операцией: дедупликация и игнор отсутствующих живут в самих функциях.
+  setBulkSelectionHook({
+    add: (ids) => addToSelection([...ids]),
+    remove: (ids) => removeFromSelection([...ids]),
+  });
   setSelectionClickHooks({
     onCloudClick: (id) => toggleSelection([id]),
     onEllipseClick: (id, direction) => void addNeighborsOf(id, direction),

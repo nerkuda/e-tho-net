@@ -80,6 +80,12 @@ import {
   ZONE_PAGE_SIZE,
   type ZonePagingCounters,
 } from '../lib/zone-paging.js';
+import {
+  collectZonePages,
+  EMPTY_ZONE_BULK,
+  type ZoneBulkMode,
+  type ZoneBulkSnapshot,
+} from './zone-bulk.js';
 import { notifyPropertyValuesRefreshed } from '../lib/property-values-refresh.js';
 import {
   LABEL_OPACITY,
@@ -1661,6 +1667,9 @@ function isChildrenViewResult(): boolean {
 function resetZonePaging(focus: FocusResponse): void {
   zoneAppended.clear();
   zonePaging.clear();
+  // Полный состав зон прежнего фокуса не годится для меню нового (задача
+  // 10f61d81): «всё уже добавлено» обязано считаться от нового состава.
+  zoneBulkComplete.clear();
   // The next reconcile has nothing to compare a freshly focused neighbourhood
   // against (see `reconcileZoneTotals`).
   zoneNeighbourhoodSignature = null;
@@ -1838,6 +1847,9 @@ async function reconcileZoneTotals(focus: FocusResponse): Promise<void> {
   });
   paintZoneIndicators();
   for (const dir of toTopUp) await appendNextZonePage(dir);
+  // Состав окрестности изменился — собранный ранее полный состав зоны больше
+  // не является полным (задача 10f61d81): меню обязано собрать заново.
+  if (neighbourhoodChanged) zoneBulkComplete.clear();
   if (neighbourhoodChanged) notifyPropertyValuesRefreshed();
 }
 
@@ -2015,6 +2027,178 @@ async function appendNextZonePage(
     // Best effort: the next scroll of the sector retries.
   } finally {
     counters.loading = false;
+  }
+}
+
+/** Отмена сбора полного состава: фокус/сеть/режим сменились в полёте. */
+const ZONE_BULK_CANCELLED = Symbol('zone-bulk-cancelled');
+
+/**
+ * Снимок состава зоны для массовых команд её контекстного меню
+ * (задача 10f61d81): размер, загруженные id, полный состав из кэша, идёт ли
+ * сбор и доступен ли результат отбора. Меню зоны читает только этот снимок —
+ * внутренние карты пагинации остаются приватными холста.
+ */
+export function getZoneBulkSnapshot(
+  dir: 'parents' | 'siblings' | 'children',
+): ZoneBulkSnapshot {
+  const focus = store.state.focus;
+  if (focus === null) return EMPTY_ZONE_BULK;
+  const collecting = zoneBulkCollecting.get(dir) === true;
+  const mode = getStripActiveMode();
+  if (dir === 'children' && mode.kind === 'view') {
+    const result = takeViewResult();
+    const usable =
+      getViewRunStatus() === 'ready' &&
+      result !== null &&
+      result.focusId === focus.focused.id &&
+      result.viewId === mode.viewId &&
+      result.unresolved === null;
+    const total = usable ? result.total : -1;
+    const knownIds = usable
+      ? [...new Set(result.items.map((item) => item.id))]
+      : [];
+    const cache = zoneBulkComplete.get(dir);
+    const completeIds =
+      usable &&
+      cache !== undefined &&
+      cache.focusId === focus.focused.id &&
+      cache.mode === 'view' &&
+      cache.viewId === mode.viewId &&
+      cache.total === total
+        ? cache.ids
+        : null;
+    return {
+      total,
+      mode: 'view',
+      collecting,
+      viewUnavailable: !usable,
+      knownIds,
+      completeIds,
+    };
+  }
+  const counters = zonePaging.get(dir);
+  const total = counters?.total ?? -1;
+  const knownIds = [
+    ...new Set([
+      ...focus[dir].map((neighbor) => neighbor.id),
+      ...(zoneAppended.get(dir)?.map((neighbor) => neighbor.id) ?? []),
+    ]),
+  ];
+  const cache = zoneBulkComplete.get(dir);
+  const completeIds =
+    cache !== undefined &&
+    cache.focusId === focus.focused.id &&
+    cache.mode === 'neighbors' &&
+    cache.total === total
+      ? cache.ids
+      : null;
+  return {
+    total,
+    mode: 'neighbors',
+    collecting,
+    viewUnavailable: false,
+    knownIds,
+    completeIds,
+  };
+}
+
+/**
+ * Полный состав зоны для «Добавить все к выделению» / «Удалить все из
+ * выделения» (задача 10f61d81). Страницы собираются последовательно
+ * (all-or-nothing): ошибка любой страницы пробрасывается, поэтому вызывающий
+ * не меняет выделение и показывает уведомление с повтором.
+ *
+ * `null` — сбор отменён: фокус/сеть/режим нижней зоны сменились, пока шли
+ * запросы (сценарий `4e226f47`: смена фокуса во время догрузки отменяет её и
+ * выделение не меняется). Успешный сбор запоминается как полный состав зоны —
+ * по нему меню гасит повторный пункт.
+ */
+export async function collectZoneFull(
+  dir: 'parents' | 'siblings' | 'children',
+  expectedFocusId?: string,
+): Promise<string[] | null> {
+  if (zoneBulkCollecting.get(dir) === true) return null;
+  const networkId = store.state.networkId;
+  const focus = store.state.focus;
+  if (networkId === null || focus === null) return null;
+  // Команда меню адресует зону, открытую в момент его показа: сменившийся
+  // фокус — уже другая зона, выделение не меняется (требование 8).
+  if (expectedFocusId !== undefined && focus.focused.id !== expectedFocusId) return null;
+  const focusId = focus.focused.id;
+  const mode = getStripActiveMode();
+  const viewMode = dir === 'children' && mode.kind === 'view';
+  const viewId = mode.kind === 'view' ? mode.viewId : null;
+  const viewName = mode.kind === 'view' ? mode.viewName : null;
+  if (viewMode && (viewId === null || viewName === null)) return null;
+  const pair = currentScreenPair();
+  /** Ответ прежнего фокуса/сети/режима не должен попасть в выделение. */
+  const stale = (): boolean => {
+    if (store.state.networkId !== networkId) return true;
+    if (store.state.focus?.focused.id !== focusId) return true;
+    if (pair === null || !isCurrentScreenPair(pair)) return true;
+    const current = getStripActiveMode();
+    if (viewMode) return current.kind !== 'view' || current.viewId !== viewId;
+    return dir === 'children' && current.kind === 'view';
+  };
+  zoneBulkCollecting.set(dir, true);
+  try {
+    let ids: string[];
+    let total: number;
+    if (viewMode && viewName !== null) {
+      const collected = await collectZonePages(
+        async (offset, limit) => {
+          const page = await etn.thoughtTypeViews.run(networkId, focusId, viewName, {
+            limit,
+            offset,
+          });
+          if (stale()) throw ZONE_BULK_CANCELLED;
+          return { items: page.data, total: page.meta.total };
+        },
+        VIEW_PAGE_SIZE,
+        focusId,
+      );
+      ids = collected.ids;
+      total = collected.total;
+    } else {
+      const linkFilter = await resolveEffectiveCanvasLinkFilter(networkId).catch(() => undefined);
+      if (stale()) return null;
+      const { sort, order } = focus.sorts[dir];
+      const collected = await collectZonePages(
+        async (offset, limit) => {
+          const page = await etn.thoughts.neighborsPage(
+            networkId,
+            focusId,
+            dir,
+            limit,
+            offset,
+            sort,
+            order,
+            linkFilter,
+          );
+          if (stale()) throw ZONE_BULK_CANCELLED;
+          return { items: page.items, total: page.total };
+        },
+        ZONE_PAGE_SIZE,
+        focusId,
+      );
+      ids = collected.ids;
+      total = collected.total;
+    }
+    if (stale()) return null;
+    zoneBulkComplete.set(dir, {
+      focusId,
+      mode: viewMode ? 'view' : 'neighbors',
+      viewId,
+      total,
+      ids,
+    });
+    return ids;
+  } catch (err) {
+    if (err === ZONE_BULK_CANCELLED) return null;
+    throw err;
+  } finally {
+    zoneBulkCollecting.delete(dir);
   }
 }
 
@@ -2297,6 +2481,9 @@ function buildZone(dir: 'parents' | 'siblings' | 'children'): HTMLElement {
   // positioned by `positionZoneIndicators()` on the canvas host.
   const count = div('zone-count hidden');
   count.setAttribute('aria-hidden', 'true');
+  // Сектор счётчика: overlay живёт на хосте холста, а не в зоне, поэтому без
+  // явного `data-dir` его нельзя адресовать ни стилям, ни GUI-проверкам.
+  count.dataset['dir'] = dir;
   zoneCountEls[dir] = count;
   spacer.append(grid);
   zone.append(spacer, empty);
@@ -2448,6 +2635,24 @@ function resetZoneScroll(): void {
 const zoneAppended = new Map<'parents' | 'siblings' | 'children', FocusNeighbor[]>();
 /** Счётчики порции каждого сектора (offset, total, идёт ли запрос). */
 const zonePaging = new Map<'parents' | 'siblings' | 'children', ZonePagingCounters>();
+/**
+ * Кэш полного состава зоны после успешного «Добавить все к выделению»
+ * (задача 10f61d81). По нему меню точно знает, что вся зона уже выделена, и
+ * гасит повторный пункт; сбрасывается при смене фокуса, режима зоны и
+ * изменении окрестности.
+ */
+interface ZoneBulkCache {
+  focusId: string;
+  mode: ZoneBulkMode;
+  /** Отбор, чей результат показывала нижняя зона (`null` — соседи). */
+  viewId: string | null;
+  /** Серверный размер зоны на момент сбора (изменение делает кэш негодным). */
+  total: number;
+  ids: readonly string[];
+}
+const zoneBulkComplete = new Map<'parents' | 'siblings' | 'children', ZoneBulkCache>();
+/** Идёт сбор полного состава зоны — обе массовые команды недоступны. */
+const zoneBulkCollecting = new Map<'parents' | 'siblings' | 'children', boolean>();
 /**
  * Подпись окрестности последнего сверенного ответа фокуса (ошибка ec5ba58c).
  * Смена подписи или количества при том же фокусе означает, что состав

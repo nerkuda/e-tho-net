@@ -28,9 +28,28 @@
 
 import { button, div, span } from './dom.js';
 import { statusMessage } from './status-message.js';
+import { uiButton } from './ui/button.js';
 
 /** Сколько тостов одновременно живёт в стеке. */
 export const NOTICE_STACK_LIMIT = 5;
+
+/** Действие в тосте — например, «Повторить» у отказа операции. */
+export interface ToastAction {
+  /** Надпись кнопки из словаря `t()`. */
+  label: string;
+  /** Обработчик: тост закрывается до вызова (повтор не должен висеть дважды). */
+  onClick: () => void;
+}
+
+/**
+ * Готовое действие тоста — единственная точка сборки `ToastAction`. Нужна
+ * потребителям, которым запрещено собирать объектные литералы пунктов меню
+ * (сторож `guard-canvas-menu-dictionary` сканирует `canvas/context-menu.ts`
+ * на `{ label: … }`): кнопка тоста — не пункт меню, и её форма живёт здесь.
+ */
+export function toastAction(label: string, onClick: () => void): ToastAction {
+  return { label, onClick };
+}
 
 /** Задержка автозакрытия тоста, мс. */
 export const NOTICE_TTL_MS = 4_000;
@@ -101,10 +120,30 @@ function findToastByText(host: HTMLElement, text: string): HTMLElement | null {
 }
 
 /**
- * Показывает важное сообщение тостом. Вид окрашивает левую кромку: `error` —
- * красная, `warning` — жёлтая, `success` — зелёная.
+ * Кнопка действия в тосте (`uiButton`, роль `secondary`). Класс-маркер
+ * `notice-action` нужен дедупликации: у повторного сообщения кнопку прежнего
+ * вызова удаляют и ставят новую, ведущую в свежий контекст. Сначала действие
+ * закрывает тост, потом выполняет операцию — повтор не должен висеть дважды.
  */
-export function toast(text: string, kind: ToastKind): void {
+function noticeActionButton(action: ToastAction, onDismiss: () => void): HTMLButtonElement {
+  return uiButton({
+    label: action.label,
+    role: 'secondary',
+    size: 's',
+    class: 'notice-action',
+    onClick: () => {
+      onDismiss();
+      action.onClick();
+    },
+  });
+}
+
+/**
+ * Показывает важное сообщение тостом. Вид окрашивает левую кромку: `error` —
+ * красная, `warning` — жёлтая, `success` — зелёная. `action` добавляет в тост
+ * кнопку повтора операции (требование 4 задачи 10f61d81).
+ */
+export function toast(text: string, kind: ToastKind, action?: ToastAction): void {
   const host = noticeStack();
   const existing = findToastByText(host, text);
   if (existing !== null) {
@@ -113,6 +152,10 @@ export function toast(text: string, kind: ToastKind): void {
     // не даёт серии одинаковых предупреждений вытеснить соседние сообщения.
     existing.classList.remove('success', 'warning', 'error');
     existing.classList.add(KIND_CLASS[kind]);
+    // Кнопка повтора принадлежит конкретному вызову операции: у повторного
+    // сообщения она обязана вести в новый контекст, а не в прежний.
+    existing.querySelector('.notice-action')?.remove();
+    if (action !== undefined) existing.append(noticeActionButton(action, () => removeToast(existing)));
     const timer = timers.get(existing);
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -124,6 +167,7 @@ export function toast(text: string, kind: ToastKind): void {
 
   const box = div(`notice ${KIND_CLASS[kind]}`);
   box.append(span(text, 'notice-text'));
+  if (action !== undefined) box.append(noticeActionButton(action, () => removeToast(box)));
   const close = button('×', () => removeToast(box), 'notice-close');
   // Закрытие по НАЖАТИЮ, а не только по `click` (ошибка 90ef5cfa): `click`
   // браузер шлёт общему предку целей mousedown и mouseup. Если над крестиком
@@ -153,9 +197,9 @@ export function toast(text: string, kind: ToastKind): void {
  * (вид сообщения): реальный сбой и предупреждение — тост; рутинное
  * подтверждение, подсказка или валидация — зона сообщений статусной строки.
  */
-export function notice(text: string, kind: NoticeKind = 'info'): void {
+export function notice(text: string, kind: NoticeKind = 'info', action?: ToastAction): void {
   if (kind === 'error' || kind === 'warning') {
-    toast(text, kind);
+    toast(text, kind, action);
     return;
   }
   statusMessage(text);

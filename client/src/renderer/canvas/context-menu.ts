@@ -27,7 +27,7 @@
  * d8941b76/c7d5b9d4).
  */
 
-import type { FocusDir, Link } from '@etn/shared';
+import type { FocusDir, Link, SortKind, SortOrder } from '@etn/shared';
 import { t } from '../lib/i18n.js';
 
 import { focusFromUi, scheduleRefresh, requireNetworkId } from '../app.js';
@@ -39,7 +39,12 @@ import {
   pasteThoughtsTo as pasteThoughtsToClipboard,
   type SnapshotDeps,
 } from './clipboard.js';
-import { getRef, invalidateRef, requestZoneAnimation } from './canvas.js';
+import { collectZoneFull, getRef, getZoneBulkSnapshot, invalidateRef, requestZoneAnimation } from './canvas.js';
+import {
+  runZoneBulkCommand,
+  zoneBulkAvailability,
+  type ZoneBulkSnapshot,
+} from './zone-bulk.js';
 import { store } from '../state.js';
 import { errorDialog, promptDialog } from '../lib/dialog.js';
 import { pickEntitiesModal } from '../lib/entity-picker.js';
@@ -53,7 +58,7 @@ import {
   type MenuItem,
 } from '../lib/menu.js';
 import { setMenuAddressee } from '../lib/menu-addressee.js';
-import { notice } from '../lib/notice.js';
+import { notice, toastAction } from '../lib/notice.js';
 import { isPinned, togglePinned } from '../pinned/pins.js';
 import {
   openThoughtInEditor,
@@ -195,6 +200,23 @@ let addToSelectionHook: ((id: string) => void) | null = null;
 /** Registers the "add to selection" hook (H16). */
 export function setAddToSelectionHook(next: ((id: string) => void) | null): void {
   addToSelectionHook = next;
+}
+
+/**
+ * Массовые операции выделения — их регистрирует панель выделения
+ * (`selection.ts`). Одиночный хук выше обслуживает команду мысли; командам
+ * зоны нужен весь список id одной операцией (задача 10f61d81, требование 3).
+ */
+export interface BulkSelectionHook {
+  add: (ids: readonly string[]) => void;
+  remove: (ids: readonly string[]) => void;
+}
+
+let bulkSelectionHook: BulkSelectionHook | null = null;
+
+/** Регистрирует массовое добавление/удаление выделения (панель выделения). */
+export function setBulkSelectionHook(next: BulkSelectionHook | null): void {
+  bulkSelectionHook = next;
 }
 
 /** Hook signature: the editor registers the link-settings dialog opener here. */
@@ -728,7 +750,7 @@ export function buildThoughtMenuItems(
 }
 
 /** Internals exported for unit tests. */
-export const menuInternals = { buildThoughtMenuItems };
+export const menuInternals = { buildThoughtMenuItems, buildZoneMenuItems };
 
 /** Sentinel id строки «Без типа» в пикере — не совпадает ни с одним id (UUID). */
 const CLEAR_TYPE_ID = '\u0000clear';
@@ -1014,26 +1036,35 @@ async function moveInZone(
 // Zone sort menu
 // ---------------------------------------------------------------------------
 
-/** Opens the zone context menu (add thought — L19; sorting, 08-ui-spec.md §2.7). */
-export function showZoneContextMenu(event: MouseEvent, dir: ZoneDir): void {
-  const networkId = store.state.networkId;
-  const focus = store.state.focus;
-  if (networkId === null || focus === null) return;
-  const manual = dir !== 'siblings';
-  // The currently applied sort for this zone. The focus response carries the
-  // full `{ sort, order }` (08-ui-spec.md §2.7, docs/03-server-api.md §6.7/§6.8)
-  // so we can mark the matching row of the submenu — otherwise the user has
-  // no signal of which mode is currently active.
-  const current = focus.sorts[dir];
-  // When the focus has an active view filter, the children zone shows the
-  // view's run result, not real children. The result's order is owned by
-  // the view's own definition (fixed by the run, 08-ui-spec.md §2.7) — the
-  // manual/alpha/created/viewed submenu would silently no-op and mislead
-  // the user (ошибка 119b314f). Disable it; «Добавить мысль» stays usable
-  // because adding a child of the focus is independent of the view result.
-  const viewResultActive =
-    dir === 'children' && getStripActiveMode().kind === 'view';
+/** Вход сборки контекстного меню зоны — снимки, снятые при его открытии. */
+export interface ZoneMenuInput {
+  networkId: string;
+  dir: ZoneDir;
+  /** Мысль в фокусе на момент открытия: команды адресуют именно её зону. */
+  focusId: string;
+  focusTitle: string;
+  /** Действующая сортировка зоны — пометка строки подменю (08-ui-spec.md §2.7). */
+  currentSort: { sort: SortKind; order: SortOrder };
+  /**
+   * Нижняя зона показывает результат отбора: порядок принадлежит прогону,
+   * подменю сортировки недоступно (ошибка 119b314f).
+   */
+  viewResultActive: boolean;
+  /** Снимок состава зоны — доступность массовых команд (задача 10f61d81). */
+  bulk: ZoneBulkSnapshot;
+  /** Текущее выделение — вторая половина доступности массовых команд. */
+  selection: readonly string[];
+}
 
+/**
+ * Собирает пункты контекстного меню зоны: «Добавить мысль» (L19),
+ * массовые команды выделения (задача 10f61d81) и подменю «Сортировка».
+ * Чистая относительно DOM/меню — всё состояние приходит во входе, поэтому
+ * доступность пунктов проверяется юнит-тестами без холста.
+ */
+export function buildZoneMenuItems(input: ZoneMenuInput): MenuItem[] {
+  const { networkId, dir, focusId, focusTitle, currentSort, viewResultActive } = input;
+  const manual = dir !== 'siblings';
   const sortItem = (
     caption: string,
     sort: 'alpha' | 'created' | 'viewed',
@@ -1041,8 +1072,8 @@ export function showZoneContextMenu(event: MouseEvent, dir: ZoneDir): void {
   ): MenuItem =>
     menuChoice(
       caption,
-      current.sort === sort && current.order === order,
-      () => void setZoneSort(networkId, focus.focused.id, dir, sort, order),
+      currentSort.sort === sort && currentSort.order === order,
+      () => void setZoneSort(networkId, focusId, dir, sort, order),
     );
 
   // «Добавить мысль» (L19) lives only in the parents/children zones: the zone
@@ -1053,15 +1084,33 @@ export function showZoneContextMenu(event: MouseEvent, dir: ZoneDir): void {
       : [
           menuAction(t('contextMenu.addThought'), () =>
             openAddDialog({
-              anchorId: focus.focused.id,
-              anchorTitle: focus.focused.title,
+              anchorId: focusId,
+              anchorTitle: focusTitle,
               direction: dir === 'parents' ? 'parent' : 'child',
             }),
           ),
         ];
 
-  showMenuAt(event.clientX, event.clientY, [
+  // Массовые команды зоны (задача 10f61d81): «все» — весь состав зоны по её
+  // счётчику, включая недогруженные страницы. Без `actionId`: у команд нет
+  // клавиатурного сочетания, а реестр действий выражает только сочетания.
+  const availability = zoneBulkAvailability(input.bulk, input.selection);
+  const bulkItems: MenuItem[] = [
+    menuAction(
+      t('contextMenu.zoneBulkAddAll'),
+      () => void runZoneBulk('add', dir, focusId),
+      { disabled: !availability.add },
+    ),
+    menuAction(
+      t('contextMenu.zoneBulkRemoveAll'),
+      () => void runZoneBulk('remove', dir, focusId),
+      { disabled: !availability.remove },
+    ),
+  ];
+
+  return [
     ...addItem,
+    ...bulkItems,
     // View result owns the order (см. описание viewResultActive выше) —
     // показываем заглушку подменю, чтобы сразу было видно, что режим
     // сменился. Подменю недоступно, пока в фокусе активен отбор.
@@ -1076,18 +1125,94 @@ export function showZoneContextMenu(event: MouseEvent, dir: ZoneDir): void {
             sortItem(t('contextMenu.byDateCreateDesc'), 'created', 'desc'),
             sortItem(t('contextMenu.byDateProsmotraAsc'), 'viewed', 'asc'),
             sortItem(t('contextMenu.byDateProsmotraDesc'), 'viewed', 'desc'),
-            menuChoice(
-              t('contextMenu.ruchnoy'),
-              current.sort === 'manual',
-              () => {
-                if (manual) void setZoneSort(networkId, focus.focused.id, dir, 'manual', 'asc');
-              },
-              { disabled: !manual },
-            ),
+            menuChoice(t('contextMenu.ruchnoy'), currentSort.sort === 'manual', () => {
+              if (manual) void setZoneSort(networkId, focusId, dir, 'manual', 'asc');
+            }, { disabled: !manual }),
           ],
       { disabled: viewResultActive },
     ),
-  ]);
+  ];
+}
+
+/**
+ * «Добавить все к выделению» / «Удалить все из выделения» (задача 10f61d81).
+ *
+ * Полный состав зоны собирается страницами в холсте (`collectZoneFull`,
+ * all-or-nothing): ошибка любой страницы выбрасывается — тогда выделение не
+ * меняется, а тост предлагает повтор. Успешный сбор запоминается холстом, и
+ * пункт «Добавить все» гаснет, пока состав зоны не изменится.
+ *
+ * «Удалить все» снимает только id зоны — выделенное в других зонах остаётся.
+ * Отмены нет, поэтому число фактически снятых мыслей сообщается в статусбаре.
+ */
+async function runZoneBulk(
+  action: 'add' | 'remove',
+  dir: ZoneDir,
+  expectedFocusId: string,
+): Promise<void> {
+  const hook = bulkSelectionHook;
+  if (hook === null) return;
+  await runZoneBulkCommand(action, {
+    // null — сбор отменён (сменились фокус/сеть/режим отбора) или уже идёт:
+    // выделение не меняется, повторный пункт меню в это время недоступен.
+    collect: () => collectZoneFull(dir, expectedFocusId),
+    selection: () => store.state.selection,
+    add: hook.add,
+    remove: hook.remove,
+    report: (message) => {
+      if (message.kind === 'failed') {
+        notice(
+          t(
+            message.action === 'add'
+              ? 'contextMenu.zoneBulkAddFailed'
+              : 'contextMenu.zoneBulkRemoveFailed',
+            errText(message.error),
+          ),
+          'error',
+          toastAction(t('contextMenu.zoneBulkRetry'), message.retry),
+        );
+        return;
+      }
+      notice(
+        t(
+          message.kind === 'added'
+            ? 'contextMenu.zoneBulkAdded'
+            : 'contextMenu.zoneBulkRemoved',
+          message.count,
+        ),
+      );
+    },
+  });
+}
+
+/** Opens the zone context menu (add thought — L19; sorting, 08-ui-spec.md §2.7). */
+export function showZoneContextMenu(event: MouseEvent, dir: ZoneDir): void {
+  const networkId = store.state.networkId;
+  const focus = store.state.focus;
+  if (networkId === null || focus === null) return;
+  // When the focus has an active view filter, the children zone shows the
+  // view's run result, not real children. «Добавить мысль» stays usable
+  // because adding a child of the focus is independent of the view result.
+  const viewResultActive =
+    dir === 'children' && getStripActiveMode().kind === 'view';
+  showMenuAt(
+    event.clientX,
+    event.clientY,
+    buildZoneMenuItems({
+      networkId,
+      dir,
+      focusId: focus.focused.id,
+      focusTitle: focus.focused.title,
+      currentSort: focus.sorts[dir],
+      viewResultActive,
+      // Снимок состава зоны — на момент открытия меню: пока меню открыто,
+      // состав мог измениться (realtime), но команда обязана отвечать на тот
+      // вопрос, который пользователь видел (доступность пересчитывается при
+      // следующем открытии; ход сбора сам cancellable по фокусу/сети).
+      bulk: getZoneBulkSnapshot(dir),
+      selection: store.state.selection,
+    }),
+  );
 }
 
 /** Applies a zone sort preference and refreshes the zone. */
