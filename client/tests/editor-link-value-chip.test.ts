@@ -281,10 +281,15 @@ describe('buildLinkValueEditor — всегда чип-режим, поле жи
     const helper = src.slice(helperStart, src.indexOf('};', helperStart));
     assert.ok(helper.includes('resolveLinkRefs('), 'missing chip metadata is resolved');
     assert.ok(
-      /resolveLinkRefs\([^)]*\)\s*\.then\(\(\)\s*=>\s*\{\s*if\s*\(root\.isConnected\)\s*render\(\);/.test(
-        helper,
-      ),
+      /resolveLinkRefs\([^)]*\)\s*\.then\(\(\)\s*=>\s*\{[\s\S]*?\brender\(\);/.test(helper),
       'chips re-render once the resolve settles',
+    );
+    // Гейт по `root.isConnected` запрещён: панели обоих редакторов дефолта
+    // собирают поле до монтирования диалога, и резолв завершается раньше —
+    // результат терялся, чип оставался с сырым id (ошибка 4275cebe).
+    assert.ok(
+      !/root\.isConnected/.test(helper),
+      'render is not gated by connection: the field is built before it is mounted',
     );
   });
 
