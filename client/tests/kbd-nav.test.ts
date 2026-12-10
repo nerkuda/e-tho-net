@@ -75,7 +75,7 @@ describe('pageZoneCandidates (PgUp/PgDn карты, требование 1008cd8
   });
 });
 
-describe('перестановка мысли в зоне — Alt+↑/↓ (требование b6d8edc7, ошибка 6c93e893, задача 921ddb1c)', () => {
+describe('перестановка мысли в зоне — Alt+←/→ (требование b6d8edc7, задача 921ddb1c)', () => {
   /** Умолчания записей перестановки: id → сочетания. */
   const reorderChords = new Map(
     UI_KEYMAP_ACTION_DEFS.filter((def) => def.id.startsWith('canvas.reorder')).map((def) => [
@@ -84,16 +84,16 @@ describe('перестановка мысли в зоне — Alt+↑/↓ (тр�
     ]),
   );
 
-  it('перестановка объявлена только на Alt+↑/↓, без OS-двойников', () => {
+  it('перестановка объявлена только на Alt+←/→, без OS-двойников', () => {
     assert.deepEqual([...reorderChords.keys()].sort(), [
       'canvas.reorderNext',
       'canvas.reorderPrev',
     ]);
-    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Alt+ArrowUp']);
-    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Alt+ArrowDown']);
+    assert.deepEqual(reorderChords.get('canvas.reorderPrev'), ['Alt+ArrowLeft']);
+    assert.deepEqual(reorderChords.get('canvas.reorderNext'), ['Alt+ArrowRight']);
   });
 
-  it('прежнее Ctrl+Shift+↑/↓ убрано без алиаса, горизонтальные стрелки свободны', () => {
+  it('прежнее Ctrl+Shift+↑/↓ и вертикальные Alt+↑/↓ убраны без алиаса', () => {
     const chords = [...reorderChords]
       .flatMap(([id, list]) => list.map((chord) => ({ id, chord })));
     assert.deepEqual(
@@ -102,14 +102,14 @@ describe('перестановка мысли в зоне — Alt+↑/↓ (тр�
       'старое сочетание и мета-двойники не остались алиасом',
     );
     assert.deepEqual(
-      chords.filter(({ chord }) => /Arrow(Left|Right)/.test(chord)),
+      chords.filter(({ chord }) => /Arrow(Up|Down)/.test(chord)),
       [],
-      'горизонтальные стрелки порядка не меняют',
+      'вертикальные стрелки порядка не меняют — канон горизонтальный',
     );
   });
 });
 
-describe('очередь шагов автоповтора перестановки — Alt+↑/↓ (задача 921ddb1c, круг 3)', () => {
+describe('очередь шагов автоповтора перестановки — Alt+←/→ (задача 921ddb1c, круг 3)', () => {
   /** Даёт отработать микрозадачам и хвостам setImmediate. */
   const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
