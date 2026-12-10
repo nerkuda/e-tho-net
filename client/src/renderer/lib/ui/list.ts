@@ -83,6 +83,33 @@ import { tabStopOutside } from './tab-order.js';
 /** Счётчик списков: у каждого свой контекст сочетаний (замыкание навигации). */
 let listContextSeq = 0;
 
+/**
+ * Всплывающее событие «содержимое строки пересобрано»: вложенный компонент,
+ * который перерисовывает DOM внутри строки roving-списка, объявляет его на
+ * своём корне — список переприменяет Tab-стопы без явного
+ * {@link ListNavHandle.refresh}. Нужно там, где строка переживает пересборку,
+ * а её содержимое — нет: редактор значения-связи после асинхронного резолва
+ * подписей целей заменяет поле целиком (`buildLinkValueEditor.render`), новые
+ * контролы получают `tabIndex` по умолчанию `0`, и строка превращается в
+ * несколько остановок Tab (блокер верификации круга 2 задачи 9ccc567b).
+ * Контракт: событие на корне вложенного компонента с `bubbles: true`; список
+ * сам решает, что переприменить. Без roving-режима событие не слушается.
+ */
+export const LIST_CONTENT_CHANGED_EVENT = 'etn:list-content-changed';
+
+/**
+ * Объявляет контейнеру-списку, что содержимое строки пересобрано (см.
+ * {@link LIST_CONTENT_CHANGED_EVENT}). Зовёт вложенный компонент, заменивший
+ * DOM внутри строки, — список переприменяет Tab-стопы. Диспатч живёт здесь, у
+ * потребителя контракта, а не у каждого производителя: события документа
+ * собираются в модулях `lib/` (ср. `property-values-refresh.ts`). Узел без
+ * `dispatchEvent` (заглушка в юнит-тесте) — no-op.
+ */
+export function notifyListContentChanged(node: HTMLElement): void {
+  if (typeof CustomEvent !== 'function') return;
+  node.dispatchEvent?.(new CustomEvent(LIST_CONTENT_CHANGED_EVENT, { bubbles: true }));
+}
+
 /** Loose view of `KeyboardEvent` fields used by the controller (test-friendly). */
 export interface ListNavKeyEvent {
   key?: string;
@@ -750,9 +777,18 @@ export function createListNav<E>(
     releaseContext?.();
     releaseContext = null;
   };
+  /**
+   * Вложенный компонент пересобрал содержимое строки ({@link
+   * LIST_CONTENT_CHANGED_EVENT}): новые контролы значения пришли с `tabIndex`
+   * по умолчанию и вернулись бы в Tab-обход — переприменяем стопы строк.
+   */
+  const onContentChanged = (): void => {
+    syncRovingTabStops();
+  };
   root.addEventListener('focusin', onFocusIn as EventListener);
   root.addEventListener('focusout', onFocusOut as EventListener);
   root.addEventListener('click', onClick as EventListener);
+  if (roving()) root.addEventListener(LIST_CONTENT_CHANGED_EVENT, onContentChanged);
   // Минимальный DOM-шим без событий документа (тесты панели отбора) —
   // клик-усыновление строк просто не подключается; в браузере метод есть.
   if (typeof ownerDocument?.addEventListener === 'function') {
@@ -847,6 +883,7 @@ export function createListNav<E>(
       unregisterNavActivation(root);
       root.removeEventListener('focusin', onFocusIn as EventListener);
       root.removeEventListener('focusout', onFocusOut as EventListener);
+      root.removeEventListener(LIST_CONTENT_CHANGED_EVENT, onContentChanged);
       releaseContext?.();
       releaseContext = null;
       root.removeEventListener('click', onClick as EventListener);

@@ -94,6 +94,7 @@ import { showMenuAt, type MenuItem } from '../lib/menu.js';
 import { uiButton } from '../lib/ui/button.js';
 import { choiceControl } from '../lib/ui/choice-row.js';
 import { fieldInput, wrapClearable } from '../lib/ui/field.js';
+import { notifyListContentChanged } from '../lib/ui/list.js';
 
 // ---------------------------------------------------------------------------
 // Публичный API
@@ -2134,6 +2135,11 @@ export function buildLinkValueEditor(opts: {
     row.style.marginBottom = '0';
     row.append(wrap);
     root.append(row);
+    // Содержимое поля пересобрано (в т.ч. асинхронный резолв подписей целей):
+    // объявляем контейнеру-списку, что Tab-стопы строк надо переприменить —
+    // иначе новые контролы значения возвращаются в Tab-обход (требование
+    // 6136196f, задача 9ccc567b).
+    notifyListContentChanged(root);
   };
 
   /**

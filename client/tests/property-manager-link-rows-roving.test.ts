@@ -84,8 +84,10 @@ function propertyRow(): Record<string, unknown> {
   };
 }
 
-/** Привязка свойства к типу мысли: по одной строке на тип своей стороны. */
-function bindingDef(typeId: string): Record<string, unknown> {
+/** Привязка свойства к типу мысли: по одной строке на тип своей стороны.
+ *  `defaultValue` — собственный дефолт привязки (непустой включает
+ *  асинхронный резолв подписей целей — перерисовку поля значения). */
+function bindingDef(typeId: string, defaultValue: unknown = null): Record<string, unknown> {
   const source = typeId === TYPE_SOURCE_1 || typeId === TYPE_SOURCE_2;
   return {
     id: `bind-${typeId}`,
@@ -93,13 +95,13 @@ function bindingDef(typeId: string): Record<string, unknown> {
     inherited: false,
     mirrored: false,
     required: false,
-    default_value: null,
-    overridden_here: false,
+    default_value: defaultValue,
+    overridden_here: defaultValue !== null,
     side: source ? 'source' : 'target',
   };
 }
 
-function makeApi(): any {
+function makeApi(defaultValue: unknown = null): any {
   return {
     propertyRegistry: {
       list: async () => [propertyRow()],
@@ -115,7 +117,7 @@ function makeApi(): any {
     },
     types: {
       listTypeProperties: async (_networkId: string, _owner: string, typeId: string) => [
-        bindingDef(typeId),
+        bindingDef(typeId, defaultValue),
       ],
       getLinkTypeCounts: async () => ({}),
     },
@@ -134,6 +136,8 @@ function makeApi(): any {
     object: { search: async () => [] },
     users: { list: async () => [] },
     thoughtTypeViews: { list: async () => [] },
+    // Резолв подписей целей дефолта: асинхронная перерисовка поля значения.
+    thoughts: { resolve: async () => [] },
   };
 }
 
@@ -148,14 +152,18 @@ interface TypeTable {
   rows: ShimEl[];
 }
 
-/** Монтирует редактор свойства-связи и возвращает две таблицы привязок. */
-async function mountLinkEditor(): Promise<{ source: TypeTable; target: TypeTable }> {
+/** Монтирует редактор свойства-связи и возвращает две таблицы привязок.
+ *  `defaultValue` — непустой дефолт привязки (включает асинхронную
+ *  перерисовку поля значения после резолва подписи цели). */
+async function mountLinkEditor(
+  options: { defaultValue?: unknown } = {},
+): Promise<{ source: TypeTable; target: TypeTable }> {
   shimDom();
   // Диалоги прошлых тестов живут в стеке модуля: повторное открытие того же
   // свойства поднимает старый диалог (dedupeKey) и нового тела не строит.
   const { closeDialog } = await import('../src/renderer/lib/dialog.js');
   for (let i = 0; i < 10; i += 1) closeDialog();
-  const api = makeApi();
+  const api = makeApi(options.defaultValue ?? null);
   (globalThis as any).etn = api;
   (globalThis as any).window.etn = api;
 
@@ -286,5 +294,38 @@ describe('редактор свойства-связи: roving таблиц пр
     closeDialog();
 
     assert.equal(documentClickListeners(), 0, 'destroy обеих таблиц снял документные слушатели');
+  });
+
+  /**
+   * Блокер верификации круга 2: непустой дефолт привязки включает асинхронный
+   * резолв подписи цели. `buildLinkValueEditor.render()` заменяет поле целиком,
+   * новые контролы приходят с `tabIndex` по умолчанию `0` — без
+   * `LIST_CONTENT_CHANGED_EVENT` строка превращалась в 4+ остановки Tab
+   * (таблица — 5 вместо одной). Событие переприменяет стопы фасадом.
+   */
+  it('непустой дефолт: асинхронная перерисовка значения не возвращает контролы в Tab', async () => {
+    const { source, target } = await mountLinkEditor({ defaultValue: ['tt-unknown-target'] });
+    // Перерисовка после резолва подписи идёт микрозадачей — ждём её.
+    await tick(120);
+    for (const table of [source, target]) {
+      const cells = table.rows.map((row) => row.children[0] as ShimEl);
+      const stops = cells.filter((cell) => cell.tabIndex === 0);
+      assert.equal(stops.length, 1, 'ровно одна ячейка имени — остановка Tab');
+      assert.equal(stops[0], cells[0], 'каретка стоит на первой строке');
+      for (const row of table.rows) {
+        const controls = row.findAll((node) => {
+          const tag = String(node.tagName).toLowerCase();
+          return tag === 'input' || tag === 'button' || tag === 'select';
+        });
+        assert.ok(controls.length > 0, 'в строке есть контролы значения-связи');
+        for (const control of controls) {
+          assert.equal(
+            control.tabIndex,
+            -1,
+            `контрол ${control.tagName} строки остался вне Tab после перерисовки`,
+          );
+        }
+      }
+    }
   });
 });

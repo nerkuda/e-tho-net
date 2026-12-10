@@ -363,7 +363,11 @@ export type { SliderOptions, SliderHandle } from './slider.js';
 // навигация списков (лента «Дневника», библиотека «Публикаций») через общее
 // ядро. Разметку caller рисует keyed-сверкой; компонент отдаёт адаптеру
 // выделение по ключу, прокрутку и фокус.
-export { createListNav } from './list.js';
+export {
+  createListNav,
+  LIST_CONTENT_CHANGED_EVENT,
+  notifyListContentChanged,
+} from './list.js';
 export type {
   ListNavAdapter,
   ListNavOptions,
