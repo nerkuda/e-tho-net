@@ -256,8 +256,13 @@
       "expect": "ok"
     },
     {
+      "name": "chrono-sort-before",
+      "probe": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); if(wrap===null) return 'no-table'; const out=[]; const walk=(root)=>{ root.querySelectorAll('button.ui-table-sort').forEach((b)=>out.push(b)); root.querySelectorAll('*').forEach((el)=>{ if(el.shadowRoot) walk(el.shadowRoot); }); }; walk(wrap); const b=out[0] ?? null; if(b===null) return 'no-button'; window.__chronoSortBefore=b.dataset.sortDir||''; return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
       "name": "chrono-sort-click",
-      "probe": "(() => { const wrap=document.querySelector('.chrono-tab .ui-table'); if(wrap===null) return 'no-table'; const out=[]; const walk=(root)=>{ root.querySelectorAll('button.ui-table-sort').forEach((b)=>out.push(b)); root.querySelectorAll('*').forEach((el)=>{ if(el.shadowRoot) walk(el.shadowRoot); }); }; walk(wrap); const buttons=out; const b=buttons[0] ?? null; if(b===null) return 'no-button'; window.__chronoSortBefore=b.dataset.sortDir||''; b.click(); return 'clicked'; })()"
+      "click": ".chrono-tab .ui-table vaadin-grid button.ui-table-sort"
     },
     {
       "name": "chrono-sort-applied",
