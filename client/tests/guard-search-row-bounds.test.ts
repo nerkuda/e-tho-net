@@ -244,6 +244,11 @@ describe('сторожа раскладки строки поиска карты
 
   const panelCases: Array<{ name: string; css: string; violations: string[] }> = [
     {
+      name: 'чистый контроль: left: 0; right: 0',
+      css: '.search-panel { left: 0; right: 0; }',
+      violations: [],
+    },
+    {
       name: 'одиночное правило панели с right: 10%',
       css: '.search-panel { position: absolute; right: 10%; }',
       violations: ['нет left: 0', 'нет right: 0', 'вернулся right: 10%'],
@@ -255,7 +260,7 @@ describe('сторожа раскладки строки поиска карты
     },
   ];
 
-  it('мутации правила панели: right: 10% и каскадный дубль краснеют', () => {
+  it('мутации правила панели: чистый контроль, right: 10% и каскадный дубль', () => {
     for (const item of panelCases) {
       assert.deepEqual(panelWidthViolations(item.css), item.violations, item.name);
     }
@@ -264,7 +269,9 @@ describe('сторожа раскладки строки поиска карты
   // Самопроверка width/flex-правил поля (5e4b3ddb, стандарт f36a5207): на каждое
   // правило — красная фикстура и чистый контроль; пустое правило тоже красное,
   // иначе удаление селектора не отличалось бы от «правило не требовалось».
-  // Каскад: дубль правила ниже по файлу обязан краснить (побеждает последнее
+  // Longhand у обёртки — каждое из трёх свойств × оба сценария (override в
+  // правиле и дубль правила) плюс запрет по объявлению (`flex-grow: 0`). Каскад:
+  // дубль правила ниже по файлу обязан краснить (побеждает последнее
   // объявление), а свойства разных вхождений складываются.
   const widthCases: Array<{ name: string; css: string; violations: string[] }> = [
     {
@@ -320,6 +327,43 @@ describe('сторожа раскладки строки поиска карты
         '.search-row .search-input { width: 100%; } ' +
         '.search-row .ui-clearable { flex-grow: 1; }',
       violations: ['flex-grow обёртки переопределяет flex: 0 0 auto (найдено «1»)'],
+    },
+    {
+      name: 'longhand flex-shrink перекрывает shorthand в том же правиле',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; flex-shrink: 1; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; }',
+      violations: ['flex-shrink обёртки переопределяет flex: 0 0 auto (найдено «1»)'],
+    },
+    {
+      name: 'longhand flex-shrink дублем правила ниже по файлу — красный',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; } ' +
+        '.search-row .ui-clearable { flex-shrink: 1; }',
+      violations: ['flex-shrink обёртки переопределяет flex: 0 0 auto (найдено «1»)'],
+    },
+    {
+      name: 'longhand flex-basis перекрывает shorthand в том же правиле',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; flex-basis: 100%; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; }',
+      violations: ['flex-basis обёртки переопределяет flex: 0 0 auto (найдено «100%»)'],
+    },
+    {
+      name: 'longhand flex-basis дублем правила ниже по файлу — красный',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; } ' +
+        '.search-row .ui-clearable { flex-basis: 100%; }',
+      violations: ['flex-basis обёртки переопределяет flex: 0 0 auto (найдено «100%»)'],
+    },
+    {
+      name: 'longhand flex-grow: 0 — запрещён объявлением, а не значением',
+      css:
+        '.search-row .ui-clearable { flex: 0 0 auto; flex-grow: 0; width: max(50ch, 30%); } ' +
+        '.search-row .search-input { width: 100%; }',
+      violations: ['flex-grow обёртки переопределяет flex: 0 0 auto (найдено «0»)'],
     },
     {
       name: 'поле не заполняет обёртку',
