@@ -1,6 +1,6 @@
 {
   "name": "5e4b3ddb-search-clear",
-  "description": "GUI-проба задачи 5e4b3ddb: крестик очистки в строке поиска вида «Карта мыслей». Восстановление search_state: сохранённый запрос появляется в поле при открытии сети, крестик виден сразу, результаты приходят без дополнительного нажатия. У пустого поля кнопки нет; при непустом — видна, подпись/aria-label локализованы; клик очищает значение, возвращает фокус в поле, оставляет панель и результаты в штатном для ручной очистки состоянии (подсказка «введите запрос»). Клавиатура: Tab доводит фокус до кнопки, Enter и Space очищают и возвращают фокус в поле. Контрол — фасад lib/ui (ui-clearable-btn), своих классов нет. Запуск: node client/scripts/ui-probe-stand.mjs --server-language en --scenario client/scripts/ui-probe.5e4b3ddb-search-clear.scenario.json; повтор на ru. Без скриншотов.",
+  "description": "GUI-проба задачи 5e4b3ddb: крестик очистки в строке поиска вида «Карта мыслей». Восстановление search_state: сохранённый запрос появляется в поле при открытии сети, крестик виден сразу, результаты приходят без дополнительного нажатия. У пустого поля кнопки нет; при непустом — видна, подпись/aria-label локализованы; клик очищает значение, возвращает фокус в поле, оставляет панель и результаты в штатном для ручной очистки состоянии (подсказка «введите запрос»). Клавиатура: Tab доводит фокус до кнопки, Enter и Space очищают и возвращают фокус в поле. Круг 2 (возврат с GUI-проверки заказчика): кнопка — кнопочного вида — рамка 1px solid в покое и акцентная в hover, вертикальное центрирование по полю (computed style: центры кнопки и поля совпадают). Контрол — фасад lib/ui (ui-clearable-btn), своих классов нет; вид задаёт правило строки (.search-row .ui-clearable-btn). Запуск: node client/scripts/ui-probe-stand.mjs --server-language en --scenario client/scripts/ui-probe.5e4b3ddb-search-clear.scenario.json; повтор на ru. Без скриншотов.",
   "timeout": 150000,
   "texts": {
     "clear": { "ru": "Очистить", "en": "Clear" },
@@ -80,6 +80,38 @@
         "tag": "BUTTON",
         "type": "button",
         "hitsRun": true
+      }
+    },
+    {
+      "name": "install-look-helper",
+      "eval": "(() => { window.__sc.look = () => { const b = window.__sc.btn(); const i = window.__sc.input(); const cs = getComputedStyle(b); const br = b.getBoundingClientRect(); const ir = i.getBoundingClientRect(); return { borderWidth: cs.borderTopWidth, borderStyle: cs.borderTopStyle, hasBackground: cs.backgroundColor !== 'rgba(0, 0, 0, 0)', centered: Math.abs(br.top + br.height / 2 - (ir.top + ir.height / 2)) <= 1 }; }; window.__sc.restBorder = getComputedStyle(window.__sc.btn()).borderTopColor; return true; })()"
+    },
+    {
+      "name": "button-look",
+      "probe": {
+        "name": "buttonLook",
+        "expression": "window.__sc.look()"
+      },
+      "expect": {
+        "borderWidth": "1px",
+        "borderStyle": "solid",
+        "hasBackground": true,
+        "centered": true
+      }
+    },
+    {
+      "name": "hover-clear",
+      "hover": ".search-row .ui-clearable-btn"
+    },
+    {
+      "name": "button-hover",
+      "probe": {
+        "name": "buttonHover",
+        "expression": "(() => { const cs = getComputedStyle(window.__sc.btn()); return { borderWidth: cs.borderTopWidth, borderChanged: cs.borderTopColor !== window.__sc.restBorder }; })()"
+      },
+      "expect": {
+        "borderWidth": "1px",
+        "borderChanged": true
       }
     },
     {
