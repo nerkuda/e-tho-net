@@ -34,20 +34,26 @@
  *     рамка на hover и центрирование `top: 50%` + `transform: translateY(-50%)`.
  *     Вид задан прикладным правилом строки по существующим классам
  *     дизайн-системы; общий вид «✕» фасада `wrapClearable` (`field.css`) для
- *     полей редактора и фильтров не меняется. Микрокруг 3: longhand-перекрытия
- *     вида запрещены ПО ОБЪЯВЛЕНИЮ (независимо от значения) — `border-color`,
- *     `background-color`, `inset-block-start`/`inset-block-end`/`inset-block`/
- *     `inset` в базовом правиле и любой `border-*-color` стороны рамки в
- *     hover-правиле, включая каскадные дубли (находки верификатора 12–15).
+ *     полей редактора и фильтров не меняется. Микрокруги 3–4: longhand-
+ *     перекрытия вида запрещены ПО ОБЪЯВЛЕНИЮ (независимо от значения) —
+ *     `border-color`, `border-width`, `border-style`, `background-color`,
+ *     `inset-block-start`/`inset-block-end`/`inset-block`/`inset` и любой
+ *     side-longhand рамки (цвет/ширина/стиль, физические и логические стороны)
+ *     в базовом правиле; в hover — `border`/`border-width`/`border-style` и
+ *     те же side-longhand; `position` в прикладном правиле допускается только
+ *     `absolute` (остальное ломает центрирование). Каскадные дубли правил
+ *     ловятся. Составы списков сверяются с полными ожидаемыми (сужение
+ *     списка краснеет — блокер r3 5–8).
  *
  * SAM-проверка: фикстуры с прежним `right: 10%` (одиночным и каскадным дублем),
  * с поломанными width/flex-правилами поля (поле растянуто, longhand-перекрытие
  * `flex-*`, ширина не `max(50ch, 30%)`, поле не заполняет обёртку, правила нет)
  * и с поломанным видом крестика (рамка убрана или не тем токеном, фон
  * прозрачный, верхняя привязка вернулась — в том числе каскадным дублем,
- * центрирование снято, hover без акцента, longhand-перекрытия цвета рамки/фона/
- * привязки и цвета стороны hover-рамки) обязаны краснеть — блоки «мутация»;
- * сторож входит в обычный прогон `npm -w @etn/client test`.
+ * центрирование снято, hover без акцента, longhand-перекрытия цвета/ширины/
+ * стиля рамки и фона/привязки, hover-shorthand рамки, `position` не absolute)
+ * обязаны краснеть — блоки «мутация»; сторож входит в обычный прогон
+ * `npm -w @etn/client test`.
  */
 
 import assert from 'node:assert/strict';
@@ -166,10 +172,10 @@ function fieldWidthViolations(css: string): string[] {
 
 /**
  * Longhand-цвета ОТДЕЛЬНЫХ сторон рамки (физические и логические стороны):
- * объявление любого из них перекрывает акцентную рамку hover на своей
- * стороне. Запрещены объявлением — значение не важно: сторож держит ровно
- * заявленный механизм (микрокруг 3 задачи 5e4b3ddb, находки верификатора
- * 12–15: `border-left-color` оставлял hover-рамку зелёной).
+ * объявление любого из них перекрывает рамку на своей стороне. Запрещены
+ * объявлением — значение не важно: сторож держит ровно заявленный механизм
+ * (микрокруг 3 задачи 5e4b3ddb, находки верификатора 12–15;
+ * микрокруг 4 — ширина и стиль стороны, находки r3 5–14).
  */
 const BORDER_SIDE_COLOR_LONGHANDS = [
   'border-top-color',
@@ -184,22 +190,68 @@ const BORDER_SIDE_COLOR_LONGHANDS = [
   'border-inline-end-color',
 ] as const;
 
+/** Longhand-ШИРИНЫ сторон рамки: `border-width: 0` на любой стороне гасит
+ *  рамку (запрет по объявлению, как у цвета). */
+const BORDER_SIDE_WIDTH_LONGHANDS = [
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-block-width',
+  'border-inline-width',
+  'border-block-start-width',
+  'border-block-end-width',
+  'border-inline-start-width',
+  'border-inline-end-width',
+] as const;
+
+/** Longhand-СТИЛИ сторон рамки: `border-style: none` на любой стороне гасит
+ *  рамку (запрет по объявлению). */
+const BORDER_SIDE_STYLE_LONGHANDS = [
+  'border-top-style',
+  'border-right-style',
+  'border-bottom-style',
+  'border-left-style',
+  'border-block-style',
+  'border-inline-style',
+  'border-block-start-style',
+  'border-block-end-style',
+  'border-inline-start-style',
+  'border-inline-end-style',
+] as const;
+
+/** Все side-longhand рамки (цвет/ширина/стиль) — единый запрет в базовом и
+ *  hover-правилах. */
+const BORDER_SIDE_LONGHANDS = [
+  ...BORDER_SIDE_COLOR_LONGHANDS,
+  ...BORDER_SIDE_WIDTH_LONGHANDS,
+  ...BORDER_SIDE_STYLE_LONGHANDS,
+] as const;
+
 /**
  * Longhand/shorthand, перекрывающие базовый вид кнопки: цвет всей рамки
- * (`border-color` поверх `border`), фон (`background-color` поверх
- * `background`) и вертикальная привязка (`inset-block-start`/`inset-block`/
+ * (`border-color`), её ширина и стиль (`border-width`/`border-style` поверх
+ * shorthand `border`), фон (`background-color` поверх `background`) и
+ * вертикальная привязка (`inset-block-start`/`inset-block-end`/`inset-block`/
  * `inset` перекрывают `top`; логические inset-свойства действуют и в
  * horizontal-tb). Запрещены объявлением независимо от значения — как
- * flex-longhand в микрокругах 2–3 (находки верификатора 12–15).
+ * flex-longhand в микрокругах 2–3 (находки r3 5–14).
  */
 const LOOK_OVERRIDES = [
   'border-color',
   'background-color',
+  'border-width',
+  'border-style',
   'inset-block-start',
   'inset-block-end',
   'inset-block',
   'inset',
 ] as const;
+
+/** Shorthand/longhand рамки, запрещённые В HOVER: полный `border` и его
+ *  width/style перекрывают акцентную рамку. `border-color` в hover разрешён —
+ *  это и есть механизм акцента. */
+const HOVER_LOOK_OVERRIDES = ['border', 'border-width', 'border-style'] as const;
 
 /**
  * Объявлено ли свойство хотя бы в одном вхождении правила. Каскад складывает
@@ -224,7 +276,7 @@ function lookOverrideMessage(property: string): string {
 
 /**
  * Нарушения кнопочного вида крестика очистки в строке поиска (круг 2,
- * микрокруг 3 задачи 5e4b3ddb). Заказчик после GUI-проверки просил рамку в
+ * микрокруги 3–4 задачи 5e4b3ddb). Заказчик после GUI-проверки просил рамку в
  * обычном и hover-состоянии и вертикальное центрирование: прозрачный «✕» у
  * верхнего края читался как символ, а не контрол. Вид задан прикладным
  * правилом строки по существующим классам дизайн-системы (готового кнопочного
@@ -239,7 +291,10 @@ function lookOverrideMessage(property: string): string {
  * longhand-перекрытия (`border-color`, `background-color`, `inset-*`) и
  * longhand-цвета стороны рамки (в базовом и hover-правилах) — нарушение
  * независимо от значения: shorthand-проверки такое перекрытие не видели
- * (находки верификатора 12–15).
+ * (находки верификатора 12–15). Микрокруг 4 закрывает весь класс: ширина и
+ * стиль рамки (shorthand и стороны), hover-shorthand `border`/`width`/`style`
+ * и `position` (центрирование `top: 50%` + translate работает только при
+ * `absolute` из `field.css`; любое другое значение — нарушение).
  */
 function clearButtonLookViolations(css: string): string[] {
   const out: string[] = [];
@@ -258,8 +313,12 @@ function clearButtonLookViolations(css: string): string[] {
     if (lastDeclaration(bodies, 'transform') !== 'translateY(-50%)') {
       out.push('кнопка не центрирована по вертикали (transform: translateY(-50%))');
     }
-    for (const property of [...LOOK_OVERRIDES, ...BORDER_SIDE_COLOR_LONGHANDS]) {
+    for (const property of [...LOOK_OVERRIDES, ...BORDER_SIDE_LONGHANDS]) {
       if (isDeclared(bodies, property)) out.push(lookOverrideMessage(property));
+    }
+    const position = lastDeclaration(bodies, 'position');
+    if (position !== null && position !== 'absolute') {
+      out.push(`центрирование перекрыто: position «${position}» вместо absolute (запрещено объявлением)`);
     }
   }
   const hover = ruleBodies(css, '.search-row .ui-clearable-btn:hover:not(:disabled)').map(norm);
@@ -268,9 +327,14 @@ function clearButtonLookViolations(css: string): string[] {
     if (lastDeclaration(hover, 'border-color') !== 'var(--accent)') {
       out.push('на hover рамка не акцентная (border-color: var(--accent))');
     }
-    for (const property of BORDER_SIDE_COLOR_LONGHANDS) {
+    for (const property of HOVER_LOOK_OVERRIDES) {
       if (isDeclared(hover, property)) {
-        out.push(`на hover цвет рамки перекрыт longhand-свойством «${property}» (запрещено объявлением)`);
+        out.push(`на hover рамка перекрыта свойством «${property}» (запрещено объявлением)`);
+      }
+    }
+    for (const property of BORDER_SIDE_LONGHANDS) {
+      if (isDeclared(hover, property)) {
+        out.push(`на hover рамка перекрыта longhand-свойством «${property}» (запрещено объявлением)`);
       }
     }
   }
@@ -647,7 +711,7 @@ describe('сторожа раскладки строки поиска карты
         '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ' +
         'border-left-color: var(--border-strong); }',
       violations: [
-        'на hover цвет рамки перекрыт longhand-свойством «border-left-color» (запрещено объявлением)',
+        'на hover рамка перекрыта longhand-свойством «border-left-color» (запрещено объявлением)',
       ],
     },
     {
@@ -658,8 +722,91 @@ describe('сторожа раскладки строки поиска карты
         '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); } ' +
         '.search-row .ui-clearable-btn:hover:not(:disabled) { border-top-color: var(--border-strong); }',
       violations: [
-        'на hover цвет рамки перекрыт longhand-свойством «border-top-color» (запрещено объявлением)',
+        'на hover рамка перекрыта longhand-свойством «border-top-color» (запрещено объявлением)',
       ],
+    },
+    {
+      name: 'рамка перекрыта border-width: 0 в том же правиле',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); ' +
+        'border-width: 0; } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['рамка перекрыта longhand-свойством «border-width» (запрещено объявлением)'],
+    },
+    {
+      name: 'каскадный дубль правила перекрыл ширину рамки (border-width)',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); } ' +
+        '.search-row .ui-clearable-btn { border-width: 0; }',
+      violations: ['рамка перекрыта longhand-свойством «border-width» (запрещено объявлением)'],
+    },
+    {
+      name: 'каскадный дубль правила перекрыл ширину одной физической стороны',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); } ' +
+        '.search-row .ui-clearable-btn { border-top-width: 0; }',
+      violations: ['рамка перекрыта longhand-свойством «border-top-width» (запрещено объявлением)'],
+    },
+    {
+      name: 'каскадный дубль правила перекрыл ширину логической стороны',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); } ' +
+        '.search-row .ui-clearable-btn { border-block-start-width: 0; }',
+      violations: [
+        'рамка перекрыта longhand-свойством «border-block-start-width» (запрещено объявлением)',
+      ],
+    },
+    {
+      name: 'каскадный дубль правила перекрыл стиль рамки (border-style: none)',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); } ' +
+        '.search-row .ui-clearable-btn { border-style: none; }',
+      violations: ['рамка перекрыта longhand-свойством «border-style» (запрещено объявлением)'],
+    },
+    {
+      name: 'hover: shorthand border снимает акцентную рамку',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ' +
+        'border: 1px solid var(--border-strong); }',
+      violations: ['на hover рамка перекрыта свойством «border» (запрещено объявлением)'],
+    },
+    {
+      name: 'hover: border-width: 0 гасит рамку',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ' +
+        'border-width: 0; }',
+      violations: ['на hover рамка перекрыта свойством «border-width» (запрещено объявлением)'],
+    },
+    {
+      name: 'hover: border-style: none гасит рамку',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ' +
+        'border-style: none; }',
+      violations: ['на hover рамка перекрыта свойством «border-style» (запрещено объявлением)'],
+    },
+    {
+      name: 'position: static в базовом правиле ломает центрирование',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); ' +
+        'position: static; } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['центрирование перекрыто: position «static» вместо absolute (запрещено объявлением)'],
     },
   ];
 
@@ -669,10 +816,81 @@ describe('сторожа раскладки строки поиска карты
     }
   });
 
-  // Микрокруг 3 (находки верификатора 12–15): каждый longhand из запрещённого
-  // списка обязан краснеть — значение не важно, запрет по объявлению.
+  // Микрокруг 4 (блокер r3 5–8): составы списков — независимая сверка с полным
+  // ожидаемым перечнем. Сужение/переименование любого имени обязано краснеть;
+  // динамические циклы ниже берут фикстуры из этих же массивов и такой дефект
+  // сами не ловят (урок блокера микрокруга 1: `['flex-grow']`).
+  it('составы longhand-списков зафиксированы полно (сужение списка краснеет)', () => {
+    assert.deepEqual(
+      [...LOOK_OVERRIDES],
+      [
+        'border-color',
+        'background-color',
+        'border-width',
+        'border-style',
+        'inset-block-start',
+        'inset-block-end',
+        'inset-block',
+        'inset',
+      ],
+      'состав LOOK_OVERRIDES',
+    );
+    assert.deepEqual(
+      [...BORDER_SIDE_COLOR_LONGHANDS],
+      [
+        'border-top-color',
+        'border-right-color',
+        'border-bottom-color',
+        'border-left-color',
+        'border-block-color',
+        'border-inline-color',
+        'border-block-start-color',
+        'border-block-end-color',
+        'border-inline-start-color',
+        'border-inline-end-color',
+      ],
+      'состав BORDER_SIDE_COLOR_LONGHANDS',
+    );
+    assert.deepEqual(
+      [...BORDER_SIDE_WIDTH_LONGHANDS],
+      [
+        'border-top-width',
+        'border-right-width',
+        'border-bottom-width',
+        'border-left-width',
+        'border-block-width',
+        'border-inline-width',
+        'border-block-start-width',
+        'border-block-end-width',
+        'border-inline-start-width',
+        'border-inline-end-width',
+      ],
+      'состав BORDER_SIDE_WIDTH_LONGHANDS',
+    );
+    assert.deepEqual(
+      [...BORDER_SIDE_STYLE_LONGHANDS],
+      [
+        'border-top-style',
+        'border-right-style',
+        'border-bottom-style',
+        'border-left-style',
+        'border-block-style',
+        'border-inline-style',
+        'border-block-start-style',
+        'border-block-end-style',
+        'border-inline-start-style',
+        'border-inline-end-style',
+      ],
+      'состав BORDER_SIDE_STYLE_LONGHANDS',
+    );
+    assert.deepEqual([...HOVER_LOOK_OVERRIDES], ['border', 'border-width', 'border-style'], 'состав HOVER_LOOK_OVERRIDES');
+  });
+
+  // Микрокруги 3–4: каждый longhand из запрещённого списка обязан краснеть —
+  // значение не важно, запрет по объявлению (микрокруг 4 расширил класс на
+  // ширину/стиль рамки).
   it('каждый longhand-переключатель вида краснеет в базовом правиле', () => {
-    for (const property of LOOK_OVERRIDES) {
+    for (const property of [...LOOK_OVERRIDES, ...BORDER_SIDE_LONGHANDS]) {
       const css =
         `.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ` +
         `background: var(--surface); border: 1px solid var(--border-strong); ${property}: initial; } ` +
@@ -685,11 +903,11 @@ describe('сторожа раскладки строки поиска карты
     }
   });
 
-  it('каждый longhand-цвет стороны рамки краснеет в базовом и hover-правилах', () => {
-    for (const property of BORDER_SIDE_COLOR_LONGHANDS) {
+  it('каждый side-longhand рамки (цвет/ширина/стиль) краснеет в базовом и hover-правилах', () => {
+    for (const property of BORDER_SIDE_LONGHANDS) {
       const base =
         `.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ` +
-        `background: var(--surface); border: 1px solid var(--border-strong); ${property}: transparent; } ` +
+        `background: var(--surface); border: 1px solid var(--border-strong); ${property}: initial; } ` +
         '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }';
       assert.deepEqual(
         clearButtonLookViolations(base),
@@ -699,14 +917,42 @@ describe('сторожа раскладки строки поиска карты
       const hover =
         '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
         'background: var(--surface); border: 1px solid var(--border-strong); } ' +
-        `.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ${property}: transparent; }`;
+        `.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ${property}: initial; }`;
       assert.deepEqual(
         clearButtonLookViolations(hover),
-        [
-          `на hover цвет рамки перекрыт longhand-свойством «${property}» (запрещено объявлением)`,
-        ],
+        [`на hover рамка перекрыта longhand-свойством «${property}» (запрещено объявлением)`],
         `сторона рамки в hover: ${property}`,
       );
     }
+  });
+
+  it('каждый hover-shorthand рамки краснеет; position: только absolute разрешён', () => {
+    for (const property of HOVER_LOOK_OVERRIDES) {
+      const css =
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        `.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); ${property}: initial; }`;
+      assert.deepEqual(
+        clearButtonLookViolations(css),
+        [`на hover рамка перекрыта свойством «${property}» (запрещено объявлением)`],
+        `hover-shorthand: ${property}`,
+      );
+    }
+    for (const position of ['static', 'relative', 'sticky', 'fixed']) {
+      const css =
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        `background: var(--surface); border: 1px solid var(--border-strong); position: ${position}; } ` +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }';
+      assert.deepEqual(
+        clearButtonLookViolations(css),
+        [`центрирование перекрыто: position «${position}» вместо absolute (запрещено объявлением)`],
+        `position: ${position}`,
+      );
+    }
+    const absolute =
+      '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+      'background: var(--surface); border: 1px solid var(--border-strong); position: absolute; } ' +
+      '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }';
+    assert.deepEqual(clearButtonLookViolations(absolute), [], 'position: absolute — не ломает центрирование');
   });
 });
