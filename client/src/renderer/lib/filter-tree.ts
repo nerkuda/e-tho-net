@@ -115,6 +115,9 @@ import { VALUE_TYPE_LABELS, valueTypeIconName } from './property-list.js';
 // Подтверждение сброса собранной под-выборки при смене свойства строки: правило
 // живёт в модуле модального слоя (`lib/filter-subquery.ts`, элемент f5005daa).
 import { confirmFilterSubqueryReset } from './filter-subquery.js';
+// Панель списка монтируется в `document.body` — вне модального диалога; в
+// модальном хосте её надо взять в фокус-ловушку верхнего диалога (ошибка a08eea45).
+import { holdTopDialogFocusContainer } from './dialog.js';
 // Фасады дизайн-системы — из файлов каталога, как в соседнем `lib/filter-form.ts`:
 // barrel `lib/ui/index.ts` тянет за собой регистрацию вендора (webawesome/vaadin)
 // и не грузится в юнит-тестах и на клиентском DOM-шиме. Правила `lib/ui`
@@ -2153,6 +2156,12 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     const title = ctx.title ?? filterTreeTitle(ctx.profile);
     root.append(el('div', 'ft-title', title));
     root.append(renderGroup([], 0));
+    // Согласовать Tab-стопы roving-строк с кареткой — ДО восстановления каретки
+    // (стандарт 6136196f): при взведённой навигации `refresh` переводит фокус на
+    // саму СТРОКУ (roving-стоп). Если он идёт после `restoreFocus`, фокус с
+    // контрола строки теряется: после выбора в списке «Что» каретка уезжала на
+    // строку, и Tab покидал её вместо обхода контролов строки (ошибка a08eea45).
+    rowList?.refresh();
     restoreFocus?.();
     restoreChipsInputFocus(focusPath);
     // Клавиатурный перенос: вернуть фокус строке на её новом месте.
@@ -2169,8 +2178,6 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
     }
     // Перепривязать ручки И/ИЛИ к новым `.ft-item` после полной перерисовки.
     dragTree.refresh();
-    // Согласовать Tab-стопы roving-строк с кареткой (стандарт 6136196f).
-    rowList?.refresh();
   };
 
   /**
@@ -3070,10 +3077,17 @@ export function buildChoiceMenuBody(
  */
 export function openChoiceMenu(anchor: HTMLElement, opts: FilterTreeChoiceOptions): void {
   let popover: PopoverHandle | null = null;
+  /** Снятие панели с контейнеров фокус-ловушки верхнего диалога. */
+  let releaseDialogFocus: (() => void) | null = null;
   const built = buildChoiceMenuBody({
     ...opts,
     onPick: (key) => {
       popover?.close();
+      // Фокус — на якорь ДО выбора (ошибка a08eea45): `onPick` перерисовывает
+      // строку/дерево, а перерисовка сохраняет каретку внутри себя
+      // (`captureFocusWithin`) — так фокус остаётся на кнопке-ячейке новой
+      // строки, и Tab продолжает обход контролов диалога, а не уходит на строку.
+      anchor.focus();
       opts.onPick(key, () => popover?.close());
     },
   });
@@ -3081,8 +3095,19 @@ export function openChoiceMenu(anchor: HTMLElement, opts: FilterTreeChoiceOption
     anchor: { element: anchor },
     content: { title: opts.title, body: built.root, maxHeightPx: 360 },
     extraClass: 'ft-choice-popover',
+    // Панель закрыта (выбор, Esc, клик вне, закрытие диалога) — снимаем hold;
+    // без диалога снятие — no-op.
+    onClose: () => {
+      releaseDialogFocus?.();
+      releaseDialogFocus = null;
+    },
   });
   popover.element.dataset['ft'] = opts.title;
+  // Панель в `document.body` вне `.dialog-box`. В модальном хосте фокус-ловушка
+  // верхнего диалога возвращала фокус из поля поиска на кнопку-якорь — набрать
+  // текст было нельзя (ошибка a08eea45). В панельных хостах диалога нет, hold —
+  // no-op. Берём ДО автофокуса: фокус поля поиска должен попасть в ловушку.
+  releaseDialogFocus = holdTopDialogFocusContainer(popover.element);
   // Автофокус поля живого поиска — ПОСЛЕ монтирования панели (блокер п.14):
   // на не подключённом к DOM узле focus() игнорируется браузером.
   built.focusSearch();

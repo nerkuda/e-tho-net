@@ -679,8 +679,64 @@ function supportsFocusTrap(): boolean {
   return typeof carrier.getComputedStyle === 'function' && typeof treeWalker === 'function';
 }
 
+/**
+ * Ловушка фокуса одного диалога: сама ловушка, её бокс и ДОПОЛНИТЕЛЬНЫЕ
+ * контейнеры, взятые {@link holdTopDialogFocusContainer} (поповеры, которые
+ * монтируются в `document.body`).
+ */
+interface DialogFocusTrapRecord {
+  trap: FocusTrap;
+  box: HTMLElement;
+  /** Внешние контейнеры в порядке взятия hold. */
+  extras: Set<HTMLElement>;
+}
+
 /** Ловушки фокуса открытых диалогов — стопка LIFO: нижние на паузе. */
-const focusTraps: FocusTrap[] = [];
+const focusTraps: DialogFocusTrapRecord[] = [];
+
+/**
+ * Взять внешний контейнер в ловушку фокуса ВЕРХНЕГО диалога; возвращает
+ * снятие (идемпотентное).
+ *
+ * Нужно слоям, которые по устройству монтируются ВНЕ `.dialog-box` — прежде
+ * всего поповерам `lib/ui/popover` (панель в `document.body`: иначе её режет
+ * `overflow` контейнеров). Ловушка `focus-trap` держит document-capture
+ * `focusin` и без этого считает такую панель «чужой»: фокус из поля поиска
+ * списка немедленно возвращался на кнопку-якорь, набрать текст было нельзя
+ * (ошибка a08eea45). `updateContainerElements([box, ...extras])` — штатный
+ * путь библиотеки: Tab ходит по диалогу и панели, но не выходит за модаль.
+ *
+ * Диалога нет (панельный хост: «Структуры», «Дневник», «События», «Поиск»,
+ * рецепт публикации) — no-op: там ловушки нет и панели живут сами. Закрытие
+ * диалога снимает запись со стопки и деактивирует ловушку, поэтому позднее
+ * снятие hold ничего не переигрывает.
+ */
+export function holdTopDialogFocusContainer(element: HTMLElement): () => void {
+  const record = focusTraps[focusTraps.length - 1];
+  if (record === undefined) return () => undefined;
+  record.extras.add(element);
+  record.trap.updateContainerElements([record.box, ...record.extras]);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    record.extras.delete(element);
+    // Диалог мог закрыться раньше панели — тогда ловушки уже нет в стопке.
+    if (focusTraps.includes(record)) {
+      record.trap.updateContainerElements([record.box, ...record.extras]);
+    }
+  };
+}
+
+/**
+ * Внутренности для юнит-тестов каркаса: стопка ловушек фокуса. Настоящая
+ * ловушка создаётся только в живом окружении (`supportsFocusTrap()` в DOM-шиме
+ * ложен), поэтому тест подставляет запись с фальшивой ловушкой и проверяет
+ * контракт `holdTopDialogFocusContainer`; живая механика — GUI-пробой.
+ */
+export const dialogFocusInternals = {
+  traps: focusTraps,
+};
 
 /**
  * Shows a modal dialog. Returns its close function. Opening while another
@@ -889,9 +945,9 @@ export function showDialog(opts: DialogOptions): () => void {
     // `restoreFocus` ниже. Ловушка диалога ниже — снимается с паузы.
     if (focusTrap !== null) {
       focusTrap.deactivate();
-      const trapIndex = focusTraps.indexOf(focusTrap);
+      const trapIndex = focusTraps.findIndex((record) => record.trap === focusTrap);
       if (trapIndex >= 0) focusTraps.splice(trapIndex, 1);
-      focusTraps[focusTraps.length - 1]?.unpause();
+      focusTraps[focusTraps.length - 1]?.trap.unpause();
       focusTrap = null;
     }
     if (dialogContextId !== null) {
@@ -1173,8 +1229,8 @@ export function showDialog(opts: DialogOptions): () => void {
           : defaultDialogFocus(backdrop, box),
       tabbableOptions: { displayCheck: 'none' },
     });
-    focusTraps[focusTraps.length - 1]?.pause();
-    focusTraps.push(focusTrap);
+    focusTraps[focusTraps.length - 1]?.trap.pause();
+    focusTraps.push({ trap: focusTrap, box, extras: new Set() });
     focusTrap.activate();
   }
   return close;
