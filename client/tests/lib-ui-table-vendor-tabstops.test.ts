@@ -91,6 +91,56 @@ async function loadAdapter(): Promise<Harness> {
   return { adapter, grid };
 }
 
+/**
+ * Сетка, узлы шаблона которой появляются только с первым рендером
+ * (`updateComplete`): так ведёт себя синхронная таблица (`trash`,
+ * `network-stats`, `activity`). `setItems` до рендера не зовётся — гасить
+ * статические узлы нечему, ждать обязано `updateComplete`.
+ */
+class LateTemplateGrid extends FakeGrid {
+  private resolveRender: (() => void) | null = null;
+
+  constructor() {
+    super();
+    this.$ = {};
+    // Первый рендер управляется тестом: до него узлов шаблона нет.
+    this.updateComplete = new Promise<void>((resolve) => {
+      this.resolveRender = resolve;
+    });
+  }
+
+  /** Первый рендер сетки завершён: вендор объявил узлы шаблона с `tabindex=0`. */
+  completeFirstRender(): void {
+    const templateNode = (tag: string): ShimElement => {
+      const node = new ShimElement(tag);
+      node.tabIndex = 0;
+      return node;
+    };
+    this.$ = {
+      table: templateNode('table'),
+      focusexit: templateNode('div'),
+      emptystatecell: templateNode('td'),
+    };
+    this.resolveRender?.();
+    this.resolveRender = null;
+  }
+}
+
+async function loadLateTemplateAdapter(): Promise<Harness> {
+  shimDom();
+  (globalThis as any).document.createElement = (tag: string) =>
+    tag === 'vaadin-grid'
+      ? (new LateTemplateGrid() as unknown as ShimElement)
+      : new ShimElement(tag);
+  (globalThis as any).window = {
+    etn: { ui: { setState: async () => undefined, getState: async () => null } },
+  };
+  const { vaadinGridAdapter } = await import('../src/renderer/lib/ui/table-grid.js');
+  const adapter = vaadinGridAdapter();
+  const grid = adapter.element as unknown as FakeGrid;
+  return { adapter, grid };
+}
+
 describe('таблица: гашение вендорских Tab-стопов (9ccc567b)', () => {
   it('узлы шаблона сетки вне Tab: #table, #focusexit, ячейка пустого состояния', async () => {
     const { grid } = await loadAdapter();
@@ -120,5 +170,21 @@ describe('таблица: гашение вендорских Tab-стопов (
 
     assert.equal(focusable.tabIndex, -1, 'Tab-стоп новой цели секции погашен при скролле');
     assert.equal(grid.$['table']!.tabIndex, -1, 'статические узлы остаются вне Tab');
+  });
+
+  it('узлы шаблона, появившиеся после первого рендера, гасятся через updateComplete', async () => {
+    // Синхронная таблица: адаптер создан, рендер сетки ещё не завершён — узлов
+    // шаблона в DOM нет (мутация удаления `updateComplete.then` оставляла их
+    // с tabindex=0; блокер верификатора круга 2, задача 9ccc567b).
+    const { grid } = await loadLateTemplateAdapter();
+    assert.deepEqual(Object.keys(grid.$), [], 'до первого рендера узлов шаблона нет');
+
+    (grid as unknown as LateTemplateGrid).completeFirstRender();
+    await grid.updateComplete;
+    await Promise.resolve();
+
+    assert.equal(grid.$['table']!.tabIndex, -1, 'таблица вендора не ловит Tab');
+    assert.equal(grid.$['focusexit']!.tabIndex, -1, 'выход фокуса вендора не ловит Tab');
+    assert.equal(grid.$['emptystatecell']!.tabIndex, -1, 'ячейка пустого состояния не ловит Tab');
   });
 });
