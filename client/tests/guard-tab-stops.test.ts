@@ -193,6 +193,7 @@ const ROVING_LIST_NAV_BASELINE: readonly string[] = [
   'editor/properties.ts:nav',
   'lib/filter-tree.ts:rowList',
   'screens/layers.ts:diffList',
+  'screens/property-manager.ts:nav',
   'screens/property-manager.ts:usageNav',
   'screens/type-manager.ts:ownNav',
 ];

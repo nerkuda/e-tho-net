@@ -114,7 +114,7 @@ import { store } from '../state.js';
 import { orderedTypeRows, resolveLinkTypeVisual } from '../lib/type-tree.js';
 import { createTree, TREE_LABEL_CLASS, type TreeItem } from '../lib/ui/tree.js';
 import { bindSearchNav } from '../lib/ui/search-nav.js';
-import { createListNav } from '../lib/ui/list.js';
+import { createListNav, type ListNavHandle } from '../lib/ui/list.js';
 import { reloadTypeCatalogues } from '../lib/type-catalogues.js';
 import { queryKeys } from '../lib/live/query-keys.js';
 import { invalidateAfterMutation } from '../lib/live/mutator.js';
@@ -1137,8 +1137,24 @@ export function openPropertyManagerEditor(
   const metaGroup = buildCollapsibleGroup(t('editor.title.metadata'), metadataHost, true);
   body.append(metaGroup);
 
+  /**
+   * Roving-навигация таблиц привязок («Типы мыслей» / «Типы источников» /
+   * «Типы назначений», требование 6136196f): у каждой таблицы одна остановка
+   * Tab — ячейка имени текущей строки. Снимается при пересборке формы
+   * (смена вида значения) и на закрытии диалога.
+   */
+  let typeRowNavs: Array<ListNavHandle<TypeRowDraft>> = [];
+  const disposeTypeRowNavs = (): void => {
+    for (const nav of typeRowNavs) nav.destroy();
+    typeRowNavs = [];
+  };
+
   // ---- Эффект перерисовки формы при смене value_type --------------------
   function rerenderBody(): void {
+    // Таблицы привязок пересобираются с нуля — их roving-навигация снимается
+    // (иначе старые документный слушатель и контекст клавиатуры переживут
+    // перерисовку).
+    disposeTypeRowNavs();
     linkFlagsHost.replaceChildren();
     mainBodyHost.replaceChildren();
     linkBodyHost.replaceChildren();
@@ -1362,7 +1378,15 @@ export function openPropertyManagerEditor(
     const rows = (): TypeRowDraft[] =>
       draft.typeRows.filter((r) => (isLink ? r.side === side : r.side === null));
 
+    /**
+     * Узлы строк таблицы (ключ — объект черновика): roving-навигация ходит по
+     * живым `tr`, карта пересобирается вместе с таблицей в {@link renderTable}.
+     */
+    const rowNodes = new Map<TypeRowDraft, { tr: HTMLElement; nameCell: HTMLElement }>();
+    let nav: ListNavHandle<TypeRowDraft> | null = null;
+
     function renderTable(): void {
+      rowNodes.clear();
       tableWrap.replaceChildren();
       const table = el('table', 'table-list');
       const head = el('thead');
@@ -1390,6 +1414,9 @@ export function openPropertyManagerEditor(
       }
       table.append(tbody);
       tableWrap.append(table);
+      // Пересборка строк заменила объекты/узлы — навигация находит свежие по
+      // tokenOf и переприменяет roving-стопы (строка остаётся под кареткой).
+      nav?.refresh();
     }
 
     function buildRow(row: TypeRowDraft): HTMLElement {
@@ -1399,7 +1426,10 @@ export function openPropertyManagerEditor(
       // Тип мысли — неизменяем после создания строки (требование к форме
       // «добавление/изменение/удаление строк»: удаление = отвязка;
       // смена типа — отдельной командой, чтобы не править миграцию).
-      tr.append(el('td', undefined, ttName));
+      // Ячейка имени — Tab-стоп строки (требование 6136196f): roving ведёт его
+      // сам, внутренние контролы выведены из Tab и достижимы Enter.
+      const nameCell = el('td', undefined, ttName);
+      tr.append(nameCell);
 
       // Обязательное
       const reqCell = el('td');
@@ -1477,6 +1507,7 @@ export function openPropertyManagerEditor(
       });
       actionCell.append(rm);
       tr.append(actionCell);
+      rowNodes.set(row, { tr, nameCell });
       return tr;
     }
 
@@ -1531,6 +1562,50 @@ export function openPropertyManagerEditor(
       // пересобирается по живому черновику (задача 99312ffa).
       onRowsChanged?.();
     }
+
+    // Roving таблицы (требование 6136196f, задача 9ccc567b): одна остановка
+    // Tab — ячейка имени текущей строки; стрелки/Home/End/PgUp/PgDn двигают
+    // каретку и DOM-фокус, Enter входит в первый фокусируемый контрол строки
+    // (флажок «Обязательное»). Внутренние контролы строк (флажок, редактор
+    // дефолта, ✕) ведёт механизм фасада — они вне Tab-обхода. Корень —
+    // прокручиваемая обёртка таблицы; сама таблица стопом не является.
+    nav = createListNav<TypeRowDraft>(tableWrap, {
+      entries: rows,
+      // Ключ переживает пересборку строк: у сохранённой привязки — id, у новой
+      // (id появится только после apply) — сторона + тип мысли (пара уникальна
+      // в пределах стороны).
+      tokenOf: (row) => row.id ?? `${row.side ?? 'scalar'}:${row.thoughtTypeId}`,
+      elementOf: (row) => rowNodes.get(row)?.tr ?? null,
+      targetOf: (row) => rowNodes.get(row)?.nameCell ?? null,
+      applyHighlight: (row) => {
+        for (const [candidate, node] of rowNodes) {
+          node.tr.classList.toggle('current', candidate === row);
+        }
+      },
+      focus: (row) => rowNodes.get(row)?.nameCell.focus?.(),
+      onClick: (target) => {
+        for (const [row, node] of rowNodes) {
+          if (!node.tr.contains(target)) continue;
+          nav?.setCurrent(row);
+          // Клик по внутреннему контролу не отбирает у него фокус — иначе
+          // ломаются флажок/ввод дефолта/нажатия ✕.
+          const interactive = target.closest(
+            'input, textarea, select, button, a, [contenteditable="true"]',
+          );
+          if (interactive === null) node.nameCell.focus?.();
+          return;
+        }
+      },
+      onActivate: (row) => {
+        const node = rowNodes.get(row);
+        if (node === undefined) return;
+        const first = node.tr.querySelector(
+          'input, textarea, select, button, [contenteditable="true"]',
+        ) as HTMLElement | null;
+        (first ?? node.nameCell).focus?.();
+      },
+    });
+    typeRowNavs.push(nav);
 
     renderTable();
   }
@@ -1632,7 +1707,7 @@ export function openPropertyManagerEditor(
   /**
    * Навигация панели «Использование» — снимается на `onClose` диалога
    * (замечание верификатора круга 2: без destroy оставались документный
-   * клик-слушатель и контекст клавиатуры; `createListNav` живёт до закрытия).
+   * клик-слушатель и контекст клавиатуры).
    */
   let usagePanel: { destroy: () => void } | null = null;
   if (property !== null) {
@@ -2055,6 +2130,7 @@ export function openPropertyManagerEditor(
       }
     },
     onClose: () => {
+      disposeTypeRowNavs();
       usagePanel?.destroy();
       usagePanel = null;
       unbindLock();
