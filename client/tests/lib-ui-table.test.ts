@@ -861,3 +861,26 @@ describe('lib/ui/table: шов F2 — активация текущей стро
     assert.equal(activateNavAt(wrapper as unknown as Element), false, 'активировать нечего');
   });
 });
+
+describe('lib/ui/table: жизненный цикл контекста клавиатуры (9ccc567b)', () => {
+  it('destroy снимает объявление контекста таблицы — журнал аудита не копит контексты', async () => {
+    const { table } = await load();
+    const stub = new StubAdapter();
+    const before = keymap.keymapInternals.contextIds().length;
+    const t = table.createTable<Row>({
+      columns: COLUMNS,
+      rows: ROWS,
+      rowKey: (r) => r.id,
+      adapter: stub,
+    });
+    const declared = keymap.keymapInternals.contextIds();
+    assert.equal(declared.length, before + 1, 'таблица объявила ровно один контекст');
+    t.destroy();
+    assert.equal(
+      keymap.keymapInternals.contextIds().length,
+      before,
+      'destroy убрал контекст из реестра (пересоздание таблиц не копит записи)',
+    );
+    assert.equal(stub.destroyed, true, 'адаптер снят вместе с таблицей');
+  });
+});

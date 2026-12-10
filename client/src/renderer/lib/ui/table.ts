@@ -94,7 +94,7 @@
 
 import { div, span } from '../dom.js';
 import { t } from '../i18n.js';
-import { binding, defineKeyContext, isEditableTarget, pushKeyContext } from '../keymap.js';
+import { binding, defineKeyContext, isEditableTarget, pushKeyContext, undefineKeyContext } from '../keymap.js';
 import { showMenuAt, type MenuItem } from '../menu.js';
 import { emptyState, type EmptyStateOptions, type StateAction } from './empty-state.js';
 import { FOCUS_ANCHOR_ATTR } from './focus-anchor.js';
@@ -1082,6 +1082,13 @@ export function createTable<T>(spec: TableSpec<T>): TableHandle<T> {
     },
     destroy(): void {
       unregisterNavActivation(wrapper);
+      releaseContext?.();
+      releaseContext = null;
+      // Контекст клавиатуры объявлен один раз на таблицу: без снятия записи
+      // реестр копит контексты при пересоздании таблиц (журнал аудита
+      // пересобирается на каждый ввод) — та же утечка, что закрыта у
+      // `createListNav` (замечание верификатора круга 2).
+      undefineKeyContext(contextId);
       unsubscribe?.();
       unsubscribe = null;
       adapter.destroy();
