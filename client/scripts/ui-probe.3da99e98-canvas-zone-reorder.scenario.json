@@ -1,6 +1,6 @@
 {
   "name": "3da99e98-canvas-zone-reorder",
-  "description": "Ошибка 6c93e893 / требование b6d8edc7, задача 921ddb1c: перестановка мысли в зоне карты — Alt+↑/↓; прежнее Ctrl+Shift+↑/↓ убрано без алиаса, горизонтальные стрелки порядка не меняют. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, два нажатия Alt+↑ подряд двигают мысль с последней позиции на первую (рамка остаётся на мысли), третье на краю зоны проходит без ошибок и подсказок, Ctrl+Shift+↑ порядок НЕ меняет, Alt+← порядок НЕ меняет, после перезапуска клиента порядок сохранён (focus_order).",
+  "description": "Ошибка 6c93e893 / требование b6d8edc7, задача 921ddb1c: перестановка мысли в зоне карты — Alt+←/→ (решение заказчика 2026-12-10); прежние Ctrl+Shift+↑/↓ и вертикальные Alt+↑/↓ убраны без алиаса. Стенд: HOME в фокусе, дети HOME — засеянная мысль и две пробы; зона «низ» переводится в ручную сортировку (focus-preferences), затем клик по последнему облачку ставит каретку, два нажатия Alt+← подряд двигают мысль с последней позиции на первую (рамка остаётся на мысли), третье на краю зоны проходит без ошибок и подсказок, Ctrl+Shift+←/→ и вертикальные Alt+↑/↓ порядок НЕ меняют, Alt+→ двигает обратно и Alt+← возвращает, после перезапуска клиента порядок сохранён (focus_order).",
   "timeout": 180000,
   "steps": [
     {
@@ -149,15 +149,15 @@
       "eval": "(() => { if (window.__zoneAnim === undefined) { window.__zoneAnim = { transforms: 0, ids: [], layerSeen: 0 }; const orig = Element.prototype.animate; Element.prototype.animate = function (frames, options) { try { if (window.__zoneAnim.on === true) { const list = Array.isArray(frames) ? frames : [frames]; const moved = list.some((f) => f !== null && f !== undefined && f.transform !== undefined); if (moved && this.classList !== undefined && this.classList.contains('cloud')) { window.__zoneAnim.transforms += 1; window.__zoneAnim.ids.push(this.dataset === undefined ? null : (this.dataset.id ?? null)); } } } catch (e) {} return orig.call(this, frames, options); }; new MutationObserver(() => { if (document.querySelector('.focus-anim-layer') !== null) window.__zoneAnim.layerSeen += 1; }).observe(document.body, { childList: true, subtree: true }); } window.__zoneAnim.transforms = 0; window.__zoneAnim.ids = []; window.__zoneAnim.layerSeen = 0; window.__zoneAnim.on = true; return true; })()"
     },
     {
-      "name": "reorder-up-1",
-      "key": "ArrowUp",
+      "name": "reorder-left-1",
+      "key": "ArrowLeft",
       "modifiers": [
         "alt"
       ]
     },
     {
-      "name": "reorder-up-2",
-      "key": "ArrowUp",
+      "name": "reorder-left-2",
+      "key": "ArrowLeft",
       "modifiers": [
         "alt"
       ]
@@ -185,8 +185,8 @@
       }
     },
     {
-      "name": "reorder-up-edge",
-      "key": "ArrowUp",
+      "name": "reorder-left-edge",
+      "key": "ArrowLeft",
       "modifiers": [
         "alt"
       ]
@@ -201,8 +201,16 @@
       }
     },
     {
-      "name": "reorder-ctrl-shift-noop",
-      "key": "ArrowUp",
+      "name": "reorder-ctrl-shift-left-noop",
+      "key": "ArrowLeft",
+      "modifiers": [
+        "ctrl",
+        "shift"
+      ]
+    },
+    {
+      "name": "reorder-ctrl-shift-right-noop",
+      "key": "ArrowRight",
       "modifiers": [
         "ctrl",
         "shift"
@@ -210,24 +218,57 @@
     },
     {
       "name": "order-after-ctrl-shift",
-      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after') }; })()",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after'), canvas_present: document.querySelector('.canvas') !== null }; })()",
       "expect": {
-        "unchanged": true
+        "unchanged": true,
+        "canvas_present": true
       }
     },
     {
-      "name": "reorder-left-noop",
+      "name": "reorder-alt-up-noop",
+      "key": "ArrowUp",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "reorder-alt-down-noop",
+      "key": "ArrowDown",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "order-after-vertical-alt",
+      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after'), canvas_present: document.querySelector('.canvas') !== null }; })()",
+      "expect": {
+        "unchanged": true,
+        "canvas_present": true
+      }
+    },
+    {
+      "name": "reorder-right-1",
+      "key": "ArrowRight",
+      "modifiers": [
+        "alt"
+      ]
+    },
+    {
+      "name": "order-after-right",
+      "timeout": 20000,
+      "waitFor": "(() => { const ids = [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id); const before = JSON.parse(localStorage.getItem('probe.before') ?? '[]'); return before.length === 3 && JSON.stringify(ids) === JSON.stringify([before[0], before[2], before[1]]); })()"
+    },
+    {
+      "name": "reorder-left-back",
       "key": "ArrowLeft",
       "modifiers": [
         "alt"
       ]
     },
     {
-      "name": "order-after-left",
-      "probe": "(() => { const ids = (() => [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id))(); return { unchanged: JSON.stringify(ids) === localStorage.getItem('probe.after') }; })()",
-      "expect": {
-        "unchanged": true
-      }
+      "name": "order-restored",
+      "timeout": 20000,
+      "waitFor": "(() => { const ids = [...document.querySelectorAll('.zone[data-dir=\"children\"] .zone-grid .cloud')].map((c) => c.dataset.id); return JSON.stringify(ids) === localStorage.getItem('probe.after'); })()"
     },
     {
       "name": "reload-persist",
@@ -274,9 +315,17 @@
       "waitFor": "document.querySelector('.menu') !== null"
     },
     {
+      "name": "reorder-menu-labels",
+      "probe": "(() => { const menues = [...document.querySelectorAll('.menu')]; const menu = menues[menues.length - 1] ?? null; if (menu === null) return { left: false, right: false }; const labelOf = (row) => (row.querySelector('.menu-item-label')?.textContent ?? '').trim(); const parent = [...menu.querySelectorAll('.menu-item')].find((row) => ['Изменить порядок', 'Change order', '更改顺序'].includes(labelOf(row))); if (parent === undefined) return { left: false, right: false }; parent.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false })); const sub = menu.querySelector('.menu-sub'); const labels = sub === null ? [] : [...sub.querySelectorAll('.menu-item-label')].map((el) => el.textContent.trim()); return { left: labels.some((l) => ['сдвинуть влево', 'move left', '左移'].includes(l)), right: labels.some((l) => ['сдвинуть вправо', 'move right', '右移'].includes(l)) }; })()",
+      "expect": {
+        "left": true,
+        "right": true
+      }
+    },
+    {
       "name": "click-reorder-menu",
       "expect": "ok",
-      "probe": "(() => { const menues = [...document.querySelectorAll('.menu')]; const menu = menues[menues.length - 1] ?? null; if (menu === null) return 'no-menu'; const labelOf = (row) => (row.querySelector('.menu-item-label')?.textContent ?? '').trim(); const orderLabels = ['Изменить порядок', 'Change order', '更改顺序']; const firstLabels = ['сделать первой', 'make first', '设为第一']; const parent = [...menu.querySelectorAll('.menu-item')].find((row) => orderLabels.includes(labelOf(row))); if (parent === undefined) return 'no-order-item'; parent.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false })); const sub = menu.querySelector('.menu-sub'); if (sub === null) return 'no-submenu'; const item = [...sub.querySelectorAll('.menu-item')].find((row) => firstLabels.includes(labelOf(row))); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()"
+      "probe": "(() => { const menus = [...document.querySelectorAll('.menu')]; const labelOf = (row) => (row.querySelector('.menu-item-label')?.textContent ?? '').trim(); const orderLabels = ['Изменить порядок', 'Change order', '更改顺序']; const firstLabels = ['сделать первой', 'make first', '设为第一']; const root = menus.find((menu) => [...menu.querySelectorAll('.menu-item')].some((row) => orderLabels.includes(labelOf(row)))) ?? null; if (root === null) return 'no-menu'; const parent = [...root.querySelectorAll('.menu-item')].find((row) => orderLabels.includes(labelOf(row))); if (parent === undefined) return 'no-order-item'; parent.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false })); const sub = root.querySelector('.menu-sub'); if (sub === null) return 'no-submenu'; const item = [...sub.querySelectorAll('.menu-item')].find((row) => firstLabels.includes(labelOf(row))); if (item === undefined) return 'no-item'; item.click(); return 'ok'; })()"
     },
     {
       "name": "menu-order-changed",
