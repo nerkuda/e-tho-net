@@ -994,11 +994,22 @@ export function installKeymap(target: EventTarget = window): () => void {
   };
 }
 
-/** Целевой элемент — редактируемая поверхность (input, textarea, contenteditable, CM6). */
+/**
+ * Целевой элемент — поле ввода или выбора: input, textarea, contenteditable,
+ * CM6 и `<select>`. Поле-выбор считается полем не потому, что в нём есть текст
+ * для правки, а потому, что клавиатура принадлежит ему: печать — нативному
+ * подбору по первым буквам, стрелки/PageUp/PageDown — смене варианта. Глобальное
+ * действие класса `text` в такой цели уступает (требование b2ac6837: свободный
+ * ввод на карте не отбирает печать у полей отборов и настроек открытой панели
+ * поиска); проверки целей навигационных команд видят в поле-выборе то же
+ * «не место для глобальной команды», что и в текстовом поле.
+ */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (target === null || typeof target !== 'object') return false;
   if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
   if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return true;
+  // `<select>` (поля отборов и настроек): нативные подбор и стрелки — его.
+  if (target.tagName === 'SELECT') return true;
   if (target.isContentEditable) return true;
   // CodeMirror 6 puts its editable element inside `.cm-content`.
   if (target.closest('.cm-content') !== null) return true;

@@ -135,7 +135,7 @@ import { invalidateStripContextCaches } from './canvas/focus-filter-strip.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
 import { cycleNetworkTab, requestCloseActiveTab } from './screens/tabs/tabs.js';
-import { isSearchPanelVisible, refreshSearchIfVisible, typeIntoSearch } from './search/search.js';
+import { refreshSearchIfVisible, typeIntoSearch } from './search/search.js';
 import {
   invalidateStructuresThought,
   scheduleStructuresRefresh,
@@ -1772,14 +1772,17 @@ function globalKeyBindings(): KeyBindingDef[] {
     // eb39f13f): совпадение — предикат печатного нажатия, сочетания у действия
     // нет. Стоит последним: настоящие сочетания глобальных команд выигрывают у
     // символа. `when` — только условия события: открытый всплывающий слой
-    // (меню, поповер, подсказка, лупа, диалог) и видимая выпадашка поиска
-    // забирают нажатие себе; модальность, `enabled` (карта + строка поиска) и
-    // класс `text` (фокус в поле ввода) проверяет диспетчер.
+    // (меню, поповер, подсказка, лупа, диалог) забирает нажатие себе; модальность,
+    // `enabled` (карта + строка поиска) и класс `text` проверяет диспетчер.
+    // Видимая панель поиска нажатие НЕ забирает (подпункт требования b2ac6837
+    // «панель открыта, фокус вне поля — новый запрос», блокер 2026-12-10):
+    // печать в поле или поле-выбор панели уступает нативному вводу по классу
+    // `text` (`isEditableTarget`), всё остальное — новый запрос.
     predicateBinding(
       'map.freeInput',
       isPrintableKeyEvent,
       (event) => typeIntoSearch(event.key),
-      () => !hasOpenKeyOverlay() && !isSearchPanelVisible(),
+      () => !hasOpenKeyOverlay(),
     ),
     // Тестовый шов GUI-стенда (задача c81342e0): обработчик действия без
     // сочетания. Привязка без набора — это ровно то, что проверяет сценарий:
