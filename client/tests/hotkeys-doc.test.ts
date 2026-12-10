@@ -168,11 +168,14 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +1 действие `listSearch.menu` — Shift+F10/ContextMenu из поля поиска
     // списка (задача 9ccc567b, круг 2): 322 действия, 318 строк, 286
     // локальных, сочетаний 317.
-    assert.equal(model.coverage.actions, 322);
-    assert.equal(model.coverage.rows, 318);
+    // +1 действие без сочетания `map.freeInput` — свободный ввод на карте
+    // (задача 06c04fd7, требование b2ac6837, ADR eb39f13f): 323 действия,
+    // 319 строк, 37 глобальных, сочетаний по-прежнему 317, missing = 2.
+    assert.equal(model.coverage.actions, 323);
+    assert.equal(model.coverage.rows, 319);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 54);
-    assert.equal(model.coverage.global, 36);
+    assert.equal(model.coverage.global, 37);
     assert.equal(model.coverage.local, 286);
     assert.equal(model.coverage.gestures, 4);
     assert.equal(model.coverage.withChords, 317);

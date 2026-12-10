@@ -41,7 +41,10 @@ import {
   GLOBAL_CONTEXT_ID,
   binding,
   defineKeyContext,
+  hasOpenKeyOverlay,
   installKeymap,
+  isPrintableKeyEvent,
+  predicateBinding,
   setGlobalBlockPredicate,
   type KeyBindingDef,
 } from './lib/keymap.js';
@@ -132,7 +135,7 @@ import { invalidateStripContextCaches } from './canvas/focus-filter-strip.js';
 import { invalidateHistoryBar } from './screens/history-bar.js';
 import { refreshTabAccessibility } from './screens/tabs/tab-accessibility.js';
 import { cycleNetworkTab, requestCloseActiveTab } from './screens/tabs/tabs.js';
-import { refreshSearchIfVisible } from './search/search.js';
+import { isSearchPanelVisible, refreshSearchIfVisible, typeIntoSearch } from './search/search.js';
 import {
   invalidateStructuresThought,
   scheduleStructuresRefresh,
@@ -1329,14 +1332,30 @@ const GLOBAL_ACTIONS: readonly ActionDef[] = [
     defaultChords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
     // Прежняя клавиша поиска, доработанная до прыжка: строка поиска живёт
     // только на «Карте» (§15.1); скрытие зоны видит `canJumpToPanel`.
-    enabled: () =>
-      store.state.screen === 'workspace' &&
-      store.state.activeView === 'map' &&
-      canJumpToPanel('workspace.search'),
+    enabled: mapSearchRowAvailable,
     // Строка поиска есть только на «Карте»; на других экранах команды в
     // палитре нет (решение оркестратора 2026-12-05 по правилу заказчика о
     // переходах, ошибка a2163636). Сочетание и исполнение не меняются.
     paletteScreens: ['map'],
+  },
+  {
+    // Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
+    // eb39f13f): печатное нажатие вне полей ввода и открытых слоёв открывает
+    // строку поиска и начинает новый запрос. Сочетания у действия нет —
+    // совпадение решает предикат события (привязка `predicateBinding`), поэтому
+    // `defaultChords: []` (ADR fc1f92c9). В палитру не входит (`palette: false`)
+    // и в редактор сочетаний не входит (не объявлено в `EDITOR_GROUP_DEFS`):
+    // это клавиатурный механизм, а не команда с назначаемой клавишей.
+    // Класс `text`: при фокусе в поле ввода действие уступает нативному вводу —
+    // единственная точка проверки цели (`isEditableTarget`) в диспетчере.
+    id: 'map.freeInput',
+    titleKey: 'action.map.freeInput',
+    scopeTitleKey: 'action.scope.global',
+    scope: GLOBAL_ACTION_SCOPE,
+    class: 'text',
+    defaultChords: [],
+    palette: false,
+    enabled: mapSearchRowAvailable,
   },
   {
     id: 'panel.jump.filters',
@@ -1606,6 +1625,19 @@ function workspaceWithNetwork(): boolean {
   return store.state.screen === 'workspace' && store.state.networkId !== null;
 }
 
+/**
+ * Строка поиска вида «Карта мыслей» доступна: активный экран — «Карта», зона
+ * объявлена и не скрыта. Одно условие для прыжка `Ctrl+Shift+F` и свободного
+ * ввода (задача 06c04fd7): обе команды адресуют одну и ту же строку.
+ */
+function mapSearchRowAvailable(): boolean {
+  return (
+    store.state.screen === 'workspace' &&
+    store.state.activeView === 'map' &&
+    canJumpToPanel('workspace.search')
+  );
+}
+
 /** Регистрирует глобальные действия в реестре (идемпотентно). */
 function registerGlobalActions(): void {
   defineActions(GLOBAL_ACTIONS);
@@ -1736,6 +1768,19 @@ function globalKeyBindings(): KeyBindingDef[] {
       });
       return true;
     }),
+    // Свободный ввод на карте (задача 06c04fd7, требование b2ac6837, ADR
+    // eb39f13f): совпадение — предикат печатного нажатия, сочетания у действия
+    // нет. Стоит последним: настоящие сочетания глобальных команд выигрывают у
+    // символа. `when` — только условия события: открытый всплывающий слой
+    // (меню, поповер, подсказка, лупа, диалог) и видимая выпадашка поиска
+    // забирают нажатие себе; модальность, `enabled` (карта + строка поиска) и
+    // класс `text` (фокус в поле ввода) проверяет диспетчер.
+    predicateBinding(
+      'map.freeInput',
+      isPrintableKeyEvent,
+      (event) => typeIntoSearch(event.key),
+      () => !hasOpenKeyOverlay() && !isSearchPanelVisible(),
+    ),
     // Тестовый шов GUI-стенда (задача c81342e0): обработчик действия без
     // сочетания. Привязка без набора — это ровно то, что проверяет сценарий:
     // клавиатура молчит, `runAction` из палитры исполняет. В production-сборке

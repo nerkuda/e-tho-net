@@ -106,6 +106,8 @@ export const zh = {
   'action.panel.jump.plex': '转到中央区域',
   'action.panel.jump.feed': '转到记录流',
   'action.panel.jump.search': '转到地图搜索',
+  /** 动作名称「地图上的自由输入」——键入字符即开始查询（任务 06c04fd7）。 */
+  'action.map.freeInput': '以键入字符开始搜索',
   'action.panel.jump.filters': '转到筛选面板',
   'action.thought.jumpToComment': '转到评论',
   'action.thought.jumpToDiary': '转到当前想法的日记',

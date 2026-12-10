@@ -247,6 +247,10 @@ const EXPECTED = [
     actionClass: 'navigation',
     chords: ['Ctrl+Shift+F', 'Shift+Meta+F'],
   },
+  // Свободный ввод на карте (задача 06c04fd7): класс `text` — в поле ввода
+  // уступает нативному вводу; сочетаний нет, совпадение решает предикат
+  // события (ADR eb39f13f); в палитру не входит.
+  { id: 'map.freeInput', actionClass: 'text', chords: [] },
   { id: 'panel.jump.filters', actionClass: 'navigation', chords: ['Ctrl+Shift+O'] },
   // Переходы к комментарию/дневнику текущей мысли (задача fd1ed139): глобальные
   // навигационные действия, сочетания — решение заказчика 2026-12-06.
@@ -341,13 +345,13 @@ describe('глобальные команды app.ts — записи реест
     await installApp();
   });
 
-  it('тридцать шесть глобальных действий с классом и наборами сочетаний', async () => {
+  it('тридцать семь глобальных действий с классом и наборами сочетаний', async () => {
     const { registry } = await installApp();
     const globals = registry.actionsForScope(registry.GLOBAL_ACTION_SCOPE);
     assert.deepEqual(
       globals.map((action) => action.id).sort(),
       ALL_EXPECTED.map((item) => item.id).sort(),
-      'в реестре ровно тридцать шесть глобальных действий',
+      'в реестре ровно тридцать семь глобальных действий',
     );
     for (const expected of ALL_EXPECTED) {
       const action = registry.getAction(expected.id);

@@ -139,12 +139,16 @@ function reservedViolations(
 }
 
 describe('умолчания реестра по пакету конвенций 0.17.1', () => {
-  it('у каждого действия есть умолчание, сочетания канонические', () => {
+  it('сочетания канонические; действие без сочетания — законная запись', () => {
     registerAll();
     const actions = allActions();
     assert.ok(actions.length > 0, 'реестр собран');
     for (const action of actions) {
-      assert.ok(action.defaultChords.length > 0, `${action.id}: непустой набор умолчаний`);
+      // Пустой набор — единственная форма действия БЕЗ клавиатурного сочетания
+      // (ADR fc1f92c9, задача c81342e0): такое действие штатно исполняется
+      // палитрой/кнопкой/меню либо совпадает по предикату события (свободный
+      // ввод на карте, задача 06c04fd7, ADR eb39f13f). Прежний инвариант
+      // «у каждого действия непустой набор» противоречил принятой модели.
       if (action.gesture === true) continue;
       for (const chord of action.defaultChords) {
         assert.equal(normalizeChord(chord), chord, `${action.id}: ${chord} каноническое`);

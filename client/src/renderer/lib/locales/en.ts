@@ -145,6 +145,8 @@ export const en = {
   'action.panel.jump.feed': 'Go to the record feed',
   /** Action name "jump to the map search" (Ctrl+Shift+F). */
   'action.panel.jump.search': 'Go to the map search',
+  /** Action name "free typing on the map" — a printable key starts a query (task 06c04fd7). */
+  'action.map.freeInput': 'Start search with the typed character',
   /** Action name "jump to the filters" (Ctrl+Shift+O). */
   'action.panel.jump.filters': 'Go to the filters',
   /** Action name "go to the comment" (Ctrl+Shift+M, task fd1ed139). */
