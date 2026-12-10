@@ -54,10 +54,6 @@
  *    type that attached the binding, the inherited view is a preview of the
  *    effective value. For a type that is still being created the section
  *    previews what the picked parent will pass down.
- *
- * Link-type editor: forward/reverse names, palette (line-style dialog, type mode —
- * a reset inherits the parent's style since L21), description and the same
- * property sections (link types gained a property table in L21).
  */
 
 import type {

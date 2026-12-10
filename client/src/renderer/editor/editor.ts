@@ -4204,9 +4204,9 @@ function buildLinkHeader(initial: Link): HTMLElement {
   // rows show forward/reverse names and the resolved line look.
   // Quick type creation (карточка «Быстрое создание типа из поля ввода»):
   // a query without matches grows a «Создать новый» row opening the
-  // link-type editor with the forward name prefilled; the created type is
-  // applied when the dialog closes and the caret moves into the comment
-  // field — same flow as in the thought header.
+  // unified «Свойство / связь» dialog with the forward name prefilled; the
+  // created type is applied when the dialog closes and the caret moves into
+  // the comment field — same flow as in the thought header.
   let focusCommentAfterTypeSave = false;
   const typeCombo = buildEntityCombo({
     networkId,
