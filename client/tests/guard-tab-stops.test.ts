@@ -5,8 +5,10 @@
  * Стандарт 6136196f: у списка/таблицы-контейнера — ОДНА остановка Tab; каретка и
  * DOM-фокус согласованы; внутренние фокусируемые выведены из Tab-обхода;
  * механику даёт roving (фасад `lib/ui/list.ts`, опция `targetOf`) либо
- * aria-activedescendant. Таблицы Vaadin Grid — исключение стандарта (v3):
- * обёртка `lib/ui/table.ts` держит стоп как якорь возврата фокуса.
+ * aria-activedescendant. Таблицы Vaadin Grid исключены только из МЕХАНИК
+ * roving/activedescendant (ревизия 2 требования): правило «контейнер — одна
+ * остановка Tab» на них действует — обёртка `lib/ui/table.ts` держит
+ * единственный стоп как якорь возврата фокуса, внутренние стопы погашены.
  *
  * Держат пять правил:
  * 1. Реестр контейнеров {@link TAB_STOP_SURFACES} («файл → механика + маркер»):
@@ -148,12 +150,13 @@ const TAB_STOP_SURFACES: readonly TabStopSurface[] = [
   },
   {
     file: 'lib/ui/table.ts',
-    container: 'обёртка таблицы (исключение Vaadin Grid, 6136196f v3)',
+    container: 'обёртка таблицы (одна остановка Tab, механики roving/activedescendant не применяются)',
     mechanic: 'table-exception',
     marker: /vaadinGridAdapter/,
     // Стоп обёртки — якорь возврата фокуса и владелец keydown-навигации
-    // (правило 10 требования 11ddd910, ошибка 28d69bc6); стандарт v3 выводит
-    // таблицы Vaadin Grid из roving — стоп объявлен исключением.
+    // (правило 10 требования 11ddd910, ошибка 28d69bc6); таблицы Vaadin Grid
+    // исключены только из механик roving/activedescendant (ревизия 2
+    // требования 6136196f) — стоп обёртки и есть единственная остановка.
     allowedStopLines: [/wrapper\.tabIndex = 0;/],
     requiresStopLine: true,
   },
