@@ -1,0 +1,97 @@
+{
+  "name": "admin-tab-order",
+  "description": "Задача 9ccc567b, круг 3А: таблицы админ-панели — одна остановка Tab, ссылки строк вне Tab. Проверяются обе вкладки: «Пользователи» (кнопки строк «Ключ», «Включить/Отключить», «Удалить») и «Сети» («Удалить сеть»): у ссылок строк tabindex=-1; внутри .ui-table нет фокусируемых стопов (единственный стоп — обёртка); Tab из обёртки уходит из таблицы; Shift+F10 по текущей строке открывает меню строки с ожидаемыми пунктами; кнопки тулбара над списком активны по текущей строке. Язык стенда — en (дефолт сервера, ADR daab6ac4), тексты ожиданий английские. Проба — DOM: tabIndex/activeElement/меню, а не скриншот. Запуск: npm -w @etn/client run build -- --mode test && node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.9ccc567b-admin-tab-order.scenario.json --out .tmp/9ccc567b-round3a/head",
+  "timeout": 150000,
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    { "name": "networks-visible", "waitFor": "document.querySelectorAll('.network-item').length > 0" },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    { "name": "workspace-ready", "timeout": 25000, "waitFor": "document.querySelectorAll('button.view-tab').length >= 5" },
+
+    { "name": "open-user-menu", "click": "button[title=\"User menu\"]" },
+    { "name": "user-menu-visible", "waitFor": "document.querySelector('.menu-item') !== null" },
+    {
+      "name": "open-admin-panel",
+      "eval": "(() => { const row = Array.from(document.querySelectorAll('.menu-item')).find((e) => (e.textContent || '').trim() === 'Administration'); if (!row) throw new Error('нет пункта «Administration»'); row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); return true; })()"
+    },
+    { "name": "admin-panel-visible", "timeout": 10000, "waitFor": "document.querySelectorAll('.dialog-backdrop .ui-tab').length === 4 && document.querySelector('.dialog-backdrop .dialog-title')?.textContent === 'Administration'" },
+    { "name": "tabs-en", "probe": "Array.from(document.querySelectorAll('.dialog-backdrop .ui-tab')).map((e) => (e.textContent || '').trim())", "expect": ["Users", "Networks", "Audit", "Server"] },
+
+    {
+      "name": "open-users-tab",
+      "eval": "(() => { const b = Array.from(document.querySelectorAll('.dialog-backdrop .ui-tab')).find((e) => (e.textContent || '').trim() === 'Users'); if (!b) throw new Error('нет вкладки «Users»'); b.click(); return true; })()"
+    },
+    { "name": "users-table-ready", "timeout": 15000, "waitFor": "document.querySelector('.dialog-backdrop .ui-tabpanel.active .admin-table-wrap .ui-table') !== null && document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .ui-table .link-btn').length > 0" },
+
+    { "name": "users-link-buttons", "probe": "Array.from(document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .ui-table .link-btn')).map((e) => (e.textContent || '').trim() + ':' + e.tabIndex)" },
+    { "name": "users-links-out-of-tab", "probe": "(() => { const bs = Array.from(document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .ui-table .link-btn')); return bs.length > 0 && bs.every((b) => b.tabIndex === -1); })()", "expect": true },
+    { "name": "users-wrapper-stop", "probe": "document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table').tabIndex", "expect": 0 },
+    { "name": "users-inside-stops", "probe": "(() => { const t = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); return Array.from(t.querySelectorAll('*')).filter((e) => e.tabIndex >= 0).map((e) => e.tagName.toLowerCase() + (e.className ? '.' + String(e.className).trim().split(/\\s+/).join('.') : '')); })()", "expect": [] },
+
+    {
+      "name": "users-focus-wrapper",
+      "eval": "(() => { const w = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); if (!w) throw new Error('нет обёртки .ui-table'); w.focus(); return document.activeElement === w; })()"
+    },
+    { "name": "users-wrapper-focused", "probe": "document.activeElement === document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table')", "expect": true },
+    { "name": "users-tab-away", "key": "Tab" },
+    { "name": "users-focus-left-table", "probe": "(() => { const t = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); return !t.contains(document.activeElement); })()", "expect": true },
+
+    {
+      "name": "users-focus-wrapper-again",
+      "eval": "(() => { const w = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); if (!w) throw new Error('нет обёртки .ui-table'); w.focus(); return document.activeElement === w; })()"
+    },
+    { "name": "users-arrow-to-row", "key": "ArrowDown" },
+    { "name": "users-current-row", "waitFor": "(() => { const g = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table vaadin-grid'); return !!g && g.activeItem !== null && g.activeItem !== undefined; })()" },
+    { "name": "users-current-key", "probe": "(() => { const g = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table vaadin-grid'); return g?.activeItem?.id ?? null; })()" },
+    { "name": "users-shift-f10", "key": "F10", "modifiers": ["shift"] },
+    { "name": "users-row-menu-visible", "timeout": 10000, "waitFor": "document.querySelector('.menu') !== null" },
+    { "name": "users-row-menu-items", "probe": "Array.from(document.querySelectorAll('.menu .menu-item-label')).map((e) => (e.textContent || '').trim())", "expect": ["Key", "Disable", "Delete"] },
+    { "name": "users-menu-escape", "key": "Escape" },
+    { "name": "users-menu-closed", "timeout": 10000, "waitFor": "document.querySelector('.menu') === null" },
+    { "name": "users-toolbar", "probe": "Array.from(document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .admin-toolbar button')).map((b) => ((b.textContent || '').trim()) + ':' + b.disabled)", "expect": ["Key:false", "Disable:false", "Delete:false"] },
+
+    {
+      "name": "open-networks-tab",
+      "eval": "(() => { const b = Array.from(document.querySelectorAll('.dialog-backdrop .ui-tab')).find((e) => (e.textContent || '').trim() === 'Networks'); if (!b) throw new Error('нет вкладки «Networks»'); b.click(); return true; })()"
+    },
+    { "name": "networks-table-ready", "timeout": 15000, "waitFor": "document.querySelector('.dialog-backdrop .ui-tabpanel.active .admin-table-wrap .ui-table') !== null && document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .ui-table .link-btn').length > 0" },
+
+    { "name": "networks-link-buttons", "probe": "Array.from(document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .ui-table .link-btn')).map((e) => (e.textContent || '').trim() + ':' + e.tabIndex)" },
+    { "name": "networks-links-out-of-tab", "probe": "(() => { const bs = Array.from(document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .ui-table .link-btn')); return bs.length > 0 && bs.every((b) => b.tabIndex === -1); })()", "expect": true },
+    { "name": "networks-wrapper-stop", "probe": "document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table').tabIndex", "expect": 0 },
+    { "name": "networks-inside-stops", "probe": "(() => { const t = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); return Array.from(t.querySelectorAll('*')).filter((e) => e.tabIndex >= 0).map((e) => e.tagName.toLowerCase() + (e.className ? '.' + String(e.className).trim().split(/\\s+/).join('.') : '')); })()", "expect": [] },
+
+    {
+      "name": "networks-focus-wrapper",
+      "eval": "(() => { const w = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); if (!w) throw new Error('нет обёртки .ui-table'); w.focus(); return document.activeElement === w; })()"
+    },
+    { "name": "networks-wrapper-focused", "probe": "document.activeElement === document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table')", "expect": true },
+    { "name": "networks-tab-away", "key": "Tab" },
+    { "name": "networks-focus-left-table", "probe": "(() => { const t = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); return !t.contains(document.activeElement); })()", "expect": true },
+
+    {
+      "name": "networks-focus-wrapper-again",
+      "eval": "(() => { const w = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table'); if (!w) throw new Error('нет обёртки .ui-table'); w.focus(); return document.activeElement === w; })()"
+    },
+    { "name": "networks-arrow-to-row", "key": "ArrowDown" },
+    { "name": "networks-current-row", "waitFor": "(() => { const g = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table vaadin-grid'); return !!g && g.activeItem !== null && g.activeItem !== undefined; })()" },
+    { "name": "networks-current-key", "probe": "(() => { const g = document.querySelector('.dialog-backdrop .ui-tabpanel.active .ui-table vaadin-grid'); return g?.activeItem?.id ?? null; })()" },
+    { "name": "networks-shift-f10", "key": "F10", "modifiers": ["shift"] },
+    { "name": "networks-row-menu-visible", "timeout": 10000, "waitFor": "document.querySelector('.menu') !== null" },
+    { "name": "networks-row-menu-items", "probe": "Array.from(document.querySelectorAll('.menu .menu-item-label')).map((e) => (e.textContent || '').trim())", "expect": ["Delete network"] },
+    { "name": "networks-menu-escape", "key": "Escape" },
+    { "name": "networks-menu-closed", "timeout": 10000, "waitFor": "document.querySelector('.menu') === null" },
+    { "name": "networks-toolbar", "probe": "Array.from(document.querySelectorAll('.dialog-backdrop .ui-tabpanel.active .admin-toolbar button')).map((b) => ((b.textContent || '').trim()) + ':' + b.disabled)", "expect": ["Delete network:false"] },
+
+    {
+      "name": "close-admin-panel",
+      "eval": "(() => { const b = Array.from(document.querySelectorAll('.dialog-backdrop .dialog-footer button')).find((e) => (e.textContent || '').trim() === 'Close'); if (!b) throw new Error('нет кнопки «Close»'); b.click(); return true; })()"
+    },
+    { "name": "dialog-closed", "timeout": 10000, "waitFor": "document.querySelector('.dialog-backdrop') === null" }
+  ]
+}
