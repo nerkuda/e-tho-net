@@ -1,6 +1,20 @@
 {
   "name": "107e53d1-t3-balls-interaction-reset",
   "description": "GUI-стенд T3 (задача 107e53d1): шарики и веер мини-графа, toggle, общая мысль в двух шариках, перетаскивание шарика/мысли, «Вернуть расположение», Ctrl+Alt+0, палитра и клавиатура, корзина и неактивные (S1/S2/S3/S4/S6). Фикстура: свойства A–E, X в C и E, встречные связи D, 10 структурных потомков. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.107e53d1-t3.scenario.json --scenario-seed client/scripts/ui-probe.107e53d1-seed.mjs",
+  "texts": {
+    "ballTooltipE": {
+      "ru": "Шарик «T3-E-исходит»: мыслей — 2, живых связей — 2. Нажмите, чтобы свернуть или развернуть.",
+      "en": "Ball “T3-E-исходит”: 2 thoughts, 2 live links. Click to collapse or expand."
+    },
+    "ballTrashBadge": {
+      "ru": "Открыть корзину: связей в корзине — 1",
+      "en": "Open the basket: links in the basket — 1"
+    },
+    "emptyState": {
+      "ru": "У мысли нет прямых связей.",
+      "en": "The thought has no direct links."
+    }
+  },
   "timeout": 300000,
   "steps": [
     {
@@ -107,7 +121,7 @@
       "name": "s1-ball-labels",
       "probe": {
         "name": "ballLabels",
-        "expression": "(() => { const balls = [...document.querySelectorAll('.mini-ball')].map((g) => { const b = g.querySelector('.mini-graph-ball'); return { label: (b?.firstChild?.textContent ?? '').trim(), pressed: b?.getAttribute('aria-pressed') ?? null, badge: g.querySelector('.mini-graph-ball-count')?.textContent ?? null }; }); const names = balls.map((b) => b.label).sort(); const e = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeE}}\"] .mini-graph-ball'); const tooltip = e?.getAttribute('title') ?? ''; return { keys: [...document.querySelectorAll('.mini-ball')].map((g) => g.getAttribute('data-ball-key')), tooltip, count: balls.length, names, allExpanded: balls.every((b) => b.pressed === 'false'), badges: balls.filter((b) => b.badge !== null).length, eTooltipOk: tooltip.length > 0 }; })()"
+        "expression": "(() => { const balls = [...document.querySelectorAll('.mini-ball')].map((g) => { const b = g.querySelector('.mini-graph-ball'); const l = g.querySelector('.mini-graph-ball-label'); return { label: (l?.textContent ?? '').trim(), pressed: b?.getAttribute('aria-pressed') ?? null, badge: g.querySelector('.mini-graph-ball-count')?.textContent ?? null }; }); const names = balls.map((b) => b.label).sort(); const e = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeE}}\"] .mini-graph-ball'); const tooltip = e?.getAttribute('title') ?? ''; return { keys: [...document.querySelectorAll('.mini-ball')].map((g) => g.getAttribute('data-ball-key')), tooltip, count: balls.length, names, allExpanded: balls.every((b) => b.pressed === 'false'), badges: balls.filter((b) => b.badge !== null).length, eTooltipOk: tooltip.length > 0 }; })()"
       },
       "expect": {
         "keys": [
@@ -115,7 +129,7 @@
           "{{ballNodeC}}",
           "{{ballNodeE}}"
         ],
-        "tooltip": "Ball “T3-E-исходит”: 2 thoughts, 2 links. Click to collapse or expand.",
+        "tooltip": "{{text:ballTooltipE}}",
         "count": 3,
         "names": [
           "T3-B-исходит",
@@ -188,7 +202,7 @@
     },
     {
       "name": "c-collapsed",
-      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball-count')?.textContent === '1' && document.querySelectorAll('.mini-graph-edge').length === 16"
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball-count')?.textContent === '2' && document.querySelectorAll('.mini-graph-edge').length === 16"
     },
     {
       "name": "c-collapsed-probe",
@@ -198,7 +212,7 @@
       },
       "expect": {
         "hidden": "3",
-        "cBadge": "1",
+        "cBadge": "2",
         "edges": 16,
         "xVisible": 1
       }
@@ -612,8 +626,8 @@
       },
       "expect": {
         "badge": true,
-        "tooltip": "Open the basket: links in the basket — 1",
-        "count": "3"
+        "tooltip": "{{text:ballTrashBadge}}",
+        "count": "2"
       }
     },
     {
@@ -809,7 +823,7 @@
         "expression": "({ text: document.querySelector('.links-local-graph p.muted')?.textContent?.trim() ?? '', counters: document.querySelectorAll('.mini-graph-header-stat').length, errors: window.__errs.slice() })"
       },
       "expect": {
-        "text": "The thought has no direct links.",
+        "text": "{{text:emptyState}}",
         "counters": 0,
         "errors": []
       }
