@@ -17,6 +17,12 @@ import {
   buildMiniGraphEdgeGeometry,
   computeMiniGraphLayout,
   miniGraphBallNodeId,
+  miniGraphNodeBounds,
+  MINI_GRAPH_BALL_DIAMETER,
+  MINI_GRAPH_BALL_LABEL_GAP,
+  MINI_GRAPH_BALL_LABEL_HEIGHT,
+  MINI_GRAPH_LAYOUT_DEFAULTS,
+  type MiniGraphBallPill,
   type MiniGraphLayoutNode,
   type MiniGraphLayoutResult,
   type MiniGraphPill,
@@ -107,6 +113,15 @@ function fixtureTwo(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
       group({ key: 'p-1|out', kind: 'single', links: [edges[0] as Link] }),
       group({ key: 'p-2|out', kind: 'single', links: [edges[1] as Link] }),
     ],
+    pills: [{ id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT }, ...pills(['t-1', 't-2'])],
+  };
+}
+
+/** Фикстура «один шарик из двух мыслей» — минимальный граф с группой-узлом. */
+function fixtureOneBall(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const edges = [link('l-1', CENTER, 't-1'), link('l-2', CENTER, 't-2')];
+  return {
+    groups: [group({ key: 'p|out', kind: 'ball', label: 'Свойство', links: edges })],
     pills: [{ id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT }, ...pills(['t-1', 't-2'])],
   };
 }
@@ -216,11 +231,13 @@ function rectOf(node: MiniGraphLayoutNode): {
   top: number;
   bottom: number;
 } {
+  // Габарит шарика несимметричен: кружок в точке узла, подпись — под ним.
+  const bounds = miniGraphNodeBounds(node);
   return {
-    left: node.x - node.width / 2,
-    right: node.x + node.width / 2,
-    top: node.y - node.height / 2,
-    bottom: node.y + node.height / 2,
+    left: bounds.left,
+    right: bounds.right,
+    top: bounds.top,
+    bottom: bounds.bottom,
   };
 }
 
@@ -269,7 +286,9 @@ function segmentsCross(
 }
 
 function assertNoLineCrossings(result: MiniGraphLayoutResult): void {
-  const edges = result.edges;
+  // Рёбра-узлы «центр ↔ шарик» тоже участвуют: они делят с линиями общий
+  // центр, поэтому общий конец пересечением не считается.
+  const edges = [...result.edges, ...result.ballEdges];
   for (let i = 0; i < edges.length; i += 1) {
     for (let j = i + 1; j < edges.length; j += 1) {
       const left = edges[i];
@@ -322,10 +341,18 @@ function segmentHitsRect(
  */
 function assertEdgesMissForeignPills(result: MiniGraphLayoutResult): void {
   const obstacles = [result.center, ...result.instances, ...result.balls];
-  for (const edge of result.edges) {
+  // Ребро-узел идёт в свой шарик: его конец на кружке своей группы — норма.
+  const edges: ReadonlyArray<{
+    key: string;
+    groupKey: string;
+    thoughtId?: string;
+    source: MiniGraphPoint;
+    target: MiniGraphPoint;
+  }> = [...result.edges, ...result.ballEdges];
+  for (const edge of edges) {
     for (const node of obstacles) {
       if (node.ring === 'center') continue;
-      if (node.id === edge.thoughtId) continue;
+      if (edge.thoughtId !== undefined && node.id === edge.thoughtId) continue;
       // Свой шарик стоит на пути луча своей группы — это допускается
       // требованием («другой группы»); чужие пилюли и шарики — нет.
       if (node.thoughtId === null && node.groupKey === edge.groupKey) continue;
@@ -406,6 +433,136 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     }
     for (const node of result.instances) assert.equal(node.ring, 'outer');
     assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
+    assertEdgesMissForeignPills(result);
+  });
+
+  it('шарик — кружок фиксированного диаметра, подпись снаружи входит в габариты', () => {
+    const base = fixtureForty();
+    const balls: MiniGraphBallPill[] = [
+      { groupKey: 'pa|out', label: 'Свойство A', labelWidth: 150 },
+      { groupKey: 'pb|out', label: 'Свойство B', labelWidth: 30 },
+    ];
+    const result = layout(base, { balls });
+    const long = result.balls.find((ball) => ball.groupKey === 'pa|out');
+    const short = result.balls.find((ball) => ball.groupKey === 'pb|out');
+    assert.ok(long !== undefined && short !== undefined);
+    assert.equal(long.circleDiameter, MINI_GRAPH_BALL_DIAMETER, 'диаметр фиксирован');
+    assert.equal(long.labelWidth, 150, 'ширина подписи — замер, а не зажим текста в пилюле');
+    assert.equal(long.width, 150, 'габарит шире кружка по подписи');
+    assert.equal(
+      long.height,
+      MINI_GRAPH_BALL_DIAMETER + MINI_GRAPH_BALL_LABEL_GAP + MINI_GRAPH_BALL_LABEL_HEIGHT,
+      'высота габарита — кружок + зазор + подпись',
+    );
+    assert.equal(short.width, MINI_GRAPH_BALL_DIAMETER, 'узкая подпись не сжимает кружок');
+    const bounds = miniGraphNodeBounds(long);
+    assert.equal(bounds.top, long.y - MINI_GRAPH_BALL_DIAMETER / 2, 'кружок в точке узла');
+    const labelBottom =
+      long.y + MINI_GRAPH_BALL_DIAMETER / 2 + MINI_GRAPH_BALL_LABEL_GAP + MINI_GRAPH_BALL_LABEL_HEIGHT;
+    assert.ok(
+      Math.abs(bounds.bottom - labelBottom) < 1e-9,
+      `подпись уходит вниз от кружка (${bounds.bottom} vs ${labelBottom})`,
+    );
+    assert.ok(bounds.left <= long.x - long.width / 2 + 1e-9);
+    assert.ok(bounds.right >= long.x + long.width / 2 - 1e-9);
+    assert.ok(
+      result.bbox.maxY >= bounds.bottom - 1e-9,
+      'bbox раскладки учитывает подпись шарика снизу',
+    );
+    assertNoPillOverlaps(result);
+  });
+
+  it('дистанции раздельные и компактные: шарик между центром и своими мыслями', () => {
+    const defaults = MINI_GRAPH_LAYOUT_DEFAULTS;
+    assert.ok(
+      defaults.minRadius >= 120 && defaults.minRadius <= 160,
+      `minRadius в ориентире 140–160 (факт ${defaults.minRadius})`,
+    );
+    assert.ok(
+      defaults.ballOrbit > 0 && defaults.ballOrbit < defaults.minRadius,
+      'дистанция центр→шарик — отдельный параметр меньше минимума внешнего кольца',
+    );
+    assert.ok(defaults.memberDistance > 0, 'дистанция шарик→мысль — отдельный параметр');
+
+    const withBall = layout(fixtureOneBall(), {
+      balls: [{ groupKey: 'p|out', label: 'Свойство', labelWidth: 80 }],
+    });
+    assert.ok(
+      withBall.innerRadius >= defaults.ballOrbit - 1e-9 &&
+        withBall.innerRadius <= defaults.ballOrbit + 40,
+      `шарик стоит на своей орбите (${withBall.innerRadius})`,
+    );
+    assert.ok(
+      withBall.outerRadius - withBall.innerRadius >= defaults.memberDistance - 1e-9,
+      'мысли шарика — на расстоянии memberDistance от него',
+    );
+    assert.ok(
+      withBall.outerRadius < 280,
+      `внешнее кольцо ближе прежнего жёсткого минимума 280 (факт ${withBall.outerRadius})`,
+    );
+    assert.ok(
+      withBall.innerRadius < withBall.outerRadius * 0.6,
+      'шарик визуально ближе к центру, чем его мысли',
+    );
+
+    const lineOnly = layout(fixtureOne());
+    assert.ok(
+      lineOnly.outerRadius < 200,
+      `без шариков связь не отнесена на 280 px (факт ${lineOnly.outerRadius})`,
+    );
+  });
+
+  it('свёрнутый шарик связан с центром ребром-узлом со стрелкой по стороне свойства', () => {
+    const base = fixtureForty();
+    const collapsed = {
+      ...base,
+      groups: base.groups.map((item) =>
+        item.kind === 'ball' ? { ...item, collapsed: true } : item,
+      ),
+    };
+    const balls: MiniGraphBallPill[] = [
+      { groupKey: 'pa|out', label: 'Свойство A', labelWidth: 120 },
+      { groupKey: 'pb|out', label: 'Свойство B', labelWidth: 60 },
+    ];
+    const result = layout(collapsed, {
+      balls,
+      ballEdges: [
+        { groupKey: 'pa|out', fromCenter: true },
+        { groupKey: 'pb|out', fromCenter: false },
+      ],
+    });
+    assert.equal(result.ballEdges.length, 2, 'по ребру-узлу на каждый свёрнутый шарик');
+    const out = result.ballEdges.find((edge) => edge.groupKey === 'pa|out');
+    const inc = result.ballEdges.find((edge) => edge.groupKey === 'pb|out');
+    const ballA = result.balls.find((ball) => ball.groupKey === 'pa|out');
+    const ballB = result.balls.find((ball) => ball.groupKey === 'pb|out');
+    assert.ok(out !== undefined && inc !== undefined && ballA !== undefined && ballB !== undefined);
+    assert.equal(out.key, 'ball:pa|out');
+    assert.equal(out.fromCenter, true);
+    assert.equal(inc.fromCenter, false);
+
+    const tipOut = out.arrow[0] as MiniGraphPoint;
+    const tipOutDistance = Math.hypot(tipOut.x - ballA.x, tipOut.y - ballA.y);
+    assert.ok(
+      tipOutDistance >= MINI_GRAPH_BALL_DIAMETER / 2 - 1 &&
+        tipOutDistance <= MINI_GRAPH_BALL_DIAMETER / 2 + 6,
+      `исходящий: стрелка у кружка шарика (центр → шарик), ${tipOutDistance}`,
+    );
+    const tipIn = inc.arrow[0] as MiniGraphPoint;
+    const centerEdge = Math.hypot(inc.target.x - result.center.x, inc.target.y - result.center.y);
+    assert.ok(
+      Math.abs(Math.hypot(tipIn.x - result.center.x, tipIn.y - result.center.y) - centerEdge) < 3,
+      'входящий: стрелка у центра (шарик → центр)',
+    );
+    assert.ok(
+      Math.hypot(inc.source.x - ballB.x, inc.source.y - ballB.y) <=
+        MINI_GRAPH_BALL_DIAMETER / 2 + 3,
+      'входящий: линия начинается на кружке шарика',
+    );
+
+    const expanded = layout(base, { balls, ballEdges: [] });
+    assert.equal(expanded.ballEdges.length, 0, 'у развёрнутых шариков рёбер-узлов нет');
     assertNoLineCrossings(result);
     assertEdgesMissForeignPills(result);
   });

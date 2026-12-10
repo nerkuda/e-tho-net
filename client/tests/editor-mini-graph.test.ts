@@ -28,6 +28,7 @@ import {
   graphEventAffects,
   type GraphEventLike,
 } from '../src/renderer/editor/mini-graph-model.js';
+import { MINI_GRAPH_BALL_DIAMETER } from '../src/renderer/editor/mini-graph-layout.js';
 import { assembledStylesFile } from './renderer-css.js';
 
 const SRC = {
@@ -678,14 +679,14 @@ describe('отрисовка шариков, взаимодействие и в�
     );
   });
 
-  it('шарик — эталонный тумблер и бейдж; свёрнутый показывает число скрытых мыслей', () => {
+  it('шарик — эталонный тумблер и бейдж; свёрнутый показывает число живых связей', () => {
     const graph = readText(SRC.graph);
     for (const anchor of [
       "from '../lib/ui/toggle.js'",
       "from '../lib/ui/badge.js'",
       'toggleButton({',
       'pressed: group.collapsed',
-      'badge(String(group.hiddenThoughtIds.length)',
+      'badge(String(ballBadgeCount(group))',
       "extraClass: 'mini-graph-ball-count'",
       'ballTooltip(group)',
     ]) {
@@ -696,12 +697,93 @@ describe('отрисовка шариков, взаимодействие и в�
       'свёрнутое состояние отличимо классом (и aria-pressed тумблера)',
     );
     assert.ok(
+      !graph.includes('hiddenThoughtIds.length'),
+      'бейдж не считает скрытые мысли — число берётся из живых связей свойства',
+    );
+    assert.ok(
       !graph.includes("'miniGraph.ballCount'") && !/\+\$\{.*length\}/.test(graph),
-      'число мыслей — не «+N» и не склеено с подписью вручную',
+      'число на шарике — не «+N» и не склеено с подписью вручную',
     );
     assert.ok(
       graph.includes('onChange: (pressed) => onToggle?.(group.key, pressed)'),
       'клик/Enter/Space переключают свёрнутость через фасад',
+    );
+  });
+
+  it('шарик — кружок фиксированного диаметра: имя снаружи, число внутри при свёртке', () => {
+    const graph = readText(SRC.graph);
+    for (const anchor of [
+      'MINI_GRAPH_BALL_DIAMETER',
+      'mini-graph-ball-label',
+      'MINI_GRAPH_BALL_LABEL_GAP',
+      'MINI_GRAPH_BALL_LABEL_HEIGHT',
+      'measureBallLabelWidth(',
+      'ball.diameter',
+      'labelWidth',
+    ]) {
+      assert.ok(graph.includes(anchor), `отрисовка кружка: ${anchor}`);
+    }
+    assert.ok(
+      !graph.includes('BALL_MIN_W') && !graph.includes('BALL_MAX_W'),
+      'замер эллипса-пилюли удалён — диаметр фиксирован',
+    );
+    assert.ok(
+      /fo\.setAttribute\('width', String\(ball\.diameter\)\)/.test(graph),
+      'foreignObject кружка имеет диаметр, а не измеренную ширину текста',
+    );
+    const layout = readText(SRC.layout);
+    for (const anchor of [
+      'MINI_GRAPH_BALL_DIAMETER',
+      'circleDiameter',
+      'labelWidth',
+      'miniGraphNodeBounds',
+    ]) {
+      assert.ok(layout.includes(anchor), `раскладка кружка: ${anchor}`);
+    }
+    const css = readText(SRC.css);
+    assert.ok(
+      /--mini-graph-ball-size:\s*\d+px/.test(css),
+      'CSS объявляет фиксированный диаметр шарика',
+    );
+    assert.ok(
+      /\.mini-graph-ball\s*\{[\s\S]*?width:\s*var\(--mini-graph-ball-size\)[\s\S]*?height:\s*var\(--mini-graph-ball-size\)[\s\S]*?border-radius:\s*50%/.test(
+        css,
+      ),
+      'шарик — круг фиксированного размера, а не пилюля',
+    );
+    assert.ok(css.includes('.mini-graph-ball-label'), 'подпись шарика вынесена наружу');
+    const declared = /--mini-graph-ball-size:\s*(\d+)px/.exec(css)?.[1];
+    assert.equal(
+      Number(declared),
+      MINI_GRAPH_BALL_DIAMETER,
+      'CSS-диаметр совпадает с константой раскладки',
+    );
+  });
+
+  it('свёрнутый шарик связан с центром ребром со стрелкой по стороне свойства', () => {
+    const graph = readText(SRC.graph);
+    for (const anchor of [
+      'layout.ballEdges',
+      'collapsedBallEdge(',
+      'ballEdges:',
+      'mini-graph-ball-edge',
+      'paintBallEdge(',
+      'fromCenter',
+    ]) {
+      assert.ok(graph.includes(anchor), `ребро-узел шарика: ${anchor}`);
+    }
+    const layout = readText(SRC.layout);
+    for (const anchor of [
+      'MiniGraphBallEdgeSpec',
+      'ballEdges',
+      'fromCenter ? center : ballShape',
+      'fromCenter ? ballShape : center',
+    ]) {
+      assert.ok(layout.includes(anchor), `геометрия ребра-узла: ${anchor}`);
+    }
+    assert.ok(
+      !/mini-graph-ball-edge[\s\S]{0,200}?liveLinks/.test(graph),
+      'толщина мета-ребра по числу связей не вводится (решения заказчика нет)',
     );
   });
 

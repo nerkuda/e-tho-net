@@ -4,12 +4,18 @@
  *
  * Вход — выход модели T1 (`editor/mini-graph-model.ts`): группы-шарики,
  * одиночные и структурные связи, рёбра, свёрнутость, порядок строк свойств
- * карточки, — плюс ИЗМЕРЕННЫЕ размеры пилюль и размер viewport. Выход —
- * позиции узлов (центр, шарики на внутреннем кольце, мысли на внешнем),
- * геометрия линий/стрелок/подписей, bbox, `fitScale` и нижняя граница зума.
+ * карточки, — плюс ИЗМЕРЕННЫЕ размеры пилюль и подписей шариков и размер
+ * viewport. Выход — позиции узлов (центр, шарики на внутреннем кольце, мысли
+ * на внешнем), геометрия линий/стрелок/подписей, bbox, `fitScale` и нижняя
+ * граница зума. Шарик — кружок фиксированного диаметра, имя свойства стоит
+ * под ним снаружи и входит в габарит раскладки (решение заказчика 10.12.2026;
+ * прежде была пилюля-эллипс с текстом внутри). Свёрнутый шарик связан с
+ * центром синтетическим ребром-узлом со стрелкой по стороне свойства.
+ * Дистанции «центр→шарик» и «шарик→мысль» — раздельные параметры, поэтому
+ * шарик стоит между центром и своими мыслями, а не прижат к внешнему кольцу.
  * Линия развёрнутого шарика в раскладке по умолчанию идёт от центра и
- * проходит под шариком (T2); подписи на ней нет — имя свойства стоит на
- * шарике. Отрисовка якорит линию на шарике, когда шарик сдвинут вручную, —
+ * проходит под шариком (T2); подписи на ней нет — имя свойства стоит под
+ * кружком. Отрисовка якорит линию на шарике, когда шарик сдвинут вручную, —
  * тогда линия тянется за ним (T3).
  *
  * Здесь нет DOM, d3-force, i18n и глобального состояния: модуль проверяется
@@ -45,12 +51,22 @@ export interface MiniGraphPill {
   height: number;
 }
 
-/** Измеренная пилюля шарика свойства (узел-группа, T3). */
+/** Измеренный шарик свойства (узел-группа): кружок + подпись под ним. */
 export interface MiniGraphBallPill {
   groupKey: string;
+  /** Имя свойства — подпись под кружком (решение заказчика 10.12.2026). */
   label: string;
-  width: number;
-  height: number;
+  /** Измеренная ширина подписи, px; габарит — `max(диаметр, labelWidth)`. */
+  labelWidth: number;
+  /** Диаметр кружка; не задан — {@link MINI_GRAPH_BALL_DIAMETER}. */
+  diameter?: number;
+}
+
+/** Ребро-узел свёрнутого шарика: ключ группы и направление стрелки. */
+export interface MiniGraphBallEdgeSpec {
+  groupKey: string;
+  /** `true` — центр → шарик (сторона `out`), `false` — шарик → центр (`in`). */
+  fromCenter: boolean;
 }
 
 /** Размер области отрисовки в пикселях (до зума). */
@@ -67,6 +83,10 @@ export interface MiniGraphLayoutOptions {
   groupGap: number;
   /** Минимальный радиус внешнего кольца, px (эстетический минимум). */
   minRadius: number;
+  /** Дистанция от центра до шарика (внутреннее кольцо), px. */
+  ballOrbit: number;
+  /** Дистанция от шарика до его мыслей (внешнее кольцо минус внутреннее), px. */
+  memberDistance: number;
   /** Отступ fit от краёв viewport, px. */
   fitPadding: number;
   /** Смещение подписи ребра от середины линии, px. */
@@ -81,12 +101,30 @@ export interface MiniGraphLayoutOptions {
 export const MINI_GRAPH_LAYOUT_DEFAULTS: Readonly<MiniGraphLayoutOptions> = Object.freeze({
   gap: 14,
   groupGap: 18,
-  minRadius: 280,
+  minRadius: 150,
+  ballOrbit: 130,
+  memberDistance: 110,
   fitPadding: 24,
   labelOffset: 6,
   minScaleFloor: 0.3,
   minSector: 48,
 });
+
+/**
+ * Диаметр кружка шарика, px. Фиксирован решением заказчика 10.12.2026:
+ * «должен быть кружок фиксированного размера»; CSS-переменная
+ * `--mini-graph-ball-size` обязана совпадать (сторож в тестах отрисовки).
+ */
+export const MINI_GRAPH_BALL_DIAMETER = 48;
+
+/** Зазор между кружком шарика и подписью под ним, px. */
+export const MINI_GRAPH_BALL_LABEL_GAP = 4;
+
+/** Высота строки подписи шарика, px (font-size 11 / line-height 14). */
+export const MINI_GRAPH_BALL_LABEL_HEIGHT = 14;
+
+/** Максимальная ширина подписи шарика, px: длинное имя обрезается многоточием. */
+export const MINI_GRAPH_BALL_LABEL_MAX_W = 220;
 
 /** Вход раскладки. */
 export interface MiniGraphLayoutInput {
@@ -97,6 +135,8 @@ export interface MiniGraphLayoutInput {
   pills: readonly MiniGraphPill[];
   /** Измеренные шарики; отсутствующий шарик оценивается по подписи. */
   balls?: readonly MiniGraphBallPill[];
+  /** Рёбра-узлы свёрнутых шариков (направление решает модель T1). */
+  ballEdges?: readonly MiniGraphBallEdgeSpec[];
   /** Размер viewport; без него `fitScale = 1`, `minScale = 0.3`. */
   viewport?: MiniGraphViewport | null;
   /**
@@ -124,6 +164,13 @@ export interface MiniGraphLayoutNode {
   y: number;
   width: number;
   height: number;
+  /**
+   * Диаметр кружка шарика; у обычной пилюли мысли не задан. Позиция узла —
+   * центр кружка, подпись уходит вниз и входит в `height` (габарит).
+   */
+  circleDiameter?: number;
+  /** Ширина подписи шарика (замер); у пилюли мысли не задана. */
+  labelWidth?: number;
   /** Угол от центра, радианы (у центра — 0). */
   angle: number;
   /** Позиция пришла из ручных, а не из веера. */
@@ -169,6 +216,15 @@ export interface MiniGraphLayoutEdge extends MiniGraphEdgeGeometry {
   laneOffset: number;
 }
 
+/** Разложенное ребро-узел «центр ↔ свёрнутый шарик» (T3, доработка 10.12). */
+export interface MiniGraphLayoutBallEdge extends MiniGraphEdgeGeometry {
+  /** Ключ ребра — `ball:<ключ группы>`. */
+  key: string;
+  groupKey: string;
+  /** `true` — центр → шарик (сторона `out`), `false` — шарик → центр (`in`). */
+  fromCenter: boolean;
+}
+
 /** Границы раскладки в мировых координатах. */
 export interface MiniGraphBBox {
   minX: number;
@@ -195,6 +251,8 @@ export interface MiniGraphLayoutResult {
   /** Шарики-группы на внутреннем кольце. */
   balls: readonly MiniGraphLayoutNode[];
   edges: readonly MiniGraphLayoutEdge[];
+  /** Рёбра-узлы «центр ↔ свёрнутый шарик» — по одному на свёрнутую группу. */
+  ballEdges: readonly MiniGraphLayoutBallEdge[];
   bbox: MiniGraphBBox;
   /** Масштаб, при котором bbox помещается в viewport с отступами (≤ 1). */
   fitScale: number;
@@ -216,6 +274,43 @@ export const EDGE_ARROW_WIDTH = 7;
 /** id узла-шарика по ключу группы. */
 export function miniGraphBallNodeId(groupKey: string): string {
   return `group:${groupKey}`;
+}
+
+/** Прямоугольник узла в мировых координатах (с учётом подписи шарика). */
+export interface MiniGraphNodeBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Габарит узла: у пилюли мысли — прямоугольник по центру, у шарика —
+ * асимметричный: кружок в точке узла, подпись под ним входит в `height`.
+ * Одна формула для bbox раскладки, тестов и пустот — расхождений нет.
+ */
+export function miniGraphNodeBounds(node: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  circleDiameter?: number;
+}): MiniGraphNodeBounds {
+  if (node.circleDiameter !== undefined && node.circleDiameter > 0) {
+    const radius = node.circleDiameter / 2;
+    return {
+      left: node.x - node.width / 2,
+      right: node.x + node.width / 2,
+      top: node.y - radius,
+      bottom: node.y + node.height - radius,
+    };
+  }
+  return {
+    left: node.x - node.width / 2,
+    right: node.x + node.width / 2,
+    top: node.y - node.height / 2,
+    bottom: node.y + node.height / 2,
+  };
 }
 
 /**
@@ -399,8 +494,8 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     balls.set(ball.groupKey, {
       groupKey: ball.groupKey,
       label: typeof ball.label === 'string' ? ball.label : '',
-      width: positive(ball.width, MINI_GRAPH_LAYOUT_DEFAULTS.minSector),
-      height: positive(ball.height, 24),
+      labelWidth: positive(ball.labelWidth, MINI_GRAPH_BALL_DIAMETER),
+      ...(ball.diameter !== undefined ? { diameter: ball.diameter } : {}),
     });
   }
   const manual = input.manualPositions ?? {};
@@ -425,7 +520,7 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     if (group.kind === 'ball') {
       const members = group.collapsed ? [] : sortedMembers(group, pills);
       const content = members.reduce((sum, member) => sum + member.pill.width + options.gap, 0);
-      const ballArc = ball === null ? 0 : ball.width + options.gap;
+      const ballArc = ball === null ? 0 : ballBox(ball).width + options.gap;
       units.push({
         group,
         members,
@@ -525,36 +620,43 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     (max, item) => Math.max(max, item.radius),
     0,
   );
-  const maxBallRadiusValue = [...ballSpecs.values()].reduce(
-    (max, spec) => Math.max(max, boundingRadius(spec.pill)),
+  const maxBallRadius = [...ballSpecs.values()].reduce(
+    (max, spec) => Math.max(max, boundingRadius(ballBox(spec.pill))),
     0,
   );
   const centerRadius = boundingRadius(center);
   const gap = options.gap;
-  const ringGap =
-    maxBallRadiusValue > 0 ? maxBallRadiusValue + maxOuterRadiusValue + gap : 0;
   const contentRadius = totalWeight > 0 ? totalWeight / TAU : 0;
-  let outerRadius = Math.max(options.minRadius, contentRadius);
-  if (maxBallRadiusValue > 0) {
-    outerRadius = Math.max(
-      outerRadius,
-      ringGap + centerRadius + maxBallRadiusValue + gap,
-    );
+  let radialOuterRadius = Math.max(options.minRadius, contentRadius);
+  let innerRadius = 0;
+  if (maxBallRadius > 0) {
+    // Шарик — у центра на своей орбите, а не у внешнего кольца: дистанции
+    // «центр→шарик» и «шарик→мысль» раздельные (доработка 10.12.2026).
+    // Клиренс центра и мыслей считается по полному габариту шарика (кружок +
+    // подпись): иначе длинное имя ложилось бы на центральное облачко.
+    innerRadius = Math.max(options.ballOrbit, centerRadius + maxBallRadius + gap);
     for (const unit of units) {
       if (!unit.hasBall) continue;
       const span = unit.end - unit.start;
       if (span <= 1e-9) continue;
       const ball = ballPill(unit.group, balls);
-      outerRadius = Math.max(outerRadius, ringGap + (ball.width + gap) / span);
+      innerRadius = Math.max(innerRadius, (ballBox(ball).width + gap) / span);
     }
+    radialOuterRadius = Math.max(
+      radialOuterRadius,
+      innerRadius + options.memberDistance,
+      innerRadius + maxBallRadius + maxOuterRadiusValue + gap,
+    );
   } else {
-    outerRadius = Math.max(outerRadius, centerRadius + maxOuterRadiusValue + gap);
+    radialOuterRadius = Math.max(
+      radialOuterRadius,
+      centerRadius + maxOuterRadiusValue + gap,
+    );
   }
-  outerRadius = Math.max(outerRadius, adjacentRadius(outerInstances));
+  let outerRadius = Math.max(radialOuterRadius, adjacentRadius(outerInstances));
   if (!Number.isFinite(outerRadius) || outerRadius <= 0) {
-    outerRadius = options.minRadius;
+    outerRadius = Math.max(options.minRadius, options.ballOrbit + options.memberDistance);
   }
-  const innerRadius = maxBallRadiusValue > 0 ? Math.max(0, outerRadius - ringGap) : 0;
 
   // 4. Координаты узлов и ручные позиции поверх веера.
   const centerManual = manual[input.centerId];
@@ -580,6 +682,7 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   }
   const ballsPlaced: MiniGraphLayoutNode[] = [];
   for (const spec of ballSpecs.values()) {
+    const box = ballBox(spec.pill);
     const node = makeNode({
       id: miniGraphBallNodeId(spec.groupKey),
       groupKey: spec.groupKey,
@@ -587,10 +690,18 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
       ring: 'inner',
       x: innerRadius * Math.cos(spec.angle),
       y: innerRadius * Math.sin(spec.angle),
-      pill: { id: spec.groupKey, title: spec.pill.label, width: spec.pill.width, height: spec.pill.height },
+      pill: {
+        id: spec.groupKey,
+        title: spec.pill.label,
+        width: box.width,
+        height: box.height,
+      },
       angle: spec.angle,
       manual: false,
     });
+    // Позиция узла — центр кружка; подпись уходит вниз и входит в height.
+    node.circleDiameter = box.diameter;
+    node.labelWidth = box.labelWidth;
     applyManual(node, spec.groupKey, null, manual, true);
     ballsPlaced.push(node);
   }
@@ -676,6 +787,35 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     });
   }
 
+  // 7b. Рёбра-узлы свёрнутых шариков. Направление решает модель T1
+  //     (`collapsedBallEdge`): сторона out — центр → шарик (стрелка на шарике),
+  //     in — шарик → центр (стрелка у центра). Геометрия обрезает линию по
+  //     кружку, а не по габариту с подписью.
+  const ballEdges: MiniGraphLayoutBallEdge[] = [];
+  for (const spec of input.ballEdges ?? []) {
+    const ballNode = ballsPlaced.find((node) => node.groupKey === spec.groupKey);
+    if (ballNode === undefined) continue;
+    const diameter = ballNode.circleDiameter ?? MINI_GRAPH_BALL_DIAMETER;
+    const ballShape = {
+      id: ballNode.id,
+      x: ballNode.x,
+      y: ballNode.y,
+      width: diameter,
+      height: diameter,
+    };
+    const geometry = buildMiniGraphEdgeGeometry(
+      spec.fromCenter ? center : ballShape,
+      spec.fromCenter ? ballShape : center,
+      { hasLabel: false, labelOffset: options.labelOffset },
+    );
+    ballEdges.push({
+      key: `ball:${spec.groupKey}`,
+      groupKey: spec.groupKey,
+      fromCenter: spec.fromCenter,
+      ...geometry,
+    });
+  }
+
   // 8. Bbox по фактическим позициям (включая ручные) и fit.
   const bbox = layoutBBox([center, ...instances, ...ballsPlaced]);
   const { fitScale, minScale } = fitFor(bbox, input.viewport ?? null, options);
@@ -687,6 +827,7 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     instances,
     balls: ballsPlaced,
     edges,
+    ballEdges,
     bbox,
     fitScale,
     minScale,
@@ -758,7 +899,7 @@ function fitFor(
   };
 }
 
-/** Границы по прямоугольникам пилюль (ручные позиции уже в координатах). */
+/** Границы по габаритам узлов (ручные позиции уже в координатах). */
 function layoutBBox(nodes: readonly MiniGraphLayoutNode[]): MiniGraphBBox {
   let minX = 0;
   let minY = 0;
@@ -766,10 +907,8 @@ function layoutBBox(nodes: readonly MiniGraphLayoutNode[]): MiniGraphBBox {
   let maxY = 0;
   let first = true;
   for (const node of nodes) {
-    const left = node.x - node.width / 2;
-    const right = node.x + node.width / 2;
-    const top = node.y - node.height / 2;
-    const bottom = node.y + node.height / 2;
+    // У шарика габарит асимметричен: кружок в точке узла, подпись снизу.
+    const { left, right, top, bottom } = miniGraphNodeBounds(node);
     if (first) {
       minX = left;
       maxX = right;
@@ -836,8 +975,40 @@ function ballPill(
   return {
     groupKey: group.key,
     label: group.label,
-    width: Math.min(220, Math.max(48, group.label.length * 8 + 32)),
-    height: 24,
+    labelWidth: Math.min(
+      MINI_GRAPH_BALL_LABEL_MAX_W,
+      Math.max(MINI_GRAPH_BALL_DIAMETER, group.label.length * 7),
+    ),
+  };
+}
+
+/** Диаметр кружка шарика (умолчание — константа фиксированного кружка). */
+function ballDiameter(pill: MiniGraphBallPill): number {
+  return positive(pill.diameter ?? MINI_GRAPH_BALL_DIAMETER, MINI_GRAPH_BALL_DIAMETER);
+}
+
+/**
+ * Габарит шарика: кружок диаметром `d` в точке узла и подпись под ним.
+ * Ширина — максимум из диаметра и подписи; высота — кружок + зазор + строка.
+ * Подпись входит в габарит, чтобы имя не ложилось на линии и соседей
+ * (решение заказчика 10.12.2026).
+ */
+function ballBox(pill: MiniGraphBallPill): {
+  width: number;
+  height: number;
+  diameter: number;
+  labelWidth: number;
+} {
+  const diameter = ballDiameter(pill);
+  const labelWidth = Math.min(
+    MINI_GRAPH_BALL_LABEL_MAX_W,
+    positive(pill.labelWidth, diameter),
+  );
+  return {
+    width: Math.max(diameter, labelWidth),
+    height: diameter + MINI_GRAPH_BALL_LABEL_GAP + MINI_GRAPH_BALL_LABEL_HEIGHT,
+    diameter,
+    labelWidth,
   };
 }
 

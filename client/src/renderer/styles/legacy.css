@@ -460,14 +460,21 @@
   margin-left: auto;
 }
 /* Шарик свойства (T3, ADR 7b4001a2): узел-группа на внутреннем кольце.
-   Поведение и ARIA даёт lib/ui/toggle, вид владельца — здесь, только токены. */
+   Поведение и ARIA даёт lib/ui/toggle, вид владельца — здесь, только токены.
+   Кружок фиксированного диаметра, имя — подписью снаружи под ним, внутри —
+   число живых связей при свёртке (решение заказчика 10.12.2026). */
+.mini-graph {
+  --mini-graph-ball-size: 48px;
+}
 .mini-graph-ball {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-6);
+  justify-content: center;
+  width: var(--mini-graph-ball-size);
+  height: var(--mini-graph-ball-size);
+  padding: 0;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  border-radius: 50%;
   background: var(--surface);
   color: var(--text-dim);
   font-size: var(--font-size-xs);
@@ -498,9 +505,26 @@
   color: var(--accent);
   font-weight: var(--font-weight-semibold);
 }
-/* Бейдж скрытых мыслей — эталонный lib/ui/badge, только размер в пилюле. */
+/* Бейдж числа живых связей — эталонный lib/ui/badge, только размер в кружке. */
 .mini-graph-ball-count {
   flex: none;
+}
+/* Имя свойства — отдельная подпись под кружком: ширина измерена (раскладка
+   резервирует габарит), длинное имя обрезается многоточием с подсказкой. */
+.mini-graph-ball-label-box {
+  overflow: visible;
+}
+.mini-graph-ball-label {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  cursor: pointer;
 }
 .mini-ball {
   cursor: pointer;
@@ -513,6 +537,30 @@
 /* Метка корзины на свёрнутом шарике (скрытые рёбра в корзине). */
 .mini-graph-ball-trash {
   overflow: visible;
+}
+/* Ребро «центр ↔ свёрнутый шарик»: направление — сторона свойства, толщина не
+   зависит от числа связей (решение заказчика 10.12.2026). */
+.mini-graph-ball-edge {
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+.mini-graph-ball-edge.hovered {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.mini-graph-ball-edge-arrow {
+  fill: var(--border-strong);
+  pointer-events: none;
+}
+.mini-graph-ball-edge-arrow.hovered {
+  fill: var(--accent);
+}
+.mini-graph-ball-edge-hit {
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+  cursor: help;
 }
 
 /* DnD-подсветка чипов поля выбора сущностей (lib/entity-picker.ts, 0.11.1):

@@ -14,10 +14,15 @@
  *    шарики можно перетаскивать, после drag рисуются только рёбра перемещаемой
  *    ветви;
  *  - шарик — узел-группа строки свойства центра (T3, ADR 7b4001a2): клик
- *    сворачивает и разворачивает его мысли, свёрнутый показывает имя и число
- *    мыслей; подсказка называет число мыслей и связей. Шарик собран из
- *    эталонного тумблера `lib/ui/toggle` и бейджа `lib/ui/badge` — облик по
- *    стандарту a2488f05 без нового модуля дизайн-системы;
+ *    сворачивает и разворачивает его мысли; кружок фиксированного диаметра,
+ *    имя свойства — подписью снаружи под ним, у свёрнутого внутри кружка —
+ *    число живых связей свойства (решение 10.12.2026); подсказка называет
+ *    число мыслей и живых связей. Шарик собран из эталонного тумблера
+ *    `lib/ui/toggle` и бейджа `lib/ui/badge` — облик по стандарту a2488f05
+ *    без нового модуля дизайн-системы;
+ *  - свёрнутый шарик связан с центром ребром со стрелкой по стороне свойства
+ *    (`out` — центр → шарик, `in` — шарик → центр); толщина от числа связей
+ *    не зависит (решение 10.12.2026);
  *  - мысль, входящая в несколько свойств, показывается в каждом секторе
  *    своим экземпляром пилюли; снимок вида хранит позиции по составному ключу
  *    `property_id|direction` + мысль (старые записи «по id мысли» читаются);
@@ -91,7 +96,12 @@ import {
   buildMiniGraphEdgeGeometry,
   computeMiniGraphLayout,
   miniGraphBallNodeId,
+  MINI_GRAPH_BALL_DIAMETER,
+  MINI_GRAPH_BALL_LABEL_GAP,
+  MINI_GRAPH_BALL_LABEL_HEIGHT,
+  MINI_GRAPH_BALL_LABEL_MAX_W,
   MINI_GRAPH_LAYOUT_DEFAULTS,
+  type MiniGraphBallEdgeSpec,
   type MiniGraphBallPill,
   type MiniGraphLayoutInput,
   type MiniGraphLayoutResult,
@@ -99,8 +109,10 @@ import {
   type MiniGraphPoint,
 } from './mini-graph-layout.js';
 import {
+  ballBadgeCount,
   ballTooltip,
   buildMiniGraphModel,
+  collapsedBallEdge,
   edgeTooltip,
   edgeTypeName,
   graphStatEntries,
@@ -125,11 +137,8 @@ const CLOUD_MAX_W = 220;
 const CLOUD_MIN_W = 48;
 /** Высота foreignObject облачка: видимая рамка профиля `graph`, px. */
 const PILL_H = CLOUD_H + 6;
-/** Границы измеренного шарика; без DOM-замера — консервативная оценка. */
-const BALL_MIN_W = 48;
-const BALL_MAX_W = 260;
-const BALL_MIN_H = 20;
-const BALL_DEFAULT_H = 24;
+/** Минимальная ширина подписи шарика; короче — подпись центрируется под кружком. */
+const BALL_LABEL_MIN_W = 24;
 /** Порог подавления клика после перетаскивания шарика, px (R2). */
 const CLICK_SUPPRESS_PX = 3;
 /** Верхняя граница зума; нижняя приходит из раскладки (`minScale`). */
@@ -207,11 +216,15 @@ interface GNode {
   title: string;
   /** Полная карточка для отрисовки в цветах/шрифте мысли; у шарика — `null`. */
   ref: ThoughtRef | Thought | null;
-  /** Позиция и размер пилюли в мировых координатах, px. */
+  /** Позиция и размер габарита в мировых координатах, px. */
   x: number;
   y: number;
   width: number;
   height: number;
+  /** Диаметр кружка шарика; у мысли — 0 (габарит — пилюля). */
+  diameter: number;
+  /** Ширина подписи под кружком шарика; у мысли — 0. */
+  labelWidth: number;
   /** Угол веера: нужен шарику, чтобы отличить ручной сдвиг от позиции веера. */
   angle: number;
   center: boolean;
@@ -249,17 +262,26 @@ interface GEdge {
   laneOffset: number;
 }
 
-/** Измеренный и собранный шарик до раскладки. */
+/** Измеренная подпись и собранный кружок шарика до раскладки. */
 interface BallBase {
   group: MiniGraphGroup;
   button: HTMLButtonElement;
-  width: number;
-  height: number;
+  /** Диаметр кружка (константа, решение 10.12.2026). */
+  diameter: number;
+  /** Измеренная ширина подписи под кружком. */
+  labelWidth: number;
 }
 
 /** SVG namespace helper. */
 function svgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
   return document.createElementNS('http://www.w3.org/2000/svg', tag);
+}
+
+/** Стрелка ребра: ровно одна на ребро, класс — вид ребра (обычное/шарик). */
+function edgeArrow(className: string): SVGPolygonElement {
+  const arrow = svgEl('polygon');
+  arrow.setAttribute('class', className);
+  return arrow;
 }
 
 /**
@@ -281,7 +303,7 @@ function instancePositionKey(groupKey: string, thoughtId: string): string {
   return `${groupKey}|${thoughtId}`;
 }
 
-/** Собирает тумблер шарика: имя, бейдж скрытых мыслей, подсказка. */
+/** Собирает кружок шарика: тумблер, бейдж живых связей, подсказка. */
 function buildBallButton(
   group: MiniGraphGroup,
   onToggle: ((groupKey: string, collapsed: boolean) => void) | undefined,
@@ -290,23 +312,42 @@ function buildBallButton(
   if (group.trashedLinks > 0) {
     title = `${title} ${t('miniGraph.ballTrashHint', group.trashedLinks)}`;
   }
+  // Имя свойства стоит снаружи кружка подписью; внутри — только число при
+  // свёртке. Доступное имя кнопки даёт title/aria-label (решение 10.12.2026).
   const handle = toggleButton({
-    label: group.label,
     title,
     pressed: group.collapsed,
     extraClass: group.collapsed ? 'mini-graph-ball mini-graph-ball--collapsed' : 'mini-graph-ball',
     onChange: (pressed) => onToggle?.(group.key, pressed),
   });
   if (group.collapsed) {
-    // Число скрываемых мыслей — не «+N»: бейдж называет то, что пользователь
-    // увидит при разворачивании (решение заказчика 08.12.2026, R2).
-    const count = badge(String(group.hiddenThoughtIds.length), {
+    // Число живых связей свойства, а не скрытых мыслей: 0 невозможен, и
+    // «число 0 при живых связях» больше не воспроизводится (10.12.2026).
+    const count = badge(String(ballBadgeCount(group)), {
       extraClass: 'mini-graph-ball-count',
     });
     count.setAttribute('aria-hidden', 'true');
     handle.root.append(count);
   }
   return handle.root;
+}
+
+/**
+ * Ширина подписи шарика в пикселях мира: подпись стоит под кружком, поэтому
+ * её ширина входит в габарит раскладки (длинное имя не ложится на соседей).
+ * Оценка по символам — запасной путь, когда CSS/шрифт ещё не дали размер.
+ */
+function measureBallLabelWidth(probeHost: HTMLElement, label: string): number {
+  const probe = span(label, 'mini-graph-ball-label');
+  probe.style.display = 'inline-block';
+  probeHost.append(probe);
+  const measured = probe.offsetWidth;
+  probe.remove();
+  const fallback = label.length * 7;
+  return Math.min(
+    MINI_GRAPH_BALL_LABEL_MAX_W,
+    Math.max(BALL_LABEL_MIN_W, measured > 0 ? measured : fallback),
+  );
 }
 
 /**
@@ -380,34 +421,33 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     refById.set(nb.id, nb);
   }
 
-  // Шарики измеряются в текущем состоянии свёрнутости: у свёрнутого шире
-  // из-за бейджа, и раскладка обязана зарезервировать именно эту ширину.
+  // Шарики — кружок фиксированного диаметра и подпись под ним (решение
+  // 10.12.2026): измеряется только ширина подписи, габарит раскладки —
+  // max(диаметр, подпись) × (диаметр + зазор + высота подписи). Бейдж живых
+  // связей стоит внутри кружка и габарит не меняет.
   const ballBases = new Map<string, BallBase>();
   for (const group of model.balls) {
-    const button = buildBallButton(group, opts.onToggleBall);
-    probeHost.append(button);
-    const measuredW = button.offsetWidth;
-    const measuredH = button.offsetHeight;
-    button.remove();
-    const fallbackW =
-      group.label.length * 8 + 32 + (group.collapsed ? 24 : 0);
     ballBases.set(group.key, {
       group,
-      button,
-      width: Math.min(
-        BALL_MAX_W,
-        Math.max(BALL_MIN_W, measuredW > 0 ? measuredW : fallbackW),
-      ),
-      height: Math.max(BALL_MIN_H, measuredH > 0 ? measuredH : BALL_DEFAULT_H),
+      button: buildBallButton(group, opts.onToggleBall),
+      diameter: MINI_GRAPH_BALL_DIAMETER,
+      labelWidth: measureBallLabelWidth(probeHost, group.label),
     });
   }
   probeHost.remove();
   const ballPills: MiniGraphBallPill[] = [...ballBases.values()].map((base) => ({
     groupKey: base.group.key,
     label: base.group.label,
-    width: base.width,
-    height: base.height,
+    labelWidth: base.labelWidth,
+    diameter: base.diameter,
   }));
+  // Ребро «центр ↔ шарик»: направление — сторона свойства, у развёрнутого
+  // шарика ребра нет (связи видны ветвями к мыслям). Решение 10.12.2026.
+  const ballEdges: MiniGraphBallEdgeSpec[] = [];
+  for (const group of model.balls) {
+    const edge = collapsedBallEdge(group);
+    if (edge !== null) ballEdges.push({ groupKey: group.key, fromCenter: edge.fromCenter });
+  }
 
   // Ручные позиции поверх веера; команда восстановления заменяет набор пустым
   // и пересчитывает раскладку (данные и свёрнутость не трогаются).
@@ -417,6 +457,7 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     groups: model.groups,
     pills,
     balls: ballPills,
+    ballEdges,
     manualPositions,
   };
   // Первый проход — без viewport: позиции веера от него не зависят. Когда
@@ -438,6 +479,8 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     y: layout.center.y,
     width: layout.center.width,
     height: layout.center.height,
+    diameter: 0,
+    labelWidth: 0,
     angle: 0,
     center: true,
     kind: 'thought',
@@ -458,6 +501,8 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       y: instance.y,
       width: instance.width,
       height: instance.height,
+      diameter: 0,
+      labelWidth: 0,
       angle: instance.angle,
       center: false,
       kind: 'thought',
@@ -486,6 +531,8 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       y: ball.y,
       width: ball.width,
       height: ball.height,
+      diameter: ball.circleDiameter ?? base.diameter,
+      labelWidth: ball.labelWidth ?? base.labelWidth,
       angle: ball.angle,
       center: false,
       kind: 'ball',
@@ -637,8 +684,9 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     if (visual.dash !== 'none') line.style.strokeDasharray = visual.dash;
     edgesG.append(line);
     // Стрелка направления: источник → цель (фактическое направление связи).
-    const arrow = svgEl('polygon');
-    arrow.setAttribute('class', trashed ? 'mini-graph-edge-arrow trashed' : 'mini-graph-edge-arrow');
+    const arrow = edgeArrow(
+      trashed ? 'mini-graph-edge-arrow trashed' : 'mini-graph-edge-arrow',
+    );
     if (visual.color !== null) arrow.style.setProperty('--edge-color', visual.color);
     edgesG.append(arrow);
     // Постоянная подпись на середине ребра (приёмка 0.8.1): имя СТОРОНЫ
@@ -709,6 +757,56 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       hoverAnchor = null;
     });
     edgeDraws.push({ edge, visual, line, arrow, label, hit, badge: badgeEl });
+  }
+
+  // --- Рёбра «центр ↔ свёрнутый шарик» ---------------------------------------
+  // Свёрнутый шарик — не тупик: свойство связано с центром, и направление
+  // ребра показывает сторона свойства (`out` — центр → шарик, `in` — шарик →
+  // центр). Толщина от числа связей не зависит (решение 10.12.2026).
+  interface BallEdgeDraw {
+    ball: GNode;
+    fromCenter: boolean;
+    line: SVGLineElement;
+    arrow: SVGPolygonElement;
+    hit: SVGLineElement;
+  }
+  const ballEdgeDraws: BallEdgeDraw[] = [];
+  for (const spec of layout.ballEdges) {
+    const ball = ballByKey.get(spec.groupKey);
+    const base = ballBases.get(spec.groupKey);
+    if (ball === undefined || base === undefined) continue;
+    const line = svgEl('line');
+    line.setAttribute('class', 'mini-graph-ball-edge');
+    // Ключ группы на ребре — адрес для проб и подсветки формы шарика.
+    line.setAttribute('data-ball-key', spec.groupKey);
+    const arrow = edgeArrow('mini-graph-ball-edge-arrow');
+    arrow.setAttribute('data-ball-key', spec.groupKey);
+    const hit = svgEl('line');
+    hit.setAttribute('class', 'mini-graph-ball-edge-hit');
+    hit.setAttribute('data-ball-key', spec.groupKey);
+    const title = svgEl('title');
+    title.textContent = ballTooltip(base.group);
+    hit.append(title);
+    hit.addEventListener('mouseenter', () => {
+      line.classList.add('hovered');
+      arrow.classList.add('hovered');
+      ball.g?.classList.add('edge-hi');
+      edgesG.append(line, arrow);
+      raiseNode(ball);
+    });
+    hit.addEventListener('mouseleave', () => {
+      line.classList.remove('hovered');
+      arrow.classList.remove('hovered');
+      ball.g?.classList.remove('edge-hi');
+    });
+    edgesG.append(line, arrow, hit);
+    ballEdgeDraws.push({
+      ball,
+      fromCenter: spec.fromCenter,
+      line,
+      arrow,
+      hit,
+    });
   }
 
   // --- Пилюли-облачка: центр и все экземпляры мыслей ------------------------
@@ -830,12 +928,30 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     g.setAttribute('data-ball-key', ball.positionKey);
     g.setAttribute('data-position-key', ball.positionKey);
     const fo = svgEl('foreignObject');
-    fo.setAttribute('width', String(ball.width));
-    fo.setAttribute('height', String(ball.height));
-    fo.setAttribute('x', String(-ball.width / 2));
-    fo.setAttribute('y', String(-ball.height / 2));
+    fo.setAttribute('width', String(ball.diameter));
+    fo.setAttribute('height', String(ball.diameter));
+    fo.setAttribute('x', String(-ball.diameter / 2));
+    fo.setAttribute('y', String(-ball.diameter / 2));
     fo.append(base.button);
     g.append(fo);
+
+    // Имя свойства — подписью снаружи под кружком (решение 10.12.2026):
+    // внутри только число живых связей при свёртке, эллипс-пилюля ушёл.
+    // Габарит подписи учтён раскладкой, поэтому имя не ложится на соседей.
+    const labelFo = svgEl('foreignObject');
+    labelFo.setAttribute('class', 'mini-graph-ball-label-box');
+    labelFo.setAttribute('width', String(ball.labelWidth));
+    labelFo.setAttribute('height', String(MINI_GRAPH_BALL_LABEL_HEIGHT));
+    labelFo.setAttribute('x', String(-ball.labelWidth / 2));
+    labelFo.setAttribute('y', String(ball.diameter / 2 + MINI_GRAPH_BALL_LABEL_GAP));
+    const label = span(base.group.label, 'mini-graph-ball-label');
+    label.setAttribute('title', ballTooltip(base.group));
+    label.addEventListener('click', (event) => {
+      event.stopPropagation();
+      base.button.click();
+    });
+    labelFo.append(label);
+    g.append(labelFo);
 
     // Помеченные на удаление рёбра свёрнутого шарика скрыты; путь
     // восстановления — общий диалог корзины, а число названо в подсказке.
@@ -846,11 +962,11 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       trashFo.setAttribute('height', String(TRASH_BADGE_SIZE));
       trashFo.setAttribute(
         'x',
-        String(ball.width / 2 - TRASH_BADGE_SIZE / 2),
+        String(ball.diameter / 2 - TRASH_BADGE_SIZE / 2),
       );
       trashFo.setAttribute(
         'y',
-        String(-ball.height / 2 - TRASH_BADGE_SIZE / 2),
+        String(-ball.diameter / 2 - TRASH_BADGE_SIZE / 2),
       );
       const btn = el('button', 'link-trash-badge');
       btn.type = 'button';
@@ -935,6 +1051,42 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     }
   };
 
+  /**
+   * Геометрия ребра шарика: считается от текущих позиций (шарик можно
+   * перетащить), кружок обрезается по диаметру, а не по габариту подписи;
+   * направление и стрелка — из `fromCenter` (сторона свойства).
+   */
+  const ballEdgeGeometryFor = (draw: BallEdgeDraw) => {
+    const ballShape = {
+      id: draw.ball.id,
+      x: draw.ball.x,
+      y: draw.ball.y,
+      width: draw.ball.diameter,
+      height: draw.ball.diameter,
+    };
+    return buildMiniGraphEdgeGeometry(
+      draw.fromCenter ? centerNode : ballShape,
+      draw.fromCenter ? ballShape : centerNode,
+      { hasLabel: false, labelOffset: MINI_GRAPH_LAYOUT_DEFAULTS.labelOffset },
+    );
+  };
+  const paintBallEdge = (draw: BallEdgeDraw): void => {
+    const geometry = ballEdgeGeometryFor(draw);
+    const { source: a, target: b } = geometry;
+    draw.line.setAttribute('x1', String(a.x));
+    draw.line.setAttribute('y1', String(a.y));
+    draw.line.setAttribute('x2', String(b.x));
+    draw.line.setAttribute('y2', String(b.y));
+    draw.hit.setAttribute('x1', String(a.x));
+    draw.hit.setAttribute('y1', String(a.y));
+    draw.hit.setAttribute('x2', String(b.x));
+    draw.hit.setAttribute('y2', String(b.y));
+    draw.arrow.setAttribute(
+      'points',
+      geometry.arrow.map((point) => `${point.x},${point.y}`).join(' '),
+    );
+  };
+
   const allNodes = [...nodes, ...ballNodes];
   const paintAll = (): void => {
     for (const node of allNodes) {
@@ -948,6 +1100,7 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       }
     }
     for (const draw of edgeDraws) paintEdge(draw);
+    for (const draw of ballEdgeDraws) paintBallEdge(draw);
   };
   paintAll();
 
@@ -1116,6 +1269,11 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   }
   const paintNodeEdges = (node: GNode): void => {
     for (const draw of drawsByNode.get(node) ?? []) paintEdge(draw);
+    // Ребро «центр ↔ шарик» зависит от обоих концов: сдвиг центра или шарика
+    // перерисовывает его, соседние мысли стоят.
+    for (const draw of ballEdgeDraws) {
+      if (draw.ball === node || node === centerNode) paintBallEdge(draw);
+    }
   };
 
   /**

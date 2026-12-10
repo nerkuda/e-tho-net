@@ -70,6 +70,9 @@ const PROPERTIES = {
   e: { forward: 'T3-E-исходит', reverse: 'T3-E-входит' },
 };
 
+/** Свойство F — два входящих ребра (сторона «входит», флаг --incoming-ball). */
+const PROPERTY_F = { forward: 'T3-F-исходит', reverse: 'T3-F-входит' };
+
 const TITLES = {
   a: `${TITLE} A`,
   b1: `${TITLE} B1`,
@@ -80,6 +83,8 @@ const TITLES = {
   e: `${TITLE} E`,
   x: `${TITLE} X`,
   unrelated: `${TITLE} посторонняя`,
+  f1: `${TITLE} F1`,
+  f2: `${TITLE} F2`,
 };
 
 function parseArgs(argv) {
@@ -111,6 +116,11 @@ function parseArgs(argv) {
         break;
       case '--api-key':
         opts.apiKey = need();
+        break;
+      case '--incoming-ball':
+        // Круг 10.12.2026: добавить строку «входит» с двумя мыслями — шарик
+        // со стороной `in` (стрелка смотрит в центр).
+        opts.incomingBall = true;
         break;
       default:
         throw new Error(`неизвестный аргумент «${arg}»`);
@@ -216,6 +226,10 @@ async function main(argv) {
     propertyIds[key] = await ensureProperty(opts, registry, def);
     registry = await propertyRegistry(opts);
   }
+  if (opts.incomingBall === true) {
+    propertyIds.f = await ensureProperty(opts, registry, PROPERTY_F);
+    registry = await propertyRegistry(opts);
+  }
 
   const ids = {
     a: await ensureThought(opts, titles, TITLES.a),
@@ -228,6 +242,10 @@ async function main(argv) {
     x: await ensureThought(opts, titles, TITLES.x),
     unrelated: await ensureThought(opts, titles, TITLES.unrelated),
   };
+  if (opts.incomingBall === true) {
+    ids.f1 = await ensureThought(opts, titles, TITLES.f1);
+    ids.f2 = await ensureThought(opts, titles, TITLES.f2);
+  }
 
   // Десять структурных потомков: создаются штатным create_link (на первом
   // создаётся шаблон ребра), повторный прогон переиспользует мысли по заголовку.
@@ -257,8 +275,15 @@ async function main(argv) {
   // Встречная связь D: у D-мысли своё исходящее ребро к центру — на карточке
   // центра оно отдельной строкой «(входящие)», шарика D нет.
   await put(ids.d, PROPERTIES.d.forward, [opts.centerId]);
+  // Флаг круга 10.12.2026: две входящие связи одного свойства — шарик со
+  // стороной `in`, у свёрнутого стрелка смотрит в центр.
+  if (opts.incomingBall === true) {
+    await put(ids.f1, PROPERTY_F.forward, [opts.centerId]);
+    await put(ids.f2, PROPERTY_F.forward, [opts.centerId]);
+  }
 
-  // Фактическое состояние — из БД стенда: 19 исходящих + 1 входящая = 20 рёбер.
+  // Фактическое состояние — из БД стенда: 18 исходящих + 2 входящих = 20
+  // рёбер; с --incoming-ball входящих на две больше.
   const dbPath = path.join(opts.dataDir, 'networks', opts.networkId, 'data.db');
   const db = new Database(dbPath, { fileMustExist: true });
   let b1LinkId;
@@ -277,9 +302,10 @@ async function main(argv) {
         'SELECT id FROM links WHERE source_id = ? AND target_id = ? AND deleted = 0 LIMIT 1',
       )
       .get(opts.centerId, ids.b1)?.id;
-    if (outgoing !== 18 || incoming !== 2) {
+    const expectedIncoming = opts.incomingBall === true ? 4 : 2;
+    if (outgoing !== 18 || incoming !== expectedIncoming) {
       throw new Error(
-        `фикстура неполная: исходящих ${outgoing}/18, входящих ${incoming}/2 — поднимите свежий стенд`,
+        `фикстура неполная: исходящих ${outgoing}/18, входящих ${incoming}/${expectedIncoming} — поднимите свежий стенд`,
       );
     }
     if (b1LinkId === undefined) {
@@ -299,17 +325,24 @@ async function main(argv) {
       ballNodeC: `group:${propertyIds.c}|out`,
       ballKeyE: `${propertyIds.e}|out`,
       ballNodeE: `group:${propertyIds.e}|out`,
+      ...(opts.incomingBall === true
+        ? {
+            ballKeyF: `${propertyIds.f}|in`,
+            ballNodeF: `group:${propertyIds.f}|in`,
+            keyF: PROPERTY_F.forward,
+          }
+        : {}),
       keyA: PROPERTIES.a.forward,
       keyB: PROPERTIES.b.forward,
       keyC: PROPERTIES.c.forward,
       keyD: PROPERTIES.d.forward,
       keyE: PROPERTIES.e.forward,
-      expectedNodes: 21,
-      expectedClouds: 20,
-      expectedEdges: 20,
+      expectedNodes: opts.incomingBall === true ? 24 : 21,
+      expectedClouds: opts.incomingBall === true ? 22 : 20,
+      expectedEdges: opts.incomingBall === true ? 22 : 20,
       expectedLabels: 3,
-      expectedBalls: 3,
-      expectedNeighbours: 18,
+      expectedBalls: opts.incomingBall === true ? 4 : 3,
+      expectedNeighbours: opts.incomingBall === true ? 20 : 18,
     })}\n`,
   );
   return 0;
