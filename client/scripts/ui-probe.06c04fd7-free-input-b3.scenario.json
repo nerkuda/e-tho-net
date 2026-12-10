@@ -1,0 +1,164 @@
+{
+  "name": "06c04fd7-free-input-b3",
+  "description": "GUI-проба Б3 задачи 06c04fd7 (требование b2ac6837, ADR eb39f13f; сценарий 079a19b8): свободный ввод не перехватывается вне карты и в открытых слоях. Проверки: (1) печать «п» в редакторе комментария (CodeMirror) остаётся в редакторе — ровно один символ, фокус не уходит, панель поиска не открывается; (2) открытое контекстное меню мысли (Shift+F10 на холсте) нажатие «п» не закрывает и поиск не открывает; (3) палитра команд (Ctrl+F1) — «п» уходит в её поле поиска, панель поиска карты не открывается; (4) модальный диалог «Все настройки» (Ctrl+,) — поиск не открывается; (5) на карте Alt+← и Ctrl+Z выполняют прежние действия, поиск не открывается; (6) вид «Структуры» — «п» не открывает поиск карты. Негативные проверки зелёные и на дофиксовой сборке (свободного ввода там нет); сценарий удерживает отсутствие регрессий и наложения слоёв. Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.06c04fd7-free-input-b3.scenario.json",
+  "timeout": 240000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "thought-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelector('.canvas .cloud[data-id=\"{{thoughtId}}\"]') !== null"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__fi = { input: () => document.querySelector('.search-row .search-input'), panel: () => document.querySelector('.search-panel'), panelOpen: () => { const p = window.__fi.panel(); return p !== null && !p.classList.contains('hidden'); }, panelClosed: () => window.__fi.panelOpen() === false, activeInput: () => document.activeElement === window.__fi.input(), cm: () => document.querySelector('.ui-comment .md-field--editing .cm-content'), cmDoc: () => window.__fi.cm()?.cmTile?.root?.view?.state?.doc?.toString() ?? null, menuOpen: () => document.querySelector('.menu .menu-item') !== null, paletteOpen: () => document.querySelector('.command-palette-search') !== null, dialogs: () => document.querySelectorAll('.dialog-backdrop').length, structuresVisible: () => { const s = document.querySelector('.structures'); const c = document.querySelector('.canvas'); return s !== null && c !== null && !s.classList.contains('hidden') && c.classList.contains('hidden'); } }; return true; })()"
+    },
+    { "name": "open-thought", "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]" },
+    {
+      "name": "comment-view",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view') !== null"
+    },
+    { "name": "enter-edit", "click": ".ui-comment .md-field-view" },
+    { "name": "f2-edit", "key": { "key": "F2", "code": "F2", "keyCode": 113 } },
+    {
+      "name": "editing",
+      "timeout": 20000,
+      "waitFor": "window.__fi.cm() !== null"
+    },
+    { "name": "select-all", "key": { "key": "a", "code": "KeyA", "keyCode": 65, "modifiers": ["ctrl"] } },
+    { "name": "type-in-editor", "key": "п" },
+    {
+      "name": "editor-char",
+      "timeout": 20000,
+      "waitFor": "window.__fi.cmDoc() === 'п'"
+    },
+    {
+      "name": "editor-probe",
+      "probe": {
+        "name": "editor",
+        "expression": "({ doc: window.__fi.cmDoc(), length: (window.__fi.cmDoc() ?? '').length, panelClosed: window.__fi.panelClosed(), activeInput: window.__fi.activeInput() })"
+      },
+      "expect": { "doc": "п", "length": 1, "panelClosed": true, "activeInput": false }
+    },
+    { "name": "exit-edit", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "editing-closed",
+      "timeout": 20000,
+      "waitFor": "window.__fi.cm() === null"
+    },
+    { "name": "focus-canvas-menu", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    { "name": "click-thought", "click": ".canvas .cloud[data-id=\"{{thoughtId}}\"]" },
+    { "name": "refocus-canvas", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    { "name": "open-menu", "key": { "key": "F10", "code": "F10", "keyCode": 121, "modifiers": ["shift"] } },
+    {
+      "name": "menu-open",
+      "timeout": 20000,
+      "waitFor": "window.__fi.menuOpen() === true"
+    },
+    { "name": "menu-char", "key": "п" },
+    {
+      "name": "menu-probe",
+      "probe": {
+        "name": "menu",
+        "expression": "({ menu: window.__fi.menuOpen(), panelClosed: window.__fi.panelClosed() })"
+      },
+      "expect": { "menu": true, "panelClosed": true }
+    },
+    { "name": "close-menu", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "menu-closed",
+      "timeout": 20000,
+      "waitFor": "window.__fi.menuOpen() === false"
+    },
+    { "name": "focus-canvas-palette", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    { "name": "open-palette", "key": { "key": "F1", "code": "F1", "keyCode": 112, "modifiers": ["ctrl"] } },
+    {
+      "name": "palette-open",
+      "timeout": 20000,
+      "waitFor": "window.__fi.paletteOpen() === true"
+    },
+    { "name": "palette-char", "key": "п" },
+    {
+      "name": "palette-probe",
+      "probe": {
+        "name": "palette",
+        "expression": "({ palette: window.__fi.paletteOpen(), panelClosed: window.__fi.panelClosed(), activeInput: window.__fi.activeInput() })"
+      },
+      "expect": { "palette": true, "panelClosed": true, "activeInput": false }
+    },
+    { "name": "close-palette", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "palette-closed",
+      "timeout": 20000,
+      "waitFor": "window.__fi.paletteOpen() === false"
+    },
+    { "name": "open-settings", "key": { "key": ",", "code": "Comma", "keyCode": 188, "modifiers": ["ctrl"] } },
+    {
+      "name": "settings-open",
+      "timeout": 20000,
+      "waitFor": "window.__fi.dialogs() > 0"
+    },
+    { "name": "dialog-char", "key": "п" },
+    {
+      "name": "dialog-probe",
+      "probe": {
+        "name": "dialog",
+        "expression": "({ dialogs: window.__fi.dialogs() > 0, panelClosed: window.__fi.panelClosed(), activeInput: window.__fi.activeInput() })"
+      },
+      "expect": { "dialogs": true, "panelClosed": true, "activeInput": false }
+    },
+    { "name": "close-settings", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    {
+      "name": "settings-closed",
+      "timeout": 20000,
+      "waitFor": "window.__fi.dialogs() === 0"
+    },
+    { "name": "focus-canvas-mapkeys", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    { "name": "map-alt-left", "key": { "key": "ArrowLeft", "code": "ArrowLeft", "keyCode": 37, "modifiers": ["alt"] } },
+    { "name": "map-ctrl-z", "key": { "key": "z", "code": "KeyZ", "keyCode": 90, "modifiers": ["ctrl"] } },
+    {
+      "name": "mapkeys-probe",
+      "probe": {
+        "name": "mapkeys",
+        "expression": "({ panelClosed: window.__fi.panelClosed(), activeInput: window.__fi.activeInput() })"
+      },
+      "expect": { "panelClosed": true, "activeInput": false }
+    },
+    { "name": "to-structures", "key": { "key": "2", "code": "Digit2", "keyCode": 50, "modifiers": ["alt", "shift"] } },
+    {
+      "name": "structures-visible",
+      "timeout": 30000,
+      "waitFor": "window.__fi.structuresVisible() === true"
+    },
+    { "name": "structures-char", "key": "п" },
+    {
+      "name": "structures-probe",
+      "probe": {
+        "name": "structures",
+        "expression": "({ structures: window.__fi.structuresVisible(), panelClosed: window.__fi.panelClosed(), activeInput: window.__fi.activeInput() })"
+      },
+      "expect": { "structures": true, "panelClosed": true, "activeInput": false }
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "name": "06c04fd7-free-input-b2",
+  "description": "GUI-проба Б2 задачи 06c04fd7 (требование b2ac6837, ADR eb39f13f; сценарий ff00f179): Shift-варианты печатных нажатий запускают свободный ввод, Space и служебные клавиши сохраняют прежнее поведение. Предусловия карточки: вид «Карта мыслей», панель поиска закрыта, фокус на мысли. Проверки: Shift+Ж — панель открыта, в поле ровно «Ж»; Shift+? — ровно «?» (прежнее значение затёрто, панель перед этим закрыта Escape); Space на холсте — панель не открыта, мысль курсора добавлена в выделение (прежнее действие canvas.toggleSelection); Tab, Backspace, стрелка, Escape, F1, F12, Enter, Delete — панель поиска не открывается. На дофиксовой сборке шаги shift-zh/shift-question красные (нажатия ничего не открывают). Запуск: node client/scripts/ui-probe-stand.mjs --server-language ru --scenario client/scripts/ui-probe.06c04fd7-free-input-b2.scenario.json",
+  "timeout": 180000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5 && document.querySelector('.canvas') !== null"
+    },
+    {
+      "name": "clouds-visible",
+      "timeout": 40000,
+      "waitFor": "document.querySelectorAll('.canvas .cloud').length > 0 && document.querySelector('.canvas .focus-cloud') !== null"
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { window.__fi = { input: () => document.querySelector('.search-row .search-input'), panel: () => document.querySelector('.search-panel'), panelOpen: () => { const p = window.__fi.panel(); return p !== null && !p.classList.contains('hidden'); }, panelClosed: () => window.__fi.panelOpen() === false, value: () => window.__fi.input().value, activeInput: () => document.activeElement === window.__fi.input(), activeCanvas: () => document.activeElement === document.querySelector('.canvas'), selection: () => document.querySelectorAll('.selection-list .selection-item').length }; return true; })()"
+    },
+    { "name": "focus-canvas", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    { "name": "canvas-focused", "waitFor": "window.__fi.activeCanvas() === true && window.__fi.panelClosed() === true" },
+    {
+      "name": "shift-zh",
+      "key": { "key": "Ж", "code": "Ж", "keyCode": 1046, "modifiers": ["shift"] }
+    },
+    {
+      "name": "shift-zh-result",
+      "timeout": 20000,
+      "waitFor": "window.__fi.value() === 'Ж' && window.__fi.activeInput() === true && window.__fi.panelOpen() === true"
+    },
+    {
+      "name": "shift-zh-probe",
+      "probe": {
+        "name": "shiftZh",
+        "expression": "({ value: window.__fi.value(), length: window.__fi.value().length, active: window.__fi.activeInput(), panelOpen: window.__fi.panelOpen() })"
+      },
+      "expect": { "value": "Ж", "length": 1, "active": true, "panelOpen": true }
+    },
+    { "name": "close-first", "key": "Escape" },
+    {
+      "name": "closed-first",
+      "timeout": 20000,
+      "waitFor": "window.__fi.panelClosed() === true && window.__fi.activeInput() === false"
+    },
+    {
+      "name": "shift-question",
+      "key": { "key": "?", "code": "?", "keyCode": 191, "modifiers": ["shift"] }
+    },
+    {
+      "name": "shift-question-result",
+      "timeout": 20000,
+      "waitFor": "window.__fi.value() === '?' && window.__fi.activeInput() === true && window.__fi.panelOpen() === true"
+    },
+    {
+      "name": "shift-question-probe",
+      "probe": {
+        "name": "shiftQuestion",
+        "expression": "({ value: window.__fi.value(), length: window.__fi.value().length, panelOpen: window.__fi.panelOpen() })"
+      },
+      "expect": { "value": "?", "length": 1, "panelOpen": true }
+    },
+    { "name": "close-second", "key": "Escape" },
+    {
+      "name": "closed-second",
+      "timeout": 20000,
+      "waitFor": "window.__fi.panelClosed() === true && window.__fi.activeInput() === false"
+    },
+    { "name": "focus-canvas-space", "eval": "(() => { const canvas = document.querySelector('.canvas'); canvas.focus(); return document.activeElement === canvas; })()" },
+    { "name": "canvas-focused-space", "waitFor": "window.__fi.activeCanvas() === true" },
+    { "name": "space", "key": { "key": " ", "code": "Space", "keyCode": 32 } },
+    {
+      "name": "space-selects",
+      "timeout": 20000,
+      "waitFor": "window.__fi.selection() === 1 && window.__fi.panelClosed() === true"
+    },
+    {
+      "name": "space-probe",
+      "probe": {
+        "name": "space",
+        "expression": "({ panelClosed: window.__fi.panelClosed(), selection: window.__fi.selection(), focused: window.__fi.activeCanvas() })"
+      },
+      "expect": { "panelClosed": true, "selection": 1, "focused": true }
+    },
+    { "name": "service-tab", "key": { "key": "Tab", "code": "Tab", "keyCode": 9 } },
+    { "name": "service-tab-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-backspace", "key": { "key": "Backspace", "code": "Backspace", "keyCode": 8 } },
+    { "name": "service-backspace-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-arrow", "key": { "key": "ArrowDown", "code": "ArrowDown", "keyCode": 40 } },
+    { "name": "service-arrow-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-escape", "key": { "key": "Escape", "code": "Escape", "keyCode": 27 } },
+    { "name": "service-escape-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-f1", "key": { "key": "F1", "code": "F1", "keyCode": 112 } },
+    { "name": "service-f1-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-f12", "key": { "key": "F12", "code": "F12", "keyCode": 123 } },
+    { "name": "service-f12-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-enter", "key": { "key": "Enter", "code": "Enter", "keyCode": 13 } },
+    { "name": "service-enter-probe", "probe": "window.__fi.panelClosed()", "expect": true },
+    { "name": "service-delete", "key": { "key": "Delete", "code": "Delete", "keyCode": 46 } },
+    { "name": "service-delete-probe", "probe": "window.__fi.panelClosed()", "expect": true }
+  ]
+}
