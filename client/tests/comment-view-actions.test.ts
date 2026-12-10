@@ -4,14 +4,19 @@
  * `buildCommentViewMenuItems`.
  *
  * Проверяются:
- *  - состав меню просмотра: порядок, пункты, отсутствие форматирования/
- *    вырезания/вставки, недоступность по множеству `disabled`, отсутствие
- *    `actionId` (сочетания действуют только в правке);
+ *  - состав меню просмотра: порядок (три команды создания в относительном
+ *    порядке меню правки, затем копирование), пункты, отсутствие
+ *    форматирования/вырезания/вставки, недоступность по множеству `disabled`,
+ *    отсутствие `actionId` (сочетания действуют только в правке);
+ *  - гейт записи меню просмотра (`commentViewMenuDisabled`): чужой захват и
+ *    отсутствие порта записи закрывают ровно три команды создания, копирование
+ *    остаётся; состояние команд по снимку (раздел/единицы разбора);
  *  - переиспользование тел команд правки через «снимок выделения просмотра»:
  *    копирование сырого среза и развёртки, ошибка буфера;
  *  - создание мысли тем же `CommentThoughtCreatePort`: короткое/длинное,
- *    список, отмена диалога, родитель-связь, запись `body_md`, конфликт
- *    версии, привязка к дневниковой записи;
+ *    список, «из раздела» (заголовок/тело/дедуп/блочный префикс), «разделить
+ *    выделение» (две единицы, привязка, конфликт версии), отмена диалога,
+ *    родитель-связь, запись `body_md`, привязка к дневниковой записи;
  *  - защита от подмены документа, пока шёл диалог (`onStale`).
  *
  * DOM-shim, как у соседних тестов команд поля; сеть и буфер подменяются
@@ -101,6 +106,25 @@ function fakePort(overrides: Partial<CommentThoughtCreatePort> = {}) {
   return { port, created, resolved };
 }
 
+/** Кандидат дедупа для подмены `candidates` (форма `DuplicateHit`). */
+function hit(id: string, title: string, matchedOn: 'title' | 'synonym' = 'title'): any {
+  return {
+    id,
+    title,
+    synonyms: [],
+    matched_on: matchedOn,
+    type_id: null,
+    icon: null,
+    icon_kind: 'none',
+    fg_color: null,
+    bg_color: null,
+    font_bold: null,
+    font_italic: null,
+    font_underline: null,
+    font_strike: null,
+  };
+}
+
 /** Хост действий просмотра с подменённым портом записи тела. */
 function viewHost(options: {
   text: string;
@@ -173,9 +197,11 @@ describe('меню ПРОСМОТРА комментария (задача c410a
     actions = (await import('../src/renderer/editor/comment-view-actions.js')) as Actions;
   });
 
-  it('состав и порядок: создание мысли, копировать, копировать как текст', () => {
+  it('состав и порядок: три команды создания мыслей, копировать, копировать как текст', () => {
     const handlers = {
+      'comment.createFromSection': () => undefined,
       'comment.createFromSelection': () => undefined,
+      'comment.split': () => undefined,
       'comment.copy': () => undefined,
       'comment.copyAsText': () => undefined,
     };
@@ -183,16 +209,37 @@ describe('меню ПРОСМОТРА комментария (задача c410a
     assert.deepEqual(
       items.map((item) => item.label),
       [
+        (ru as Record<string, string>)['comment.cmd.createFromSection'],
         (ru as Record<string, string>)['comment.cmd.createFromSelection'],
+        (ru as Record<string, string>)['comment.cmd.split'],
         (ru as Record<string, string>)['comment.cmd.copy'],
         (ru as Record<string, string>)['comment.cmd.copyAsText'],
       ],
     );
   });
 
+  it('порядок команд создания — паритет с меню правки над выделением', () => {
+    // Относительный порядок трёх команд создания в просмотре совпадает с их
+    // порядком в меню правки (COMMENT_MENU_LAYOUT), копирование идёт после.
+    const editOrder = commands.COMMENT_MENU_LAYOUT.flatMap((node) =>
+      node.kind === 'command' && commands.COMMENT_VIEW_WRITE_COMMANDS.has(node.id) ? [node.id] : [],
+    );
+    const viewOrder = commands.COMMENT_VIEW_MENU_LAYOUT.filter((id) =>
+      commands.COMMENT_VIEW_WRITE_COMMANDS.has(id),
+    );
+    assert.deepEqual(viewOrder, editOrder);
+    assert.deepEqual(editOrder, [
+      'comment.createFromSection',
+      'comment.createFromSelection',
+      'comment.split',
+    ]);
+  });
+
   it('в меню просмотра нет форматирования, вырезания, вставки и сохранения', () => {
     const items = commands.buildCommentViewMenuItems({
+      'comment.createFromSection': () => undefined,
       'comment.createFromSelection': () => undefined,
+      'comment.split': () => undefined,
       'comment.copy': () => undefined,
       'comment.copyAsText': () => undefined,
     });
@@ -215,10 +262,13 @@ describe('меню ПРОСМОТРА комментария (задача c410a
 
   it('пунктам просмотра actionId не ставится (сочетания действуют в правке)', () => {
     const items = commands.buildCommentViewMenuItems({
+      'comment.createFromSection': () => undefined,
       'comment.createFromSelection': () => undefined,
+      'comment.split': () => undefined,
       'comment.copy': () => undefined,
       'comment.copyAsText': () => undefined,
     });
+    assert.equal(items.length, 5);
     for (const item of items) assert.equal(item.actionId, undefined);
   });
 
@@ -227,10 +277,73 @@ describe('меню ПРОСМОТРА комментария (задача c410a
       { 'comment.copy': () => undefined },
       new Set(['comment.copy']),
     );
-    assert.equal(items.length, 3);
-    assert.equal(items[0]!.disabled, true, 'создание без обработчика недоступно');
-    assert.equal(items[1]!.disabled, true, 'копирование помечено недоступным');
-    assert.equal(items[2]!.disabled, true, 'развёртка без обработчика недоступна');
+    assert.equal(items.length, 5);
+    assert.equal(items[0]!.disabled, true, '«из раздела» без обработчика недоступна');
+    assert.equal(items[1]!.disabled, true, '«из выделенного» без обработчика недоступна');
+    assert.equal(items[2]!.disabled, true, '«разделение» без обработчика недоступно');
+    assert.equal(items[3]!.disabled, true, 'копирование помечено недоступным');
+    assert.equal(items[4]!.disabled, true, 'развёртка без обработчика недоступна');
+  });
+
+  it('гейт записи: чужой захват закрывает три команды создания, копирование остаётся', () => {
+    const text = '## Раздел стенда\n\nТекст раздела';
+    const from = text.indexOf('Раздел');
+    const snapshot = { text, from, to: from + 'Раздел стенда'.length };
+    const disabled = commands.commentViewMenuDisabled(snapshot, {
+      canWrite: true,
+      blocked: true,
+    });
+    assert.deepEqual(
+      [...disabled].sort(),
+      ['comment.createFromSection', 'comment.createFromSelection', 'comment.split'],
+    );
+    assert.ok(!disabled.has('comment.copy'), 'копирование не пишет — остаётся');
+    assert.ok(!disabled.has('comment.copyAsText'), 'развёртка не пишет — остаётся');
+  });
+
+  it('гейт записи: без порта записи создания недоступны, копирование остаётся', () => {
+    const text = '- Один\n- Два';
+    const snapshot = { text, from: 0, to: text.length };
+    const disabled = commands.commentViewMenuDisabled(snapshot, {
+      canWrite: false,
+      blocked: false,
+    });
+    for (const id of commands.COMMENT_VIEW_WRITE_COMMANDS) {
+      assert.ok(disabled.has(id), `команда записи «${id}» обязана быть недоступна`);
+    }
+    assert.ok(!disabled.has('comment.copy'));
+    assert.ok(!disabled.has('comment.copyAsText'));
+  });
+
+  it('доступность по снимку: раздел включает «из раздела», список — «разделение»', () => {
+    // Выделение внутри раздела: «из раздела» и «из выделенного» доступны,
+    // «разделение» — нет (одна единица разбора).
+    const sectionText = '## Раздел стенда\n\nТекст раздела';
+    const sectionFrom = sectionText.indexOf('Раздел');
+    const sectionSnapshot = {
+      text: sectionText,
+      from: sectionFrom,
+      to: sectionFrom + 'Раздел стенда'.length,
+    };
+    const sectionDisabled = commands.commentViewMenuDisabled(sectionSnapshot, {
+      canWrite: true,
+      blocked: false,
+    });
+    assert.ok(!sectionDisabled.has('comment.createFromSection'), 'раздел найден');
+    assert.ok(!sectionDisabled.has('comment.createFromSelection'), 'выделение непустое');
+    assert.ok(sectionDisabled.has('comment.split'), 'единица разбора одна');
+
+    // Выделение списка из двух элементов: «разделение» доступно, «из раздела»
+    // недоступно (заголовков раздела нет).
+    const listText = '- Один\n- Два';
+    const listSnapshot = { text: listText, from: 0, to: listText.length };
+    const listDisabled = commands.commentViewMenuDisabled(listSnapshot, {
+      canWrite: true,
+      blocked: false,
+    });
+    assert.ok(listDisabled.has('comment.createFromSection'), 'раздела нет');
+    assert.ok(!listDisabled.has('comment.createFromSelection'), 'выделение непустое');
+    assert.ok(!listDisabled.has('comment.split'), 'две единицы разбора');
   });
 
   it('копировать берёт сырой markdown-срез выделения', () => {
@@ -321,6 +434,104 @@ describe('меню ПРОСМОТРА комментария (задача c410a
     );
     // Блочная разметка списка сохраняется: маркер остаётся, ссылка — содержимое.
     assert.deepEqual(host.written, [`- [[#${NEW_ID}]]\n- [[#${SECOND_ID}]]`]);
+  });
+
+  it('создать мысль из раздела: заголовок и тело раздела, трансклюзия на месте', async () => {
+    const { port, created } = fakePort();
+    create.setCommentThoughtCreatePort(port);
+    const text = '## Раздел стенда\n\nТекст раздела';
+    const from = text.indexOf('Раздел');
+    const host = viewHost({ text, from, to: from + 'Раздел стенда'.length });
+    assert.equal(commands.runCommentCommand('comment.createFromSection', host.host), true);
+    await flush();
+    assert.deepEqual(created, [
+      { parentId: PARENT_ID, title: 'Раздел стенда', bodyMd: 'Текст раздела' },
+    ]);
+    // Новая мысль с телом → трансклюзия, весь раздел заменён (23c11231).
+    assert.deepEqual(host.written, [`![[#${NEW_ID}]]`]);
+    assert.equal(host.errors.length, 0);
+  });
+
+  it('создать мысль из раздела без тела: ссылка сохраняет блочный префикс заголовка', async () => {
+    const { port, created } = fakePort();
+    create.setCommentThoughtCreatePort(port);
+    const text = '## Только заголовок';
+    const from = text.indexOf('Только');
+    const host = viewHost({ text, from, to: text.length });
+    commands.runCommentCommand('comment.createFromSection', host.host);
+    await flush();
+    assert.deepEqual(created, [
+      { parentId: PARENT_ID, title: 'Только заголовок', bodyMd: '' },
+    ]);
+    // Без тела → ссылка; блочная разметка единицы сохранена (d4f3d8a0).
+    assert.deepEqual(host.written, [`## [[#${NEW_ID}]]`]);
+  });
+
+  it('создать мысль из раздела: дедуп — существующая мысль и привязка к записи', async () => {
+    const attached: string[] = [];
+    const { port, created } = fakePort({
+      candidates: async () => [hit(SECOND_ID, 'Раздел стенда')],
+      thoughtTitle: async () => 'Раздел стенда',
+    });
+    create.setCommentThoughtCreatePort(port);
+    const text = '## Раздел стенда\n\nТекст раздела';
+    const from = text.indexOf('Раздел');
+    const host = viewHost({
+      text,
+      from,
+      to: from + 'Раздел стенда'.length,
+      attachCreatedThought: (id) => {
+        attached.push(id);
+      },
+    });
+    commands.runCommentCommand('comment.createFromSection', host.host);
+    await flush();
+    assert.deepEqual(created, [], 'существующая мысль не дублируется');
+    assert.deepEqual(host.written, [`## [[#${SECOND_ID}]]\n\nТекст раздела`]);
+    assert.deepEqual(attached, [SECOND_ID], 'подобранная мысль привязана к записи');
+  });
+
+  it('разделить выделение: по ссылке на каждый элемент списка', async () => {
+    const attached: string[] = [];
+    const { port, created, resolved } = fakePort();
+    create.setCommentThoughtCreatePort(port);
+    const owner: CommentOwnerRef = { ownerType: 'link', ownerId: LINK_ID };
+    const text = '- Альфа\n- Бета';
+    const host = viewHost({
+      text,
+      from: 0,
+      to: text.length,
+      owner,
+      attachCreatedThought: (id) => {
+        attached.push(id);
+      },
+    });
+    assert.equal(commands.runCommentCommand('comment.split', host.host), true);
+    await flush();
+    assert.deepEqual(resolved, [owner], 'родитель — источник комментария-связи');
+    assert.deepEqual(
+      created.map((request) => request.title),
+      ['Альфа', 'Бета'],
+    );
+    assert.deepEqual(host.written, [`- [[#${NEW_ID}]]\n- [[#${SECOND_ID}]]`]);
+    assert.deepEqual(attached, [NEW_ID, SECOND_ID], 'обе мысли привязаны к записи');
+  });
+
+  it('разделить выделение: конфликт версии — тост, текст не перезаписан', async () => {
+    const { port } = fakePort();
+    create.setCommentThoughtCreatePort(port);
+    const conflict = Object.assign(new Error('version mismatch'), { code: 'VERSION_CONFLICT' });
+    const text = '- Альфа\n- Бета';
+    const host = viewHost({
+      text,
+      from: 0,
+      to: text.length,
+      writeBodyMd: () => Promise.reject(conflict),
+    });
+    commands.runCommentCommand('comment.split', host.host);
+    await flush();
+    assert.deepEqual(host.saved, []);
+    assert.deepEqual(host.errors, [conflict]);
   });
 
   it('отмена диалога не пишет тело и не меняет текст', async () => {
