@@ -475,6 +475,11 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
 
   it('дистанции раздельные и компактные: шарик между центром и своими мыслями', () => {
     const defaults = MINI_GRAPH_LAYOUT_DEFAULTS;
+    // Контракт 10.12.2026 (спека 9a23c3b1 v13): значения выбраны заказчиком.
+    // Якорь держит сами числа, а не «параметр больше нуля»: иначе подгонка
+    // memberDistance/ballOrbit проходит мимо тестов незамеченной.
+    assert.equal(defaults.ballOrbit, 130, 'орбита шарика — 130 px от центра');
+    assert.equal(defaults.memberDistance, 110, 'зазор шарик→свои мысли — 110 px');
     assert.ok(
       defaults.minRadius >= 120 && defaults.minRadius <= 160,
       `minRadius в ориентире 140–160 (факт ${defaults.minRadius})`,
@@ -504,6 +509,24 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     assert.ok(
       withBall.innerRadius < withBall.outerRadius * 0.6,
       'шарик визуально ближе к центру, чем его мысли',
+    );
+
+    // Фиксированная геометрия, где ветку «шарик + memberDistance» не
+    // перекрывают клиренс шарика, дуга и соседние пилюли: зазор равен ровно
+    // контрактным 110 px — мутация параметра меняет это число.
+    const compact = layout(fixtureOneBall(), {
+      pills: [
+        { id: CENTER, title: 'Центр', width: 40, height: PILL_HEIGHT },
+        { id: 't-1', title: 'Мысль t-1', width: 40, height: PILL_HEIGHT },
+        { id: 't-2', title: 'Мысль t-2', width: 40, height: PILL_HEIGHT },
+      ],
+      balls: [{ groupKey: 'p|out', label: 'Свойство', labelWidth: 48 }],
+    });
+    assert.equal(compact.innerRadius, 130, 'шарик на контрактной орбите 130 px');
+    assert.equal(
+      compact.outerRadius - compact.innerRadius,
+      110,
+      'зазор шарик→свои мысли — контрактные 110 px',
     );
 
     const lineOnly = layout(fixtureOne());
