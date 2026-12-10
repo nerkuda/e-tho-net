@@ -273,17 +273,30 @@ async function renderUsers(content: HTMLElement): Promise<void> {
         render: (user) => {
           const actions = div('admin-user-actions');
           actions.style.whiteSpace = 'nowrap';
-          actions.append(
-            button(t('admin.key'), () => void generateKey(user), 'link-btn', t('admin.sgenerirovatApiKey')),
-            span(' · '),
-            button(
-              user.disabled ? t('admin.vklyuchit') : t('admin.otklyuchit'),
-              () => void toggleDisabled(user),
-              'link-btn',
-            ),
-            span(' · '),
-            button(t('admin.delete'), () => void removeUserRow(user, content), 'link-btn'),
+          const userKeyBtn = button(
+            t('admin.key'),
+            () => void generateKey(user),
+            'link-btn',
+            t('admin.sgenerirovatApiKey'),
           );
+          const userToggleBtn = button(
+            user.disabled ? t('admin.vklyuchit') : t('admin.otklyuchit'),
+            () => void toggleDisabled(user),
+            'link-btn',
+          );
+          const userRemoveBtn = button(
+            t('admin.delete'),
+            () => void removeUserRow(user, content),
+            'link-btn',
+          );
+          // Внутренние контролы строки вне Tab (требование 6136196f, ревизия 3,
+          // задача 9ccc567b): таблица — одна остановка Tab (обёртка .ui-table),
+          // клавиатурный путь к тем же действиям — меню строки (Shift+F10) и
+          // тулбар над списком по текущей строке.
+          userKeyBtn.tabIndex = -1;
+          userToggleBtn.tabIndex = -1;
+          userRemoveBtn.tabIndex = -1;
+          actions.append(userKeyBtn, span(' · '), userToggleBtn, span(' · '), userRemoveBtn);
           return actions;
         },
       },
@@ -624,8 +637,18 @@ async function renderNetworks(content: HTMLElement): Promise<void> {
         key: 'actions',
         header: t('admin.col.actions'),
         width: '140px',
-        render: (network) =>
-          button(t('admin.deleteNetwork'), () => void removeNetworkRow(network, content), 'link-btn'),
+        render: (network) => {
+          const networkRemoveBtn = button(
+            t('admin.deleteNetwork'),
+            () => void removeNetworkRow(network, content),
+            'link-btn',
+          );
+          // Ссылка строки вне Tab (требование 6136196f, ревизия 3, задача
+          // 9ccc567b): таблица — одна остановка Tab, операции строки — из меню
+          // строки (Shift+F10) и тулбара над списком по текущей строке.
+          networkRemoveBtn.tabIndex = -1;
+          return networkRemoveBtn;
+        },
       },
     ],
     rows: [],
