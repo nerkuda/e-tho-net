@@ -1,0 +1,312 @@
+{
+  "name": "a08eea45-transclusion-focus",
+  "description": "GUI-проба хвоста ошибки a08eea45: поповер правки ссылки трансклюзии в МОДАЛЬНОМ диалоге (редактор типа мысли, поле «Шаблон») — поле живого поиска разделов получает фокус, набор фильтрует разделы, выбор раздела вставляет его в ссылку, фокус после выбора остаётся на якоре-чипе диалога; Esc из поля поиска гасит только поповер (стек диалогов: каталог типов + редактор типа). Регресс: тот же поповер из НЕмодального хоста (постоянный комментарий в редакторе мысли) — поиск, фильтр, Esc и выбор работают как раньше. Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.a08eea45-transclusion-focus.scenario.json --out .tmp/a08eea45/transclusion",
+  "timeout": 180000,
+  "texts": {
+    "netMenuThoughtTypes": { "ru": "Типы мыслей", "en": "Thought types" }
+  },
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    { "name": "fill-server-url", "click": "input[placeholder^='http']" },
+    { "name": "server-url-typed", "text": "{{serverUrl}}" },
+    { "name": "fill-api-key", "click": "input[type=password]" },
+    { "name": "api-key-typed", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "networks-visible",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "workspace-ready",
+      "timeout": 60000,
+      "waitFor": "document.querySelectorAll('button.view-tab').length >= 5"
+    },
+    {
+      "name": "seed-transclusion-fixture",
+      "probe": "(async () => { const nid='{{networkId}}'; const src=await window.etn.thoughts.create(nid, { title: 'Источник трансклюзии a08eea45', parent_id: '{{homeId}}', comment: { body_md: '# Раздел А\\n\\nтекст раздела А\\n\\n## Раздел Б\\n\\nтекст раздела Б' } }); const box=await window.etn.thoughts.create(nid, { title: 'Контейнер трансклюзии a08eea45', parent_id: '{{homeId}}', comment: { body_md: '![[#' + src.id + ']]' } }); const type=await window.etn.types.createThoughtType(nid, { name: 'Тип трансклюзии a08eea45', comment_template_md: '![[#' + src.id + ']]' }); window.__a08t = { srcId: src.id, boxId: box.id, typeId: type.id }; return { src: src.id !== '', box: box.id !== '', type: type.id !== '' }; })()",
+      "expect": { "src": true, "box": true, "type": true }
+    },
+    {
+      "name": "install-helpers",
+      "eval": "(() => { const q=(s,r)=>(r||document).querySelector(s); const qa=(s,r)=>[...(r||document).querySelectorAll(s)]; const state=window.__a08t||{}; const topDialog=()=>qa('.dialog-box').pop()||null; const popover=()=>q('.transclusion-popover'); const input=()=>q('.transclusion-popover .transclusion-popover-input'); const rows=()=>qa('.transclusion-popover .transclusion-popover-row:not(.transclusion-popover-all)'); const chipIn=(scope)=>q(scope+' .transclusion-chip'); const active=()=>{ const a=document.activeElement; const p=popover(); const d=topDialog(); return { tag:a?a.tagName:null, cls:a&&typeof a.className==='string'?a.className:null, isSearch:a!==null&&a===input(), inPopover:p?p.contains(a):false, inDialog:d?d.contains(a):false, isChip:a!==null&&typeof a.classList==='object'&&a.classList.contains('transclusion-chip'), dialogCount:qa('.dialog-backdrop').length }; }; window.__a08t={ ...state, active, focusedSearch:()=>active().isSearch, popoverOpen:()=>popover()!==null, searchValue:()=>input()?input().value:null, rowCount:()=>rows().length, clickChip:(scope)=>{ const c=chipIn(scope); if(!c) return 'no-chip'; c.click(); return 'ok'; }, clickRow:(text)=>{ const r=rows().find(x=>(x.textContent||'').includes(text)); if(!r) return 'no-row'; r.click(); return 'ok'; }, chipText:(scope)=>{ const c=chipIn(scope); return c?(c.textContent||'').trim():null; }, expandGroups:()=>{ const d=topDialog(); if(!d) return 'no-dialog'; let n=0; for(const h of qa('.group-header[aria-expanded=\"false\"]',d)){ h.click(); n++; } return n; }, enterEdit:(scope)=>{ const b=q(scope+' .md-field-actions [data-action=edit]'); if(!b) return 'no-edit'; b.click(); return 'ok'; }, openTypeRow:(name)=>{ const d=topDialog(); if(!d) return 'no-dialog'; const row=qa('.ui-tree-row',d).find(r=>(r.textContent||'').includes(name)); if(!row) return 'no-row'; row.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})); return 'ok'; }, openCloud:(id)=>{ const el=q('[data-id=\"'+id+'\"].cloud'); if(!el) return 'no-cloud'; el.click(); return 'ok'; } }; return 'ok'; })()"
+    },
+    {
+      "name": "comment-shell-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-view') !== null"
+    },
+    {
+      "name": "seeded-container-cloud",
+      "timeout": 30000,
+      "waitFor": "window.__a08t ? document.querySelector('[data-id=\"'+window.__a08t.boxId+'\"]') !== null : false"
+    },
+    {
+      "name": "open-container-thought",
+      "probe": "window.__a08t.openCloud(window.__a08t.boxId)",
+      "expect": "ok"
+    },
+    {
+      "name": "container-opened",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.editor-title-input')?.value === 'Контейнер трансклюзии a08eea45'"
+    },
+    {
+      "name": "view-chip-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.ui-comment .md-transclusion .transclusion-chip') !== null"
+    },
+    {
+      "name": "enter-comment-edit",
+      "probe": "window.__a08t.enterEdit('.ui-comment')",
+      "expect": "ok"
+    },
+    {
+      "name": "comment-editor-mounted",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-comment .md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "edit-chip-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.ui-comment .md-field-area .transclusion-chip') !== null"
+    },
+    {
+      "name": "open-popover-nonmodal",
+      "probe": "window.__a08t.clickChip('.ui-comment .md-field-area')",
+      "expect": "ok"
+    },
+    {
+      "name": "popover-nonmodal-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.transclusion-popover .transclusion-popover-input') !== null"
+    },
+    {
+      "name": "nonmodal-sections-listed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.transclusion-popover .transclusion-popover-row:not(.transclusion-popover-all)').length >= 2"
+    },
+    { "name": "nonmodal-focus-search-click", "click": ".transclusion-popover .transclusion-popover-input" },
+    {
+      "name": "nonmodal-focus-in-search",
+      "probe": "window.__a08t.focusedSearch()",
+      "expect": true
+    },
+    { "name": "nonmodal-type-query", "text": "zzz" },
+    {
+      "name": "nonmodal-query-filtered",
+      "probe": "({ value: window.__a08t.searchValue(), rows: window.__a08t.rowCount() })",
+      "expect": { "value": "zzz", "rows": 0 }
+    },
+    { "name": "nonmodal-backspace-1", "key": "Backspace" },
+    { "name": "nonmodal-backspace-2", "key": "Backspace" },
+    { "name": "nonmodal-backspace-3", "key": "Backspace" },
+    {
+      "name": "nonmodal-query-cleared",
+      "probe": "({ value: window.__a08t.searchValue(), rows: window.__a08t.rowCount() })",
+      "expect": { "value": "", "rows": 2 }
+    },
+    { "name": "nonmodal-escape", "key": "Escape" },
+    {
+      "name": "nonmodal-popover-esc-closed",
+      "probe": "({ open: window.__a08t.popoverOpen(), dialogs: window.__a08t.active().dialogCount })",
+      "expect": { "open": false, "dialogs": 0 }
+    },
+    {
+      "name": "reopen-popover-nonmodal",
+      "probe": "window.__a08t.clickChip('.ui-comment .md-field-area')",
+      "expect": "ok"
+    },
+    {
+      "name": "popover-nonmodal-reopened",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.transclusion-popover .transclusion-popover-input') !== null"
+    },
+    {
+      "name": "nonmodal-sections-relisted",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.transclusion-popover .transclusion-popover-row:not(.transclusion-popover-all)').length >= 2"
+    },
+    {
+      "name": "nonmodal-pick-section",
+      "probe": "window.__a08t.clickRow('Раздел Б')",
+      "expect": "ok"
+    },
+    {
+      "name": "nonmodal-section-applied",
+      "timeout": 15000,
+      "waitFor": "String(window.__a08t.chipText('.ui-comment .md-field-area') || '').includes('Раздел Б')"
+    },
+    {
+      "name": "nonmodal-chip-text",
+      "probe": "window.__a08t.chipText('.ui-comment .md-field-area')",
+      "expect": "Источник трансклюзии a08eea45 · Раздел Б"
+    },
+    {
+      "name": "nonmodal-focus-after-pick",
+      "probe": "(() => { const a=window.__a08t.active(); return { isChip: a.isChip, inPopover: a.inPopover, inDialog: a.inDialog }; })()",
+      "expect": { "isChip": true, "inPopover": false, "inDialog": false }
+    },
+    {
+      "name": "nonmodal-panel-stays-open",
+      "probe": "window.__a08t.popoverOpen()",
+      "expect": true
+    },
+    {
+      "name": "toolbar-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.toolbar button[data-menu-trigger=\"1\"]') !== null"
+    },
+    {
+      "name": "open-net-menu",
+      "probe": "(() => { const list=[...document.querySelectorAll('.toolbar button[data-menu-trigger=\"1\"]')]; const b=list[list.length-1]; if (b===undefined) return 'no-button'; b.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "menu-visible",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.menu .menu-item') !== null"
+    },
+    {
+      "name": "open-thought-types",
+      "probe": "(() => { const it=[...document.querySelectorAll('.menu .menu-item')].find((x)=>(x.textContent||'').includes('{{text:netMenuThoughtTypes}}')); if (!it) return 'no-item'; it.click(); return 'ok'; })()",
+      "expect": "ok"
+    },
+    {
+      "name": "catalogue-visible",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.dialog-box .ui-tree-row').length > 0"
+    },
+    {
+      "name": "open-type-row",
+      "probe": "window.__a08t.openTypeRow('Тип трансклюзии a08eea45')",
+      "expect": "ok"
+    },
+    {
+      "name": "type-dialog-stacked",
+      "timeout": 30000,
+      "waitFor": "document.querySelectorAll('.dialog-box').length === 2 && document.querySelector('.dialog-box .editor-top-row input') !== null"
+    },
+    {
+      "name": "expand-template-group",
+      "probe": "window.__a08t.expandGroups()"
+    },
+    {
+      "name": "template-field-built",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('.dialog-box .type-editor-template-field') !== null"
+    },
+    {
+      "name": "enter-template-edit",
+      "probe": "window.__a08t.enterEdit('.dialog-box .type-editor-template-field')",
+      "expect": "ok"
+    },
+    {
+      "name": "template-editor-mounted",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-box .type-editor-template-field.md-field--editing .cm-content') !== null"
+    },
+    {
+      "name": "template-chip-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-box .type-editor-template-field .md-field-area .transclusion-chip') !== null"
+    },
+    {
+      "name": "template-settle-before-chip",
+      "eval": "(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); return true; })()"
+    },
+    {
+      "name": "open-popover-modal",
+      "probe": "window.__a08t.clickChip('.dialog-box .type-editor-template-field .md-field-area')",
+      "expect": "ok"
+    },
+    {
+      "name": "popover-modal-open",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.transclusion-popover .transclusion-popover-input') !== null"
+    },
+    {
+      "name": "modal-sections-listed",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.transclusion-popover .transclusion-popover-row:not(.transclusion-popover-all)').length >= 2"
+    },
+    {
+      "name": "modal-active-before-click",
+      "probe": "window.__a08t.active()"
+    },
+    { "name": "modal-focus-search-click", "click": ".transclusion-popover .transclusion-popover-input" },
+    {
+      "name": "modal-focus-in-search",
+      "probe": "window.__a08t.active()"
+    },
+    {
+      "name": "modal-focus-in-search-exact",
+      "probe": "window.__a08t.focusedSearch()",
+      "expect": true
+    },
+    { "name": "modal-type-query", "text": "zzz" },
+    {
+      "name": "modal-query-filtered",
+      "probe": "({ value: window.__a08t.searchValue(), rows: window.__a08t.rowCount() })",
+      "expect": { "value": "zzz", "rows": 0 }
+    },
+    { "name": "modal-backspace-1", "key": "Backspace" },
+    { "name": "modal-backspace-2", "key": "Backspace" },
+    { "name": "modal-backspace-3", "key": "Backspace" },
+    {
+      "name": "modal-query-cleared",
+      "probe": "({ value: window.__a08t.searchValue(), rows: window.__a08t.rowCount() })",
+      "expect": { "value": "", "rows": 2 }
+    },
+    { "name": "modal-escape", "key": "Escape" },
+    {
+      "name": "modal-popover-esc-closed",
+      "probe": "({ open: window.__a08t.popoverOpen(), dialogs: window.__a08t.active().dialogCount })",
+      "expect": { "open": false, "dialogs": 2 }
+    },
+    {
+      "name": "reopen-popover-modal",
+      "probe": "window.__a08t.clickChip('.dialog-box .type-editor-template-field .md-field-area')",
+      "expect": "ok"
+    },
+    {
+      "name": "popover-modal-reopened",
+      "timeout": 15000,
+      "waitFor": "document.querySelector('.transclusion-popover .transclusion-popover-input') !== null"
+    },
+    {
+      "name": "modal-sections-relisted",
+      "timeout": 15000,
+      "waitFor": "document.querySelectorAll('.transclusion-popover .transclusion-popover-row:not(.transclusion-popover-all)').length >= 2"
+    },
+    {
+      "name": "modal-pick-section",
+      "probe": "window.__a08t.clickRow('Раздел Б')",
+      "expect": "ok"
+    },
+    {
+      "name": "modal-section-applied",
+      "timeout": 15000,
+      "waitFor": "String(window.__a08t.chipText('.dialog-box .type-editor-template-field .md-field-area') || '').includes('Раздел Б')"
+    },
+    {
+      "name": "modal-chip-text",
+      "probe": "window.__a08t.chipText('.dialog-box .type-editor-template-field .md-field-area')",
+      "expect": "Источник трансклюзии a08eea45 · Раздел Б"
+    },
+    {
+      "name": "modal-focus-after-pick",
+      "probe": "(() => { const a=window.__a08t.active(); return { isChip: a.isChip, inPopover: a.inPopover, inDialog: a.inDialog }; })()",
+      "expect": { "isChip": true, "inPopover": false, "inDialog": true }
+    },
+    {
+      "name": "modal-panel-stays-open",
+      "probe": "window.__a08t.popoverOpen()",
+      "expect": true
+    }
+  ]
+}
