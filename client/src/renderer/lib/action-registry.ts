@@ -1533,11 +1533,12 @@ const UI_KEYMAP_ACTIONS: ReadonlyArray<readonly [string, string, readonly string
       'canvas-nav',
       modifierChordVariants('Enter').filter((c) => !(c.includes('Ctrl+') || c.includes('Meta+'))),
     ],
-    // Канон перестановки в зоне — Alt+↑/↓ (требование b6d8edc7, ошибка
-    // 6c93e893, задача 921ddb1c): прежнее Ctrl+Shift+↑/↓ убрано без алиаса,
-    // горизонтальные стрелки перестановкой не заняты.
-    ['canvas.reorderPrev', 'canvas-nav', ['Alt+ArrowUp']],
-    ['canvas.reorderNext', 'canvas-nav', ['Alt+ArrowDown']],
+    // Канон перестановки в зоне — Alt+←/→ (требование b6d8edc7, решение
+    // заказчика 2026-12-10, задача 921ddb1c): на карте горизонтальные стрелки
+    // читаются как «влево/вправо»; прежнее Ctrl+Shift+↑/↓ и вертикальные
+    // Alt+↑/↓ убраны без алиаса.
+    ['canvas.reorderPrev', 'canvas-nav', ['Alt+ArrowLeft']],
+    ['canvas.reorderNext', 'canvas-nav', ['Alt+ArrowRight']],
     ['canvas.up', 'canvas-nav', ['ArrowUp']],
     ['canvas.down', 'canvas-nav', ['ArrowDown']],
     ['canvas.left', 'canvas-nav', ['ArrowLeft']],
