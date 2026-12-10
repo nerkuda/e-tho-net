@@ -8,10 +8,11 @@
  * aria-activedescendant. Таблицы Vaadin Grid — исключение стандарта (v3):
  * обёртка `lib/ui/table.ts` держит стоп как якорь возврата фокуса.
  *
- * Держат четыре правила:
+ * Держат пять правил:
  * 1. Реестр контейнеров {@link TAB_STOP_SURFACES} («файл → механика + маркер»):
  *    маркер механики обязан жить в файле (`targetOf:` / `aria-activedescendant` /
- *    `vaadinGridAdapter`); пропал маркер — механика одной остановки снята.
+ *    `vaadinGridAdapter` / `createTable<`); пропал маркер — механика одной
+ *    остановки снята.
  * 2. Литеральные Tab-стопы: строка `tabIndex = 0` /
  *    `setAttribute('tabindex', '0')` в файле контейнера допустима только там, где
  *    объявлена механизмом (`allowedStopLines`); у roving/activedescendant-
@@ -22,27 +23,35 @@
  * 4. Снятие навигации: у каждого roving-вызова `createListNav` (`targetOf:`)
  *    в файле есть вызов `destroy()` — иначе список переживёт закрытие или
  *    пересборку представления.
+ * 5. Контролы строк таблиц вне Tab (ревизия 3 требования 6136196f): в файлах
+ *    с флагом `rowControlsOutOfTab` каждая ссылка-кнопка строки
+ *    (`button(... 'link-btn')`) объявлена переменной с уникальным именем и
+ *    получает `tabIndex = -1` при создании — иначе light-DOM кнопка ячейки
+ *    возвращает таблице лишние Tab-стопы.
  *
  * Самопроверка (стандарт f36a5207). Логика сторожа — чистые функции; фикстурные
  * кейсы {@link SELF_CHECK_CASES} держат «должно краснить» и «должно быть чисто».
- * Три линии включения — {@link TAB_STOP_BASELINE}, `SELF_CHECK_BASELINE` и
- * `ROVING_LIST_NAV_BASELINE`: пустая линия — красный. У линии кейсов сверка
- * строгая (кейс и линия в одном файле), у линии контейнеров — включение (новый
- * контейнер линию не требует, но roving-строка без записи краснит третье
- * правило), у линии roving-вызовов — сверка данных «файл:переменная». Ветки
- * пустоты подаются отдельными кейсами с пустой линией и пустым фактическим
+ * Четыре линии включения — {@link TAB_STOP_BASELINE}, {@link SELF_CHECK_BASELINE},
+ * {@link ROVING_LIST_NAV_BASELINE} и {@link ROW_CONTROL_BASELINE}: пустая линия —
+ * красный. У линии кейсов сверка строгая (кейс и линия в одном файле), у линии
+ * контейнеров — включение (новый контейнер линию не требует, но roving-строка
+ * без записи краснит третье правило), у линии roving-вызовов — сверка данных
+ * «файл:переменная», у линии контролов строк — сверка данных «файл:переменная».
+ * Ветки пустоты подаются отдельными кейсами с пустой линией и пустым фактическим
  * набором: пустая линия контейнеров, пустой набор файлов, пустая линия без кейсов.
  *
  * Граница правила. Статически проверяется наличие механики и инвентарь
  * литеральных стопов, а не поведение: каретка/фокус/Enter доказываются тестами
  * по местам (`filter-tree-roving`, `layers-diff-roving`,
  * `property-manager-usage-roving`, `attachments-list-roving`,
- * `links-tab-roving`). Механизмы-реализации (`lib/ui/list.ts`,
+ * `links-tab-roving`, `admin-tab-order`). Механизмы-реализации (`lib/ui/list.ts`,
  * `lib/ui/current-element.ts`) вне реестра — они сами ставят стопы. Литеральный
  * стоп в тернарной форме (`tabIndex = условие ? 0 : -1`) правилом не виден — его
  * ставит механизм, а не разметка контейнера. aria-activedescendant-потребители,
  * которых задача не касалась (палитра команд, дерево `lib/ui`), в реестр не
- * входят — линия растёт по мере перевода поверхностей.
+ * входят — линия растёт по мере перевода поверхностей. Правило контролов строк
+ * узнаёт ссылку строки по классу `link-btn`: другой фокусируемый контрол ячейки
+ * статически не распознаётся — его поведение держит DOM-тест `admin-tab-order`.
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -60,7 +69,7 @@ const TAB_STOP_LITERAL = /\.tabIndex\s*=\s*0\b|\.setAttribute\(\s*['"]tabindex['
 const ROVING_TARGET = /targetOf:\s*\(/;
 
 /** Механика одной остановки Tab на контейнере. */
-type TabStopMechanic = 'roving' | 'activedescendant' | 'table-exception';
+type TabStopMechanic = 'roving' | 'activedescendant' | 'table-exception' | 'facade-table';
 
 /** Контейнер с механикой одной остановки: что, где и чем доказано статически. */
 interface TabStopSurface {
@@ -79,6 +88,12 @@ interface TabStopSurface {
   allowedStopLines?: readonly RegExp[];
   /** Объявленный стоп механизма обязан остаться в файле. */
   requiresStopLine?: boolean;
+  /**
+   * Внутренние light-DOM контролы строк таблицы (кнопки строк, создаваемые
+   * хелпером `button(...)`) обязаны выводиться из Tab: `tabIndex = -1` при
+   * создании (требование 6136196f, ревизия 3).
+   */
+  rowControlsOutOfTab?: boolean;
 }
 
 /**
@@ -87,6 +102,16 @@ interface TabStopSurface {
  * механики или стопа краснит сверку.
  */
 const TAB_STOP_SURFACES: readonly TabStopSurface[] = [
+  {
+    file: 'admin/admin.ts',
+    container: 'таблицы вкладок админ-панели',
+    mechanic: 'facade-table',
+    marker: /createTable</,
+    // Ссылки ячейки «Действия» — единственные light-DOM Tab-стопы строк
+    // таблиц фасада (круг 3А задачи 9ccc567b): операции строки доступны из
+    // меню строки (Shift+F10) и тулбара над списком по текущей строке.
+    rowControlsOutOfTab: true,
+  },
   {
     file: 'editor/attachments.ts',
     container: 'список вложений',
@@ -167,6 +192,7 @@ const TAB_STOP_SURFACES: readonly TabStopSurface[] = [
  * пуста. Добавление контейнера линию не требует — проверка на включение.
  */
 const TAB_STOP_BASELINE = [
+  'admin/admin.ts',
   'editor/attachments.ts',
   'editor/links-tab.ts',
   'editor/properties.ts',
@@ -196,6 +222,21 @@ const ROVING_LIST_NAV_BASELINE: readonly string[] = [
   'screens/property-manager.ts:nav',
   'screens/property-manager.ts:usageNav',
   'screens/type-manager.ts:ownNav',
+];
+
+/**
+ * Перепись внутренних контролов строк таблиц (правило «вне Tab», ревизия 3
+ * требования 6136196f): пары «файл:переменная». Строка линии — данные, а не
+ * счётчик: новый контрол входит осознанно, исчезнувший или переименованный
+ * краснит сверку, значит сканер молча не сокращается. Имена переменных в файле
+ * уникальны — иначе `tabIndex = -1` не привязать к конкретной кнопке (правило
+ * сторожа проверяет повторы).
+ */
+const ROW_CONTROL_BASELINE: readonly string[] = [
+  'admin/admin.ts:networkRemoveBtn',
+  'admin/admin.ts:userKeyBtn',
+  'admin/admin.ts:userRemoveBtn',
+  'admin/admin.ts:userToggleBtn',
 ];
 
 /** Сверка механики: маркер каждой строки реестра обязан жить в файле. */
@@ -387,6 +428,94 @@ function listNavDestroyViolations(texts: ReadonlyMap<string, string>): string[] 
   return out.sort();
 }
 
+/** Внутренний контрол строки таблицы: `const name = button(` с классом `link-btn`. */
+interface RowControlCreation {
+  /** Имя переменной; `?` — создание без привязки (вывод из Tab не привязать). */
+  variable: string;
+  line: number;
+}
+
+/** Прикладной класс ссылки-кнопки строки (словарь `guard-ui-buttons`). */
+const ROW_CONTROL_CLASS = /['"]link-btn['"]/;
+
+/**
+ * Кнопки-контролы строк: вызовы `button(...)` с классом `link-btn`. Хелпер
+ * `button` из `lib/dom.ts` — единственный способ создать ссылку-контрол
+ * строки; переменная обязательна, иначе `tabIndex = -1` не привязать к
+ * конкретной кнопке.
+ */
+function rowControlCreations(source: string): RowControlCreation[] {
+  const out: RowControlCreation[] = [];
+  const call = /(?<![\w$.])button\s*\(/g;
+  for (let match = call.exec(source); match !== null; match = call.exec(source)) {
+    const open = source.indexOf('(', match.index + 'button'.length);
+    const args = balancedCallText(source, open);
+    if (!ROW_CONTROL_CLASS.test(args)) continue;
+    const lineStart = source.lastIndexOf('\n', match.index) + 1;
+    const head = source.slice(lineStart, match.index);
+    const declared = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*$/.exec(head);
+    out.push({
+      variable: declared?.[1] ?? '?',
+      line: source.slice(0, match.index).split('\n').length,
+    });
+  }
+  return out;
+}
+
+/**
+ * Правило «внутренние фокусируемые контролы строк таблиц — вне Tab»
+ * (требование 6136196f, ревизия 3, круг 3А задачи 9ccc567b): каждая
+ * ссылка-кнопка ячейки строки объявлена переменной и получает
+ * `tabIndex = -1` при создании. Проверяются только файлы-контейнеры с
+ * флагом {@link TabStopSurface.rowControlsOutOfTab}. Имена переменных в файле
+ * обязаны быть уникальны: привязка `имя.tabIndex = -1` к одной из двух
+ * одноимённых кнопок статически неразличима (граница правила).
+ */
+function rowControlOutOfTabViolations(
+  surfaces: readonly TabStopSurface[],
+  texts: ReadonlyMap<string, string>,
+): string[] {
+  if (surfaces.length === 0) {
+    return ['линия TAB_STOP_SURFACES пуста — контролы строк таблиц не проверены'];
+  }
+  if (texts.size === 0) {
+    return ['фактический набор файлов пуст — контролы строк таблиц не проверены'];
+  }
+  const out: string[] = [];
+  for (const surface of surfaces) {
+    if (surface.rowControlsOutOfTab !== true) continue;
+    const text = texts.get(surface.file);
+    if (text === undefined) continue; // отсутствие файла краснит сверка механики
+    const seen = new Set<string>();
+    for (const creation of rowControlCreations(text)) {
+      if (creation.variable === '?') {
+        out.push(
+          `${surface.file}:${creation.line}: контрол строки создан без переменной — ` +
+            'форма `const name = button(...)` и `name.tabIndex = -1` обязательны',
+        );
+        continue;
+      }
+      if (seen.has(creation.variable)) {
+        out.push(
+          `${surface.file}: имя переменной контрола строки «${creation.variable}» повторяется — ` +
+            'привязка `tabIndex = -1` к конкретной кнопке неразличима',
+        );
+        continue;
+      }
+      seen.add(creation.variable);
+      const escaped = creation.variable.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const outOfTab = new RegExp(`(?<![\\w$.])${escaped}\\.tabIndex\\s*=\\s*-1\\s*;`);
+      if (!outOfTab.test(text)) {
+        out.push(
+          `${surface.file}: ${creation.variable} не выведен из Tab — нет ` +
+            `\`${creation.variable}.tabIndex = -1\` (контрол строки таблицы)`,
+        );
+      }
+    }
+  }
+  return out;
+}
+
 /** Линия роста реестра контейнеров: строка линии обязана остаться в реестре. */
 function growthViolations(
   baseline: readonly string[],
@@ -487,6 +616,14 @@ const FIXTURE_RESIZER: TabStopSurface = {
   allowedStopLines: [/splitter\.setAttribute\('tabindex', '0'\)/],
 };
 
+const FIXTURE_ROW_CONTROLS: TabStopSurface = {
+  file: 'fixture-admin.ts',
+  container: 'фикстурная таблица с контролами строк',
+  mechanic: 'facade-table',
+  marker: /createTable</,
+  rowControlsOutOfTab: true,
+};
+
 /**
  * Самопроверка логики: каждый кейс гоняет чистые функции на фикстуре. Кейсы
  * «red» держат маркер механики, отсутствующий файл, литеральные стопы (вне
@@ -582,6 +719,52 @@ const SELF_CHECK_CASES: TabStopSelfCheckCase[] = [
     violations: growthViolations(['fixture-ghost.ts'], [FIXTURE_ROVING]),
   },
   {
+    name: 'контрол строки: tabIndex = -1 снят',
+    expected: 'red',
+    violations: rowControlOutOfTabViolations(
+      [FIXTURE_ROW_CONTROLS],
+      textsOf({
+        'fixture-admin.ts': "const removeBtn = button('Удалить', fn, 'link-btn');\n",
+      }),
+    ),
+  },
+  {
+    name: 'контрол строки: кнопка без переменной',
+    expected: 'red',
+    violations: rowControlOutOfTabViolations(
+      [FIXTURE_ROW_CONTROLS],
+      textsOf({
+        'fixture-admin.ts': "row.append(button('Удалить', fn, 'link-btn'));\n",
+      }),
+    ),
+  },
+  {
+    name: 'контрол строки: имя переменной повторяется',
+    expected: 'red',
+    violations: rowControlOutOfTabViolations(
+      [FIXTURE_ROW_CONTROLS],
+      textsOf({
+        'fixture-admin.ts':
+          "const removeBtn = button('Удалить', fn, 'link-btn');\nremoveBtn.tabIndex = -1;\n" +
+          "const removeBtn2 = button('Удалить', fn2, 'link-btn');\nremoveBtn2.tabIndex = -1;\n" +
+          "function again() { const removeBtn = button('Ещё', fn3, 'link-btn'); removeBtn.tabIndex = -1; }\n",
+      }),
+    ),
+  },
+  {
+    name: 'контрол строки: пустой фактический набор',
+    expected: 'red',
+    violations: rowControlOutOfTabViolations([FIXTURE_ROW_CONTROLS], new Map()),
+  },
+  {
+    name: 'контрол строки: пустая линия контейнеров',
+    expected: 'red',
+    violations: rowControlOutOfTabViolations(
+      [],
+      textsOf({ 'fixture-admin.ts': "const removeBtn = button('Удалить', fn, 'link-btn');\n" }),
+    ),
+  },
+  {
     name: 'линия: пустая линия',
     expected: 'red',
     violations: caseLineViolations('FIXTURE_LINE', [], [{ name: 'fixture-a' }]),
@@ -663,6 +846,25 @@ const SELF_CHECK_CASES: TabStopSelfCheckCase[] = [
     violations: growthViolations(['fixture-roving.ts'], [FIXTURE_ROVING]),
   },
   {
+    name: 'контрол строки: выведен из Tab',
+    expected: 'clean',
+    violations: rowControlOutOfTabViolations(
+      [FIXTURE_ROW_CONTROLS],
+      textsOf({
+        'fixture-admin.ts':
+          "createTable<Row>({});\nconst removeBtn = button('Удалить', fn, 'link-btn');\nremoveBtn.tabIndex = -1;\n",
+      }),
+    ),
+  },
+  {
+    name: 'контрол строки: обычная кнопка не считается',
+    expected: 'clean',
+    violations: rowControlOutOfTabViolations(
+      [FIXTURE_ROW_CONTROLS],
+      textsOf({ 'fixture-admin.ts': "const plain = button('ОК', fn);\n" }),
+    ),
+  },
+  {
     name: 'линия: согласована с кейсами',
     expected: 'clean',
     violations: caseLineViolations('FIXTURE_LINE', ['fixture-a'], [{ name: 'fixture-a' }]),
@@ -703,6 +905,11 @@ const SELF_CHECK_BASELINE = [
   'destroy: roving-список без снятия навигации',
   'рост: пустая линия',
   'рост: строка линии снята из перечня',
+  'контрол строки: tabIndex = -1 снят',
+  'контрол строки: кнопка без переменной',
+  'контрол строки: имя переменной повторяется',
+  'контрол строки: пустой фактический набор',
+  'контрол строки: пустая линия контейнеров',
   'линия: пустая линия',
   'линия: расхождение линии и кейсов',
   'линия: пустая линия без кейсов',
@@ -714,6 +921,8 @@ const SELF_CHECK_BASELINE = [
   'стоп: ручка-разделитель не нарушает',
   'вне линии: все roving-строки в линии',
   'рост: линия включена полностью',
+  'контрол строки: выведен из Tab',
+  'контрол строки: обычная кнопка не считается',
   'линия: согласована с кейсами',
   'destroy: roving-список снимает навигацию',
   'destroy: не-roving-список без destroy — не нарушение',
@@ -773,6 +982,39 @@ describe('одна остановка Tab на контейнерах: меха�
       'roving-список живёт до закрытия/пересборки представления: без `destroy()` ' +
         'остаются документный клик-слушатель и контекст клавиатуры ' +
         `(замечание верификатора круга 2):\n${found.join('\n')}`,
+    );
+  });
+
+  it('контролы строк таблиц выведены из Tab (круг 3А, ревизия 3)', () => {
+    const texts = rendererTexts();
+    // Перепись сканера — только по файлам-контейнерам с правилом контролов
+    // строк: `link-btn` в остальных файлах строкой таблицы не является.
+    const registered = TAB_STOP_SURFACES.filter(
+      (surface) => surface.rowControlsOutOfTab === true,
+    );
+    const calls = registered
+      .flatMap((surface) =>
+        rowControlCreations(texts.get(surface.file) ?? '').map(
+          (creation) => `${surface.file}:${creation.variable}`,
+        ),
+      )
+      .sort();
+    assert.ok(
+      ROW_CONTROL_BASELINE.length > 0,
+      'линия ROW_CONTROL_BASELINE пуста — перепись контролов строк не сокращается до нуля',
+    );
+    assert.deepEqual(
+      calls,
+      [...ROW_CONTROL_BASELINE].sort(),
+      'перепись контролов строк разошлась со сканером: новый контрол строки ' +
+        'добавляется вместе с `tabIndex = -1` и строкой линии (сканер не должен молчать)',
+    );
+    const found = rowControlOutOfTabViolations(TAB_STOP_SURFACES, texts);
+    assert.deepEqual(
+      found,
+      [],
+      'внутренний контрол строки таблицы остался в Tab-обходе ' +
+        `(требование 6136196f, ревизия 3):\n${found.join('\n')}`,
     );
   });
 
