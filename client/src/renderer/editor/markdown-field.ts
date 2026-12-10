@@ -67,7 +67,8 @@ import {
   buildCommentMenuItems,
   buildCommentToolbar,
   buildCommentViewMenuItems,
-  commentCommandState,
+  COMMENT_VIEW_WRITE_COMMANDS,
+  commentViewMenuDisabled,
   createCommentModeActions,
   enterCommentEdit,
   pushCommentCommandHost,
@@ -2469,15 +2470,16 @@ export function createMarkdownField(opts: {
 
   /**
    * Контекстное меню ПРОСМОТРА (0.17.2, задача `c410ab3c`): по правому клику
-   * на непустом выделении — «Создать мысль из выделенного», «Копировать»,
-   * «Копировать как текст» без входа в правку. Меню собирает общий словарь
-   * (`buildCommentViewMenuItems`), выделение не снимается (`guardMenuFocus`),
-   * сочетания пунктам не подписываются (в просмотре они не действуют). Без
-   * непустого выделения, вне поля, в пробельном выделении, в тексте вложенной
-   * трансклюзии и в тексте ВЕРХНЕУРОВНЕВОЙ трансклюзии (диапазон схлопывается
-   * в позицию её ссылки) остаётся нативное меню: исходного markdown-среза для
-   * такого выделения нет (решение 6 постановки — нативное копирование
-   * остаётся).
+   * на непустом выделении — три команды создания мыслей («Создать мысль из
+   * раздела», «Создать мысль из выделенного», «Разделить выделение на мысли»;
+   * паритет с меню правки, круг 2) и копирование, без входа в правку. Меню
+   * собирает общий словарь (`buildCommentViewMenuItems`), выделение не
+   * снимается (`guardMenuFocus`), сочетания пунктам не подписываются (в
+   * просмотре они не действуют). Без непустого выделения, вне поля, в
+   * пробельном выделении, в тексте вложенной трансклюзии и в тексте
+   * ВЕРХНЕУРОВНЕВОЙ трансклюзии (диапазон схлопывается в позицию её ссылки)
+   * остаётся нативное меню: исходного markdown-среза для такого выделения нет
+   * (решение 6 постановки — нативное копирование остаётся).
    */
   view.addEventListener('contextmenu', (event) => {
     if (editing || opts.commentContext === undefined) return;
@@ -2486,21 +2488,17 @@ export function createMarkdownField(opts: {
     if (range === null || range.from === range.to) return;
     const snapshot: MdEditorSnapshot = { text: currentMd, from: range.from, to: range.to };
     // Порт записи владельца — условие доступности создания: чужие блокировки
-    // (`beforeEdit`) действуют и на запись из просмотра, причина — тот же
+    // (`beforeEdit`) действуют на все три команды записи, причина — тот же
     // тост, что у входа в правку (ошибка 132c80bd).
     const canCreate = cc.saveBodyMd !== undefined;
     const blocked = canCreate && opts.beforeEdit !== undefined && !opts.beforeEdit();
-    const disabled = new Set<string>();
-    if (!canCreate || blocked) disabled.add('comment.createFromSelection');
-    for (const id of ['comment.createFromSelection', 'comment.copy', 'comment.copyAsText']) {
-      if (commentCommandState(id, snapshot).disabled === true) disabled.add(id);
-    }
+    const disabled = commentViewMenuDisabled(snapshot, { canWrite: canCreate, blocked });
     /** Исполняет команду тем же телом, что в правке, — через хост-снимок. */
     const run = (command: string): void => {
       // Кэш захватов мог измениться, пока меню было открыто: перед записью
       // проверяем блокировку ещё раз (причина — тост `beforeEdit`).
       if (
-        command === 'comment.createFromSelection' &&
+        COMMENT_VIEW_WRITE_COMMANDS.has(command) &&
         canCreate &&
         opts.beforeEdit !== undefined &&
         !opts.beforeEdit()
@@ -2537,7 +2535,9 @@ export function createMarkdownField(opts: {
     };
     const items = buildCommentViewMenuItems(
       {
+        'comment.createFromSection': () => run('comment.createFromSection'),
         'comment.createFromSelection': () => run('comment.createFromSelection'),
+        'comment.split': () => run('comment.split'),
         'comment.copy': () => run('comment.copy'),
         'comment.copyAsText': () => run('comment.copyAsText'),
       },

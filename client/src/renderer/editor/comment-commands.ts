@@ -679,13 +679,58 @@ export function buildTransclusionMenuItems(
  * `c410ab3c`): действия с ГОТОВЫМ текстом над непустым выделением без входа в
  * правку. Форматирование, вырезать/вставить, отмена и сохранение сюда не
  * входят: они меняют текст и живут только в правке (требование `6f8575a5`).
- * Порядок — как в карточке заказчика: создание мысли, затем копирование.
+ *
+ * Круг 2 (расширение 2026-12-10, замечание заказчика): все ТРИ команды
+ * создания мыслей доступны в просмотре — «Создать мысль из раздела», «Создать
+ * мысль из выделенного», «Разделить выделение на мысли» (паритет с меню
+ * правки над выделением, относительный порядок трёх команд — как в
+ * `COMMENT_MENU_LAYOUT`). Копирование идёт после блока создания — принятый
+ * порядок круга 1 («создание мысли, затем копирование»).
  */
 export const COMMENT_VIEW_MENU_LAYOUT: readonly string[] = Object.freeze([
+  'comment.createFromSection',
   'comment.createFromSelection',
+  'comment.split',
   'comment.copy',
   'comment.copyAsText',
 ]);
+
+/**
+ * Команды меню ПРОСМОТРА, которые ПИШУТ текст (`body_md`): три команды
+ * создания мыслей. Копирование ничего не пишет. Множество — условие гейта
+ * записи: чужая блокировка (`beforeEdit`) и отсутствие порта записи делают
+ * ровно эти пункты недоступными (ошибка `132c80bd`), а перед исполнением
+ * блокировка проверяется ещё раз.
+ */
+export const COMMENT_VIEW_WRITE_COMMANDS: ReadonlySet<string> = new Set([
+  'comment.createFromSection',
+  'comment.createFromSelection',
+  'comment.split',
+]);
+
+/**
+ * Множество недоступных команд меню ПРОСМОТРА по снимку выделения и
+ * доступности записи. `canWrite: false` — у владельца комментария нет порта
+ * записи `body_md`; `blocked: true` — чужой захват (`beforeEdit` вернул
+ * `false`). Оба условия касаются только команд записи; копирование остаётся
+ * доступным (чтение не блокируется, ADR 705fb6d3). Вдобавок учитывается
+ * состояние команды по снимку (`planSelectionCommand` и родственные): пустое
+ * или непереводимое выделение, отсутствие единиц разбора для «разделения»,
+ * позиция вне раздела для «из раздела».
+ */
+export function commentViewMenuDisabled(
+  snapshot: MdEditorSnapshot,
+  availability: { canWrite: boolean; blocked: boolean },
+): ReadonlySet<string> {
+  const disabled = new Set<string>();
+  for (const id of COMMENT_VIEW_MENU_LAYOUT) {
+    if (COMMENT_VIEW_WRITE_COMMANDS.has(id) && (!availability.canWrite || availability.blocked)) {
+      disabled.add(id);
+    }
+    if (commentCommandState(id, snapshot).disabled === true) disabled.add(id);
+  }
+  return disabled;
+}
 
 /**
  * Собирает пункты меню ПРОСМОТРА на общем словаре (`lib/menu.ts` и
