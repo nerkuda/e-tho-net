@@ -721,16 +721,38 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
 }
 
 /**
- * Подсказка шарика: имя свойства, число мыслей и число связей. У свёрнутого
- * шарика число мыслей — фактически скрываемые (R2, be3371e9/618c8c1d).
+ * Число в свёрнутом шарике — живые связи его свойства (решение заказчика
+ * 10.12.2026), а не число скрываемых мыслей: если все мысли шарика видны через
+ * другие развёрнутые строки, старый счётчик показывал 0 при живых связях.
+ * Ноль невозможен по построению — шарик существует только при 2+ живых связях.
+ */
+export function ballBadgeCount(group: MiniGraphGroup): number {
+  return group.liveLinks;
+}
+
+/**
+ * Ребро-узел «центр ↔ шарик» свёрнутой группы: направление стрелки
+ * детерминировано стороной свойства. `out` — центр → шарик (стрелка на
+ * шарике), `in` — шарик → центр (стрелка у центра). `null` — группы-узла нет
+ * (шарик развёрнут, строка одиночная или структурная): её рёбра — линии.
+ */
+export function collapsedBallEdge(group: MiniGraphGroup): { fromCenter: boolean } | null {
+  if (group.kind !== 'ball' || !group.collapsed) return null;
+  return { fromCenter: group.direction === 'out' };
+}
+
+/**
+ * Подсказка шарика: имя свойства, число мыслей группы и число живых связей.
+ * Число связей совпадает с числом на бейдже (`ballBadgeCount`); число скрытых
+ * мыслей — дело счётчика шапки «Скрыто мыслей» (уникальные мысли).
  * Текст берётся в момент рендера (как и остальные подписи модели).
  */
 export function ballTooltip(group: MiniGraphGroup): string {
-  const thoughts =
-    group.kind === 'ball' && group.collapsed
-      ? group.hiddenThoughtIds.length
-      : group.thoughtIds.length;
-  return t('miniGraph.ballTooltip', [group.label, thoughts, group.links.length]);
+  return t('miniGraph.ballTooltip', [
+    group.label,
+    group.thoughtIds.length,
+    group.liveLinks,
+  ]);
 }
 
 /** Строка шапки: текст и понятное объяснение во всплывающей подсказке. */

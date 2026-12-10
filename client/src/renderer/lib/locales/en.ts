@@ -3430,7 +3430,7 @@ export const en = {
   'miniGraph.hiddenThoughtsTooltip':
     'Unique thoughts hidden by collapsed balls. A thought visible through another expanded property or as a structural neighbour is not hidden and is not counted; one thought in two collapsed balls counts once. Expand a ball to see its thoughts.',
   'miniGraph.ballTooltip':
-    'Ball “%1”: %2 thoughts, %3 links. Click to collapse or expand.',
+    'Ball “%1”: %2 thoughts, %3 live links. Click to collapse or expand.',
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     'Wheel zooms, left button on empty space pans, nodes can be dragged. Hover a link to see its type and highlight. Ctrl+hover for preview.',
   'miniGraph.openLabel.openEditor': 'Open in editor',

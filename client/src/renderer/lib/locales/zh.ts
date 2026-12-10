@@ -2097,7 +2097,7 @@ export const zh = {
   'miniGraph.hiddenThoughts': '已隐藏想法：%1',
   'miniGraph.hiddenThoughtsTooltip':
     '被折叠球隐藏的唯一想法。通过其他展开属性或作为结构邻居可见的想法不会被隐藏，也不计入此数；同一想法在两个折叠球中只计一次。展开球即可查看其想法。',
-  'miniGraph.ballTooltip': '球「%1」：想法 %2 个，链接 %3 条。点击可折叠或展开。',
+  'miniGraph.ballTooltip': '球「%1」：想法 %2 个，有效链接 %3 条。点击可折叠或展开。',
   'miniGraph.kolesoZumLevayaKnopkaPustomuMestu':
     '滚轮缩放，左键点击空白处平移，节点可拖动。悬停链接可查看类型和高亮。Ctrl+悬停预览。',
   'miniGraph.openLabel.openEditor': '在编辑器中打开',

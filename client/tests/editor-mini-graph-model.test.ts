@@ -23,8 +23,10 @@ import {
   TRASHED_EDGE_DASH,
   untypedLinkLabel,
   assignEdgeLanes,
+  ballBadgeCount,
   ballTooltip,
   buildMiniGraphModel,
+  collapsedBallEdge,
   collectAllPages,
   edgeTooltip,
   edgeTypeName,
@@ -627,7 +629,7 @@ describe('mini-graph-model — шарики по строкам свойств �
     assert.equal(model.lines.length, 2, 'входящая строка + fallback-линия');
   });
 
-  it('подсказка шарика: имя, число мыслей и число связей; у свёрнутого — скрытых', () => {
+  it('подсказка шарика: имя, число мыслей и число живых связей', () => {
     const links = [
       ...outgoing(2, type.id, 't', 'X'),
       link({ id: 't2', source_id: CENTER, target_id: OTHER, type_id: type.id }),
@@ -636,7 +638,7 @@ describe('mini-graph-model — шарики по строкам свойств �
     const expanded = build({ properties: rows, links, linkTypes: [type] });
     assert.equal(
       ballTooltip(expanded.balls[0]!),
-      'Шарик «Связи»: мыслей — 2, связей — 3. Нажмите, чтобы свернуть или развернуть.',
+      'Шарик «Связи»: мыслей — 2, живых связей — 3. Нажмите, чтобы свернуть или развернуть.',
     );
     const collapsed = build({
       properties: rows,
@@ -646,14 +648,14 @@ describe('mini-graph-model — шарики по строкам свойств �
     });
     assert.equal(
       ballTooltip(collapsed.balls[0]!),
-      'Шарик «Связи»: мыслей — 2, связей — 3. Нажмите, чтобы свернуть или развернуть.',
+      'Шарик «Связи»: мыслей — 2, живых связей — 3. Нажмите, чтобы свернуть или развернуть.',
     );
   });
 
-  it('подсказка свёрнутого шарика показывает скрытых, а не всех (частично видимая мысль)', () => {
+  it('подсказка шарика стабильна: число мыслей группы и живых связей не зависят от видимости', () => {
     // Свёрнутый C содержит X и OTHER, но X видна через развёрнутый E.
-    // Ветка `hiddenThoughtIds` даёт «мыслей — 1», ветка `thoughtIds` — «2»:
-    // тест различает их, а не сверяет одинаковое число.
+    // Подсказка называет мысли ШАРИКА (2) и его живые связи (2), а не число
+    // скрытых: число на бейдже — живые связи (решение 10.12.2026).
     const cLinks = [
       link({ id: 'pc1', source_id: CENTER, target_id: 'X', type_id: type.id }),
       link({ id: 'pc2', source_id: CENTER, target_id: OTHER, type_id: type.id }),
@@ -676,13 +678,127 @@ describe('mini-graph-model — шарики по строкам свойств �
     assert.deepEqual(ball.hiddenThoughtIds, [OTHER], 'X видна через развёрнутый E');
     assert.equal(
       ballTooltip(ball),
-      'Шарик «C»: мыслей — 1, связей — 2. Нажмите, чтобы свернуть или развернуть.',
-      'подсказка свёрнутого шарика считает скрытых, а не всех',
+      'Шарик «C»: мыслей — 2, живых связей — 2. Нажмите, чтобы свернуть или развернуть.',
+      'подсказка называет мысли шарика и живые связи, а не скрытых',
     );
-    assert.notEqual(
-      ballTooltip(ball),
-      'Шарик «C»: мыслей — 2, связей — 2. Нажмите, чтобы свернуть или развернуть.',
-      'ветка thoughtIds не маскирует ветку hiddenThoughtIds',
+    assert.equal(ballBadgeCount(ball), 2, 'бейдж считает живые связи свойства');
+  });
+
+  it('число в свёрнутом шарике — живые связи, а не скрытые мысли (решение 10.12.2026)', () => {
+    // Обе мысли шарика C видны ещё и структурной строкой «Потомки»:
+    // hiddenThoughtIds пуст — прежний бейдж показал бы 0 при живых связях.
+    const ballLinks = [
+      link({ id: 'bl1', source_id: CENTER, target_id: 'X', type_id: type.id }),
+      link({ id: 'bl2', source_id: CENTER, target_id: OTHER, type_id: type.id }),
+    ];
+    const structural = [
+      link({ id: 'st1', source_id: CENTER, target_id: 'X', type_id: null }),
+      link({ id: 'st2', source_id: CENTER, target_id: OTHER, type_id: null }),
+    ];
+    const visibleElsewhere = build({
+      properties: [
+        propRow({
+          property_id: 'p-c',
+          property_name: 'C',
+          link_type_id: type.id,
+          link_ids: ballLinks.map((l) => l.id),
+        }),
+        propRow({
+          property_id: 'p-children',
+          property_name: 'Потомки',
+          link_type_id: null,
+          link_ids: structural.map((l) => l.id),
+        }),
+      ],
+      links: [...ballLinks, ...structural],
+      linkTypes: [type],
+      collapsed: new Set(['p-c|out']),
+    });
+    const ball = visibleElsewhere.balls[0]!;
+    assert.deepEqual(ball.hiddenThoughtIds, [], 'обе мысли видны структурной строкой');
+    assert.equal(ball.liveLinks, 2);
+    assert.equal(ballBadgeCount(ball), 2, 'бейдж 2 при нуле скрытых мыслей — баг «0» закрыт');
+
+    // Помеченное на удаление ребро на графе есть (метка корзины), но живым
+    // не считается: бейдж и подсказка называют 2, а не 3.
+    const trashed = link({
+      id: 'bl-trash',
+      source_id: CENTER,
+      target_id: THIRD,
+      type_id: type.id,
+      marked_for_deletion: true,
+    });
+    const withTrash = build({
+      properties: [
+        propRow({
+          property_id: 'p-c',
+          property_name: 'C',
+          link_type_id: type.id,
+          link_ids: ballLinks.map((l) => l.id),
+        }),
+      ],
+      links: [...ballLinks, trashed],
+      linkTypes: [type],
+      collapsed: new Set(['p-c|out']),
+    });
+    const withTrashBall = withTrash.balls[0]!;
+    assert.equal(withTrashBall.links.length, 3, 'ребро из корзины остаётся в группе');
+    assert.equal(withTrashBall.liveLinks, 2);
+    assert.equal(ballBadgeCount(withTrashBall), 2, 'ребро в корзине не входит в число на шарике');
+    assert.equal(
+      ballTooltip(withTrashBall),
+      'Шарик «C»: мыслей — 3, живых связей — 2. Нажмите, чтобы свернуть или развернуть.',
+      'подсказка называет те же живые связи, что и бейдж',
+    );
+  });
+
+  it('ребро-узел «центр ↔ шарик»: направление по стороне свойства, у развёрнутого — null', () => {
+    const outLinks = outgoing(2);
+    const out = build({
+      properties: [
+        propRow({ property_id: 'p-out', link_type_id: type.id, link_ids: outLinks.map((l) => l.id) }),
+      ],
+      links: outLinks,
+      linkTypes: [type],
+    });
+    assert.equal(collapsedBallEdge(out.balls[0]!), null, 'развёрнутый шарик линий не прячет');
+    assert.deepEqual(
+      collapsedBallEdge({ ...out.balls[0]!, collapsed: true }),
+      { fromCenter: true },
+      'сторона out — стрелка на шарике (центр → шарик)',
+    );
+
+    const inLinks = incoming(2);
+    const incomingModel = build({
+      properties: [
+        propRow({
+          property_id: 'p-in',
+          direction: 'in',
+          link_type_id: type.id,
+          link_ids: inLinks.map((l) => l.id),
+        }),
+      ],
+      links: inLinks,
+      linkTypes: [type],
+    });
+    assert.deepEqual(
+      collapsedBallEdge({ ...incomingModel.balls[0]!, collapsed: true }),
+      { fromCenter: false },
+      'сторона in — стрелка у центра (шарик → центр)',
+    );
+
+    const singleLinks = outgoing(1, type.id, 'single');
+    const single = build({
+      properties: [
+        propRow({ property_id: 'p-one', link_type_id: type.id, link_ids: ['single0'] }),
+      ],
+      links: singleLinks,
+      linkTypes: [type],
+    });
+    assert.equal(
+      collapsedBallEdge({ ...single.groups[0]!, collapsed: true }),
+      null,
+      'одиночная строка — линия, а не ребро-узел',
     );
   });
 
