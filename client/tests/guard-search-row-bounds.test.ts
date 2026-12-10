@@ -26,13 +26,23 @@
  *     закрывающий клик — `isSearchPanelVisible()` + `hidePanel()` по
  *     `pointerup` с подавлением следующего `click`;
  *  6. клавиатура холста (`canvas/kbd-nav.ts`) не перехватывает `mousedown`,
- *     `focusin` и вход F6 внутри `.search-row`/`.search-panel`.
+ *     `focusin` и вход F6 внутри `.search-row`/`.search-panel`;
+ *  7. крестик очистки — КНОПОЧНОГО вида (круг 2 задачи 5e4b3ddb: заказчик
+ *     после GUI-проверки просил рамку и вертикальное центрирование, прозрачный
+ *     «✕» у верхнего края читался как символ): рамка
+ *     `1px solid var(--border-strong)` на фоне `var(--surface)`, акцентная
+ *     рамка на hover и центрирование `top: 50%` + `transform: translateY(-50%)`.
+ *     Вид задан прикладным правилом строки по существующим классам
+ *     дизайн-системы; общий вид «✕» фасада `wrapClearable` (`field.css`) для
+ *     полей редактора и фильтров не меняется.
  *
  * SAM-проверка: фикстуры с прежним `right: 10%` (одиночным и каскадным дублем),
  * с поломанными width/flex-правилами поля (поле растянуто, longhand-перекрытие
  * `flex-*`, ширина не `max(50ch, 30%)`, поле не заполняет обёртку, правила нет)
- * обязаны краснеть — блоки «мутация»; сторож входит в обычный прогон
- * `npm -w @etn/client test`.
+ * и с поломанным видом крестика (рамка убрана или не тем токеном, фон
+ * прозрачный, верхняя привязка вернулась — в том числе каскадным дублем,
+ * центрирование снято, hover без акцента) обязаны краснеть — блоки «мутация»;
+ * сторож входит в обычный прогон `npm -w @etn/client test`.
  */
 
 import assert from 'node:assert/strict';
@@ -149,6 +159,45 @@ function fieldWidthViolations(css: string): string[] {
   return out;
 }
 
+/**
+ * Нарушения кнопочного вида крестика очистки в строке поиска (круг 2 задачи
+ * 5e4b3ddb). Заказчик после GUI-проверки просил рамку в обычном и hover-
+ * состоянии и вертикальное центрирование: прозрачный «✕» у верхнего края
+ * читался как символ, а не контрол. Вид задан прикладным правилом строки по
+ * существующим классам дизайн-системы (готового кнопочного варианта у фасада
+ * `wrapClearable` нет, общий вид «✕» полей редактора и фильтров не меняется):
+ * рамка `1px solid var(--border-strong)` на фоне `var(--surface)` (роль
+ * secondary словаря кнопок), акцентная рамка на hover (как у
+ * `.ui-btn--icon:hover`), центрирование `top: 50%` +
+ * `transform: translateY(-50%)`. Проверка по каскаду: дубль правила ниже по
+ * файлу, вернувший верхнюю привязку или убравший рамку, обязан краснеть.
+ */
+function clearButtonLookViolations(css: string): string[] {
+  const out: string[] = [];
+  const bodies = ruleBodies(css, '.search-row .ui-clearable-btn').map(norm);
+  if (bodies.length === 0) out.push('нет правила .search-row .ui-clearable-btn');
+  else {
+    if (lastDeclaration(bodies, 'border') !== '1px solid var(--border-strong)') {
+      out.push('нет рамки кнопки (border: 1px solid var(--border-strong))');
+    }
+    if (lastDeclaration(bodies, 'background') !== 'var(--surface)') {
+      out.push('фон кнопки не var(--surface)');
+    }
+    if (lastDeclaration(bodies, 'top') !== '50%') {
+      out.push('кнопка не центрирована по вертикали (top: 50%)');
+    }
+    if (lastDeclaration(bodies, 'transform') !== 'translateY(-50%)') {
+      out.push('кнопка не центрирована по вертикали (transform: translateY(-50%))');
+    }
+  }
+  const hover = ruleBodies(css, '.search-row .ui-clearable-btn:hover:not(:disabled)').map(norm);
+  if (hover.length === 0) out.push('нет hover-правила рамки кнопки');
+  else if (lastDeclaration(hover, 'border-color') !== 'var(--accent)') {
+    out.push('на hover рамка не акцентная (border-color: var(--accent))');
+  }
+  return out;
+}
+
 describe('сторожа раскладки строки поиска карты (4c1d1fa6)', () => {
   it('поле — у левого края холста: ширина max(50ch, 30%), строка переносит воронку', () => {
     const layout = read(path.join('styles', 'layout.css'));
@@ -157,6 +206,9 @@ describe('сторожа раскладки строки поиска карты
     // Крестик очистки (задача 5e4b3ddb) приходит из фасада поля: flex-ребёнком
     // строки стала обёртка `ui-clearable`, поэтому ширину поля держит она.
     assert.deepEqual(fieldWidthViolations(layout), []);
+    // Круг 2 задачи: крестик — кнопочного вида (рамка, фон, вертикальное
+    // центрирование), иначе он снова читается как символ/артефакт.
+    assert.deepEqual(clearButtonLookViolations(layout), []);
     const funnel = norm(ruleBody(layout, '.search-row .search-row-filter') ?? '');
     assert.ok(funnel.includes('margin-left: auto'), 'воронка прижата к правому краю холста');
   });
@@ -387,6 +439,96 @@ describe('сторожа раскладки строки поиска карты
   it('мутации width-правил поля: каждый кейс краснеет или чист по фикстуре', () => {
     for (const item of widthCases) {
       assert.deepEqual(fieldWidthViolations(item.css), item.violations, item.name);
+    }
+  });
+
+  // Самопроверка вида крестика (круг 2, 5e4b3ddb): на каждое заявленное
+  // правило — красная фикстура и чистый контроль. Основа — полный набор:
+  // рамка на фоне surface, центрирование top/transform, hover-акцент; каждая
+  // мутация меняет РОВНО одно правило, чтобы нарушение было однозначным.
+  const lookCases: Array<{ name: string; css: string; violations: string[] }> = [
+    {
+      name: 'чистый контроль: рамка на фоне surface, hover-акцент, центрирование',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: [],
+    },
+    {
+      name: 'правила вида нет — остался только hover (прежний вид фасада)',
+      css: '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['нет правила .search-row .ui-clearable-btn'],
+    },
+    {
+      name: 'рамка убрана, как у общего «✕» фасада (border: none)',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: none; } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['нет рамки кнопки (border: 1px solid var(--border-strong))'],
+    },
+    {
+      name: 'рамка не токеном дизайн-системы (var(--border))',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['нет рамки кнопки (border: 1px solid var(--border-strong))'],
+    },
+    {
+      name: 'фон кнопки прозрачный',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: transparent; border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['фон кнопки не var(--surface)'],
+    },
+    {
+      name: 'верхняя привязка вернулась (top: var(--space-1))',
+      css:
+        '.search-row .ui-clearable-btn { top: var(--space-1); transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['кнопка не центрирована по вертикали (top: 50%)'],
+    },
+    {
+      name: 'каскадный дубль правила ниже по файлу вернул верхнюю привязку',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); } ' +
+        '.search-row .ui-clearable-btn { top: var(--space-1); }',
+      violations: ['кнопка не центрирована по вертикали (top: 50%)'],
+    },
+    {
+      name: 'transform вертикального центрирования снят',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--accent); }',
+      violations: ['кнопка не центрирована по вертикали (transform: translateY(-50%))'],
+    },
+    {
+      name: 'hover-правила рамки нет — в hover рамка не заявлена',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); }',
+      violations: ['нет hover-правила рамки кнопки'],
+    },
+    {
+      name: 'на hover рамка не акцентная',
+      css:
+        '.search-row .ui-clearable-btn { top: 50%; transform: translateY(-50%); ' +
+        'background: var(--surface); border: 1px solid var(--border-strong); } ' +
+        '.search-row .ui-clearable-btn:hover:not(:disabled) { border-color: var(--border-strong); }',
+      violations: ['на hover рамка не акцентная (border-color: var(--accent))'],
+    },
+  ];
+
+  it('мутации вида крестика: рамка, фон, центрирование и hover-акцент краснеют', () => {
+    for (const item of lookCases) {
+      assert.deepEqual(clearButtonLookViolations(item.css), item.violations, item.name);
     }
   });
 });
