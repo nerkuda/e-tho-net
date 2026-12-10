@@ -7,12 +7,11 @@
  *   view, L23), add to selection (H16), copy/cut/paste (link creation),
  *   delete;
  * - zone context menu: sort by alpha/created/viewed × asc/desc and manual
- *   (parents/children only) → `thoughts.setFocusPreferences`;
- * - drag-reorder: dragging a cloud to another position switches the zone to
- *   manual order via `thoughts.setFocusOrder`.
+ *   (parents/children only) → `thoughts.setFocusPreferences`.
  *
- * Registration happens through canvas hooks (`setCloudContextMenuHandler`,
- * `setZoneContextMenuHandler`, `setCloudDragHandlers`).
+ * Registration is by direct import from `canvas.ts` (`showThoughtContextMenu`,
+ * `showZoneContextMenu`); cloud drag lives in `canvas/drag-cloud.ts`
+ * (`wireCloudDrag`).
  *
  * The thought menu lives here, but it is not canvas-only: the single entry for
  * the FULL menu outside the canvas is `showOutOfCanvasThoughtMenu` (context
@@ -30,7 +29,7 @@
 import type { FocusDir, Link, SortKind, SortOrder } from '@etn/shared';
 import { t } from '../lib/i18n.js';
 
-import { focusFromUi, scheduleRefresh, requireNetworkId } from '../app.js';
+import { focusFromUi, scheduleRefresh } from '../app.js';
 import { getActiveMode as getStripActiveMode } from './focus-filter-strip.js';
 import { openAddDialog } from './add-dialog.js';
 import {
@@ -1256,74 +1255,3 @@ async function setZoneSort(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Drag-reorder (manual order)
-// ---------------------------------------------------------------------------
-
-/** Wires HTML5 drag-reorder on orderable zones (parents/children). */
-export function wireCloudReorder(
-  zone: HTMLElement,
-  dir: OrderableDir,
-  cloudEls: () => HTMLElement[],
-): void {
-  zone.addEventListener('dragstart', (event) => {
-    const cloud = (event.target as HTMLElement).closest<HTMLElement>('.cloud');
-    if (cloud === null) return;
-    const id = cloud.dataset['id'];
-    if (id === undefined) return;
-    const transfer = event.dataTransfer;
-    if (transfer !== null) {
-      transfer.setData('text/plain', `${dir}:${id}`);
-      transfer.effectAllowed = 'move';
-    }
-  });
-
-  zone.addEventListener('dragover', (event) => {
-    const transfer = event.dataTransfer;
-    if (transfer !== null) {
-      if (!transfer.types.includes('text/plain')) return;
-      event.preventDefault();
-      transfer.dropEffect = 'move';
-    }
-  });
-
-  zone.addEventListener('drop', (event) => {
-    const payload = event.dataTransfer?.getData('text/plain') ?? '';
-    const [dirFrom, id] = payload.split(':') as [string | undefined, string | undefined];
-    if (dirFrom === undefined || id === undefined || dirFrom !== dir) return;
-    event.preventDefault();
-    const ids = cloudEls()
-      .map((cloud) => cloud.dataset['id'])
-      .filter((cloudId): cloudId is string => cloudId !== undefined);
-    // Dropped at the end (empty zone area) keeps the current position.
-    const over = (event.target as HTMLElement).closest<HTMLElement>('.cloud');
-    if (over === null) return;
-    const overId = over.dataset['id'];
-    if (overId === undefined) return;
-    const from = ids.indexOf(id);
-    const to = ids.indexOf(overId);
-    if (from < 0 || to < 0 || from === to) return;
-    ids.splice(from, 1);
-    ids.splice(to, 0, id);
-    void commitOrder(dir, ids);
-  });
-}
-
-/** Commits a manual order for a zone. */
-async function commitOrder(dir: OrderableDir, ids: string[]): Promise<void> {
-  const networkId = requireNetworkId();
-  const focus = store.state.focus;
-  if (focus === null) return;
-  try {
-    // Порядок зоны — через общую очередь записей (ошибка 9f2bbf95).
-    await setZoneOrderExplicit(networkId, focus.focused.id, dir, ids);
-    await etn.thoughts.setFocusPreferences(networkId, focus.focused.id, {
-      dir,
-      sort: 'manual',
-      order: 'asc',
-    });
-    scheduleRefresh();
-  } catch (err) {
-    errorDialog(t('contextMenu.editOrder'), err);
-  }
-}
