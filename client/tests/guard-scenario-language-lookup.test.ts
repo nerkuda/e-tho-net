@@ -80,9 +80,11 @@
  * позитивы (`violationCases`), негативы (`cleanCases`), typeof-негативы
  * (`typeCases`) и записанные границы (`boundaryCases`); у каждой линии проверка
  * «линия пуста — красный», а для линий кейсов ещё и двусторонняя сверка с
- * таблицей — снятие строки кейса и строки линии краснит. Сам помощник линий
- * удержан фикстурой: пустая линия без кейсов и кейс вне линии краснят, а
- * согласованная пара чиста. Граница линий кейсов: одновременное удаление строки
+ * таблицей — снятие строки кейса и строки линии краснит. Сам помощник линий и
+ * линия реестра удержаны таблицей фикстурных кейсов (`FIXTURE_LINE_CASES`,
+ * базовая линия `FIXTURE_LINE_BASELINE`): пустота, обе стороны сверки и
+ * согласованная пара — каждый кейс со своим именем; снятие строки кейса краснит
+ * с именем кейса. Граница линий кейсов: одновременное удаление строки
  * линии и строки кейса неотличимо от «так и было» — обе стороны данные одного
  * файла. Базовая линия реестра зачищенных сценариев держит пустоту и включение
  * (новый зачищенный файл линию не требует); её граница — удаление строки самой
@@ -557,6 +559,45 @@ function registryLineViolations(
     .map((file) => `из реестра снят зачищенный сценарий: ${file}`);
 }
 
+/** Фикстурный кейс самопроверки помощника линий и линии реестра. */
+interface FixtureLineCase {
+  name: string;
+  expected: 'red' | 'clean';
+  violations: string[];
+}
+
+/**
+ * Фикстурные кейсы помощника линий (`caseLineViolations`) и линии реестра
+ * (`registryLineViolations`): каждый кейс — строка таблицы со своим именем.
+ * Пустота и каждая сторона сверки различимы только отдельным кейсом: в паре с
+ * непустой таблицей обе стороны отчитываются одновременно и маскируют друг
+ * друга (шестой круг 0c5e4522).
+ */
+const FIXTURE_LINE_CASES: FixtureLineCase[] = [
+  { name: 'помощник линий: пустая линия с кейсами', expected: 'red', violations: caseLineViolations('fixtureLine', [], [{ name: 'a' }]) },
+  { name: 'помощник линий: линия разошлась с кейсами', expected: 'red', violations: caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]) },
+  { name: 'помощник линий: пустая линия без кейсов', expected: 'red', violations: caseLineViolations('fixtureLine', [], []) },
+  { name: 'помощник линий: строка линии без кейса', expected: 'red', violations: caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]) },
+  { name: 'помощник линий: кейс без строки линии', expected: 'red', violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]) },
+  { name: 'помощник линий: согласована с кейсами', expected: 'clean', violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]) },
+  { name: 'линия реестра: пустая линия', expected: 'red', violations: registryLineViolations([], LANGUAGE_CLEAN_SCENARIOS) },
+  { name: 'линия реестра: снятая запись реестра', expected: 'red', violations: registryLineViolations(['ui-probe.fixture.scenario.json'], LANGUAGE_CLEAN_SCENARIOS) },
+  { name: 'линия реестра: согласована с реестром', expected: 'clean', violations: registryLineViolations(LANGUAGE_CLEAN_SCENARIOS, LANGUAGE_CLEAN_SCENARIOS) },
+];
+
+/** Снимок фикстурных кейсов: перечень только растёт (снятие строки краснит). */
+const FIXTURE_LINE_BASELINE = [
+  'помощник линий: пустая линия с кейсами',
+  'помощник линий: линия разошлась с кейсами',
+  'помощник линий: пустая линия без кейсов',
+  'помощник линий: строка линии без кейса',
+  'помощник линий: кейс без строки линии',
+  'помощник линий: согласована с кейсами',
+  'линия реестра: пустая линия',
+  'линия реестра: снятая запись реестра',
+  'линия реестра: согласована с реестром',
+];
+
 describe('guard: сценарии стенда не ищут интерфейс по русской подписи (c73bcb60)', () => {
   it('в зачищенных сценариях нет поиска UI-подписи кириллическим литералом', () => {
     const found: string[] = [];
@@ -639,15 +680,29 @@ describe('guard: сценарии стенда не ищут интерфейс 
       [],
       `из реестра сняты зачищенные сценарии:\n${problems.join('\n')}`,
     );
-    // Линия реестра удержана фикстурой: пустая линия и снятая запись реестра
-    // краснят, согласованная пара чиста (иначе пустота и фильтр включения
-    // снимаются без красного).
-    assert.notDeepEqual(registryLineViolations([], LANGUAGE_CLEAN_SCENARIOS), []);
-    assert.notDeepEqual(
-      registryLineViolations(['ui-probe.fixture.scenario.json'], LANGUAGE_CLEAN_SCENARIOS),
+  });
+
+  it('самопроверка: фикстурные кейсы помощника линий и линии реестра (0c5e4522)', () => {
+    // Каждый кейс — строка таблицы с именем; снятие любого кейса краснит
+    // базовую линию ниже с именем кейса.
+    const failures: string[] = [];
+    for (const testCase of FIXTURE_LINE_CASES) {
+      const red = testCase.violations.length > 0;
+      if (testCase.expected === 'red' && !red) {
+        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+      }
+      if (testCase.expected === 'clean' && red) {
+        failures.push(
+          `кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(testCase.violations)}`,
+        );
+      }
+    }
+    assert.deepEqual(failures, [], `самопроверка фикстуры разошлась с логикой:\n${failures.join('\n')}`);
+    assert.deepEqual(
+      caseLineViolations('FIXTURE_LINE_BASELINE', FIXTURE_LINE_BASELINE, FIXTURE_LINE_CASES),
       [],
+      'линия фикстурных кейсов разошлась с таблицей',
     );
-    assert.deepEqual(registryLineViolations(LANGUAGE_CLEAN_SCENARIOS, LANGUAGE_CLEAN_SCENARIOS), []);
   });
 
   it('правило краснеет на умышленном нарушении', () => {
@@ -824,21 +879,8 @@ describe('guard: сценарии стенда не ищут интерфейс 
       [],
       'линия позитивов разошлась с таблицей кейсов',
     );
-    // Помощник линий держится фикстурой: пустая линия и расхождение линии
-    // с кейсами краснят, согласованная пара — чиста (его заглушение краснит тест).
-    assert.notDeepEqual(caseLineViolations('fixtureLine', [], [{ name: 'a' }]), []);
-    assert.notDeepEqual(caseLineViolations('fixtureLine', ['missing'], [{ name: 'a' }]), []);
-    assert.deepEqual(caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]), []);
-    // Ветвь пустоты и каждая сторона сверки удержаны отдельно: пустая линия
-    // без кейсов различима только по пустоте, линия без кейса и кейс вне
-    // линии — только своей стороной (в паре с непустой таблицей обе стороны
-    // отчитываются одновременно и маскируют друг друга).
-    assert.notDeepEqual(caseLineViolations('fixtureLine', [], []), []);
-    assert.notDeepEqual(caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]), []);
-    assert.notDeepEqual(
-      caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]),
-      [],
-    );
+    // Помощник линий удержан таблицей фикстурных кейсов — отдельный тест
+    // «самопроверка: фикстурные кейсы помощника линий и линии реестра (0c5e4522)».
     // Идентификаторы и данные нарушением не считаются: контекст вычитается
     // до сверки с корпусом, каждый негатив — отдельный пустой список.
     const cleanCases: Array<{ name: string; step: string }> = [
