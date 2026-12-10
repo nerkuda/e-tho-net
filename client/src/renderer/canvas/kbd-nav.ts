@@ -11,9 +11,9 @@
  *   virtualized zone to its edge;
  * - `Enter` acts as a single click (open in the editor + halo),
  *   `Ctrl+Enter` focuses the cursor thought;
- * - `Alt+Up`/`Down` move the cursor thought one slot up/down inside its zone —
- *   only while that zone is sorted `manual` (same action as the Ctrl+Shift
- *   cloud drag, drag-cloud.ts `reorderZone`);
+ * - `Alt+Left`/`Right` move the cursor thought one slot back/forward inside its
+ *   zone — only while that zone is sorted `manual` (same action as the
+ *   Ctrl+Shift cloud drag, drag-cloud.ts `reorderZone`);
  * - `Space` — мысль курсорной рамки в выделение (toggle), тот же список, что
  *   собирает Ctrl+клик; постраничные переходы выделение не сбрасывают
  *   (требование 1008cd8f, задача e564bbf4);
@@ -238,10 +238,11 @@ export function initKbdNav(host: HTMLElement): void {
       // выражен умолчаниями записей реестра, различение — в handleHostKey.
       binding('canvas.focusCursor', handleHostKey),
       binding('canvas.open', handleHostKey),
-      // Перестановка в зоне — Alt+↑/↓ из реестра (требование b6d8edc7, ошибка
-      // 6c93e893, задача 921ddb1c): свой обработчик, как у Space/PgUp/PgDn, —
-      // перестановка не разбирает event.key, а Alt+←/→ и Alt+Shift+↑/↓ не
-      // привязаны и порядка не меняют. Прежнее Ctrl+Shift+↑/↓ убрано без алиаса.
+      // Перестановка в зоне — Alt+←/→ из реестра (требование b6d8edc7, решение
+      // заказчика 2026-12-10, задача 921ddb1c): свой обработчик, как у
+      // Space/PgUp/PgDn, — перестановка не разбирает event.key, а Alt+↑/↓ и
+      // Alt+Shift+←/→ не привязаны и порядка не меняют. Прежнее Ctrl+Shift+↑/↓
+      // убрано без алиаса.
       binding('canvas.reorderPrev', () => {
         void reorderCursor(-1);
         return true;
@@ -581,7 +582,7 @@ function focusCursor(): void {
  *  предыдущая запись не подтверждена (автоповтор, круг 2 задачи 921ddb1c). */
 let reorderQueue: Promise<void> = Promise.resolve();
 
-/** Alt+Up/Down: move the cursor thought one slot inside its zone —
+/** Alt+Left/Right: move the cursor thought one slot inside its zone —
  *  only in the parents/children zones and only while sorted `manual`.
  *
  *  `runStep` — точка подмены для юнит-теста очереди (круг 3 задачи 921ddb1c):

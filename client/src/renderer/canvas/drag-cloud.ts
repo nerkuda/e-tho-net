@@ -850,7 +850,7 @@ async function reparentThought(draggedId: string, targetId: string): Promise<voi
  * Reorders the dragged thought inside its zone — only when the zone is
  * `manual`. The next render shifts the following clouds down one slot and
  * FLIP-animates them to their new positions. Also the backend of the keyboard
- * reorder Alt+Up/Down (kbd-nav.ts, §2.9): `insertIndex` is the slot in the
+ * reorder Alt+Left/Right (kbd-nav.ts, §2.9): `insertIndex` is the slot in the
  * zone order without the dragged thought.
  */
 export async function reorderZone(draggedId: string, dir: OrderableDir, insertIndex: number): Promise<void> {
@@ -878,7 +878,7 @@ export async function reorderZone(draggedId: string, dir: OrderableDir, insertIn
     // (ошибка 9f2bbf95).
     await setZoneOrderExplicit(networkId, focus.focused.id, dir, order);
     // Применённый порядок фиксируем локально сразу: следующее нажатие
-    // удержанной Alt+↑/↓ (`reorderCursor`, очередь шагов) обязано увидеть его,
+    // удержанной Alt+←/→ (`reorderCursor`, очередь шагов) обязано увидеть его,
     // не дожидаясь дебаунс-перечитывания окрестности (200 мс) — иначе шаг
     // автоповтора теряется (круг 2 задачи 921ddb1c).
     store.update({ zoneOrder: { ...store.state.zoneOrder, [dir]: order } });

@@ -13,7 +13,7 @@
  *   the thought type catalogue; inactive thoughts are dimmed (§2.2).
  * - Single click on a thought cloud opens it in the editor and lights its halo
  *   (§2.2.4); double click focuses it (B1). Keyboard navigation over the map —
- *   arrows/Home/End cursor frame, Enter/Ctrl+Enter, Alt+Up/Down manual
+ *   arrows/Home/End cursor frame, Enter/Ctrl+Enter, Alt+Left/Right manual
  *   reorder (§2.9, kbd-nav.ts). Dragging from an ellipse: dropped on
  *   another thought → direct link (C4); otherwise → add-thought dialog (H14
  *   registers the opener via {@link setAddDialogOpener}).
@@ -1580,7 +1580,7 @@ function renderFocusRow(focus: FocusResponse): void {
           return;
         }
         // Click sets the keyboard cursor on this cloud so subsequent arrows
-        // (and Alt+↑/↓ in manual mode) move from the just-clicked
+        // (and Alt+←/→ in manual mode) move from the just-clicked
         // cloud, not from wherever the cursor happened to be. The editor halo
         // and the cursor frame are independent — both follow this click.
         setCursor(id);
@@ -3063,7 +3063,7 @@ function renderZonePass(dir: 'parents' | 'siblings' | 'children'): ZonePassResul
     // entry with row-major index i — i.e. the same position it occupies in
     // the server-returned neighbours array (zoneOrder). This matches the
     // keyboard cursor model (↑/↓/←/→ step by row-major index) and
-    // `Alt+↑/↓` (which moves by one position in zoneOrder).
+    // `Alt+←/→` (which moves by one position in zoneOrder).
     const showPosition = dir !== 'siblings' && store.state.zoneSorts[dir].sort === 'manual';
     clear(grid);
     built = [];
@@ -3163,7 +3163,7 @@ function buildCloud(
             return;
           }
           // Click selects the cloud as the keyboard cursor so subsequent arrows
-          // (and Alt+↑/↓ in manual mode) move from the just-clicked
+          // (and Alt+←/→ in manual mode) move from the just-clicked
           // cloud, not from whichever cloud the cursor happened to be on. The
           // editor halo and the cursor frame are independent — both follow this
           // click.
@@ -3240,7 +3240,7 @@ function buildCloud(
   // the zone is sorted `manual` AND the thought has an actual entry in
   // `user_focus_order`. For newly added thoughts in a `manual`-sorted zone
   // there is no entry yet — the indicator stays hidden until the user gives
-  // it a position via Alt+↑/↓ or a drag.
+  // it a position via Alt+←/→ or a drag.
   const posBadge = div('cloud-pos');
   if (position === null) {
     posBadge.hidden = true;
