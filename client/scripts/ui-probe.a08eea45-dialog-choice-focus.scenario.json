@@ -30,8 +30,9 @@
       "text": "{{apiKey}}"
     },
     {
-      "name": "connect",
-      "click": ".onboarding-card .ui-btn--primary"
+      "name": "connect-and-wait",
+      "probe": "(async () => { const url='{{serverUrl}}'; const key='{{apiKey}}'; const urlInput=document.querySelector(\"input[placeholder^='http']\"); const keyInput=document.querySelector('input[type=password]'); const button=document.querySelector('.onboarding-card .ui-btn--primary'); if (urlInput===null||keyInput===null||button===null) return 'fail: нет формы подключения'; const setValue=(el,value)=>{ const descriptor=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value'); descriptor.set.call(el,value); el.dispatchEvent(new Event('input',{bubbles:true})); }; const waitNetworks=async (ms)=>{ const deadline=Date.now()+ms; while (Date.now()<deadline) { if (document.querySelectorAll('.network-item').length>0) return true; await new Promise((resolve)=>setTimeout(resolve,100)); } return false; }; const failures=[]; for (let attempt=0; attempt<3; attempt+=1) { setValue(urlInput,url); setValue(keyInput,key); button.click(); if (await waitNetworks(20000)) return 'ok'; const error=document.querySelector('.onboarding-error'); failures.push(error!==null&&!error.hidden?(error.textContent||'').trim():'сети не появились'); await new Promise((resolve)=>setTimeout(resolve,500)); } return 'fail: '+failures.join(' | '); })()",
+      "expect": "ok"
     },
     {
       "name": "networks-visible",
@@ -67,6 +68,11 @@
     {
       "name": "install-helpers",
       "eval": "(() => { const q=(s,r)=>(r||document).querySelector(s); const qa=(s,r)=>[...(r||document).querySelectorAll(s)]; const menu=()=>document.querySelector('.ft-choice-popover'); const search=()=>document.querySelector('.ft-choice-popover .ft-choice__search'); const activeInfo=()=>{ const a=document.activeElement; const box=document.querySelector('.view-editor-body')?document.querySelector('.view-editor-body').closest('.dialog-box'):null; return { tag:a?a.tagName:null, cls:a&&typeof a.className==='string'?a.className:null, isSearch:a!==null&&a===search(), inDialog:box?box.contains(a):false, inPopover:menu()?menu().contains(a):false }; }; window.__a08={ activeInfo, focusedSearch:()=>activeInfo().isSearch, menuOpen:()=>menu()!==null, itemCount:()=>qa('.ft-choice-popover .ft-choice__item').length, hasEmpty:()=>q('.ft-choice-popover .ft-choice__empty')!==null, searchValue:()=>search()?search().value:null, cursorCount:()=>qa('.ft-choice-popover .ft-choice__item--cursor').length, dialogCount:()=>document.querySelectorAll('.dialog-backdrop').length, clickLastWhat:(scope)=>{ const rows=qa(scope+' .ft-row .ft-row__what'); const b=rows[rows.length-1]; if(!b) return 'no-what'; b.click(); return 'ok'; }, clickAddCondition:(scope)=>{ const b=q(scope+' .ft-group[data-path=\"\"] .ft-add-condition')||q(scope+' .ft-add-condition'); if(!b) return 'no-add'; b.click(); return 'ok'; }, whatLabel:(scope)=>{ const rows=qa(scope+' .ft-row .ft-row__what'); const b=rows[rows.length-1]; return b?(b.textContent||'').trim():null; }, rememberWhat:(scope)=>{ window.__a08.before=window.__a08.whatLabel(scope); return window.__a08.before; }, whatChanged:(scope)=>{ const now=window.__a08.whatLabel(scope); return window.__a08.before!==null&&window.__a08.before!==now; }, clickFooterByText:(text)=>{ const backs=qa('.dialog-backdrop'); const top=backs[backs.length-1]; if(!top) return 'no-dialog'; const b=qa('.dialog-footer button',top).find((x)=>(x.textContent||'').trim()===text); if(!b) return 'no-button'; b.click(); return 'ok'; }, clickViewTab:(index)=>{ const tabs=qa('.view-switch .view-tab'); const b=tabs[index]; if(!b) return 'no-tab'; b.click(); return 'ok'; }, openSubquery:(scope)=>{ const row=qa(scope+' .ft-row').pop(); if(!row) return 'no-row'; const segs=qa('.fq-mode button',row); if(segs.length<2) return 'no-mode'; segs[1].click(); return 'ok'; }, topDialogContainsActive:()=>{ const boxes=qa('.dialog-box'); const top=boxes[boxes.length-1]; return top?top.contains(document.activeElement):false; } }; return 'ok'; })()"
+    },
+    {
+      "name": "focus-cloud-ready",
+      "timeout": 30000,
+      "waitFor": "document.querySelector('[data-id=\"{{homeId}}\"] .cloud') !== null || document.querySelector('.canvas-focus-row .cloud') !== null"
     },
     {
       "name": "focus-home",

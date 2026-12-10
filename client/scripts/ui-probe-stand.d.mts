@@ -76,6 +76,18 @@ export declare function parseArgs(argv: string[]): StandOptions;
 export declare function parseInitKey(log: string): string;
 
 /**
+ * Дождаться приёма API-ключа сервером стенда (`GET /me` → 200) ДО запуска
+ * клиента: health отвечает раньше авторизации, и клиент холодного старта
+ * получал 401 `malformed_token` (ошибка a08eea45, флейк 3 из 12). Прикладной
+ * отказ — сразу ошибка с телом ответа, повторяются только транспортные.
+ */
+export declare function waitAuthReady(
+  base: string,
+  key: string,
+  timeoutMs?: number,
+): Promise<true>;
+
+/**
  * Канонический вид языкового тега флага `--server-language`: `_` → `-`
  * (люди пишут `en_US`) и канонизация BCP-47 (`EN` = `en`, `en_US` =
  * `en-US`).

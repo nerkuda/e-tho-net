@@ -591,6 +591,43 @@ export async function applyServerLanguage(base, key, tag) {
   return typeof value === 'string' && value !== '' ? value : wanted;
 }
 
+/**
+ * Дождаться, пока сервер стенда начнёт принимать API-ключ (`GET /me` → 200).
+ *
+ * `GET /health` отвечает раньше, чем сервер готов к авторизованным запросам:
+ * клиент, запущенный сразу после health, успевал отправить `/me` в окно, где
+ * ключ ещё не принимался, и получал 401 `malformed_token` — прогон падал на
+ * подключении онбординга (ошибка a08eea45, флейк 3 из 12). Стенд ждёт
+ * авторизованный ответ ДО запуска клиента: к первому запросу клиента ключ
+ * гарантированно действителен.
+ *
+ * Отказ прикладного уровня (401/403/500) — не «ещё не готов», а битый ключ
+ * стенда или чужой сервер: повтор его не исправит, падаем сразу с телом
+ * ответа. Повторяются только транспортные отказы (сервер ещё не принимает
+ * соединения).
+ *
+ * @returns {Promise<true>} сервер ответил 200 на `GET /me`.
+ */
+export async function waitAuthReady(base, key, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = 'нет ответа';
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${base}/me`, { headers: { authorization: `Bearer ${key}` } });
+      if (res.ok) return true;
+      const text = await res.text().catch(() => '');
+      throw new Error(
+        `сервер отверг ключ стенда: HTTP ${res.status}${text === '' ? '' : ` ${text.slice(0, 300)}`}`,
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('сервер отверг ключ стенда')) throw err;
+      last = err instanceof Error ? err.message : String(err);
+    }
+    await sleep(250);
+  }
+  throw new Error(`сервер не принимает ключ за ${timeoutMs} мс (${last})`);
+}
+
 /** Извлечь API-key из вывода `etn init`. */
 export function parseInitKey(log) {
   const match = /etn_[0-9a-fA-F]{16,}/.exec(log);
@@ -923,6 +960,10 @@ async function main(argv) {
     if (!(await waitHttp(`${apiBase}/health`, 30000, () => server.child.exitCode === null))) {
       throw new Error(`сервер не поднялся на порту ${serverPort}\n${server.getLog().slice(-1000)}`);
     }
+    // Health не гарантирует приём ключа: клиент холодного старта, запущенный
+    // сразу, успевал получить 401 malformed_token и падал на подключении
+    // (ошибка a08eea45, флейк 3 из 12). Ждём авторизованный ответ до клиента.
+    await waitAuthReady(apiBase, apiKey, 15000);
     process.stdout.write(`ui-probe-stand: сервер готов (${apiBase})\n`);
 
     // --- 2а. Язык сервера (--server-language) ------------------------------

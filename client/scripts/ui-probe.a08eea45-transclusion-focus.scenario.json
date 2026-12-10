@@ -14,7 +14,11 @@
     { "name": "server-url-typed", "text": "{{serverUrl}}" },
     { "name": "fill-api-key", "click": "input[type=password]" },
     { "name": "api-key-typed", "text": "{{apiKey}}" },
-    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    {
+      "name": "connect-and-wait",
+      "probe": "(async () => { const url='{{serverUrl}}'; const key='{{apiKey}}'; const urlInput=document.querySelector(\"input[placeholder^='http']\"); const keyInput=document.querySelector('input[type=password]'); const button=document.querySelector('.onboarding-card .ui-btn--primary'); if (urlInput===null||keyInput===null||button===null) return 'fail: нет формы подключения'; const setValue=(el,value)=>{ const descriptor=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value'); descriptor.set.call(el,value); el.dispatchEvent(new Event('input',{bubbles:true})); }; const waitNetworks=async (ms)=>{ const deadline=Date.now()+ms; while (Date.now()<deadline) { if (document.querySelectorAll('.network-item').length>0) return true; await new Promise((resolve)=>setTimeout(resolve,100)); } return false; }; const failures=[]; for (let attempt=0; attempt<3; attempt+=1) { setValue(urlInput,url); setValue(keyInput,key); button.click(); if (await waitNetworks(20000)) return 'ok'; const error=document.querySelector('.onboarding-error'); failures.push(error!==null&&!error.hidden?(error.textContent||'').trim():'сети не появились'); await new Promise((resolve)=>setTimeout(resolve,500)); } return 'fail: '+failures.join(' | '); })()",
+      "expect": "ok"
+    },
     {
       "name": "networks-visible",
       "timeout": 60000,

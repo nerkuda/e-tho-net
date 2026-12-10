@@ -26,6 +26,7 @@ import {
   readScenarioStandFlags,
   resolveDelaySeedPath,
   serverLogViolations,
+  waitAuthReady,
 } from '../scripts/ui-probe-stand.mjs';
 import {
   createWsMuteFilter,
@@ -196,6 +197,42 @@ test('parseInitKey: извлекает ключ etn_… из вывода init',
   const log = 'ETN инициализирован.\n\nПервичный API-key:\n  etn_0123456789abcdef0123456789abcdef\n';
   assert.equal(parseInitKey(log), 'etn_0123456789abcdef0123456789abcdef');
   assert.throws(() => parseInitKey('нет ключа'), /не удалось извлечь/);
+});
+
+test('waitAuthReady: ждёт приём ключа и падает на прикладном отказе (a08eea45)', async () => {
+  // Health отвечает раньше авторизации: стенд обязан дождаться 200 на /me,
+  // иначе клиент холодного старта получает 401 malformed_token (флейк 3 из 12).
+  const requests: Array<{ url: string; authorization: string | undefined }> = [];
+  const server = http.createServer((req, res) => {
+    requests.push({ url: req.url ?? '', authorization: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ data: { id: 'u1' } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  try {
+    assert.equal(await waitAuthReady(`http://127.0.0.1:${port}/api/v1`, 'etn_key', 5000), true);
+    assert.deepEqual(requests, [{ url: '/api/v1/me', authorization: 'Bearer etn_key' }]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  // Отказ прикладного уровня повторять бессмысленно: ключ стенда битый или
+  // сервер чужой — падаем сразу, с телом ответа в диагностике.
+  const reject = http.createServer((_req, res) => {
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end('{"error":{"code":"UNAUTHORIZED"}}');
+  });
+  await new Promise<void>((resolve) => reject.listen(0, '127.0.0.1', resolve));
+  const rejectPort = (reject.address() as net.AddressInfo).port;
+  try {
+    await assert.rejects(
+      () => waitAuthReady(`http://127.0.0.1:${rejectPort}/api/v1`, 'etn_bad', 5000),
+      /сервер отверг ключ стенда: HTTP 401/,
+    );
+  } finally {
+    await new Promise<void>((resolve) => reject.close(() => resolve()));
+  }
 });
 
 test('buildProbeArgs: со сценарием содержит --scenario и подстановки id', () => {
