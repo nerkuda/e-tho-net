@@ -15,14 +15,17 @@
  *    нажатие (уведомление диспетчера о новом `keydown`) защиту снимает, поэтому
  *    второй такой же символ, набранный человеком, не теряется.
  *
- * Клиентские тесты идут без jsdom: поле — общий DOM-шим, панель поиска целиком
- * не монтируется (конвенция `search-clear.test.ts`); живой путь «нажатие →
- * строка поиска → запрос» гоняет стенд-сценарий задачи.
+ * Клиентские тесты идут без jsdom: поле — общий DOM-шим, панель поиска
+ * монтируется только там, где проверяется её видимость (кейс «панель открыта,
+ * фокус вне поля», конвенция `search-panel-dismiss.test.ts`); живой путь
+ * «нажатие → строка поиска → запрос» гоняет стенд-сценарий задачи.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 
 import { ShimElement } from './dom-shim.js';
@@ -96,6 +99,7 @@ const {
   defineKeyContext,
   dispatchKeyEvent,
   hasOpenKeyOverlay,
+  isEditableTarget,
   isPrintableKeyEvent,
   keymapInternals,
   onKeydownActivity,
@@ -106,7 +110,9 @@ const {
 const { GLOBAL_ACTION_SCOPE, actionRegistryInternals, defineActions } = await import(
   '../src/renderer/lib/action-registry.js'
 );
-const { searchInternals } = await import('../src/renderer/search/search.js');
+const { mountSearch, searchInternals, typeIntoSearch } = await import(
+  '../src/renderer/search/search.js'
+);
 
 /** Минимальное событие клавиатуры (форма — как в `keymap.test.ts`). */
 interface FakeKeyEvent {
@@ -166,15 +172,25 @@ function freeInputAction(id: string, enabled: () => boolean): ActionDef {
   };
 }
 
-/** Продакшн-форма привязки: предикат события, открытые слои — в `when`. */
-function freeInputBinding(): KeyBindingDef {
+/**
+ * Продакшн-форма привязки `map.freeInput` (`app.ts`): предикат события,
+ * условия события — в `when`. Здесь она повторена дословно: якорь
+ * «привязка = app.ts» держит отдельная проверка, поведение — кейсы ниже.
+ *
+ * `run` по умолчанию только записывает символ (панель в этих кейсах не
+ * смонтирована); кейсам панели передаётся продакшн-обработчик
+ * `typeIntoSearch`.
+ */
+function freeInputBinding(
+  run: (event: KeyboardEvent) => boolean = (event) => {
+    seen.push(event.key);
+    return true;
+  },
+): KeyBindingDef {
   return predicateBinding(
     ACTION_ID,
     isPrintableKeyEvent,
-    (event) => {
-      seen.push(event.key);
-      return true;
-    },
+    run,
     () => !hasOpenKeyOverlay(),
   );
 }
@@ -411,5 +427,123 @@ describe('ровно один символ: запись ввода и защи�
 
     searchInternals.writeFreeInput(asInput(input), 'о');
     assert.equal(beforeInput(input, 'о', 'insertFromPaste').prevented, false, 'буфер обмена');
+  });
+});
+
+/**
+ * Панель поиска уже открыта, фокус вне поля (требование b2ac6837, блокер
+ * верификации 2026-12-10): печать начинает НОВЫЙ запрос — прежнее значение
+ * затирается, в поле ровно один символ, панель остаётся открытой. Видимость
+ * панели не глушит ввод; печать в поле-выборе (`<select>`) остаётся полю.
+ *
+ * Панель монтируется по конвенции `search-panel-dismiss.test.ts` — только
+ * здесь, где проверяется именно её видимость (`isSearchPanelVisible`).
+ */
+describe('панель открыта, фокус вне поля (требование b2ac6837)', () => {
+  const NET = '00000000-0000-4000-8000-00000000000a';
+
+  /** Живая панель поиска в шиме: поле, хост и снятие. */
+  interface LiveSearch {
+    host: ShimElement;
+    input: ShimElement;
+    teardown: () => void;
+  }
+
+  it('поле-выбор (`<select>`) — поле диспетчера: класс `text` уступает ему печать', () => {
+    assert.equal(
+      isEditableTarget(new ShimElement('SELECT', 'st-f-input') as unknown as EventTarget),
+      true,
+      'select — поле ввода/выбора',
+    );
+    assert.equal(
+      isEditableTarget(new ShimElement('BUTTON') as unknown as EventTarget),
+      false,
+      'кнопка полем не считается — на ней печать начинает новый поиск',
+    );
+  });
+
+  /** Продакшн-форма исполнения: обработчик — `typeIntoSearch`, как в `app.ts`. */
+  function useProductionRun(): void {
+    actionRegistryInternals.reset();
+    keymapInternals.reset();
+    defineActions([freeInputAction(ACTION_ID, () => true)]);
+    defineKeyContext({
+      id: GLOBAL_CONTEXT_ID,
+      bindings: [freeInputBinding((event) => typeIntoSearch(event.key))],
+    });
+  }
+
+  async function mountLiveSearch(): Promise<LiveSearch> {
+    // Фокус ведёт документ, как в окне: `input.focus()` делает поле активным.
+    (globalThis as any).document.activeElementTracking = true;
+    (globalThis as any).document.activeElement = null;
+    const { store } = await import('../src/renderer/state.js');
+    store.update({ networkId: NET, activeTabId: null } as never);
+    const host = new ShimElement('div', 'search-panel');
+    const input = new ShimElement('INPUT', 'search-input');
+    const row = new ShimElement('div', 'search-row');
+    row.append(input);
+    const teardown = mountSearch({
+      host: host as unknown as HTMLElement,
+      input: input as unknown as HTMLInputElement,
+    });
+    return { host, input, teardown };
+  }
+
+  it('фокус на кнопке панели: печать затирает прежний запрос и оставляет ровно один символ', async () => {
+    useProductionRun();
+    const { host, input, teardown } = await mountLiveSearch();
+    try {
+      input.value = 'старый';
+      host.classList.remove('hidden');
+      const clearButton = new ShimElement('BUTTON', 'ui-clearable-btn');
+      const event = keyEvent({
+        key: 'п',
+        code: 'KeyG',
+        target: clearButton as unknown as EventTarget,
+      });
+      assert.equal(dispatchKeyEvent(event), true, 'нажатие обработано — начат новый запрос');
+      assert.equal(input.value, 'п', 'прежнее значение затёрто, в поле ровно один символ');
+      assert.equal(host.classList.contains('hidden'), false, 'панель осталась открытой');
+      assert.equal((globalThis as any).document.activeElement, input, 'фокус перешёл в поле');
+    } finally {
+      teardown();
+    }
+  });
+
+  it('фокус в поле-выборе панели: нажатие остаётся полю и новый поиск не начинает', async () => {
+    useProductionRun();
+    const { host, input, teardown } = await mountLiveSearch();
+    try {
+      input.value = 'старый';
+      host.classList.remove('hidden');
+      const select = new ShimElement('SELECT', 'st-f-input');
+      const event = keyEvent({ key: 'п', code: 'KeyG', target: select as unknown as EventTarget });
+      assert.equal(dispatchKeyEvent(event), false, 'поле-выбор забирает нажатие себе');
+      assert.equal(input.value, 'старый', 'поле поиска не изменилось');
+      assert.equal((globalThis as any).document.activeElement, null, 'фокус в поле поиска не уводился');
+    } finally {
+      teardown();
+    }
+  });
+});
+
+/**
+ * Якорь продакшн-привязки (блокер 2026-12-10): тестовая форма выше обязана
+ * совпадать с `app.ts`. Видимость панели поиска условием события не является —
+ * иначе подпункт требования b2ac6837 «панель открыта, фокус вне поля» снова
+ * разойдётся с юнитами: прежняя тестовая привязка панельного условия не имела
+ * и эту ветку не держала.
+ */
+describe('привязка `map.freeInput` в app.ts (якорь)', () => {
+  const APP_TS = resolve(import.meta.dirname, '..', 'src', 'renderer', 'app.ts');
+
+  it('`when` — только открытые слои; видимость панели поиска ввод не глушит', () => {
+    const source = readFileSync(APP_TS, 'utf8');
+    const block =
+      source.match(/predicateBinding\(\s*'map\.freeInput',[\s\S]*?\n {4}\),/)?.[0] ?? '';
+    assert.notEqual(block, '', 'привязка `map.freeInput` найдена');
+    assert.doesNotMatch(block, /isSearchPanelVisible/, 'панель поиска не входит в условия события');
+    assert.match(block, /!hasOpenKeyOverlay\(\)/, 'открытые всплывающие слои по-прежнему отсекаются');
   });
 });
