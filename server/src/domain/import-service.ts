@@ -1323,6 +1323,20 @@ function attachmentRowExists(ndb: NetworkDb, id: string): boolean {
 }
 
 /**
+ * Есть ли в целевой сети ребро с этим id. Вложения связей (ошибка 889f43a8)
+ * адресуются id ребра: `insertLink` пишет `id` манифеста (`INSERT OR IGNORE`),
+ * поэтому ремапа нет. Проверка не даёт оставить владение у ребра, которое
+ * импорт пропустил (не резолвнуты концы) или которого нет в сети.
+ */
+function linkRowExists(ndb: NetworkDb, id: string): boolean {
+  return (
+    ndb
+      .prepare('SELECT 1 FROM links WHERE id = ? LIMIT 1') // layers:physical-read — строка ребра одна на все слои
+      .get(id) !== undefined
+  );
+}
+
+/**
  * Строка владения вложения — второй источник истины о владении после
  * миграции 050 (ADR 9f90b010, сущность 2868dac0). Импорт пишет её напрямую,
  * а не каноническим `insertOwnership` (`attachment-service.ts`): тот пишет в
@@ -2161,13 +2175,17 @@ export function applyManifest(
         const a = normaliseAttachmentDefaults(raw, opts.actorUserId, now);
         // Владелец вложения: мысль резолвится через remap импорта; публикация
         // (строка-вложение-обложка, owner_type='publication') сохраняет свой id
-        // и должна быть импортирована этим же архивом.
+        // и должна быть импортирована этим же архивом; у связи (889f43a8) id
+        // ребра при импорте сохраняется (`insertLink`), поэтому ремап не нужен —
+        // владение ставится только на существующее ребро приёмника.
         const resolvedOwnerId =
           a.owner_type === 'publication' && importedPublicationIds.has(a.owner_id)
             ? a.owner_id
             : a.owner_type === 'thought'
               ? thoughtIdRemap.get(a.owner_id)
-              : undefined;
+              : a.owner_type === 'link' && linkRowExists(ndb, a.owner_id)
+                ? a.owner_id
+                : undefined;
         if (resolvedOwnerId === undefined) continue;
         // Идемпотентность повторного импорта: при уже существующей строке
         // вложения физический файл НЕ распаковывается заново (иначе остаётся

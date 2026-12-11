@@ -75,6 +75,34 @@ async function createThought(ctx: RestTestContext, title: string): Promise<strin
   return dataOf(res).id as string;
 }
 
+/** Типизированное ребро t1 → (родитель) t2; возвращает участников и id ребра. */
+async function createTypedLink(
+  ctx: RestTestContext,
+  stamp: string,
+): Promise<{ t1: string; t2: string; linkId: string }> {
+  const linkProperty = await call(ctx, 'POST', `/networks/${ctx.networkId}/properties`, {
+    name: `${stamp} связан с`,
+    value_type: 'link',
+    name_forward: `${stamp} связан с`,
+    name_reverse: `${stamp} связаны`,
+  });
+  assert.equal(linkProperty.status, 201, linkProperty.body);
+  const linkTypeId = (dataOf(linkProperty).config as Json).link_type_id as string;
+  const t1 = await createThought(ctx, `${stamp} A`);
+  const t2 = await createThought(ctx, `${stamp} B`);
+  const link = await call(ctx, 'POST', `/networks/${ctx.networkId}/thoughts/batch`, {
+    ids: [t1],
+    op: 'link_parents',
+    args: { parent_ids: [t2], link_type_id: linkTypeId },
+  });
+  assert.equal(link.status, 200, link.body);
+  const row = ctx.ndb
+    .prepare('SELECT id FROM links_v WHERE type_id = ? LIMIT 1')
+    .get(linkTypeId) as { id: string } | undefined;
+  assert.ok(row, 'ребро создано');
+  return { t1, t2, linkId: row.id };
+}
+
 /** Экспорт продуктовым кодом в файл и чтение архива. */
 async function exportSlice(
   ctx: RestTestContext,
@@ -342,6 +370,154 @@ describe(
         });
         assert.equal(raw.statusCode, 200, raw.body);
         assert.deepEqual(raw.rawPayload, png, 'байты иконки читаются REST-ом');
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+    it('вложение связи переживает экспорт → импорт в свежую сеть (889f43a8)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-link-${randomUUID()}.etnx`);
+      const stamp = `LNKATT ${randomUUID().slice(0, 6)}`;
+      const fileBytes = Buffer.from(`файл ребра ${stamp}`, 'utf8');
+      let netB: string | null = null;
+      try {
+        const { t1, t2, linkId } = await createTypedLink(ctx, stamp);
+        const urlAtt = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/links/${linkId}/attachments`,
+          { kind: 'url', url: 'https://example.com/link-att', title: `${stamp} ссылка ребра` },
+        );
+        assert.equal(urlAtt.status, 201, urlAtt.body);
+        const fileAtt = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/links/${linkId}/attachments/file`,
+          { title: `${stamp} файл ребра`, mime_type: 'text/plain', data_base64: fileBytes.toString('base64') },
+        );
+        assert.equal(fileAtt.status, 201, fileAtt.body);
+        assert.equal(listAttachments(ctx.ndb, 'link', linkId).length, 2, 'до экспорта вложения у ребра');
+
+        const { archive, manifest } = await exportSlice(ctx, [ctx.homeId, t1, t2], outPath);
+        const linkRows = manifest.attachments.filter((a) => a.owner_type === 'link');
+        assert.equal(linkRows.length, 2, 'манифест несёт оба вложения связи');
+        assert.deepEqual(
+          linkRows.map((a) => a.owner_id),
+          [linkId, linkId],
+          'владелец строк — id ребра',
+        );
+
+        const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        assert.equal(summary.attachments_imported, 2, 'оба вложения связи импортированы');
+
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const linkRow = ndbB.prepare('SELECT id FROM links_v WHERE id = ?').get(linkId) as
+          | { id: string }
+          | undefined;
+        assert.ok(linkRow, 'ребро импортировано с тем же id');
+        const visible = listAttachments(ndbB, 'link', linkId);
+        assert.equal(visible.length, 2, 'доменное чтение видит оба вложения ребра');
+        assert.deepEqual(visible.map((a) => a.kind), ['url', 'file'], 'порядок из манифеста');
+        for (const a of visible) {
+          assert.equal(a.owner_type, 'link', 'владелец — связь');
+          assert.equal(a.owner_id, linkId, 'владение указывает на ребро приёмника');
+        }
+        const fileStored = visible.find((a) => a.kind === 'file');
+        assert.ok(
+          fileStored?.file_path !== null && fileStored?.file_path !== undefined &&
+            existsSync(fileStored.file_path),
+          'файл вложения ребра распакован на диск',
+        );
+
+        // Путь клиента: REST-список вложений ребра.
+        const restList = await call(ctx, 'GET', `/networks/${netB}/links/${linkId}/attachments`);
+        assert.equal(restList.status, 200, restList.body);
+        const restAtts = (restList.json.data ?? []) as Json[];
+        assert.equal(restAtts.length, 2, 'REST-чтение видит оба вложения ребра');
+        assert.deepEqual(
+          restAtts.map((a) => a.id).sort(),
+          visible.map((a) => a.id).sort(),
+          'REST отдаёт те же вложения',
+        );
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('мульти-владение «мысль + связь»: импорт восстанавливает оба владения (889f43a8)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-link-multi-${randomUUID()}.etnx`);
+      const stamp = `LNKMUL ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { t1, t2, linkId } = await createTypedLink(ctx, stamp);
+        const created = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${t1}/attachments`,
+          { kind: 'url', url: 'https://example.com/link-thought-shared', title: `${stamp} общая` },
+        );
+        assert.equal(created.status, 201, created.body);
+        const attId = dataOf(created).id as string;
+        const addOwner = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/attachments/${attId}/owners`,
+          { owner_type: 'link', owner_ids: [linkId] },
+        );
+        assert.equal(addOwner.status, 200, addOwner.body);
+        assert.equal(listAttachments(ctx.ndb, 'thought', t1).length, 1);
+        assert.equal(listAttachments(ctx.ndb, 'link', linkId).length, 1);
+
+        const { archive, manifest } = await exportSlice(ctx, [ctx.homeId, t1, t2], outPath);
+        const rows = manifest.attachments.filter((a) => a.id === attId);
+        assert.deepEqual(
+          rows.map((a) => `${a.owner_type}:${a.owner_id}`).sort(),
+          [`link:${linkId}`, `thought:${t1}`].sort(),
+          'манифест несёт строку на каждого владельца',
+        );
+
+        const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        assert.equal(summary.attachments_imported, 1, 'строка вложения одна');
+        assert.equal(summary.attachments_skipped, 1, 'вторая строка — владение той же строки');
+
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const thoughtRow = ndbB
+          .prepare('SELECT id FROM thoughts_v WHERE title = ? LIMIT 1')
+          .get(`${stamp} A`) as { id: string } | undefined;
+        assert.ok(thoughtRow, 'мысль A импортирована');
+        const t1B = thoughtRow.id;
+        const physical = ndbB
+          .prepare('SELECT id FROM attachments WHERE id = ?')
+          .all(attId) as { id: string }[];
+        assert.equal(physical.length, 1, 'вложение не продублировано');
+        const ownerships = ndbB
+          .prepare(
+            `SELECT owner_type, owner_id FROM attachment_owners
+              WHERE attachment_id = ? AND deleted = 0`,
+          )
+          .all(attId) as { owner_type: string; owner_id: string }[];
+        assert.deepEqual(
+          ownerships.map((o) => `${o.owner_type}:${o.owner_id}`).sort(),
+          [`link:${linkId}`, `thought:${t1B}`].sort(),
+          'оба владения восстановлены',
+        );
+        assert.deepEqual(
+          listAttachments(ndbB, 'thought', t1B).map((a) => a.id),
+          [attId],
+          'мысль видит общее вложение',
+        );
+        assert.deepEqual(
+          listAttachments(ndbB, 'link', linkId).map((a) => a.id),
+          [attId],
+          'связь видит то же вложение',
+        );
       } finally {
         rmSync(outPath, { force: true });
         if (netB !== null) closeNetworkDb(netB);

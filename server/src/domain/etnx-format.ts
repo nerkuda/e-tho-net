@@ -23,6 +23,7 @@
  */
 
 import {
+  ATTACHMENT_OWNER_TYPES,
   EtnError,
   ETNX_VERSION,
   type Comment,
@@ -136,14 +137,15 @@ export function buildManifest(
   );
   const { shelves, shelfItems } = collectShelves(ndb);
 
-  // 7. Attachments (thought attachments + строка-вложение-обложка
-  //    `owner_type='publication'`). The whole slice is gated by
-  //    `include_attachments` — both URL metadata and file binaries.
+  // 7. Attachments (thought + link + publication attachments). The whole
+  //    slice is gated by `include_attachments` — both URL metadata and file
+  //    binaries.
   const attachments = options.include_attachments
     ? collectAttachments(
         ndb,
         allIds,
         publications.map((p) => p.id),
+        links.map((l) => l.id),
       )
     : [];
 
@@ -348,6 +350,12 @@ interface ManifestSectionShape {
   text?: readonly string[];
   /** Поля-значения: объект запрещён, массив допустим (JSON-значение). */
   scalarOrArray?: readonly string[];
+  /**
+   * Поля-перечисления: если заданы, значение обязано быть одной из строк
+   * списка. Отсутствие допустимо — как у `typed` (не ужесточаем архивы,
+   * которые не несут поле).
+   */
+  oneOf?: Readonly<Record<string, readonly string[]>>;
 }
 
 const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = {
@@ -524,6 +532,8 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     // бинарь — warning + `continue` (до `file_path.replace` дело не доходит).
     // Поэтому `file_path` не проверяется вовсе: `undefined`, число и `null`
     // импорт переживает так же, как родитель до ошибки 64f01b78.
+    // `owner_type` — перечисление: неизвестный вид владельца неадресуем,
+    // поэтому это не «молча пропустить», а 422 с полем (ошибка 889f43a8).
     typed: {
       id: 'string',
       owner_type: 'string',
@@ -533,6 +543,7 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
       created_at: 'string',
       created_by: 'string',
     },
+    oneOf: { owner_type: ATTACHMENT_OWNER_TYPES },
     bound: [
       'id',
       'owner_type',
@@ -684,6 +695,15 @@ function validateManifestEntries(obj: Record<string, unknown>): void {
         const value = record[field];
         if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
           throw invalidManifest(`${address}.${field}`, 'must be a scalar, an array, or null.');
+        }
+      }
+      for (const [field, allowed] of Object.entries(shape.oneOf ?? {})) {
+        const value = record[field];
+        if (value !== undefined && (typeof value !== 'string' || !allowed.includes(value))) {
+          throw invalidManifest(
+            `${address}.${field}`,
+            `must be one of: ${allowed.join(', ')}.`,
+          );
         }
       }
     }
@@ -912,15 +932,17 @@ function archiveRelativePath(raw: string | null): string | null {
 }
 
 /**
- * Вложения манифеста: строки мыслей (`owner_type='thought'`) плюс
+ * Вложения манифеста: строки мыслей (`owner_type='thought'`), связи
+ * (`owner_type='link'`, ADR 9f90b010 — тип владельца сохраняется) и
  * строки-вложения-обложки публикаций (`owner_type='publication'`, ADR
- * 73cfcf64, требование de697045). Вложения ссылок (`owner_type='link'`) в
- * `.etnx` не переносятся — как и раньше.
+ * 73cfcf64, требование de697045). Одно физическое вложение у нескольких
+ * владельцев даёт строку на каждого — как у мыслей (мульти-владение).
  */
 function collectAttachments(
   ndb: NetworkDb,
   thoughtIds: string[],
   publicationIds: string[],
+  linkIds: string[],
 ): EtnxManifest['attachments'] {
   const rows: EtnxManifest['attachments'] = [];
   for (const id of thoughtIds) {
@@ -948,6 +970,28 @@ function collectAttachments(
       rows.push({
         id: a.id,
         owner_type: 'publication',
+        owner_id: a.owner_id,
+        kind: a.kind,
+        url: a.url,
+        file_path: a.kind === 'file' ? archiveRelativePath(a.file_path) : a.file_path,
+        file_size: a.file_size,
+        mime_type: a.mime_type,
+        title: a.title,
+        description: a.description,
+        icon: a.icon,
+        position: a.position,
+        created_at: a.created_at,
+        created_by: a.created_by,
+      });
+    }
+  }
+  // Вложения связей среза (ошибка 889f43a8): id ребра при импорте сохраняется,
+  // поэтому `owner_id` строки — адрес связи и в сети-приёмнике.
+  for (const id of linkIds) {
+    for (const a of listAttachments(ndb, 'link', id)) {
+      rows.push({
+        id: a.id,
+        owner_type: 'link',
         owner_id: a.owner_id,
         kind: a.kind,
         url: a.url,

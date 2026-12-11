@@ -405,6 +405,26 @@ describe(
       }
     });
 
+    it('attachments.owner_type вне AttachmentOwnerType: 422 invalid_manifest с полем (889f43a8)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        // Формат 1.2 переносит три вида владельца (thought, link, publication);
+        // неизвестный вид — неадресуемая строка, а не «молча пропустить»:
+        // 422 на preview и commit с точным полем.
+        for (const bad of ['comment', '', 'Link']) {
+          const manifest = baseManifest();
+          const row = fileAttachmentRow(firstThoughtId(manifest), 'absent');
+          row.owner_type = bad;
+          manifest.attachments = [row];
+          const archive = await archiveOf(manifest);
+          assertInvalidManifest(await preview(ctx, archive), 'attachments[0].owner_type');
+          assertInvalidManifest(await commit(ctx, archive), 'attachments[0].owner_type');
+        }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('файловое вложение без file_path или с числом: принимается, вложение пропускается с warning', async () => {
       const ctx = await buildRestContext();
       try {
