@@ -108,16 +108,24 @@ async function importIntoFreshNetwork(
   const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} B` });
   assert.equal(created.status, 201, created.body);
   const netId = dataOf(created).id as string;
+  // Читаем HOME и сразу закрываем соединение: иначе, если import/commit
+  // упадёт, утёкший handle сети B залочит `data.db` и `closeRestContext`
+  // упадёт на rimraf с EBUSY, замаскировав настоящую ошибку импорта.
   const ndbB = openNetworkDb(ctx.dataDir, netId);
-  const homeB = ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
-    id: string;
-  };
+  let homeId: string;
+  try {
+    homeId = (
+      ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as { id: string }
+    ).id;
+  } finally {
+    closeNetworkDb(netId);
+  }
   const commit = await call(ctx, 'POST', `/networks/${netId}/import/commit`, {
     archive_b64: archive.toString('base64'),
-    parent_thought_id: homeB.id,
+    parent_thought_id: homeId,
   });
   assert.equal(commit.status, 200, commit.body);
-  return { netId, homeId: homeB.id, summary: dataOf(commit) };
+  return { netId, homeId, summary: dataOf(commit) };
 }
 
 describe(

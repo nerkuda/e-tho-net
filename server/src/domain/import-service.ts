@@ -1168,6 +1168,7 @@ function insertPropertyValue(
   ndb: NetworkDb,
   pv: PropertyValue,
   resolvedOwnerId: string,
+  actorUserId: string,
 ): void {
   const value: PropertyValueValue = pv.value;
   const column = columnFor(readPropertyValueType(ndb, pv.property_id), value);
@@ -1180,20 +1181,25 @@ function insertPropertyValue(
     typeof pv.created_at_ms === 'number' && pv.created_at_ms > 0
       ? new Date(pv.created_at_ms).toISOString()
       : pv.updated_at;
+  // Аудит-поля значения (ошибка 28be05e9): метки — из манифеста (ms без него —
+  // из парного ISO), авторство — актор импорта (требование 55010a4c).
   ndb
     .prepare(
       `INSERT INTO property_values (
          id, owner_type, owner_id, property_id,
          value_text, value_date, value_number, value_bool,
-         updated_at, created_at
-       ) VALUES (?, ?, ?, ?, ${colInit(column)}, ?, ?)
+         updated_at, created_at,
+         created_by, updated_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ${colInit(column)}, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(owner_type, owner_id, property_id, layer_id) DO UPDATE SET
          value_text = NULL,
          value_date = NULL,
          value_number = NULL,
          value_bool = NULL,
          ${colSet(column)},
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         updated_by = excluded.updated_by,
+         updated_at_ms = excluded.updated_at_ms`,
     )
     .run(
       id,
@@ -1203,6 +1209,10 @@ function insertPropertyValue(
       ...colArgs(column, raw),
       pv.updated_at,
       createdAt,
+      actorUserId,
+      actorUserId,
+      manifestMomentMs(pv.created_at_ms, createdAt),
+      manifestMomentMs(pv.updated_at_ms, pv.updated_at),
     );
 }
 
@@ -2146,6 +2156,7 @@ export function applyManifest(
         ndb,
         { ...pv, property_id: resolvedPropertyId },
         resolvedOwnerId,
+        opts.actorUserId,
       );
       summary.property_values_set += 1;
     }
