@@ -29,7 +29,8 @@ import type { Attachment, Comment, PropertyValue } from '@etn/shared';
 import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 import pino from 'pino';
 
-import { importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
+import { applyManifest, importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
+import { createPublication, setPublicationOrder } from '../src/domain/publication-service.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger, type Logger } from '../src/logger.js';
 import {
@@ -367,6 +368,66 @@ async function receiverWithForeignLink(
     closeNetworkDb(netId);
   }
   return { netId, homeId, foreignSource, foreignTarget };
+}
+
+/** Пустая сеть-приёмник (HOME известен) — для доменных проверок импорта. */
+async function freshReceiver(
+  ctx: RestTestContext,
+  stamp: string,
+): Promise<{ netId: string; homeId: string }> {
+  const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} F` });
+  assert.equal(created.status, 201, created.body);
+  const netId = dataOf(created).id as string;
+  const ndb = openNetworkDb(ctx.dataDir, netId);
+  let homeId: string;
+  try {
+    homeId = (
+      ndb.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as { id: string }
+    ).id;
+  } finally {
+    closeNetworkDb(netId);
+  }
+  return { netId, homeId };
+}
+
+/**
+ * Источник для порядка публикации: типизированное ребро A→B и публикация,
+ * в локальном порядке которой узел — само ребро.
+ */
+async function buildOrderSource(
+  ctx: RestTestContext,
+  stamp: string,
+): Promise<{
+  archive: Buffer;
+  manifest: Awaited<ReturnType<typeof readManifestFromBuffer>>;
+  l: string;
+  publicationId: string;
+}> {
+  const scene = await createLinkWithScalarProperty(ctx, stamp);
+  const publication = createPublication(
+    ctx.ndb,
+    {
+      title: `${stamp} Публикация`,
+      title_recipe: { keywords: `${stamp} A`, sort: 'alpha', order: 'asc' },
+      text_sources: [],
+      extra_properties: [],
+    },
+    ctx.adminId,
+  );
+  setPublicationOrder(
+    ctx.ndb,
+    publication.id,
+    [{ node_key: scene.l, position: 7 }],
+    ctx.adminId,
+  );
+  const { archive, manifest } = await exportRest(ctx, [scene.a, scene.b]);
+  assert.ok(
+    manifest.publication_order.some(
+      (r) => r.publication_id === publication.id && r.node_key === scene.l,
+    ),
+    'порядок с узлом-ребром вошёл в архив',
+  );
+  return { archive, manifest, l: scene.l, publicationId: publication.id };
 }
 
 /** Отсортированный набор ключей привязок записи. */
@@ -743,6 +804,84 @@ describe(
             )
             .get(l) as { n: number };
           assert.equal(comments.n, 0, 'отказ не оставил привязок');
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('коллизия id ребра: элемент порядка публикации не ложится на чужое ребро', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `ORD ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l, publicationId } = await buildOrderSource(ctx, stamp);
+        const receiver = await receiverWithForeignLink(ctx, stamp, l);
+        netB = receiver.netId;
+
+        const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
+        try {
+          const order = ndb
+            .prepare(
+              `SELECT COUNT(*) AS n FROM publication_order_v
+                WHERE publication_id = ? AND node_key = ?`,
+            )
+            .get(publicationId, l) as { n: number };
+          assert.equal(order.n, 0, 'порядок не адресует чужое ребро');
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+        assert.equal(summary.publication_order_skipped, 1, 'пропуск порядка посчитан');
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('порядок публикации: collision_policy=fail отвергает импорт при неподтверждённом ребре', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `ORD ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { manifest, l } = await buildOrderSource(ctx, stamp);
+        // Архив, у которого ребро манифеста не резолвится по концам: ребро не
+        // создаётся, а порядок публикации адресует именно его.
+        const broken = structuredClone(manifest);
+        const manifestLink = broken.links.find((x) => x.id === l);
+        assert.ok(manifestLink !== undefined);
+        manifestLink.source_id = randomUUID();
+
+        const receiver = await freshReceiver(ctx, stamp);
+        netB = receiver.netId;
+        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
+        try {
+          assert.throws(
+            () =>
+              applyManifest(
+                ndb,
+                broken,
+                new Map(),
+                {
+                  actorUserId: ctx.adminId,
+                  parentThoughtId: receiver.homeId,
+                  collisionPolicy: 'fail',
+                },
+                logger,
+              ),
+            (err: unknown) => {
+              assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
+              assert.equal(err.code, 'VALIDATION_ERROR');
+              const details = (err.details ?? {}) as Json;
+              const order = details.publication_order as Json[] | undefined;
+              assert.equal(order?.length, 1, 'неподтверждённый порядок в деталях отказа');
+              assert.equal(order?.[0]?.node_key, l);
+              return true;
+            },
+          );
         } finally {
           closeNetworkDb(receiver.netId);
         }

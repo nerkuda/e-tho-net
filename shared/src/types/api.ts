@@ -285,6 +285,14 @@ export interface ImportSummary {
   shelves_created?: number;
   /** Полки, обновлённые импортом по совпадению `id`. */
   shelves_updated?: number;
+  /**
+   * Элементы `publication_order`, чей узел-ребро не подтверждён картой
+   * подтверждённых рёбер (ребро не создано: коллизия id или дубль тройки) и
+   * потому пропущен — элемент не лёг на живое ребро с тем же id (ошибка
+   * 9be614c4). При `collision_policy: 'fail'` импорт отвергается
+   * `VALIDATION_ERROR` с `details.publication_order`.
+   */
+  publication_order_skipped?: number;
   /** Manifest version echoed back for the caller to log. */
   manifest_version: string;
 }

@@ -1885,6 +1885,7 @@ export function applyManifest(
       attachments_skipped: 0,
       publications_created: 0,
       publications_updated: 0,
+      publication_order_skipped: 0,
       shelves_created: 0,
       shelves_updated: 0,
       manifest_version: manifest.version,
@@ -2156,6 +2157,9 @@ export function applyManifest(
     // 6. Links --------------------------------------------------------------
     /** Манифестный id ребра → живое ребро приёмника, совпавшее по ключу. */
     const linkIdRemap = new Map<string, string>();
+    /** Манифестные id рёбер: отличают адрес ребра от прочих адресов
+     *  (публикации, узлы вне среза) при проверке owner-полей (9be614c4). */
+    const manifestLinkIds = new Set<string>(manifest.links.map((l) => l.id));
     /** Коллизии id ребра: чужие живые рёбра с тем же id (ошибка 9be614c4). */
     const linkConflicts: Array<{
       id: string;
@@ -2362,13 +2366,57 @@ export function applyManifest(
       if (action === 'created') summary.publications_created = (summary.publications_created ?? 0) + 1;
       else summary.publications_updated = (summary.publications_updated ?? 0) + 1;
     }
+    /** Элементы порядка, чей узел-ребро не подтверждён картой (9be614c4). */
+    const unconfirmedOrder: Array<{
+      publication_id: string;
+      node_key: string;
+      position: number;
+    }> = [];
     for (const row of manifest.publication_order ?? []) {
       if (!importedPublicationIds.has(row.publication_id)) continue;
       // `node_key` — либо id ребра вхождения (рёбра сохраняют id), либо id
-      // мысли-корня (мысли при импорте получают новый id). Remap через
-      // thoughtIdRemap следует за мыслью; id ребра проходит без изменений.
-      const nodeKey = thoughtIdRemap.get(row.node_key) ?? row.node_key;
+      // мысли-корня (мысли при импорте получают новый id). Адрес ребра
+      // подтверждается только картой подтверждённых рёбер: ребро могло не
+      // создаться (коллизия id или дубль тройки) — класть элемент на живое
+      // ребро с тем же id нельзя (ошибка 9be614c4). Узел вне среза — прежнее
+      // поведение: манифестный id такого ребра в приёмнике не занят.
+      const remappedThoughtId = thoughtIdRemap.get(row.node_key);
+      let nodeKey: string;
+      if (remappedThoughtId !== undefined) {
+        nodeKey = remappedThoughtId;
+      } else if (manifestLinkIds.has(row.node_key)) {
+        const confirmedLinkId = linkIdRemap.get(row.node_key);
+        if (confirmedLinkId === undefined) {
+          unconfirmedOrder.push({
+            publication_id: row.publication_id,
+            node_key: row.node_key,
+            position: row.position,
+          });
+          logger.warn(
+            {
+              publication: row.publication_id,
+              node_key: row.node_key,
+              position: row.position,
+            },
+            'import: publication order node — link not confirmed, element skipped',
+          );
+          continue;
+        }
+        nodeKey = confirmedLinkId;
+      } else {
+        nodeKey = row.node_key;
+      }
       upsertPublicationOrder(ndb, { ...row, node_key: nodeKey }, opts.actorUserId, now);
+    }
+    if (unconfirmedOrder.length > 0) {
+      if (opts.collisionPolicy === 'fail') {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `The import cannot confirm links of the publication order (${unconfirmedOrder.length}).`,
+          { publication_order: unconfirmedOrder },
+        );
+      }
+      summary.publication_order_skipped = unconfirmedOrder.length;
     }
     for (const row of manifest.publication_exclusions ?? []) {
       if (!importedPublicationIds.has(row.publication_id)) continue;
