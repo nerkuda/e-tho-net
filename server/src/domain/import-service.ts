@@ -770,12 +770,12 @@ function insertOrUpdateThought(
     ndb
       .prepare(
         `INSERT INTO thoughts (
-           id, title, title_norm, type_id, icon, icon_kind, icon_attachment_id, active,
+           id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
            is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
            font_underline, font_strike, font_manual, version, created_at, created_by,
            updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
            marked_for_deletion_by
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         t.id,
@@ -784,6 +784,7 @@ function insertOrUpdateThought(
         resolvedTypeId,
         t.icon,
         t.icon_kind,
+        t.icon_color,
         t.icon_attachment_id,
         t.active ? 1 : 0,
         0, // is_protected — always 0 on import
@@ -810,7 +811,7 @@ function insertOrUpdateThought(
   ndb
     .prepare(
       `UPDATE thoughts SET
-         title = ?, title_norm = ?, type_id = ?, icon = ?, icon_kind = ?,
+         title = ?, title_norm = ?, type_id = ?, icon = ?, icon_kind = ?, icon_color = ?,
          icon_attachment_id = ?,
          active = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
          font_underline = ?, font_strike = ?, font_manual = ?,
@@ -824,6 +825,7 @@ function insertOrUpdateThought(
       resolvedTypeId,
       t.icon,
       t.icon_kind,
+      t.icon_color,
       t.icon_attachment_id,
       t.active ? 1 : 0,
       t.fg_color,
@@ -876,12 +878,12 @@ function createThoughtForTitleMatch(
   ndb
     .prepare(
       `INSERT INTO thoughts (
-         id, title, title_norm, type_id, icon, icon_kind, icon_attachment_id, active,
+         id, title, title_norm, type_id, icon, icon_kind, icon_color, icon_attachment_id, active,
          is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
          font_underline, font_strike, font_manual, version, created_at, created_by,
          updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
          marked_for_deletion_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       newId,
@@ -890,6 +892,7 @@ function createThoughtForTitleMatch(
       resolvedTypeId,
       t.icon,
       t.icon_kind,
+      t.icon_color,
       t.icon_attachment_id,
       t.active ? 1 : 0,
       0,
@@ -1862,7 +1865,7 @@ export function applyManifest(
           ndb
             .prepare(
               `UPDATE thoughts SET
-                 active = ?, icon = ?, icon_kind = ?, icon_attachment_id = ?, fg_color = ?, bg_color = ?,
+                 active = ?, icon = ?, icon_kind = ?, icon_color = ?, icon_attachment_id = ?, fg_color = ?, bg_color = ?,
                  font_bold = ?, font_italic = ?, font_underline = ?, font_strike = ?,
                  font_manual = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
                  marked_for_deletion_by = ?, version = version + 1, updated_at = ?, updated_by = ?
@@ -1872,6 +1875,7 @@ export function applyManifest(
               t.active ? 1 : 0,
               t.icon,
               t.icon_kind,
+              t.icon_color,
               t.icon_attachment_id,
               t.fg_color,
               t.bg_color,
