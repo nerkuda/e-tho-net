@@ -860,6 +860,7 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
           link_duplicates?: number;
           link_tombstones?: number;
           publication_order_skipped?: number;
+          chronological_comments_skipped?: number;
         };
       }>(importRes);
       assert.equal(importData.imported.thoughts_created, beforeThoughts);
@@ -876,6 +877,12 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         importData.imported.publication_order_skipped,
         0,
         'publication_order_skipped в MCP-ответе',
+      );
+      // Пропуск хронологии без мысли-владельца (12г ошибки 07f44e0b).
+      assert.equal(
+        importData.imported.chronological_comments_skipped,
+        0,
+        'chronological_comments_skipped в MCP-ответе',
       );
     } finally {
       await w.closeAll();

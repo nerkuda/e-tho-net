@@ -1938,6 +1938,7 @@ export function applyManifest(
       link_tombstones: 0,
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
+      chronological_comments_skipped: 0,
       property_values_set: 0,
       attachments_imported: 0,
       attachments_skipped: 0,
@@ -2331,12 +2332,15 @@ export function applyManifest(
     // 7. Comments -----------------------------------------------------------
     // Запись манифеста переносится ОДИН раз со всеми привязками (ошибка
     // 07f44e0b): старый экспорт дублировал её по разу на владельца, новый —
-    // один раз; Set защищает оба случая. Первичный владелец — первая
-    // резолвнувшаяся привязка: у среза первичная мысль может быть вне его,
-    // тогда первичной становится другая цель — в том числе ребро. Владелец
-    // записи может быть и связью (ошибка 9be614c4).
+    // один раз; Set защищает оба случая. Новых строк хронологии с
+    // владельцем-связью импорт не создаёт (спецификация f009d46e: «Хроника
+    // остаётся у мыслей»): первичной становится первая резолвнувшаяся
+    // цель-мысль, а если мыслей среди целей нет — запись не переносится,
+    // с предупреждением и счётчиком `chronological_comments_skipped`
+    // (норма 07f44e0b, доработка 12г).
     let skippedChrono = 0;
-    let skippedLinkPrimaryChrono = 0;
+    const skippedLinkPrimaryIds = new Set<string>();
+    const skippedNoThoughtIds = new Set<string>();
     const importedCommentIds = new Set<string>();
     for (const c of manifest.comments) {
       if (c.kind === 'chronological' && !includeChronology) {
@@ -2347,19 +2351,21 @@ export function applyManifest(
       // Хронология с первичным владельцем-связью до решения заказчика не
       // переносится (9be614c4): в спецификации хронология связей упразднена,
       // хотя продукт такие записи ещё создаёт. Экспорт их несёт — импорт
-      // пропускает с предупреждением.
+      // пропускает с предупреждением и счётчиком.
       if (c.kind === 'chronological' && c.owner_type === 'link') {
-        skippedLinkPrimaryChrono += 1;
+        skippedLinkPrimaryIds.add(c.id);
         continue;
       }
       const targets = resolveCommentTargets(c, thoughtIdRemap, linkIdRemap);
-      // Постоянник без резолвнувшегося владельца пропускается, как раньше.
-      // Хронологию предпочитаем вести от мысли: если в срезе уцелела хоть одна
-      // мысль-владелец, она и становится первичной; связь — последний резерв
-      // (иначе зависимость от порядка целей делала бы первичной то мысль, то
-      // ребро). Это сохраняет поведение 07f44e0b и не создаёт хронологию
-      // связи без нужды.
-      const primary = targets.find((t) => t.owner_type === 'thought') ?? targets[0];
+      const thoughtTarget = targets.find((t) => t.owner_type === 'thought');
+      // Хронология без резолвнувшейся мысли-владельца не переносится: строка
+      // с owner_type='link' нарушила бы норму f009d46e. Постояннику связь-
+      // владелец допустима (ошибка 9be614c4) — для него fallback сохраняется.
+      if (c.kind === 'chronological' && thoughtTarget === undefined) {
+        skippedNoThoughtIds.add(c.id);
+        continue;
+      }
+      const primary = thoughtTarget ?? targets[0];
       if (primary === undefined) continue;
       const inserted = insertComment(ndb, c, primary, opts.actorUserId, now);
       if (inserted === null) continue;
@@ -2383,11 +2389,21 @@ export function applyManifest(
     if (skippedChrono > 0) {
       logger.info({ skippedChrono }, 'import: skipped chronological comments (user opted out)');
     }
-    if (skippedLinkPrimaryChrono > 0) {
+    if (skippedLinkPrimaryIds.size > 0) {
       logger.warn(
-        { skipped: skippedLinkPrimaryChrono },
+        { skipped: skippedLinkPrimaryIds.size },
         'import: skipped chronological comments with link primary owner (link chronology abolished)',
       );
+    }
+    if (skippedNoThoughtIds.size > 0) {
+      logger.warn(
+        { skipped: skippedNoThoughtIds.size },
+        'import: skipped chronological comments without a thought owner (link chronology abolished)',
+      );
+    }
+    const skippedChronoTotal = new Set([...skippedLinkPrimaryIds, ...skippedNoThoughtIds]).size;
+    if (skippedChronoTotal > 0) {
+      summary.chronological_comments_skipped = skippedChronoTotal;
     }
     if (manifest.comment_targets.length > 0) {
       logger.info(

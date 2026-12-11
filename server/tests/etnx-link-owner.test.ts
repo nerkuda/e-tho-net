@@ -713,10 +713,10 @@ describe(
       }
     });
 
-    it('импорт: хроно с целью-связью видна у ребра, даже если первичная мысль вне среза', async () => {
+    it('импорт: хроно без мысли-владельца (только связь) не переносится — счётчик и предупреждение', async () => {
       const ctx = await buildRestContext();
       const stamp = `LNK ${randomUUID().slice(0, 6)}`;
-      let netB: string | null = null;
+      let netId: string | null = null;
       try {
         const a = await createThought(ctx, `${stamp} A`);
         const b = await createThought(ctx, `${stamp} B`, a);
@@ -737,20 +737,45 @@ describe(
         });
         assert.equal(chrono.status, 201, chrono.body);
 
+        // Срез A+B: мысль C (первичный владелец) вне среза, резолвится только
+        // связь L. Новых строк хронологии с владельцем-связью импорт не создаёт
+        // (спецификация f009d46e: «Хроника остаётся у мыслей») — запись
+        // пропускается со счётчиком и предупреждением (норма 07f44e0b, 12г).
         const { archive } = await exportRest(ctx, [a, b]);
-        const imported = await importIntoFreshNetwork(ctx, archive, stamp);
-        netB = imported.netId;
-        const comments = await commentsOf(ctx, imported.netId, 'links', l);
-        const found = comments.filter((x) => x.title === title);
-        assert.equal(found.length, 1, 'запись видна у ребра-цели');
-        const comment = found[0];
-        assert.ok(comment !== undefined);
-        assert.equal(comment.kind, 'chronological');
-        assert.equal(comment.owner_type, 'link');
-        assert.equal(comment.owner_id, l);
-        assert.deepEqual(targetKeys(comment), [`link:${l}`]);
+        const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} N` });
+        assert.equal(created.status, 201, created.body);
+        netId = dataOf(created).id as string;
+        const ndbB = openNetworkDb(ctx.dataDir, netId);
+        const captured = captureLogger();
+        try {
+          const homeId = (
+            ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+              id: string;
+            }
+          ).id;
+          const result = await importFromEtnx(
+            ndbB,
+            archive,
+            { actorUserId: ctx.adminId, parentThoughtId: homeId },
+            captured.log,
+          );
+          assert.equal(result.chronological_comments_added, 0, 'строка не создана');
+          assert.equal(result.chronological_comments_skipped, 1, 'пропуск посчитан');
+          const rows = ndbB
+            .prepare(
+              `SELECT COUNT(*) AS n FROM comments_v
+                WHERE kind = 'chronological' AND owner_type = 'link'`,
+            )
+            .get() as { n: number };
+          assert.equal(rows.n, 0, 'хронологии с владельцем-связью нет');
+          assert.ok(
+            captured.lines.join('').includes('without a thought owner'),
+            'пропуск отмечен предупреждением в журнале',
+          );
+        } finally {
+          closeNetworkDb(netId);
+        }
       } finally {
-        if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }
     });
@@ -792,6 +817,7 @@ describe(
             captured.log,
           );
           assert.equal(result.chronological_comments_added, 0);
+          assert.equal(result.chronological_comments_skipped, 1, 'пропуск посчитан');
           const row = ndbB
             .prepare(
               "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",

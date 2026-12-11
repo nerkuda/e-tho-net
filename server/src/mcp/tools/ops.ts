@@ -1518,6 +1518,9 @@ const HANDLERS: Record<string, OpHandler> = {
           publication_order_skipped: result.publication_order_skipped ?? 0,
           permanent_comments_updated: result.permanent_comments_updated,
           chronological_comments_added: result.chronological_comments_added,
+          // Пропуск хронологии без мысли-владельца (12г ошибки 07f44e0b):
+          // норма f009d46e запрещает строки хронологии с владельцем-связью.
+          chronological_comments_skipped: result.chronological_comments_skipped ?? 0,
           property_values_set: result.property_values_set,
           attachments_imported: result.attachments_imported,
           attachments_skipped: result.attachments_skipped ?? 0,

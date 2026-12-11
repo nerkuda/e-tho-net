@@ -293,6 +293,17 @@ export interface ImportSummary {
   links_created: number;
   permanent_comments_updated: number;
   chronological_comments_added: number;
+  /**
+   * Хронологические записи манифеста, не перенесённые, потому что импорт не
+   * создаёт строк хронологии с владельцем-связью (спецификация f009d46e:
+   * «Хроника остаётся у мыслей»): среди резолвнувшихся целей записи нет ни
+   * одной мысли, либо первичный владелец в манифесте — связь. Запись не
+   * переносится, пропуск виден по счётчику и предупреждению журнала (ошибка
+   * 07f44e0b, доработка 12г). Отключение среза пользователем
+   * (`include_chronology: false`) сюда не входит — это отдельное
+   * информационное сообщение журнала.
+   */
+  chronological_comments_skipped?: number;
   property_values_set: number;
   attachments_imported: number;
   /**
