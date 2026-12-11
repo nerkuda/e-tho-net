@@ -517,8 +517,10 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     scalarOrArray: ['value'],
   },
   attachments: {
-    // Без любого из этих полей строка молча пропускается: `INSERT OR IGNORE`
-    // отбивает NOT NULL, нерезолвнутый владелец — `continue`, отсутствующий
+    // Отсутствие любого из этих полей допустимо: импорт дополняет пропуск
+    // дефолтом (`normaliseAttachmentDefaults` в import-service) — `id` новый,
+    // `position` 0, `created_at` момент импорта, `created_by` актор, — а не
+    // падает на NOT NULL. Нерезолвнутый владелец — `continue`, отсутствующий
     // бинарь — warning + `continue` (до `file_path.replace` дело не доходит).
     // Поэтому `file_path` не проверяется вовсе: `undefined`, число и `null`
     // импорт переживает так же, как родитель до ошибки 64f01b78.

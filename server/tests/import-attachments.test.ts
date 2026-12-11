@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { createWriteStream, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 
 import { EtnError, ETNX_VERSION } from '@etn/shared';
@@ -21,7 +22,13 @@ import archiver from 'archiver';
 import { logger } from '../src/logger.js';
 import { importFromEtnx } from '../src/domain/import-service.js';
 import { listAttachments } from '../src/domain/attachment-service.js';
-import { buildRestContext, closeRestContext, nativeAvailable } from './rest-helpers.js';
+import {
+  authHeaders,
+  buildRestContext,
+  closeRestContext,
+  nativeAvailable,
+  type RestTestContext,
+} from './rest-helpers.js';
 
 /** Минимальный манифест 1.1 с одной мыслью и одним URL-вложением к ней. */
 function buildManifest(networkId: string): { manifest: unknown; thoughtId: string; attId: string } {
@@ -304,6 +311,246 @@ describe(
             return true;
           },
         );
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+  },
+);
+
+/** Собрать zip в память: архив не касается диска. */
+async function buildZipBuffer(entries: Array<{ name: string; data: Buffer | string }>): Promise<Buffer> {
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  const sink = new PassThrough();
+  const chunks: Buffer[] = [];
+  sink.on('data', (chunk: Buffer) => chunks.push(chunk));
+  const done = new Promise<Buffer>((resolve, reject) => {
+    sink.on('end', () => resolve(Buffer.concat(chunks)));
+    sink.on('error', reject);
+    archive.on('error', reject);
+  });
+  archive.pipe(sink);
+  for (const entry of entries) {
+    archive.append(entry.data, { name: entry.name });
+  }
+  await archive.finalize();
+  return await done;
+}
+
+/** Архив с одним `manifest.json`. */
+async function archiveOf(manifest: unknown): Promise<Buffer> {
+  return await buildZipBuffer([
+    { name: 'manifest.json', data: JSON.stringify(manifest, null, 2) },
+  ]);
+}
+
+async function preview(
+  ctx: RestTestContext,
+  buffer: Buffer,
+): Promise<{ statusCode: number; body: string }> {
+  return await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/import/preview`,
+    headers: { ...authHeaders(ctx), 'content-type': 'application/json' },
+    payload: Buffer.from(JSON.stringify({ archive_b64: buffer.toString('base64') })),
+  });
+}
+
+async function commit(
+  ctx: RestTestContext,
+  buffer: Buffer,
+): Promise<{ statusCode: number; body: string }> {
+  return await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/networks/${ctx.networkId}/import/commit`,
+    headers: { ...authHeaders(ctx), 'content-type': 'application/json' },
+    payload: Buffer.from(
+      JSON.stringify({ archive_b64: buffer.toString('base64'), parent_thought_id: ctx.homeId }),
+    ),
+  });
+}
+
+/** Поля вложения, которые импорт обязан дополнить дефолтами (6da6de72). */
+type OptionalAttachmentField = 'id' | 'position' | 'created_at' | 'created_by';
+
+/** Манифест 1.2: одна мысль + одно URL-вложение с выбранными пропусками полей. */
+function buildManifestOmittingAttachmentFields(
+  networkId: string,
+  omit: ReadonlyArray<OptionalAttachmentField>,
+): { manifest: unknown; thoughtId: string; title: string; attId: string; createdAt: string } {
+  const manifestCreatedAt = '2024-01-02T03:04:05.000Z';
+  const thoughtId = randomUUID();
+  const attId = randomUUID();
+  const title = `TEST 6da6de72 — дефолты вложения ${randomUUID().slice(0, 8)}`;
+  const attachment: Record<string, unknown> = {
+    id: attId,
+    owner_type: 'thought',
+    owner_id: thoughtId,
+    kind: 'url',
+    url: 'https://example.com/defaults',
+    file_path: null,
+    file_size: null,
+    mime_type: null,
+    title: 'вложение без необязательных полей',
+    description: null,
+    icon: null,
+    position: 7,
+    created_at: manifestCreatedAt,
+    created_by: 'seed',
+  };
+  for (const field of omit) delete attachment[field];
+  const manifest = {
+    format: 'etnx',
+    version: ETNX_VERSION,
+    exported_at: manifestCreatedAt,
+    source: { network_id: networkId, network_name: networkId, user_id: 'seed' },
+    thought_types: [],
+    link_types: [],
+    properties: [],
+    type_properties: [],
+    thoughts: [
+      {
+        id: thoughtId,
+        title,
+        type_id: null,
+        icon: null,
+        icon_kind: 'emoji',
+        active: true,
+        created_at: manifestCreatedAt,
+        created_by: 'seed',
+      },
+    ],
+    thought_synonyms: [],
+    links: [],
+    comments: [],
+    comment_targets: [],
+    property_values: [],
+    attachments: [attachment],
+  };
+  return { manifest, thoughtId, title, attId, createdAt: manifestCreatedAt };
+}
+
+describe(
+  'дефолты необязательных полей вложения при импорте (6da6de72)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('отсутствующие id/position/created_at/created_by не превращают commit в 500', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const cases: Array<{
+          name: string;
+          omit: ReadonlyArray<OptionalAttachmentField>;
+        }> = [
+          { name: 'все четыре поля отсутствуют', omit: ['id', 'position', 'created_at', 'created_by'] },
+          { name: 'отсутствует id', omit: ['id'] },
+          { name: 'отсутствует position', omit: ['position'] },
+          { name: 'отсутствует created_at', omit: ['created_at'] },
+          { name: 'отсутствует created_by', omit: ['created_by'] },
+        ];
+
+        for (const testCase of cases) {
+          const { manifest, title, attId, createdAt } = buildManifestOmittingAttachmentFields(
+            ctx.networkId,
+            testCase.omit,
+          );
+          const buffer = await archiveOf(manifest);
+
+          const previewRes = await preview(ctx, buffer);
+          assert.equal(
+            previewRes.statusCode,
+            200,
+            `[${testCase.name}] preview: ${previewRes.body.slice(0, 300)}`,
+          );
+          const beforeMs = Date.now();
+          const commitRes = await commit(ctx, buffer);
+          const afterMs = Date.now();
+          assert.equal(
+            commitRes.statusCode,
+            200,
+            `[${testCase.name}] commit: ${commitRes.body.slice(0, 300)}`,
+          );
+
+          // Импорт создаёт мысль с новым id (title-match/id-conflict — только
+          // у существующих), поэтому владельца ищем по уникальному заголовку.
+          const thoughtRow = ctx.ndb
+            .prepare('SELECT id FROM thoughts WHERE title = ?')
+            .get(title) as { id: string } | undefined;
+          assert.ok(thoughtRow !== undefined, `[${testCase.name}] мысль-владелец импортирована`);
+          const importedOwnerId = thoughtRow.id;
+
+          const owners = ctx.ndb
+            .prepare(
+              `SELECT attachment_id, position, created_at, created_by
+                 FROM attachment_owners
+                WHERE owner_type = 'thought' AND owner_id = ? AND deleted = 0`,
+            )
+            .all(importedOwnerId) as Array<{
+            attachment_id: string;
+            position: number;
+            created_at: string;
+            created_by: string;
+          }>;
+          assert.equal(owners.length, 1, `[${testCase.name}] владение вложением ровно одно`);
+          const owner = owners[0]!;
+          const omittedId = testCase.omit.includes('id');
+          const expectedId = omittedId ? owner.attachment_id : attId;
+          if (omittedId) {
+            assert.match(
+              owner.attachment_id,
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+              `[${testCase.name}] вложению присвоен новый UUID`,
+            );
+          }
+
+          const row = ctx.ndb
+            .prepare(
+              `SELECT id, position, created_at, created_at_ms, created_by
+                 FROM attachments WHERE id = ?`,
+            )
+            .get(expectedId) as
+            | {
+                id: string;
+                position: number;
+                created_at: string;
+                created_at_ms: number;
+                created_by: string;
+              }
+            | undefined;
+          assert.ok(row !== undefined, `[${testCase.name}] строка вложения создана`);
+          assert.equal(row.id, expectedId, `[${testCase.name}] id вложения`);
+          assert.equal(owner.attachment_id, expectedId, `[${testCase.name}] владение ссылается на строку`);
+
+          const expectedPosition = testCase.omit.includes('position') ? 0 : 7;
+          assert.equal(row.position, expectedPosition, `[${testCase.name}] position`);
+          assert.equal(owner.position, expectedPosition, `[${testCase.name}] position владения`);
+
+          if (testCase.omit.includes('created_at')) {
+            assert.ok(
+              row.created_at_ms >= beforeMs && row.created_at_ms <= afterMs,
+              `[${testCase.name}] created_at_ms — момент импорта (${row.created_at_ms} вне [${beforeMs}, ${afterMs}])`,
+            );
+            const createdIso = Date.parse(row.created_at);
+            assert.ok(
+              createdIso >= beforeMs && createdIso <= afterMs,
+              `[${testCase.name}] created_at — момент импорта (${row.created_at})`,
+            );
+          } else {
+            assert.equal(row.created_at, createdAt, `[${testCase.name}] created_at из манифеста`);
+            assert.equal(
+              row.created_at_ms,
+              Date.parse(createdAt),
+              `[${testCase.name}] created_at_ms из манифеста`,
+            );
+          }
+
+          const expectedAuthor = testCase.omit.includes('created_by') ? ctx.adminId : 'seed';
+          assert.equal(row.created_by, expectedAuthor, `[${testCase.name}] created_by`);
+          assert.equal(owner.created_by, expectedAuthor, `[${testCase.name}] created_by владения`);
+
+          const visible = listAttachments(ctx.ndb, 'thought', importedOwnerId);
+          assert.equal(visible.length, 1, `[${testCase.name}] доменное чтение видит вложение`);
+          assert.equal(visible[0]?.id, expectedId, `[${testCase.name}] доменное чтение — то вложение`);
+        }
       } finally {
         await closeRestContext(ctx);
       }

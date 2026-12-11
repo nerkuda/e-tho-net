@@ -1237,6 +1237,34 @@ function colArgs(
   return [raw];
 }
 
+/**
+ * Необязательные поля строки вложения, которые схема манифеста (`typed`)
+ * допускает отсутствующими, а колонки хранения — NOT NULL. Импорт дополняет
+ * их дефолтами (ошибка 6da6de72): `id` — новый, `position` — 0, `created_at`
+ * — момент импорта, `created_by` — актор. Нормализация стоит на единственном
+ * входе из манифеста: так обещание схемы «отсутствующее необязательное поле не
+ * делает архив невалидным» выполняется и до `attachmentRowExists`, и в обоих
+ * писателях ниже (они получают полную запись, а не `undefined` в bind).
+ */
+function normaliseAttachmentDefaults(
+  a: EtnxManifest['attachments'][number],
+  actorUserId: string,
+  now: string,
+): EtnxManifest['attachments'][number] {
+  // Статический тип `EtnxAttachment` описывает снимок экспорта, где поля
+  // всегда есть; схема чтения (`MANIFEST_SECTION_SHAPES`) их не требует.
+  const raw = a as Partial<
+    Pick<EtnxManifest['attachments'][number], 'id' | 'position' | 'created_at' | 'created_by'>
+  >;
+  return {
+    ...a,
+    id: raw.id ?? randomUUID(),
+    position: raw.position ?? 0,
+    created_at: raw.created_at ?? now,
+    created_by: raw.created_by ?? actorUserId,
+  };
+}
+
 function insertAttachment(
   ndb: NetworkDb,
   a: EtnxManifest['attachments'][number],
@@ -2129,7 +2157,8 @@ export function applyManifest(
         'import: skipping attachments slice (user opted out)',
       );
     } else
-      for (const a of manifest.attachments) {
+      for (const raw of manifest.attachments) {
+        const a = normaliseAttachmentDefaults(raw, opts.actorUserId, now);
         // Владелец вложения: мысль резолвится через remap импорта; публикация
         // (строка-вложение-обложка, owner_type='publication') сохраняет свой id
         // и должна быть импортирована этим же архивом.
