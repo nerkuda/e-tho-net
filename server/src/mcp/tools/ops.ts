@@ -1509,6 +1509,13 @@ const HANDLERS: Record<string, OpHandler> = {
           thoughts_reused: result.thoughts_reused,
           thoughts_skipped: result.thoughts_skipped ?? 0,
           links_created: result.links_created,
+          // Счётчики пропуска — числовой сигнал агенту (12г ошибки 9be614c4):
+          // REST отдаёт ImportSummary целиком, MCP-ответ обязан не отставать,
+          // иначе предупреждение остаётся только в журнале сервера.
+          link_collisions: result.link_collisions ?? 0,
+          link_duplicates: result.link_duplicates ?? 0,
+          link_tombstones: result.link_tombstones ?? 0,
+          publication_order_skipped: result.publication_order_skipped ?? 0,
           permanent_comments_updated: result.permanent_comments_updated,
           chronological_comments_added: result.chronological_comments_added,
           property_values_set: result.property_values_set,

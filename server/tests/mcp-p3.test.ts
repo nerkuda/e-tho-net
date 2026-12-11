@@ -856,6 +856,10 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
         imported: {
           thoughts_created: number;
           links_created: number;
+          link_collisions?: number;
+          link_duplicates?: number;
+          link_tombstones?: number;
+          publication_order_skipped?: number;
         };
       }>(importRes);
       assert.equal(importData.imported.thoughts_created, beforeThoughts);
@@ -863,6 +867,16 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       // (ошибка e1082889: раньше корень оставался без привязки к родителю,
       // и тест закреплял дефектное поведение).
       assert.equal(importData.imported.links_created, beforeLinks + 1);
+      // Счётчики пропуска — числовой сигнал агенту через MCP (12г ошибки
+      // 9be614c4): REST отдаёт ImportSummary целиком, MCP обязан не отставать.
+      assert.equal(importData.imported.link_collisions, 0, 'link_collisions в MCP-ответе');
+      assert.equal(importData.imported.link_duplicates, 0, 'link_duplicates в MCP-ответе');
+      assert.equal(importData.imported.link_tombstones, 0, 'link_tombstones в MCP-ответе');
+      assert.equal(
+        importData.imported.publication_order_skipped,
+        0,
+        'publication_order_skipped в MCP-ответе',
+      );
     } finally {
       await w.closeAll();
     }
