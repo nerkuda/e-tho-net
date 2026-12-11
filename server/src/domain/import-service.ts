@@ -1417,20 +1417,34 @@ function attachmentRowExists(ndb: NetworkDb, id: string): boolean {
  * манифеста (`INSERT OR IGNORE`), ремапа нет — но привязка допустима, только
  * если живое ребро совпадает с манифестным по концам и типу после remap.
  * Иначе id занят чужим ребром, и данные владельца-связи трогать нельзя.
+ *
+ * Контекст чтения совпадает с контекстом записи: `insertLink` пишет физически
+ * в основу (SQL DEFAULT `layer_id`), поэтому читается физическая `links`
+ * основы, а не `links_v` сессионного слоя — иначе надгробие слоя сессии
+ * скрывало живое ребро основы и данные владельца-связи пропускались молча
+ * (доработка 12г, блокер проверки).
  */
 function liveLinkRow(
   ndb: NetworkDb,
   id: string,
 ): { source_id: string; target_id: string; type_id: string | null } | undefined {
-  return ndb
-    .prepare('SELECT source_id, target_id, type_id FROM links_v WHERE id = ?')
-    .get(id) as { source_id: string; target_id: string; type_id: string | null } | undefined;
+  // layers:physical-read — тот же слой, куда физически пишет insertLink (основа).
+  const row = ndb
+    .prepare(
+      `SELECT source_id, target_id, type_id FROM links -- layers:physical-read
+        WHERE id = ? AND layer_id = ? AND deleted = 0 LIMIT 1`,
+    )
+    .get(id, BASE_LAYER_ID) as
+    | { source_id: string; target_id: string; type_id: string | null }
+    | undefined;
+  return row;
 }
 
 /**
  * id живого ребра приёмника с той же тройкой `(source, target, type)` — но
  * другим id: `INSERT OR IGNORE` не создал ребро манифеста из-за UNIQUE тройки
- * (ошибка 9be614c4). `type_id IS ?` — null-safe сравнение SQLite.
+ * (ошибка 9be614c4). Читается основа — тот же контекст, куда физически пишет
+ * `insertLink` (доработка 12г). `type_id IS ?` — null-safe сравнение SQLite.
  */
 function liveLinkIdByTriple(
   ndb: NetworkDb,
@@ -1438,13 +1452,15 @@ function liveLinkIdByTriple(
   targetId: string,
   typeId: string | null,
 ): string | undefined {
+  // layers:physical-read — тот же слой, куда физически пишет insertLink (основа).
   const row = ndb
     .prepare(
-      `SELECT id FROM links_v
+      `SELECT id FROM links -- layers:physical-read
         WHERE source_id = ? AND target_id = ? AND type_id IS ?
+          AND layer_id = ? AND deleted = 0
         LIMIT 1`,
     )
-    .get(sourceId, targetId, typeId) as { id: string } | undefined;
+    .get(sourceId, targetId, typeId, BASE_LAYER_ID) as { id: string } | undefined;
   return row?.id;
 }
 

@@ -25,13 +25,21 @@ import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { describe, it } from 'node:test';
 
-import type { Attachment, Comment, PropertyValue } from '@etn/shared';
-import { BASE_LAYER_ID, EtnError } from '@etn/shared';
+import type { Attachment, Comment, EtnxManifest, PropertyValue } from '@etn/shared';
+import { BASE_LAYER_ID, ETNX_VERSION, EtnError } from '@etn/shared';
 import pino from 'pino';
 
 import { applyManifest, importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
+import { createComment } from '../src/domain/comment-service.js';
+import { createLink } from '../src/domain/link-service.js';
 import { createPublication, setPublicationOrder } from '../src/domain/publication-service.js';
-import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
+import { createThought as createThoughtDomain, getThought } from '../src/domain/thought-service.js';
+import {
+  closeNetworkDb,
+  createInMemoryNetworkDb,
+  openNetworkDb,
+  type NetworkDb,
+} from '../src/db/network-db.js';
 import { logger, type Logger } from '../src/logger.js';
 import {
   authHeaders,
@@ -1114,6 +1122,246 @@ describe(
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
+      }
+    });
+  },
+);
+
+/**
+ * Слой: ветка неудачной вставки ребра обязана читать тот же контекст, куда
+ * физически пишет `insertLink` (основа). До правки `liveLinkRow` и
+ * `liveLinkIdByTriple` читали `links_v` в контексте сессии: надгробие слоя
+ * скрывало живое ребро основы, и данные владельца-связи пропускались молча
+ * (доработка 12г ошибки 9be614c4, проба проверяющего `layer-probe.test.ts`).
+ */
+describe(
+  'слой: контекст чтения ветки ребра = контекст записи (9be614c4)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    const LAYER_A = '33333333-3333-4333-8333-333333333333';
+    const USER = 'import-layer-test';
+
+    /** Слой A (база → A) — форма, как в layers-s4. */
+    function insertLayerA(ndb: NetworkDb): void {
+      const now = new Date().toISOString();
+      ndb
+        .prepare(
+          `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at, last_activity_at)
+           VALUES (?, ?, 'Слой A', 0, 1, 'u', ?, ?)`,
+        )
+        .run(LAYER_A, BASE_LAYER_ID, now, now);
+    }
+
+    /** Надгробие ребра в слое A: физическая строка `deleted = 1`. */
+    function insertLayerTombstone(
+      ndb: NetworkDb,
+      linkId: string,
+      sourceId: string,
+      targetId: string,
+    ): void {
+      const now = new Date().toISOString();
+      ndb
+        .prepare(
+          `INSERT INTO links (
+             id, layer_id, deleted, source_id, target_id, type_id, active, version,
+             created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+           ) VALUES (?, ?, 1, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          linkId,
+          LAYER_A,
+          sourceId,
+          targetId,
+          now,
+          now,
+          USER,
+          USER,
+          Date.parse(now),
+          Date.parse(now),
+        );
+    }
+
+    function layerManifest(
+      thoughts: EtnxManifest['thoughts'],
+      link: EtnxManifest['links'][number],
+      comments: EtnxManifest['comments'],
+    ): EtnxManifest {
+      const now = new Date().toISOString();
+      return {
+        format: 'etnx',
+        version: ETNX_VERSION,
+        exported_at: now,
+        source: { network_id: 'src', network_name: 'src', user_id: USER },
+        thought_types: [],
+        link_types: [],
+        properties: [],
+        type_properties: [],
+        thoughts,
+        thought_synonyms: [],
+        links: [link],
+        comments,
+        comment_targets: [],
+        property_values: [],
+        attachments: [],
+        publications: [],
+        publication_order: [],
+        publication_exclusions: [],
+        shelves: [],
+        shelf_items: [],
+      };
+    }
+
+    function permanentForLink(
+      linkId: string,
+      id: string,
+      body: string,
+    ): EtnxManifest['comments'][number] {
+      const now = new Date().toISOString();
+      return {
+        id,
+        owner_type: 'link',
+        owner_id: linkId,
+        targets: [{ owner_type: 'link', owner_id: linkId }],
+        kind: 'permanent',
+        title: null,
+        body_md: body,
+        body_html: `<p>${body}</p>`,
+        valid_from: now,
+        valid_to: null,
+        use_time: false,
+        version: 1,
+        created_at: now,
+        updated_at: now,
+        created_by: USER,
+        updated_by: USER,
+      };
+    }
+
+    it('повтор в слое с надгробием ребра: ребро основы найдено — постоянник обновлён', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const a = createThoughtDomain(ndb, { title: 'A' }, USER);
+        const b = createThoughtDomain(ndb, { title: 'B' }, USER);
+        const l = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+        const perm = createComment(ndb, 'link', l.id, { kind: 'permanent', body_md: 'base' }, USER);
+        const aT = getThought(ndb, a.id);
+        const bT = getThought(ndb, b.id);
+        assert.ok(aT !== null && bT !== null);
+        insertLayerTombstone(ndb, l.id, a.id, b.id);
+        ndb.useLayer(LAYER_A);
+
+        const res = applyManifest(
+          ndb,
+          layerManifest(
+            [aT, bT],
+            { ...l } as unknown as EtnxManifest['links'][number],
+            [permanentForLink(l.id, perm.id, 'imported')],
+          ),
+          new Map(),
+          { actorUserId: USER, parentThoughtId: a.id },
+          logger,
+        );
+        assert.equal(res.permanent_comments_updated, 1, 'постоянник связи обновлён, а не пропущен');
+        assert.equal(res.link_collisions ?? 0, 0, 'коллизии нет — ребро совпало по тройке');
+        assert.equal(res.link_tombstones ?? 0, 0, 'надгробие основы не выдумано');
+        ndb.useLayer(BASE_LAYER_ID);
+        const row = ndb
+          .prepare(
+            "SELECT body_md FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
+          )
+          .get(l.id) as { body_md: string } | undefined;
+        assert.equal(row?.body_md, 'imported', 'основа получила тело импорта');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('чужое живое ребро основы под надгробием слоя: коллизия посчитана', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const a = createThoughtDomain(ndb, { title: 'A' }, USER);
+        const b = createThoughtDomain(ndb, { title: 'B' }, USER);
+        const c = createThoughtDomain(ndb, { title: 'C' }, USER);
+        const foreign = createLink(ndb, { source_id: a.id, target_id: c.id }, USER);
+        const aT = getThought(ndb, a.id);
+        const bT = getThought(ndb, b.id);
+        assert.ok(aT !== null && bT !== null);
+        insertLayerTombstone(ndb, foreign.id, a.id, c.id);
+        ndb.useLayer(LAYER_A);
+
+        const captured = captureLogger();
+        const res = applyManifest(
+          ndb,
+          layerManifest(
+            [aT, bT],
+            { ...foreign, target_id: b.id } as unknown as EtnxManifest['links'][number],
+            [permanentForLink(foreign.id, randomUUID(), 'imported')],
+          ),
+          new Map(),
+          { actorUserId: USER, parentThoughtId: a.id },
+          captured.log,
+        );
+        assert.equal(res.link_collisions, 1, 'коллизия с живым ребром основы посчитана');
+        assert.equal(res.permanent_comments_updated, 0, 'данные владельца-связи не привязаны');
+        assert.ok(
+          captured.lines.join('').includes('link id collision'),
+          'коллизия отмечена предупреждением в журнале',
+        );
+        const row = ndb
+          .prepare(
+            "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
+          )
+          .get(foreign.id) as { n: number };
+        assert.equal(row.n, 0, 'постоянник к чужому ребру не привязан');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('чужое живое ребро основы: collision_policy=fail отвергает импорт', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const a = createThoughtDomain(ndb, { title: 'A' }, USER);
+        const c = createThoughtDomain(ndb, { title: 'C' }, USER);
+        const foreign = createLink(ndb, { source_id: a.id, target_id: c.id }, USER);
+        const aT = getThought(ndb, a.id);
+        assert.ok(aT !== null);
+        // Мысли манифеста — НОВЫЕ (без конфликта по id/title): иначе политика
+        // `fail` отвергнет импорт раньше, на коллизии мыслей, и до ветки
+        // рёбер дело не дойдёт.
+        const mA = { ...aT, id: randomUUID(), title: 'MA' };
+        const mB = { ...aT, id: randomUUID(), title: 'MB' };
+        insertLayerTombstone(ndb, foreign.id, a.id, c.id);
+        ndb.useLayer(LAYER_A);
+
+        assert.throws(
+          () =>
+            applyManifest(
+              ndb,
+              layerManifest(
+                [mA, mB],
+                { ...foreign, source_id: mA.id, target_id: mB.id } as unknown as EtnxManifest['links'][number],
+                [permanentForLink(foreign.id, randomUUID(), 'imported')],
+              ),
+              new Map(),
+              { actorUserId: USER, parentThoughtId: a.id, collisionPolicy: 'fail' },
+              logger,
+            ),
+          (err: unknown) => {
+            assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
+            assert.equal(err.code, 'VALIDATION_ERROR');
+            const details = (err.details ?? {}) as Json;
+            const conflicts = details.link_conflicts as Json[] | undefined;
+            assert.equal(conflicts?.length, 1, 'коллизия в деталях отказа');
+            assert.equal(conflicts?.[0]?.id, foreign.id);
+            return true;
+          },
+        );
+      } finally {
+        ndb.close();
       }
     });
   },
