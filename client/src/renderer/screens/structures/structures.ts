@@ -1551,19 +1551,16 @@ function buildCloud(row: TreeRow, selection: Set<string>): HTMLElement {
   }
 
   // Indicator row identical to the canvas cloud (§15.4: 📝/📅/📎, patched
-  // asynchronously via the shared indicator queue of canvas.ts).
-  const ind = div('cloud-ind');
+  // asynchronously via the shared indicator queue of canvas.ts). Ряд строит
+  // общая фабрика облачка, ⏰ (напоминания) уже стоит в нём первой.
+  const ind = cloud.querySelector<HTMLElement>(':scope > .cloud-main > .cloud-ind');
   const perm = span('📝', 'ind ind-comment dim');
   const chrono = span('📅', 'ind ind-chrono dim');
   const att = span('📎', 'ind ind-att dim');
   markCommentPreview(perm, 'thought', row.thoughtId, ref?.title ?? '—');
   markChronoPreview(chrono, 'thought', row.thoughtId, ref?.title ?? '—');
   markAttachmentsPreview(att, 'thought', row.thoughtId, ref?.title ?? '—');
-  ind.append(perm, chrono, att);
-  // Индикаторы — под названием в колонке облачка (та же разметка, что на
-  // холсте: `.cloud-main > .cloud-title + .cloud-ind`).
-  const main = cloud.querySelector<HTMLElement>(':scope > .cloud-main');
-  main?.append(ind);
+  ind?.append(perm, chrono, att);
 
   // Порядок эллипсов — как на холсте: верхний перед значком, нижний в конце.
   cloud.prepend(topEllipse);

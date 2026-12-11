@@ -12,8 +12,10 @@
  *      (`children[…]`, `:nth-child` по `.cloud-ind`);
  *   2. каждый селектор по `.cloud-ind` называет класс `ind-*` (или собирает его
  *      из константы модуля индикатора напоминаний);
- *   3. все четыре класса объявлены, ячейка напоминаний — ПЕРВАЯ в обоих рядах
- *      холста (`canvas.ts`), иначе ⏰ молча выпадет или уедет за 📝.
+ *   3. все четыре класса объявлены; ячейку ⏰ создаёт ОБЩАЯ фабрика облачка
+ *      (`lib/thought-cloud.ts`, ошибка c3fc4c4f), а холст и дерево только
+ *      дописывают счётчики в готовый ряд — иначе ⏰ молча выпадет или уедет
+ *      за 📝.
  */
 
 import assert from 'node:assert/strict';
@@ -88,15 +90,26 @@ describe('ряд индикаторов облачка — смысловые к
     }
   });
 
-  it('ячейка напоминаний стоит первой в обоих рядах холста', () => {
-    const canvas = read('canvas/canvas.ts');
-    const rows = canvas.split("const ind = div('cloud-ind');");
-    assert.equal(rows.length - 1, 2, 'холст строит два ряда индикаторов (фокус и обычное облачко)');
-    rows.slice(1).forEach((row, index) => {
-      const reminderAt = row.indexOf('reminderIndicatorCell(');
-      const commentAt = row.indexOf("'ind ind-comment");
-      assert.ok(reminderAt >= 0, `ряд ${index + 1}: ячейка ⏰ создана`);
-      assert.ok(commentAt > reminderAt, `ряд ${index + 1}: ⏰ стоит ПЕРЕД 📝`);
-    });
+  it('ячейку ⏰ создаёт фабрика облачка, а ряд дополняют потребители', () => {
+    // ⏰ переносится из ручных вставок холста в общую фабрику (ошибка
+    // c3fc4c4f): так индикатор получают ВСЕ профили облачка, включая чипы.
+    const factory = read('lib/thought-cloud.ts');
+    assert.ok(factory.includes('reminderIndicatorCell('), 'фабрика создаёт ячейку ⏰');
+    assert.ok(factory.includes("div('cloud-ind')"), 'фабрика строит ряд индикаторов');
+    const rowAt = factory.indexOf("const indRow = div('cloud-ind');");
+    const cellAt = factory.indexOf('indRow.append(reminderCell)', rowAt);
+    assert.ok(rowAt >= 0 && cellAt > rowAt, 'ряд фабрики наполняется ⏰ первым');
+
+    // Потребители (холст, дерево) дописывают счётчики в готовый ряд и не
+    // создают собственный: иначе ⏰ выпадет или уедет за 📝.
+    for (const rel of ['canvas/canvas.ts', 'screens/structures/structures.ts']) {
+      const source = read(rel);
+      assert.ok(!source.includes('reminderIndicatorCell('), `${rel}: ручных вставок ⏰ нет`);
+      assert.ok(!source.includes("div('cloud-ind')"), `${rel}: ряд строит фабрика`);
+      assert.ok(
+        source.includes(':scope > .cloud-main > .cloud-ind'),
+        `${rel}: счётчики дописываются в ряд фабрики`,
+      );
+    }
   });
 });

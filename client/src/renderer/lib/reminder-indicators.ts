@@ -1,10 +1,14 @@
 /**
  * Индикатор напоминаний в облачке мысли (0.16.1, задача 173f1540; элемент
- * интерфейса ba827eb6).
+ * интерфейса ba827eb6; ошибка c3fc4c4f).
  *
  * Один индикатор на ВСЕ напоминания субъекта, позиция — ПЕРЕД счётчиком
- * постоянного комментария (📝), как требует элемент. Клик по индикатору ведёт в
- * карточку мысли (секцию напоминаний), Ctrl-наведение открывает общий
+ * постоянного комментария (📝), как требует элемент. Ячейку строит ОБЩАЯ
+ * фабрика облачка (`lib/thought-cloud.ts`) во всех профилях
+ * (`canvas`/`tree`/`chip`/`graph`) — в этом же модуле живёт её создание и
+ * кэш. Ячейка есть ТОЛЬКО при активных напоминаниях владельца: нет
+ * напоминаний — ячейки в DOM нет вовсе (не тусклая). Клик по индикатору ведёт
+ * в карточку мысли (секцию напоминаний), Ctrl-наведение открывает общий
  * предпросмотр `lib/hover-preview.ts` со списком всех напоминаний субъекта
  * (даты и повторы).
  *
@@ -34,6 +38,12 @@ import { store } from '../state.js';
 /** Класс ячейки индикатора напоминаний. */
 export const REMINDER_INDICATOR_CLASS = 'ind ind-reminder';
 
+/** Ячейка по смысловым классам: без пробела-комбинатора (понятно и DOM-шиму). */
+const REMINDER_CELL_SELECTOR = `.${REMINDER_INDICATOR_CLASS.split(' ').join('.')}`;
+
+/** Облачка всех профилей фабрики: `.cloud` (canvas/tree/graph) и чип. */
+const CLOUD_SELECTOR = '.cloud[data-id], .prop-ref-cloud[data-id]';
+
 /** Кэш: id мысли → её напоминания (только активные строки владельца). */
 let remindersByThought = new Map<string, Reminder[]>();
 /** Сеть, для которой загружен кэш. */
@@ -55,33 +65,75 @@ function groupByThought(reminders: readonly Reminder[]): Map<string, Reminder[]>
   return map;
 }
 
-/** Покрасить ячейку облачка: есть напоминания — активна, нет — приглушена. */
-function applyCell(cell: HTMLElement, has: boolean): void {
-  cell.classList.toggle('dim', !has);
-  cell.classList.toggle('active', has);
-  cell.title = has ? t('reminder.flagTitle') : '';
+/**
+ * Создать ячейку индикатора для облачка мысли. Ставится ПЕРВОЙ в ряду
+ * индикаторов — перед 📝 (элемент ba827eb6); `null` — у мысли нет активных
+ * напоминаний, ячейки в DOM быть не должно (ошибка c3fc4c4f).
+ */
+export function reminderIndicatorCell(thoughtId: string, thoughtTitle: string): HTMLElement | null {
+  if (!remindersByThought.has(thoughtId)) return null;
+  const cell = span('⏰', REMINDER_INDICATOR_CLASS);
+  cell.classList.add('active');
+  cell.title = t('reminder.flagTitle');
+  // Клик — карточка мысли с секцией напоминаний: Ctrl-предпросмотр не мешает
+  // обычному клику (он открывается только с зажатым Ctrl).
+  markReminderPreview(cell, thoughtId, thoughtTitle);
+  return cell;
 }
 
 /**
- * Применить кэш ко всем отрисованным облачкам. Вызывается после каждой
- * перерисовки холста (виртуализация пересоздаёт узлы) и после загрузки списка.
+ * Привести кэш к уже отрисованным облачкам всех профилей: напоминание у мысли
+ * появилось — ячейка встаёт на штатное место, не осталось — убирается.
+ * Вызывается после каждой перерисовки облачка (виртуализация пересоздаёт
+ * узлы) и после загрузки/смены списка.
  */
 export function syncReminderIndicatorCells(): void {
-  // Юнит-тесты монтируют холст без документа/селекторов — покраске тогда
+  // Юнит-тесты монтируют холст без документа/селекторов — синхронизации тогда
   // нечего обходить (не ошибка среды, а отсутствие облачков).
   if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
-  for (const cloud of document.querySelectorAll<HTMLElement>('.cloud[data-id]')) {
+  for (const cloud of document.querySelectorAll<HTMLElement>(CLOUD_SELECTOR)) {
     const id = cloud.dataset['id'];
     if (id === undefined) continue;
-    const cell = cloud.querySelector<HTMLElement>(
-      `.cloud-ind .${REMINDER_INDICATOR_CLASS.split(' ').join('.')}`,
-    );
-    if (cell === null) continue;
-    applyCell(cell, remindersByThought.has(id));
+    const cell = cloud.querySelector<HTMLElement>(REMINDER_CELL_SELECTOR);
+    const has = remindersByThought.has(id);
+    if (has && cell === null) {
+      // Мысль уже отрисована без напоминаний: ячейку ставим в то же место,
+      // которое занимает фабрика при сборке облачка.
+      const created = reminderIndicatorCell(id, cloudThoughtTitle(cloud));
+      if (created !== null) insertReminderCell(cloud, created);
+      continue;
+    }
+    if (!has) cell?.remove();
   }
 }
 
-/** Перечитать напоминания владельца и покрасить индикаторы. */
+/** Полное имя мысли для Ctrl-предпросмотра — подсказка заголовка облачка. */
+function cloudThoughtTitle(cloud: HTMLElement): string {
+  const titleEl = cloud.querySelector<HTMLElement>('.cloud-title, .prc-title');
+  return titleEl?.title ?? '';
+}
+
+/**
+ * Поставить ячейку ⏰ в уже отрисованное облачко: в ряд индикаторов профилей
+ * `canvas`/`tree` — ПЕРВОЙ (перед счётчиками 📝/📅/📎), в пилюлях
+ * `chip`/`graph` — сразу за названием. Порядок — тот же, что задаёт фабрика
+ * облачка при сборке (`lib/thought-cloud.ts`).
+ */
+function insertReminderCell(cloud: HTMLElement, cell: HTMLElement): void {
+  const row = cloud.querySelector<HTMLElement>('.cloud-ind');
+  if (row !== null) {
+    row.prepend(cell);
+    return;
+  }
+  const titleEl = cloud.querySelector<HTMLElement>('.cloud-title, .prc-title');
+  if (titleEl !== null && titleEl.parentElement !== null) {
+    titleEl.parentElement.insertBefore(cell, titleEl.nextSibling);
+    return;
+  }
+  cloud.append(cell);
+}
+
+/** Перечитать напоминания владельца и синхронизировать ячейки облачков. */
 export async function refreshReminderIndicators(): Promise<void> {
   startReminderIndicatorEvents();
   const networkId = store.state.networkId;
@@ -112,7 +164,7 @@ export async function refreshReminderIndicators(): Promise<void> {
       syncReminderIndicatorCells();
     })
     .catch(() => {
-      // Недоступный сервер: индикаторы остаются приглушёнными, карта работает.
+      // Недоступный сервер: облачка остаются без ячеек ⏰, карта работает.
     })
     .finally(() => {
       loading = null;
@@ -142,19 +194,6 @@ export function resetReminderIndicators(): void {
   remindersByThought = new Map();
   cachedNetworkId = null;
   loading = null;
-}
-
-/**
- * Создать ячейку индикатора для облачка мысли. Ставится ПЕРВОЙ в ряду
- * индикаторов — перед 📝 (элемент ba827eb6); начальное состояние — по кэшу.
- */
-export function reminderIndicatorCell(thoughtId: string, thoughtTitle: string): HTMLElement {
-  const cell = span('⏰', REMINDER_INDICATOR_CLASS);
-  applyCell(cell, remindersByThought.has(thoughtId));
-  // Клик — карточка мысли с секцией напоминаний: Ctrl-предпросмотр не мешает
-  // обычному клику (он открывается только с зажатым Ctrl).
-  markReminderPreview(cell, thoughtId, thoughtTitle);
-  return cell;
 }
 
 /** Тело предпросмотра: список всех напоминаний субъекта. */

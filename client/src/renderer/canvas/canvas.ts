@@ -101,10 +101,7 @@ import {
   releaseCloudIndicatorInterest,
   setCloudIndicatorInterest,
 } from '../lib/cloud-indicators.js';
-import {
-  reminderIndicatorCell,
-  refreshReminderIndicators,
-} from '../lib/reminder-indicators.js';
+import { refreshReminderIndicators } from '../lib/reminder-indicators.js';
 import {
   initLinksOverlay,
   drawLinksNow,
@@ -1629,18 +1626,16 @@ function renderFocusRow(focus: FocusResponse): void {
   markNeighborsPreview(bottomEllipse, thought.id, neighborsDirForEllipse('bottom'), thought.title);
 
   // Indicator row identical to the zone clouds: ⏰/📝/📅/📎 under the title.
-  // ⏰ (напоминания, элемент ba827eb6) стоит ПЕРВОЙ — перед 📝.
-  const ind = div('cloud-ind');
-  const focusReminder = reminderIndicatorCell(thought.id, thought.title);
+  // Ряд строит общая фабрика облачка, ⏰ (напоминания, элемент ba827eb6) уже
+  // стоит в нём первой; холст дописывает счётчики.
+  const ind = cloud.querySelector<HTMLElement>(':scope > .cloud-main > .cloud-ind');
   const focusPerm = span('📝', 'ind ind-comment dim');
   const focusChrono = span('📅', 'ind ind-chrono dim');
   const focusAtt = span('📎', 'ind ind-att dim');
   markCommentPreview(focusPerm, 'thought', thought.id, thought.title);
   markChronoPreview(focusChrono, 'thought', thought.id, thought.title);
   markAttachmentsPreview(focusAtt, 'thought', thought.id, thought.title);
-  ind.append(focusReminder, focusPerm, focusChrono, focusAtt);
-  const main = cloud.querySelector<HTMLElement>(':scope > .cloud-main');
-  main?.append(ind);
+  ind?.append(focusPerm, focusChrono, focusAtt);
 
   cloud.prepend(topEllipse);
   cloud.append(bottomEllipse);
@@ -3220,20 +3215,17 @@ function buildCloud(
   markNeighborsPreview(topEllipse, entry.id, neighborsDirForEllipse('top'), cloudTitleFull);
   markNeighborsPreview(bottomEllipse, entry.id, neighborsDirForEllipse('bottom'), cloudTitleFull);
 
-  // Ряд индикаторов: ⏰/📝/📅/📎. Индикатор напоминаний — ПЕРВЫМ (элемент
-  // ba827eb6), клик по нему ведёт в карточку мысли с секцией напоминаний.
-  const ind = div('cloud-ind');
-  const reminder = reminderIndicatorCell(entry.id, cloudTitleFull);
+  // Ряд индикаторов: ⏰/📝/📅/📎. Ячейку напоминаний (элемент ba827eb6)
+  // создаёт общая фабрика облачка — первой в готовом ряду; холст дописывает
+  // счётчики. Клик по ⏰ остаётся кликом облачка (карточка мысли).
+  const ind = cloud.querySelector<HTMLElement>(':scope > .cloud-main > .cloud-ind');
   const perm = span('📝', 'ind ind-comment dim');
   const chrono = span('📅', 'ind ind-chrono dim');
   const att = span('📎', 'ind ind-att dim');
   markCommentPreview(perm, 'thought', entry.id, cloudTitleFull);
   markChronoPreview(chrono, 'thought', entry.id, cloudTitleFull);
   markAttachmentsPreview(att, 'thought', entry.id, cloudTitleFull);
-  ind.append(reminder, perm, chrono, att);
-
-  const main = cloud.querySelector<HTMLElement>(':scope > .cloud-main');
-  main?.append(ind);
+  ind?.append(perm, chrono, att);
 
   // Manual-order position indicator (08-ui-spec.md §2.2): small black badge
   // in the right-bottom corner, number = position+1 (1-based). Shown only when
