@@ -59,7 +59,7 @@ import {
 // ---------------------------------------------------------------------------
 
 /** Raw `links` row (INTEGER booleans). */
-interface LinkRow {
+export interface LinkRow {
   id: string;
   source_id: string;
   target_id: string;
@@ -81,7 +81,7 @@ interface LinkRow {
 }
 
 /** Convert a raw row into a {@link Link}. */
-function rowToLink(row: LinkRow): Link {
+export function rowToLink(row: LinkRow): Link {
   return {
     id: row.id,
     source_id: row.source_id,

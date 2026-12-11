@@ -51,6 +51,7 @@ import {
   type NetworkProperty,
   type PropertyDefinition,
   type PropertyValue,
+  type PropertyValueType,
   type PropertyValueValue,
   type Publication,
   type ThoughtType,
@@ -64,7 +65,7 @@ import {
   shelfItemId,
 } from '../db/publication-id.js';
 import type { Logger } from '../logger.js';
-import { parseManifest } from './etnx-format.js';
+import { parseManifest, valueFromStoredColumns, type StoredPropertyValueFields } from './etnx-format.js';
 import { normaliseInstant } from './dates.js';
 import { ensureLinkPropertyForLinkType } from './property-service.js';
 import { queueTaskReparse } from './task-projection.js';
@@ -920,13 +921,16 @@ function insertSynonym(
     .run(row.thought_id, row.synonym, row.synonym_norm);
 }
 
-function insertLink(ndb: NetworkDb, row: Link, actorUserId: string, now: string): string | null {
+function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | null {
+  // Метка корзины — такая же часть ребра, как у мыслей/публикаций/полок
+  // (класс ошибки 5b0dba7d: экспорт несёт её в `links`, импорт не читал).
   const result = ndb
     .prepare(
       `INSERT OR IGNORE INTO links (
          id, source_id, target_id, type_id, active, version,
+         marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
          created_at, updated_at, created_by, updated_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -935,10 +939,13 @@ function insertLink(ndb: NetworkDb, row: Link, actorUserId: string, now: string)
       row.type_id,
       row.active ? 1 : 0,
       row.version,
+      row.marked_for_deletion ? 1 : 0,
+      row.marked_for_deletion_at,
+      row.marked_for_deletion_by,
       row.created_at,
       row.updated_at,
       actorUserId,
-      now,
+      actorUserId,
     );
   return result.changes > 0 ? row.id : null;
 }
@@ -1043,6 +1050,22 @@ function insertComment(
 }
 
 /**
+ * Привести строку `property_values` манифеста к форме `PropertyValue`.
+ *
+ * Манифесты прежних версий (до исправления экспорта, ошибка 5b0dba7d) не несли
+ * `value`: данные лежали в физических `value_*`. Восстанавливаем значение из
+ * непустой колонки — иначе архивы, созданные до правки, продолжают терять
+ * значения. Поле `value` (даже `null`) считается новой формой и не трогается.
+ */
+function normaliseStoredPropertyValue(row: PropertyValue): PropertyValue {
+  if (Object.prototype.hasOwnProperty.call(row, 'value')) return row;
+  return {
+    ...row,
+    value: valueFromStoredColumns(row as unknown as StoredPropertyValueFields),
+  };
+}
+
+/**
  * Spread `value` across the `property_values.value_*` columns based on the
  * definition's value_type. Falls back to `value_text` when the runtime
  * value does not match the declared type — preserves data round-tripping
@@ -1060,7 +1083,7 @@ function insertPropertyValue(
   resolvedOwnerId: string,
 ): void {
   const value: PropertyValueValue = pv.value;
-  const column = columnFor(value);
+  const column = columnFor(readPropertyValueType(ndb, pv.property_id), value);
   const raw = coerce(value);
   const id = propertyValueId(pv.owner_type, resolvedOwnerId, pv.property_id);
   // 0.14.1 (задача 3948af62): `created_at` — время появления значения.
@@ -1096,16 +1119,30 @@ function insertPropertyValue(
     );
 }
 
-/** Map a property value to its canonical storage column. Множественные
- *  `url`-значения (JSON-массив строк) лежат в `value_text`, как и в
- *  рантайме (02-data-model.md §3.5); легаси thought_ref-массивы сюда не
- *  доходят — они материализуются рёбрами до insertPropertyValue. */
+/**
+ * Map a property value to its canonical storage column. Значение-дата хранится
+ * в `value_date` (как в рантайме, 02-data-model.md §3.5): манифест несёт её
+ * строкой, поэтому тип берётся из реестра свойств, а не из JS-типа значения.
+ * Множественные `url`-значения (JSON-массив строк) лежат в `value_text`, как
+ * и в рантайме; легаси thought_ref-массивы сюда не доходят — они
+ * материализуются рёбрами до insertPropertyValue.
+ */
 function columnFor(
+  valueType: PropertyValueType | null,
   value: PropertyValueValue,
-): 'value_text' | 'value_number' | 'value_bool' {
+): 'value_text' | 'value_date' | 'value_number' | 'value_bool' {
+  if (valueType === 'date' && typeof value === 'string' && value !== '') return 'value_date';
   if (typeof value === 'number') return 'value_number';
   if (typeof value === 'boolean') return 'value_bool';
   return 'value_text';
+}
+
+/** `value_type` свойства реестра; `null` — свойства нет (значение не применится). */
+function readPropertyValueType(ndb: NetworkDb, propertyId: string): PropertyValueType | null {
+  const row = ndb.prepare('SELECT value_type FROM properties_v WHERE id = ?').get(propertyId) as
+    | { value_type: PropertyValueType }
+    | undefined;
+  return row?.value_type ?? null;
 }
 
 /** Convert a property value to the SQL-friendly representation for its column. */
@@ -1120,6 +1157,7 @@ function coerce(value: PropertyValueValue): string | number | null {
  * column's placeholder stands in its own position, the rest are NULL. */
 function colInit(column: string): string {
   if (column === 'value_text') return '?, NULL, NULL, NULL';
+  if (column === 'value_date') return 'NULL, ?, NULL, NULL';
   if (column === 'value_number') return 'NULL, NULL, ?, NULL';
   return 'NULL, NULL, NULL, ?';
 }
@@ -1127,6 +1165,7 @@ function colInit(column: string): string {
 /** SQL fragment for the UPDATE clause (same idea, but written with `excluded.`). */
 function colSet(column: string): string {
   if (column === 'value_text') return 'value_text = excluded.value_text';
+  if (column === 'value_date') return 'value_date = excluded.value_date';
   if (column === 'value_number') return 'value_number = excluded.value_number';
   return 'value_bool = excluded.value_bool';
 }
@@ -1836,7 +1875,6 @@ export function applyManifest(
         ndb,
         { ...l, source_id: sourceId, target_id: targetId, type_id: typeId },
         opts.actorUserId,
-        now,
       );
       if (insertedId !== null) {
         createdLinkIds.push(insertedId);
@@ -1877,7 +1915,10 @@ export function applyManifest(
     }
 
     // 8. Property values ----------------------------------------------------
-    for (const pv of manifest.property_values) {
+    for (const manifestPv of manifest.property_values) {
+      // Архивы прежних версий не несут `value` — значение лежит в физических
+      // `value_*` (ошибка 5b0dba7d). Нормализуем до адресации свойства.
+      const pv = normaliseStoredPropertyValue(manifestPv);
       const resolvedPropertyId = propertyIdRemap.get(pv.property_id);
       if (resolvedPropertyId === undefined) continue;
       const resolvedOwnerId =

@@ -38,6 +38,7 @@ import {
   type Link,
   type NetworkProperty,
   type PropertyValue,
+  type PropertyValueValue,
   type Thought,
   type ThoughtSynonym,
 } from '@etn/shared';
@@ -46,6 +47,7 @@ import type { NetworkDb } from '../db/network-db.js';
 import type { Logger } from '../logger.js';
 
 import { getThought, getThoughtOrThrow } from './thought-service.js';
+import { rowToLink, type LinkRow } from './link-service.js';
 import { listComments } from './comment-service.js';
 import { listAttachments } from './attachment-service.js';
 import { getThoughtType } from './thought-type-service.js';
@@ -748,16 +750,16 @@ function listSynonyms(ndb: NetworkDb, thoughtId: string): ThoughtSynonym[] {
 function collectLinks(ndb: NetworkDb, ids: string[]): Link[] {
   if (ids.length === 0) return [];
   const placeholders = ids.map(() => '?').join(',');
-  // `rowid` — служебный столбец представлений слоёв (S3), в манифест не едет.
+  // `links_v` — лензовая проекция: кроме полей `Link` она несёт служебные
+  // `rowid`/`pk`/`layer_id`/`base_version` и INTEGER-булевы. В манифест едет
+  // ровно DTO `Link` (ошибка 5b0dba7d: сырая строка ломала форму манифеста и
+  // теряла метку корзины при импорте).
   const rows = ndb
     .prepare(
       `SELECT * FROM links_v WHERE source_id IN (${placeholders}) AND target_id IN (${placeholders}) ORDER BY created_at`,
     )
-    .all(...ids, ...ids) as Array<Link & { rowid: number }>;
-  return rows.map(({ rowid: _rowid, ...link }) => {
-    void _rowid;
-    return link;
-  });
+    .all(...ids, ...ids) as LinkRow[];
+  return rows.map(rowToLink);
 }
 
 function collectComments(
@@ -782,19 +784,113 @@ function collectComments(
   return { comments, commentTargets };
 }
 
+/**
+ * Физические `value_*` строки `property_values` — форма манифеста до
+ * исправления ошибки 5b0dba7d (экспорт отдавал строку представления как есть).
+ *
+ * `value_type` из реестра нужен только экспорту: хранимый JSON-массив (`url`
+ * multiple, легаси `thought_ref`) должен вернуться в манифест массивом.
+ */
+export interface StoredPropertyValueFields {
+  value_text?: string | null;
+  value_date?: string | null;
+  value_number?: number | null;
+  value_bool?: number | boolean | null;
+  /** Легаси `thought_ref` (миграция 040): одиночный id или JSON-массив id. */
+  value_thought_ref?: string | null;
+  value_type?: string | null;
+}
+
+/** Виды значения, у которых `value_text` хранит JSON-массив ссылок. */
+const STORED_ARRAY_VALUE_TYPES: ReadonlySet<string> = new Set([
+  'url',
+  'thought_ref',
+  'cross_network_ref',
+  'publication',
+]);
+
+/**
+ * Значение свойства из физических колонок `property_values`.
+ *
+ * Обратное преобразование к форме `PropertyValue.value`: берётся единственная
+ * непустая `value_*`; JSON-массив строк (`url`/`cross_network_ref`/легаси
+ * `thought_ref`) восстанавливается массивом, битый JSON остаётся строкой —
+ * как у чтения значения. Используется экспортом и импортом архивов прежней
+ * формы (ошибка 5b0dba7d).
+ */
+export function valueFromStoredColumns(row: StoredPropertyValueFields): PropertyValueValue {
+  const ref = row.value_thought_ref;
+  if (typeof ref === 'string' && ref !== '') return storedArrayOrString(ref);
+  if (typeof row.value_number === 'number') return row.value_number;
+  if (typeof row.value_bool === 'boolean') return row.value_bool;
+  if (typeof row.value_bool === 'number') return row.value_bool === 1;
+  if (typeof row.value_date === 'string' && row.value_date !== '') return row.value_date;
+  if (typeof row.value_text === 'string') {
+    return row.value_type !== undefined &&
+      row.value_type !== null &&
+      STORED_ARRAY_VALUE_TYPES.has(row.value_type)
+      ? storedArrayOrString(row.value_text)
+      : row.value_text;
+  }
+  return null;
+}
+
+/** Хранимая строка → массив строк, если это JSON-массив; иначе строка. */
+function storedArrayOrString(raw: string): PropertyValueValue {
+  if (!raw.startsWith('[')) return raw;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.every((item) => typeof item === 'string')) {
+      return parsed as string[];
+    }
+  } catch {
+    // Не JSON — значение остаётся строкой (чтение значения ведёт себя так же).
+  }
+  return raw;
+}
+
 function collectPropertyValues(ndb: NetworkDb, ids: string[]): PropertyValue[] {
   if (ids.length === 0) return [];
   const placeholders = ids.map(() => '?').join(',');
-  // `rowid` — служебный столбец представлений слоёв (S3), в манифест не едет.
+  // В манифест едет только `value`: сырые `value_*` и служебные колонки
+  // представления (`pk`, `layer_id`, `base_version`, `created_by`,
+  // `updated_by`) — не форма манифеста (ошибка 5b0dba7d). `value_type`
+  // реестра — для восстановления JSON-массивов ссылок.
   const rows = ndb
     .prepare(
-      `SELECT * FROM property_values_v
-        WHERE owner_type = 'thought' AND owner_id IN (${placeholders})
-        ORDER BY owner_id, property_id`,
+      `SELECT pv.id, pv.owner_type, pv.owner_id, pv.property_id,
+              pv.value_text, pv.value_date, pv.value_number, pv.value_bool,
+              pv.value_thought_ref, pv.updated_at, pv.created_at_ms,
+              p.value_type AS value_type
+         FROM property_values_v pv
+         LEFT JOIN properties_v p ON p.id = pv.property_id
+        WHERE pv.owner_type = 'thought' AND pv.owner_id IN (${placeholders})
+        ORDER BY pv.owner_id, pv.property_id`,
     )
-    .all(...ids) as Array<PropertyValue & { rowid: number }>;
-  return rows.map(({ rowid: _rowid, ...value }) => {
-    void _rowid;
+    .all(...ids) as Array<
+    StoredPropertyValueFields & {
+      id: string | null;
+      owner_type: 'thought' | 'link';
+      owner_id: string;
+      property_id: string;
+      updated_at: string;
+      created_at_ms: number | null;
+    }
+  >;
+  return rows.map((row) => {
+    // Строка манифеста — подмножество `PropertyValue`, которое читает импорт:
+    // `outside_type`/`property_name` — декорации чтения API, в файл не едут.
+    const value = {
+      id: row.id,
+      owner_type: row.owner_type,
+      owner_id: row.owner_id,
+      property_id: row.property_id,
+      value: valueFromStoredColumns(row),
+      updated_at: row.updated_at,
+      ...(typeof row.created_at_ms === 'number' && row.created_at_ms > 0
+        ? { created_at_ms: row.created_at_ms }
+        : {}),
+    } as unknown as PropertyValue;
     return value;
   });
 }
