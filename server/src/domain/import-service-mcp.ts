@@ -65,10 +65,11 @@ export function readImportSource(
     let buf: Buffer;
     try {
       buf = readFileSync(source.path);
-    } catch (err) {
+    } catch {
+      // Текст файловой ошибки (ENOENT) на провод не уходит: `details.cause`
+      // не используется, `path` остаётся машинным полем (ошибка 64f01b78).
       throw new EtnError('NOT_FOUND', `File not found: ${source.path}`, {
         path: source.path,
-        cause: err instanceof Error ? err.message : String(err),
       });
     }
     if (buf.length > ETNX_MAX_BYTES) {
@@ -84,12 +85,12 @@ export function readImportSource(
   let buf: Buffer;
   try {
     buf = Buffer.from(source.content_base64, 'base64');
-  } catch (err) {
-    throw new EtnError(
-      'VALIDATION_ERROR',
-      "Failed to decode the base64 archive.",
-      { cause: err instanceof Error ? err.message : String(err) },
-    );
+  } catch {
+    // `Buffer.from` на мусоре не бросает (ветка практически недостижима), но
+    // `details.cause` не используется и здесь — только машинный признак.
+    throw new EtnError('VALIDATION_ERROR', 'Failed to decode the base64 archive.', {
+      reason: 'invalid_base64',
+    });
   }
   if (buf.length > ETNX_MAX_BYTES) {
     throw new EtnError(

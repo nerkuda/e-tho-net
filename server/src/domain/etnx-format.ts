@@ -9,9 +9,12 @@
  *   * `buildManifest` — server-side builder that reads from `NetworkDb` and
  *     assembles the full graph slice requested by the caller.
  *   * `parseManifest` — defensive JSON parser used by the importer (P3). It
- *     only validates structure, not semantics (e.g. foreign-key integrity
- *     between `thoughts[].id` and `links[].source_id`) — that lives in the
- *     commit pipeline (`upsertThoughtBundle`).
+ *     validates the top-level structure and the shape of every applied row
+ *     (section elements must be objects; fields the importer uses must have
+ *     the right types — ошибка 64f01b78). It does not validate semantics
+ *     (e.g. foreign-key integrity between `thoughts[].id` and
+ *     `links[].source_id`) — that lives in the commit pipeline
+ *     (`upsertThoughtBundle`).
  *
  * Versioning policy: the writer stamps `version = ETNX_VERSION`; the reader
  * reads it back and logs it. There is no automated compatibility gate at
@@ -203,9 +206,11 @@ export function buildManifest(
 
 /**
  * Parse a JSON string into a manifest. Validates structure (object shape,
- * required top-level fields, types of `format`/`version`). Does NOT validate
- * cross-references (e.g. that every `link.source_id` exists in
- * `thoughts[].id`) — that is the importer's job.
+ * required top-level fields, types of `format`/`version`) and, since
+ * 0.17.2 (ошибка 64f01b78), the shape of every row the importer applies:
+ * an element must be an object, and the fields the commit pipeline reads
+ * must have the right types. Cross-references (e.g. that every
+ * `link.source_id` exists in `thoughts[].id`) are still the importer's job.
  *
  * Old-shape manifests (pre-1.1, with the property nature inlined into
  * `type_properties` instead of a separate `properties` registry) are rejected
@@ -302,12 +307,353 @@ export function parseManifest(json: unknown): EtnxManifest {
       throw new EtnError('VALIDATION_ERROR', `${key} must be an array.`, { field: key });
     }
   }
+  validateManifestEntries(obj);
   return obj as unknown as EtnxManifest;
 }
 
 // ---------------------------------------------------------------------------
 // Internals
 // ---------------------------------------------------------------------------
+
+/** Тип значения поля, без которого применяемая строка манифеста не доедет до БД. */
+type ManifestFieldKind = 'string' | 'number';
+
+/**
+ * Минимальная схема применяемой строки манифеста (ошибка 64f01b78).
+ *
+ * `required` — поля, без которых строка не применяется: идентификаторы и ключи
+ * поиска, значения NOT NULL-колонок и поля, на которых вызываются строковые
+ * методы. Проверяются всегда, в том числе при отсутствии поля: раньше такое
+ * отсутствие давало или TypeError, или отказ NOT NULL.
+ *
+ * `bound` — поля, которые уходят в SQLite параметрами. Объект или массив здесь
+ * не значение: `better-sqlite3` бросал на них TypeError (500). Необязательные
+ * nullable-поля при этом не требуются — архив без них импортируется как раньше.
+ *
+ * `comment_targets` в таблице нет намеренно: импорт читает только длину секции
+ * и её элементы не применяет, поэтому отклонять их форму — ужесточение.
+ */
+interface ManifestSectionShape {
+  required: Readonly<Record<string, ManifestFieldKind>>;
+  bound: readonly string[];
+  /** Поля, на которых вызывается строковый метод (иначе TypeError до SQL). */
+  text?: readonly string[];
+  /** Поля-значения: объект запрещён, массив допустим (JSON-значение). */
+  scalarOrArray?: readonly string[];
+  /** Дополнительная проверка строки, зависящая от её других полей. */
+  check?: (row: Record<string, unknown>, address: string) => void;
+}
+
+const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = {
+  thought_types: {
+    required: {
+      id: 'string',
+      name: 'string',
+      version: 'number',
+      created_at: 'string',
+      updated_at: 'string',
+      created_by: 'string',
+    },
+    bound: [
+      'id',
+      'name',
+      'parent_id',
+      'icon',
+      'fg_color',
+      'bg_color',
+      'font_bold',
+      'font_italic',
+      'font_underline',
+      'font_strike',
+      'description',
+      'version',
+      'created_at',
+      'updated_at',
+      'created_by',
+    ],
+  },
+  link_types: {
+    required: {
+      id: 'string',
+      name_forward: 'string',
+      name_reverse: 'string',
+      version: 'number',
+      created_at: 'string',
+      updated_at: 'string',
+      created_by: 'string',
+    },
+    bound: [
+      'id',
+      'name_forward',
+      'name_reverse',
+      'parent_id',
+      'color',
+      'style',
+      'width',
+      'description',
+      'version',
+      'created_at',
+      'updated_at',
+      'created_by',
+    ],
+  },
+  properties: {
+    required: { id: 'string', name: 'string', value_type: 'string' },
+    // `config` не проверяется: импорт сериализует его через `JSON.stringify`.
+    bound: ['id', 'name', 'value_type', 'description'],
+  },
+  type_properties: {
+    required: {
+      id: 'string',
+      owner_type: 'string',
+      owner_id: 'string',
+      property_id: 'string',
+      position: 'number',
+    },
+    bound: ['id', 'owner_type', 'owner_id', 'property_id', 'required', 'position'],
+  },
+  thoughts: {
+    required: { id: 'string', title: 'string', icon_kind: 'string' },
+    bound: [
+      'id',
+      'title',
+      'type_id',
+      'icon',
+      'icon_kind',
+      'active',
+      'fg_color',
+      'bg_color',
+      'font_bold',
+      'font_italic',
+      'font_underline',
+      'font_strike',
+      'marked_for_deletion',
+      'marked_for_deletion_at',
+      'marked_for_deletion_by',
+    ],
+  },
+  thought_synonyms: {
+    required: { thought_id: 'string', synonym: 'string', synonym_norm: 'string' },
+    bound: ['thought_id', 'synonym', 'synonym_norm'],
+  },
+  links: {
+    required: {
+      id: 'string',
+      source_id: 'string',
+      target_id: 'string',
+      version: 'number',
+      created_at: 'string',
+      updated_at: 'string',
+    },
+    bound: [
+      'id',
+      'source_id',
+      'target_id',
+      'type_id',
+      'active',
+      'version',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  comments: {
+    required: {
+      id: 'string',
+      owner_id: 'string',
+      body_md: 'string',
+      body_html: 'string',
+      version: 'number',
+      created_at: 'string',
+      created_by: 'string',
+      updated_at: 'string',
+    },
+    bound: [
+      'id',
+      'owner_id',
+      'title',
+      'body_md',
+      'body_html',
+      'valid_from',
+      'valid_to',
+      'use_time',
+      'version',
+      'created_at',
+      'created_by',
+      'updated_at',
+    ],
+    // `normaliseInstant` вызывает `value.trim()` — не-строка здесь TypeError.
+    text: ['valid_from', 'valid_to'],
+  },
+  property_values: {
+    required: {
+      owner_type: 'string',
+      owner_id: 'string',
+      property_id: 'string',
+      updated_at: 'string',
+    },
+    bound: ['owner_type', 'owner_id', 'property_id', 'updated_at'],
+    scalarOrArray: ['value'],
+  },
+  attachments: {
+    required: {
+      id: 'string',
+      owner_type: 'string',
+      owner_id: 'string',
+      kind: 'string',
+      position: 'number',
+      created_at: 'string',
+      created_by: 'string',
+    },
+    bound: [
+      'id',
+      'owner_type',
+      'owner_id',
+      'kind',
+      'url',
+      'file_path',
+      'file_size',
+      'mime_type',
+      'title',
+      'description',
+      'icon',
+      'position',
+      'created_at',
+      'created_by',
+    ],
+    check: (row, address) => {
+      // Импорт вызывает `file_path.replace(...)` только у файловых вложений.
+      if (row.kind === 'file' && row.file_path !== null && typeof row.file_path !== 'string') {
+        throw invalidManifest(
+          `${address}.file_path`,
+          'must be a string or null for a file attachment.',
+        );
+      }
+    },
+  },
+  publications: {
+    required: {
+      id: 'string',
+      title: 'string',
+      version: 'number',
+      created_at: 'string',
+      created_by: 'string',
+      updated_at: 'string',
+      updated_by: 'string',
+    },
+    // `title_recipe`/`text_sources`/`extra_properties` сериализуются JSON-ом.
+    bound: [
+      'id',
+      'title',
+      'subtitle',
+      'summary_md',
+      'authorship',
+      'cover_attachment_id',
+      'cover_url',
+      'assembly_date',
+      'numbering_from',
+      'numbering_to',
+      'active',
+      'marked_for_deletion',
+      'marked_for_deletion_at',
+      'marked_for_deletion_by',
+      'version',
+      'created_at',
+      'created_by',
+      'updated_at',
+      'updated_by',
+    ],
+  },
+  publication_order: {
+    required: { publication_id: 'string', node_key: 'string', position: 'number' },
+    bound: ['publication_id', 'node_key', 'position'],
+  },
+  publication_exclusions: {
+    required: { publication_id: 'string', thought_id: 'string', created_at: 'string' },
+    bound: ['publication_id', 'thought_id', 'created_at', 'created_by'],
+  },
+  shelves: {
+    required: {
+      id: 'string',
+      title: 'string',
+      position: 'number',
+      version: 'number',
+      created_at: 'string',
+      created_by: 'string',
+      updated_at: 'string',
+      updated_by: 'string',
+    },
+    bound: [
+      'id',
+      'title',
+      'position',
+      'version',
+      'marked_for_deletion',
+      'marked_for_deletion_at',
+      'marked_for_deletion_by',
+      'created_at',
+      'created_by',
+      'updated_at',
+      'updated_by',
+    ],
+  },
+  shelf_items: {
+    required: { shelf_id: 'string', publication_id: 'string', position: 'number' },
+    bound: ['shelf_id', 'publication_id', 'position'],
+  },
+};
+
+/** Отказ «неверная схема манифеста» — клиентская ошибка с адресом поля. */
+function invalidManifest(field: string, problem: string): EtnError {
+  return new EtnError('VALIDATION_ERROR', `The manifest field ${field} ${problem}`, {
+    reason: 'invalid_manifest',
+    field,
+  });
+}
+
+/**
+ * Проверить форму элементов применяемых секций манифеста (ошибка 64f01b78):
+ * элемент — объект, обязательные поля — нужного типа, поля, уходящие в SQLite,
+ * — скалярные. Семантика (ссылки, уникальность, календарные даты) остаётся
+ * импорту и здесь не проверяется.
+ */
+function validateManifestEntries(obj: Record<string, unknown>): void {
+  for (const [section, shape] of Object.entries(MANIFEST_SECTION_SHAPES)) {
+    const rows = obj[section];
+    if (!Array.isArray(rows)) continue; // верхний уровень уже проверен
+    for (let index = 0; index < rows.length; index += 1) {
+      const row: unknown = rows[index];
+      const address = `${section}[${index}]`;
+      if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+        throw invalidManifest(address, 'must be an object.');
+      }
+      const record = row as Record<string, unknown>;
+      for (const [field, kind] of Object.entries(shape.required)) {
+        if (typeof record[field] !== kind) {
+          throw invalidManifest(`${address}.${field}`, `is required and must be a ${kind}.`);
+        }
+      }
+      for (const field of shape.bound) {
+        const value = record[field];
+        if (value !== undefined && value !== null && typeof value === 'object') {
+          throw invalidManifest(`${address}.${field}`, 'must be a scalar value.');
+        }
+      }
+      for (const field of shape.text ?? []) {
+        const value = record[field];
+        if (value !== undefined && value !== null && typeof value !== 'string') {
+          throw invalidManifest(`${address}.${field}`, 'must be a string or null.');
+        }
+      }
+      for (const field of shape.scalarOrArray ?? []) {
+        const value = record[field];
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+          throw invalidManifest(`${address}.${field}`, 'must be a scalar, an array, or null.');
+        }
+      }
+      shape.check?.(record, address);
+    }
+  }
+}
 
 function normaliseOptions(opts: ExportEtnxOptions | undefined): Required<ExportEtnxOptions> {
   return {

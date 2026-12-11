@@ -261,9 +261,13 @@ async function readArchive(
         try {
           parsed = JSON.parse(manifestBytes.toString('utf-8'));
         } catch (e) {
+          // Сырой текст JSON.parse — только в журнал; на проводе машинные
+          // поля (ошибка 64f01b78, «Конверт ответа REST API»).
+          logger.warn({ err: e }, 'etnx manifest.json is not valid JSON');
           fail(
             new EtnError('VALIDATION_ERROR', "manifest.json is not valid JSON.", {
-              cause: e instanceof Error ? e.message : String(e),
+              reason: 'invalid_manifest',
+              field: 'manifest.json',
             }),
           );
           return;
@@ -1436,9 +1440,10 @@ export async function importFromEtnx(
     // `fail`) пробрасываем без изменений.
     if (err instanceof EtnError) throw err;
     logger.error({ err }, 'import: unexpected failure');
-    throw new EtnError('INTERNAL', "Failed to apply the .etnx archive.", {
-      cause: err instanceof Error ? err.message : String(err),
-    });
+    // Внутренний текст остаётся в журнале: на проводе — код и общий текст,
+    // без `details.cause` (ошибка 64f01b78; элемент спеки «Конверт ответа
+    // REST API» — `details` не свободный текст внутренней ошибки).
+    throw new EtnError('INTERNAL', "Failed to apply the .etnx archive.");
   }
 }
 
