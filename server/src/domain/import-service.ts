@@ -746,10 +746,18 @@ function insertPropertyDefinition(
   ndb
     .prepare(
       `INSERT OR IGNORE INTO type_properties (
-         id, owner_type, owner_id, property_id, required, position
-       ) VALUES (?, ?, ?, ?, ?, ?)`,
+         id, owner_type, owner_id, property_id, side, required, position
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(row.id, row.owner_type, row.owner_id, propertyId, row.required ? 1 : 0, row.position);
+    .run(
+      row.id,
+      row.owner_type,
+      row.owner_id,
+      propertyId,
+      row.side ?? null,
+      row.required ? 1 : 0,
+      row.position,
+    );
 }
 
 /**
