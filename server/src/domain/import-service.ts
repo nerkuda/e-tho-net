@@ -67,6 +67,12 @@ import {
 import type { Logger } from '../logger.js';
 import { parseManifest, valueFromStoredColumns, type StoredPropertyValueFields } from './etnx-format.js';
 import { normaliseInstant } from './dates.js';
+import {
+  FONT_BOLD_BIT,
+  FONT_ITALIC_BIT,
+  FONT_STRIKE_BIT,
+  FONT_UNDERLINE_BIT,
+} from './font-style.js';
 import { ensureLinkPropertyForLinkType } from './property-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { normalizeTitle } from './thought-service.js';
@@ -795,7 +801,7 @@ function insertOrUpdateThought(
         t.font_italic ? 1 : 0,
         t.font_underline ? 1 : 0,
         t.font_strike ? 1 : 0,
-        15, // font_manual — all four font_* bits set (the manifest carries them explicitly)
+        fontManualBits(t), // явные значения манифеста; null — наследование
         1, // version
         now,
         actorUserId,
@@ -834,7 +840,7 @@ function insertOrUpdateThought(
       t.font_italic ? 1 : 0,
       t.font_underline ? 1 : 0,
       t.font_strike ? 1 : 0,
-      15, // mark the four font_* fields as manual
+      fontManualBits(t), // явные значения манифеста; null — наследование
       marked.flag,
       marked.at,
       marked.by,
@@ -860,6 +866,21 @@ function markedColumns(t: EtnxManifest['thoughts'][number]): {
     at: t.marked_for_deletion_at ?? null,
     by: t.marked_for_deletion_by ?? null,
   };
+}
+
+/**
+ * Битовая карта `font_manual` из манифеста: бит выставлен только там, где
+ * манифест несёт явное значение (`true`/`false`); `null` — «наследовать от
+ * типа», бит не выставлен (02-data-model.md §3.1.1, `font-style.ts`). Сырые
+ * колонки `font_*` — NOT NULL 0/1, tri-state живёт только в этой карте.
+ */
+function fontManualBits(t: EtnxManifest['thoughts'][number]): number {
+  return (
+    (t.font_bold !== null ? FONT_BOLD_BIT : 0) |
+    (t.font_italic !== null ? FONT_ITALIC_BIT : 0) |
+    (t.font_underline !== null ? FONT_UNDERLINE_BIT : 0) |
+    (t.font_strike !== null ? FONT_STRIKE_BIT : 0)
+  );
 }
 
 /**
@@ -903,7 +924,7 @@ function createThoughtForTitleMatch(
       t.font_italic ? 1 : 0,
       t.font_underline ? 1 : 0,
       t.font_strike ? 1 : 0,
-      15, // font_manual — all four bits set
+      fontManualBits(t), // явные значения манифеста; null — наследование
       1,
       now,
       actorUserId,
@@ -1883,7 +1904,7 @@ export function applyManifest(
               t.font_italic ? 1 : 0,
               t.font_underline ? 1 : 0,
               t.font_strike ? 1 : 0,
-              15, // font_manual — all four bits set
+              fontManualBits(t), // явные значения манифеста; null — наследование
               marked.flag,
               marked.at,
               marked.by,
