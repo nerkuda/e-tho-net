@@ -433,10 +433,10 @@ function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean
   const result = ndb
     .prepare(
       `INSERT OR IGNORE INTO thought_types (
-         id, name, name_key, parent_id, icon, fg_color, bg_color, font_bold, font_italic,
+         id, name, name_key, parent_id, icon, icon_kind, fg_color, bg_color, font_bold, font_italic,
          font_underline, font_strike, description, version,
          created_at, updated_at, created_by
-       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -444,6 +444,7 @@ function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean
       row.name,
       row.parent_id,
       row.icon,
+      row.icon_kind,
       row.fg_color,
       row.bg_color,
       row.font_bold === null ? null : row.font_bold ? 1 : 0,
