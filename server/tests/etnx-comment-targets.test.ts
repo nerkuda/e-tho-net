@@ -330,6 +330,20 @@ describe(
           .get(chronoId, chronoId) as { comments: number; targets: number };
         assert.equal(counts2.comments, 1, 'повторный импорт не плодит строк записи');
         assert.equal(counts2.targets, 3, 'повторный импорт не плодит целей');
+        // Счётчики равны факту (норма 07f44e0b, доработка 12г): на повторе
+        // строка хронологии не вставлена (`INSERT OR IGNORE`), значит добавлений
+        // ноль; постоянник при этом реально перезаписан (UPDATE) — счётчик 1.
+        const againSummary = dataOf(again);
+        assert.equal(
+          againSummary.chronological_comments_added,
+          0,
+          'на повторном импорте добавлений хронологии нет',
+        );
+        assert.equal(
+          againSummary.permanent_comments_updated,
+          1,
+          'постоянник на повторе реально обновлён',
+        );
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);

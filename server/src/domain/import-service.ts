@@ -2374,7 +2374,10 @@ export function applyManifest(
           updatedCommentIds.push(inserted.id);
         }
       } else {
-        summary.chronological_comments_added += 1;
+        // Счётчик равен факту (норма 07f44e0b, доработка 12г): на повторном
+        // импорте того же архива `INSERT OR IGNORE` строку не вставляет —
+        // добавлений ноль, хотя запись обработана и привязки сверены.
+        if (inserted.action === 'created') summary.chronological_comments_added += 1;
       }
     }
     if (skippedChrono > 0) {
