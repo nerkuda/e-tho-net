@@ -34,6 +34,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
 import { DEFAULT_MCP_SESSION_IDLE_TTL_MS } from '../config.js';
+import { isPayloadTooLargeError, sendNormalisedError } from '../http/errors.js';
 import { createMcpServer } from './index.js';
 import type { McpAuthContext, McpBaseDeps } from './types.js';
 
@@ -47,8 +48,26 @@ export interface McpHttpOptions {
   sessionIdleTtlMs?: number;
 }
 
-/** Upper bound on a single POST body (protects the dedicated listener). */
+/**
+ * Upper bound on a single POST body — one value for both listeners: the
+ * `POST /mcp` route of the main Fastify server (route-level `bodyLimit`) and
+ * the dedicated `ETN_MCP_PORT` reader. The global Fastify `bodyLimit` stays at
+ * its 1 MiB default; only this route opts out of it (ошибка 4be85dc3).
+ */
 const MAX_MCP_BODY_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Canonical text of the "body is over the MCP limit" rejection: the limit and
+ * the advice to split the batch. Single source for both paths — the
+ * route-scoped error handler of the main port and the dedicated-listener
+ * reader must not drift apart.
+ */
+function mcpBodyTooLargeMessage(): string {
+  return (
+    `MCP request body exceeds the ${Math.round(MAX_MCP_BODY_BYTES / (1024 * 1024))} MiB limit; ` +
+    `split the call into smaller batches (e.g. fewer thoughts[] items per etn.thoughts.write).`
+  );
+}
 
 /** One authenticated StreamableHTTP session. */
 interface McpSession {
@@ -257,32 +276,56 @@ export function createMcpHttpEndpoint(
 
   const endpoint: McpHttpEndpoint = {
     async register(app: FastifyInstance): Promise<void> {
-      const route = async (
-        req: FastifyRequest,
-        reply: FastifyReply,
-        body: unknown,
-      ): Promise<void> => {
-        const outcome = await prepareRequest(req.raw, body);
-        if (outcome.kind === 'reject') {
-          reply
-            .code(outcome.status)
-            .send({ error: { code: outcome.code, message: outcome.message } });
-          return;
-        }
-        reply.hijack();
-        await endpoint.handleSession(outcome.session, req.raw, reply.raw, body);
-      };
-      app.post('/mcp', async (req, reply) => {
-        const body = (req as FastifyRequest & { body?: unknown }).body;
-        await route(req, reply, body);
-      });
-      app.get('/mcp', async (req, reply) => {
-        await route(req, reply, undefined);
-      });
-      // Завершение сессии: без маршрута Fastify отвечает 404 на DELETE ещё до
-      // транспорта, и клиент не может закрыть сессию (ошибка 253b9905).
-      app.delete('/mcp', async (req, reply) => {
-        await route(req, reply, undefined);
+      // Маршруты живут в отдельном инкапсулированном контексте: предел тела —
+      // только у `POST /mcp` (route-level `bodyLimit`), глобальный `bodyLimit`
+      // Fastify не меняется. Скоуповый обработчик ошибок нужен, чтобы отказ
+      // парсера тела (`FST_ERR_CTP_BODY_TOO_LARGE`) получил тот же текст о
+      // пределе, что у выделенного слушателя; всё остальное уходит в общий
+      // конвейер `sendNormalisedError` без изменений.
+      await app.register(async (scope) => {
+        scope.setErrorHandler((err, req, reply) => {
+          if (isPayloadTooLargeError(err)) {
+            // Парсер тела отказал до обработчика; `statusCode: 413` в общем
+            // конвейере даёт `VALIDATION_ERROR` + `request_id` (см.
+            // `clientErrorCodeForStatus`), а текст — общий с ETN_MCP_PORT.
+            sendNormalisedError(
+              { statusCode: 413, message: mcpBodyTooLargeMessage() },
+              req,
+              reply,
+              deps.logger,
+            );
+            return;
+          }
+          sendNormalisedError(err, req, reply, deps.logger);
+        });
+
+        const route = async (
+          req: FastifyRequest,
+          reply: FastifyReply,
+          body: unknown,
+        ): Promise<void> => {
+          const outcome = await prepareRequest(req.raw, body);
+          if (outcome.kind === 'reject') {
+            reply
+              .code(outcome.status)
+              .send({ error: { code: outcome.code, message: outcome.message } });
+            return;
+          }
+          reply.hijack();
+          await endpoint.handleSession(outcome.session, req.raw, reply.raw, body);
+        };
+        scope.post('/mcp', { bodyLimit: MAX_MCP_BODY_BYTES }, async (req, reply) => {
+          const body = (req as FastifyRequest & { body?: unknown }).body;
+          await route(req, reply, body);
+        });
+        scope.get('/mcp', async (req, reply) => {
+          await route(req, reply, undefined);
+        });
+        // Завершение сессии: без маршрута Fastify отвечает 404 на DELETE ещё до
+        // транспорта, и клиент не может закрыть сессию (ошибка 253b9905).
+        scope.delete('/mcp', async (req, reply) => {
+          await route(req, reply, undefined);
+        });
       });
     },
 
@@ -324,7 +367,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
     const buf = chunk as Buffer;
     size += buf.length;
     if (size > MAX_MCP_BODY_BYTES) {
-      throw new Error('MCP request body exceeds 10 MiB');
+      throw new Error(mcpBodyTooLargeMessage());
     }
     chunks.push(buf);
   }
@@ -355,13 +398,7 @@ export async function handleMcpNodeRequest(
   try {
     body = await readJsonBody(req);
   } catch {
-    sendNodeError(
-      res,
-      413,
-      'VALIDATION_ERROR',
-      `MCP request body exceeds the ${Math.round(MAX_MCP_BODY_BYTES / (1024 * 1024))} MiB limit; ` +
-        `split the call into smaller batches (e.g. fewer thoughts[] items per etn.thoughts.write).`,
-    );
+    sendNodeError(res, 413, 'VALIDATION_ERROR', mcpBodyTooLargeMessage());
     return;
   }
   const outcome = await endpoint.prepareRequest(req, body);
