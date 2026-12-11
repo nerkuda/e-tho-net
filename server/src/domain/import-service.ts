@@ -157,6 +157,25 @@ function readEntryToBuffer(zip: yauzl.ZipFile, entry: yauzl.Entry): Promise<Buff
 }
 
 /**
+ * Доменная ошибка разбора архива: `.etnx` не zip или повреждён (ошибка
+ * be6ffad6). Сырой текст `yauzl`/потока остаётся в журнале; на провод уходит
+ * понятная причина и машинный признак `reason`, без `cause`.
+ */
+function invalidArchiveError(logger: Logger, err: unknown): EtnError {
+  logger.warn({ err }, 'etnx archive parse failed');
+  return new EtnError(
+    'VALIDATION_ERROR',
+    'The archive is not a valid .etnx (zip) file or it is corrupted.',
+    { reason: 'invalid_zip' },
+  );
+}
+
+/** Уже доменную ошибку пропустить, сырой сбой разбора архива — обернуть. */
+function asInvalidArchiveError(logger: Logger, err: unknown): EtnError {
+  return err instanceof EtnError ? err : invalidArchiveError(logger, err);
+}
+
+/**
  * Open a buffer as a zip, locate the `manifest.json` entry and read every
  * `attachments/<rel>` entry into memory. Returns a map `rel → Buffer` for
  * later write-out.
@@ -178,7 +197,7 @@ async function readArchive(
 
   const zip = await new Promise<yauzl.ZipFile>((resolve, reject) => {
     yauzl.fromBuffer(zipBuffer, { lazyEntries: true }, (err, z) => {
-      if (err !== null && err !== undefined) reject(err);
+      if (err !== null && err !== undefined) reject(asInvalidArchiveError(logger, err));
       else resolve(z);
     });
   });
@@ -211,7 +230,7 @@ async function readArchive(
               manifestBytes = buf;
               zip.readEntry();
             })
-            .catch(fail);
+            .catch((err: unknown) => fail(asInvalidArchiveError(logger, err)));
           return;
         }
         if (name.startsWith('attachments/') && !name.endsWith('/')) {
@@ -226,7 +245,7 @@ async function readArchive(
               attachments.set(rel, buf);
               zip.readEntry();
             })
-            .catch(fail);
+            .catch((err: unknown) => fail(asInvalidArchiveError(logger, err)));
           return;
         }
         zip.readEntry();
@@ -264,7 +283,7 @@ async function readArchive(
           fail(e);
         }
       });
-      zip.on('error', fail);
+      zip.on('error', (err: unknown) => fail(asInvalidArchiveError(logger, err)));
       zip.readEntry();
     },
   );

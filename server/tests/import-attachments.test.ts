@@ -276,7 +276,13 @@ describe(
             ),
           (err: unknown) => {
             assert.ok(err instanceof EtnError, 'ожидается ETN-ошибка, не сырой SqliteError');
-            assert.equal(err.code, 'INTERNAL');
+            // С 0.17.2 (be6ffad6) битый архив — доменная VALIDATION_ERROR (422),
+            // а не INTERNAL с сырым текстом yauzl на проводе.
+            assert.equal(err.code, 'VALIDATION_ERROR');
+            assert.equal(
+              err.message,
+              'The archive is not a valid .etnx (zip) file or it is corrupted.',
+            );
             return true;
           },
         );
