@@ -429,7 +429,11 @@ function readExistingPropertyIds(ndb: NetworkDb, ids: string[]): Set<string> {
  * отражает фактическую вставку (`changes`), а не факт вызова — счётчики
  * отчёта не врут.
  */
-function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean } {
+function insertThoughtType(
+  ndb: NetworkDb,
+  row: ThoughtType,
+  actorUserId: string,
+): { created: boolean } {
   const result = ndb
     .prepare(
       `INSERT OR IGNORE INTO thought_types (
@@ -457,10 +461,11 @@ function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean
       row.version,
       row.created_at,
       row.updated_at,
-      row.created_by,
-      // Аудит-поля типа — из манифеста (ошибка 28be05e9): DTO объявляет
-      // «сервер всегда возвращает», а без записи оставались '' и 0.
-      row.updated_by ?? row.created_by,
+      // Авторство — актор импорта (ошибка f6210ab6, требование 55010a4c):
+      // исходный автор остаётся только в манифесте. Время и метки — из
+      // манифеста (ошибка 28be05e9).
+      actorUserId,
+      actorUserId,
       manifestMomentMs(row.created_at_ms, row.created_at),
       manifestMomentMs(row.updated_at_ms, row.updated_at),
     );
@@ -472,7 +477,11 @@ function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean
  * нормализованные `name_forward_key`/`name_reverse_key` (ошибка e7d1b27a),
  * `parent_id` и честный `created` по `changes`.
  */
-function insertLinkType(ndb: NetworkDb, row: LinkType): { created: boolean } {
+function insertLinkType(
+  ndb: NetworkDb,
+  row: LinkType,
+  actorUserId: string,
+): { created: boolean } {
   const result = ndb
     .prepare(
       `INSERT OR IGNORE INTO link_types (
@@ -498,9 +507,9 @@ function insertLinkType(ndb: NetworkDb, row: LinkType): { created: boolean } {
       row.version,
       row.created_at,
       row.updated_at,
-      row.created_by,
-      // Аудит-поля типа связи — из манифеста (ошибка 28be05e9), как у типа мысли.
-      row.updated_by ?? row.created_by,
+      // Авторство — актор импорта (ошибка f6210ab6): в манифесте оно только история.
+      actorUserId,
+      actorUserId,
       manifestMomentMs(row.created_at_ms, row.created_at),
       manifestMomentMs(row.updated_at_ms, row.updated_at),
     );
@@ -1104,7 +1113,8 @@ function insertComment(
         useTime,
         c.version,
         c.created_at,
-        c.created_by,
+        // Авторство — актор импорта (f6210ab6, требование 55010a4c).
+        actorUserId,
         c.updated_at,
         actorUserId,
         createdMs,
@@ -1137,7 +1147,8 @@ function insertComment(
       useTime,
       c.version,
       c.created_at,
-      c.created_by,
+      // Авторство — актор импорта (f6210ab6, требование 55010a4c).
+      actorUserId,
       c.updated_at,
       actorUserId,
       createdMs,
@@ -1352,7 +1363,8 @@ function insertAttachment(
       a.icon,
       a.position,
       a.created_at,
-      a.created_by,
+      // Авторство — актор импорта (f6210ab6, требование 55010a4c); время из манифеста.
+      actorUserId,
       actorUserId,
       Number.isNaN(createdMs) ? nowMs : createdMs,
       nowMs,
@@ -1395,7 +1407,8 @@ function linkRowExists(ndb: NetworkDb, id: string): boolean {
  * слой соединения сессии и ставит временем владения момент добавления, а
  * импорт применяет СНИМОК — все ветвимые строки ложатся в основу (как
  * `publication_order`/`shelf_items` и legacy-колонки `attachments`), а
- * `created_at`/`created_by` берутся из манифеста.
+ * `created_at` берётся из манифеста, `created_by` — актор импорта
+ * (ошибка f6210ab6, требование 55010a4c).
  *
  * Идемпотентно: повторная пара (вложение, владелец) оживляет надгробие и
  * обновляет позицию — как upsert поузлового порядка публикации; живая строка
@@ -1406,6 +1419,7 @@ function insertAttachmentOwnership(
   ndb: NetworkDb,
   a: EtnxManifest['attachments'][number],
   ownerId: string,
+  actorUserId: string,
 ): void {
   ndb
     .prepare(
@@ -1423,7 +1437,7 @@ function insertAttachmentOwnership(
       ownerId,
       a.position,
       a.created_at,
-      a.created_by,
+      actorUserId,
     );
 }
 
@@ -1452,13 +1466,18 @@ function insertCommentTarget(
  * `extra_properties` — из JSON-полей DTO в JSON-текст хранилища; рецепты,
  * адресующие мысли, отсутствующие в срезе, остаются как есть и просто
  * возвращают пустой результат (данные не теряются). `cover_kind` — вычисляемое
- * поле DTO, не хранится и игнорируется. Аудит-поля (`created_*`/`updated_*`) и
+ * поле DTO, не хранится и игнорируется. Время (`created_at`/`updated_at`) и
  * `version` берутся из манифеста — иначе повторный экспорт не совпал бы с
- * исходным, а повторный импорт не был бы тождественным (DoD: раунд-трип
- * «идентично»). Существующая публикация обновляется, новая вставляется с тем
+ * исходным; авторство (`created_by`/`updated_by`) переписывается на актора
+ * импорта (ошибка f6210ab6, требование 55010a4c) и в тождественность не
+ * входит. Существующая публикация обновляется, новая вставляется с тем
  * же `id`.
  */
-function upsertPublication(ndb: NetworkDb, p: Publication): 'created' | 'updated' {
+function upsertPublication(
+  ndb: NetworkDb,
+  p: Publication,
+  actorUserId: string,
+): 'created' | 'updated' {
   const titleRecipe = p.title_recipe === null ? null : JSON.stringify(p.title_recipe);
   const textSources = JSON.stringify(p.text_sources ?? []);
   const extraProperties = JSON.stringify(p.extra_properties ?? []);
@@ -1494,7 +1513,8 @@ function upsertPublication(ndb: NetworkDb, p: Publication): 'created' | 'updated
         p.marked_for_deletion_by,
         p.version,
         p.updated_at,
-        p.updated_by,
+        // Авторство — актор импорта (f6210ab6, требование 55010a4c).
+        actorUserId,
         p.id,
       );
     return 'updated';
@@ -1529,9 +1549,10 @@ function upsertPublication(ndb: NetworkDb, p: Publication): 'created' | 'updated
       p.marked_for_deletion_by,
       p.version,
       p.created_at,
-      p.created_by,
+      // Авторство — актор импорта (f6210ab6, требование 55010a4c).
+      actorUserId,
       p.updated_at,
-      p.updated_by,
+      actorUserId,
     );
   return 'created';
 }
@@ -1573,16 +1594,21 @@ function upsertPublicationExclusion(
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(id, layer_id) DO UPDATE SET deleted = 0`,
     )
-    .run(id, row.publication_id, thoughtId, row.created_at, row.created_by || actorUserId);
+    .run(id, row.publication_id, thoughtId, row.created_at, actorUserId);
 }
 
 /**
- * Идемпотентный upsert полки по `id`. Аудит-поля и `version` — из манифеста
- * (тождественность повторного экспорта/импорта, как у публикаций). Пометка
+ * Идемпотентный upsert полки по `id`. Время и `version` — из манифеста
+ * (тождественность повторного экспорта/импорта, как у публикаций);
+ * авторство — актор импорта (f6210ab6, требование 55010a4c). Пометка
  * корзины (`marked_for_deletion`/`_at`/`_by`) переносится, если манифест её
  * несёт (0.11.1, c59ce742); отсутствие трактуется как «не помечена».
  */
-function upsertShelf(ndb: NetworkDb, row: EtnxShelf): 'created' | 'updated' {
+function upsertShelf(
+  ndb: NetworkDb,
+  row: EtnxShelf,
+  actorUserId: string,
+): 'created' | 'updated' {
   const marked = row.marked_for_deletion === true ? 1 : 0;
   const markedAt = row.marked_for_deletion_at ?? null;
   const markedBy = row.marked_for_deletion_by ?? null;
@@ -1604,7 +1630,7 @@ function upsertShelf(ndb: NetworkDb, row: EtnxShelf): 'created' | 'updated' {
         markedAt,
         markedBy,
         row.updated_at,
-        row.updated_by,
+        actorUserId,
         row.id,
       );
     return 'updated';
@@ -1626,9 +1652,9 @@ function upsertShelf(ndb: NetworkDb, row: EtnxShelf): 'created' | 'updated' {
       markedAt,
       markedBy,
       row.created_at,
-      row.created_by,
+      actorUserId,
       row.updated_at,
-      row.updated_by,
+      actorUserId,
     );
   return 'created';
 }
@@ -1812,7 +1838,7 @@ export function applyManifest(
       // remap под чужим id — мысли и привязки резолвятся через него.
       const createdThoughtTypeIds = new Set<string>();
       for (const t of manifest.thought_types) {
-        const { created } = insertThoughtType(ndb, t);
+        const { created } = insertThoughtType(ndb, t, opts.actorUserId);
         const survivingId = created ? t.id : resolveThoughtTypeId(ndb, t);
         typeIdRemap.set(t.id, survivingId);
         if (created) {
@@ -1836,7 +1862,7 @@ export function applyManifest(
       // 2. Link types ---------------------------------------------------------
       const createdLinkTypeIds = new Set<string>();
       for (const t of manifest.link_types) {
-        const { created } = insertLinkType(ndb, t);
+        const { created } = insertLinkType(ndb, t, opts.actorUserId);
         const survivingId = created ? t.id : resolveLinkTypeId(ndb, t);
         linkTypeIdRemap.set(t.id, survivingId);
         if (created) {
@@ -2182,7 +2208,7 @@ export function applyManifest(
     // детерминированный id от естественного ключа и оживляют надгробие.
     const importedPublicationIds = new Set<string>();
     for (const p of manifest.publications ?? []) {
-      const action = upsertPublication(ndb, p);
+      const action = upsertPublication(ndb, p, opts.actorUserId);
       importedPublicationIds.add(p.id);
       if (action === 'created') summary.publications_created = (summary.publications_created ?? 0) + 1;
       else summary.publications_updated = (summary.publications_updated ?? 0) + 1;
@@ -2204,7 +2230,7 @@ export function applyManifest(
     }
     const importedShelfIds = new Set<string>();
     for (const row of manifest.shelves ?? []) {
-      const action = upsertShelf(ndb, row);
+      const action = upsertShelf(ndb, row, opts.actorUserId);
       importedShelfIds.add(row.id);
       if (action === 'created') summary.shelves_created = (summary.shelves_created ?? 0) + 1;
       else summary.shelves_updated = (summary.shelves_updated ?? 0) + 1;
@@ -2250,7 +2276,7 @@ export function applyManifest(
         // 9f90b010), а раньше импортированная сеть — не иметь строки владения
         // вовсе (ошибка 6da6de72).
         if (attachmentRowExists(ndb, a.id)) {
-          insertAttachmentOwnership(ndb, a, resolvedOwnerId);
+          insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
           summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
           continue;
         }
@@ -2279,7 +2305,7 @@ export function applyManifest(
             now,
           );
         }
-        insertAttachmentOwnership(ndb, a, resolvedOwnerId);
+        insertAttachmentOwnership(ndb, a, resolvedOwnerId, opts.actorUserId);
         summary.attachments_imported += 1;
       }
 

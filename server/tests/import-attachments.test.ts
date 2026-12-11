@@ -543,9 +543,11 @@ describe(
             );
           }
 
-          const expectedAuthor = testCase.omit.includes('created_by') ? ctx.adminId : 'seed';
-          assert.equal(row.created_by, expectedAuthor, `[${testCase.name}] created_by`);
-          assert.equal(owner.created_by, expectedAuthor, `[${testCase.name}] created_by владения`);
+          // Авторство импорт переписывает на актора целевой сети (требование
+          // 55010a4c, ошибка f6210ab6): 'seed' из манифеста остаётся историей,
+          // в строке вложения и владения — пользователь, выполнивший импорт.
+          assert.equal(row.created_by, ctx.adminId, `[${testCase.name}] created_by — актор`);
+          assert.equal(owner.created_by, ctx.adminId, `[${testCase.name}] created_by владения — актор`);
 
           const visible = listAttachments(ctx.ndb, 'thought', importedOwnerId);
           assert.equal(visible.length, 1, `[${testCase.name}] доменное чтение видит вложение`);

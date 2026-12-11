@@ -181,14 +181,29 @@ describe(
         outB = await exportArchive(dst, []);
         const manifestB = await readManifestFromBuffer(readFileSync(outB), logger);
 
-        assert.deepEqual(manifestB.publications, manifestA.publications, 'публикации идентичны');
+        // Авторство импорт переписывает на актора целевой сети (требование
+        // 55010a4c, ошибка f6210ab6), поэтому тождественность сравнивается
+        // без `created_by`/`updated_by` — они история, а не данные карточки.
+        const normAuthors = <T extends { created_by?: string; updated_by?: string }>(
+          row: T,
+        ): Record<string, unknown> => ({ ...row, created_by: null, updated_by: null });
+        assert.deepEqual(
+          manifestB.publications.map(normAuthors),
+          manifestA.publications.map(normAuthors),
+          'публикации идентичны (кроме авторства)',
+        );
         // Дефолтная полка «Полка» имеет детерминированный id (8c2660e6) и при
         // импорте сливается с дефолтной полкой цели (обновление той же строки),
         // поэтому `created_at`/`created_by` у неё — от сети-цели, а не от
         // источника; остальные поля совпадают.
         const normShelf = (
           s: (typeof manifestA.shelves)[number],
-        ): Record<string, unknown> => ({ ...s, created_at: null, created_by: null });
+        ): Record<string, unknown> => ({
+          ...s,
+          created_at: null,
+          created_by: null,
+          updated_by: null,
+        });
         assert.deepEqual(
           manifestB.shelves.map(normShelf),
           manifestA.shelves.map(normShelf),
@@ -203,9 +218,12 @@ describe(
           'порядок идентичен с учётом remap мысли',
         );
         assert.deepEqual(
-          manifestB.publication_exclusions,
-          manifestA.publication_exclusions.map((r) => ({ ...r, thought_id: remappedThoughtId })),
-          'исключения идентичны с учётом remap мысли',
+          manifestB.publication_exclusions.map(normAuthors),
+          manifestA.publication_exclusions.map((r) => ({
+            ...normAuthors(r),
+            thought_id: remappedThoughtId,
+          })),
+          'исключения идентичны с учётом remap мысли и авторства',
         );
       } finally {
         if (outA !== '') rmSync(outA, { force: true });

@@ -26,6 +26,12 @@ import { describe, it } from 'node:test';
 import { exportToEtnx } from '../src/domain/export-service.js';
 import { readManifestFromBuffer } from '../src/domain/import-service.js';
 import { listComments } from '../src/domain/comment-service.js';
+import { createAttachment } from '../src/domain/attachment-service.js';
+import {
+  addPublicationExclusion,
+  createPublication,
+  createShelf,
+} from '../src/domain/publication-service.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger } from '../src/logger.js';
 import {
@@ -86,11 +92,16 @@ async function exportSlice(
   ctx: RestTestContext,
   thoughtIds: string[],
   outPath: string,
+  options: { attachments?: boolean } = {},
 ): Promise<{ archive: Buffer; manifest: Awaited<ReturnType<typeof readManifestFromBuffer>> }> {
   await exportToEtnx(
     ctx.ndb,
     thoughtIds,
-    { include_types: true, include_attachments: false, include_chronology: true },
+    {
+      include_types: true,
+      include_attachments: options.attachments === true,
+      include_chronology: true,
+    },
     { network_id: ctx.networkId, network_name: ctx.networkId, user_id: 'test' },
     outPath,
   );
@@ -366,27 +377,31 @@ describe(
         const ndbB = openNetworkDb(ctx.dataDir, netB);
         const thoughtTypeB = ndbB
           .prepare(
-            `SELECT updated_by, created_at_ms, updated_at_ms FROM thought_types_v
+            `SELECT created_by, updated_by, created_at_ms, updated_at_ms FROM thought_types_v
               WHERE name = ? LIMIT 1`,
           )
           .get(`${stamp} тип`) as
-          | { updated_by: string; created_at_ms: number; updated_at_ms: number }
+          | { created_by: string; updated_by: string; created_at_ms: number; updated_at_ms: number }
           | undefined;
         assert.ok(thoughtTypeB !== undefined, 'тип мысли импортирован');
-        assert.equal(thoughtTypeB.updated_by, 'source-author', 'thought_types.updated_by');
+        // Авторство переписано на актора импорта (f6210ab6, 55010a4c),
+        // время и метки — из манифеста.
+        assert.equal(thoughtTypeB.created_by, ctx.adminId, 'thought_types.created_by — актор');
+        assert.equal(thoughtTypeB.updated_by, ctx.adminId, 'thought_types.updated_by — актор');
         assert.equal(thoughtTypeB.created_at_ms, Date.parse(typeCreated), 'thought_types.created_at_ms');
         assert.equal(thoughtTypeB.updated_at_ms, Date.parse(typeUpdated), 'thought_types.updated_at_ms');
 
         const linkTypeB = ndbB
           .prepare(
-            `SELECT updated_by, created_at_ms, updated_at_ms FROM link_types_v
+            `SELECT created_by, updated_by, created_at_ms, updated_at_ms FROM link_types_v
               WHERE name_forward = ? LIMIT 1`,
           )
           .get(`${stamp} связан с`) as
-          | { updated_by: string; created_at_ms: number; updated_at_ms: number }
+          | { created_by: string; updated_by: string; created_at_ms: number; updated_at_ms: number }
           | undefined;
         assert.ok(linkTypeB !== undefined, 'тип связи импортирован');
-        assert.equal(linkTypeB.updated_by, 'source-author', 'link_types.updated_by');
+        assert.equal(linkTypeB.created_by, ctx.adminId, 'link_types.created_by — актор');
+        assert.equal(linkTypeB.updated_by, ctx.adminId, 'link_types.updated_by — актор');
         assert.equal(linkTypeB.created_at_ms, Date.parse(linkTypeCreated), 'link_types.created_at_ms');
         assert.equal(linkTypeB.updated_at_ms, Date.parse(linkTypeUpdated), 'link_types.updated_at_ms');
       } finally {
@@ -535,6 +550,272 @@ describe(
         assert.equal(second.created_at, first.created_at, 'created_at не меняется повторным импортом');
         assert.equal(second.created_at_ms, Date.parse(second.created_at), 'created_at_ms повторного импорта');
         assert.equal(second.updated_at_ms, Date.parse(second.updated_at), 'updated_at_ms повторного импорта');
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+  },
+);
+
+describe(
+  'авторство импорта: актор, а не автор манифеста (f6210ab6)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('created_by/updated_by всех сущностей — актор; UPDATE-ветки не трогают created_by', async () => {
+      const ctx = await buildRestContext(); // B — актор импорта
+      const outPath = path.join(tmpdir(), `etnx-meta-author-${randomUUID()}.etnx`);
+      const stamp = `METAA ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        // --- источник: сущности всех видов, автор A = 'source-author' ---
+        const typeRes = await call(ctx, 'POST', `/networks/${ctx.networkId}/thought-types`, {
+          name: `${stamp} тип`,
+        });
+        assert.equal(typeRes.status, 201, typeRes.body);
+        const typeId = dataOf(typeRes).id as string;
+
+        const linkProp = await call(ctx, 'POST', `/networks/${ctx.networkId}/properties`, {
+          name: `${stamp} связан с`,
+          value_type: 'link',
+          name_forward: `${stamp} связан с`,
+          name_reverse: `${stamp} связаны`,
+        });
+        assert.equal(linkProp.status, 201, linkProp.body);
+        const linkTypeId = (dataOf(linkProp).config as Json).link_type_id as string;
+
+        const tId = await createThought(ctx, `${stamp} мысль`, typeId);
+        // Ребро типизированной связью: без использования тип связи не попадает
+        // в срез экспорта (include_types собирает типы по мыслям и связям).
+        const t2 = await createThought(ctx, `${stamp} цель`);
+        const link = await call(ctx, 'POST', `/networks/${ctx.networkId}/thoughts/batch`, {
+          ids: [tId],
+          op: 'link_parents',
+          args: { parent_ids: [t2], link_type_id: linkTypeId },
+        });
+        assert.equal(link.status, 200, link.body);
+        const permanent = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${tId}/comments`,
+          { kind: 'permanent', body_md: `${stamp} постоянный` },
+        );
+        assert.equal(permanent.status, 201, permanent.body);
+        const permanentId = dataOf(permanent).id as string;
+        const chrono = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${tId}/comments`,
+          { kind: 'chronological', body_md: `${stamp} хроно` },
+        );
+        assert.equal(chrono.status, 201, chrono.body);
+        const chronoId = dataOf(chrono).id as string;
+
+        const attachment = createAttachment(
+          ctx.ndb,
+          'thought',
+          tId,
+          { kind: 'url', url: `https://example.com/${stamp.replace(' ', '-')}.png` },
+          ctx.adminId,
+        );
+        const publication = createPublication(
+          ctx.ndb,
+          {
+            title: `${stamp} публикация`,
+            title_recipe: { keywords: `${stamp} мысль`, sort: 'alpha', order: 'asc' },
+          },
+          ctx.adminId,
+        );
+        const shelf = createShelf(ctx.ndb, { title: `${stamp} полка` }, ctx.adminId);
+        addPublicationExclusion(ctx.ndb, publication.id, tId, ctx.adminId);
+
+        // Автор в источнике — A (манифест обязан нести именно его).
+        ctx.ndb
+          .prepare('UPDATE thought_types SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', typeId);
+        ctx.ndb
+          .prepare('UPDATE link_types SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', linkTypeId);
+        ctx.ndb
+          .prepare('UPDATE comments SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', permanentId);
+        ctx.ndb
+          .prepare('UPDATE comments SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', chronoId);
+        ctx.ndb
+          .prepare('UPDATE attachments SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', attachment.id);
+        ctx.ndb
+          .prepare('UPDATE attachment_owners SET created_by = ? WHERE attachment_id = ?')
+          .run('source-author', attachment.id);
+        ctx.ndb
+          .prepare('UPDATE publications SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', publication.id);
+        ctx.ndb
+          .prepare('UPDATE shelves SET created_by = ?, updated_by = ? WHERE id = ?')
+          .run('source-author', 'source-author', shelf.id);
+        ctx.ndb
+          .prepare('UPDATE publication_exclusions SET created_by = ? WHERE publication_id = ?')
+          .run('source-author', publication.id);
+
+        const { archive, manifest } = await exportSlice(ctx, [ctx.homeId, tId, t2], outPath, {
+          attachments: true,
+        });
+        // Манифест несёт автора источника — это история, его не теряем.
+        assert.equal(
+          manifest.thought_types.find((t) => t.id === typeId)?.created_by,
+          'source-author',
+          'тип мысли: автор в манифесте',
+        );
+        assert.equal(
+          manifest.link_types.find((t) => t.id === linkTypeId)?.created_by,
+          'source-author',
+          'тип связи: автор в манифесте',
+        );
+        assert.equal(
+          manifest.comments.find((c) => c.id === permanentId)?.created_by,
+          'source-author',
+          'постоянный комментарий: автор в манифесте',
+        );
+        assert.equal(
+          manifest.comments.find((c) => c.id === chronoId)?.created_by,
+          'source-author',
+          'хронологический комментарий: автор в манифесте',
+        );
+        assert.equal(
+          manifest.attachments.find((a) => a.id === attachment.id)?.created_by,
+          'source-author',
+          'вложение: автор в манифесте',
+        );
+        assert.equal(
+          manifest.publications.find((p) => p.id === publication.id)?.created_by,
+          'source-author',
+          'публикация: автор в манифесте',
+        );
+        assert.equal(
+          manifest.shelves.find((s) => s.id === shelf.id)?.created_by,
+          'source-author',
+          'полка: автор в манифесте',
+        );
+        assert.equal(
+          manifest.publication_exclusions[0]?.created_by,
+          'source-author',
+          'исключение: автор в манифесте',
+        );
+
+        const { netId, homeId } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const thoughtB = ndbB
+          .prepare('SELECT id FROM thoughts_v WHERE title = ? LIMIT 1')
+          .get(`${stamp} мысль`) as { id: string } | undefined;
+        assert.ok(thoughtB !== undefined, 'мысль импортирована');
+
+        // --- B: автор у всех сущностей — актор импорта ---
+        const typeB = ndbB
+          .prepare('SELECT created_by, updated_by FROM thought_types_v WHERE name = ?')
+          .get(`${stamp} тип`) as { created_by: string; updated_by: string };
+        assert.equal(typeB.created_by, ctx.adminId, 'тип мысли created_by — актор');
+        assert.equal(typeB.updated_by, ctx.adminId, 'тип мысли updated_by — актор');
+
+        const linkTypeB = ndbB
+          .prepare(
+            'SELECT created_by, updated_by FROM link_types_v WHERE name_forward = ? LIMIT 1',
+          )
+          .get(`${stamp} связан с`) as { created_by: string; updated_by: string };
+        assert.equal(linkTypeB.created_by, ctx.adminId, 'тип связи created_by — актор');
+        assert.equal(linkTypeB.updated_by, ctx.adminId, 'тип связи updated_by — актор');
+
+        const commentsB = listComments(ndbB, 'thought', thoughtB.id);
+        const permanentB = commentsB.find((c) => c.id === permanentId);
+        const chronoB = commentsB.find((c) => c.id === chronoId);
+        assert.ok(permanentB !== undefined, 'постоянный комментарий импортирован');
+        assert.ok(chronoB !== undefined, 'хронологический комментарий импортирован');
+        assert.equal(permanentB.created_by, ctx.adminId, 'постоянный created_by — актор');
+        assert.equal(permanentB.updated_by, ctx.adminId, 'постоянный updated_by — актор');
+        assert.equal(chronoB.created_by, ctx.adminId, 'хроно created_by — актор');
+        assert.equal(chronoB.updated_by, ctx.adminId, 'хроно updated_by — актор');
+
+        const attachmentB = ndbB
+          .prepare('SELECT created_by, updated_by FROM attachments WHERE id = ?')
+          .get(attachment.id) as { created_by: string; updated_by: string };
+        assert.equal(attachmentB.created_by, ctx.adminId, 'вложение created_by — актор');
+        assert.equal(attachmentB.updated_by, ctx.adminId, 'вложение updated_by — актор');
+
+        const ownershipB = ndbB
+          .prepare('SELECT created_by FROM attachment_owners WHERE attachment_id = ?')
+          .get(attachment.id) as { created_by: string };
+        assert.equal(ownershipB.created_by, ctx.adminId, 'владение вложением created_by — актор');
+
+        const publicationB = ndbB
+          .prepare('SELECT created_by, updated_by FROM publications_v WHERE id = ?')
+          .get(publication.id) as { created_by: string; updated_by: string };
+        assert.equal(publicationB.created_by, ctx.adminId, 'публикация created_by — актор');
+        assert.equal(publicationB.updated_by, ctx.adminId, 'публикация updated_by — актор');
+
+        const shelfB = ndbB
+          .prepare('SELECT created_by, updated_by FROM shelves_v WHERE id = ?')
+          .get(shelf.id) as { created_by: string; updated_by: string };
+        assert.equal(shelfB.created_by, ctx.adminId, 'полка created_by — актор');
+        assert.equal(shelfB.updated_by, ctx.adminId, 'полка updated_by — актор');
+
+        const exclusionB = ndbB
+          .prepare('SELECT created_by FROM publication_exclusions_v WHERE publication_id = ?')
+          .get(publication.id) as { created_by: string };
+        assert.equal(exclusionB.created_by, ctx.adminId, 'исключение created_by — актор');
+
+        // --- повторный импорт: UPDATE-ветки не меняют created_by приёмника ---
+        ndbB
+          .prepare(
+            `UPDATE comments SET created_by = 'receiver-author'
+              WHERE pk = (SELECT pk FROM comments_v
+                           WHERE owner_type = 'thought' AND owner_id = ? AND kind = 'permanent')`,
+          )
+          .run(thoughtB.id);
+        ndbB
+          .prepare("UPDATE publications SET created_by = 'receiver-author' WHERE id = ?")
+          .run(publication.id);
+        ndbB
+          .prepare("UPDATE shelves SET created_by = 'receiver-author' WHERE id = ?")
+          .run(shelf.id);
+
+        const again = await call(ctx, 'POST', `/networks/${netId}/import/commit`, {
+          archive_b64: archive.toString('base64'),
+          parent_thought_id: homeId,
+        });
+        assert.equal(again.status, 200, again.body);
+
+        const permanentAgain = listComments(ndbB, 'thought', thoughtB.id).find(
+          (c) => c.kind === 'permanent',
+        );
+        assert.ok(permanentAgain !== undefined, 'постоянный комментарий на месте');
+        assert.equal(
+          permanentAgain.created_by,
+          'receiver-author',
+          'повторный импорт не переписывает created_by комментария',
+        );
+        assert.equal(permanentAgain.updated_by, ctx.adminId, 'комментарий updated_by — актор');
+
+        const publicationAgain = ndbB
+          .prepare('SELECT created_by, updated_by FROM publications_v WHERE id = ?')
+          .get(publication.id) as { created_by: string; updated_by: string };
+        assert.equal(
+          publicationAgain.created_by,
+          'receiver-author',
+          'повторный импорт не переписывает created_by публикации',
+        );
+        assert.equal(publicationAgain.updated_by, ctx.adminId, 'публикация updated_by — актор');
+
+        const shelfAgain = ndbB
+          .prepare('SELECT created_by, updated_by FROM shelves_v WHERE id = ?')
+          .get(shelf.id) as { created_by: string; updated_by: string };
+        assert.equal(
+          shelfAgain.created_by,
+          'receiver-author',
+          'повторный импорт не переписывает created_by полки',
+        );
+        assert.equal(shelfAgain.updated_by, ctx.adminId, 'полка updated_by — актор');
       } finally {
         rmSync(outPath, { force: true });
         if (netB !== null) closeNetworkDb(netB);
