@@ -83,8 +83,10 @@ const ETNX_EXPORT_MAX_NODES = 1000;
  *   3. Pull `thoughts`, `thought_synonyms`, `links` among those ids.
  *   4. Pull `comments` (permanent + chronological when requested) once per
  *      record — the full m2m owner set travels in `comments[].targets`;
- *      the legacy flat `comment_targets` section stays empty (07f44e0b).
- *   5. Pull `property_values` whose `owner_id IN (ids)` for thoughts.
+ *      владельцы-связи среза обходятся наравне с мыслями; the legacy flat
+ *      `comment_targets` section stays empty (07f44e0b).
+ *   5. Pull `property_values` владельцев обоих видов — мыслей и связей
+ *      (9be614c4).
  *   6. Pull `attachments` for thoughts — только при `include_attachments`;
  *      при `false` в манифест не попадает ни одной записи (ни URL, ни файл).
  *   7. Pull `thought_types`/`link_types` that are actually referenced —
@@ -120,12 +122,15 @@ export function buildManifest(
   // 4. Links among the set
   const links = collectLinks(ndb, allIds);
 
-  // 5. Comments (permanent always; chronological when requested)
-  const comments = collectComments(ndb, allIds, options.include_chronology);
+  // 5. Comments (permanent always; chronological when requested). Владельцы
+  //    записи — и мысли, и связи среза: у связи свой постоянник, а хроно
+  //    может быть видна только через связь (ошибка 9be614c4).
+  const linkIds = links.map((l) => l.id);
+  const comments = collectComments(ndb, allIds, linkIds, options.include_chronology);
 
-  // 6. Property values (only for thoughts — link-typed properties stay; the
-  //    importer will rebind `owner_id` after link creation)
-  const propertyValues = collectPropertyValues(ndb, allIds);
+  // 6. Property values — владельцы обоих типов: у связи свои значения свойств
+  //    (id ребра при импорте сохраняется, remap им не нужен).
+  const propertyValues = collectPropertyValues(ndb, allIds, linkIds);
 
   // 6b. Публикации и полки среза (0.11.1, задача 950e0a59, требование
   //     de697045): экспортируются ВСЕ публикации/полки сети, без фильтра по
@@ -797,20 +802,26 @@ function collectLinks(ndb: NetworkDb, ids: string[]): Link[] {
  * каждого владельца: манифест пух, счётчики импорта искажались, а импорт,
  * читавший только `owner_id`, терял остальные привязки. Полный набор целей
  * уже лежит в DTO (`comment.targets`), поэтому дедупликации по `id` довольно.
+ *
+ * Обходятся владельцы обоих видов: постоянник связи и хроно, чья единственная
+ * привязка в срезе — связь, иначе в манифест не попадали (ошибка 9be614c4,
+ * остаток класса 5b0dba7d).
  */
 function collectComments(
   ndb: NetworkDb,
-  ids: string[],
+  thoughtIds: string[],
+  linkIds: string[],
   includeChronology: boolean,
 ): Comment[] {
   const byId = new Map<string, Comment>();
-  for (const id of ids) {
-    const all = listComments(ndb, 'thought', id);
-    for (const c of all) {
+  const collect = (ownerType: 'thought' | 'link', id: string): void => {
+    for (const c of listComments(ndb, ownerType, id)) {
       if (c.kind === 'chronological' && !includeChronology) continue;
       if (!byId.has(c.id)) byId.set(c.id, c);
     }
-  }
+  };
+  for (const id of thoughtIds) collect('thought', id);
+  for (const id of linkIds) collect('link', id);
   return [...byId.values()];
 }
 
@@ -879,9 +890,28 @@ function storedArrayOrString(raw: string): PropertyValueValue {
   return raw;
 }
 
-function collectPropertyValues(ndb: NetworkDb, ids: string[]): PropertyValue[] {
-  if (ids.length === 0) return [];
-  const placeholders = ids.map(() => '?').join(',');
+function collectPropertyValues(
+  ndb: NetworkDb,
+  thoughtIds: string[],
+  linkIds: string[],
+): PropertyValue[] {
+  if (thoughtIds.length === 0 && linkIds.length === 0) return [];
+  // Владельцы обоих видов (ошибка 9be614c4): у связи свои значения свойств,
+  // id ребра при импорте сохраняется — адрес значения не переписывается.
+  const conditions: string[] = [];
+  const params: string[] = [];
+  if (thoughtIds.length > 0) {
+    conditions.push(
+      `(pv.owner_type = 'thought' AND pv.owner_id IN (${thoughtIds.map(() => '?').join(',')}))`,
+    );
+    params.push(...thoughtIds);
+  }
+  if (linkIds.length > 0) {
+    conditions.push(
+      `(pv.owner_type = 'link' AND pv.owner_id IN (${linkIds.map(() => '?').join(',')}))`,
+    );
+    params.push(...linkIds);
+  }
   // В манифест едет только `value`: сырые `value_*` и служебные колонки
   // представления (`pk`, `layer_id`, `base_version`, `created_by`,
   // `updated_by`) — не форма манифеста (ошибка 5b0dba7d). `value_type`
@@ -894,10 +924,10 @@ function collectPropertyValues(ndb: NetworkDb, ids: string[]): PropertyValue[] {
               p.value_type AS value_type
          FROM property_values_v pv
          LEFT JOIN properties_v p ON p.id = pv.property_id
-        WHERE pv.owner_type = 'thought' AND pv.owner_id IN (${placeholders})
-        ORDER BY pv.owner_id, pv.property_id`,
+        WHERE ${conditions.join(' OR ')}
+        ORDER BY pv.owner_type, pv.owner_id, pv.property_id`,
     )
-    .all(...ids) as Array<
+    .all(...params) as Array<
     StoredPropertyValueFields & {
       id: string | null;
       owner_type: 'thought' | 'link';

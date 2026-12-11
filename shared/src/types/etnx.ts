@@ -168,7 +168,9 @@ export interface EtnxManifest {
   /** Active links among the exported thoughts (both endpoints inside the set). */
   links: Link[];
   /** Permanent comments always; chronological comments only when
-   *  `include_chronology` was true on the export. */
+   *  `include_chronology` was true on the export. Владельцы — мысли и связи
+   *  среза: постоянник связи и хроно, видимая только через связь, едут в этой
+   *  секции (ошибка 9be614c4). */
   comments: Comment[];
   /** Flattened m2m attachments for the exported comments (L20).
    *
@@ -179,8 +181,8 @@ export interface EtnxManifest {
    * архивы прежних версий с непустой секцией читаются — импорт её не
    * применяет). */
   comment_targets: CommentTarget[];
-  /** EAV values for the exported thoughts (link-typed values follow once
-   *  the importer rebinds the `owner_id` of imported links). */
+  /** EAV values for the exported thoughts and links (id ребра при импорте
+   *  сохраняется — значение владельца-связи адресуется им же, ошибка 9be614c4). */
   property_values: PropertyValue[];
   /** Thought attachments — `kind = 'file'` rows reference paths inside the
    *  zip's `attachments/` directory. */
