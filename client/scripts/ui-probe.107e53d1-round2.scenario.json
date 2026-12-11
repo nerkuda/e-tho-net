@@ -1,6 +1,6 @@
 {
   "name": "mini-graph-round-10-12-2026",
-  "description": "Круг замечаний заказчика 10.12.2026 к мини-графу: кружок фиксированного диаметра, имя снаружи, число живых связей внутри, ребро центр↔шарик со стрелкой по стороне свойства, раздельные дистанции центр→шарик и шарик→мысль. Фикстура — ui-probe.107e53d1-seed.mjs --incoming-ball.",
+  "description": "Круг замечаний заказчика 10.12.2026 к мини-графу и круг 3 11.12.2026: кружок фиксированного диаметра, имя снаружи, число живых связей внутри всегда, ребро центр↔шарик со стрелкой по стороне свойства, линии развёрнутого шарика расходятся от шарика, шарик стоит на memberDistance внутри своих мыслей (компактно), одиночная линия подписана именем свойства. Фикстура — ui-probe.107e53d1-seed.mjs --incoming-ball.",
   "timeout": 20000,
   "steps": [
     {
@@ -100,26 +100,33 @@
       "name": "ball-look",
       "probe": {
         "name": "ballLook",
-        "expression": "(() => { const rows = [...document.querySelectorAll('.mini-ball')].map((g) => { const btn = g.querySelector('.mini-graph-ball'); const fo = g.querySelector('foreignObject'); const label = g.querySelector('.mini-graph-ball-label'); const br = { width: btn.offsetWidth, height: btn.offsetHeight }; const lr = label === null ? null : label.getBoundingClientRect(); const brb = btn.getBoundingClientRect(); return { w: Math.round(br.width), h: Math.round(br.height), foW: Math.round(Number(fo.getAttribute('width'))), foH: Math.round(Number(fo.getAttribute('height'))), named: label !== null && (label.textContent ?? '').length > 0, labelBelow: lr === null ? false : lr.top >= brb.bottom - 0.5, badge: g.querySelector('.mini-graph-ball-count') === null ? null : g.querySelector('.mini-graph-ball-count').textContent }; }); return { count: rows.length, allCircles: rows.every((r) => r.w === 48 && r.h === 48 && r.foW === 48 && r.foH === 48), allLabels: rows.every((r) => r.named && r.labelBelow), badgesOff: rows.every((r) => r.badge === null) }; })()"
+        "expression": "(() => { const rows = [...document.querySelectorAll('.mini-ball')].map((g) => { const btn = g.querySelector('.mini-graph-ball'); const fo = g.querySelector('foreignObject'); const label = g.querySelector('.mini-graph-ball-label'); const br = { width: btn.offsetWidth, height: btn.offsetHeight }; const lr = label === null ? null : label.getBoundingClientRect(); const brb = btn.getBoundingClientRect(); return { w: Math.round(br.width), h: Math.round(br.height), foW: Math.round(Number(fo.getAttribute('width'))), foH: Math.round(Number(fo.getAttribute('height'))), named: label !== null && (label.textContent ?? '').length > 0, labelBelow: lr === null ? false : lr.top >= brb.bottom - 0.5, badge: g.querySelector('.mini-graph-ball-count') === null ? null : g.querySelector('.mini-graph-ball-count').textContent }; }); return { count: rows.length, allCircles: rows.every((r) => r.w === 48 && r.h === 48 && r.foW === 48 && r.foH === 48), allLabels: rows.every((r) => r.named && r.labelBelow), badges: rows.map((r) => r.badge).sort(), badgesOn: rows.every((r) => r.badge === '2') }; })()"
       },
       "expect": {
         "count": 4,
         "allCircles": true,
         "allLabels": true,
-        "badgesOff": true
+        "badges": [
+          "2",
+          "2",
+          "2",
+          "2"
+        ],
+        "badgesOn": true
       }
     },
     {
       "name": "distances",
       "probe": {
         "name": "distances",
-        "expression": "(() => { const center = window.__r2.parse(document.querySelector('.mini-node-center').getAttribute('transform')); const balls = [...document.querySelectorAll('.mini-ball')].map((g) => { const key = g.getAttribute('data-ball-key').replace(/^group:/, ''); const pos = window.__r2.parse(g.getAttribute('transform')); const members = [...document.querySelectorAll('.mini-node[data-position-key^=\"' + key + '|\"]')].map((n) => window.__r2.parse(n.getAttribute('transform'))); const orbit = window.__r2.dist(center, pos); const nearest = members.reduce((min, m) => Math.min(min, window.__r2.dist(pos, m)), Infinity); return { orbit, nearest, between: members.every((m) => window.__r2.dist(center, m) > orbit + 40) }; }); return { balls: balls.length, compact: balls.every((b) => b.orbit >= 120 && b.orbit <= 230), allBetween: balls.every((b) => b.between), separate: balls.every((b) => b.nearest - b.orbit >= 50) }; })()"
+        "expression": "(() => { const parse = window.__r2.parse; const dist = window.__r2.dist; const center = parse(document.querySelector('.mini-node-center').getAttribute('transform')); const lines = [...document.querySelectorAll('.mini-graph-edge')].map((l) => ({ a: { x: Number(l.getAttribute('x1')), y: Number(l.getAttribute('y1')) }, b: { x: Number(l.getAttribute('x2')), y: Number(l.getAttribute('y2')) } })); const balls = [...document.querySelectorAll('.mini-ball')].map((g) => { const key = g.getAttribute('data-ball-key').replace(/^group:/, ''); const pos = parse(g.getAttribute('transform')); const members = [...document.querySelectorAll('.mini-node[data-position-key^=\"' + key + '|\"]')].map((n) => parse(n.getAttribute('transform'))); const orbit = dist(center, pos); const nearest = members.reduce((min, m) => Math.min(min, dist(pos, m)), Infinity); const radialGap = Math.max(...members.map((m) => dist(center, m))) - orbit; const nearestEndpoint = lines.reduce((min, l) => Math.min(min, dist(l.a, pos), dist(l.b, pos)), Infinity); return { orbit, nearest, radialGap, nearestEndpoint, between: members.every((m) => dist(center, m) > orbit + 40) }; }); return { balls: balls.length, compactGap: balls.every((b) => b.radialGap >= 90 && b.radialGap <= 200), outward: balls.every((b) => b.orbit > 300), allBetween: balls.every((b) => b.between), anchored: balls.every((b) => b.nearestEndpoint < 30) }; })()"
       },
       "expect": {
         "balls": 4,
-        "compact": true,
+        "compactGap": true,
+        "outward": true,
         "allBetween": true,
-        "separate": true
+        "anchored": true
       }
     },
     {
@@ -128,7 +135,7 @@
     },
     {
       "name": "b-collapsed",
-      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball-count')?.textContent === '2'"
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeB}}\"] .mini-graph-ball-count')?.textContent === '2' && document.querySelectorAll('.mini-graph-edge').length === 20"
     },
     {
       "name": "b-badge",
@@ -151,7 +158,7 @@
     },
     {
       "name": "c-collapsed",
-      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball-count')?.textContent === '2'"
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeC}}\"] .mini-graph-ball-count')?.textContent === '2' && document.querySelectorAll('.mini-graph-edge').length === 18"
     },
     {
       "name": "c-badge",
@@ -186,7 +193,7 @@
     },
     {
       "name": "f-collapsed",
-      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeF}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeF}}\"] .mini-graph-ball-count')?.textContent === '2'"
+      "waitFor": "document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeF}}\"] .mini-graph-ball')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeF}}\"] .mini-graph-ball-count')?.textContent === '2' && document.querySelectorAll('.mini-graph-edge').length === 16 && document.querySelectorAll('.mini-graph-ball-edge').length === 3"
     },
     {
       "name": "f-arrow-in",

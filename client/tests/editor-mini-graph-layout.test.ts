@@ -162,6 +162,43 @@ function fixtureForty(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
   };
 }
 
+/**
+ * Широкий веер: 5 шариков по 2 мысли и 10 структурных потомков, все пилюли
+ * 200 px — как на живом стенде (ширина облачка задана токеном
+ * `--cloud-width`). Внешнее кольцо ~720 px: старый зазор шарик→мысль был бы
+ * ~600 px, новый — `memberDistance`.
+ */
+function fixtureWideBalls(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const ids: string[] = [];
+  const groups: MiniGraphGroup[] = [];
+  const addPill = (id: string): void => {
+    ids.push(id);
+  };
+  for (const letter of ['a', 'b', 'c', 'd', 'e']) {
+    const edges: Link[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      const id = `${letter}-${String(index)}`;
+      addPill(id);
+      edges.push(link(`${letter}-${String(index)}`, CENTER, id));
+    }
+    groups.push(group({ key: `${letter}|out`, kind: 'ball', label: `Свойство ${letter}`, links: edges }));
+  }
+  const structural: Link[] = [];
+  for (let index = 0; index < 10; index += 1) {
+    const id = `s-${String(index).padStart(2, '0')}`;
+    addPill(id);
+    structural.push(link(`ls-${index}`, CENTER, id, null));
+  }
+  groups.push(group({ key: 'structural-children', kind: 'structural', label: 'Потомки', links: structural }));
+  return {
+    groups,
+    pills: [
+      { id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT },
+      ...ids.map((id) => ({ id, title: `Мысль ${id}`, width: 200, height: PILL_HEIGHT })),
+    ],
+  };
+}
+
 /** Большая фикстура: 500 типизированных связей + 200 структурных потомков. */
 function fixtureHuge(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
   const typed: Link[] = [];
@@ -534,6 +571,31 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
       lineOnly.outerRadius < 200,
       `без шариков связь не отнесена на 280 px (факт ${lineOnly.outerRadius})`,
     );
+  });
+
+  it('шарик развёрнутой группы идёт к своим мыслям: зазор memberDistance, а не ~600 px', () => {
+    const defaults = MINI_GRAPH_LAYOUT_DEFAULTS;
+    const result = layout(fixtureWideBalls());
+    assert.equal(result.balls.length, 5, 'у пяти свойств по две живые связи — шарики');
+    for (const ball of result.balls) {
+      const members = result.instances.filter((node) => node.groupKey === ball.groupKey);
+      assert.equal(members.length, 2);
+      const orbit = Math.hypot(ball.x, ball.y);
+      const memberRadius = Math.max(...members.map((node) => Math.hypot(node.x, node.y)));
+      const radialGap = memberRadius - orbit;
+      assert.ok(
+        radialGap >= defaults.memberDistance - 1e-6 &&
+          radialGap <= defaults.memberDistance + 60,
+        `зазор шарик→свои мысли ${ball.groupKey}: ${radialGap.toFixed(1)} px (норма ${defaults.memberDistance})`,
+      );
+      assert.ok(
+        orbit > result.innerRadius + 100,
+        `шарик ${ball.groupKey} ушёл от базовой орбиты к своим мыслям (${orbit.toFixed(1)} > ${result.innerRadius.toFixed(1)})`,
+      );
+    }
+    assertNoPillOverlaps(result);
+    assertNoLineCrossings(result);
+    assertEdgesMissForeignPills(result);
   });
 
   it('свёрнутый шарик связан с центром ребром-узлом со стрелкой по стороне свойства', () => {

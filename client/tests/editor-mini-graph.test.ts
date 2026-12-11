@@ -656,11 +656,12 @@ describe('отрисовка шариков, взаимодействие и в�
     );
   });
 
-  it('имя свойства — на шарике; у линии шарика подписи нет, у одиночной — сторона', () => {
+  it('имя свойства — на шарике; у линии шарика подписи нет, у одиночной — имя свойства', () => {
     const graph = readText(SRC.graph);
     assert.ok(
-      graph.includes("label: group?.kind === 'ball' ? '' : typeName"),
-      'у ветвей шарика подпись на линии пустая',
+      graph.includes("group?.kind === 'ball'") &&
+        graph.includes('lineLabelById.get(link.id) ?? typeName'),
+      'у ветвей шарика подпись пустая, у одиночной линии — имя свойства из модели',
     );
     assert.ok(
       graph.includes('edgeTooltip(') && graph.includes('typeName,'),
@@ -672,14 +673,15 @@ describe('отрисовка шариков, взаимодействие и в�
       'подпись геометрии рисуется только у одиночной типизированной связи',
     );
     assert.ok(
-      graph.includes('const ballMoved = (ball: GNode)') &&
-        graph.includes('edge.ball !== null && ballMoved(edge.ball) ? edge.ball : centerNode') &&
+      graph.includes('edgeAnchor = (edge: GEdge): GNode => edge.ball ?? centerNode') &&
+        graph.includes('ballAnchorShape(edge.ball)') &&
+        graph.includes('width: ball.diameter') &&
         graph.includes('paintNodeEdges(ball)'),
-      'линия якорится на шарике только после ручного сдвига — иначе T2-гарантия непересечения',
+      'линия развёрнутого шарика идёт ОТ ШАРИКА и обрезается по кружку; перетаскивание тянет линию',
     );
   });
 
-  it('шарик — эталонный тумблер и бейдж; свёрнутый показывает число живых связей', () => {
+  it('шарик — эталонный тумблер и бейдж; число живых связей видно всегда', () => {
     const graph = readText(SRC.graph);
     for (const anchor of [
       "from '../lib/ui/toggle.js'",
@@ -688,10 +690,15 @@ describe('отрисовка шариков, взаимодействие и в�
       'pressed: group.collapsed',
       'badge(String(ballBadgeCount(group))',
       "extraClass: 'mini-graph-ball-count'",
+      'handle.root.append(count)',
       'ballTooltip(group)',
     ]) {
       assert.ok(graph.includes(anchor), `шарик собран из эталонов: ${anchor}`);
     }
+    assert.ok(
+      !/if \(group\.collapsed\) \{\s*\/\/ Число живых связей/.test(graph),
+      'бейдж не спрятан в ветке свёрнутости — число видно и у развёрнутого шарика',
+    );
     assert.ok(
       /group\.collapsed\s*\?\s*'mini-graph-ball mini-graph-ball--collapsed'/.test(graph),
       'свёрнутое состояние отличимо классом (и aria-pressed тумблера)',
@@ -897,7 +904,7 @@ describe('отрисовка шариков, взаимодействие и в�
     );
   });
 
-  it('toggle переживает пересборку: состояние в памяти вкладки, фокус возвращается', () => {
+  it('toggle и live-пересборка не теряют фокус: состояние в памяти вкладки, фокус возвращается', () => {
     const graphTab = readText(SRC.graphTab);
     assert.ok(
       graphTab.includes('onToggleBall: (groupKey, collapsed) =>') &&
@@ -910,6 +917,13 @@ describe('отрисовка шариков, взаимодействие и в�
         graphTab.includes("g.dataset.ballKey !== focusBallKey") &&
         graphTab.includes("g.querySelector<HTMLButtonElement>('.ui-toggle')?.focus()"),
       'после пересборки фокус возвращается на тот же шарик',
+    );
+    assert.ok(
+      graphTab.includes('readFocusedGraphItem(host)') &&
+        graphTab.includes('state.focusBallKey ?? focused.ballKey') &&
+        graphTab.includes('focused.thoughtId !== null') &&
+        graphTab.includes('.mini-node-cloud'),
+      'live-пересборка возвращает фокус шарику или мысли, а не сбрасывает в body',
     );
     assert.ok(
       graphTab.includes('focusBallKey: null,') && graphTab.includes('state.focusBallKey = null;'),

@@ -255,6 +255,37 @@ function buildGraphTab(ctx: EditorContext, lifecycle?: TabPaneLifecycle): HTMLEl
   return root;
 }
 
+/**
+ * Кто из графа держит фокус: шарик или мысль. Нужен, чтобы live-пересборка
+ * (realtime-событие при открытой вкладке) не сбрасывала клавиатурный фокус в
+ * body: Tab/Enter/Space продолжают работать с тем же элементом (R2/T3).
+ */
+function readFocusedGraphItem(host: HTMLElement): {
+  ballKey: string | null;
+  thoughtId: string | null;
+} {
+  const active = host.ownerDocument.activeElement;
+  // Утиная проверка, а не `instanceof Element`: тестовый DOM-шим даёт свои
+  // узлы без глобального Element, а браузерному коду разницы нет — нужен
+  // только `closest`.
+  if (
+    active === null ||
+    typeof active.closest !== 'function' ||
+    !host.contains(active)
+  ) {
+    return { ballKey: null, thoughtId: null };
+  }
+  const ball = active.closest('.mini-ball[data-ball-key]');
+  if (ball !== null) {
+    return { ballKey: ball.getAttribute('data-ball-key'), thoughtId: null };
+  }
+  const node = active.closest('.mini-node[data-thought-id]');
+  if (node !== null) {
+    return { ballKey: null, thoughtId: node.getAttribute('data-thought-id') };
+  }
+  return { ballKey: null, thoughtId: null };
+}
+
 async function renderGraph(
   host: HTMLElement,
   ctx: EditorContext,
@@ -262,21 +293,29 @@ async function renderGraph(
   view?: MiniGraphView,
 ): Promise<void> {
   const token = (state.renderToken += 1);
+  // Фокус снимается до await: пока грузятся данные, браузер мог его потерять
+  // при пересборке, а после вставки тела его надо вернуть на тот же элемент.
+  const focused = readFocusedGraphItem(host);
   const body = await buildGraphBody(ctx, state, view, token);
   // Пока грузились данные, могла стартовать следующая сборка (своя мутация +
   // её realtime-эхо) — устаревшее тело не дописываем вторым графом.
   if (token !== state.renderToken) return;
   host.replaceChildren(body);
-  // Фокус после toggle шарика: клавиатурный пользователь продолжает с того же
-  // шарика, а не с начала документа (доступность R2/T3).
-  const focusBallKey = state.focusBallKey;
+  // Фокус после пересборки: приоритет — шарик, переключённый клавиатурой
+  // (state.focusBallKey), иначе тот элемент, который держал фокус до неё.
+  const focusBallKey = state.focusBallKey ?? focused.ballKey;
+  state.focusBallKey = null;
   if (focusBallKey !== null) {
-    state.focusBallKey = null;
     for (const g of host.querySelectorAll<SVGGElement>('.mini-ball[data-ball-key]')) {
       if (g.dataset.ballKey !== focusBallKey) continue;
       g.querySelector<HTMLButtonElement>('.ui-toggle')?.focus();
       break;
     }
+    return;
+  }
+  if (focused.thoughtId !== null) {
+    const selector = `.mini-node[data-thought-id="${CSS.escape(focused.thoughtId)}"] .mini-node-cloud`;
+    host.querySelector<HTMLElement>(selector)?.focus();
   }
 }
 

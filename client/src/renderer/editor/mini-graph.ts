@@ -15,11 +15,12 @@
  *    ветви;
  *  - шарик — узел-группа строки свойства центра (T3, ADR 7b4001a2): клик
  *    сворачивает и разворачивает его мысли; кружок фиксированного диаметра,
- *    имя свойства — подписью снаружи под ним, у свёрнутого внутри кружка —
- *    число живых связей свойства (решение 10.12.2026); подсказка называет
- *    число мыслей и живых связей. Шарик собран из эталонного тумблера
- *    `lib/ui/toggle` и бейджа `lib/ui/badge` — облик по стандарту a2488f05
- *    без нового модуля дизайн-системы;
+ *    имя свойства — подписью снаружи под ним, внутри кружка — число живых
+ *    связей свойства ВСЕГДА, у свёрнутого и развёрнутого (решение 10.12.2026,
+ *    расширено кругом 3 11.12.2026); подсказка называет число мыслей и живых
+ *    связей. Шарик собран из эталонного тумблера `lib/ui/toggle` и бейджа
+ *    `lib/ui/badge` — облик по стандарту a2488f05 без нового модуля
+ *    дизайн-системы;
  *  - свёрнутый шарик связан с центром ребром со стрелкой по стороне свойства
  *    (`out` — центр → шарик, `in` — шарик → центр); толщина от числа связей
  *    не зависит (решение 10.12.2026);
@@ -104,6 +105,7 @@ import {
   type MiniGraphBallEdgeSpec,
   type MiniGraphBallPill,
   type MiniGraphLayoutInput,
+  type MiniGraphLayoutNodeLike,
   type MiniGraphLayoutResult,
   type MiniGraphPill,
   type MiniGraphPoint,
@@ -244,7 +246,7 @@ interface GEdge {
   key: string;
   /** Мысль — конец ребра на внешнем кольце. */
   member: GNode;
-  /** Шарик группы; линия якорится на нём только при ручном сдвиге. */
+  /** Шарик группы; линия развёрнутой группы идёт от него (круг 3). */
   ball: GNode | null;
   /** Центр — источник связи (фактическое направление). */
   fromCenter: boolean;
@@ -312,23 +314,22 @@ function buildBallButton(
   if (group.trashedLinks > 0) {
     title = `${title} ${t('miniGraph.ballTrashHint', group.trashedLinks)}`;
   }
-  // Имя свойства стоит снаружи кружка подписью; внутри — только число при
-  // свёртке. Доступное имя кнопки даёт title/aria-label (решение 10.12.2026).
+  // Имя свойства стоит снаружи кружка подписью; внутри — число живых связей
+  // свойства ВСЕГДА, и у свёрнутого, и у развёрнутого шарика (решение
+  // заказчика 11.12.2026, круг 3). Доступное имя кнопки даёт title/aria-label.
   const handle = toggleButton({
     title,
     pressed: group.collapsed,
     extraClass: group.collapsed ? 'mini-graph-ball mini-graph-ball--collapsed' : 'mini-graph-ball',
     onChange: (pressed) => onToggle?.(group.key, pressed),
   });
-  if (group.collapsed) {
-    // Число живых связей свойства, а не скрытых мыслей: 0 невозможен, и
-    // «число 0 при живых связях» больше не воспроизводится (10.12.2026).
-    const count = badge(String(ballBadgeCount(group)), {
-      extraClass: 'mini-graph-ball-count',
-    });
-    count.setAttribute('aria-hidden', 'true');
-    handle.root.append(count);
-  }
+  // Число живых связей свойства, а не скрытых мыслей: 0 невозможен, и
+  // «число 0 при живых связях» больше не воспроизводится (10.12.2026).
+  const count = badge(String(ballBadgeCount(group)), {
+    extraClass: 'mini-graph-ball-count',
+  });
+  count.setAttribute('aria-hidden', 'true');
+  handle.root.append(count);
   return handle.root;
 }
 
@@ -547,9 +548,13 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   );
 
   // Ребра: все видимые связи (развёрнутые шарики и линии вне шариков, включая
-  // помеченные на удаление). Линия шарика идёт от шарика к своему экземпляру
-  // мысли — при перетаскивании шарика она тянется; подписи на ней нет, имя
-  // свойства стоит на шарике (R1/п.4).
+  // помеченные на удаление). Линия развёрнутого шарика идёт от шарика к своему
+  // экземпляру мысли — при перетаскивании шарика она тянется; подписи на ней
+  // нет, имя свойства стоит на шарике (R1/п.4). Одиночная типизированная
+  // линия подписана именем свойства центральной мысли (круг 3, 11.12.2026) —
+  // его готовит модель T1 (`MiniGraphLine.label`), включая суффикс стороны при
+  // совпадении имён; структурная линия остаётся без подписи.
+  const lineLabelById = new Map(model.lines.map((line) => [line.link.id, line.label]));
   const visibleLinks = [
     ...model.balls.filter((ball) => !ball.collapsed).flatMap((ball) => ball.links),
     ...model.lines.map((line) => line.link),
@@ -574,7 +579,10 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       member,
       ball: ballByKey.get(layoutEdge.groupKey) ?? null,
       fromCenter: oriented.fromCenter,
-      label: group?.kind === 'ball' ? '' : typeName,
+      label:
+        group?.kind === 'ball'
+          ? ''
+          : (lineLabelById.get(link.id) ?? typeName),
       tooltip: edgeTooltip(
         typeName,
         oriented.fromCenter ? center.title : member.title,
@@ -654,18 +662,23 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     node.g?.parentNode?.appendChild(node.g);
   };
   /**
-   * Шарик сдвинут вручную относительно своей точки веера. Только тогда его
-   * линии якорятся на шарике и тянутся за ним; в раскладке по умолчанию линия
-   * идёт от центра и проходит под шариком (T2 — гарантия непересечения).
+   * Якорь ребра со стороны центра: шарик развёрнутой группы — линии
+   * расходятся ОТ ШАРИКА (решение заказчика 11.12.2026, круг 3); у одиночной
+   * и структурной связи — центральная мысль.
    */
-  const ballMoved = (ball: GNode): boolean => {
-    const baseX = layout.innerRadius * Math.cos(ball.angle);
-    const baseY = layout.innerRadius * Math.sin(ball.angle);
-    return Math.hypot(ball.x - baseX, ball.y - baseY) > 0.5;
-  };
-  /** Якорь ребра со стороны центра: центр или ручно сдвинутый шарик. */
-  const edgeAnchor = (edge: GEdge): GNode =>
-    edge.ball !== null && ballMoved(edge.ball) ? edge.ball : centerNode;
+  const edgeAnchor = (edge: GEdge): GNode => edge.ball ?? centerNode;
+  /**
+   * Форма шарика для геометрии ребра: кружок фиксированного диаметра, а не
+   * габарит с подписью под ним (иначе линия обрезалась бы по невидимому
+   * прямоугольнику подписи).
+   */
+  const ballAnchorShape = (ball: GNode): MiniGraphLayoutNodeLike => ({
+    id: ball.id,
+    x: ball.x,
+    y: ball.y,
+    width: ball.diameter,
+    height: ball.diameter,
+  });
   for (const edge of edges) {
     // Оформление линии: собственные переопределения связи → настройки типа по
     // цепочке предков; связь без типа — нейтрально (задача 6811d5e7, п.4).
@@ -1002,15 +1015,18 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
 
   // --- Геометрия рёбер (чистая раскладка) -----------------------------------
   /**
-   * Геометрия одного ребра. Якорь — центр в раскладке по умолчанию и шарик,
-   * когда он сдвинут вручную: линии тянутся за шариком, мысли остаются на
-   * местах (T3). Вынесена из `paintEdge`, чтобы пакетный предпросмотр
-   * перетаскивания шарика считал те же точки.
+   * Геометрия одного ребра. Якорь — центральная мысль у одиночной и
+   * структурной связи, шарик у развёрнутой группы: линии расходятся от шарика
+   * и тянутся за ним при перетаскивании (круг 3, 11.12.2026). Вынесена из
+   * `paintEdge`, чтобы пакетный предпросмотр перетаскивания шарика считал те
+   * же точки.
    */
   const edgeGeometryFor = (edge: GEdge) => {
     const anchor = edgeAnchor(edge);
-    const source = edge.fromCenter ? anchor : edge.member;
-    const target = edge.fromCenter ? edge.member : anchor;
+    // Шарик обрезается по кружку, а не по габариту с подписью.
+    const anchorShape = edge.ball !== null ? ballAnchorShape(edge.ball) : anchor;
+    const source = edge.fromCenter ? anchorShape : edge.member;
+    const target = edge.fromCenter ? edge.member : anchorShape;
     // Обрезка по эллипсу пилюли/шарика, полоса встречных рёбер, стрелка у
     // фактической цели, подпись над серединой — та же чистая раскладка.
     return buildMiniGraphEdgeGeometry(source, target, {

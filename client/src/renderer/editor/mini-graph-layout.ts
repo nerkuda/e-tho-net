@@ -11,12 +11,15 @@
  * под ним снаружи и входит в габарит раскладки (решение заказчика 10.12.2026;
  * прежде была пилюля-эллипс с текстом внутри). Свёрнутый шарик связан с
  * центром синтетическим ребром-узлом со стрелкой по стороне свойства.
- * Дистанции «центр→шарик» и «шарик→мысль» — раздельные параметры, поэтому
- * шарик стоит между центром и своими мыслями, а не прижат к внешнему кольцу.
- * Линия развёрнутого шарика в раскладке по умолчанию идёт от центра и
- * проходит под шариком (T2); подписи на ней нет — имя свойства стоит под
- * кружком. Отрисовка якорит линию на шарике, когда шарик сдвинут вручную, —
- * тогда линия тянется за ним (T3).
+ * Дистанции «центр→шарик» и «шарик→мысль» — раздельные параметры: базовая
+ * орбита шарика 130 px, но у развёрнутой группы шарик уходит к своим мыслям и
+ * встаёт на `memberDistance` (110 px) внутри них — иначе широкая группа
+ * оставляла бы зазор ~609 px (замечание заказчика 11.12.2026, круг 3).
+ * Линии развёрнутого шарика идут ОТ ШАРИКА к его мыслям (решение заказчика
+ * 11.12.2026, круг 3); подписи на них нет — имя свойства стоит под кружком.
+ * Радиус мыслей считается ПО ГРУППЕ: маленькая группа жмётся к центру/шарику,
+ * большой приходится уходить дальше. Сектор группы при этом остаётся прежним:
+ * группа использует его середину, а не растягивается на весь угол.
  *
  * Здесь нет DOM, d3-force, i18n и глобального состояния: модуль проверяется
  * обычными юнит-тестами (`client/tests/editor-mini-graph-layout.test.ts`).
@@ -81,11 +84,11 @@ export interface MiniGraphLayoutOptions {
   gap: number;
   /** Дополнительный зазор между секторами разных групп, px. */
   groupGap: number;
-  /** Минимальный радиус внешнего кольца, px (эстетический минимум). */
+  /** Минимальный радиус кольца мыслей, px (эстетический минимум). */
   minRadius: number;
   /** Дистанция от центра до шарика (внутреннее кольцо), px. */
   ballOrbit: number;
-  /** Дистанция от шарика до его мыслей (внешнее кольцо минус внутреннее), px. */
+  /** Дистанция от шарика до его мыслей по умолчанию, px. */
   memberDistance: number;
   /** Отступ fit от краёв viewport, px. */
   fitPadding: number;
@@ -125,6 +128,12 @@ export const MINI_GRAPH_BALL_LABEL_HEIGHT = 14;
 
 /** Максимальная ширина подписи шарика, px: длинное имя обрезается многоточием. */
 export const MINI_GRAPH_BALL_LABEL_MAX_W = 220;
+
+/** Зазор между габаритом шарика и чужими пилюлями при выборе его позиции, px. */
+const BALL_CLEARANCE = 6;
+
+/** Шаг поиска позиции шарика к центру, px. */
+const BALL_INWARD_STEP = 6;
 
 /** Вход раскладки. */
 export interface MiniGraphLayoutInput {
@@ -208,10 +217,8 @@ export interface MiniGraphLayoutEdge extends MiniGraphEdgeGeometry {
   thoughtId: string;
   /**
    * Смещение встречных рёбер одной пары (0 — центральная полоса).
-   * Линия шарика в раскладке по умолчанию идёт от центра и проходит под
-   * шариком (T2); отрисовка якорит её на шарике только когда шарик сдвинут
-   * вручную — тогда линия тянется за ним (T3). Подписи у линий шарика нет:
-   * имя свойства уже на шарике.
+   * Линия развёрнутого шарика идёт от шарика к своей мысли (круг 3);
+   * подписи у неё нет: имя свойства уже на шарике.
    */
   laneOffset: number;
 }
@@ -258,7 +265,11 @@ export interface MiniGraphLayoutResult {
   fitScale: number;
   /** Нижняя граница d3-zoom: `min(0.3, fitScale)`. */
   minScale: number;
-  /** Радиус внутреннего кольца (шарики); 0 — шариков нет. */
+  /**
+   * Базовая орбита шариков (нижняя граница); 0 — шариков нет. Развёрнутый
+   * шарик может стоять дальше — на `memberDistance` внутри своих мыслей
+   * (круг 3), фактическая позиция — в `balls[].x/y`.
+   */
   innerRadius: number;
   /** Радиус внешнего кольца (мысли). */
   outerRadius: number;
@@ -470,6 +481,14 @@ interface LayoutMember {
   pill: MiniGraphPill;
 }
 
+/** Мысль группы с вычисленными углом и радиусом (до стыковки групп). */
+interface PlacedMember {
+  groupKey: string;
+  member: LayoutMember;
+  angle: number;
+  radius: number;
+}
+
 /**
  * Считает раскладку. Функция чистая и детерминированная: результат зависит
  * только от входа, порядок обхода — от порядка групп модели и порядка
@@ -570,70 +589,66 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     cursor += span;
   }
 
-  // 2. Углы: шарик — середина сектора; мысли шарика — подсектора по ширине
-  //    пилюль; одиночные/структурные — середина своего сектора.
+  // 2. Сектора групп: сектор группы — объединение её единиц, его середина —
+  //    место шарика. Мысли группы стоят КОМПАКТНЫМ подвеером вокруг середины
+  //    сектора, а не растягиваются на весь сектор: так маленькая группа жмётся
+  //    к шарику, и только широкая уходит дальше (круг 3, 11.12.2026).
+  const groupOrder: string[] = [];
+  const unitsByGroup = new Map<string, LayoutUnit[]>();
+  for (const unit of units) {
+    const list = unitsByGroup.get(unit.group.key);
+    if (list === undefined) {
+      groupOrder.push(unit.group.key);
+      unitsByGroup.set(unit.group.key, [unit]);
+    } else {
+      list.push(unit);
+    }
+  }
+  interface GroupSpan {
+    start: number;
+    end: number;
+    mid: number;
+    span: number;
+  }
+  const groupSpans = new Map<string, GroupSpan>();
+  for (const [key, list] of unitsByGroup) {
+    const first = list[0];
+    const last = list[list.length - 1];
+    if (first === undefined || last === undefined) continue;
+    groupSpans.set(key, {
+      start: first.start,
+      end: last.end,
+      mid: (first.start + last.end) / 2,
+      span: last.end - first.start,
+    });
+  }
   const ballSpecs = new Map<
     string,
     { groupKey: string; angle: number; pill: MiniGraphBallPill }
   >();
-  const membersFlat: LayoutMemberNode[] = [];
-  for (const unit of units) {
-    const group = unit.group;
-    if (unit.hasBall) {
-      const ball = ballPill(group, balls);
-      ballSpecs.set(group.key, {
-        groupKey: group.key,
-        angle: (unit.start + unit.end) / 2,
-        pill: ball,
-      });
-      const subWeights = unit.members.map((member) => member.pill.width + options.gap);
-      const subTotal = subWeights.reduce((sum, weight) => sum + weight, 0);
-      let subCursor = unit.start;
-      unit.members.forEach((member, index) => {
-        const subSpan =
-          subTotal > 0 ? (unit.end - unit.start) * ((subWeights[index] ?? 0) / subTotal) : 0;
-        const angle = subCursor + subSpan / 2;
-        subCursor += subSpan;
-        membersFlat.push({ groupKey: group.key, member, angle });
-      });
-      continue;
-    }
-    for (const member of unit.members) {
-      membersFlat.push({
-        groupKey: group.key,
-        member,
-        angle: (unit.start + unit.end) / 2,
-      });
-    }
+  for (const group of input.groups) {
+    if (group.kind !== 'ball') continue;
+    const span = groupSpans.get(group.key);
+    if (span === undefined) continue;
+    ballSpecs.set(group.key, {
+      groupKey: group.key,
+      angle: span.mid,
+      pill: ballPill(group, balls),
+    });
   }
 
-  // 3. Радиусы. Сектора уже пропорциональны содержимому; радиус растёт, пока
-  //    дуговой шаг не станет не меньше ширины пилюли плюс зазор, шарик не
-  //    поместится в свой сектор на внутреннем кольце, а соседние пилюли не
-  //    разойдутся по своим bounding-окружностям.
-  const outerInstances = membersFlat.map((item) => ({
-    pill: item.member.pill,
-    angle: item.angle,
-    radius: boundingRadius(item.member.pill),
-  }));
-  const maxOuterRadiusValue = outerInstances.reduce(
-    (max, item) => Math.max(max, item.radius),
-    0,
-  );
+  // 3. Внутреннее кольцо (шарики): орбита и клиренс центра/сектора.
+  const centerRadius = boundingRadius(center);
+  const gap = options.gap;
   const maxBallRadius = [...ballSpecs.values()].reduce(
     (max, spec) => Math.max(max, boundingRadius(ballBox(spec.pill))),
     0,
   );
-  const centerRadius = boundingRadius(center);
-  const gap = options.gap;
-  const contentRadius = totalWeight > 0 ? totalWeight / TAU : 0;
-  let radialOuterRadius = Math.max(options.minRadius, contentRadius);
   let innerRadius = 0;
   if (maxBallRadius > 0) {
-    // Шарик — у центра на своей орбите, а не у внешнего кольца: дистанции
-    // «центр→шарик» и «шарик→мысль» раздельные (доработка 10.12.2026).
-    // Клиренс центра и мыслей считается по полному габариту шарика (кружок +
-    // подпись): иначе длинное имя ложилось бы на центральное облачко.
+    // Шарик — у центра на своей орбите: клиренс считается по полному габариту
+    // шарика (кружок + подпись), иначе длинное имя ляжет на центральное
+    // облачко.
     innerRadius = Math.max(options.ballOrbit, centerRadius + maxBallRadius + gap);
     for (const unit of units) {
       if (!unit.hasBall) continue;
@@ -642,37 +657,125 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
       const ball = ballPill(unit.group, balls);
       innerRadius = Math.max(innerRadius, (ballBox(ball).width + gap) / span);
     }
-    radialOuterRadius = Math.max(
-      radialOuterRadius,
-      innerRadius + options.memberDistance,
-      innerRadius + maxBallRadius + maxOuterRadiusValue + gap,
-    );
-  } else {
-    radialOuterRadius = Math.max(
-      radialOuterRadius,
-      centerRadius + maxOuterRadiusValue + gap,
-    );
-  }
-  let outerRadius = Math.max(radialOuterRadius, adjacentRadius(outerInstances));
-  if (!Number.isFinite(outerRadius) || outerRadius <= 0) {
-    outerRadius = Math.max(options.minRadius, options.ballOrbit + options.memberDistance);
   }
 
-  // 4. Координаты узлов и ручные позиции поверх веера.
+  // 4. Компактный подвеер каждой группы: радиус = max(базовая дистанция до
+  //    центра/шарика, радиус, на котором содержимое группы помещается в её
+  //    секторе). Углы группы занимают только нужную дугу вокруг середины
+  //    сектора; остаток сектора остаётся пустым и отделяет соседей.
+  const hasBalls = ballSpecs.size > 0;
+  const placedMembers: PlacedMember[] = [];
+  const groupRadius = new Map<string, number>();
+  for (const group of input.groups) {
+    // Свёрнутый шарик скрывает свои мысли: места под них не резервируется.
+    const members = group.collapsed ? [] : sortedMembers(group, pills);
+    if (members.length === 0) continue;
+    const span = groupSpans.get(group.key);
+    const sectorSpan = span === undefined ? TAU : Math.max(span.span, 1e-9);
+    const mid = span?.mid ?? 0;
+    const contentPx = members.reduce((sum, member) => sum + member.pill.width + gap, 0);
+    const maxMemberBounding = members.reduce(
+      (max, member) => Math.max(max, boundingRadius(member.pill)),
+      0,
+    );
+    // С шариками мысли не заходят на внутреннее кольцо: иначе пилюля
+    // одиночной линии легла бы на чужой шарик. Без шариков — только клиренс
+    // центра (эстетический минимум — minRadius).
+    const clearanceRadius = hasBalls
+      ? innerRadius + options.memberDistance
+      : centerRadius + maxMemberBounding + gap;
+    const baseRadius = Math.max(options.minRadius, clearanceRadius);
+    let radius = baseRadius;
+    let angles: number[] = [];
+    for (let iteration = 0; iteration < 8; iteration += 1) {
+      angles = distributeGroupAngles(
+        members,
+        mid,
+        Math.min(sectorSpan, contentPx / Math.max(radius, 1)),
+        gap,
+      );
+      const required = requiredGroupRadius(members, angles);
+      const next = Math.max(baseRadius, required);
+      if (next <= radius * (1 + 1e-6)) {
+        radius = next;
+        break;
+      }
+      radius = next;
+    }
+    // Финальные углы — по итоговому радиусу: при росте радиуса дуга сжимается
+    // (зазор между мыслями только увеличивается, наложения не появляется).
+    angles = distributeGroupAngles(
+      members,
+      mid,
+      Math.min(sectorSpan, contentPx / Math.max(radius, 1)),
+      gap,
+    );
+    groupRadius.set(group.key, radius);
+    members.forEach((member, index) => {
+      placedMembers.push({
+        groupKey: group.key,
+        member,
+        angle: angles[index] ?? mid,
+        radius,
+      });
+    });
+  }
+
+  // 4b. Стыки секторов: пилюли соседних групп не должны слипаться. Радиус
+  //     поднимается у более компактной группы; при равных — обе подтягиваются
+  //     к симметричному решению (минимум максимума).
+  raiseBoundaryRadii(groupOrder, placedMembers, groupRadius, ballSpecs, innerRadius);
+  for (const item of placedMembers) {
+    const raised = groupRadius.get(item.groupKey);
+    if (raised !== undefined && raised > item.radius) item.radius = raised;
+  }
+
+  // 4c. Шарик развёрнутой группы стоит между центром и своими мыслями на
+  //     расстоянии memberDistance от них: при широком веере он уходит за
+  //     мыслями к внешнему кольцу, а не остаётся у центра (круг 3: зазор
+  //     шарик→мысль ~609 px признан заказчиком чрезмерным). Свёрнутый шарик
+  //     остаётся на базовой орбите — его мысли скрыты, тянуть его некуда.
+  const collapsedByKey = new Map(input.groups.map((group) => [group.key, group.collapsed]));
+  const ballRadii = new Map<string, number>();
+  for (const spec of ballSpecs.values()) {
+    const collapsed = collapsedByKey.get(spec.groupKey) === true;
+    const ownRadius = groupRadius.get(spec.groupKey);
+    if (collapsed || ownRadius === undefined) {
+      ballRadii.set(spec.groupKey, innerRadius);
+      continue;
+    }
+    // Широкий веер нельзя приблизить к шарику: линия к крайней мысли прошла
+    // бы сквозь соседнюю. Дистанция от кольца выбирается не меньше безопасной
+    // для этого веера (fanSafeDistance).
+    const own = placedMembers.filter((item) => item.groupKey === spec.groupKey);
+    const safe = fanSafeDistance(own, spec.angle, ownRadius);
+    ballRadii.set(
+      spec.groupKey,
+      Math.max(innerRadius, ownRadius - Math.max(options.memberDistance, safe)),
+    );
+  }
+
+  // 4d. Подпись шарика — широкий прямоугольник под кружком: у внешнего кольца
+  //     она может накрыть пилюли соседних групп. Шарик подвигается к центру
+  //     шагом, пока габарит не освободится; базовая орбита — нижняя граница
+  //     (её клиренс от центра и соседей уже гарантирован выше).
+  resolveBallPositions(ballSpecs, ballRadii, placedMembers, innerRadius);
+
+  // 5. Координаты узлов (ручные позиции — поверх веера).
   const centerManual = manual[input.centerId];
   if (centerManual !== undefined) {
     centerManualApply(center, centerManual);
   }
   const instances: MiniGraphLayoutNode[] = [];
-  for (const item of membersFlat) {
+  for (const item of placedMembers) {
     const pill = item.member.pill;
     const node = makeNode({
       id: pill.id,
       groupKey: item.groupKey,
       thoughtId: pill.id,
       ring: 'outer',
-      x: outerRadius * Math.cos(item.angle),
-      y: outerRadius * Math.sin(item.angle),
+      x: item.radius * Math.cos(item.angle),
+      y: item.radius * Math.sin(item.angle),
       pill,
       angle: item.angle,
       manual: false,
@@ -683,13 +786,14 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   const ballsPlaced: MiniGraphLayoutNode[] = [];
   for (const spec of ballSpecs.values()) {
     const box = ballBox(spec.pill);
+    const radius = ballRadii.get(spec.groupKey) ?? innerRadius;
     const node = makeNode({
       id: miniGraphBallNodeId(spec.groupKey),
       groupKey: spec.groupKey,
       thoughtId: null,
       ring: 'inner',
-      x: innerRadius * Math.cos(spec.angle),
-      y: innerRadius * Math.sin(spec.angle),
+      x: radius * Math.cos(spec.angle),
+      y: radius * Math.sin(spec.angle),
       pill: {
         id: spec.groupKey,
         title: spec.pill.label,
@@ -704,6 +808,12 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     node.labelWidth = box.labelWidth;
     applyManual(node, spec.groupKey, null, manual, true);
     ballsPlaced.push(node);
+  }
+  let outerRadius = 0;
+  for (const item of placedMembers) outerRadius = Math.max(outerRadius, item.radius);
+  if (outerRadius <= 0 && innerRadius > 0) outerRadius = innerRadius;
+  if (!Number.isFinite(outerRadius) || outerRadius <= 0) {
+    outerRadius = Math.max(options.minRadius, options.ballOrbit + options.memberDistance);
   }
 
   // 5. Плоский набор T2: одна пилюля на мысль — первое видимое вхождение.
@@ -721,17 +831,6 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
 
   // 6. Группы результата: сектор (объединение единиц structural-группы),
   //    шарик и экземпляры мыслей.
-  const groupOrder: string[] = [];
-  const unitsByGroup = new Map<string, LayoutUnit[]>();
-  for (const unit of units) {
-    const list = unitsByGroup.get(unit.group.key);
-    if (list === undefined) {
-      groupOrder.push(unit.group.key);
-      unitsByGroup.set(unit.group.key, [unit]);
-    } else {
-      list.push(unit);
-    }
-  }
   const groups: MiniGraphLayoutGroup[] = groupOrder.map((key) => {
     const groupUnits = unitsByGroup.get(key) ?? [];
     const first = groupUnits[0];
@@ -751,7 +850,9 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
 
   // 7. Рёбра: все видимые связи (развёрнутые шарики и линии вне шариков,
   //    включая помеченные на удаление — их рисует отрисовка). Геометрия —
-  //    общая с отрисовкой, полосы встречных рёбер — из модели T1.
+  //    общая с отрисовкой, полосы встречных рёбер — из модели T1. Линии
+  //    развёрнутого шарика идут ОТ ШАРИКА (решение заказчика 11.12.2026).
+  const ballNodeByKey = new Map(ballsPlaced.map((node) => [node.groupKey, node]));
   const visibleLinks: Array<{ group: MiniGraphGroup; link: MiniGraphGroup['links'][number] }> = [];
   for (const group of input.groups) {
     if (group.kind === 'ball' && group.collapsed) continue;
@@ -771,13 +872,19 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     const node = instanceByGroupThought.get(`${group.key}|${thoughtId}`);
     if (node === undefined) continue;
     const fromCenter = link.source_id === input.centerId;
-    const geometry = buildMiniGraphEdgeGeometry(fromCenter ? center : node, fromCenter ? node : center, {
-      laneOffset: lanes.get(link.id) ?? 0,
-      // Имя свойства уже написано на шарике; подпись на каждой из N линий
-      // была бы шумом (решение заказчика 08.12.2026, R1/п.4).
-      hasLabel: group.kind !== 'ball' && link.type_id !== null,
-      labelOffset: options.labelOffset,
-    });
+    const ballNode = group.kind === 'ball' ? ballNodeByKey.get(group.key) : undefined;
+    const anchorShape = ballNode === undefined ? center : ballCircleShape(ballNode);
+    const geometry = buildMiniGraphEdgeGeometry(
+      fromCenter ? anchorShape : node,
+      fromCenter ? node : anchorShape,
+      {
+        laneOffset: lanes.get(link.id) ?? 0,
+        // Имя свойства уже написано на шарике; подпись на каждой из N линий
+        // была бы шумом (решение заказчика 08.12.2026, R1/п.4).
+        hasLabel: group.kind !== 'ball' && link.type_id !== null,
+        labelOffset: options.labelOffset,
+      },
+    );
     edges.push({
       key: link.id,
       groupKey: group.key,
@@ -836,39 +943,320 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   };
 }
 
-/** Пара «группа + мысль» при обходе единиц — до вычисления координат. */
-interface LayoutMemberNode {
-  groupKey: string;
-  member: LayoutMember;
-  angle: number;
-}
-
 /** Окружность, описывающая пилюлю: по ней проверяется непересечение. */
 function boundingRadius(pill: { width: number; height: number }): number {
   return Math.hypot(pill.width / 2, pill.height / 2);
 }
 
 /**
- * Минимальный радиус внешнего кольца, при котором соседние по углу пилюли не
- * пересекаются даже на больших угловых расстояниях (хорда короче дуги).
+ * Углы компактного подвеера группы: содержимое занимает только `usedSpan`
+ * вокруг середины сектора `mid`; подвесок пропорционален ширине пилюли.
  */
-function adjacentRadius(
-  instances: readonly { radius: number; angle: number }[],
+function distributeGroupAngles(
+  members: readonly LayoutMember[],
+  mid: number,
+  usedSpan: number,
+  gap: number,
+): number[] {
+  const span = Math.max(0, usedSpan);
+  const weights = members.map((member) => member.pill.width + gap);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const start = mid - span / 2;
+  let cursor = start;
+  return members.map((_member, index) => {
+    const share =
+      total > 0
+        ? span * ((weights[index] ?? 0) / total)
+        : span / Math.max(members.length, 1);
+    const angle = cursor + share / 2;
+    cursor += share;
+    return angle;
+  });
+}
+
+/**
+ * Радиус, при котором мысли группы не пересекаются внутри своего подвеера.
+ * В отличие от кольца, подвеер линейный: замыкающей пары «последняя → первая»
+ * нет, поэтому соседние пары считаются без перехода через `2π`.
+ */
+function requiredGroupRadius(
+  members: readonly LayoutMember[],
+  angles: readonly number[],
 ): number {
-  if (instances.length < 2) return 0;
   let required = 0;
-  for (let index = 0; index < instances.length; index += 1) {
-    const current = instances[index];
-    const next = instances[(index + 1) % instances.length];
-    if (current === undefined || next === undefined) continue;
-    let gap = next.angle - current.angle;
-    if (gap <= 0) gap += Math.PI * 2;
-    const smaller = Math.min(gap, Math.PI * 2 - gap);
-    const halfChord = Math.sin(smaller / 2);
+  for (let index = 0; index < members.length - 1; index += 1) {
+    const current = members[index];
+    const next = members[index + 1];
+    const currentAngle = angles[index];
+    const nextAngle = angles[index + 1];
+    if (
+      current === undefined ||
+      next === undefined ||
+      currentAngle === undefined ||
+      nextAngle === undefined
+    ) {
+      continue;
+    }
+    const delta = Math.abs(nextAngle - currentAngle);
+    const halfChord = Math.sin(Math.min(delta, Math.PI * 2 - delta) / 2);
     if (halfChord <= 1e-9) continue;
-    required = Math.max(required, (current.radius + next.radius) / (2 * halfChord));
+    required = Math.max(
+      required,
+      (boundingRadius(current.pill) + boundingRadius(next.pill)) / (2 * halfChord),
+    );
   }
   return required;
+}
+
+/** Форма шарика для геометрии ребра: кружок, а не габарит с подписью. */
+function ballCircleShape(node: MiniGraphLayoutNode): MiniGraphLayoutNodeLike {
+  const diameter = node.circleDiameter ?? MINI_GRAPH_BALL_DIAMETER;
+  return { id: node.id, x: node.x, y: node.y, width: diameter, height: diameter };
+}
+
+/** Узел границы сектора: крайняя мысль группы или шарик свёрнутой группы. */
+interface BoundaryItem {
+  groupKey: string;
+  angle: number;
+  bounding: number;
+  ball: boolean;
+}
+
+/**
+ * Стыки секторов: если пилюли соседних групп ближе суммы их bounding-
+ * окружностей, поднимает радиус более компактной группы (или обеих при
+ * равных) до минимально достаточного. Так маленькая группа остаётся у шарика,
+ * а отъезжает только та, которой действительно не хватает места.
+ */
+function raiseBoundaryRadii(
+  groupOrder: readonly string[],
+  placed: readonly PlacedMember[],
+  groupRadius: Map<string, number>,
+  ballSpecs: ReadonlyMap<
+    string,
+    { groupKey: string; angle: number; pill: MiniGraphBallPill }
+  >,
+  innerRadius: number,
+): void {
+  const boundaries = new Map<string, { first: BoundaryItem; last: BoundaryItem }>();
+  for (const key of groupOrder) {
+    const own = placed.filter((item) => item.groupKey === key);
+    if (own.length > 0) {
+      const sorted = [...own].sort((left, right) => left.angle - right.angle);
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      if (first === undefined || last === undefined) continue;
+      boundaries.set(key, {
+        first: {
+          groupKey: key,
+          angle: first.angle,
+          bounding: boundingRadius(first.member.pill),
+          ball: false,
+        },
+        last: {
+          groupKey: key,
+          angle: last.angle,
+          bounding: boundingRadius(last.member.pill),
+          ball: false,
+        },
+      });
+      continue;
+    }
+    const spec = ballSpecs.get(key);
+    if (spec === undefined) continue;
+    const ball: BoundaryItem = {
+      groupKey: key,
+      angle: spec.angle,
+      bounding: boundingRadius(ballBox(spec.pill)),
+      ball: true,
+    };
+    boundaries.set(key, { first: ball, last: ball });
+  }
+  const keys = groupOrder.filter((key) => boundaries.has(key));
+  if (keys.length < 2) return;
+  const setRadius = (key: string, value: number): void => {
+    const current = groupRadius.get(key);
+    if (current !== undefined && value > current) groupRadius.set(key, value);
+  };
+  for (let round = 0; round < 32; round += 1) {
+    let changed = false;
+    for (let index = 0; index < keys.length; index += 1) {
+      const aKey = keys[index];
+      const bKey = keys[(index + 1) % keys.length];
+      if (aKey === undefined || bKey === undefined || aKey === bKey) continue;
+      const aBoundary = boundaries.get(aKey);
+      const bBoundary = boundaries.get(bKey);
+      if (aBoundary === undefined || bBoundary === undefined) continue;
+      const a = aBoundary.last;
+      const b = bBoundary.first;
+      let delta = b.angle - a.angle;
+      while (delta <= 0) delta += Math.PI * 2;
+      while (delta > Math.PI * 2) delta -= Math.PI * 2;
+      if (delta > Math.PI) delta = Math.PI * 2 - delta;
+      const rA = groupRadius.get(aKey) ?? innerRadius;
+      const rB = groupRadius.get(bKey) ?? innerRadius;
+      const need = a.bounding + b.bounding;
+      if (distanceAtRadii(rA, rB, delta) >= need - 1e-9) continue;
+      const symmetric = need / (2 * Math.sin(Math.max(delta, 1e-6) / 2));
+      const candidates: Array<{ max: number; apply: () => void }> = [];
+      if (!a.ball) {
+        const solved = radiusForDistance(rB, delta, need);
+        if (Number.isFinite(solved) && solved > rA) {
+          candidates.push({
+            max: Math.max(solved, rB),
+            apply: () => setRadius(aKey, solved),
+          });
+        }
+      }
+      if (!b.ball) {
+        const solved = radiusForDistance(rA, delta, need);
+        if (Number.isFinite(solved) && solved > rB) {
+          candidates.push({
+            max: Math.max(rA, solved),
+            apply: () => setRadius(bKey, solved),
+          });
+        }
+      }
+      if (!a.ball && !b.ball) {
+        const both = Math.max(rA, rB, symmetric);
+        candidates.push({
+          max: both,
+          apply: () => {
+            setRadius(aKey, both);
+            setRadius(bKey, both);
+          },
+        });
+      }
+      let best: { max: number; apply: () => void } | null = null;
+      for (const candidate of candidates) {
+        if (best === null || candidate.max < best.max) best = candidate;
+      }
+      if (best === null) continue;
+      best.apply();
+      changed = true;
+    }
+    if (!changed) break;
+  }
+}
+
+/** Габарит шарика на луче `spec.angle` для радиуса `radius`. */
+function ballBoundsAt(
+  spec: { angle: number; pill: MiniGraphBallPill },
+  box: ReturnType<typeof ballBox>,
+  radius: number,
+): MiniGraphNodeBounds {
+  const x = radius * Math.cos(spec.angle);
+  const y = radius * Math.sin(spec.angle);
+  return {
+    left: x - box.width / 2,
+    right: x + box.width / 2,
+    top: y - box.diameter / 2,
+    bottom: y + box.height - box.diameter / 2,
+  };
+}
+
+/** Прямоугольники соприкасаются или ближе `margin` (зазор/наложение). */
+function boundsNear(a: MiniGraphNodeBounds, b: MiniGraphNodeBounds, margin: number): boolean {
+  return (
+    Math.min(a.right, b.right) - Math.max(a.left, b.left) > -margin &&
+    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > -margin
+  );
+}
+
+/**
+ * Безопасная дистанция от шарика до кольца его мыслей: на сколько можно
+ * приблизить шарик к вееру, чтобы линия к крайней мысли не прошла сквозь
+ * соседнюю пилюлю. Считается по соседним парам: у крайней мысли (дальше от
+ * середины сектора) линия при подходе к кольцу смещается к середине на
+ * `|θ−mid|·h/d`, где `h` — половина высоты пилюли. Возвращает `Infinity`,
+ * если веер настолько плотный, что приближать шарик нельзя.
+ */
+function fanSafeDistance(
+  own: readonly PlacedMember[],
+  mid: number,
+  radius: number,
+): number {
+  if (own.length < 2) return 0;
+  const sorted = [...own].sort((left, right) => left.angle - right.angle);
+  const halfHeight =
+    sorted.reduce((max, item) => Math.max(max, item.member.pill.height), 0) / 2 + 2;
+  let need = 0;
+  for (let index = 0; index < sorted.length - 1; index += 1) {
+    const left = sorted[index];
+    const right = sorted[index + 1];
+    if (left === undefined || right === undefined) continue;
+    const leftOffset = Math.abs(left.angle - mid);
+    const rightOffset = Math.abs(right.angle - mid);
+    const outer = leftOffset >= rightOffset ? left : right;
+    const delta = Math.abs(right.angle - left.angle);
+    // Ширина внешней пилюли и зазор 6 px — в угловых единицах кольца.
+    const denom = delta - (outer.member.pill.width / 2 + 6) / radius;
+    if (denom <= 1e-6) return Number.POSITIVE_INFINITY;
+    need = Math.max(need, (Math.abs(outer.angle - mid) * halfHeight) / denom);
+  }
+  // Запас 15% на то, что линия начинается на окружности шарика, а не в центре.
+  return need * 1.15;
+}
+
+/**
+ * Позиции шариков по радиусу: развёрнутый шарик стремится встать на
+ * `memberDistance` внутри своих мыслей (4c), но его подпись — широкий
+ * прямоугольник — не должна накрывать пилюли и другие шарики (4d). Если на
+ * целевой орбите габарит занят, шарик сдвигается к центру шагом; базовая
+ * орбита `baseRadius` — нижняя граница и всегда безопасна по клиренсу центра
+ * и сектора.
+ */
+function resolveBallPositions(
+  ballSpecs: ReadonlyMap<
+    string,
+    { groupKey: string; angle: number; pill: MiniGraphBallPill }
+  >,
+  ballRadii: Map<string, number>,
+  placed: readonly PlacedMember[],
+  baseRadius: number,
+): void {
+  const obstacles: MiniGraphNodeBounds[] = placed.map((item) => {
+    const x = item.radius * Math.cos(item.angle);
+    const y = item.radius * Math.sin(item.angle);
+    const width = item.member.pill.width;
+    const height = item.member.pill.height;
+    return {
+      left: x - width / 2,
+      right: x + width / 2,
+      top: y - height / 2,
+      bottom: y + height / 2,
+    };
+  });
+  for (const spec of ballSpecs.values()) {
+    const box = ballBox(spec.pill);
+    let radius = ballRadii.get(spec.groupKey) ?? baseRadius;
+    const maxSteps = Math.ceil(Math.max(0, radius - baseRadius) / BALL_INWARD_STEP) + 1;
+    for (let step = 0; step < maxSteps; step += 1) {
+      const bounds = ballBoundsAt(spec, box, radius);
+      if (!obstacles.some((obstacle) => boundsNear(bounds, obstacle, BALL_CLEARANCE))) break;
+      if (radius <= baseRadius + 1e-9) break;
+      radius = Math.max(baseRadius, radius - BALL_INWARD_STEP);
+    }
+    ballRadii.set(spec.groupKey, radius);
+    obstacles.push(ballBoundsAt(spec, box, radius));
+  }
+}
+
+/** Расстояние между точками на лучах радиусов `rA`, `rB` с углом `delta`. */
+function distanceAtRadii(rA: number, rB: number, delta: number): number {
+  return Math.sqrt(Math.max(0, rA * rA + rB * rB - 2 * rA * rB * Math.cos(delta)));
+}
+
+/**
+ * Радиус на первом луче, при котором точка второго конца (`fixed`, угол
+ * `delta`) отстоит ровно на `need`. `Infinity` — решения нет.
+ */
+function radiusForDistance(fixed: number, delta: number, need: number): number {
+  const cosine = Math.cos(delta);
+  const sine = Math.sin(delta);
+  const discriminant = need * need - fixed * fixed * sine * sine;
+  if (discriminant < 0) return Number.POSITIVE_INFINITY;
+  return fixed * cosine + Math.sqrt(discriminant);
 }
 
 /** Радиус внешнего кольца, при котором bbox помещается в viewport. */

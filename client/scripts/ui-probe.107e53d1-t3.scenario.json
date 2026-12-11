@@ -121,7 +121,7 @@
       "name": "s1-ball-labels",
       "probe": {
         "name": "ballLabels",
-        "expression": "(() => { const balls = [...document.querySelectorAll('.mini-ball')].map((g) => { const b = g.querySelector('.mini-graph-ball'); const l = g.querySelector('.mini-graph-ball-label'); return { label: (l?.textContent ?? '').trim(), pressed: b?.getAttribute('aria-pressed') ?? null, badge: g.querySelector('.mini-graph-ball-count')?.textContent ?? null }; }); const names = balls.map((b) => b.label).sort(); const e = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeE}}\"] .mini-graph-ball'); const tooltip = e?.getAttribute('title') ?? ''; return { keys: [...document.querySelectorAll('.mini-ball')].map((g) => g.getAttribute('data-ball-key')), tooltip, count: balls.length, names, allExpanded: balls.every((b) => b.pressed === 'false'), badges: balls.filter((b) => b.badge !== null).length, eTooltipOk: tooltip.length > 0 }; })()"
+        "expression": "(() => { const balls = [...document.querySelectorAll('.mini-ball')].map((g) => { const b = g.querySelector('.mini-graph-ball'); const l = g.querySelector('.mini-graph-ball-label'); return { label: (l?.textContent ?? '').trim(), pressed: b?.getAttribute('aria-pressed') ?? null, badge: g.querySelector('.mini-graph-ball-count')?.textContent ?? null }; }); const names = balls.map((b) => b.label).sort(); const e = document.querySelector('.mini-ball[data-ball-key=\"{{ballNodeE}}\"] .mini-graph-ball'); const tooltip = e?.getAttribute('title') ?? ''; return { keys: [...document.querySelectorAll('.mini-ball')].map((g) => g.getAttribute('data-ball-key')), tooltip, count: balls.length, names, allExpanded: balls.every((b) => b.pressed === 'false'), badges: balls.filter((b) => b.badge !== null).length, badgeValues: balls.map((b) => b.badge).sort(), eTooltipOk: tooltip.length > 0 }; })()"
       },
       "expect": {
         "keys": [
@@ -137,7 +137,12 @@
           "T3-E-исходит"
         ],
         "allExpanded": true,
-        "badges": 0,
+        "badges": 3,
+        "badgeValues": [
+          "2",
+          "2",
+          "2"
+        ],
         "eTooltipOk": true
       }
     },
@@ -281,7 +286,7 @@
       },
       "expect": {
         "stats": 1,
-        "badges": 0,
+        "badges": 3,
         "edges": 20,
         "xInstances": 2
       }
