@@ -13,6 +13,10 @@
  *     на `preview` и `commit`, `details.reason = "invalid_manifest"`,
  *     `details.field` с адресом элемента, без `cause` и TypeError;
  *   * поля элементов, которые импорт применяет, — нужных типов (таблица);
+ *   * необязательные поля, которые импорт молча пропускает, не отвергаются:
+ *     файловое вложение без `file_path` (или с числом) принимается, вложение
+ *     пропускается с warning (граница «архивы, импортировавшиеся раньше,
+ *     продолжают импортироваться»; доработка круга 1);
  *   * невалидный JSON манифеста — 422 без `cause`;
  *   * MCP `import.dry_run`/`import.subgraph` — та же доменная ошибка;
  *   * MCP `etnx_file` — `NOT_FOUND` без `cause`, `path` как машинное поле;
@@ -30,7 +34,10 @@ import { EtnError, ETNX_VERSION } from '@etn/shared';
 import archiver from 'archiver';
 
 import { DEFAULT_MCP_SESSION_IDLE_TTL_MS } from '../src/config.js';
+import { parseManifest } from '../src/domain/etnx-format.js';
+import { applyManifest } from '../src/domain/import-service.js';
 import { readImportSource } from '../src/domain/import-service-mcp.js';
+import type { Logger } from '../src/logger.js';
 import {
   authHeaders,
   buildRestContext,
@@ -185,6 +192,32 @@ function propertyValueRow(thoughtId: string, propertyId: string): Json {
   };
 }
 
+/**
+ * Файловое вложение без бинаря в архиве. `filePath`: `absent` — поле не
+ * задано, `number` — число, `null` — явный null, `object` — объект.
+ */
+function fileAttachmentRow(thoughtId: string, filePath: 'absent' | 'number' | 'null' | 'object'): Json {
+  const row: Json = {
+    id: randomUUID(),
+    owner_type: 'thought',
+    owner_id: thoughtId,
+    kind: 'file',
+    url: null,
+    file_size: null,
+    mime_type: null,
+    title: null,
+    description: null,
+    icon: null,
+    position: 0,
+    created_at: new Date().toISOString(),
+    created_by: 'test',
+  };
+  if (filePath === 'number') row.file_path = 42;
+  if (filePath === 'null') row.file_path = null;
+  if (filePath === 'object') row.file_path = { nested: true };
+  return row;
+}
+
 async function preview(ctx: RestTestContext, buffer: Buffer): Promise<RouteResult> {
   return await ctx.app.inject({
     method: 'POST',
@@ -331,26 +364,14 @@ describe(
         });
 
         const badAttachment = baseManifest();
+        // Объект в `bound`-поле отвергается (в SQLite он не скаляр); отсутствие
+        // и число в необязательном `file_path` — принимаются (ниже, отдельный
+        // тест).
         badAttachment.attachments = [
-          {
-            id: randomUUID(),
-            owner_type: 'thought',
-            owner_id: firstThoughtId(badAttachment),
-            kind: 'file',
-            url: null,
-            file_path: 42,
-            file_size: null,
-            mime_type: null,
-            title: null,
-            description: null,
-            icon: null,
-            position: 0,
-            created_at: new Date().toISOString(),
-            created_by: 'test',
-          },
+          fileAttachmentRow(firstThoughtId(badAttachment), 'object'),
         ];
         cases.push({
-          name: 'attachments.file_path = number',
+          name: 'attachments.file_path = object',
           manifest: badAttachment,
           field: 'attachments[0].file_path',
         });
@@ -379,6 +400,53 @@ describe(
           assertInvalidManifest(await preview(ctx, archive), testCase.field);
           assertInvalidManifest(await commit(ctx, archive), testCase.field);
         }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('файловое вложение без file_path или с числом: принимается, вложение пропускается с warning', async () => {
+      const ctx = await buildRestContext();
+      try {
+        for (const form of ['absent', 'number'] as const) {
+          const manifest = baseManifest();
+          manifest.attachments = [fileAttachmentRow(firstThoughtId(manifest), form)];
+          const archive = await archiveOf(manifest);
+          const previewRes = await preview(ctx, archive);
+          assert.equal(previewRes.statusCode, 200, `${form}: ${previewRes.body.slice(0, 300)}`);
+          const commitRes = await commit(ctx, archive);
+          assert.equal(commitRes.statusCode, 200, `${form}: ${commitRes.body.slice(0, 300)}`);
+          const summary = (JSON.parse(commitRes.body) as { data?: Json }).data ?? {};
+          assert.equal(summary.thoughts_created, 1, `${form}: мысль импортирована`);
+          assert.equal(summary.attachments_imported, 0, `${form}: битого вложения в сети нет`);
+        }
+        // Warning — из журнала импорта: прямой прогон `applyManifest` с
+        // перехватом `warn` (маршрут пишет в silent-журнал приложения).
+        const warnings: Json[] = [];
+        const capture = {
+          warn: (obj: unknown) => {
+            warnings.push(obj as Json);
+          },
+          info: () => {},
+          error: () => {},
+          debug: () => {},
+          trace: () => {},
+          fatal: () => {},
+          child: () => capture,
+        } as unknown as Logger;
+        const manifest = baseManifest();
+        manifest.attachments = [fileAttachmentRow(firstThoughtId(manifest), 'number')];
+        const parsed = parseManifest(JSON.parse(JSON.stringify(manifest)));
+        const result = applyManifest(
+          ctx.ndb,
+          parsed,
+          new Map<string, Buffer>(),
+          { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
+          capture,
+        );
+        assert.equal(result.attachments_imported, 0);
+        assert.equal(warnings.length, 1, JSON.stringify(warnings));
+        assert.equal(warnings[0]!.att, (manifest.attachments as Json[])[0]!.id);
       } finally {
         await closeRestContext(ctx);
       }

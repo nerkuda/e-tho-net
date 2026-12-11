@@ -321,10 +321,15 @@ type ManifestFieldKind = 'string' | 'number';
 /**
  * Минимальная схема применяемой строки манифеста (ошибка 64f01b78).
  *
- * `required` — поля, без которых строка не применяется: идентификаторы и ключи
- * поиска, значения NOT NULL-колонок и поля, на которых вызываются строковые
- * методы. Проверяются всегда, в том числе при отсутствии поля: раньше такое
- * отсутствие давало или TypeError, или отказ NOT NULL.
+ * `required` — поля, без которых строка не применяется: отсутствие даёт сбой
+ * `applyManifest` (TypeError строкового метода, отказ NOT NULL, `NOT_FOUND`
+ * парного свойства типа связи). Проверяются всегда, в том числе при отсутствии.
+ *
+ * `typed` — поля, которые импорт читает, но отсутствие переживает: строка
+ * молча пропускается или значение подставляется (прогоны на родителе
+ * `cadf1be5` — доработка круга 1). Их тип проверяется, только когда поле
+ * задано: отсутствие старой формы не ужесточаем, а неверный тип остаётся
+ * схемой (DoD «неверные типы — 422»).
  *
  * `bound` — поля, которые уходят в SQLite параметрами. Объект или массив здесь
  * не значение: `better-sqlite3` бросал на них TypeError (500). Необязательные
@@ -334,19 +339,20 @@ type ManifestFieldKind = 'string' | 'number';
  * и её элементы не применяет, поэтому отклонять их форму — ужесточение.
  */
 interface ManifestSectionShape {
-  required: Readonly<Record<string, ManifestFieldKind>>;
+  required?: Readonly<Record<string, ManifestFieldKind>>;
+  typed?: Readonly<Record<string, ManifestFieldKind>>;
   bound: readonly string[];
   /** Поля, на которых вызывается строковый метод (иначе TypeError до SQL). */
   text?: readonly string[];
   /** Поля-значения: объект запрещён, массив допустим (JSON-значение). */
   scalarOrArray?: readonly string[];
-  /** Дополнительная проверка строки, зависящая от её других полей. */
-  check?: (row: Record<string, unknown>, address: string) => void;
 }
 
 const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = {
   thought_types: {
-    required: {
+    // Строка без любого из этих полей молча пропускается (`INSERT OR IGNORE`
+    // отбивает NOT NULL), манифест применяется — как до ошибки 64f01b78.
+    typed: {
       id: 'string',
       name: 'string',
       version: 'number',
@@ -373,6 +379,9 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     ],
   },
   link_types: {
+    // Строка без любого из этих полей не применяется: тип не вставляется, а
+    // парное свойство связи ищется `ensureLinkPropertyForLinkType` — отказ
+    // NOT_FOUND (на родителе 404).
     required: {
       id: 'string',
       name_forward: 'string',
@@ -398,12 +407,15 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     ],
   },
   properties: {
-    required: { id: 'string', name: 'string', value_type: 'string' },
+    // Строка без поля пропускается реестром (`INSERT OR IGNORE`); значения и
+    // привязки с неизвестным свойством импорт молча не применяет.
+    typed: { id: 'string', name: 'string', value_type: 'string' },
     // `config` не проверяется: импорт сериализует его через `JSON.stringify`.
     bound: ['id', 'name', 'value_type', 'description'],
   },
   type_properties: {
-    required: {
+    // Непривязанная строка (нет владельца/свойства) — `continue` в импорте.
+    typed: {
       id: 'string',
       owner_type: 'string',
       owner_id: 'string',
@@ -413,7 +425,11 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     bound: ['id', 'owner_type', 'owner_id', 'property_id', 'required', 'position'],
   },
   thoughts: {
-    required: { id: 'string', title: 'string', icon_kind: 'string' },
+    // `title` — `normalizeTitle` на undefined (TypeError), `icon_kind` —
+    // NOT NULL-колонка без DEFAULT в INSERT. `id` не обязателен: импорт
+    // подставляет новый id (строка создаётся как новая мысль).
+    required: { title: 'string', icon_kind: 'string' },
+    typed: { id: 'string' },
     bound: [
       'id',
       'title',
@@ -433,11 +449,15 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     ],
   },
   thought_synonyms: {
-    required: { thought_id: 'string', synonym: 'string', synonym_norm: 'string' },
+    // Нерезолвнутая мысль или NOT NULL-отказ `INSERT OR IGNORE` — строка
+    // пропускается, импорт продолжается.
+    typed: { thought_id: 'string', synonym: 'string', synonym_norm: 'string' },
     bound: ['thought_id', 'synonym', 'synonym_norm'],
   },
   links: {
-    required: {
+    // Нерезолвнутые концы или NOT NULL-отказ `INSERT OR IGNORE` — связь
+    // пропускается, остальной манифест применяется.
+    typed: {
       id: 'string',
       source_id: 'string',
       target_id: 'string',
@@ -457,7 +477,9 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     ],
   },
   comments: {
-    required: {
+    // Тот же `INSERT OR IGNORE`: строка с отсутствующим NOT NULL-полем молча
+    // пропускается, импорт продолжается.
+    typed: {
       id: 'string',
       owner_id: 'string',
       body_md: 'string',
@@ -485,17 +507,20 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     text: ['valid_from', 'valid_to'],
   },
   property_values: {
-    required: {
-      owner_type: 'string',
-      owner_id: 'string',
-      property_id: 'string',
-      updated_at: 'string',
-    },
+    // `updated_at` уходит в NOT NULL-колонку. Остальные поля строку только
+    // адресуют: неизвестное свойство/владелец — `continue` в импорте.
+    required: { updated_at: 'string' },
+    typed: { owner_type: 'string', owner_id: 'string', property_id: 'string' },
     bound: ['owner_type', 'owner_id', 'property_id', 'updated_at'],
     scalarOrArray: ['value'],
   },
   attachments: {
-    required: {
+    // Без любого из этих полей строка молча пропускается: `INSERT OR IGNORE`
+    // отбивает NOT NULL, нерезолвнутый владелец — `continue`, отсутствующий
+    // бинарь — warning + `continue` (до `file_path.replace` дело не доходит).
+    // Поэтому `file_path` не проверяется вовсе: `undefined`, число и `null`
+    // импорт переживает так же, как родитель до ошибки 64f01b78.
+    typed: {
       id: 'string',
       owner_type: 'string',
       owner_id: 'string',
@@ -520,15 +545,6 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
       'created_at',
       'created_by',
     ],
-    check: (row, address) => {
-      // Импорт вызывает `file_path.replace(...)` только у файловых вложений.
-      if (row.kind === 'file' && row.file_path !== null && typeof row.file_path !== 'string') {
-        throw invalidManifest(
-          `${address}.file_path`,
-          'must be a string or null for a file attachment.',
-        );
-      }
-    },
   },
   publications: {
     required: {
@@ -564,11 +580,17 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     ],
   },
   publication_order: {
-    required: { publication_id: 'string', node_key: 'string', position: 'number' },
+    // `publication_id` не в сете импортированных публикаций — строка
+    // пропускается; `node_key`/`position` уходят в NOT NULL-колонки.
+    required: { node_key: 'string', position: 'number' },
+    typed: { publication_id: 'string' },
     bound: ['publication_id', 'node_key', 'position'],
   },
   publication_exclusions: {
-    required: { publication_id: 'string', thought_id: 'string', created_at: 'string' },
+    // `publication_id` — фильтр по сету импортированных; остальные два поля
+    // участвуют в детерминированном id и NOT NULL-колонке.
+    required: { thought_id: 'string', created_at: 'string' },
+    typed: { publication_id: 'string' },
     bound: ['publication_id', 'thought_id', 'created_at', 'created_by'],
   },
   shelves: {
@@ -597,7 +619,10 @@ const MANIFEST_SECTION_SHAPES: Readonly<Record<string, ManifestSectionShape>> = 
     ],
   },
   shelf_items: {
-    required: { shelf_id: 'string', publication_id: 'string', position: 'number' },
+    // Полка/публикация не в сете импортированных — строка пропускается;
+    // `position` уходит в NOT NULL-колонку.
+    required: { position: 'number' },
+    typed: { shelf_id: 'string', publication_id: 'string' },
     bound: ['shelf_id', 'publication_id', 'position'],
   },
 };
@@ -612,9 +637,10 @@ function invalidManifest(field: string, problem: string): EtnError {
 
 /**
  * Проверить форму элементов применяемых секций манифеста (ошибка 64f01b78):
- * элемент — объект, обязательные поля — нужного типа, поля, уходящие в SQLite,
- * — скалярные. Семантика (ссылки, уникальность, календарные даты) остаётся
- * импорту и здесь не проверяется.
+ * элемент — объект, поля, без которых строка не применяется, — нужного типа и
+ * присутствуют; поля, чьё отсутствие импорт переживает, — нужного типа, когда
+ * заданы; поля, уходящие в SQLite, — скалярные. Семантика (ссылки,
+ * уникальность, календарные даты) остаётся импорту и здесь не проверяется.
  */
 function validateManifestEntries(obj: Record<string, unknown>): void {
   for (const [section, shape] of Object.entries(MANIFEST_SECTION_SHAPES)) {
@@ -627,9 +653,15 @@ function validateManifestEntries(obj: Record<string, unknown>): void {
         throw invalidManifest(address, 'must be an object.');
       }
       const record = row as Record<string, unknown>;
-      for (const [field, kind] of Object.entries(shape.required)) {
+      for (const [field, kind] of Object.entries(shape.required ?? {})) {
         if (typeof record[field] !== kind) {
           throw invalidManifest(`${address}.${field}`, `is required and must be a ${kind}.`);
+        }
+      }
+      for (const [field, kind] of Object.entries(shape.typed ?? {})) {
+        const value = record[field];
+        if (value !== undefined && typeof value !== kind) {
+          throw invalidManifest(`${address}.${field}`, `must be a ${kind} when present.`);
         }
       }
       for (const field of shape.bound) {
@@ -650,7 +682,6 @@ function validateManifestEntries(obj: Record<string, unknown>): void {
           throw invalidManifest(`${address}.${field}`, 'must be a scalar, an array, or null.');
         }
       }
-      shape.check?.(record, address);
     }
   }
 }
