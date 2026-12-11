@@ -741,9 +741,22 @@ export const ETNX_VERSION = '1.2' as const;
  * synchronous export path (phase P, task P2). Exceeding the limit surfaces
  * as `LIMIT_EXCEEDED` and a 422 — the export must be split (smaller root set
  * or no attachments) before it can succeed. 50 MiB matches the per-job memory
- * budget and the existing 16 MiB `bodyLimit` margin for the import side.
+ * budget. On import the decoded archive is checked against this limit too
+ * (the second line of defence, 422); the transport-level limit of the import
+ * routes is {@link ETNX_JSON_BODY_MAX_BYTES}.
  */
 export const ETNX_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Transport-level body limit of the two `.etnx` import routes
+ * (`POST …/import/preview` and `…/import/commit`). The archive travels as
+ * base64 inside the JSON envelope `{ "archive_b64": "…" }`: 50 MiB of binary
+ * become `4/3 × 50` ≈ 66.7 MiB of base64 plus the envelope, so 68 MiB leaves
+ * headroom. The global Fastify `bodyLimit` (1 MiB) is deliberately unchanged;
+ * a body over this limit is rejected with 413 `VALIDATION_ERROR`, while the
+ * decoded archive is still validated against {@link ETNX_MAX_BYTES} (422).
+ */
+export const ETNX_JSON_BODY_MAX_BYTES = 68 * 1024 * 1024;
 
 /**
  * Maximum descendant depth accepted by `ExportEtnxOptions.subtree_depth`.
