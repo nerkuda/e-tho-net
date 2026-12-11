@@ -27,7 +27,6 @@ import {
   EtnError,
   ETNX_VERSION,
   type Comment,
-  type CommentTarget,
   type EtnxManifestSource,
   type EtnxManifest,
   type EtnxManifestType,
@@ -82,8 +81,9 @@ const ETNX_EXPORT_MAX_NODES = 1000;
  *   2. BFS-expand `rootIds` along outgoing links when `include_subtree`;
  *      collect the closed set of thought ids.
  *   3. Pull `thoughts`, `thought_synonyms`, `links` among those ids.
- *   4. Pull `comments` (permanent + chronological when requested) and
- *      `comment_targets` for those ids.
+ *   4. Pull `comments` (permanent + chronological when requested) once per
+ *      record — the full m2m owner set travels in `comments[].targets`;
+ *      the legacy flat `comment_targets` section stays empty (07f44e0b).
  *   5. Pull `property_values` whose `owner_id IN (ids)` for thoughts.
  *   6. Pull `attachments` for thoughts — только при `include_attachments`;
  *      при `false` в манифест не попадает ни одной записи (ни URL, ни файл).
@@ -121,7 +121,7 @@ export function buildManifest(
   const links = collectLinks(ndb, allIds);
 
   // 5. Comments (permanent always; chronological when requested)
-  const { comments, commentTargets } = collectComments(ndb, allIds, options.include_chronology);
+  const comments = collectComments(ndb, allIds, options.include_chronology);
 
   // 6. Property values (only for thoughts — link-typed properties stay; the
   //    importer will rebind `owner_id` after link creation)
@@ -175,7 +175,12 @@ export function buildManifest(
     thought_synonyms: synonymRows,
     links,
     comments,
-    comment_targets: commentTargets,
+    // Плоская секция `comment_targets` (владелец без `comment_id`) не несёт
+    // данных: полный набор привязок — в `comments[].targets` (ошибка 07f44e0b).
+    // Поле остаётся пустым массивом ради формы формата: старые импортёры
+    // требуют его наличия, а архивы прежних версий с непустой секцией
+    // читаются как раньше (импорт её не применяет).
+    comment_targets: [],
     property_values: propertyValues,
     attachments,
     publications,
@@ -784,26 +789,29 @@ function collectLinks(ndb: NetworkDb, ids: string[]): Link[] {
   return rows.map(rowToLink);
 }
 
+/**
+ * Собрать комментарии среза — каждая запись РОВНО один раз (ошибка 07f44e0b).
+ *
+ * `listComments` возвращает запись и по первичной привязке, и по каждой цели
+ * из `comment_targets_v`, поэтому обход владельцев давал запись по разу на
+ * каждого владельца: манифест пух, счётчики импорта искажались, а импорт,
+ * читавший только `owner_id`, терял остальные привязки. Полный набор целей
+ * уже лежит в DTO (`comment.targets`), поэтому дедупликации по `id` довольно.
+ */
 function collectComments(
   ndb: NetworkDb,
   ids: string[],
   includeChronology: boolean,
-): { comments: Comment[]; commentTargets: CommentTarget[] } {
-  const comments: Comment[] = [];
-  const commentTargets: CommentTarget[] = [];
+): Comment[] {
+  const byId = new Map<string, Comment>();
   for (const id of ids) {
     const all = listComments(ndb, 'thought', id);
     for (const c of all) {
       if (c.kind === 'chronological' && !includeChronology) continue;
-      comments.push(c);
-      // m2m targets — primary is c.owner_type/c.owner_id; the rest come from
-      // comment_targets rows.
-      for (const t of c.targets) {
-        commentTargets.push({ owner_type: t.owner_type, owner_id: t.owner_id });
-      }
+      if (!byId.has(c.id)) byId.set(c.id, c);
     }
   }
-  return { comments, commentTargets };
+  return [...byId.values()];
 }
 
 /**

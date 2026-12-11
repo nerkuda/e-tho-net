@@ -38,6 +38,7 @@ import {
   EtnError,
   ETNX_MAX_BYTES,
   type Comment,
+  type CommentTarget,
   type EtnxManifest,
   type EtnxManifestProperty,
   type EtnxPublicationExclusion,
@@ -1441,7 +1442,10 @@ function insertAttachmentOwnership(
     );
 }
 
-/** Insert a `comment_targets` row for the primary owner of a chronological comment. */
+/**
+ * Insert a `comment_targets` row for one owner of a comment (m2m, L20):
+ * the primary owner or any additional target of a chronological record.
+ */
 function insertCommentTarget(
   ndb: NetworkDb,
   commentId: string,
@@ -1454,6 +1458,52 @@ function insertCommentTarget(
        VALUES (?, ?, ?)`,
     )
     .run(commentId, ownerType, ownerId);
+}
+
+/**
+ * Резолв привязок записи манифеста в сети-приёмнике (ошибка 07f44e0b).
+ *
+ * Мысли адресуются по `thoughtIdRemap` (импорт выдаёт им новые id); связи —
+ * по фактическому наличию ребра в приёмнике (id ребра при импорте сохраняется).
+ * Первичная привязка идёт первой: если она не резолвится (её мысль вне среза),
+ * первичной становится первая резолвнувшаяся цель — запись переносится, если
+ * резолвится хотя бы одна привязка. Совсем без резолвнувшихся привязок запись
+ * пропускается, как раньше.
+ */
+function resolveCommentTargets(
+  ndb: NetworkDb,
+  c: Comment,
+  thoughtIdRemap: ReadonlyMap<string, string>,
+): CommentTarget[] {
+  const key = (t: CommentTarget): string => `${t.owner_type}:${t.owner_id}`;
+  const primary: CommentTarget = { owner_type: c.owner_type, owner_id: c.owner_id };
+  const primaryKey = key(primary);
+  // targets DTO несёт полный набор вместе с первичной; порядок строк из БД
+  // не гарантирует первичность первой — ставим её явно и начинаем с неё.
+  // Архивы прежних версий могут не нести поле вовсе: остаётся первичная привязка.
+  const sourceTargets = Array.isArray(c.targets) ? c.targets : [];
+  const ordered = [primary, ...sourceTargets.filter((t) => key(t) !== primaryKey)];
+  const resolved: CommentTarget[] = [];
+  const seen = new Set<string>();
+  for (const t of ordered) {
+    const k = key(t);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const ownerId =
+      t.owner_type === 'thought'
+        ? thoughtIdRemap.get(t.owner_id)
+        : hasLiveLink(ndb, t.owner_id)
+          ? t.owner_id
+          : undefined;
+    if (ownerId === undefined) continue;
+    resolved.push({ owner_type: t.owner_type, owner_id: ownerId });
+  }
+  return resolved;
+}
+
+/** Есть ли ребро с таким id в контексте слоя соединения. */
+function hasLiveLink(ndb: NetworkDb, linkId: string): boolean {
+  return ndb.prepare('SELECT 1 FROM links_v WHERE id = ? LIMIT 1').get(linkId) !== undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -2102,18 +2152,32 @@ export function applyManifest(
     }
 
     // 7. Comments -----------------------------------------------------------
+    // Запись манифеста переносится ОДИН раз со всеми привязками (ошибка
+    // 07f44e0b): старый экспорт дублировал её по разу на владельца, новый —
+    // один раз; Set защищает оба случая. Первичный владелец — первая
+    // резолвнувшаяся привязка-мысль (если первичная мысль вне среза,
+    // запись всё равно переносится), связи добавляются целями
+    // `comment_targets` — id ребра при импорте сохраняется.
     let skippedChrono = 0;
+    const importedCommentIds = new Set<string>();
     for (const c of manifest.comments) {
       if (c.kind === 'chronological' && !includeChronology) {
         skippedChrono += 1;
         continue;
       }
-      const resolvedOwner = thoughtIdRemap.get(c.owner_id);
-      if (resolvedOwner === undefined) continue;
-      const action = insertComment(ndb, c, resolvedOwner, opts.actorUserId, now);
-      // Always (re)attach the primary owner to comment_targets so list-by-target
-      // queries work for the imported comments.
-      insertCommentTarget(ndb, c.id, 'thought', resolvedOwner);
+      if (importedCommentIds.has(c.id)) continue;
+      const targets = resolveCommentTargets(ndb, c, thoughtIdRemap);
+      // У постоянного комментария ровно одна привязка (колонки comments);
+      // записи без резолвнувшейся мысли-владельца пропускаются, как раньше
+      // (комментарии связей экспорт пока не выгружает — находка вне объёма).
+      const primary = targets.find((t) => t.owner_type === 'thought');
+      if (primary === undefined) continue;
+      importedCommentIds.add(c.id);
+      const action = insertComment(ndb, c, primary.owner_id, opts.actorUserId, now);
+      // Полный набор привязок — в comment_targets, чтобы запись была видна
+      // в списке каждого владельца (L20).
+      const owners = c.kind === 'permanent' ? [primary] : targets;
+      for (const t of owners) insertCommentTarget(ndb, c.id, t.owner_type, t.owner_id);
       if (c.kind === 'permanent') {
         if (action === 'updated') {
           summary.permanent_comments_updated += 1;
@@ -2128,8 +2192,8 @@ export function applyManifest(
     }
     if (manifest.comment_targets.length > 0) {
       logger.info(
-        { droppedTargets: manifest.comment_targets.length },
-        'multi-target comment_targets collapsed to the primary owner',
+        { legacyTargets: manifest.comment_targets.length },
+        'import: legacy flat comment_targets ignored; owners come from comments[].targets',
       );
     }
 

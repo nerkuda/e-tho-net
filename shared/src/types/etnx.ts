@@ -170,7 +170,14 @@ export interface EtnxManifest {
   /** Permanent comments always; chronological comments only when
    *  `include_chronology` was true on the export. */
   comments: Comment[];
-  /** Flattened m2m attachments for the exported comments (L20). */
+  /** Flattened m2m attachments for the exported comments (L20).
+   *
+   * Устарело (0.17.2, ошибка 07f44e0b): секция несла владельцев без
+   * `comment_id` и не была интерпретируемой. Новый экспорт пишет её ПУСТОЙ;
+   * полный набор привязок — в `comments[].targets`. Поле сохранено как
+   * обязательное ради совместимости формы (старые импортёры требуют его,
+   * архивы прежних версий с непустой секцией читаются — импорт её не
+   * применяет). */
   comment_targets: CommentTarget[];
   /** EAV values for the exported thoughts (link-typed values follow once
    *  the importer rebinds the `owner_id` of imported links). */
