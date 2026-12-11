@@ -35,6 +35,7 @@ import path from 'node:path';
 import yauzl from 'yauzl';
 
 import {
+  BASE_LAYER_ID,
   EtnError,
   ETNX_MAX_BYTES,
   type Comment,
@@ -1448,6 +1449,24 @@ function liveLinkIdByTriple(
 }
 
 /**
+ * Ребро с этим id существует в сети-приёмнике как надгробие (`deleted = 1`)
+ * в том слое, куда пишет импорт (`insertLink` — SQL DEFAULT основы): `links_v`
+ * строку не показывает, но `UNIQUE (id, layer_id)` (без предиката `deleted`)
+ * не даёт вставить ребро манифеста — `INSERT OR IGNORE` молча пропускает
+ * (доработка 12в ошибки 9be614c4).
+ */
+function tombstoneLinkExists(ndb: NetworkDb, id: string): boolean {
+  // layers:physical-read — надгробие скрыто в links_v; ищем и надгробную строку целевого слоя.
+  const row = ndb
+    .prepare(
+      `SELECT 1 FROM links -- layers:physical-read
+        WHERE id = ? AND layer_id = ? AND deleted = 1 LIMIT 1`,
+    )
+    .get(id, BASE_LAYER_ID);
+  return row !== undefined;
+}
+
+/**
  * Строка владения вложения — второй источник истины о владении после
  * миграции 050 (ADR 9f90b010, сущность 2868dac0). Импорт пишет её напрямую,
  * а не каноническим `insertOwnership` (`attachment-service.ts`): тот пишет в
@@ -1900,6 +1919,7 @@ export function applyManifest(
       links_created: 0,
       link_collisions: 0,
       link_duplicates: 0,
+      link_tombstones: 0,
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
       property_values_set: 0,
@@ -2188,6 +2208,8 @@ export function applyManifest(
       expected: { source_id: string; target_id: string; type_id: string | null };
       actual: { source_id: string; target_id: string; type_id: string | null };
     }> = [];
+    /** id манифестных рёбер, занятые надгробием (`deleted = 1`, доработка 12в). */
+    const linkTombstones: string[] = [];
     for (const l of manifest.links) {
       const sourceId = thoughtIdRemap.get(l.source_id);
       const targetId = thoughtIdRemap.get(l.target_id);
@@ -2212,12 +2234,23 @@ export function applyManifest(
       // remap совпало с манифестным по концам и типу (ошибка 9be614c4).
       const live = liveLinkRow(ndb, l.id);
       if (live === undefined) {
-        // Ребро не вставилось, а id в сети свободен: значит, живая связь с той
-        // же тройкой `(source, target, type)` уже есть под другим id (UNIQUE
-        // тройки). Данные владельца-связи к чужому ребру не привязываем —
-        // переиспользовать его или нет, решает политика импорта (вопрос
-        // заказчику), — но потеря не тихая: счётчик и предупреждение
-        // (ошибка 9be614c4).
+        // Ребро не вставилось, а живой строки с этим id нет. Первая причина —
+        // надгробие (`deleted = 1`, `UNIQUE (id, layer_id)` без предиката):
+        // ребро из надгробия не восстанавливаем (политика импорта — вопрос
+        // заказчику), но пропуск считаем и логируем (доработка 12в).
+        if (tombstoneLinkExists(ndb, l.id)) {
+          linkTombstones.push(l.id);
+          logger.warn(
+            { link: l.id },
+            'import: link id occupied by a tombstone — link-owned data skipped',
+          );
+          continue;
+        }
+        // Вторая причина: живая связь с той же тройкой `(source, target, type)`
+        // уже есть под другим id (UNIQUE тройки). Данные владельца-связи к
+        // чужому ребру не привязываем — переиспользовать его или нет, решает
+        // политика импорта (вопрос заказчику), — но потеря не тихая: счётчик и
+        // предупреждение (ошибка 9be614c4).
         const existingLinkId = liveLinkIdByTriple(
           ndb,
           expected.source_id,
@@ -2267,6 +2300,16 @@ export function applyManifest(
         );
       }
       summary.link_collisions = linkConflicts.length;
+    }
+    if (linkTombstones.length > 0) {
+      if (opts.collisionPolicy === 'fail') {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `The import cannot recreate links of the target network: ids are occupied by tombstones (${linkTombstones.length}).`,
+          { link_tombstones: linkTombstones },
+        );
+      }
+      summary.link_tombstones = linkTombstones.length;
     }
 
     // 7. Comments -----------------------------------------------------------

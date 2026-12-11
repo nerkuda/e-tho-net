@@ -370,6 +370,62 @@ async function receiverWithForeignLink(
   return { netId, homeId, foreignSource, foreignTarget };
 }
 
+/**
+ * Сеть-приёмник, где id манифестного ребра занят надгробием (`deleted = 1`,
+ * тот же слой): в `links_v` строки нет, а `UNIQUE (id, layer_id)` не даёт
+ * вставить ребро манифеста. Восстанавливать ребро из надгробия импорт не
+ * должен — данные владельца-связи не привязываются, но пропуск считается
+ * (доработка 12в ошибки 9be614c4).
+ */
+async function receiverWithTombstoneLink(
+  ctx: RestTestContext,
+  stamp: string,
+  linkId: string,
+): Promise<{ netId: string; homeId: string }> {
+  const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} T` });
+  assert.equal(created.status, 201, created.body);
+  const netId = dataOf(created).id as string;
+  const ndbHome = openNetworkDb(ctx.dataDir, netId);
+  let homeId: string;
+  try {
+    homeId = (
+      ndbHome.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+        id: string;
+      }
+    ).id;
+  } finally {
+    closeNetworkDb(netId);
+  }
+  const foreignSource = await createThoughtIn(ctx, netId, homeId, `${stamp} TX`);
+  const foreignTarget = await createThoughtIn(ctx, netId, homeId, `${stamp} TY`);
+  const ndb = openNetworkDb(ctx.dataDir, netId);
+  try {
+    const now = new Date().toISOString();
+    ndb
+      .prepare(
+        `INSERT INTO links (
+           id, layer_id, deleted, source_id, target_id, type_id, active, version,
+           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, 1, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        linkId,
+        BASE_LAYER_ID,
+        foreignSource,
+        foreignTarget,
+        now,
+        now,
+        ctx.adminId,
+        ctx.adminId,
+        Date.parse(now),
+        Date.parse(now),
+      );
+  } finally {
+    closeNetworkDb(netId);
+  }
+  return { netId, homeId };
+}
+
 /** Пустая сеть-приёмник (HOME известен) — для доменных проверок импорта. */
 async function freshReceiver(
   ctx: RestTestContext,
@@ -957,6 +1013,98 @@ describe(
               const order = details.publication_order as Json[] | undefined;
               assert.equal(order?.length, 1, 'неподтверждённый порядок в деталях отказа');
               assert.equal(order?.[0]?.node_key, l);
+              return true;
+            },
+          );
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('надгробие ребра с id манифеста: пропуск данных владельца-связи посчитан', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `TOMB ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
+        const receiver = await receiverWithTombstoneLink(ctx, stamp, l);
+        netB = receiver.netId;
+
+        const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        assert.equal(summary.link_tombstones, 1, 'надгробие посчитано');
+
+        // Восстановления из надгробия нет и к другому ребру данные не легли:
+        // у ребра с манифестным id нет ни живой строки, ни данных.
+        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
+        try {
+          const live = ndb
+            .prepare('SELECT COUNT(*) AS n FROM links_v WHERE id = ?')
+            .get(l) as { n: number };
+          assert.equal(live.n, 0, 'ребро не восстановлено из надгробия');
+          const comments = ndb
+            .prepare(
+              `SELECT COUNT(*) AS n FROM comments_v
+                WHERE owner_type = 'link' AND owner_id = ?`,
+            )
+            .get(l) as { n: number };
+          assert.equal(comments.n, 0, 'постоянник не привязан');
+          const values = ndb
+            .prepare(
+              `SELECT COUNT(*) AS n FROM property_values
+                WHERE owner_type = 'link' AND owner_id = ? AND deleted = 0`,
+            )
+            .get(l) as { n: number };
+          assert.equal(values.n, 0, 'значение свойства не привязано');
+          const ownership = ndb
+            .prepare(
+              `SELECT COUNT(*) AS n FROM attachment_owners
+                WHERE owner_type = 'link' AND owner_id = ? AND deleted = 0`,
+            )
+            .get(l) as { n: number };
+          assert.equal(ownership.n, 0, 'вложение не привязано');
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('надгробие ребра: collision_policy=fail отвергает импорт', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `TOMB ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
+        const manifest = await readManifestFromBuffer(archive, logger);
+        const receiver = await receiverWithTombstoneLink(ctx, stamp, l);
+        netB = receiver.netId;
+        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
+        try {
+          assert.throws(
+            () =>
+              applyManifest(
+                ndb,
+                manifest,
+                new Map(),
+                {
+                  actorUserId: ctx.adminId,
+                  parentThoughtId: receiver.homeId,
+                  collisionPolicy: 'fail',
+                },
+                logger,
+              ),
+            (err: unknown) => {
+              assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
+              assert.equal(err.code, 'VALIDATION_ERROR');
+              const details = (err.details ?? {}) as Json;
+              const tombstones = details.link_tombstones as string[] | undefined;
+              assert.deepEqual(tombstones, [l], 'надгробие в деталях отказа');
               return true;
             },
           );

@@ -276,6 +276,17 @@ export interface ImportSummary {
    * переиспользования чужого ребра — отдельный вопрос заказчику.
    */
   link_duplicates?: number;
+  /**
+   * Рёбра манифеста, не созданные, потому что их id в сети-приёмнике занят
+   * надгробием (`deleted = 1`, тот же слой): `links_v` строку не показывает,
+   * но `UNIQUE (id, layer_id)` не даёт вставить ребро. Ребро из надгробия не
+   * восстанавливается (политика импорта — вопрос заказчику), данные такого
+   * ребра — постоянный комментарий, значения свойств, вложения — не
+   * привязаны; пропуск виден по счётчику и предупреждению журнала `{link}`
+   * (ошибка 9be614c4, доработка 12в). При `collision_policy: 'fail'` импорт
+   * отвергается `VALIDATION_ERROR` с `details.link_tombstones`.
+   */
+  link_tombstones?: number;
   links_created: number;
   permanent_comments_updated: number;
   chronological_comments_added: number;
