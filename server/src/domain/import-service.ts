@@ -960,6 +960,18 @@ function insertSynonym(
     .run(row.thought_id, row.synonym, row.synonym_norm);
 }
 
+/**
+ * Unix-ms момента из манифеста с фолбэком на ISO-поле строки: архивы
+ * 1.1/1.2 не гарантируют ms (валидатор их не требует), а `created_at_ms`
+ * в `links` — NOT NULL INTEGER. Строка не должна терять время: при
+ * отсутствии ms берём его из парного ISO, при битом ISO — текущий момент.
+ */
+function manifestMomentMs(ms: unknown, iso: unknown): number {
+  if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) return ms;
+  const parsed = typeof iso === 'string' ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
 function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | null {
   // Метка корзины — такая же часть ребра, как у мыслей/публикаций/полок
   // (класс ошибки 5b0dba7d: экспорт несёт её в `links`, импорт не читал).
@@ -968,8 +980,8 @@ function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | nu
       `INSERT OR IGNORE INTO links (
          id, source_id, target_id, type_id, color, style, width, active, version,
          marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
-         created_at, updated_at, created_by, updated_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -988,6 +1000,8 @@ function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | nu
       row.updated_at,
       actorUserId,
       actorUserId,
+      manifestMomentMs(row.created_at_ms, row.created_at),
+      manifestMomentMs(row.updated_at_ms, row.updated_at),
     );
   return result.changes > 0 ? row.id : null;
 }

@@ -382,5 +382,130 @@ describe(
         await closeRestContext(ctx);
       }
     });
+
+    it('импорт в свежую сеть сохраняет ms-метки ребра', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-link-ms-${randomUUID()}.etnx`);
+      const stamp = `LNKMS ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const nid = ctx.networkId;
+
+        const linkProperty = await call(ctx, 'POST', `/networks/${nid}/properties`, {
+          name: `${stamp} связан с`,
+          value_type: 'link',
+          name_forward: `${stamp} связан с`,
+          name_reverse: `${stamp} связаны`,
+        });
+        assert.equal(linkProperty.status, 201, linkProperty.body);
+        const linkTypeId = (dataOf(linkProperty).config as Json).link_type_id as string;
+
+        const createThought = async (title: string): Promise<string> => {
+          const res = await call(ctx, 'POST', `/networks/${nid}/thoughts`, {
+            title,
+            create_link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          assert.equal(res.status, 201, res.body);
+          return dataOf(res).id as string;
+        };
+        const t1Id = await createThought(`${stamp} A`);
+        const t2Id = await createThought(`${stamp} B`);
+        const link = await call(ctx, 'POST', `/networks/${nid}/thoughts/batch`, {
+          ids: [t1Id],
+          op: 'link_parents',
+          args: { parent_ids: [t2Id], link_type_id: linkTypeId },
+        });
+        assert.equal(link.status, 200, link.body);
+        const linkId = (
+          ctx.ndb.prepare('SELECT id FROM links_v WHERE type_id = ? LIMIT 1').get(linkTypeId) as {
+            id: string;
+          }
+        ).id;
+        // Правка двигает `updated_at_ms`, чтобы пара меток была содержательной.
+        const patch = await call(ctx, 'PATCH', `/networks/${nid}/links/${linkId}`, { width: 2 });
+        assert.equal(patch.status, 200, patch.body);
+
+        type MsRow = { created_at_ms: number; updated_at_ms: number };
+        const source = ctx.ndb
+          .prepare('SELECT created_at_ms, updated_at_ms FROM links_v WHERE id = ?')
+          .get(linkId) as MsRow;
+        assert.ok(typeof source.created_at_ms === 'number' && source.created_at_ms > 0);
+        assert.ok(typeof source.updated_at_ms === 'number' && source.updated_at_ms > 0);
+
+        await exportToEtnx(
+          ctx.ndb,
+          [ctx.homeId, t1Id, t2Id],
+          {
+            include_types: true,
+            include_attachments: true,
+            include_chronology: true,
+            include_subtree: true,
+            subtree_depth: 2,
+          },
+          { network_id: nid, network_name: nid, user_id: 'test' },
+          outPath,
+        );
+        const archive = readFileSync(outPath);
+
+        // `collectLinks` отдаёт DTO `Link` — ms едут в манифест как есть.
+        const manifest = await readManifestFromBuffer(archive, logger);
+        const manifestLink = manifest.links.find((l) => l.id === linkId);
+        assert.ok(manifestLink, 'ребро в манифесте');
+        assert.equal(manifestLink.created_at_ms, source.created_at_ms);
+        assert.equal(manifestLink.updated_at_ms, source.updated_at_ms);
+
+        const createdB = await call(ctx, 'POST', '/networks', { display_name: `${stamp} B` });
+        assert.equal(createdB.status, 201, createdB.body);
+        netB = dataOf(createdB).id as string;
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const homeB = ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+          id: string;
+        };
+        await importFromEtnx(
+          ndbB,
+          archive,
+          { actorUserId: ctx.adminId, parentThoughtId: homeB.id },
+          logger,
+        );
+
+        const readMs = (): MsRow | undefined =>
+          ndbB
+            .prepare('SELECT created_at_ms, updated_at_ms FROM links_v WHERE id = ?')
+            .get(linkId) as MsRow | undefined;
+        const imported = readMs();
+        assert.ok(imported !== undefined, 'ребро импортировано');
+        assert.equal(imported.created_at_ms, source.created_at_ms, 'created_at_ms перенесён');
+        assert.equal(imported.updated_at_ms, source.updated_at_ms, 'updated_at_ms перенесён');
+
+        // REST-карточка ребра несёт ненулевые ms: по ним клиент рисует даты
+        // на вкладке «Метаданные» (fallback `?? created_at` не срабатывает
+        // на 0).
+        const rest = await call(ctx, 'GET', `/networks/${netB}/links/${linkId}`);
+        assert.equal(rest.status, 200, rest.body);
+        const restData = dataOf(rest);
+        assert.equal(restData.created_at_ms, source.created_at_ms);
+        assert.equal(restData.updated_at_ms, source.updated_at_ms);
+        const domain = getLink(ndbB, linkId);
+        assert.ok(domain !== null);
+        assert.equal(domain.created_at_ms, source.created_at_ms);
+        assert.equal(domain.updated_at_ms, source.updated_at_ms);
+
+        // Повторный импорт того же архива не затирает метки.
+        await importFromEtnx(
+          ndbB,
+          archive,
+          { actorUserId: ctx.adminId, parentThoughtId: homeB.id },
+          logger,
+        );
+        const reimported = readMs();
+        assert.ok(reimported !== undefined);
+        assert.equal(reimported.created_at_ms, source.created_at_ms);
+        assert.equal(reimported.updated_at_ms, source.updated_at_ms);
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
   },
 );
