@@ -15,11 +15,16 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
+
+import { ETNX_VERSION } from '@etn/shared';
+import archiver from 'archiver';
 
 import { exportToEtnx } from '../src/domain/export-service.js';
 import { importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
 import { getLink } from '../src/domain/link-service.js';
+import { listNetworkProperties } from '../src/domain/property-service.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger } from '../src/logger.js';
 import {
@@ -53,6 +58,23 @@ async function call(
 
 function dataOf(res: { body: string }): Json {
   return ((JSON.parse(res.body) as Json).data ?? {}) as Json;
+}
+
+/** Собрать .etnx в память: манифест — единственная запись архива. */
+async function archiveOf(manifest: unknown): Promise<Buffer> {
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  const sink = new PassThrough();
+  const chunks: Buffer[] = [];
+  sink.on('data', (chunk: Buffer) => chunks.push(chunk));
+  const done = new Promise<Buffer>((resolve, reject) => {
+    sink.on('end', () => resolve(Buffer.concat(chunks)));
+    sink.on('error', reject);
+    archive.on('error', reject);
+  });
+  archive.pipe(sink);
+  archive.append(JSON.stringify(manifest, null, 2), { name: 'manifest.json' });
+  await archive.finalize();
+  return await done;
 }
 
 describe(
@@ -503,6 +525,154 @@ describe(
         assert.equal(reimported.updated_at_ms, source.updated_at_ms);
       } finally {
         rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('технические рёбра импорта несут ms, согласованные с ISO', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `TECH ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const now = new Date().toISOString();
+        const propId = randomUUID();
+        const t1Id = randomUUID();
+        const t2Id = randomUUID();
+        // Легаси `thought_ref` (архив до 0.8.1): импорт конвертирует свойство
+        // в свойство-связь и материализует ребро из значения (import-service,
+        // фаза 8), а не строку property_values.
+        const manifest = {
+          format: 'etnx',
+          version: ETNX_VERSION,
+          exported_at: now,
+          source: { network_id: 'src', network_name: 'src', user_id: 'seed' },
+          thought_types: [],
+          link_types: [],
+          properties: [
+            {
+              id: propId,
+              name: `${stamp} ссылка`,
+              value_type: 'thought_ref',
+              config: { multiple: true },
+              description: null,
+              created_at: now,
+              updated_at: now,
+              created_by: 'seed',
+            },
+          ],
+          type_properties: [],
+          // Обе мысли — корни (входящих links нет): импорт создаст им
+          // корневые рёбра к parent_thought_id (фаза 10).
+          thoughts: [
+            {
+              id: t1Id,
+              title: `${stamp} источник`,
+              type_id: null,
+              icon: null,
+              icon_kind: 'emoji',
+              active: true,
+              created_at: now,
+              created_by: 'seed',
+            },
+            {
+              id: t2Id,
+              title: `${stamp} цель`,
+              type_id: null,
+              icon: null,
+              icon_kind: 'emoji',
+              active: true,
+              created_at: now,
+              created_by: 'seed',
+            },
+          ],
+          thought_synonyms: [],
+          links: [],
+          comments: [],
+          comment_targets: [],
+          property_values: [
+            {
+              owner_type: 'thought',
+              owner_id: t1Id,
+              property_id: propId,
+              value: [t2Id],
+              updated_at: now,
+            },
+          ],
+          attachments: [],
+        };
+        const archive = await archiveOf(manifest);
+
+        const createdB = await call(ctx, 'POST', '/networks', {
+          display_name: `${stamp} B`,
+        });
+        assert.equal(createdB.status, 201, createdB.body);
+        netB = dataOf(createdB).id as string;
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const homeB = ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+          id: string;
+        };
+        const result = await importFromEtnx(
+          ndbB,
+          archive,
+          { actorUserId: ctx.adminId, parentThoughtId: homeB.id },
+          logger,
+        );
+        assert.ok(result.links_created >= 3, 'legacy-ребро и корневые рёбра импортированы');
+
+        type LinkMsRow = {
+          id: string;
+          created_at: string;
+          updated_at: string;
+          created_at_ms: number;
+          updated_at_ms: number;
+        };
+        const assertMs = (row: LinkMsRow, label: string): void => {
+          assert.ok(row.created_at_ms > 0, `${label}: created_at_ms не 0`);
+          assert.ok(row.updated_at_ms > 0, `${label}: updated_at_ms не 0`);
+          assert.equal(row.created_at_ms, Date.parse(row.created_at), `${label}: created_at_ms ↔ created_at`);
+          assert.equal(row.updated_at_ms, Date.parse(row.updated_at), `${label}: updated_at_ms ↔ updated_at`);
+        };
+
+        // (а) ребро, материализованное из значения свойства-связи.
+        const prop = listNetworkProperties(ndbB).find((p) => p.name === `${stamp} ссылка`);
+        assert.ok(prop, 'свойство-связь импортировано');
+        const legacyTypeId = (prop.config as unknown as Json).link_type_id as string;
+        const legacyLink = ndbB
+          .prepare(
+            `SELECT id, created_at, updated_at, created_at_ms, updated_at_ms
+               FROM links_v WHERE type_id = ?`,
+          )
+          .get(legacyTypeId) as LinkMsRow | undefined;
+        assert.ok(legacyLink, 'ребро из значения свойства создано');
+        assertMs(legacyLink, 'ребро из значения свойства');
+        const legacyDomain = getLink(ndbB, legacyLink.id);
+        assert.ok(legacyDomain !== null);
+        assert.equal(legacyDomain.created_at_ms, Date.parse(legacyDomain.created_at));
+        const legacyRest = await call(ctx, 'GET', `/networks/${netB}/links/${legacyLink.id}`);
+        assert.equal(legacyRest.status, 200, legacyRest.body);
+        const legacyRestData = dataOf(legacyRest);
+        assert.equal(legacyRestData.created_at_ms, Date.parse(legacyRestData.created_at as string));
+
+        // (б) корневое ребро импорта (мысль → parent_thought_id).
+        const resolvedT1 = result.thoughtIdRemap.get(t1Id);
+        assert.equal(typeof resolvedT1, 'string');
+        const rootLink = ndbB
+          .prepare(
+            `SELECT id, created_at, updated_at, created_at_ms, updated_at_ms
+               FROM links_v WHERE source_id = ? AND target_id = ? AND type_id IS NULL`,
+          )
+          .get(homeB.id, resolvedT1) as LinkMsRow | undefined;
+        assert.ok(rootLink, 'корневое ребро импорта создано');
+        assertMs(rootLink, 'корневое ребро');
+        const rootDomain = getLink(ndbB, rootLink.id);
+        assert.ok(rootDomain !== null);
+        assert.equal(rootDomain.created_at_ms, Date.parse(rootDomain.created_at));
+        const rootRest = await call(ctx, 'GET', `/networks/${netB}/links/${rootLink.id}`);
+        assert.equal(rootRest.status, 200, rootRest.body);
+        const rootRestData = dataOf(rootRest);
+        assert.equal(rootRestData.created_at_ms, Date.parse(rootRestData.created_at as string));
+      } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }

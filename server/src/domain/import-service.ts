@@ -2038,15 +2038,16 @@ export function applyManifest(
         for (const targetId of targets) {
           const resolvedTargetId = thoughtIdRemap.get(targetId) ?? targetId;
           const exists = ndb
-            .prepare('SELECT 1 FROM thoughts_v WHERE id = ? AND deleted = 0 LIMIT 1')
+            .prepare('SELECT 1 FROM thoughts_v WHERE id = ? LIMIT 1')
             .get(resolvedTargetId);
           if (exists === undefined) continue;
           const result = ndb
             .prepare(
               `INSERT OR IGNORE INTO links (
                  id, source_id, target_id, type_id, position, active, version,
-                 created_at, updated_at, created_by, updated_by
-               ) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`,
+                 created_at, updated_at, created_by, updated_by,
+                 created_at_ms, updated_at_ms
+               ) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               randomUUID(),
@@ -2058,6 +2059,8 @@ export function applyManifest(
               now,
               opts.actorUserId,
               opts.actorUserId,
+              Date.parse(now),
+              Date.parse(now),
             );
           if (result.changes > 0) {
             summary.links_created += 1;
@@ -2197,8 +2200,9 @@ export function applyManifest(
         .prepare(
           `INSERT OR IGNORE INTO links (
              id, source_id, target_id, type_id, active, version,
-             created_at, updated_at, created_by, updated_by
-           ) VALUES (?, ?, ?, NULL, 1, 1, ?, ?, ?, ?)`,
+             created_at, updated_at, created_by, updated_by,
+             created_at_ms, updated_at_ms
+           ) VALUES (?, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           linkId,
@@ -2208,6 +2212,8 @@ export function applyManifest(
           now,
           opts.actorUserId,
           opts.actorUserId,
+          Date.parse(now),
+          Date.parse(now),
         );
       if (inserted.changes > 0) {
         createdLinkIds.push(linkId);
