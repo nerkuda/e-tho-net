@@ -19,6 +19,7 @@ import { describe, it } from 'node:test';
 
 import { exportToEtnx } from '../src/domain/export-service.js';
 import { importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
+import { getLink } from '../src/domain/link-service.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger } from '../src/logger.js';
 import {
@@ -34,7 +35,7 @@ type Json = Record<string, unknown>;
 /** Ответ продуктового маршрута в тестовом приложении. */
 async function call(
   ctx: RestTestContext,
-  method: 'POST' | 'PUT' | 'PATCH',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH',
   url: string,
   payload?: unknown,
 ): Promise<{ status: number; body: string }> {
@@ -169,6 +170,212 @@ describe(
         assert.equal(imported.marked_for_deletion_at, markedAt, 'время метки перенесено');
         assert.equal(typeof imported.marked_for_deletion_by, 'string');
         assert.equal(imported.version, manifestLink.version, 'версия ребра перенесена');
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('импорт в свежую сеть сохраняет оформление ребра (color/style/width)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-link-style-${randomUUID()}.etnx`);
+      const stamp = `LNKST ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const nid = ctx.networkId;
+
+        const linkProperty = await call(ctx, 'POST', `/networks/${nid}/properties`, {
+          name: `${stamp} связан с`,
+          value_type: 'link',
+          name_forward: `${stamp} связан с`,
+          name_reverse: `${stamp} связаны`,
+        });
+        assert.equal(linkProperty.status, 201, linkProperty.body);
+        const linkTypeId = (dataOf(linkProperty).config as Json).link_type_id as string;
+
+        const createThought = async (title: string): Promise<string> => {
+          const res = await call(ctx, 'POST', `/networks/${nid}/thoughts`, {
+            title,
+            create_link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          assert.equal(res.status, 201, res.body);
+          return dataOf(res).id as string;
+        };
+        const t1Id = await createThought(`${stamp} A`);
+        const t2Id = await createThought(`${stamp} B`);
+        const t3Id = await createThought(`${stamp} C`);
+
+        const linkTo = async (parentId: string): Promise<void> => {
+          const res = await call(ctx, 'POST', `/networks/${nid}/thoughts/batch`, {
+            ids: [t1Id],
+            op: 'link_parents',
+            args: { parent_ids: [parentId], link_type_id: linkTypeId },
+          });
+          assert.equal(res.status, 200, res.body);
+        };
+        const linkIdFor = (otherId: string): string => {
+          const row = ctx.ndb
+            .prepare(
+              `SELECT id FROM links_v
+                WHERE type_id = ? AND (source_id = ? OR target_id = ?)
+                LIMIT 1`,
+            )
+            .get(linkTypeId, otherId, otherId) as { id: string } | undefined;
+          assert.ok(row, 'ребро построено');
+          return row.id;
+        };
+        await linkTo(t2Id);
+        await linkTo(t3Id);
+        const explicitLinkId = linkIdFor(t2Id);
+        const inheritedLinkId = linkIdFor(t3Id);
+
+        // Явный оверрайд на одном ребре; второе остаётся наследовать тип.
+        const patch = await call(ctx, 'PATCH', `/networks/${nid}/links/${explicitLinkId}`, {
+          color: '#ff0000',
+          style: 'dashed',
+          width: 3,
+        });
+        assert.equal(patch.status, 200, patch.body);
+        const styledId = (dataOf(patch).id as string | undefined) ?? explicitLinkId;
+
+        type StyleRow = { color: string | null; style: string | null; width: number | null };
+        const readSource = (id: string): StyleRow | undefined =>
+          ctx.ndb.prepare('SELECT color, style, width FROM links_v WHERE id = ?').get(id) as
+            | StyleRow
+            | undefined;
+        const sourceStyled = readSource(styledId);
+        assert.ok(sourceStyled, 'ребро с оверрайдом в источнике');
+        assert.deepEqual(
+          { color: sourceStyled.color, style: sourceStyled.style, width: sourceStyled.width },
+          { color: '#ff0000', style: 'dashed', width: 3 },
+        );
+        const sourceInherited = readSource(inheritedLinkId);
+        assert.ok(sourceInherited, 'ребро без оверрайда в источнике');
+        assert.deepEqual(
+          {
+            color: sourceInherited.color,
+            style: sourceInherited.style,
+            width: sourceInherited.width,
+          },
+          { color: null, style: null, width: null },
+        );
+
+        await exportToEtnx(
+          ctx.ndb,
+          [ctx.homeId, t1Id, t2Id, t3Id],
+          {
+            include_types: true,
+            include_attachments: true,
+            include_chronology: true,
+            include_subtree: true,
+            subtree_depth: 2,
+          },
+          { network_id: nid, network_name: nid, user_id: 'test' },
+          outPath,
+        );
+        const archive = readFileSync(outPath);
+
+        // Манифест несёт оформление как есть: экспорт отдаёт DTO `Link`.
+        const manifest = await readManifestFromBuffer(archive, logger);
+        const manifestStyled = manifest.links.find((l) => l.id === styledId);
+        assert.ok(manifestStyled, 'ребро с оверрайдом в манифесте');
+        assert.equal(manifestStyled.color, '#ff0000');
+        assert.equal(manifestStyled.style, 'dashed');
+        assert.equal(manifestStyled.width, 3);
+        const manifestInherited = manifest.links.find((l) => l.id === inheritedLinkId);
+        assert.ok(manifestInherited, 'ребро без оверрайда в манифесте');
+        assert.equal(manifestInherited.color, null);
+        assert.equal(manifestInherited.style, null);
+        assert.equal(manifestInherited.width, null);
+
+        const createdB = await call(ctx, 'POST', '/networks', { display_name: `${stamp} B` });
+        assert.equal(createdB.status, 201, createdB.body);
+        netB = dataOf(createdB).id as string;
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const homeB = ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+          id: string;
+        };
+        const result = await importFromEtnx(
+          ndbB,
+          archive,
+          { actorUserId: ctx.adminId, parentThoughtId: homeB.id },
+          logger,
+        );
+        assert.ok(result.links_created >= 2, 'оба ребра импортированы');
+
+        const readStyles = (): Record<string, StyleRow | undefined> => {
+          const rows = ndbB
+            .prepare(`SELECT id, color, style, width FROM links_v WHERE id IN (?, ?)`)
+            .all(styledId, inheritedLinkId) as ({ id: string } & StyleRow)[];
+          return {
+            styled: rows.find((r) => r.id === styledId),
+            inherited: rows.find((r) => r.id === inheritedLinkId),
+          };
+        };
+        const imported = readStyles();
+        assert.deepEqual(
+          {
+            color: imported.styled?.color ?? null,
+            style: imported.styled?.style ?? null,
+            width: imported.styled?.width ?? null,
+          },
+          { color: '#ff0000', style: 'dashed', width: 3 },
+          'оверрайд перенесён в физические колонки',
+        );
+        assert.deepEqual(
+          {
+            color: imported.inherited?.color ?? null,
+            style: imported.inherited?.style ?? null,
+            width: imported.inherited?.width ?? null,
+          },
+          { color: null, style: null, width: null },
+          'наследование осталось наследованием',
+        );
+
+        // Доменное чтение ребра в приёмнике совпадает с источником.
+        const domainStyled = getLink(ndbB, styledId);
+        assert.ok(domainStyled !== null, 'доменное ребро с оверрайдом');
+        assert.equal(domainStyled.color, '#ff0000');
+        assert.equal(domainStyled.style, 'dashed');
+        assert.equal(domainStyled.width, 3);
+        const domainInherited = getLink(ndbB, inheritedLinkId);
+        assert.ok(domainInherited !== null, 'доменное ребро без оверрайда');
+        assert.equal(domainInherited.color, null);
+        assert.equal(domainInherited.style, null);
+        assert.equal(domainInherited.width, null);
+
+        // REST-чтение ребра в приёмнике: та же картина.
+        const restStyled = await call(ctx, 'GET', `/networks/${netB}/links/${styledId}`);
+        assert.equal(restStyled.status, 200, restStyled.body);
+        const restStyledData = dataOf(restStyled);
+        assert.equal(restStyledData.color, '#ff0000');
+        assert.equal(restStyledData.style, 'dashed');
+        assert.equal(restStyledData.width, 3);
+        const restInherited = await call(ctx, 'GET', `/networks/${netB}/links/${inheritedLinkId}`);
+        assert.equal(restInherited.status, 200, restInherited.body);
+        const restInheritedData = dataOf(restInherited);
+        assert.equal(restInheritedData.color, null);
+        assert.equal(restInheritedData.style, null);
+        assert.equal(restInheritedData.width, null);
+
+        // Повторный импорт того же архива не затирает оформление.
+        await importFromEtnx(
+          ndbB,
+          archive,
+          { actorUserId: ctx.adminId, parentThoughtId: homeB.id },
+          logger,
+        );
+        const reimported = readStyles();
+        assert.deepEqual(
+          {
+            color: reimported.styled?.color ?? null,
+            style: reimported.styled?.style ?? null,
+            width: reimported.styled?.width ?? null,
+          },
+          { color: '#ff0000', style: 'dashed', width: 3 },
+          'повторный импорт не затирает оверрайд',
+        );
       } finally {
         rmSync(outPath, { force: true });
         if (netB !== null) closeNetworkDb(netB);

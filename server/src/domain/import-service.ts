@@ -966,16 +966,19 @@ function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | nu
   const result = ndb
     .prepare(
       `INSERT OR IGNORE INTO links (
-         id, source_id, target_id, type_id, active, version,
+         id, source_id, target_id, type_id, color, style, width, active, version,
          marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
          created_at, updated_at, created_by, updated_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
       row.source_id,
       row.target_id,
       row.type_id,
+      row.color ?? null,
+      row.style ?? null,
+      row.width ?? null,
       row.active ? 1 : 0,
       row.version,
       row.marked_for_deletion ? 1 : 0,
