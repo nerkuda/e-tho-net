@@ -259,6 +259,14 @@ export interface ImportSummary {
   thoughts_reused: number;
   /** Мысли, пропущенные политикой `collision_policy: 'skip'` (0.8.3, ошибка ebe93450). */
   thoughts_skipped?: number;
+  /**
+   * Рёбра манифеста, чей id в сети-приёмнике занят другим живым ребром
+   * (несовпадение `(source, target, type)` после remap): данные такого ребра
+   * — постоянный комментарий, значения свойств, вложения — не привязаны
+   * (ошибка 9be614c4). При `collision_policy: 'fail'` импорт отвергается
+   * `VALIDATION_ERROR` с `details.link_conflicts`.
+   */
+  link_collisions?: number;
   links_created: number;
   permanent_comments_updated: number;
   chronological_comments_added: number;

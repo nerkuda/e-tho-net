@@ -1411,17 +1411,19 @@ function attachmentRowExists(ndb: NetworkDb, id: string): boolean {
 }
 
 /**
- * Есть ли в целевой сети ребро с этим id. Вложения связей (ошибка 889f43a8)
- * адресуются id ребра: `insertLink` пишет `id` манифеста (`INSERT OR IGNORE`),
- * поэтому ремапа нет. Проверка не даёт оставить владение у ребра, которое
- * импорт пропустил (не резолвнуты концы) или которого нет в сети.
+ * Живое ребро приёмника с этим id — для сверки с манифестом (ошибка 9be614c4).
+ * Вложения связей (889f43a8) адресуются id ребра: `insertLink` пишет `id`
+ * манифеста (`INSERT OR IGNORE`), ремапа нет — но привязка допустима, только
+ * если живое ребро совпадает с манифестным по концам и типу после remap.
+ * Иначе id занят чужим ребром, и данные владельца-связи трогать нельзя.
  */
-function linkRowExists(ndb: NetworkDb, id: string): boolean {
-  return (
-    ndb
-      .prepare('SELECT 1 FROM links WHERE id = ? LIMIT 1') // layers:physical-read — строка ребра одна на все слои
-      .get(id) !== undefined
-  );
+function liveLinkRow(
+  ndb: NetworkDb,
+  id: string,
+): { source_id: string; target_id: string; type_id: string | null } | undefined {
+  return ndb
+    .prepare('SELECT source_id, target_id, type_id FROM links_v WHERE id = ?')
+    .get(id) as { source_id: string; target_id: string; type_id: string | null } | undefined;
 }
 
 /**
@@ -1875,6 +1877,7 @@ export function applyManifest(
       thoughts_reused: 0,
       thoughts_skipped: 0,
       links_created: 0,
+      link_collisions: 0,
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
       property_values_set: 0,
@@ -2151,28 +2154,66 @@ export function applyManifest(
     }
 
     // 6. Links --------------------------------------------------------------
-    /** Манифестный id ребра → живой id ребра-приёмника (id сохраняется). */
+    /** Манифестный id ребра → живое ребро приёмника, совпавшее по ключу. */
     const linkIdRemap = new Map<string, string>();
+    /** Коллизии id ребра: чужие живые рёбра с тем же id (ошибка 9be614c4). */
+    const linkConflicts: Array<{
+      id: string;
+      expected: { source_id: string; target_id: string; type_id: string | null };
+      actual: { source_id: string; target_id: string; type_id: string | null };
+    }> = [];
     for (const l of manifest.links) {
       const sourceId = thoughtIdRemap.get(l.source_id);
       const targetId = thoughtIdRemap.get(l.target_id);
       const typeId =
         l.type_id === null ? null : linkTypeIdRemap.get(l.type_id) ?? l.type_id;
       if (sourceId === undefined || targetId === undefined) continue;
+      const expected = { source_id: sourceId, target_id: targetId, type_id: typeId };
       const insertedId = insertLink(
         ndb,
-        { ...l, source_id: sourceId, target_id: targetId, type_id: typeId },
+        { ...l, ...expected },
         opts.actorUserId,
       );
       if (insertedId !== null) {
         linkIdRemap.set(l.id, insertedId);
         createdLinkIds.push(insertedId);
         summary.links_created += 1;
-      } else if (linkRowExists(ndb, l.id)) {
-        // Повторный импорт: ребро уже в приёмнике — данные владельца-связи
-        // (комментарии, значения, вложения) адресуются ему же.
-        linkIdRemap.set(l.id, l.id);
+        continue;
       }
+      // `INSERT OR IGNORE` не вставил: либо ребро уже есть (повторный импорт),
+      // либо id занят чужим ребром. Данные владельца-связи (комментарии,
+      // значения свойств, вложения) адресуем только ребру, которое после
+      // remap совпало с манифестным по концам и типу (ошибка 9be614c4).
+      const live = liveLinkRow(ndb, l.id);
+      if (live === undefined) continue;
+      const actual = {
+        source_id: live.source_id,
+        target_id: live.target_id,
+        type_id: live.type_id ?? null,
+      };
+      if (
+        actual.source_id === expected.source_id &&
+        actual.target_id === expected.target_id &&
+        actual.type_id === expected.type_id
+      ) {
+        linkIdRemap.set(l.id, l.id);
+        continue;
+      }
+      linkConflicts.push({ id: l.id, expected, actual });
+      logger.warn(
+        { link: l.id, expected, actual },
+        'import: link id collision — link-owned data skipped',
+      );
+    }
+    if (linkConflicts.length > 0) {
+      if (opts.collisionPolicy === 'fail') {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `The import conflicts with existing links of the target network (${linkConflicts.length}).`,
+          { link_conflicts: linkConflicts },
+        );
+      }
+      summary.link_collisions = linkConflicts.length;
     }
 
     // 7. Comments -----------------------------------------------------------

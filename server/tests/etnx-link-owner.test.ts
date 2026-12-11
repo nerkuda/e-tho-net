@@ -25,7 +25,8 @@ import { randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { describe, it } from 'node:test';
 
-import type { Comment, PropertyValue } from '@etn/shared';
+import type { Attachment, Comment, PropertyValue } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 import pino from 'pino';
 
 import { importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
@@ -75,7 +76,17 @@ async function createThought(
   title: string,
   parentId: string = ctx.homeId,
 ): Promise<string> {
-  const res = await call(ctx, 'POST', `/networks/${ctx.networkId}/thoughts`, {
+  return createThoughtIn(ctx, ctx.networkId, parentId, title);
+}
+
+/** Мысль в указанной сети (для сети-приёмника в тестах коллизии). */
+async function createThoughtIn(
+  ctx: RestTestContext,
+  netId: string,
+  parentId: string,
+  title: string,
+): Promise<string> {
+  const res = await call(ctx, 'POST', `/networks/${netId}/thoughts`, {
     title,
     create_link: { direction: 'parent', target_thought_id: parentId },
   });
@@ -245,6 +256,117 @@ function captureLogger(): { log: Logger; lines: string[] } {
     },
   });
   return { log: pino({ level: 'warn' }, stream), lines };
+}
+
+/** Вложения владельца-связи через REST. */
+async function attachmentsOf(
+  ctx: RestTestContext,
+  netId: string,
+  linkId: string,
+): Promise<Attachment[]> {
+  const res = await call(ctx, 'GET', `/networks/${netId}/links/${linkId}/attachments`);
+  assert.equal(res.status, 200, res.body);
+  return (res.json.data as Attachment[] | undefined) ?? [];
+}
+
+/**
+ * Источник для сценария коллизии: типизированное ребро с постоянным
+ * комментарием, значением свойства и вложением; архив среза A+B.
+ */
+async function buildCollisionSource(
+  ctx: RestTestContext,
+  stamp: string,
+): Promise<{ archive: Buffer; l: string }> {
+  const scene = await createLinkWithScalarProperty(ctx, stamp);
+  const permanent = await call(
+    ctx,
+    'POST',
+    `/networks/${ctx.networkId}/links/${scene.l}/comments`,
+    { kind: 'permanent', body_md: `${stamp} постоянный связи` },
+  );
+  assert.equal(permanent.status, 201, permanent.body);
+  const attachment = await call(
+    ctx,
+    'POST',
+    `/networks/${ctx.networkId}/links/${scene.l}/attachments`,
+    { kind: 'url', url: 'https://example.com/link-collision', title: `${stamp} вложение` },
+  );
+  assert.equal(attachment.status, 201, attachment.body);
+  const { archive, manifest } = await exportRest(ctx, [scene.a, scene.b]);
+  assert.ok(
+    manifest.attachments.some(
+      (a) => a.owner_type === 'link' && a.owner_id === scene.l,
+    ),
+    'вложение связи вошло в архив',
+  );
+  assert.ok(
+    manifest.comments.some(
+      (c) => c.kind === 'permanent' && c.owner_type === 'link' && c.owner_id === scene.l,
+    ),
+    'постоянник связи вошёл в архив',
+  );
+  assert.ok(
+    manifest.property_values.some(
+      (pv) => pv.owner_type === 'link' && pv.owner_id === scene.l,
+    ),
+    'значение свойства связи вошло в архив',
+  );
+  return { archive, l: scene.l };
+}
+
+/**
+ * Сеть-приёмник, в которой уже есть «чужое» живое ребро с id манифестного:
+ * другая пара концов и другой тип. Именно так проявляется коллизия id —
+ * `INSERT OR IGNORE` ребро манифеста пропускает, но данные владельца-связи
+ * обязаны не привязаться к чужому ребру.
+ */
+async function receiverWithForeignLink(
+  ctx: RestTestContext,
+  stamp: string,
+  linkId: string,
+): Promise<{ netId: string; homeId: string; foreignSource: string; foreignTarget: string }> {
+  const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} R` });
+  assert.equal(created.status, 201, created.body);
+  const netId = dataOf(created).id as string;
+  const ndbHome = openNetworkDb(ctx.dataDir, netId);
+  let homeId: string;
+  try {
+    homeId = (
+      ndbHome.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+        id: string;
+      }
+    ).id;
+  } finally {
+    closeNetworkDb(netId);
+  }
+  const foreignSource = await createThoughtIn(ctx, netId, homeId, `${stamp} X`);
+  const foreignTarget = await createThoughtIn(ctx, netId, homeId, `${stamp} Y`);
+  const ndb = openNetworkDb(ctx.dataDir, netId);
+  try {
+    const now = new Date().toISOString();
+    ndb
+      .prepare(
+        `INSERT INTO links (
+           id, layer_id, source_id, target_id, type_id, active, version,
+           created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, NULL, 1, 1, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        linkId,
+        BASE_LAYER_ID,
+        foreignSource,
+        foreignTarget,
+        now,
+        now,
+        ctx.adminId,
+        ctx.adminId,
+        Date.parse(now),
+        Date.parse(now),
+      );
+  } finally {
+    closeNetworkDb(netId);
+  }
+  return { netId, homeId, foreignSource, foreignTarget };
 }
 
 /** Отсортированный набор ключей привязок записи. */
@@ -507,6 +629,125 @@ describe(
           closeNetworkDb(netId);
         }
       } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('коллизия id ребра: постоянный комментарий не привязывается к чужому ребру', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `COL ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
+        const receiver = await receiverWithForeignLink(ctx, stamp, l);
+        netB = receiver.netId;
+
+        const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        const comments = await commentsOf(ctx, receiver.netId, 'links', l);
+        assert.equal(comments.length, 0, 'постоянник не привязан к чужому ребру');
+
+        const check = openNetworkDb(ctx.dataDir, receiver.netId);
+        try {
+          const live = check
+            .prepare('SELECT source_id, target_id FROM links_v WHERE id = ?')
+            .get(l) as { source_id: string; target_id: string } | undefined;
+          assert.deepEqual(
+            live,
+            { source_id: receiver.foreignSource, target_id: receiver.foreignTarget },
+            'чужое ребро не переписано',
+          );
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+        assert.equal(summary.link_collisions, 1, 'коллизия посчитана в итоге импорта');
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('коллизия id ребра: значение свойства не привязывается к чужому ребру', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `COL ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
+        const receiver = await receiverWithForeignLink(ctx, stamp, l);
+        netB = receiver.netId;
+
+        const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        const values = await linkPropertyValues(ctx, receiver.netId, l);
+        assert.equal(values.length, 0, 'значение не привязано к чужому ребру');
+        assert.equal(summary.link_collisions, 1, 'коллизия посчитана в итоге импорта');
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('коллизия id ребра: вложение не привязывается к чужому ребру', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `COL ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
+        const receiver = await receiverWithForeignLink(ctx, stamp, l);
+        netB = receiver.netId;
+
+        const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        const attachments = await attachmentsOf(ctx, receiver.netId, l);
+        assert.equal(attachments.length, 0, 'вложение не привязано к чужому ребру');
+        assert.equal(summary.link_collisions, 1, 'коллизия посчитана в итоге импорта');
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('коллизия id ребра: collision_policy=fail отвергает импорт целиком', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `COL ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive, l } = await buildCollisionSource(ctx, stamp);
+        const receiver = await receiverWithForeignLink(ctx, stamp, l);
+        netB = receiver.netId;
+
+        const ndb = openNetworkDb(ctx.dataDir, receiver.netId);
+        try {
+          await assert.rejects(
+            importFromEtnx(
+              ndb,
+              archive,
+              {
+                actorUserId: ctx.adminId,
+                parentThoughtId: receiver.homeId,
+                collisionPolicy: 'fail',
+              },
+              logger,
+            ),
+            (err: unknown) => {
+              assert.ok(err instanceof EtnError, 'доменная ошибка импорта');
+              assert.equal(err.code, 'VALIDATION_ERROR');
+              const details = (err.details ?? {}) as Json;
+              const conflicts = details.link_conflicts as Json[] | undefined;
+              assert.equal(conflicts?.length, 1, 'коллизия ребра в деталях отказа');
+              assert.equal(conflicts?.[0]?.id, l);
+              return true;
+            },
+          );
+          // Транзакция откатилась: данные владельца-связи не появились.
+          const comments = ndb
+            .prepare(
+              "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
+            )
+            .get(l) as { n: number };
+          assert.equal(comments.n, 0, 'отказ не оставил привязок');
+        } finally {
+          closeNetworkDb(receiver.netId);
+        }
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
       }
     });
