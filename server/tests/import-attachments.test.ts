@@ -20,6 +20,7 @@ import archiver from 'archiver';
 
 import { logger } from '../src/logger.js';
 import { importFromEtnx } from '../src/domain/import-service.js';
+import { listAttachments } from '../src/domain/attachment-service.js';
 import { buildRestContext, closeRestContext, nativeAvailable } from './rest-helpers.js';
 
 /** Минимальный манифест 1.1 с одной мыслью и одним URL-вложением к ней. */
@@ -91,7 +92,11 @@ async function writeArchive(manifest: unknown, outPath: string): Promise<void> {
 }
 
 /** Минимальный манифест 1.2 с одной мыслью и одним ФАЙЛОВЫМ вложением к ней. */
-function buildFileManifest(networkId: string): { manifest: unknown; attId: string } {
+function buildFileManifest(networkId: string): {
+  manifest: unknown;
+  thoughtId: string;
+  attId: string;
+} {
   const now = new Date().toISOString();
   const thoughtId = randomUUID();
   const attId = randomUUID();
@@ -143,7 +148,7 @@ function buildFileManifest(networkId: string): { manifest: unknown; attId: strin
       },
     ],
   };
-  return { manifest, attId };
+  return { manifest, thoughtId, attId };
 }
 
 /** Записать .etnx-архив с manifest.json и бинарём файлового вложения. */
@@ -208,6 +213,13 @@ describe(
         assert.equal(row.url, 'https://example.com/etn');
         assert.equal(row.updated_by, ctx.adminId, 'updated_by пишется из actor');
         assert.ok(row.created_at_ms > 0, 'created_at_ms заполнен, а не остался дефолтным нулём');
+
+        // Путь домена/клиента: вложение видно у своего владельца (ошибка 6da6de72:
+        // импорт писал только legacy-колонки, а `listAttachments` читает владения).
+        const visible = listAttachments(ctx.ndb, 'thought', importedOwner);
+        assert.equal(visible.length, 1, 'доменное чтение видит импортированное вложение');
+        assert.equal(visible[0]?.id, attId);
+        assert.equal(visible[0]?.kind, 'url');
       } finally {
         rmSync(outPath, { force: true });
         await closeRestContext(ctx);
@@ -219,7 +231,7 @@ describe(
       const outPath = path.join(tmpdir(), `etnx-att-file-${randomUUID()}.zip`);
       const attachDir = path.join(path.dirname(ctx.ndb.dbPath), 'attachments');
       try {
-        const { manifest, attId } = buildFileManifest(ctx.networkId);
+        const { manifest, thoughtId, attId } = buildFileManifest(ctx.networkId);
         await writeArchiveWithBinary(
           manifest,
           'cover.txt',
@@ -241,6 +253,12 @@ describe(
         );
         const filesAfterFirst = readdirSync(attachDir);
         assert.equal(filesAfterFirst.length, 1, 'первый импорт распаковал ровно один файл');
+        const importedOwner = first.thoughtIdRemap.get(thoughtId);
+        assert.ok(importedOwner !== undefined, 'мысль-владелец должна быть в remap');
+        const visible = listAttachments(ctx.ndb, 'thought', importedOwner);
+        assert.equal(visible.length, 1, 'доменное чтение видит файловое вложение');
+        assert.equal(visible[0]?.id, attId);
+        assert.equal(visible[0]?.kind, 'file');
 
         // Повторный импорт того же архива: строка уже есть, файл не распаковывается.
         const second = await importFromEtnx(

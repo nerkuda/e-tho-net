@@ -1238,6 +1238,45 @@ function attachmentRowExists(ndb: NetworkDb, id: string): boolean {
   );
 }
 
+/**
+ * Строка владения вложения — второй источник истины о владении после
+ * миграции 050 (ADR 9f90b010, сущность 2868dac0). Импорт пишет её напрямую,
+ * а не каноническим `insertOwnership` (`attachment-service.ts`): тот пишет в
+ * слой соединения сессии и ставит временем владения момент добавления, а
+ * импорт применяет СНИМОК — все ветвимые строки ложатся в основу (как
+ * `publication_order`/`shelf_items` и legacy-колонки `attachments`), а
+ * `created_at`/`created_by` берутся из манифеста.
+ *
+ * Идемпотентно: повторная пара (вложение, владелец) оживляет надгробие и
+ * обновляет позицию — как upsert поузлового порядка публикации; живая строка
+ * с той же позицией не меняется. Ошибка 6da6de72: до правки импорт писал
+ * только `attachments`, и `listAttachments`/REST не видели вложений.
+ */
+function insertAttachmentOwnership(
+  ndb: NetworkDb,
+  a: EtnxManifest['attachments'][number],
+  ownerId: string,
+): void {
+  ndb
+    .prepare(
+      `INSERT INTO attachment_owners (
+         id, layer_id, deleted, base_version, attachment_id, owner_type, owner_id,
+         position, created_at, created_by
+       ) VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 0, 0, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(attachment_id, owner_type, owner_id, layer_id) DO UPDATE SET
+         deleted = 0, position = excluded.position`,
+    )
+    .run(
+      randomUUID(),
+      a.id,
+      a.owner_type,
+      ownerId,
+      a.position,
+      a.created_at,
+      a.created_by,
+    );
+}
+
 /** Insert a `comment_targets` row for the primary owner of a chronological comment. */
 function insertCommentTarget(
   ndb: NetworkDb,
@@ -2030,14 +2069,6 @@ export function applyManifest(
       );
     } else
       for (const a of manifest.attachments) {
-        // Идемпотентность повторного импорта: при уже существующей строке
-        // вложения физический файл НЕ распаковывается заново (иначе остаётся
-        // файл-сирота без владельца), а счётчик честно говорит «пропущено»
-        // (ошибка 626f4ff9).
-        if (attachmentRowExists(ndb, a.id)) {
-          summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
-          continue;
-        }
         // Владелец вложения: мысль резолвится через remap импорта; публикация
         // (строка-вложение-обложка, owner_type='publication') сохраняет свой id
         // и должна быть импортирована этим же архивом.
@@ -2048,6 +2079,18 @@ export function applyManifest(
               ? thoughtIdRemap.get(a.owner_id)
               : undefined;
         if (resolvedOwnerId === undefined) continue;
+        // Идемпотентность повторного импорта: при уже существующей строке
+        // вложения физический файл НЕ распаковывается заново (иначе остаётся
+        // файл-сирота без владельца), а счётчик честно говорит «пропущено»
+        // (ошибка 626f4ff9). Владение при этом восстанавливается: архив может
+        // нести второго владельца той же строки (мульти-владение, ADR
+        // 9f90b010), а раньше импортированная сеть — не иметь строки владения
+        // вовсе (ошибка 6da6de72).
+        if (attachmentRowExists(ndb, a.id)) {
+          insertAttachmentOwnership(ndb, a, resolvedOwnerId);
+          summary.attachments_skipped = (summary.attachments_skipped ?? 0) + 1;
+          continue;
+        }
         if (a.kind === 'file' && a.file_path !== null) {
           const buf = attachments.get(a.file_path);
           if (buf === undefined) {
@@ -2073,6 +2116,7 @@ export function applyManifest(
             now,
           );
         }
+        insertAttachmentOwnership(ndb, a, resolvedOwnerId);
         summary.attachments_imported += 1;
       }
 

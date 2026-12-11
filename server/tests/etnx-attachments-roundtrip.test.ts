@@ -1,0 +1,276 @@
+/**
+ * Видимость вложений в цикле «экспорт → импорт» `.etnx` (ошибка 6da6de72,
+ * остаток класса 5b0dba7d): `insertAttachment` в импорте писал только
+ * legacy-колонки `attachments`, а доменное чтение `listAttachments` и REST
+ * `GET …/thoughts/:id/attachments` (путь клиента) читают владения из
+ * `attachment_owners_v`. После импорта в свежую сеть физические строки были,
+ * а вложений не видел никто.
+ *
+ * Тесты закрепляют:
+ *   1. экспорт продуктовым кодом → импорт продуктовым маршрутом в свежую сеть →
+ *      `listAttachments` и REST возвращают оба вложения с верным владельцем,
+ *      порядком и видом;
+ *   2. мульти-владение (ADR 9f90b010): вложение с двумя владельцами после
+ *      импорта в свежую сеть принадлежит обоим, без потери и дублей.
+ */
+
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import { exportToEtnx } from '../src/domain/export-service.js';
+import { readManifestFromBuffer } from '../src/domain/import-service.js';
+import { listAttachments } from '../src/domain/attachment-service.js';
+import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
+import { logger } from '../src/logger.js';
+import {
+  authHeaders,
+  buildRestContext,
+  closeRestContext,
+  nativeAvailable,
+  type RestTestContext,
+} from './rest-helpers.js';
+
+type Json = Record<string, unknown>;
+
+async function call(
+  ctx: RestTestContext,
+  method: 'GET' | 'POST',
+  url: string,
+  payload?: unknown,
+): Promise<{ status: number; body: string; json: Json }> {
+  const res = await ctx.app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: {
+      ...authHeaders(ctx),
+      ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    ...(payload === undefined ? {} : { payload: payload as object }),
+  });
+  let json: Json = {};
+  try {
+    json = JSON.parse(res.body) as Json;
+  } catch {
+    json = {};
+  }
+  return { status: res.statusCode, body: res.body, json };
+}
+
+function dataOf(res: { json: Json }): Json {
+  return (res.json.data ?? {}) as Json;
+}
+
+/** Мысль под HOME тестовой сети; возвращает её id. */
+async function createThought(ctx: RestTestContext, title: string): Promise<string> {
+  const res = await call(ctx, 'POST', `/networks/${ctx.networkId}/thoughts`, {
+    title,
+    create_link: { direction: 'parent', target_thought_id: ctx.homeId },
+  });
+  assert.equal(res.status, 201, res.body);
+  return dataOf(res).id as string;
+}
+
+/** Экспорт продуктовым кодом в файл и чтение архива. */
+async function exportSlice(
+  ctx: RestTestContext,
+  thoughtIds: string[],
+  outPath: string,
+): Promise<{ archive: Buffer; manifest: Awaited<ReturnType<typeof readManifestFromBuffer>> }> {
+  await exportToEtnx(
+    ctx.ndb,
+    thoughtIds,
+    { include_types: true, include_attachments: true, include_chronology: true },
+    { network_id: ctx.networkId, network_name: ctx.networkId, user_id: 'test' },
+    outPath,
+  );
+  const archive = readFileSync(outPath);
+  const manifest = await readManifestFromBuffer(archive, logger);
+  return { archive, manifest };
+}
+
+/** Свежая сеть через продуктовый REST и импорт архива в неё продуктовым маршрутом. */
+async function importIntoFreshNetwork(
+  ctx: RestTestContext,
+  archive: Buffer,
+  stamp: string,
+): Promise<{ netId: string; summary: Json }> {
+  const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} B` });
+  assert.equal(created.status, 201, created.body);
+  const netId = dataOf(created).id as string;
+  const ndbB = openNetworkDb(ctx.dataDir, netId);
+  const homeB = ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+    id: string;
+  };
+  const commit = await call(ctx, 'POST', `/networks/${netId}/import/commit`, {
+    archive_b64: archive.toString('base64'),
+    parent_thought_id: homeB.id,
+  });
+  assert.equal(commit.status, 200, commit.body);
+  return { netId, summary: dataOf(commit) };
+}
+
+describe(
+  'вложения в .etnx: экспорт → импорт в свежую сеть (6da6de72)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('listAttachments и REST видят URL- и файловое вложение импортированной мысли', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-roundtrip-${randomUUID()}.etnx`);
+      const stamp = `ATT ${randomUUID().slice(0, 6)}`;
+      const fileBytes = Buffer.from(`содержимое файла ${stamp}`, 'utf8');
+      let netB: string | null = null;
+      try {
+        const tId = await createThought(ctx, `${stamp} мысль`);
+        const urlAtt = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${tId}/attachments`,
+          { kind: 'url', url: 'https://example.com/att-roundtrip', title: `${stamp} ссылка`, position: 0 },
+        );
+        assert.equal(urlAtt.status, 201, urlAtt.body);
+        const fileAtt = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${tId}/attachments/file`,
+          { title: `${stamp} файл`, mime_type: 'text/plain', data_base64: fileBytes.toString('base64') },
+        );
+        assert.equal(fileAtt.status, 201, fileAtt.body);
+
+        const { archive, manifest } = await exportSlice(ctx, [ctx.homeId, tId], outPath);
+        const manifestAtts = manifest.attachments.filter((a) => a.owner_id === tId);
+        assert.deepEqual(
+          manifestAtts.map((a) => a.kind).sort(),
+          ['file', 'url'],
+          'манифест несёт оба вложения',
+        );
+
+        const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        assert.equal(summary.attachments_imported, 2, 'оба вложения импортированы');
+        assert.equal(summary.attachments_skipped, 0, 'ни одно не пропущено');
+
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const importedThought = ndbB
+          .prepare('SELECT id FROM thoughts_v WHERE title = ? LIMIT 1')
+          .get(`${stamp} мысль`) as { id: string } | undefined;
+        assert.ok(importedThought, 'мысль импортирована');
+        const importedId = importedThought.id;
+
+        const visible = listAttachments(ndbB, 'thought', importedId);
+        assert.equal(visible.length, 2, 'доменное чтение видит оба вложения');
+        assert.deepEqual(visible.map((a) => a.kind), ['url', 'file'], 'порядок из манифеста');
+        assert.deepEqual(visible.map((a) => a.position), [0, 1], 'позиции вложений сохранены');
+        for (const a of visible) {
+          assert.equal(a.owner_type, 'thought', 'владелец — мысль');
+          assert.equal(a.owner_id, importedId, 'владелец после remap');
+        }
+        const fileStored = visible.find((a) => a.kind === 'file');
+        assert.ok(fileStored !== undefined);
+        assert.ok(
+          fileStored.file_path !== null && existsSync(fileStored.file_path),
+          'файл вложения распакован на диск',
+        );
+
+        // Путь клиента: REST-список вложений мысли.
+        const restList = await call(
+          ctx,
+          'GET',
+          `/networks/${netB}/thoughts/${importedId}/attachments`,
+        );
+        assert.equal(restList.status, 200, restList.body);
+        const restAtts = (restList.json.data ?? []) as Json[];
+        assert.equal(restAtts.length, 2, 'REST-чтение (клиент) видит оба вложения');
+        assert.deepEqual(
+          restAtts.map((a) => a.id),
+          visible.map((a) => a.id),
+          'REST отдаёт те же вложения',
+        );
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('мульти-владение: импорт в свежую сеть восстанавливает всех владельцев без дублей', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-multi-${randomUUID()}.etnx`);
+      const stamp = `MUL ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const t1 = await createThought(ctx, `${stamp} первый`);
+        const t2 = await createThought(ctx, `${stamp} второй`);
+        const created = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${t1}/attachments`,
+          { kind: 'url', url: 'https://example.com/multi-owner', title: `${stamp} общая ссылка` },
+        );
+        assert.equal(created.status, 201, created.body);
+        const attId = dataOf(created).id as string;
+        const addOwner = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/attachments/${attId}/owners`,
+          { owner_type: 'thought', owner_ids: [t2] },
+        );
+        assert.equal(addOwner.status, 200, addOwner.body);
+        assert.equal(listAttachments(ctx.ndb, 'thought', t1).length, 1);
+        assert.equal(listAttachments(ctx.ndb, 'thought', t2).length, 1);
+
+        const { archive, manifest } = await exportSlice(ctx, [ctx.homeId, t1, t2], outPath);
+        const rows = manifest.attachments.filter((a) => a.id === attId);
+        assert.equal(rows.length, 2, 'манифест несёт по строке на каждого владельца');
+        assert.deepEqual(
+          rows.map((a) => a.owner_id).sort(),
+          [t1, t2].sort(),
+          'в манифесте оба владельца',
+        );
+
+        const { netId, summary } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        assert.equal(summary.attachments_imported, 1, 'строка вложения одна');
+        assert.equal(summary.attachments_skipped, 1, 'вторая строка — владение той же строки');
+
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const thoughtB = (title: string): string => {
+          const row = ndbB.prepare('SELECT id FROM thoughts_v WHERE title = ? LIMIT 1').get(title) as
+            | { id: string }
+            | undefined;
+          assert.ok(row, `мысль «${title}» импортирована`);
+          return row.id;
+        };
+        const t1B = thoughtB(`${stamp} первый`);
+        const t2B = thoughtB(`${stamp} второй`);
+
+        const physical = ndbB
+          .prepare('SELECT id FROM attachments WHERE id = ?')
+          .all(attId) as { id: string }[];
+        assert.equal(physical.length, 1, 'вложение не продублировано');
+        const ownerships = ndbB
+          .prepare(
+            `SELECT owner_type, owner_id, position FROM attachment_owners
+              WHERE attachment_id = ? AND deleted = 0 ORDER BY owner_id`,
+          )
+          .all(attId) as { owner_type: string; owner_id: string; position: number }[];
+        assert.deepEqual(
+          ownerships.map((o) => `${o.owner_type}:${o.owner_id}`).sort(),
+          [`thought:${t1B}`, `thought:${t2B}`].sort(),
+          'владения обоих владельцев восстановлены',
+        );
+        const t1Atts = listAttachments(ndbB, 'thought', t1B);
+        const t2Atts = listAttachments(ndbB, 'thought', t2B);
+        assert.deepEqual(t1Atts.map((a) => a.id), [attId], 'первый владелец видит вложение');
+        assert.deepEqual(t2Atts.map((a) => a.id), [attId], 'второй владелец видит то же вложение');
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+  },
+);
