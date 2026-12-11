@@ -267,6 +267,15 @@ export interface ImportSummary {
    * `VALIDATION_ERROR` с `details.link_conflicts`.
    */
   link_collisions?: number;
+  /**
+   * Рёбра манифеста, не созданные, потому что в сети-приёмнике уже есть
+   * живая связь с той же тройкой `(source, target, type)` под другим id
+   * (UNIQUE тройки): данные такого ребра — постоянный комментарий, значения
+   * свойств, вложения — не привязаны к существующему ребру, потеря видна по
+   * счётчику и предупреждению журнала (ошибка 9be614c4). Политика
+   * переиспользования чужого ребра — отдельный вопрос заказчику.
+   */
+  link_duplicates?: number;
   links_created: number;
   permanent_comments_updated: number;
   chronological_comments_added: number;

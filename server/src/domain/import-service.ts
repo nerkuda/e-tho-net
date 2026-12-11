@@ -1427,6 +1427,27 @@ function liveLinkRow(
 }
 
 /**
+ * id живого ребра приёмника с той же тройкой `(source, target, type)` — но
+ * другим id: `INSERT OR IGNORE` не создал ребро манифеста из-за UNIQUE тройки
+ * (ошибка 9be614c4). `type_id IS ?` — null-safe сравнение SQLite.
+ */
+function liveLinkIdByTriple(
+  ndb: NetworkDb,
+  sourceId: string,
+  targetId: string,
+  typeId: string | null,
+): string | undefined {
+  const row = ndb
+    .prepare(
+      `SELECT id FROM links_v
+        WHERE source_id = ? AND target_id = ? AND type_id IS ?
+        LIMIT 1`,
+    )
+    .get(sourceId, targetId, typeId) as { id: string } | undefined;
+  return row?.id;
+}
+
+/**
  * Строка владения вложения — второй источник истины о владении после
  * миграции 050 (ADR 9f90b010, сущность 2868dac0). Импорт пишет её напрямую,
  * а не каноническим `insertOwnership` (`attachment-service.ts`): тот пишет в
@@ -1878,6 +1899,7 @@ export function applyManifest(
       thoughts_skipped: 0,
       links_created: 0,
       link_collisions: 0,
+      link_duplicates: 0,
       permanent_comments_updated: 0,
       chronological_comments_added: 0,
       property_values_set: 0,
@@ -2189,7 +2211,34 @@ export function applyManifest(
       // значения свойств, вложения) адресуем только ребру, которое после
       // remap совпало с манифестным по концам и типу (ошибка 9be614c4).
       const live = liveLinkRow(ndb, l.id);
-      if (live === undefined) continue;
+      if (live === undefined) {
+        // Ребро не вставилось, а id в сети свободен: значит, живая связь с той
+        // же тройкой `(source, target, type)` уже есть под другим id (UNIQUE
+        // тройки). Данные владельца-связи к чужому ребру не привязываем —
+        // переиспользовать его или нет, решает политика импорта (вопрос
+        // заказчику), — но потеря не тихая: счётчик и предупреждение
+        // (ошибка 9be614c4).
+        const existingLinkId = liveLinkIdByTriple(
+          ndb,
+          expected.source_id,
+          expected.target_id,
+          expected.type_id,
+        );
+        if (existingLinkId !== undefined) {
+          summary.link_duplicates = (summary.link_duplicates ?? 0) + 1;
+          logger.warn(
+            {
+              link: l.id,
+              source: expected.source_id,
+              target: expected.target_id,
+              type: expected.type_id,
+              existing_link: existingLinkId,
+            },
+            'import: link duplicate — link-owned data skipped',
+          );
+        }
+        continue;
+      }
       const actual = {
         source_id: live.source_id,
         target_id: live.target_id,

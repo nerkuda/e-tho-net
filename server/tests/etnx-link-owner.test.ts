@@ -391,6 +391,58 @@ async function freshReceiver(
 }
 
 /**
+ * Сеть-приёмник, где уже есть ребро с той же живой тройкой
+ * `(source, target, type)`, но другим id: `insertLink` манифеста не вставит
+ * ребро (UNIQUE тройки), и данные владельца-связи не должны потеряться тихо.
+ * Мысли совпадают по title — импорт переиспользует их.
+ */
+async function receiverWithDuplicateTriple(
+  ctx: RestTestContext,
+  stamp: string,
+): Promise<{ netId: string; homeId: string; existingLink: string }> {
+  const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} D` });
+  assert.equal(created.status, 201, created.body);
+  const netId = dataOf(created).id as string;
+  const ndbHome = openNetworkDb(ctx.dataDir, netId);
+  let homeId: string;
+  try {
+    homeId = (
+      ndbHome.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+        id: string;
+      }
+    ).id;
+  } finally {
+    closeNetworkDb(netId);
+  }
+  const ra = await createThoughtIn(ctx, netId, homeId, `${stamp} A`);
+  const rb = await createThoughtIn(ctx, netId, homeId, `${stamp} B`);
+  const linkProperty = await call(ctx, 'POST', `/networks/${netId}/properties`, {
+    name: `${stamp} связан с`,
+    value_type: 'link',
+    name_forward: `${stamp} связан с`,
+    name_reverse: `${stamp} связаны`,
+  });
+  assert.equal(linkProperty.status, 201, linkProperty.body);
+  const linkTypeId = (dataOf(linkProperty).config as Json).link_type_id as string;
+  const link = await call(ctx, 'POST', `/networks/${netId}/thoughts/batch`, {
+    ids: [ra],
+    op: 'link_parents',
+    args: { parent_ids: [rb], link_type_id: linkTypeId },
+  });
+  assert.equal(link.status, 200, link.body);
+  const ndb = openNetworkDb(ctx.dataDir, netId);
+  try {
+    const row = ndb
+      .prepare('SELECT id FROM links_v WHERE type_id = ? LIMIT 1')
+      .get(linkTypeId) as { id: string } | undefined;
+    assert.ok(row !== undefined, 'ребро-дубль создано');
+    return { netId, homeId, existingLink: row.id };
+  } finally {
+    closeNetworkDb(netId);
+  }
+}
+
+/**
  * Источник для порядка публикации: типизированное ребро A→B и публикация,
  * в локальном порядке которой узел — само ребро.
  */
@@ -836,6 +888,32 @@ describe(
           closeNetworkDb(receiver.netId);
         }
         assert.equal(summary.publication_order_skipped, 1, 'пропуск порядка посчитан');
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('дубль тройки ребра: потеря данных владельца-связи не тихая — счётчик', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `DUP ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const { archive } = await buildCollisionSource(ctx, stamp);
+        const receiver = await receiverWithDuplicateTriple(ctx, stamp);
+        netB = receiver.netId;
+
+        const summary = await importIntoNetwork(ctx, receiver.netId, receiver.homeId, archive);
+        assert.equal(summary.link_duplicates, 1, 'дубль тройки посчитан');
+
+        // Привязки к существующему ребру не делаются (политика импорта —
+        // вопрос заказчику), но потеря видна по счётчику и журналу.
+        const comments = await commentsOf(ctx, receiver.netId, 'links', receiver.existingLink);
+        assert.equal(comments.length, 0);
+        const values = await linkPropertyValues(ctx, receiver.netId, receiver.existingLink);
+        assert.equal(values.length, 0);
+        const attachments = await attachmentsOf(ctx, receiver.netId, receiver.existingLink);
+        assert.equal(attachments.length, 0);
       } finally {
         if (netB !== null) closeNetworkDb(netB);
         await closeRestContext(ctx);
