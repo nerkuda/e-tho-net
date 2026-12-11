@@ -22,12 +22,15 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Writable } from 'node:stream';
 import { describe, it } from 'node:test';
 
-import type { Comment } from '@etn/shared';
+import type { Comment, PropertyValue } from '@etn/shared';
+import pino from 'pino';
 
-import { readManifestFromBuffer } from '../src/domain/import-service.js';
-import { logger } from '../src/logger.js';
+import { importFromEtnx, readManifestFromBuffer } from '../src/domain/import-service.js';
+import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
+import { logger, type Logger } from '../src/logger.js';
 import {
   authHeaders,
   buildRestContext,
@@ -169,6 +172,81 @@ async function exportRest(
   return { archive, manifest };
 }
 
+/** Свежая сеть через продуктовый REST и импорт архива продуктовым маршрутом. */
+async function importIntoFreshNetwork(
+  ctx: RestTestContext,
+  archive: Buffer,
+  stamp: string,
+): Promise<{ netId: string; homeId: string; summary: Json }> {
+  const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} B` });
+  assert.equal(created.status, 201, created.body);
+  const netId = dataOf(created).id as string;
+  // Читаем HOME и сразу закрываем соединение: иначе, если import/commit
+  // упадёт, утёкший handle сети B залочит `data.db` и `closeRestContext`
+  // упадёт на rimraf с EBUSY, замаскировав настоящую ошибку импорта.
+  const ndbB = openNetworkDb(ctx.dataDir, netId);
+  let homeId: string;
+  try {
+    homeId = (
+      ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as { id: string }
+    ).id;
+  } finally {
+    closeNetworkDb(netId);
+  }
+  const summary = await importIntoNetwork(ctx, netId, homeId, archive);
+  return { netId, homeId, summary };
+}
+
+/** Повторный импорт того же архива в уже существующую сеть. */
+async function importIntoNetwork(
+  ctx: RestTestContext,
+  netId: string,
+  homeId: string,
+  archive: Buffer,
+): Promise<Json> {
+  const commit = await call(ctx, 'POST', `/networks/${netId}/import/commit`, {
+    archive_b64: archive.toString('base64'),
+    parent_thought_id: homeId,
+  });
+  assert.equal(commit.status, 200, commit.body);
+  return dataOf(commit);
+}
+
+/** Комментарии владельца через REST (мысль или связь). */
+async function commentsOf(
+  ctx: RestTestContext,
+  netId: string,
+  ownerKind: 'thoughts' | 'links',
+  ownerId: string,
+): Promise<Comment[]> {
+  const res = await call(ctx, 'GET', `/networks/${netId}/${ownerKind}/${ownerId}/comments`);
+  assert.equal(res.status, 200, res.body);
+  return (res.json.data as Comment[] | undefined) ?? [];
+}
+
+/** Значения свойств владельца-связи через REST. */
+async function linkPropertyValues(
+  ctx: RestTestContext,
+  netId: string,
+  linkId: string,
+): Promise<PropertyValue[]> {
+  const res = await call(ctx, 'GET', `/networks/${netId}/links/${linkId}/properties`);
+  assert.equal(res.status, 200, res.body);
+  return (res.json.data as PropertyValue[] | undefined) ?? [];
+}
+
+/** pino-логгер, копящий строки: нужен для проверки предупреждений импорта. */
+function captureLogger(): { log: Logger; lines: string[] } {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _enc, cb): void {
+      lines.push(chunk.toString('utf8'));
+      cb();
+    },
+  });
+  return { log: pino({ level: 'warn' }, stream), lines };
+}
+
 /** Отсортированный набор ключей привязок записи. */
 function targetKeys(comment: Comment): string[] {
   return comment.targets.map((t) => `${t.owner_type}:${t.owner_id}`).sort();
@@ -264,6 +342,170 @@ describe(
         assert.equal(comment.owner_type, 'thought');
         assert.equal(comment.owner_id, c);
         assert.deepEqual(targetKeys(comment), [`link:${l}`, `thought:${c}`]);
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('импорт: постоянный комментарий связи переносится, повтор даёт ровно один', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `LNK ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const a = await createThought(ctx, `${stamp} A`);
+        const b = await createThought(ctx, `${stamp} B`, a);
+        const l = linkBetween(ctx, a, b);
+        const body = `${stamp} постоянный связи`;
+        const created = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/links/${l}/comments`,
+          { kind: 'permanent', body_md: body },
+        );
+        assert.equal(created.status, 201, created.body);
+
+        const { archive } = await exportRest(ctx, [a, b]);
+        const imported = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = imported.netId;
+        const comments = await commentsOf(ctx, imported.netId, 'links', l);
+        const permanents = comments.filter((c) => c.kind === 'permanent');
+        assert.equal(permanents.length, 1, 'у ребра ровно один постоянный комментарий');
+        const permanent = permanents[0];
+        assert.ok(permanent !== undefined);
+        assert.equal(permanent.body_md, body);
+        assert.deepEqual(targetKeys(permanent), [`link:${l}`]);
+
+        // Повторный импорт: запись не плодится, тело обновляется на месте.
+        const summary = await importIntoNetwork(ctx, imported.netId, imported.homeId, archive);
+        assert.equal(summary.permanent_comments_updated, 1);
+        const afterRepeat = await commentsOf(ctx, imported.netId, 'links', l);
+        assert.equal(
+          afterRepeat.filter((c) => c.kind === 'permanent').length,
+          1,
+          'повторный импорт не плодит постоянник связи',
+        );
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('импорт: значение свойства связи переносится и читается у ребра', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `LNK ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const scene = await createLinkWithScalarProperty(ctx, stamp);
+        const { archive } = await exportRest(ctx, [scene.a, scene.b]);
+        const imported = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = imported.netId;
+
+        const values = await linkPropertyValues(ctx, imported.netId, scene.l);
+        const found = values.filter((v) => v.property_name === `${stamp} заметка`);
+        assert.equal(found.length, 1, 'значение свойства связи импортировано');
+        const value = found[0];
+        assert.ok(value !== undefined);
+        assert.equal(value.value, scene.value);
+        assert.equal(value.owner_type, 'link');
+        assert.equal(value.owner_id, scene.l);
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('импорт: хроно с целью-связью видна у ребра, даже если первичная мысль вне среза', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `LNK ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const a = await createThought(ctx, `${stamp} A`);
+        const b = await createThought(ctx, `${stamp} B`, a);
+        const l = linkBetween(ctx, a, b);
+        const c = await createThought(ctx, `${stamp} C`);
+        const title = `${stamp} событие связи`;
+        const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
+          kind: 'chronological',
+          title,
+          body_md: `${stamp} хроно связи`,
+          valid_from: '2025-05-06T07:08:09.000Z',
+          valid_to: '2025-05-06T08:09:10.000Z',
+          use_time: true,
+          targets: [
+            { owner_type: 'thought', owner_id: c },
+            { owner_type: 'link', owner_id: l },
+          ],
+        });
+        assert.equal(chrono.status, 201, chrono.body);
+
+        const { archive } = await exportRest(ctx, [a, b]);
+        const imported = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = imported.netId;
+        const comments = await commentsOf(ctx, imported.netId, 'links', l);
+        const found = comments.filter((x) => x.title === title);
+        assert.equal(found.length, 1, 'запись видна у ребра-цели');
+        const comment = found[0];
+        assert.ok(comment !== undefined);
+        assert.equal(comment.kind, 'chronological');
+        assert.equal(comment.owner_type, 'link');
+        assert.equal(comment.owner_id, l);
+        assert.deepEqual(targetKeys(comment), [`link:${l}`]);
+      } finally {
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('импорт: хроно с первичным владельцем-связью пропускается с предупреждением', async () => {
+      const ctx = await buildRestContext();
+      const stamp = `LNK ${randomUUID().slice(0, 6)}`;
+      let netId: string | null = null;
+      try {
+        const a = await createThought(ctx, `${stamp} A`);
+        const b = await createThought(ctx, `${stamp} B`, a);
+        const l = linkBetween(ctx, a, b);
+        const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
+          kind: 'chronological',
+          title: `${stamp} события ребра`,
+          body_md: `${stamp} хроно ребра`,
+          valid_from: '2025-06-07T08:09:10.000Z',
+          use_time: true,
+          targets: [{ owner_type: 'link', owner_id: l }],
+        });
+        assert.equal(chrono.status, 201, chrono.body);
+        const { archive } = await exportRest(ctx, [a, b]);
+
+        const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} C` });
+        assert.equal(created.status, 201, created.body);
+        netId = dataOf(created).id as string;
+        const ndbB = openNetworkDb(ctx.dataDir, netId);
+        const captured = captureLogger();
+        try {
+          const homeId = (
+            ndbB.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+              id: string;
+            }
+          ).id;
+          const result = await importFromEtnx(
+            ndbB,
+            archive,
+            { actorUserId: ctx.adminId, parentThoughtId: homeId },
+            captured.log,
+          );
+          assert.equal(result.chronological_comments_added, 0);
+          const row = ndbB
+            .prepare(
+              "SELECT COUNT(*) AS n FROM comments_v WHERE owner_type = 'link' AND owner_id = ?",
+            )
+            .get(l) as { n: number };
+          assert.equal(row.n, 0, 'хроно ребра не создана');
+          assert.ok(
+            captured.lines.join('').includes('link primary owner'),
+            'пропуск отмечен предупреждением в журнале',
+          );
+        } finally {
+          closeNetworkDb(netId);
+        }
       } finally {
         await closeRestContext(ctx);
       }

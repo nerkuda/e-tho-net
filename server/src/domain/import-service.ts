@@ -1049,13 +1049,22 @@ function insertLink(ndb: NetworkDb, row: Link, actorUserId: string): string | nu
   return result.changes > 0 ? row.id : null;
 }
 
+/**
+ * Записать комментарий манифеста под фактического первичного владельца.
+ *
+ * Владелец может быть мыслью или связью (ошибка 9be614c4): `owner_type` —
+ * параметр, а не константа. Возвращается фактический id записи: у постоянного
+ * комментария при совпадении владельца с существующим в приёмнике id записи
+ * может отличаться от манифестного, и все привязки обязаны лечь на живой id.
+ * `null` — запись не создана (id манифеста занят чужой записью).
+ */
 function insertComment(
   ndb: NetworkDb,
   c: Comment,
-  resolvedOwnerId: string,
+  primary: CommentTarget,
   actorUserId: string,
   now: string,
-): 'created' | 'updated' {
+): { action: 'created' | 'updated'; id: string } | null {
   // 0.10.1: архив несёт полные UTC-инстансы, но старые/внешние .etnx могут
   // содержать «голую дату» или пустое окончание хронологической — приводим
   // их к конвенции записи, иначе импорт нарушил бы инвариант хранилища.
@@ -1080,9 +1089,9 @@ function insertComment(
     // `pk` — суррогатный INTEGER PRIMARY KEY физической строки.
     const existing = ndb
       .prepare(
-        "SELECT pk FROM comments_v WHERE owner_type = 'thought' AND owner_id = ? AND kind = 'permanent'",
+        "SELECT pk, id FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
       )
-      .get(resolvedOwnerId) as { pk: number } | undefined;
+      .get(primary.owner_type, primary.owner_id) as { pk: number; id: string } | undefined;
     if (existing !== undefined) {
       // layers:physical-write — импорт применяет строки снапшота по id во всех слоях
       ndb
@@ -1092,20 +1101,21 @@ function insertComment(
         )
         .run(c.title, c.body_md, c.body_html, useTime, now, actorUserId, Date.parse(now), existing.pk);
       // Проекция задач (0.16.1): импорт мог изменить строки `- [ ]`.
-      queueTaskReparse(ndb, c.id);
-      return 'updated';
+      queueTaskReparse(ndb, existing.id);
+      return { action: 'updated', id: existing.id };
     }
-    ndb
+    const permanentInsert = ndb
       .prepare(
         `INSERT OR IGNORE INTO comments (
            id, owner_type, owner_id, kind, title, body_md, body_html,
            valid_from, valid_to, use_time, version, created_at, created_by,
            updated_at, updated_by, created_at_ms, updated_at_ms
-         ) VALUES (?, 'thought', ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         c.id,
-        resolvedOwnerId,
+        primary.owner_type,
+        primary.owner_id,
         c.title,
         c.body_md,
         c.body_html,
@@ -1121,10 +1131,22 @@ function insertComment(
         createdMs,
         updatedMs,
       );
+    // `INSERT OR IGNORE` мог не вставить строку (id манифеста занят чужой
+    // записью): привязки обязаны адресовать фактический постоянник владельца
+    // (ошибка 9be614c4), иначе уехали бы к чужой записи.
+    const insertedRow = ndb
+      .prepare(
+        "SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent'",
+      )
+      .get(primary.owner_type, primary.owner_id) as { id: string } | undefined;
+    if (insertedRow === undefined) return null;
     // Проекция задач (0.16.1): тело импортированного комментария разбирается
     // хуком записи после коммита.
-    queueTaskReparse(ndb, c.id);
-    return 'created';
+    queueTaskReparse(ndb, insertedRow.id);
+    return {
+      action: permanentInsert.changes > 0 ? 'created' : 'updated',
+      id: insertedRow.id,
+    };
   }
   // Chronological — INSERT OR IGNORE so re-importing the same archive is a
   // no-op for chronology rows (the spec says we add without duplicate checks
@@ -1135,11 +1157,12 @@ function insertComment(
          id, owner_type, owner_id, kind, title, body_md, body_html,
          valid_from, valid_to, use_time, version, created_at, created_by,
          updated_at, updated_by, created_at_ms, updated_at_ms
-       ) VALUES (?, 'thought', ?, 'chronological', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, 'chronological', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       c.id,
-      resolvedOwnerId,
+      primary.owner_type,
+      primary.owner_id,
       c.title,
       c.body_md,
       c.body_html,
@@ -1156,7 +1179,7 @@ function insertComment(
       updatedMs,
     );
   queueTaskReparse(ndb, c.id);
-  return result.changes > 0 ? 'created' : 'updated';
+  return { action: result.changes > 0 ? 'created' : 'updated', id: c.id };
 }
 
 /**
@@ -1464,16 +1487,17 @@ function insertCommentTarget(
  * Резолв привязок записи манифеста в сети-приёмнике (ошибка 07f44e0b).
  *
  * Мысли адресуются по `thoughtIdRemap` (импорт выдаёт им новые id); связи —
- * по фактическому наличию ребра в приёмнике (id ребра при импорте сохраняется).
- * Первичная привязка идёт первой: если она не резолвится (её мысль вне среза),
- * первичной становится первая резолвнувшаяся цель — запись переносится, если
- * резолвится хотя бы одна привязка. Совсем без резолвнувшихся привязок запись
- * пропускается, как раньше.
+ * по `linkIdRemap` (id ребра при импорте сохраняется, но привязка допустима
+ * только к ребру, подтверждённому манифестом, — защита от коллизии id,
+ * ошибка 9be614c4). Первичная привязка идёт первой: если она не резолвится
+ * (её мысль вне среза), первичной становится первая резолвнувшаяся цель —
+ * запись переносится, если резолвится хотя бы одна привязка. Совсем без
+ * резолвнувшихся привязок запись пропускается, как раньше.
  */
 function resolveCommentTargets(
-  ndb: NetworkDb,
   c: Comment,
   thoughtIdRemap: ReadonlyMap<string, string>,
+  linkIdRemap: ReadonlyMap<string, string>,
 ): CommentTarget[] {
   const key = (t: CommentTarget): string => `${t.owner_type}:${t.owner_id}`;
   const primary: CommentTarget = { owner_type: c.owner_type, owner_id: c.owner_id };
@@ -1492,18 +1516,11 @@ function resolveCommentTargets(
     const ownerId =
       t.owner_type === 'thought'
         ? thoughtIdRemap.get(t.owner_id)
-        : hasLiveLink(ndb, t.owner_id)
-          ? t.owner_id
-          : undefined;
+        : linkIdRemap.get(t.owner_id);
     if (ownerId === undefined) continue;
     resolved.push({ owner_type: t.owner_type, owner_id: ownerId });
   }
   return resolved;
-}
-
-/** Есть ли ребро с таким id в контексте слоя соединения. */
-function hasLiveLink(ndb: NetworkDb, linkId: string): boolean {
-  return ndb.prepare('SELECT 1 FROM links_v WHERE id = ? LIMIT 1').get(linkId) !== undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -2134,6 +2151,8 @@ export function applyManifest(
     }
 
     // 6. Links --------------------------------------------------------------
+    /** Манифестный id ребра → живой id ребра-приёмника (id сохраняется). */
+    const linkIdRemap = new Map<string, string>();
     for (const l of manifest.links) {
       const sourceId = thoughtIdRemap.get(l.source_id);
       const targetId = thoughtIdRemap.get(l.target_id);
@@ -2146,8 +2165,13 @@ export function applyManifest(
         opts.actorUserId,
       );
       if (insertedId !== null) {
+        linkIdRemap.set(l.id, insertedId);
         createdLinkIds.push(insertedId);
         summary.links_created += 1;
+      } else if (linkRowExists(ndb, l.id)) {
+        // Повторный импорт: ребро уже в приёмнике — данные владельца-связи
+        // (комментарии, значения, вложения) адресуются ему же.
+        linkIdRemap.set(l.id, l.id);
       }
     }
 
@@ -2155,10 +2179,11 @@ export function applyManifest(
     // Запись манифеста переносится ОДИН раз со всеми привязками (ошибка
     // 07f44e0b): старый экспорт дублировал её по разу на владельца, новый —
     // один раз; Set защищает оба случая. Первичный владелец — первая
-    // резолвнувшаяся привязка-мысль (если первичная мысль вне среза,
-    // запись всё равно переносится), связи добавляются целями
-    // `comment_targets` — id ребра при импорте сохраняется.
+    // резолвнувшаяся привязка: у среза первичная мысль может быть вне его,
+    // тогда первичной становится другая цель — в том числе ребро. Владелец
+    // записи может быть и связью (ошибка 9be614c4).
     let skippedChrono = 0;
+    let skippedLinkPrimaryChrono = 0;
     const importedCommentIds = new Set<string>();
     for (const c of manifest.comments) {
       if (c.kind === 'chronological' && !includeChronology) {
@@ -2166,22 +2191,34 @@ export function applyManifest(
         continue;
       }
       if (importedCommentIds.has(c.id)) continue;
-      const targets = resolveCommentTargets(ndb, c, thoughtIdRemap);
-      // У постоянного комментария ровно одна привязка (колонки comments);
-      // записи без резолвнувшейся мысли-владельца пропускаются, как раньше
-      // (комментарии связей экспорт пока не выгружает — находка вне объёма).
-      const primary = targets.find((t) => t.owner_type === 'thought');
+      // Хронология с первичным владельцем-связью до решения заказчика не
+      // переносится (9be614c4): в спецификации хронология связей упразднена,
+      // хотя продукт такие записи ещё создаёт. Экспорт их несёт — импорт
+      // пропускает с предупреждением.
+      if (c.kind === 'chronological' && c.owner_type === 'link') {
+        skippedLinkPrimaryChrono += 1;
+        continue;
+      }
+      const targets = resolveCommentTargets(c, thoughtIdRemap, linkIdRemap);
+      // Постоянник без резолвнувшегося владельца пропускается, как раньше.
+      // Хронологию предпочитаем вести от мысли: если в срезе уцелела хоть одна
+      // мысль-владелец, она и становится первичной; связь — последний резерв
+      // (иначе зависимость от порядка целей делала бы первичной то мысль, то
+      // ребро). Это сохраняет поведение 07f44e0b и не создаёт хронологию
+      // связи без нужды.
+      const primary = targets.find((t) => t.owner_type === 'thought') ?? targets[0];
       if (primary === undefined) continue;
+      const inserted = insertComment(ndb, c, primary, opts.actorUserId, now);
+      if (inserted === null) continue;
       importedCommentIds.add(c.id);
-      const action = insertComment(ndb, c, primary.owner_id, opts.actorUserId, now);
       // Полный набор привязок — в comment_targets, чтобы запись была видна
-      // в списке каждого владельца (L20).
+      // в списке каждого владельца (L20); адрес — фактический id записи.
       const owners = c.kind === 'permanent' ? [primary] : targets;
-      for (const t of owners) insertCommentTarget(ndb, c.id, t.owner_type, t.owner_id);
+      for (const t of owners) insertCommentTarget(ndb, inserted.id, t.owner_type, t.owner_id);
       if (c.kind === 'permanent') {
-        if (action === 'updated') {
+        if (inserted.action === 'updated') {
           summary.permanent_comments_updated += 1;
-          updatedCommentIds.push(c.id);
+          updatedCommentIds.push(inserted.id);
         }
       } else {
         summary.chronological_comments_added += 1;
@@ -2189,6 +2226,12 @@ export function applyManifest(
     }
     if (skippedChrono > 0) {
       logger.info({ skippedChrono }, 'import: skipped chronological comments (user opted out)');
+    }
+    if (skippedLinkPrimaryChrono > 0) {
+      logger.warn(
+        { skipped: skippedLinkPrimaryChrono },
+        'import: skipped chronological comments with link primary owner (link chronology abolished)',
+      );
     }
     if (manifest.comment_targets.length > 0) {
       logger.info(
@@ -2207,12 +2250,13 @@ export function applyManifest(
       const resolvedOwnerId =
         pv.owner_type === 'thought'
           ? thoughtIdRemap.get(pv.owner_id)
-          : undefined; // link-typed values are not yet rewritten (no link remap table)
+          : linkIdRemap.get(pv.owner_id);
       if (resolvedOwnerId === undefined) continue;
       // Легаси `thought_ref`-значение (архив до 0.8.1): свойство уже
       // сконвертировано в свойство-связь — материализуем ребро (зеркало
-      // миграции 040). Нерезолвнутые цели молча пропускаются.
-      if (legacyRefProps.has(pv.property_id)) {
+      // миграции 040). Нерезолвнутые цели молча пропускаются. Ветка касается
+      // только владельца-мысли: `thought_ref` жил на мыслях.
+      if (legacyRefProps.has(pv.property_id) && pv.owner_type === 'thought') {
         const linkTypeId = readLinkPropertyTypeId(ndb, resolvedPropertyId);
         if (linkTypeId === null) continue;
         const targets = Array.isArray(pv.value)
@@ -2320,16 +2364,16 @@ export function applyManifest(
         const a = normaliseAttachmentDefaults(raw, opts.actorUserId, now);
         // Владелец вложения: мысль резолвится через remap импорта; публикация
         // (строка-вложение-обложка, owner_type='publication') сохраняет свой id
-        // и должна быть импортирована этим же архивом; у связи (889f43a8) id
-        // ребра при импорте сохраняется (`insertLink`), поэтому ремап не нужен —
-        // владение ставится только на существующее ребро приёмника.
+        // и должна быть импортирована этим же архивом; связь адресуется только
+        // ребром, подтверждённым манифестом (`linkIdRemap`), — иначе данные
+        // привязались бы к чужому ребру с тем же id (ошибка 9be614c4).
         const resolvedOwnerId =
           a.owner_type === 'publication' && importedPublicationIds.has(a.owner_id)
             ? a.owner_id
             : a.owner_type === 'thought'
               ? thoughtIdRemap.get(a.owner_id)
-              : a.owner_type === 'link' && linkRowExists(ndb, a.owner_id)
-                ? a.owner_id
+              : a.owner_type === 'link'
+                ? linkIdRemap.get(a.owner_id)
                 : undefined;
         if (resolvedOwnerId === undefined) continue;
         // Идемпотентность повторного импорта: при уже существующей строке
