@@ -435,8 +435,8 @@ function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean
       `INSERT OR IGNORE INTO thought_types (
          id, name, name_key, parent_id, icon, icon_kind, icon_color, fg_color, bg_color, font_bold, font_italic,
          font_underline, font_strike, description, comment_template_md, version,
-         created_at, updated_at, created_by
-       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -458,6 +458,11 @@ function insertThoughtType(ndb: NetworkDb, row: ThoughtType): { created: boolean
       row.created_at,
       row.updated_at,
       row.created_by,
+      // Аудит-поля типа — из манифеста (ошибка 28be05e9): DTO объявляет
+      // «сервер всегда возвращает», а без записи оставались '' и 0.
+      row.updated_by ?? row.created_by,
+      manifestMomentMs(row.created_at_ms, row.created_at),
+      manifestMomentMs(row.updated_at_ms, row.updated_at),
     );
   return { created: result.changes > 0 };
 }
@@ -473,8 +478,9 @@ function insertLinkType(ndb: NetworkDb, row: LinkType): { created: boolean } {
       `INSERT OR IGNORE INTO link_types (
          id, name_forward, name_forward_key, name_reverse, name_reverse_key,
          parent_id, color, style, width, style_set, width_set, description,
-         version, created_at, updated_at, created_by
-       ) VALUES (?, ?, type_name_key(?), ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         version, created_at, updated_at, created_by, updated_by,
+         created_at_ms, updated_at_ms
+       ) VALUES (?, ?, type_name_key(?), ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -493,6 +499,10 @@ function insertLinkType(ndb: NetworkDb, row: LinkType): { created: boolean } {
       row.created_at,
       row.updated_at,
       row.created_by,
+      // Аудит-поля типа связи — из манифеста (ошибка 28be05e9), как у типа мысли.
+      row.updated_by ?? row.created_by,
+      manifestMomentMs(row.created_at_ms, row.created_at),
+      manifestMomentMs(row.updated_at_ms, row.updated_at),
     );
   return { created: result.changes > 0 };
 }
