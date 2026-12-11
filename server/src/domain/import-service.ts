@@ -1022,6 +1022,11 @@ function insertComment(
       ? null
       : (normaliseInstant(c.valid_to, 'valid_to', 'end') ?? validFrom);
   const useTime = c.use_time === true ? 1 : 0;
+  // Метки ms — контракт DTO `Comment` («сервер всегда возвращает»): без них
+  // комментарий после импорта показывал 1970 год. Архивы без ms восстанавливаются
+  // из парного ISO (ошибка 28be05e9, как у рёбер/вложений).
+  const createdMs = manifestMomentMs(c.created_at_ms, c.created_at);
+  const updatedMs = manifestMomentMs(c.updated_at_ms, c.updated_at);
   if (c.kind === 'permanent') {
     // Ветка `permanent_comments_updated`. Строка выбирается из `comments_v` —
     // это редакция, видимая в контексте слоя соединения (обычно основа), — и
@@ -1040,9 +1045,9 @@ function insertComment(
       ndb
         .prepare(
           `UPDATE comments SET title = ?, body_md = ?, body_html = ?, use_time = ?, version = version + 1,
-             updated_at = ?, updated_by = ? WHERE pk = ?`,
+             updated_at = ?, updated_by = ?, updated_at_ms = ? WHERE pk = ?`,
         )
-        .run(c.title, c.body_md, c.body_html, useTime, now, actorUserId, existing.pk);
+        .run(c.title, c.body_md, c.body_html, useTime, now, actorUserId, Date.parse(now), existing.pk);
       // Проекция задач (0.16.1): импорт мог изменить строки `- [ ]`.
       queueTaskReparse(ndb, c.id);
       return 'updated';
@@ -1052,8 +1057,8 @@ function insertComment(
         `INSERT OR IGNORE INTO comments (
            id, owner_type, owner_id, kind, title, body_md, body_html,
            valid_from, valid_to, use_time, version, created_at, created_by,
-           updated_at, updated_by
-         ) VALUES (?, 'thought', ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           updated_at, updated_by, created_at_ms, updated_at_ms
+         ) VALUES (?, 'thought', ?, 'permanent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         c.id,
@@ -1069,6 +1074,8 @@ function insertComment(
         c.created_by,
         c.updated_at,
         actorUserId,
+        createdMs,
+        updatedMs,
       );
     // Проекция задач (0.16.1): тело импортированного комментария разбирается
     // хуком записи после коммита.
@@ -1083,8 +1090,8 @@ function insertComment(
       `INSERT OR IGNORE INTO comments (
          id, owner_type, owner_id, kind, title, body_md, body_html,
          valid_from, valid_to, use_time, version, created_at, created_by,
-         updated_at, updated_by
-       ) VALUES (?, 'thought', ?, 'chronological', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         updated_at, updated_by, created_at_ms, updated_at_ms
+       ) VALUES (?, 'thought', ?, 'chronological', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       c.id,
@@ -1100,6 +1107,8 @@ function insertComment(
       c.created_by,
       c.updated_at,
       actorUserId,
+      createdMs,
+      updatedMs,
     );
   queueTaskReparse(ndb, c.id);
   return result.changes > 0 ? 'created' : 'updated';
