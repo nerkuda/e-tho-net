@@ -24,6 +24,7 @@ import { describe, it } from 'node:test';
 import { exportToEtnx } from '../src/domain/export-service.js';
 import { readManifestFromBuffer } from '../src/domain/import-service.js';
 import { listAttachments } from '../src/domain/attachment-service.js';
+import { getThought } from '../src/domain/thought-service.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger } from '../src/logger.js';
 import {
@@ -38,7 +39,7 @@ type Json = Record<string, unknown>;
 
 async function call(
   ctx: RestTestContext,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   url: string,
   payload?: unknown,
 ): Promise<{ status: number; body: string; json: Json }> {
@@ -266,6 +267,81 @@ describe(
         const t2Atts = listAttachments(ndbB, 'thought', t2B);
         assert.deepEqual(t1Atts.map((a) => a.id), [attId], 'первый владелец видит вложение');
         assert.deepEqual(t2Atts.map((a) => a.id), [attId], 'второй владелец видит то же вложение');
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('иконка-вложение мысли переживает импорт доменным чтением и REST (6da6de72)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-att-icon-${randomUUID()}.etnx`);
+      const stamp = `ICO ${randomUUID().slice(0, 6)}`;
+      // Минимальный «PNG»: содержимое не валидируется, важен mime image/png.
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+      const dataUrl = `data:image/png;base64,${png.toString('base64')}`;
+      let netB: string | null = null;
+      try {
+        const tId = await createThought(ctx, `${stamp} мысль с иконкой`);
+        const iconAtt = await call(
+          ctx,
+          'POST',
+          `/networks/${ctx.networkId}/thoughts/${tId}/attachments/file`,
+          { title: `${stamp} картинка`, mime_type: 'image/png', data_base64: png.toString('base64') },
+        );
+        assert.equal(iconAtt.status, 201, iconAtt.body);
+        const attId = dataOf(iconAtt).id as string;
+        const patch = await call(ctx, 'PATCH', `/networks/${ctx.networkId}/thoughts/${tId}`, {
+          icon: dataUrl,
+          icon_kind: 'image',
+          icon_attachment_id: attId,
+        });
+        assert.equal(patch.status, 200, patch.body);
+
+        const { archive, manifest } = await exportSlice(ctx, [ctx.homeId, tId], outPath);
+        const manifestThought = manifest.thoughts.find((t) => t.id === tId);
+        assert.ok(manifestThought, 'мысль в манифесте');
+        assert.equal(manifestThought.icon_attachment_id, attId, 'манифест несёт иконку-вложение');
+        assert.equal(manifestThought.icon_kind, 'image');
+        assert.equal(manifestThought.icon, dataUrl);
+
+        const { netId } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const importedRow = ndbB
+          .prepare('SELECT id FROM thoughts_v WHERE title = ? LIMIT 1')
+          .get(`${stamp} мысль с иконкой`) as { id: string } | undefined;
+        assert.ok(importedRow, 'мысль импортирована');
+        const importedId = importedRow.id;
+
+        const thought = getThought(ndbB, importedId);
+        assert.ok(thought !== null);
+        assert.equal(thought.icon_kind, 'image', 'вид иконки перенесён');
+        assert.equal(thought.icon_attachment_id, attId, 'иконка-вложение перенесена');
+        assert.equal(thought.icon, dataUrl, 'превью иконки перенесено');
+        assert.deepEqual(
+          listAttachments(ndbB, 'thought', importedId).map((a) => a.id),
+          [attId],
+          'вложение-иконка видно у мысли',
+        );
+
+        // Путь клиента: иконка читается из карточки мысли и по REST за байтами.
+        const restThought = await call(ctx, 'GET', `/networks/${netB}/thoughts/${importedId}`);
+        assert.equal(restThought.status, 200, restThought.body);
+        const card = dataOf(restThought);
+        assert.equal(card.icon_attachment_id, attId, 'REST-карточка отдаёт иконку-вложение');
+        assert.equal(card.icon_kind, 'image');
+        // Байты картинки клиент берёт по пути серверной копии (etnimg → raw).
+        const iconRow = listAttachments(ndbB, 'thought', importedId).find((a) => a.id === attId);
+        assert.ok(iconRow?.file_path, 'серверная копия иконки на месте');
+        const raw = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${netB}/attachments/raw?path=${encodeURIComponent(iconRow.file_path)}`,
+          headers: authHeaders(ctx),
+        });
+        assert.equal(raw.statusCode, 200, raw.body);
+        assert.deepEqual(raw.rawPayload, png, 'байты иконки читаются REST-ом');
       } finally {
         rmSync(outPath, { force: true });
         if (netB !== null) closeNetworkDb(netB);
