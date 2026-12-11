@@ -705,13 +705,21 @@ function insertProperty(
   if (prop.value_type === 'thought_ref') legacyRefProps.add(prop.id);
   prop = effective;
   const configJson = prop.config === null ? null : JSON.stringify(prop.config);
+  // Аудит-поля реестра — из манифеста, авторство — актор импорта (ошибка
+  // 28be05e9): требование 55010a4c переписывает авторство на текущего
+  // пользователя целевой сети, исходный автор остаётся только в манифесте;
+  // время и метки сохраняются, как у остальных сущностей снапшота.
+  const rawProp = prop as Partial<Pick<EtnxManifestProperty, 'created_at' | 'updated_at'>>;
+  const createdAt = rawProp.created_at ?? now;
+  const updatedAt = rawProp.updated_at ?? createdAt;
   // First insert with the manifest id; on `name_key` collision, an existing
   // row wins and the INSERT is a no-op.
   ndb
     .prepare(
       `INSERT OR IGNORE INTO properties (
-         id, name, name_key, value_type, config, description, created_at, updated_at
-       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?)`,
+         id, name, name_key, value_type, config, description,
+         created_at, updated_at, created_by, updated_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, type_name_key(?), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       prop.id,
@@ -720,8 +728,12 @@ function insertProperty(
       prop.value_type,
       configJson,
       prop.description,
-      now,
-      now,
+      createdAt,
+      updatedAt,
+      actorUserId,
+      actorUserId,
+      manifestMomentMs(prop.created_at_ms, createdAt),
+      manifestMomentMs(prop.updated_at_ms, updatedAt),
     );
   // Resolve the surviving registry id by name — the lookup is what makes the
   // import resilient to id collisions and to pre-merge duplicates.
