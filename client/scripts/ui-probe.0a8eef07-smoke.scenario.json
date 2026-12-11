@@ -58,7 +58,7 @@
     {
       "name": "graph-model-ready",
       "timeout": 30000,
-      "waitFor": "document.querySelectorAll('.mini-node').length === 702 && document.querySelectorAll('.mini-graph-edge').length === 701 && document.querySelectorAll('.mini-ball').length === 1"
+      "waitFor": "document.querySelectorAll('.mini-node').length === 702 && document.querySelectorAll('.mini-graph-edge').length === 701 && document.querySelectorAll('.mini-ball').length === 1 && document.querySelectorAll('.mini-graph-ball-edge').length === 1"
     },
     {
       "name": "open-time",
@@ -83,7 +83,7 @@
       "name": "graph-counts",
       "probe": {
         "name": "counts",
-        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, center: document.querySelectorAll('.mini-node-center').length, clouds: document.querySelectorAll('.mini-node-cloud').length, edges: document.querySelectorAll('.mini-graph-edge').length, arrows: document.querySelectorAll('.mini-graph-edge-arrow').length, labels: document.querySelectorAll('.mini-graph-edge-label').length, balls: document.querySelectorAll('.mini-ball').length, ballPressed: document.querySelector('.mini-graph-ball')?.getAttribute('aria-pressed'), ballBadges: document.querySelectorAll('.mini-graph-ball-count').length })"
+        "expression": "({ nodes: document.querySelectorAll('.mini-node').length, center: document.querySelectorAll('.mini-node-center').length, clouds: document.querySelectorAll('.mini-node-cloud').length, edges: document.querySelectorAll('.mini-graph-edge').length, arrows: document.querySelectorAll('.mini-graph-edge-arrow').length, labels: document.querySelectorAll('.mini-graph-edge-label').length, balls: document.querySelectorAll('.mini-ball').length, ballEdges: document.querySelectorAll('.mini-graph-ball-edge').length, ballPressed: document.querySelector('.mini-graph-ball')?.getAttribute('aria-pressed'), ballBadges: document.querySelectorAll('.mini-graph-ball-count').length })"
       },
       "expect": {
         "nodes": 702,
@@ -93,6 +93,7 @@
         "arrows": 701,
         "labels": 0,
         "balls": 1,
+        "ballEdges": 1,
         "ballPressed": "false",
         "ballBadges": 1
       }

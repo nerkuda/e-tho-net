@@ -393,6 +393,11 @@
   stroke-width: 3px;
   stroke-linejoin: round;
 }
+/* Круг 4: наведение на прямую линию подсвечивает её подпись тем же акцентом,
+   что и линию со стрелкой (`mini-graph.ts`). */
+.mini-graph-edge-label.hovered {
+  fill: var(--accent);
+}
 /* Прозрачная толстая линия — зона наведения для tooltip/подсветки. */
 .mini-graph-edge-hit {
   stroke: transparent;

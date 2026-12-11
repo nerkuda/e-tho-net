@@ -34,7 +34,7 @@ import { LINK_STYLE_DEFAULTS, resolveLinkTypeVisual } from '../lib/type-tree.js'
 
 // Геометрия полос рёбер живёт в чистой раскладке T2 (задача 0a8eef07);
 // реэкспорт сохраняет адреса прежних потребителей и тестов модели.
-export { EDGE_LANE_GAP, assignEdgeLanes, shiftEdgeByLane } from './mini-graph-layout.js';
+export { EDGE_LANE_GAP, assignParallelLanes, shiftEdgeByLane } from './mini-graph-layout.js';
 
 /**
  * Слово вместо имени типа связи, когда тип не задан (п.3 задачи).
@@ -374,6 +374,17 @@ export interface MiniGraphModel {
   lines: MiniGraphLine[];
   /** Ключи существующих свёрнутых шариков (эхо входа, пересечённое с моделью). */
   collapsedKeys: string[];
+  /**
+   * Уникальные ВИДИМЫЕ мысли (круг 4): у мысли есть прямая связь с центром
+   * (структурная или одиночная типизированная) либо раскрыт хотя бы один её
+   * шарик. Ровно один элемент на мысль — сколько бы строк её ни содержали.
+   */
+  visibleThoughtIds: string[];
+  /**
+   * Уникальные мысли, которых не видно по правилам круга 4: прямых связей нет
+   * и все шарики, в которые мысль входит, свёрнуты. Счётчик «Скрыто мыслей».
+   */
+  hiddenThoughtIds: string[];
   /** Все уникальные мысли-соседи модели. */
   thoughtIds: string[];
   stats: GraphStats;
@@ -625,8 +636,12 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
       : draft.labelBase;
   };
 
-  // 6. Свёрнутость: сначала собираем мысли всех развёрнутых групп — они
-  // видимы; свёрнутый шарик «скрывает» только остальные свои мысли (R2).
+  // 6. Видимость и дедупликация (круг 4): у модели одна запись на мысль.
+  // Прямая связь — структурная строка или одиночная типизированная линия —
+  // держит мысль видимой всегда, независимо от свёрнутости её шариков.
+  // Мысль без прямой связи видима, пока раскрыт хотя бы один её шарик.
+  // Свёрнутый шарик «скрывает» только те свои мысли, которые не видны ни
+  // прямой связью, ни другим раскрытым шариком.
   const collapsedInput = input.collapsed ?? new Set<string>();
   const groups: MiniGraphGroup[] = drafts.map((draft) => ({
     key: draft.key,
@@ -644,17 +659,26 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
     trashedLinks: draft.trashedLinks,
     hiddenThoughtIds: [],
   }));
-  const visible = new Set<string>();
+  const directThoughts = new Set<string>();
+  const expandedThoughts = new Set<string>();
+  const allThoughts = new Set<string>();
   for (const group of groups) {
-    if (group.collapsed) continue;
-    for (const id of group.thoughtIds) visible.add(id);
+    for (const id of group.thoughtIds) allThoughts.add(id);
+    if (group.kind === 'ball') {
+      if (!group.collapsed) {
+        for (const id of group.thoughtIds) expandedThoughts.add(id);
+      }
+      continue;
+    }
+    for (const id of group.thoughtIds) directThoughts.add(id);
   }
-  const hiddenUnion = new Set<string>();
+  const visible = new Set<string>(directThoughts);
+  for (const id of expandedThoughts) visible.add(id);
   for (const group of groups) {
     if (!group.collapsed) continue;
     group.hiddenThoughtIds = group.thoughtIds.filter((id) => !visible.has(id));
-    for (const id of group.hiddenThoughtIds) hiddenUnion.add(id);
   }
+  const hiddenThoughtIds = [...allThoughts].filter((id) => !visible.has(id));
 
   // 7. Одиночные линии: каждое ребро вне шарика — отдельная линия. У
   // структурных подписи нет, у одиночной строки/fallback — имя стороны
@@ -708,8 +732,10 @@ export function buildMiniGraphModel(input: MiniGraphInput): MiniGraphModel {
     structural: groups.filter((group) => group.kind === 'structural'),
     lines,
     collapsedKeys: groups.filter((group) => group.collapsed).map((group) => group.key),
+    visibleThoughtIds: [...visible],
+    hiddenThoughtIds,
     thoughtIds: [...neighbourIds],
-    stats: { neighbours: neighbourIds.size, hiddenThoughts: hiddenUnion.size },
+    stats: { neighbours: neighbourIds.size, hiddenThoughts: hiddenThoughtIds.length },
     coverage: {
       total: incident.length,
       placed,
@@ -731,13 +757,14 @@ export function ballBadgeCount(group: MiniGraphGroup): number {
 }
 
 /**
- * Ребро-узел «центр ↔ шарик» свёрнутой группы: направление стрелки
- * детерминировано стороной свойства. `out` — центр → шарик (стрелка на
- * шарике), `in` — шарик → центр (стрелка у центра). `null` — группы-узла нет
- * (шарик развёрнут, строка одиночная или структурная): её рёбра — линии.
+ * Ребро-узел «центр ↔ шарик»: линия видна ВСЕГДА — и у свёрнутого, и у
+ * развёрнутого шарика (круг 4, 11.12.2026). Направление стрелки детерминировано
+ * стороной свойства: `out` — центр → шарик (стрелка на шарике), `in` — шарик →
+ * центр (стрелка у центра). `null` — группы-узла нет (строка одиночная или
+ * структурная): её рёбра — прямые линии.
  */
-export function collapsedBallEdge(group: MiniGraphGroup): { fromCenter: boolean } | null {
-  if (group.kind !== 'ball' || !group.collapsed) return null;
+export function ballCenterEdge(group: MiniGraphGroup): { fromCenter: boolean } | null {
+  if (group.kind !== 'ball') return null;
   return { fromCenter: group.direction === 'out' };
 }
 

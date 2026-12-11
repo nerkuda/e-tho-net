@@ -65,7 +65,7 @@ export interface MiniGraphBallPill {
   diameter?: number;
 }
 
-/** Ребро-узел свёрнутого шарика: ключ группы и направление стрелки. */
+/** Ребро-узел «центр ↔ шарик»: ключ группы и направление стрелки. */
 export interface MiniGraphBallEdgeSpec {
   groupKey: string;
   /** `true` — центр → шарик (сторона `out`), `false` — шарик → центр (`in`). */
@@ -140,11 +140,17 @@ export interface MiniGraphLayoutInput {
   centerId: string;
   /** Группы модели T1 — порядок массива и есть порядок строк карточки. */
   groups: readonly MiniGraphGroup[];
+  /**
+   * Видимые мысли модели (круг 4): прямые связи плюс мысли раскрытых шариков.
+   * Не задано — видимы все мысли групп (совместимость с чистыми тестами).
+   * Скрытая мысль не получает узла и линий.
+   */
+  visible?: ReadonlySet<string>;
   /** Все измеренные пилюли мыслей: центр и соседи (лишние игнорируются). */
   pills: readonly MiniGraphPill[];
   /** Измеренные шарики; отсутствующий шарик оценивается по подписи. */
   balls?: readonly MiniGraphBallPill[];
-  /** Рёбра-узлы свёрнутых шариков (направление решает модель T1). */
+  /** Рёбра-узлы «центр ↔ шарик» — по одному на каждый шарик (направление — от модели). */
   ballEdges?: readonly MiniGraphBallEdgeSpec[];
   /** Размер viewport; без него `fitScale = 1`, `minScale = 0.3`. */
   viewport?: MiniGraphViewport | null;
@@ -223,7 +229,7 @@ export interface MiniGraphLayoutEdge extends MiniGraphEdgeGeometry {
   laneOffset: number;
 }
 
-/** Разложенное ребро-узел «центр ↔ свёрнутый шарик» (T3, доработка 10.12). */
+/** Разложенное ребро-узел «центр ↔ шарик» — видно всегда (T3, круг 4). */
 export interface MiniGraphLayoutBallEdge extends MiniGraphEdgeGeometry {
   /** Ключ ребра — `ball:<ключ группы>`. */
   key: string;
@@ -249,12 +255,10 @@ export interface MiniGraphLayoutResult {
   center: MiniGraphLayoutNode;
   groups: readonly MiniGraphLayoutGroup[];
   /**
-   * Уникальные мысли (первое видимое вхождение) — плоская отрисовка T2:
-   * одна пилюля на мысль, даже если она входит в несколько групп.
+   * Видимые мысли — ровно ОДИН узел на мысль (круг 4): встречные связи и
+   * участие в нескольких свойствах приходят линиями к этой же пилюле.
    */
   nodes: readonly MiniGraphLayoutNode[];
-  /** Все вхождения мыслей по группам (для отрисовки шариков T3). */
-  instances: readonly MiniGraphLayoutNode[];
   /** Шарики-группы на внутреннем кольце. */
   balls: readonly MiniGraphLayoutNode[];
   edges: readonly MiniGraphLayoutEdge[];
@@ -325,41 +329,30 @@ export function miniGraphNodeBounds(node: {
 }
 
 /**
- * Раскладывает рёбра по полосам, чтобы ВСТРЕЧНЫЕ связи одной пары мыслей
- * (A → B и B → A) не рисовались одной линией. Ключ пары — оба id без порядка,
- * поэтому раскладка не зависит от направления связи; одинаково направленные
- * кратные рёбра делят одну полосу (сервер не создаёт дубль живой тройки).
+ * Раскладывает КАЖДОЕ ребро пачки по своей полосе: все прямые связи одной
+ * пары (центр ↔ мысль) идут рядом с постоянным шагом, а не одной линией
+ * (круг 4: «нарисованы рядом, не перекрывая друг друга»). Порядок полос —
+ * порядок входа; одинокая связь остаётся на центральной полосе 0.
  */
-export function assignEdgeLanes(
+export function assignParallelLanes(
   edges: readonly { key: string; sourceId: string; targetId: string }[],
   gap: number = EDGE_LANE_GAP,
 ): Map<string, number> {
-  // пара (без порядка) → направление (source>target) → ключи рёбер
-  const pairs = new Map<string, Map<string, string[]>>();
+  const pairs = new Map<string, string[]>();
   for (const edge of edges) {
     if (edge.sourceId === edge.targetId) continue;
     const pairKey =
       edge.sourceId < edge.targetId
         ? `${edge.sourceId}|${edge.targetId}`
         : `${edge.targetId}|${edge.sourceId}`;
-    let directions = pairs.get(pairKey);
-    if (directions === undefined) {
-      directions = new Map();
-      pairs.set(pairKey, directions);
-    }
-    const directionKey = `${edge.sourceId}>${edge.targetId}`;
-    const keys = directions.get(directionKey);
-    if (keys === undefined) directions.set(directionKey, [edge.key]);
+    const keys = pairs.get(pairKey);
+    if (keys === undefined) pairs.set(pairKey, [edge.key]);
     else keys.push(edge.key);
   }
   const lanes = new Map<string, number>();
-  for (const directions of pairs.values()) {
-    const directionKeys = [...directions.keys()];
-    directionKeys.forEach((directionKey, index) => {
-      // Одно направление — центральная полоса (0): вид графа не меняется.
-      // Встречные — симметрично по обе стороны прямой пары.
-      const offset = (index - (directionKeys.length - 1) / 2) * gap;
-      for (const key of directions.get(directionKey) ?? []) lanes.set(key, offset);
+  for (const keys of pairs.values()) {
+    keys.forEach((key, index) => {
+      lanes.set(key, (index - (keys.length - 1) / 2) * gap);
     });
   }
   return lanes;
@@ -531,29 +524,56 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     manual: false,
   });
 
+  // 0. Видимость и дедупликация (круг 4): у мысли ровно одна пилюля. Сначала
+  //    занимают место прямые группы (одиночные/структурные — их линия идёт от
+  //    центра, пилюля должна стоять в своём секторе), затем раскрытые шарики
+  //    добавляют оставшиеся видимые мысли. Скрытая мысль места не занимает.
+  const visibleIds = input.visible ?? null;
+  const isVisible = (id: string): boolean => visibleIds === null || visibleIds.has(id);
+  const membersByGroup = new Map<string, LayoutMember[]>();
+  const placedThoughts = new Set<string>();
+  const orderedForPlacement: MiniGraphGroup[] = [
+    ...input.groups.filter((group) => group.kind !== 'ball'),
+    ...input.groups.filter((group) => group.kind === 'ball' && !group.collapsed),
+  ];
+  for (const group of orderedForPlacement) {
+    const members: LayoutMember[] = [];
+    for (const thoughtId of group.thoughtIds) {
+      if (placedThoughts.has(thoughtId) || !isVisible(thoughtId)) continue;
+      placedThoughts.add(thoughtId);
+      members.push({
+        thoughtId,
+        pill: pills.get(thoughtId) ?? defaultPill(thoughtId, ''),
+      });
+    }
+    members.sort(compareMembers);
+    membersByGroup.set(group.key, members);
+  }
+  for (const group of input.groups) {
+    if (!membersByGroup.has(group.key)) membersByGroup.set(group.key, []);
+  }
+
   // 1. Единицы веера: шарик — один сектор; одиночная/структурная группа —
   //    отдельный сектор на каждую мысль (структурные не собираются в шарик).
   const units: LayoutUnit[] = [];
   for (const group of input.groups) {
+    const members = membersByGroup.get(group.key) ?? [];
     const ball = group.kind === 'ball' ? ballPill(group, balls) : null;
     if (group.kind === 'ball') {
-      const members = group.collapsed ? [] : sortedMembers(group, pills);
       const content = members.reduce((sum, member) => sum + member.pill.width + options.gap, 0);
       const ballArc = ball === null ? 0 : ballBox(ball).width + options.gap;
       units.push({
         group,
         members,
         hasBall: true,
-        weight: Math.max(
-          options.minSector,
-          group.collapsed ? ballArc : content,
-        ) + options.groupGap,
+        weight:
+          Math.max(options.minSector, members.length === 0 ? ballArc : content) +
+          options.groupGap,
         start: 0,
         end: 0,
       });
       continue;
     }
-    const members = sortedMembers(group, pills);
     if (members.length === 0) {
       units.push({
         group,
@@ -667,8 +687,9 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   const placedMembers: PlacedMember[] = [];
   const groupRadius = new Map<string, number>();
   for (const group of input.groups) {
-    // Свёрнутый шарик скрывает свои мысли: места под них не резервируется.
-    const members = group.collapsed ? [] : sortedMembers(group, pills);
+    // Скрытые мысли (свёрнутые шарики без прямой связи) места не занимают;
+    // видимые в другом свойстве уже стоят своей единственной пилюлей (круг 4).
+    const members = membersByGroup.get(group.key) ?? [];
     if (members.length === 0) continue;
     const span = groupSpans.get(group.key);
     const sectorSpan = span === undefined ? TAU : Math.max(span.span, 1e-9);
@@ -761,12 +782,14 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   //     (её клиренс от центра и соседей уже гарантирован выше).
   resolveBallPositions(ballSpecs, ballRadii, placedMembers, innerRadius);
 
-  // 5. Координаты узлов (ручные позиции — поверх веера).
+  // 5. Координаты узлов (ручные позиции — поверх веера). Каждая видимая мысль
+  //    уже закреплена за одной группой (шаг 0), поэтому массив `nodes` — это и
+  //    есть дедуплицированный набор: одна пилюля на мысль (круг 4).
   const centerManual = manual[input.centerId];
   if (centerManual !== undefined) {
     centerManualApply(center, centerManual);
   }
-  const instances: MiniGraphLayoutNode[] = [];
+  const nodes: MiniGraphLayoutNode[] = [];
   for (const item of placedMembers) {
     const pill = item.member.pill;
     const node = makeNode({
@@ -781,7 +804,7 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
       manual: false,
     });
     applyManual(node, item.groupKey, pill.id, manual, false);
-    instances.push(node);
+    nodes.push(node);
   }
   const ballsPlaced: MiniGraphLayoutNode[] = [];
   for (const spec of ballSpecs.values()) {
@@ -816,21 +839,13 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     outerRadius = Math.max(options.minRadius, options.ballOrbit + options.memberDistance);
   }
 
-  // 5. Плоский набор T2: одна пилюля на мысль — первое видимое вхождение.
-  const uniqueNodes = new Map<string, MiniGraphLayoutNode>();
-  for (const node of instances) {
-    if (!uniqueNodes.has(node.id)) uniqueNodes.set(node.id, node);
-  }
-  const nodes = [...uniqueNodes.values()];
-  // Ребро ведёт к СВОЕМУ экземпляру мысли: одна и та же мысль может стоять в
-  // нескольких секторах (разные свойства), и линия из чужого сектора была бы
-  // неверной (T3).
-  const instanceByGroupThought = new Map(
-    instances.map((node) => [`${node.groupKey}|${node.id}`, node]),
-  );
+  // Одна пилюля на мысль: карта нужна рёбрам, чтобы ЛЮБАЯ линия — прямое
+  // свойство, встречное направление или линия шарика — пришла к этой пилюле
+  // (круг 4: «сколько бы строк её ни содержали, значок один»).
+  const nodeByThought = new Map(nodes.map((node) => [node.id, node]));
 
   // 6. Группы результата: сектор (объединение единиц structural-группы),
-  //    шарик и экземпляры мыслей.
+  //    шарик и мысли, которым группа дала место.
   const groups: MiniGraphLayoutGroup[] = groupOrder.map((key) => {
     const groupUnits = unitsByGroup.get(key) ?? [];
     const first = groupUnits[0];
@@ -844,21 +859,21 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
       ball: ballSpecs.has(key)
         ? (ballsPlaced.find((node) => node.groupKey === key) ?? null)
         : null,
-      members: instances.filter((node) => node.groupKey === key),
+      members: nodes.filter((node) => node.groupKey === key),
     };
   });
 
-  // 7. Рёбра: все видимые связи (развёрнутые шарики и линии вне шариков,
-  //    включая помеченные на удаление — их рисует отрисовка). Геометрия —
-  //    общая с отрисовкой, полосы встречных рёбер — из модели T1. Линии
-  //    развёрнутого шарика идут ОТ ШАРИКА (решение заказчика 11.12.2026).
+  // 7. Рёбра: все видимые связи (прямые строки и РАСКРЫТЫЕ шарики, включая
+  //    помеченные на удаление — их рисует отрисовка). Геометрия — общая с
+  //    отрисовкой, полосы пачки прямых линий — assignParallelLanes (круг 4).
+  //    Линии развёрнутого шарика идут ОТ ШАРИКА (решение заказчика 11.12.2026).
   const ballNodeByKey = new Map(ballsPlaced.map((node) => [node.groupKey, node]));
   const visibleLinks: Array<{ group: MiniGraphGroup; link: MiniGraphGroup['links'][number] }> = [];
   for (const group of input.groups) {
     if (group.kind === 'ball' && group.collapsed) continue;
     for (const link of group.links) visibleLinks.push({ group, link });
   }
-  const lanes = assignEdgeLanes(
+  const lanes = assignParallelLanes(
     visibleLinks.map(({ link }) => ({
       key: link.id,
       sourceId: link.source_id,
@@ -869,7 +884,7 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   for (const { group, link } of visibleLinks) {
     const thoughtId = link.source_id === input.centerId ? link.target_id : link.source_id;
     if (thoughtId === input.centerId) continue;
-    const node = instanceByGroupThought.get(`${group.key}|${thoughtId}`);
+    const node = nodeByThought.get(thoughtId);
     if (node === undefined) continue;
     const fromCenter = link.source_id === input.centerId;
     const ballNode = group.kind === 'ball' ? ballNodeByKey.get(group.key) : undefined;
@@ -894,10 +909,11 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
     });
   }
 
-  // 7b. Рёбра-узлы свёрнутых шариков. Направление решает модель T1
-  //     (`collapsedBallEdge`): сторона out — центр → шарик (стрелка на шарике),
-  //     in — шарик → центр (стрелка у центра). Геометрия обрезает линию по
-  //     кружку, а не по габариту с подписью.
+  // 7b. Рёбра-узлы «центр ↔ шарик» — по одному на КАЖДЫЙ шарик: линия видна
+  //     и у свёрнутого, и у развёрнутого (круг 4, 11.12.2026). Направление
+  //     решает модель (`ballCenterEdge`): сторона out — центр → шарик (стрелка
+  //     на шарике), in — шарик → центр (стрелка у центра). Геометрия обрезает
+  //     линию по кружку, а не по габариту с подписью.
   const ballEdges: MiniGraphLayoutBallEdge[] = [];
   for (const spec of input.ballEdges ?? []) {
     const ballNode = ballsPlaced.find((node) => node.groupKey === spec.groupKey);
@@ -924,14 +940,13 @@ export function computeMiniGraphLayout(input: MiniGraphLayoutInput): MiniGraphLa
   }
 
   // 8. Bbox по фактическим позициям (включая ручные) и fit.
-  const bbox = layoutBBox([center, ...instances, ...ballsPlaced]);
+  const bbox = layoutBBox([center, ...nodes, ...ballsPlaced]);
   const { fitScale, minScale } = fitFor(bbox, input.viewport ?? null, options);
 
   return {
     center,
     groups,
     nodes,
-    instances,
     balls: ballsPlaced,
     edges,
     ballEdges,
@@ -1322,20 +1337,10 @@ function layoutBBox(nodes: readonly MiniGraphLayoutNode[]): MiniGraphBBox {
   };
 }
 
-/** Пилюли группы в детерминированном порядке: название, затем id. */
-function sortedMembers(
-  group: MiniGraphGroup,
-  pills: ReadonlyMap<string, MiniGraphPill>,
-): LayoutMember[] {
-  return group.thoughtIds
-    .map((thoughtId) => ({
-      thoughtId,
-      pill: pills.get(thoughtId) ?? defaultPill(thoughtId, ''),
-    }))
-    .sort((left, right) => {
-      const byTitle = compareText(left.pill.title, right.pill.title);
-      return byTitle !== 0 ? byTitle : compareText(left.thoughtId, right.thoughtId);
-    });
+/** Детерминированный порядок внутри группы: название, затем id. */
+function compareMembers(left: LayoutMember, right: LayoutMember): number {
+  const byTitle = compareText(left.pill.title, right.pill.title);
+  return byTitle !== 0 ? byTitle : compareText(left.thoughtId, right.thoughtId);
 }
 
 /**

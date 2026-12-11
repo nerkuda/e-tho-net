@@ -22,11 +22,11 @@ import {
   GRAPH_VISIBILITY_DEFAULTS,
   TRASHED_EDGE_DASH,
   untypedLinkLabel,
-  assignEdgeLanes,
+  assignParallelLanes,
   ballBadgeCount,
   ballTooltip,
   buildMiniGraphModel,
-  collapsedBallEdge,
+  ballCenterEdge,
   collectAllPages,
   edgeTooltip,
   edgeTypeName,
@@ -204,14 +204,14 @@ describe('mini-graph-model — ребро в корзине (ошибка 355319
   });
 });
 
-describe('mini-graph-model — полосы встречных рёбер (ошибка 6452c840)', () => {
+describe('mini-graph-model — пачка параллельных рёбер (ошибка 6452c840, круг 4)', () => {
   it('одиночная связь остаётся на центральной полосе', () => {
-    const lanes = assignEdgeLanes([{ key: 'l1', sourceId: CENTER, targetId: OTHER }]);
+    const lanes = assignParallelLanes([{ key: 'l1', sourceId: CENTER, targetId: OTHER }]);
     assert.equal(lanes.get('l1'), 0);
   });
 
   it('встречные связи одной пары уходят на РАЗНЫЕ полосы', () => {
-    const lanes = assignEdgeLanes([
+    const lanes = assignParallelLanes([
       { key: 'out', sourceId: CENTER, targetId: OTHER },
       { key: 'in', sourceId: OTHER, targetId: CENTER },
     ]);
@@ -222,14 +222,17 @@ describe('mini-graph-model — полосы встречных рёбер (ош�
     assert.equal(Math.abs(out), EDGE_LANE_GAP / 2);
   });
 
-  it('кратные рёбра одного направления делят одну полосу', () => {
-    const lanes = assignEdgeLanes([
+  it('все связи одной пары (в т.ч. одного направления) идут рядом, каждая своей полосой', () => {
+    const lanes = assignParallelLanes([
       { key: 'a', sourceId: CENTER, targetId: OTHER },
       { key: 'b', sourceId: CENTER, targetId: OTHER },
       { key: 'c', sourceId: OTHER, targetId: CENTER },
     ]);
-    assert.equal(lanes.get('a'), lanes.get('b'));
-    assert.notEqual(lanes.get('a'), lanes.get('c'));
+    assert.deepEqual(
+      ['a', 'b', 'c'].map((key) => lanes.get(key)),
+      [-EDGE_LANE_GAP, 0, EDGE_LANE_GAP],
+      'три линии пачки — три различимые полосы подряд (круг 4)',
+    );
   });
 
   it('shiftEdgeByLane уводит встречные линии в противоположные стороны', () => {
@@ -752,7 +755,7 @@ describe('mini-graph-model — шарики по строкам свойств �
     );
   });
 
-  it('ребро-узел «центр ↔ шарик»: направление по стороне свойства, у развёрнутого — null', () => {
+  it('ребро-узел «центр ↔ шарик» видно всегда; направление по стороне свойства', () => {
     const outLinks = outgoing(2);
     const out = build({
       properties: [
@@ -761,11 +764,15 @@ describe('mini-graph-model — шарики по строкам свойств �
       links: outLinks,
       linkTypes: [type],
     });
-    assert.equal(collapsedBallEdge(out.balls[0]!), null, 'развёрнутый шарик линий не прячет');
     assert.deepEqual(
-      collapsedBallEdge({ ...out.balls[0]!, collapsed: true }),
+      ballCenterEdge(out.balls[0]!),
       { fromCenter: true },
-      'сторона out — стрелка на шарике (центр → шарик)',
+      'развёрнутый шарик линию не прячет (круг 4): сторона out — стрелка на шарике',
+    );
+    assert.deepEqual(
+      ballCenterEdge({ ...out.balls[0]!, collapsed: true }),
+      { fromCenter: true },
+      'свёрнутый шарик — та же линия и та же сторона',
     );
 
     const inLinks = incoming(2);
@@ -782,7 +789,7 @@ describe('mini-graph-model — шарики по строкам свойств �
       linkTypes: [type],
     });
     assert.deepEqual(
-      collapsedBallEdge({ ...incomingModel.balls[0]!, collapsed: true }),
+      ballCenterEdge({ ...incomingModel.balls[0]!, collapsed: true }),
       { fromCenter: false },
       'сторона in — стрелка у центра (шарик → центр)',
     );
@@ -796,7 +803,7 @@ describe('mini-graph-model — шарики по строкам свойств �
       linkTypes: [type],
     });
     assert.equal(
-      collapsedBallEdge({ ...single.groups[0]!, collapsed: true }),
+      ballCenterEdge({ ...single.groups[0]!, collapsed: true }),
       null,
       'одиночная строка — линия, а не ребро-узел',
     );
@@ -1486,5 +1493,165 @@ describe('mini-graph-model — что требует пересборки гра
     for (const type of ['comment.updated', 'thought.created', 'link-type.created', 'property-value.created']) {
       assert.equal(graphEventAffects({ type, data: {} }, context), false, type);
     }
+  });
+});
+
+describe('mini-graph-model — видимость, дедупликация и линии (круг 4, 11.12.2026)', () => {
+  const type = linkType({ id: 't-r4', name_forward: 'включает', name_reverse: 'входит в' });
+
+  /** Пара живых рёбер одного свойства: шарик на две мысли. */
+  const ballLinks = (prefix: string, targets: readonly string[]): Link[] =>
+    targets.map((target, index) =>
+      link({
+        id: `${prefix}${index}`,
+        source_id: CENTER,
+        target_id: target,
+        type_id: type.id,
+      }),
+    );
+
+  it('правило (а): прямая связь держит мысль видимой при свёрнутом её шарике', () => {
+    // X входит в свёрнутый шарик C и одновременно структурный потомок центра.
+    const cLinks = ballLinks('c', ['X', 'C']);
+    const structural = [link({ id: 's1', source_id: CENTER, target_id: 'X', type_id: null })];
+    const model = build({
+      properties: [
+        propRow({ property_id: 'p-c', property_name: 'C', link_type_id: type.id, link_ids: cLinks.map((l) => l.id) }),
+        propRow({
+          property_id: 'p-children',
+          property_name: 'Потомки',
+          link_type_id: null,
+          link_ids: structural.map((l) => l.id),
+        }),
+      ],
+      links: [...cLinks, ...structural],
+      linkTypes: [type],
+      collapsed: new Set(['p-c|out']),
+    });
+    const ball = model.balls.find((group) => group.key === 'p-c|out')!;
+    assert.equal(ball.collapsed, true);
+    assert.deepEqual([...model.visibleThoughtIds].sort(), ['X'], 'X видна прямой структурной связью');
+    assert.deepEqual([...model.hiddenThoughtIds].sort(), ['C'], 'C скрыта свёрнутым шариком');
+    assert.equal(model.stats.hiddenThoughts, 1);
+    assert.deepEqual(ball.hiddenThoughtIds, ['C'], 'X не считается скрытой шариком');
+    // Прямая линия к X остаётся в модели и рисуется от центра.
+    const direct = model.lines.filter((line) => line.thoughtId === 'X');
+    assert.equal(direct.length, 1);
+    assert.equal(direct[0]!.groupKey, 'p-children|out');
+  });
+
+  it('правило (в): без прямой связи мысль видима, пока раскрыт хотя бы один её шарик', () => {
+    const cLinks = ballLinks('c', ['X', 'C']);
+    const eLinks = ballLinks('e', ['X', 'E']);
+    const input: Partial<MiniGraphInput> = {
+      properties: [
+        propRow({ property_id: 'p-c', property_name: 'C', link_type_id: type.id, link_ids: cLinks.map((l) => l.id) }),
+        propRow({ property_id: 'p-e', property_name: 'E', link_type_id: type.id, link_ids: eLinks.map((l) => l.id) }),
+      ],
+      links: [...cLinks, ...eLinks],
+      linkTypes: [type],
+    };
+    const cCollapsed = build({ ...input, collapsed: new Set(['p-c|out']) });
+    assert.deepEqual(
+      [...cCollapsed.visibleThoughtIds].sort(),
+      ['E', 'X'],
+      'X видна через раскрытый шарик E',
+    );
+    assert.deepEqual([...cCollapsed.hiddenThoughtIds], ['C']);
+
+    const bothCollapsed = build({ ...input, collapsed: new Set(['p-c|out', 'p-e|out']) });
+    assert.deepEqual(bothCollapsed.visibleThoughtIds, [], 'мысли нет среди видимых');
+    assert.deepEqual(
+      [...bothCollapsed.hiddenThoughtIds].sort(),
+      ['C', 'E', 'X'],
+      'каждая мысль без прямой связи скрыта',
+    );
+    assert.equal(bothCollapsed.stats.hiddenThoughts, 3, 'X из двух шариков считается один раз');
+  });
+
+  it('дедупликация: одна мысль — один видимый элемент, сколько бы строк её ни содержали', () => {
+    // Встречные связи D: исходящая строка и входящая — два прямых ребра к D.
+    const out = [link({ id: 'd-out', source_id: CENTER, target_id: 'D', type_id: type.id })];
+    const inc = [link({ id: 'd-in', source_id: 'D', target_id: CENTER, type_id: type.id })];
+    // X входит в два раскрытых шарика.
+    const cLinks = ballLinks('c', ['X', 'C']);
+    const eLinks = ballLinks('e', ['X', 'E']);
+    const model = build({
+      properties: [
+        propRow({ property_id: 'p-c', property_name: 'C', link_type_id: type.id, link_ids: cLinks.map((l) => l.id) }),
+        propRow({ property_id: 'p-e', property_name: 'E', link_type_id: type.id, link_ids: eLinks.map((l) => l.id) }),
+        propRow({ property_id: 'p-d-out', property_name: 'D-исходит', link_type_id: type.id, link_ids: [out[0]!.id] }),
+        propRow({ property_id: 'p-d-in', property_name: 'D-входит', direction: 'in', link_type_id: type.id, link_ids: [inc[0]!.id] }),
+      ],
+      links: [...cLinks, ...eLinks, ...out, ...inc],
+      linkTypes: [type],
+    });
+    const unique = new Set(model.visibleThoughtIds);
+    assert.equal(unique.size, model.visibleThoughtIds.length, 'видимые мысли не дублируются');
+    assert.equal(
+      model.visibleThoughtIds.filter((id) => id === 'X').length,
+      1,
+      'X из шариков C и E — один элемент',
+    );
+    assert.equal(
+      model.visibleThoughtIds.filter((id) => id === 'D').length,
+      1,
+      'встречные связи D — один элемент',
+    );
+    const dLines = model.lines.filter((line) => line.thoughtId === 'D');
+    assert.equal(dLines.length, 2, 'обе прямые связи D стали отдельными линиями');
+    assert.deepEqual(
+      dLines.map((line) => line.groupKey).sort(),
+      ['p-d-in|in', 'p-d-out|out'],
+    );
+    assert.equal(model.coverage.ok, true);
+  });
+
+  it('ребро «центр ↔ шарик» есть у развёрнутого шарика так же, как у свёрнутого', () => {
+    const links = ballLinks('b', ['B1', 'B2']);
+    const expanded = build({
+      properties: [propRow({ property_id: 'p-b', link_type_id: type.id, link_ids: links.map((l) => l.id) })],
+      links,
+      linkTypes: [type],
+    });
+    const expandedBall = expanded.balls[0]!;
+    assert.equal(expandedBall.collapsed, false);
+    assert.deepEqual(
+      ballCenterEdge(expandedBall),
+      { fromCenter: true },
+      'у развёрнутого шарика ребро к центру не исчезает (круг 4)',
+    );
+    assert.deepEqual(
+      ballCenterEdge({ ...expandedBall, collapsed: true }),
+      { fromCenter: true },
+      'у свёрнутого направление то же — по стороне свойства',
+    );
+
+    const inLinks = [link({ id: 'i1', source_id: 'I1', target_id: CENTER, type_id: type.id }),
+      link({ id: 'i2', source_id: 'I2', target_id: CENTER, type_id: type.id })];
+    const incoming = build({
+      properties: [
+        propRow({
+          property_id: 'p-in',
+          direction: 'in',
+          link_type_id: type.id,
+          link_ids: inLinks.map((l) => l.id),
+        }),
+      ],
+      links: inLinks,
+      linkTypes: [type],
+    });
+    assert.deepEqual(
+      ballCenterEdge(incoming.balls[0]!),
+      { fromCenter: false },
+      'входящая сторона — шарик → центр',
+    );
+
+    const single = build({
+      properties: [propRow({ property_id: 'p-s', link_type_id: type.id, link_ids: ['s1'] })],
+      links: [link({ id: 's1', source_id: CENTER, target_id: 'S', type_id: type.id })],
+      linkTypes: [type],
+    });
+    assert.equal(ballCenterEdge(single.groups[0]!), null, 'одиночная строка — не шарик');
   });
 });

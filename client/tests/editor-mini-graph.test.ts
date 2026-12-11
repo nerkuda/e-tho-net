@@ -604,19 +604,19 @@ describe('модель шариков и полная загрузка (T1, 608c
     );
   });
 
-  it('пределы наглядности сняты: все рёбра из групп модели становятся линиями', () => {
+  it('пределы наглядности сняты: все видимые рёбра модели становятся линиями', () => {
     const graph = readText(SRC.graph);
     const graphTab = readText(SRC.graphTab);
     assert.ok(!/\bmass\s*:/.test(graphTab), 'graph-tab passes no second mass map');
-    // Плоская отрисовка T1: все рёбра из групп модели становятся линиями;
-    // отсутствие старых порогов/чипа «+N» в коде и стилях держит греп-сторож
+    // Круг 4: рёбра рисует чистая раскладка по видимости модели — прямые
+    // линии плюс линии всех раскрытых шариков; скрытые мысли линий не имеют.
+    // Отсутствие старых порогов/чипа «+N» держит греп-сторож
     // `guard-mini-graph-limits.test.ts`.
     assert.ok(
-      /model\.balls\.filter\(\(ball\) => !ball\.collapsed\)\.flatMap\(\(ball\) => ball\.links\)/.test(
-        graph,
-      ) &&
-        graph.includes('...model.lines.map((line) => line.link)'),
-      'every model edge (ball or line) is drawn — no hidden remainder',
+      graph.includes('for (const layoutEdge of layout.edges)') &&
+        graph.includes('for (const group of model.groups)') &&
+        graph.includes('for (const link of group.links) visibleLinks.push(link)'),
+      'every visible model edge is drawn — no hidden remainder',
     );
   });
 
@@ -634,12 +634,12 @@ describe('модель шариков и полная загрузка (T1, 608c
 });
 
 describe('отрисовка шариков, взаимодействие и восстановление (T3, 107e53d1)', () => {
-  it('шарики и каждый экземпляр мысли рисуются по геометрии раскладки T2', () => {
+  it('один узел на мысль: пилюли и шарики рисуются по геометрии раскладки T2', () => {
     const graph = readText(SRC.graph);
     for (const anchor of [
-      'layout.instances', // все вхождения мыслей, а не одна «главная» пилюля
+      'layout.nodes', // один узел на мысль (круг 4), без дублей экземпляров
       'layout.balls', // шарики на внутреннем кольце
-      'instancePositionKey(instance.groupKey, instance.id)',
+      'nodeByThought.get(layoutEdge.thoughtId)',
       "kind: 'ball'",
       'miniGraphBallNodeId(ball.groupKey)',
       'ballPills',
@@ -647,8 +647,8 @@ describe('отрисовка шариков, взаимодействие и в�
       assert.ok(graph.includes(anchor), `отрисовка шариков включает ${anchor}`);
     }
     assert.ok(
-      !graph.includes('for (const node of layout.nodes)'),
-      'плоская отрисовка T2 (одна пилюля на мысль) больше не используется',
+      !graph.includes('layout.instances') && !graph.includes('instancePositionKey'),
+      'модель экземпляров удалена: одна мысль — одна пилюля, встречные связи идут линиями к ней',
     );
     assert.ok(
       graph.includes('buildMiniGraphEdgeGeometry('),
@@ -767,11 +767,11 @@ describe('отрисовка шариков, взаимодействие и в�
     );
   });
 
-  it('свёрнутый шарик связан с центром ребром со стрелкой по стороне свойства', () => {
+  it('ребро центр↔шарик видно всегда: у свёрнутого и развёрнутого, стрелка по стороне', () => {
     const graph = readText(SRC.graph);
     for (const anchor of [
       'layout.ballEdges',
-      'collapsedBallEdge(',
+      'ballCenterEdge(',
       'ballEdges:',
       'mini-graph-ball-edge',
       'paintBallEdge(',
@@ -779,6 +779,15 @@ describe('отрисовка шариков, взаимодействие и в�
     ]) {
       assert.ok(graph.includes(anchor), `ребро-узел шарика: ${anchor}`);
     }
+    assert.ok(
+      !graph.includes('collapsedBallEdge('),
+      'ребро не спрятано за состоянием свёрнутости — линия центр↔шарик у развёрнутого тоже есть',
+    );
+    const model = readText(SRC.model);
+    assert.ok(
+      model.includes('export function ballCenterEdge('),
+      'направление ребра шарика решает чистая модель',
+    );
     const layout = readText(SRC.layout);
     for (const anchor of [
       'MiniGraphBallEdgeSpec',
@@ -791,6 +800,37 @@ describe('отрисовка шариков, взаимодействие и в�
     assert.ok(
       !/mini-graph-ball-edge[\s\S]{0,200}?liveLinks/.test(graph),
       'толщина мета-ребра по числу связей не вводится (решения заказчика нет)',
+    );
+  });
+
+  it('круг 4: один узел на мысль, линии открытых шариков и hover подписи', () => {
+    const graph = readText(SRC.graph);
+    assert.ok(
+      graph.includes('visible: new Set(model.visibleThoughtIds)'),
+      'раскладка получает видимый набор модели (правила а/в)',
+    );
+    assert.ok(
+      graph.includes('const nodeByThought = new Map('),
+      'линия ищет единственную пилюлю по id мысли — без экземпляров',
+    );
+    assert.ok(
+      graph.includes('for (const group of model.groups)') &&
+        graph.includes('group.kind === \'ball\' && group.collapsed'),
+      'линии свёрнутого шарика остаются внутри него',
+    );
+    assert.ok(
+      graph.includes("label.classList.add('hovered')") &&
+        graph.includes("label.classList.remove('hovered')"),
+      'hover прямой линии подсвечивает её подпись',
+    );
+    const css = readText(SRC.css);
+    assert.ok(
+      css.includes('.mini-graph-edge-label.hovered'),
+      'CSS подсвечивает подпись акцентом',
+    );
+    assert.ok(
+      graph.includes('for (const group of model.balls)') && graph.includes('ballCenterEdge('),
+      'ребро центр↔шарик строится для каждого шарика, а не только свёрнутого',
     );
   });
 
@@ -821,22 +861,22 @@ describe('отрисовка шариков, взаимодействие и в�
     );
   });
 
-  it('составной ключ позиций: property|direction + мысль, шарик group:<key>, старые записи читаются', () => {
+  it('позиция узла — id мысли, шарик group:<key>; старые составные записи читаются', () => {
     const graph = readText(SRC.graph);
     const layout = readText(SRC.layout);
     assert.ok(
-      graph.includes('positionKey: instancePositionKey(instance.groupKey, instance.id)'),
-      'позиция экземпляра адресуется группой и мыслью',
+      graph.includes('positionKey: node.id'),
+      'одна мысль — один ключ позиции (круг 4: экземпляров больше нет)',
     );
     assert.ok(
-      graph.includes('g.setAttribute(\'data-position-key\', node.positionKey)') &&
+      graph.includes("g.setAttribute('data-position-key', node.positionKey)") &&
         graph.includes('g.dataset.positionKey ?? g.dataset.thoughtId'),
-      'снимок вида читает составной ключ и падает на старый id мысли',
+      'снимок вида читает ключ позиции и падает на id мысли',
     );
     assert.ok(
       layout.includes('candidates.push(`${groupKey}|${thoughtId}`, thoughtId)') &&
         layout.includes('candidates.push(miniGraphBallNodeId(groupKey), groupKey)'),
-      'раскладка применяет составной ключ, затем старый id/ключ шарика',
+      'раскладка применяет старый составной ключ, затем id мысли/ключ шарика',
     );
   });
 

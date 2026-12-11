@@ -126,6 +126,25 @@ function fixtureOneBall(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } 
   };
 }
 
+/**
+ * Фикстура круга 4: мысль x входит в два раскрытых шарика (C и E), у каждого
+ * шарика есть ещё своя мысль. Одна пилюля x — линии от обоих шариков.
+ */
+function fixtureSharedBalls(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
+  const cLinks = [link('c-x', CENTER, 'x'), link('c-c', CENTER, 'c')];
+  const eLinks = [link('e-x', CENTER, 'x'), link('e-e', CENTER, 'e')];
+  return {
+    groups: [
+      group({ key: 'pc|out', kind: 'ball', label: 'C', links: cLinks }),
+      group({ key: 'pe|out', kind: 'ball', label: 'E', links: eLinks }),
+    ],
+    pills: [
+      { id: CENTER, title: 'Центр', width: 160, height: PILL_HEIGHT },
+      ...pills(['c', 'e', 'x']),
+    ],
+  };
+}
+
 /** Фикстура «40»: шарик из 20, шарик из 10 и 10 структурных потомков. */
 function fixtureForty(): { groups: MiniGraphGroup[]; pills: MiniGraphPill[] } {
   const ballA: Link[] = [];
@@ -288,7 +307,7 @@ function rectsOverlap(left: MiniGraphLayoutNode, right: MiniGraphLayoutNode): bo
 }
 
 function assertNoPillOverlaps(result: MiniGraphLayoutResult): void {
-  const nodes = [result.center, ...result.instances, ...result.balls];
+  const nodes = [result.center, ...result.nodes, ...result.balls];
   for (let i = 0; i < nodes.length; i += 1) {
     for (let j = i + 1; j < nodes.length; j += 1) {
       const left = nodes[i];
@@ -377,7 +396,7 @@ function segmentHitsRect(
  * допускается требованием («другой группы»).
  */
 function assertEdgesMissForeignPills(result: MiniGraphLayoutResult): void {
-  const obstacles = [result.center, ...result.instances, ...result.balls];
+  const obstacles = [result.center, ...result.nodes, ...result.balls];
   // Ребро-узел идёт в свой шарик: его конец на кружке своей группы — норма.
   const edges: ReadonlyArray<{
     key: string;
@@ -468,7 +487,7 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
       assert.equal(ball.ring, 'inner');
       assert.ok(result.innerRadius > 0 && result.innerRadius < result.outerRadius);
     }
-    for (const node of result.instances) assert.equal(node.ring, 'outer');
+    for (const node of result.nodes) assert.equal(node.ring, 'outer');
     assertNoPillOverlaps(result);
     assertNoLineCrossings(result);
     assertEdgesMissForeignPills(result);
@@ -578,7 +597,7 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     const result = layout(fixtureWideBalls());
     assert.equal(result.balls.length, 5, 'у пяти свойств по две живые связи — шарики');
     for (const ball of result.balls) {
-      const members = result.instances.filter((node) => node.groupKey === ball.groupKey);
+      const members = result.nodes.filter((node) => node.groupKey === ball.groupKey);
       assert.equal(members.length, 2);
       const orbit = Math.hypot(ball.x, ball.y);
       const memberRadius = Math.max(...members.map((node) => Math.hypot(node.x, node.y)));
@@ -654,7 +673,7 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
 
   it('bounding-окружности: радиус задают соседи, дуги и клиренса не хватает', () => {
     const result = layout(fixtureBounding());
-    assert.equal(result.instances.length, 5);
+    assert.equal(result.nodes.length, 5);
     // Угловой шаг между соседями 72°: (r + r) / (2·sin 36°) = r / sin 36°.
     // Дуговой радиус этой фикстуры ≈ 503, клиренс от центра ≈ 519 — без
     // bounding-окружностей вышло бы 519, и квадраты 600×600 перекрылись бы.
@@ -730,7 +749,7 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     const collapsedBall = collapsed.balls.find((ball) => ball.groupKey === 'pa|out');
     assert.ok(collapsedBall !== undefined);
     assert.equal(
-      collapsed.instances.filter((node) => node.groupKey === 'pa|out').length,
+      collapsed.nodes.filter((node) => node.groupKey === 'pa|out').length,
       0,
       'свёрнутый шарик не резервирует место под скрытые мысли',
     );
@@ -751,7 +770,7 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
         'a-00': { x: 40, y: 80 },
       },
     });
-    const compositeNode = composite.instances.find(
+    const compositeNode = composite.nodes.find(
       (item) => item.groupKey === 'pa|out' && item.id === 'a-00',
     );
     assert.deepEqual(
@@ -768,10 +787,9 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     assert.equal(member?.manual, false, 'мысли шарика остаются на веере');
   });
 
-  it('ребро ведёт к своему экземпляру мысли, а не к первому в раскладке', () => {
-    // Одна и та же мысль x входит в две группы: у каждой свой экземпляр.
-    // Ребро второй группы обязано якориться на ЕЁ экземпляре, иначе линия
-    // приходит из чужого сектора (T3; мутация uniqueNodes.get выживала).
+  it('одна мысль — один узел: обе прямые линии приходят к общей пилюле', () => {
+    // Круг 4: одна и та же мысль x в двух прямых свойствах — единственный
+    // экземпляр пилюли. Обе линии идут к нему, а не к разным секторам.
     const edges = [link('l-1', CENTER, 'x'), link('l-2', CENTER, 'x')];
     const result = layout({
       groups: [
@@ -783,19 +801,26 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
         ...pills(['x']),
       ],
     });
-    const first = result.instances.find(
-      (item) => item.groupKey === 'p-1|out' && item.id === 'x',
-    );
-    const second = result.instances.find(
-      (item) => item.groupKey === 'p-2|out' && item.id === 'x',
-    );
-    const edge = result.edges.find((item) => item.groupKey === 'p-2|out');
-    assert.ok(first !== undefined && second !== undefined && edge !== undefined);
-    const toFirst = Math.hypot(edge.target.x - first.x, edge.target.y - first.y);
-    const toSecond = Math.hypot(edge.target.x - second.x, edge.target.y - second.y);
+    const nodes = result.nodes.filter((item) => item.id === 'x');
+    assert.equal(nodes.length, 1, 'мысль на графе в единственном экземпляре');
+    const node = nodes[0]!;
+    assert.equal(result.edges.length, 2, 'каждая прямая связь — своя линия');
+    for (const edge of result.edges) {
+      // Конец линии лежит на границе пилюли, сдвинутой на полосу пачки.
+      const reach = Math.hypot(node.width / 2, node.height / 2) + Math.abs(edge.laneOffset) + 3;
+      assert.ok(
+        Math.hypot(edge.target.x - node.x, edge.target.y - node.y) <= reach,
+        `линия ${edge.key} приходит к общей пилюле`,
+      );
+    }
+    const lanes = result.edges.map((edge) => edge.laneOffset);
+    assert.notEqual(lanes[0], lanes[1], 'параллельные прямые разведены по полосам');
+    const [first, second] = result.edges;
+    assert.ok(first !== undefined && second !== undefined);
     assert.ok(
-      toSecond < toFirst,
-      `ребро p-2 идёт к своему экземпляру (${toSecond.toFixed(1)} < ${toFirst.toFixed(1)})`,
+      Math.hypot(first.source.x - second.source.x, first.source.y - second.source.y) > 1e-6 ||
+        Math.hypot(first.target.x - second.target.x, first.target.y - second.target.y) > 1e-6,
+      'линии геометрически не совпадают',
     );
   });
 
@@ -810,6 +835,80 @@ describe('веерная раскладка мини-графа (0a8eef07)', () 
     const single = layout(fixtureOne()).edges[0];
     assert.ok(single !== undefined);
     assert.notEqual(single.label, null, 'одиночная типизированная линия подписана');
+  });
+
+  it('видимость круга 4: скрытая мысль не получает узла и линий', () => {
+    // x входит в два раскрытых шарика, но модель уже решила, что он скрыт
+    // (нет прямых связей и все его шарики свёрнуты — вход `visible`).
+    const result = layout(fixtureSharedBalls(), {
+      visible: new Set(['c', 'e']),
+    });
+    assert.deepEqual(
+      result.nodes.map((node) => node.id).sort(),
+      ['c', 'e'],
+      'скрытая мысль x не попадает в раскладку',
+    );
+    assert.equal(
+      result.edges.filter((edge) => edge.thoughtId === 'x').length,
+      0,
+      'линий к скрытой мысли нет',
+    );
+    assert.equal(result.edges.length, 2, 'каждая раскрытая группа рисует линию к своей видимой мысли');
+  });
+
+  it('раскрытые шарики рисуют линии к общей пилюле, узел не дублируется', () => {
+    const result = layout(fixtureSharedBalls(), {
+      visible: new Set(['c', 'e', 'x']),
+    });
+    const xs = result.nodes.filter((node) => node.id === 'x');
+    assert.equal(xs.length, 1, 'x — один узел, хотя входит в два шарика');
+    const node = xs[0]!;
+    const toX = result.edges.filter((edge) => edge.thoughtId === 'x');
+    assert.equal(toX.length, 2, 'по линии от каждого раскрытого шарика');
+    for (const edge of toX) {
+      const ball = result.balls.find((item) => item.groupKey === edge.groupKey);
+      assert.ok(ball !== undefined, `у линии ${edge.key} есть шарик своей группы`);
+      assert.ok(
+        Math.hypot(edge.source.x - ball.x, edge.source.y - ball.y) <
+          MINI_GRAPH_BALL_DIAMETER / 2 + 3,
+        `линия ${edge.key} начинается на кружке шарика`,
+      );
+      assert.ok(
+        Math.hypot(edge.target.x - node.x, edge.target.y - node.y) <=
+          Math.hypot(node.width / 2, node.height / 2) + Math.abs(edge.laneOffset) + 3,
+        `линия ${edge.key} приходит к общей пилюле x`,
+      );
+    }
+  });
+
+  it('ребро центр↔шарик есть у развёрнутого шарика; у свёрнутого линий к мыслям нет', () => {
+    const expanded = layout(fixtureOneBall(), {
+      balls: [{ groupKey: 'p|out', label: 'Свойство', labelWidth: 80 }],
+      ballEdges: [{ groupKey: 'p|out', fromCenter: true }],
+    });
+    assert.equal(expanded.ballEdges.length, 1, 'у развёрнутого шарика ребро к центру');
+    assert.equal(expanded.edges.length, 2, 'линии к мыслям развёрнутого шарика остаются');
+    const ball = expanded.balls[0]!;
+    const tip = expanded.ballEdges[0]!.arrow[0] as MiniGraphPoint;
+    assert.ok(
+      Math.abs(
+        Math.hypot(tip.x - ball.x, tip.y - ball.y) - MINI_GRAPH_BALL_DIAMETER / 2,
+      ) <= 6,
+      'стрелка ребра стоит у кружка шарика',
+    );
+
+    const base = fixtureOneBall();
+    const collapsed = {
+      ...base,
+      groups: base.groups.map((item) => ({ ...item, collapsed: true })),
+    };
+    const folded = layout(collapsed, {
+      balls: [{ groupKey: 'p|out', label: 'Свойство', labelWidth: 80 }],
+      ballEdges: [{ groupKey: 'p|out', fromCenter: true }],
+    });
+    assert.equal(folded.ballEdges.length, 1, 'у свёрнутого ребро к центру тоже есть');
+    assert.equal(folded.edges.length, 0, 'к свёрнутому шарику линий к мыслям нет');
+    assert.equal(folded.nodes.length, 0, 'скрытые мысли не раскладываются');
   });
 
   it('сектор группы пропорционален содержимому', () => {

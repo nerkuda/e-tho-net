@@ -21,12 +21,18 @@
  *    связей. Шарик собран из эталонного тумблера `lib/ui/toggle` и бейджа
  *    `lib/ui/badge` — облик по стандарту a2488f05 без нового модуля
  *    дизайн-системы;
- *  - свёрнутый шарик связан с центром ребром со стрелкой по стороне свойства
- *    (`out` — центр → шарик, `in` — шарик → центр); толщина от числа связей
- *    не зависит (решение 10.12.2026);
- *  - мысль, входящая в несколько свойств, показывается в каждом секторе
- *    своим экземпляром пилюли; снимок вида хранит позиции по составному ключу
- *    `property_id|direction` + мысль (старые записи «по id мысли» читаются);
+ *  - ребро «центр ↔ шарик» видно ВСЕГДА: и у свёрнутого, и у развёрнутого
+ *    шарика; стрелка — по стороне свойства (`out` — центр → шарик, `in` —
+ *    шарик → центр), толщина от числа связей не зависит (решения 10.12.2026,
+ *    круг 4 11.12.2026);
+ *  - одна мысль — ОДНА пилюля (круг 4): сколько бы свойств и направлений её
+ *    ни содержали, встречные связи и участие в нескольких шариках приходят
+ *    линиями к этой же пилюле; снимок вида хранит позицию по id мысли
+ *    (старый составной ключ `property_id|direction` + мысль читается);
+ *  - видимость (круг 4): мысль с прямой связью (структурной или одиночной
+ *    типизированной) видна всегда; мысль без прямой связи видна, пока раскрыт
+ *    хотя бы один её шарик; прямые линии идут пачкой параллельных полос, а
+ *    раскрытый шарик тянет линии ко всем своим мыслям — к уже стоящим пилюлям;
  *  - колесо — зум, ПАН — левой кнопкой по пустому месту; ЛИНИИ И УЗЛЫ ЖИВУТ В
  *    ОДНОМ пространстве координат (единый трансформ world-группы), поэтому
  *    облачка всегда «приклеяны» к концам связей;
@@ -112,9 +118,9 @@ import {
 } from './mini-graph-layout.js';
 import {
   ballBadgeCount,
+  ballCenterEdge,
   ballTooltip,
   buildMiniGraphModel,
-  collapsedBallEdge,
   edgeTooltip,
   edgeTypeName,
   graphStatEntries,
@@ -158,10 +164,9 @@ const TRASH_BADGE_T = 0.3;
  * круг 3): обновление состава рёбер инвалидирует вкладку, и без снимка
  * сбрасывались бы зум/панорама и раскладка узлов.
  *
- * Ключ позиции — составной (T3): `property_id|direction` + `thought_id` у
- * экземпляра пилюли (одна мысль может стоять в разных секторах), id центра у
- * центра и `group:<key>` у шарика. Записи старого формата «только id мысли»
- * (снимок T2) читаются раскладкой и применяются ко всем вхождениям.
+ * Ключ позиции (круг 4): id мысли — одна пилюля на мысль; `group:<key>` у
+ * шарика и id центра. Записи старого формата «составной ключ экземпляра»
+ * (T3) и «только id мысли» (снимок T2) читаются раскладкой.
  */
 export interface MiniGraphView {
   /** Текущий зум/панорама (d3 transform мира). */
@@ -211,7 +216,7 @@ export interface MiniGraphOptions {
 interface GNode {
   /** id мысли; у шарика — `group:<key>` (`miniGraphBallNodeId`). */
   id: string;
-  /** Ключ снимка вида: составной у экземпляра, `group:<key>` у шарика. */
+  /** Ключ снимка вида: id мысли; `group:<key>` у шарика. */
   positionKey: string;
   /** Ключ группы модели (у центра — `null`). */
   groupKey: string | null;
@@ -244,6 +249,8 @@ interface GNode {
 interface GEdge {
   /** Ключ ребра — id связи. */
   key: string;
+  /** Ключ группы модели — адрес для DOM-проб линий свойства. */
+  groupKey: string;
   /** Мысль — конец ребра на внешнем кольце. */
   member: GNode;
   /** Шарик группы; линия развёрнутой группы идёт от него (круг 3). */
@@ -257,9 +264,9 @@ interface GEdge {
   /** Исходная связь — для эффективного оформления линии. */
   link: Link;
   /**
-   * Смещение полосы (px мира) вдоль канонической нормали пары — разводит
-   * встречные связи одной пары мыслей, чтобы они не накладывались друг на
-   * друга (см. `assignEdgeLanes`).
+   * Смещение полосы (px мира) вдоль канонической нормали пары — все прямые
+   * связи одной пары (в т.ч. встречные) идут параллельной пачкой, не
+   * перекрываясь (см. `assignParallelLanes`, круг 4).
    */
   laneOffset: number;
 }
@@ -298,11 +305,6 @@ function measureCloudWidth(probeHost: HTMLElement, input: Parameters<typeof crea
   const w = probe.offsetWidth;
   probe.remove();
   return Math.min(CLOUD_MAX_W, Math.max(CLOUD_MIN_W, w));
-}
-
-/** Составной ключ экземпляра пилюли: группа (свойство+сторона) + мысль. */
-function instancePositionKey(groupKey: string, thoughtId: string): string {
-  return `${groupKey}|${thoughtId}`;
 }
 
 /** Собирает кружок шарика: тумблер, бейдж живых связей, подсказка. */
@@ -442,11 +444,13 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     labelWidth: base.labelWidth,
     diameter: base.diameter,
   }));
-  // Ребро «центр ↔ шарик»: направление — сторона свойства, у развёрнутого
-  // шарика ребра нет (связи видны ветвями к мыслям). Решение 10.12.2026.
+  // Ребро «центр ↔ шарик»: линия видна ВСЕГДА — и у свёрнутого, и у
+  // развёрнутого шарика (круг 4, 11.12.2026). Направление стрелки — сторона
+  // свойства (`out` — центр → шарик, `in` — шарик → центр); толщина от числа
+  // связей не зависит (решение 10.12.2026).
   const ballEdges: MiniGraphBallEdgeSpec[] = [];
   for (const group of model.balls) {
-    const edge = collapsedBallEdge(group);
+    const edge = ballCenterEdge(group);
     if (edge !== null) ballEdges.push({ groupKey: group.key, fromCenter: edge.fromCenter });
   }
 
@@ -456,6 +460,9 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   const layoutInput: MiniGraphLayoutInput = {
     centerId: center.id,
     groups: model.groups,
+    // Видимость круга 4: прямые связи плюс мысли раскрытых шариков; у скрытой
+    // мысли нет ни пилюли, ни линий.
+    visible: new Set(model.visibleThoughtIds),
     pills,
     balls: ballPills,
     ballEdges,
@@ -465,10 +472,11 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
   // контейнер получит размер, пересчёт даст fitScale/minScale (S2).
   const layout = computeMiniGraphLayout(layoutInput);
 
-  // --- Узлы: центр + КАЖДЫЙ экземпляр мысли --------------------------------
-  // Одна мысль в двух свойствах показывается в обоих секторах (ADR 7b4001a2,
-  // «не терять мысль из нескольких свойств»), поэтому плоский `layout.nodes`
-  // T2 больше не используется для отрисовки.
+  // --- Узлы: центр + ОДНА пилюля на видимую мысль --------------------------
+  // Круг 4: одна мысль — одна пилюля, сколько бы свойств и направлений её ни
+  // содержали. Встречные связи и участие в нескольких шариках приходят
+  // линиями к этой же пилюле. Скрытые мысли (все шарики свёрнуты, прямых
+  // связей нет) раскладка не размещает и линии к ним не рисует.
   const nodes: GNode[] = [];
   const centerNode: GNode = {
     id: center.id,
@@ -489,32 +497,32 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     manual: layout.center.manual,
   };
   nodes.push(centerNode);
-  for (const instance of layout.instances) {
-    const ref = refById.get(instance.id);
+  for (const node of layout.nodes) {
+    const ref = refById.get(node.id);
     if (ref === undefined) continue;
     nodes.push({
-      id: instance.id,
-      positionKey: instancePositionKey(instance.groupKey, instance.id),
-      groupKey: instance.groupKey,
+      id: node.id,
+      // Одна мысль — один ключ позиции; старый составной ключ T3 читается
+      // раскладкой как fallback (`property_id|direction|thought_id`).
+      positionKey: node.id,
+      groupKey: node.groupKey,
       title: ref.title,
       ref,
-      x: instance.x,
-      y: instance.y,
-      width: instance.width,
-      height: instance.height,
+      x: node.x,
+      y: node.y,
+      width: node.width,
+      height: node.height,
       diameter: 0,
       labelWidth: 0,
-      angle: instance.angle,
+      angle: node.angle,
       center: false,
       kind: 'thought',
       collapsed: false,
-      manual: instance.manual,
+      manual: node.manual,
     });
   }
-  const nodeByInstance = new Map(
-    nodes
-      .filter((node) => node.groupKey !== null)
-      .map((node) => [node.positionKey, node]),
+  const nodeByThought = new Map(
+    nodes.filter((node) => !node.center).map((node) => [node.id, node]),
   );
 
   // --- Шарики на внутреннем кольце ------------------------------------------
@@ -547,26 +555,29 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
       .map((ball) => [ball.groupKey as string, ball]),
   );
 
-  // Ребра: все видимые связи (развёрнутые шарики и линии вне шариков, включая
-  // помеченные на удаление). Линия развёрнутого шарика идёт от шарика к своему
-  // экземпляру мысли — при перетаскивании шарика она тянется; подписи на ней
-  // нет, имя свойства стоит на шарике (R1/п.4). Одиночная типизированная
-  // линия подписана именем свойства центральной мысли (круг 3, 11.12.2026) —
-  // его готовит модель T1 (`MiniGraphLine.label`), включая суффикс стороны при
+  // Ребра: все видимые связи — прямые строки и линии РАСКРЫТЫХ шариков
+  // (включая помеченные на удаление). Линия шарика идёт от шарика к своей
+  // пилюле — при перетаскивании шарика она тянется; подписи на ней нет, имя
+  // свойства стоит на шарике (R1/п.4). Одиночная типизированная линия
+  // подписана именем свойства центральной мысли (круг 3, 11.12.2026) — его
+  // готовит модель T1 (`MiniGraphLine.label`), включая суффикс стороны при
   // совпадении имён; структурная линия остаётся без подписи.
   const lineLabelById = new Map(model.lines.map((line) => [line.link.id, line.label]));
-  const visibleLinks = [
-    ...model.balls.filter((ball) => !ball.collapsed).flatMap((ball) => ball.links),
-    ...model.lines.map((line) => line.link),
-  ];
+  const visibleLinks: Link[] = [];
+  for (const group of model.groups) {
+    // Линии свёрнутого шарика остаются внутри него (круг 4): к его мыслям,
+    // если они не видны прямой связью, линий нет.
+    if (group.kind === 'ball' && group.collapsed) continue;
+    for (const link of group.links) visibleLinks.push(link);
+  }
   const linkTypes = store.state.linkTypes;
   const linkById = new Map(visibleLinks.map((link) => [link.id, link]));
   const edges: GEdge[] = [];
   for (const layoutEdge of layout.edges) {
     const link = linkById.get(layoutEdge.key);
-    const member = nodeByInstance.get(
-      instancePositionKey(layoutEdge.groupKey, layoutEdge.thoughtId),
-    );
+    // Круг 4: любая линия приходит к единственной пилюле мысли — и встречная
+    // связь, и линия второго шарика.
+    const member = nodeByThought.get(layoutEdge.thoughtId);
     if (link === undefined || member === undefined) continue;
     const oriented = orientLink(link, center.id);
     const type =
@@ -576,6 +587,7 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     const trashed = isTrashedEdge(link);
     edges.push({
       key: link.id,
+      groupKey: layoutEdge.groupKey,
       member,
       ball: ballByKey.get(layoutEdge.groupKey) ?? null,
       fromCenter: oriented.fromCenter,
@@ -689,6 +701,8 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     const visual = resolveEdgeVisual(linkTypes, edge.link);
     const line = svgEl('line');
     line.setAttribute('class', trashed ? 'mini-graph-edge trashed' : 'mini-graph-edge');
+    // Ключ группы — адрес линии для стендовых проб (линии свойства/шарика).
+    line.setAttribute('data-group-key', edge.groupKey);
     // Цвет — кастомным свойством, а не inline `stroke`: иначе inline-стиль
     // перебил бы CSS подсветки `.mini-graph-edge.hovered` (акцент при наведении).
     if (visual.color !== null) line.style.setProperty('--edge-color', visual.color);
@@ -753,6 +767,9 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     hit.addEventListener('mouseenter', () => {
       line.classList.add('hovered');
       arrow.classList.add('hovered');
+      // Круг 4: наведение на прямую линию подсвечивает и её подпись — имя
+      // свойства читается как часть линии, а не как случайная метка.
+      if (label !== null) label.classList.add('hovered');
       hoverAnchor = edgeAnchor(edge);
       hoverAnchor.g?.classList.add('edge-hi');
       edge.member.g?.classList.add('edge-hi');
@@ -765,6 +782,7 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     hit.addEventListener('mouseleave', () => {
       line.classList.remove('hovered');
       arrow.classList.remove('hovered');
+      if (label !== null) label.classList.remove('hovered');
       hoverAnchor?.g?.classList.remove('edge-hi');
       edge.member.g?.classList.remove('edge-hi');
       hoverAnchor = null;
@@ -1200,13 +1218,11 @@ export function buildMiniGraph(opts: MiniGraphOptions): HTMLElement {
     centerNode.x = measured.center.x;
     centerNode.y = measured.center.y;
     const nodeByPosition = new Map(allNodes.map((node) => [node.positionKey, node]));
-    for (const instance of measured.instances) {
-      const node = nodeByPosition.get(
-        instancePositionKey(instance.groupKey, instance.id),
-      );
+    for (const measuredNode of measured.nodes) {
+      const node = nodeByPosition.get(measuredNode.id);
       if (node === undefined) continue;
-      node.x = instance.x;
-      node.y = instance.y;
+      node.x = measuredNode.x;
+      node.y = measuredNode.y;
     }
     for (const ball of measured.balls) {
       const node = nodeByPosition.get(miniGraphBallNodeId(ball.groupKey));
