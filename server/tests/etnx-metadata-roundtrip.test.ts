@@ -481,5 +481,65 @@ describe(
         await closeRestContext(ctx);
       }
     });
+
+    it('мысли: created_at_ms/updated_at_ms согласованы с ISO (время импорта)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-meta-thoughts-${randomUUID()}.etnx`);
+      const stamp = `METAT ${randomUUID().slice(0, 6)}`;
+      let netB: string | null = null;
+      try {
+        const tId = await createThought(ctx, `${stamp} мысль`);
+        const { archive } = await exportSlice(ctx, [ctx.homeId, tId], outPath);
+        const { netId, homeId } = await importIntoFreshNetwork(ctx, archive, stamp);
+        netB = netId;
+        const ndbB = openNetworkDb(ctx.dataDir, netB);
+        const readRow = (): {
+          created_at: string;
+          created_at_ms: number;
+          updated_at: string;
+          updated_at_ms: number;
+        } => {
+          const row = ndbB
+            .prepare(
+              `SELECT created_at, created_at_ms, updated_at, updated_at_ms
+                 FROM thoughts_v WHERE title = ? LIMIT 1`,
+            )
+            .get(`${stamp} мысль`) as
+            | {
+                created_at: string;
+                created_at_ms: number;
+                updated_at: string;
+                updated_at_ms: number;
+              }
+            | undefined;
+          assert.ok(row !== undefined, 'мысль импортирована');
+          return row;
+        };
+
+        // Политика импорта (задание 28be05e9): `thoughts.created_at` не
+        // переносится — это время появления мысли в целевой сети. Парные
+        // `*_ms` обязаны следовать собственным ISO-меткам, а не оставаться 0.
+        const first = readRow();
+        assert.ok(first.created_at_ms > 0, 'created_at_ms после импорта не 0');
+        assert.equal(first.created_at_ms, Date.parse(first.created_at), 'created_at_ms = created_at');
+        assert.equal(first.updated_at_ms, Date.parse(first.updated_at), 'updated_at_ms = updated_at');
+
+        // Повторный импорт обновляет мысль по заголовку (title-match):
+        // created_at не меняется, updated_at_ms следует за новым updated_at.
+        const again = await call(ctx, 'POST', `/networks/${netId}/import/commit`, {
+          archive_b64: archive.toString('base64'),
+          parent_thought_id: homeId,
+        });
+        assert.equal(again.status, 200, again.body);
+        const second = readRow();
+        assert.equal(second.created_at, first.created_at, 'created_at не меняется повторным импортом');
+        assert.equal(second.created_at_ms, Date.parse(second.created_at), 'created_at_ms повторного импорта');
+        assert.equal(second.updated_at_ms, Date.parse(second.updated_at), 'updated_at_ms повторного импорта');
+      } finally {
+        rmSync(outPath, { force: true });
+        if (netB !== null) closeNetworkDb(netB);
+        await closeRestContext(ctx);
+      }
+    });
   },
 );

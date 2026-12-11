@@ -802,6 +802,11 @@ function insertOrUpdateThought(
   now: string,
 ): { id: string; action: 'created' | 'updated' | 'reused' } {
   const marked = markedColumns(t);
+  // `thoughts.created_at` при импорте — политика «время появления в целевой
+  // сети» (задание 28be05e9: не переносить). Парные `*_ms` (миграция 033)
+  // обязаны следовать собственным ISO-меткам: без записи они оставались 0,
+  // и вкладка «Метаданные» показывала 1970 год.
+  const nowMs = Date.parse(now);
   const existing = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(t.id) as
     | { id: string }
     | undefined;
@@ -813,8 +818,8 @@ function insertOrUpdateThought(
            is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
            font_underline, font_strike, font_manual, version, created_at, created_by,
            updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-           marked_for_deletion_by
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           marked_for_deletion_by, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         t.id,
@@ -843,6 +848,8 @@ function insertOrUpdateThought(
         marked.flag,
         marked.at,
         marked.by,
+        nowMs,
+        nowMs,
       );
     return { id: t.id, action: 'created' };
   }
@@ -855,7 +862,7 @@ function insertOrUpdateThought(
          active = ?, fg_color = ?, bg_color = ?, font_bold = ?, font_italic = ?,
          font_underline = ?, font_strike = ?, font_manual = ?,
          marked_for_deletion = ?, marked_for_deletion_at = ?, marked_for_deletion_by = ?,
-         version = version + 1, updated_at = ?, updated_by = ?
+         version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
        WHERE id = ?`,
     )
     .run(
@@ -879,6 +886,7 @@ function insertOrUpdateThought(
       marked.by,
       now,
       actorUserId,
+      nowMs,
       t.id,
     );
   return { id: t.id, action: 'updated' };
@@ -929,6 +937,7 @@ function createThoughtForTitleMatch(
 ): { id: string } {
   const newId = randomUUID();
   const marked = markedColumns(t);
+  const nowMs = Date.parse(now);
   ndb
     .prepare(
       `INSERT INTO thoughts (
@@ -936,8 +945,8 @@ function createThoughtForTitleMatch(
          is_protected, is_root, fg_color, bg_color, font_bold, font_italic,
          font_underline, font_strike, font_manual, version, created_at, created_by,
          updated_at, updated_by, marked_for_deletion, marked_for_deletion_at,
-         marked_for_deletion_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         marked_for_deletion_by, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       newId,
@@ -966,6 +975,8 @@ function createThoughtForTitleMatch(
       marked.flag,
       marked.at,
       marked.by,
+      nowMs,
+      nowMs,
     );
   return { id: newId };
 }
@@ -2000,7 +2011,8 @@ export function applyManifest(
                  active = ?, icon = ?, icon_kind = ?, icon_color = ?, icon_attachment_id = ?, fg_color = ?, bg_color = ?,
                  font_bold = ?, font_italic = ?, font_underline = ?, font_strike = ?,
                  font_manual = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
-                 marked_for_deletion_by = ?, version = version + 1, updated_at = ?, updated_by = ?
+                 marked_for_deletion_by = ?, version = version + 1, updated_at = ?, updated_by = ?,
+                 updated_at_ms = ?
                WHERE id = ?`,
             )
             .run(
@@ -2021,6 +2033,7 @@ export function applyManifest(
               marked.by,
               now,
               opts.actorUserId,
+              Date.parse(now),
               existingId,
             );
           summary.thoughts_updated += 1;
