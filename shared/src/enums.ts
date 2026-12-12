@@ -122,13 +122,14 @@ export type SearchGroup = (typeof SEARCH_GROUPS)[number];
 export const DUPLICATE_MATCH_KINDS = ['title', 'synonym', 'partial'] as const;
 export type DuplicateMatchKind = (typeof DUPLICATE_MATCH_KINDS)[number];
 
-/** Direction of a focus zone on the canvas (02-data-model.md §3.10.3). The
- *  MCP-only `both` value (0.7.2) reads both incoming and outgoing neighbours
- *  in a single call (each entry carries its own `direction: "in"|"out"`); REST
- *  keeps the original parents/children/siblings trio. Domain services still
- *  reject `both` where they were built for the trio (`getNeighbors` /
- *  `buildNeighborsQuery` fall into the siblings branch for `both`, so callers
- *  MUST handle `both` in the facade and route parents/children internally). */
+/** Направление зоны фокуса на карте мыслей (02-data-model.md §3.10.3).
+ *  `both` — расширение только MCP (0.7.2): одно чтение отдаёт и входящих, и
+ *  исходящих соседей, у каждой записи своё `direction: "in"|"out"`. REST
+ *  принимает только исходную тройку parents/children/siblings — иное значение
+ *  отвергает контракт (422 VALIDATION_ERROR, ошибка 791f14a9). Домен `both` не
+ *  поддерживает: `getNeighbors` / `buildNeighborsQuery` неизвестное значение
+ *  относят к ветке `siblings`, поэтому `both` обрабатывает фасад — разводит
+ *  его на parents/children и читает направления по отдельности. */
 export const FOCUS_DIRS = ['parents', 'children', 'siblings', 'both'] as const;
 export type FocusDir = (typeof FOCUS_DIRS)[number];
 

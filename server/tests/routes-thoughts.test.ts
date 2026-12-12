@@ -550,7 +550,7 @@ describe(
     // принимал любое непустое значение `dir`, а домен неизвестное значение
     // молча трактовал как `siblings` — `?dir=both` (расширение MCP) отдавал
     // 200 и соседей-сиблингов вместо отказа.
-    it('neighbors: dir — только parents|children|siblings; both и неизвестное — 400 VALIDATION_ERROR', async () => {
+    it('neighbors: dir — только parents|children|siblings; both и неизвестное — 422 VALIDATION_ERROR', async () => {
       const ctx = await buildRestContext();
       try {
         // Фикстура различает все три направления: parent -> focus -> child,
@@ -594,7 +594,7 @@ describe(
             url: `/api/v1/networks/${ctx.networkId}/thoughts/${focus}/neighbors?dir=${dir}`,
             headers: authHeaders(ctx),
           });
-          assert.equal(res.statusCode, 400, `dir=${dir} (${label}): ${res.body}`);
+          assert.equal(res.statusCode, 422, `dir=${dir} (${label}): ${res.body}`);
           const error = (res.json() as { error: { code: string; message: string } }).error;
           assert.equal(error.code, 'VALIDATION_ERROR');
           assert.match(error.message, /parents\|children\|siblings/);
