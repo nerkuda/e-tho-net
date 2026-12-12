@@ -342,8 +342,58 @@ describe('граница файлов вложений: внешний путь 
         'новых attachment.* событий нет',
       );
       assert.equal(activityCount(ctx), beforeActivity, 'записи журнала нет');
+
+      // Порядок «файл проверяется до декодирования»: невалидный base64 не
+      // перехватывает отказ — поле остаётся `file_path`. Без ранней проверки
+      // 422 пришёл бы позже (stageFileReplacement/copyFileSync) либо с полем
+      // `data_base64`; тест ловит удаление проверки `isResolvableFile`.
+      const invalidBase64 = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: '!!not-base64!!',
+      });
+      assert.equal(invalidBase64.statusCode, 422, invalidBase64.body);
+      const invalidError = errorBody(invalidBase64);
+      assert.equal(invalidError.code, 'VALIDATION_ERROR');
+      assert.equal(
+        invalidError.details?.['field'],
+        'file_path',
+        'отказ по файлу раньше декодирования',
+      );
+      assert.equal(existsSync(filePath), false, 'файл не создан и при невалидном base64');
+      assert.deepEqual(await snapshotMetadata(ctx, id), beforeMeta, 'метаданные прежние');
+      assert.deepEqual(
+        seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type),
+        [],
+        'новых attachment.* событий нет',
+      );
+      assert.equal(activityCount(ctx), beforeActivity, 'записи журнала нет');
     } finally {
       unsubscribe();
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('отсутствующий каталог вложений целиком: raw 404 без значения пути (378341fd)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'Нет каталога');
+      mkdirSync(attachmentsDir(ctx), { recursive: true });
+      const filePath = join(attachmentsDir(ctx), 'gone.md');
+      writeFileSync(filePath, 'payload');
+      await createFileAttachment(ctx, thoughtId, filePath);
+
+      // Каталог вложений пропал целиком: принадлежность пути каталогу
+      // доказать нельзя (realpath каталога не раскрывается), поэтому путь
+      // трактуется как несерверный — безопасный отказ 404, а не прежний 422.
+      rmSync(attachmentsDir(ctx), { recursive: true, force: true });
+
+      const raw = await api(ctx, 'GET', `/attachments/raw?path=${encodeURIComponent(filePath)}`);
+      assert.equal(raw.statusCode, 404, raw.body);
+      const rawError = errorBody(raw);
+      assert.equal(rawError.code, 'NOT_FOUND');
+      assert.equal(rawError.details?.['field'], 'path');
+      assert.ok(!raw.body.includes('gone.md'), 'ответ не раскрывает значение пути');
+      assert.ok(!raw.body.includes(attachmentsDir(ctx).replace(/\\/g, '\\\\')), 'ответ без каталога');
+    } finally {
       await closeRestContext(ctx);
     }
   });
