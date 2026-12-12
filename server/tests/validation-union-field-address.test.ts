@@ -1,0 +1,287 @@
+/**
+ * Адрес отказа union-поля в контрактах REST/MCP (ошибка 4cc50cf8, версия 0.17.2).
+ *
+ * Симптом до фикса: значение свойства `{}` в `etn.thoughts.write` давало
+ * `ETN error [VALIDATION_ERROR]:  must be a string.` с `Details: {"field":""}` —
+ * ни путь, ни ключ не названы, в батче до 50 элементов нечего исправлять.
+ *
+ * Корень — `firstIssue` (`server/src/contracts.ts`): для `invalid_union` он
+ * спускался к первому issue первой ветви, но пути ветвей в zod 4 ОТНОСИТЕЛЬНЫ
+ * значению union, и путь самого union-issue (`thoughts.0.properties.<ключ>`)
+ * терялся. `issueKey('', issue)` с пустым путём возвращал пустую строку.
+ *
+ * Этот файл закрывает класс целиком — все union-поля контрактов REST и MCP:
+ *  - `PropertyValueSchema` в `etn.thoughts.write` (`properties` мысли и ребра
+ *    `links[]`, `server/src/mcp/tools/properties.ts` / `bundles.ts`);
+ *  - `ImportSourceSchema` (`etn.import.dry_run` / `etn.import.subgraph`);
+ *  - discriminated union (`ops[]` у `etn.comments.edit`, `views[]` у
+ *    `etn.custom_views.write`) — на HEAD с неизвестным дискриминатором zod
+ *    отдаёт `invalid_union` с `errors: []`, и спуск `firstIssue` зацикливался
+ *    (запрос не возвращался; доказано shell-таймаутом в отчёте ошибки);
+ *  - `synonyms` REST-тел создания и правки мысли (`RestThoughtCreateBody` /
+ *    `RestThoughtUpdateBody`);
+ *  - `PropertyValueSchema` REST-карты `rest:properties.put` (`value`).
+ *
+ * `QUERY_PROPERTY_VALUE` в отборах `properties[]` проверен прогоном: union
+ * НЕ проваливается (`{}` проходит схему как presence-форма), отказ даёт
+ * custom-подсказка с явным перечнем форм — её поведение карточка требует не
+ * менять (строка аудита — «не применимо», хроно ошибки).
+ *
+ * Механика путей ветвей закреплена тестом на используемой версии zod: при
+ * обновлении библиотеки тест обязан упасть и заставить перепроверить спуск.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { z } from 'zod';
+
+import {
+  buildMcpContext,
+  closeMcpContext,
+  connectMcpClient,
+  toolText,
+} from './mcp-helpers.js';
+/** Код и сообщение канонического MCP-текста `ETN error [CODE]: message`. */
+function mcpErrorParts(text: string): { code: string; message: string } {
+  const match = /^ETN error \[([A-Z_]+)\]: (.*)$/s.exec(text);
+  assert.ok(match !== null, `ожидался канонический MCP-текст ошибки: ${text}`);
+  return { code: match[1]!, message: match[2]!.split('\nDetails:')[0]! };
+}
+
+/** `details` из текста ошибки MCP (`…\nDetails: {...}`); нет строки — undefined. */
+function mcpErrorDetails(text: string): Record<string, unknown> | undefined {
+  const match = /\nDetails: ([\s\S]+)$/.exec(text);
+  return match === null
+    ? undefined
+    : (JSON.parse(match[1]!) as Record<string, unknown>);
+}
+
+/** Поля, которые реально видит агент в отказе MCP-инструмента. */
+function mcpRejection(text: string): {
+  code: string;
+  message: string;
+  details: Record<string, unknown> | undefined;
+} {
+  return { ...mcpErrorParts(text), details: mcpErrorDetails(text) };
+}
+
+describe('механика путей ветвей union в zod (закрепление поведения библиотеки)', () => {
+  it('union-issue адресует поле, issue ветвей — относительно значения union', () => {
+    const schema = z.object({
+      a: z.union([z.string(), z.array(z.string()), z.null()]),
+      nested: z.object({ p: z.record(z.string(), z.union([z.string(), z.number()])) }),
+    });
+    const failed = schema.safeParse({ a: {}, nested: { p: { x: {} } } });
+    assert.equal(failed.success, false);
+    const issues = failed.error!.issues as unknown as Array<{
+      code: string;
+      path: Array<string | number>;
+      errors?: Array<Array<{ path?: Array<string | number> }>>;
+    }>;
+
+    const byPath = (path: string): (typeof issues)[number] => {
+      const found = issues.find((issue) => issue.path.join('.') === path);
+      assert.ok(found !== undefined, `нет issue с путём ${path}: ${JSON.stringify(issues)}`);
+      return found;
+    };
+
+    // Поле верхнего уровня: адрес в union-issue, ветви — с пустым путём
+    // (значение не подошло ни одной форме ЦЕЛИКОМ).
+    const top = byPath('a');
+    assert.equal(top.code, 'invalid_union');
+    assert.deepEqual(
+      top.errors!.map((branch) => branch[0]!.path),
+      [[], [], []],
+    );
+
+    // union внутри record: адрес union-issue — полный путь до значения
+    // (`nested.p.x`), ветви по-прежнему с пустым относительным путём.
+    const inRecord = byPath('nested.p.x');
+    assert.equal(inRecord.code, 'invalid_union');
+    assert.deepEqual(
+      inRecord.errors!.map((branch) => branch[0]!.path),
+      [[], []],
+    );
+  });
+
+  it('discriminated union без совпавшей ветви: errors пуст, адрес — у дискриминатора', () => {
+    const schema = z.discriminatedUnion('op', [
+      z.object({ op: z.literal('append'), text: z.string() }),
+      z.object({ op: z.literal('prepend'), text: z.string() }),
+    ]);
+    const failed = z.object({ ops: z.array(schema) }).safeParse({ ops: [{ op: 'nope' }] });
+    assert.equal(failed.success, false);
+    const issue = failed.error!.issues[0] as unknown as {
+      code: string;
+      path: Array<string | number>;
+      errors?: unknown[];
+      options?: unknown[];
+    };
+    assert.equal(issue.code, 'invalid_union');
+    assert.deepEqual(issue.path, ['ops', 0, 'op']);
+    assert.deepEqual(issue.errors, [], 'zod 4 не подставляет ветви — спуск невозможен');
+    assert.deepEqual(issue.options, ['append', 'prepend']);
+  });
+});
+
+describe('адрес отказа union-поля: полный путь в details.field', () => {
+  it('etn.thoughts.write: properties элемента батча — путь до ключа свойства', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const res = await handle.client.callTool({
+        name: 'etn.thoughts.write',
+        arguments: {
+          network_id: ctx.networkId,
+          thoughts: [
+            { ref: 'a', thought: { title: 'union probe' }, properties: { Родители: {} } },
+          ],
+        },
+      });
+      assert.equal(res.isError, true);
+      const rejection = mcpRejection(toolText(res));
+      assert.equal(rejection.code, 'VALIDATION_ERROR');
+      assert.deepEqual(rejection.details, { field: 'thoughts.0.properties.Родители' });
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.thoughts.write: неверный элемент массива значения адресуется индексом', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const res = await handle.client.callTool({
+        name: 'etn.thoughts.write',
+        arguments: {
+          network_id: ctx.networkId,
+          thoughts: [
+            { ref: 'b', thought: { title: 'union probe 2' }, properties: { Родители: [{}] } },
+          ],
+        },
+      });
+      assert.equal(res.isError, true);
+      const rejection = mcpRejection(toolText(res));
+      assert.deepEqual(rejection.details, { field: 'thoughts.0.properties.Родители.0' });
+      assert.equal(rejection.message, 'thoughts.0.properties.Родители.0 must be a string.');
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.thoughts.write: properties ребра links[] — путь включает links.0', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const res = await handle.client.callTool({
+        name: 'etn.thoughts.write',
+        arguments: {
+          network_id: ctx.networkId,
+          thoughts: [
+            {
+              ref: 'c',
+              thought: { title: 'union probe 3' },
+              links: [
+                { direction: 'parent', target_id: ctx.homeId, properties: { Родство: {} } },
+              ],
+            },
+          ],
+        },
+      });
+      assert.equal(res.isError, true);
+      const rejection = mcpRejection(toolText(res));
+      assert.deepEqual(rejection.details, {
+        field: 'thoughts.0.links.0.properties.Родство',
+      });
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.import.dry_run: ImportSourceSchema — источник и его поле адресованы', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      // Значение не объект: отказ относится к самому union-полю.
+      const scalar = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId, source: 5 },
+      });
+      assert.equal(scalar.isError, true);
+      assert.deepEqual(mcpRejection(toolText(scalar)).details, { field: 'source' });
+
+      // Объект без полей: провал относится к первому полю ветви, но адрес
+      // обязан включать `source` (до фикса был `kind` — несуществующее поле).
+      const empty = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId, source: {} },
+      });
+      assert.equal(empty.isError, true);
+      const emptyRejection = mcpRejection(toolText(empty));
+      assert.equal(emptyRejection.details?.['field'], 'source.kind');
+
+      // Поле отсутствует: путь нужен и для определения «обязателен».
+      const missing = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId },
+      });
+      assert.equal(missing.isError, true);
+      const missingRejection = mcpRejection(toolText(missing));
+      assert.deepEqual(missingRejection.details, { field: 'source' });
+      assert.equal(missingRejection.message, 'source is required.');
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('прочие ошибки валидации не меняются: custom-подсказка, details.fields, side', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      // Custom-подсказка элемента батча — без Details, как и была.
+      const empty = await handle.client.callTool({
+        name: 'etn.thoughts.write',
+        arguments: { network_id: ctx.networkId, thoughts: [{}] },
+      });
+      assert.equal(empty.isError, true);
+      assert.equal(
+        mcpErrorParts(toolText(empty)).message,
+        'each batch item must set exactly one of thought_id or thought: neither was given',
+      );
+      assert.equal(mcpErrorDetails(toolText(empty)), undefined);
+
+      // Неизвестный ключ — details.fields (машинный список), не field.
+      const unknownKey = await handle.client.callTool({
+        name: 'etn.layers.list',
+        arguments: { network_id: ctx.networkId, zzz: 1 },
+      });
+      assert.equal(unknownKey.isError, true);
+      assert.deepEqual(mcpRejection(toolText(unknownKey)).details?.['fields'], ['zzz']);
+
+      // `side` — по-прежнему details.field = 'side'.
+      const side = await handle.client.callTool({
+        name: 'etn.properties.add',
+        arguments: {
+          network_id: ctx.networkId,
+          owner_type: 'thought',
+          owner_id: ctx.homeId,
+          key: 'Родители',
+          value: ctx.homeId,
+          side: 'nope',
+        },
+      });
+      assert.equal(side.isError, true);
+      const sideRejection = mcpRejection(toolText(side));
+      assert.equal(sideRejection.details?.['field'], 'side');
+      assert.deepEqual(sideRejection.details?.['allowed'], ['source', 'target']);
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+});

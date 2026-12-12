@@ -267,19 +267,129 @@ export interface ZodIssueLike {
   values?: unknown[];
   keys?: unknown[];
   errors?: Array<Array<ZodIssueLike>>;
+  /** Значения дискриминатора discriminated union при неизвестном значении
+   *  во входе (zod 4: `invalid_union` с пустым `errors`). */
+  options?: unknown[];
+  /** Формы значения ветвей union, в который спустился {@link firstIssue}:
+   *  нужны сообщению «не подошла ни одна форма» (в zod-issue их нет). */
+  unionForms?: string[];
+  /** Issue ветви относится к самому значению union (относительный путь пуст):
+   *  сообщение строится по всем формам, а не по одной ветви. */
+  unionValue?: boolean;
   /** Произвольные детали custom-issue (zod 4 `ctx.addIssue({ params })`).
    *  Переносятся в `details` ошибки — так MCP и REST отвечают одинаково. */
   params?: Record<string, unknown>;
   message: string;
 }
 
-/** Первый «полезный» issue zod-ошибки (для union — первый issue первой ветви). */
+/** Путь issue без symbol-сегментов (zod 4 допускает symbol в пути). */
+function issuePathOf(issue: ZodIssueLike): Array<string | number> {
+  return (issue.path ?? []).filter(
+    (p): p is string | number => typeof p === 'string' || typeof p === 'number',
+  );
+}
+
+/**
+ * Ветвь union, по которой строится сообщение: первый issue САМОЙ ГЛУБОКОЙ
+ * ветви. В zod 4 пути issue ветвей относительны значению union, поэтому ветвь,
+ * прошедшая глубже, даёт более точный адрес и сообщение (`synonyms: [1]` —
+ * ветвь массива с путём `0`, а не ветвь строки с пустым путём). При равной
+ * глубине — первая ветвь (поведение прежних версий).
+ */
+function unionBranchIssue(issue: ZodIssueLike): ZodIssueLike | undefined {
+  let best: ZodIssueLike | undefined;
+  let bestDepth = -1;
+  for (const branch of issue.errors ?? []) {
+    const first = branch[0];
+    if (first === undefined) continue;
+    const depth = issuePathOf(first).length;
+    if (depth > bestDepth) {
+      best = first;
+      bestDepth = depth;
+    }
+  }
+  return best;
+}
+
+/** Человекочитаемая форма значения ветви union (`a string`, `an object`, …). */
+function branchForm(issue: ZodIssueLike): string | null {
+  const path = issuePathOf(issue);
+  // Ветвь провалилась на своём поле: значение — объект, а если относительный
+  // путь начинается с индекса — массив.
+  if (path.length > 0) {
+    return typeof path[0] === 'number' ? 'an array of strings' : 'an object';
+  }
+  if (issue.code === 'invalid_type') {
+    switch (issue.expected) {
+      case 'string':
+        return 'a string';
+      case 'int':
+        return 'an integer';
+      case 'number':
+        return 'a number';
+      case 'boolean':
+        return 'a boolean';
+      case 'array':
+        return 'an array of strings';
+      case 'object':
+        return 'an object';
+      case 'null':
+        return 'null';
+      default:
+        return null;
+    }
+  }
+  if (issue.code === 'invalid_value') {
+    const values = issue.values ?? [];
+    return values.length === 0 ? null : values.map((value) => JSON.stringify(value)).join(' or ');
+  }
+  if (issue.code === 'too_small' && issue.origin === 'string') return 'a string';
+  return null;
+}
+
+/** Формы значения, которые принимает union, — по первому issue каждой ветви.
+ *  Нужны сообщению «не подошла ни одна форма»: в самом zod-issue их нет. */
+function unionFormsOf(issue: ZodIssueLike): string[] | undefined {
+  const forms: string[] = [];
+  for (const branch of issue.errors ?? []) {
+    const first = branch[0];
+    const form = first === undefined ? null : branchForm(first);
+    if (form !== null && !forms.includes(form)) forms.push(form);
+  }
+  return forms.length === 0 ? undefined : forms;
+}
+
+/**
+ * Первый «полезный» issue zod-ошибки: для union — issue ветви с ПРИБАВЛЕННЫМ
+ * путём самого union. В zod 4 пути issue ветвей относительны значению union,
+ * и без сложения ошибка теряла адрес (`details.field = ""`, ошибка 4cc50cf8).
+ * Для discriminated union с неизвестным дискриминатором zod 4 отдаёт
+ * `invalid_union` с пустым `errors`: спуск невозможен, возвращается сам issue
+ * (его путь адресует дискриминатор) — а не бесконечный цикл.
+ */
 function firstIssue(error: z.ZodError): ZodIssueLike {
   let issue = error.issues[0] as unknown as ZodIssueLike | undefined;
+  let prefix: Array<string | number> = [];
+  let unionForms: string[] | undefined;
+  let unionValue = false;
   while (issue !== undefined && issue.code === 'invalid_union') {
-    issue = (issue.errors?.[0]?.[0] as ZodIssueLike | undefined) ?? issue;
+    const branch = unionBranchIssue(issue) ?? issue;
+    prefix = [...prefix, ...issuePathOf(issue)];
+    unionForms = unionFormsOf(issue) ?? unionForms;
+    unionValue = issuePathOf(branch).length === 0;
+    issue = branch;
   }
-  return issue ?? (error.issues[0] as unknown as ZodIssueLike);
+  if (issue === undefined) return error.issues[0] as unknown as ZodIssueLike;
+  if (prefix.length === 0 && unionForms === undefined) return issue;
+  const withAddress: ZodIssueLike = { ...issue, path: [...prefix, ...issuePathOf(issue)] };
+  if (unionForms !== undefined) {
+    withAddress.unionForms = unionForms;
+    // Сообщение по всем формам уместно, только когда не подошло само значение
+    // (тип/литерал); провал во внутреннем поле ветви оставляет её сообщение.
+    withAddress.unionValue =
+      unionValue && (issue.code === 'invalid_type' || issue.code === 'invalid_value');
+  }
+  return withAddress;
 }
 
 /**
