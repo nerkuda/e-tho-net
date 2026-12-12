@@ -204,8 +204,9 @@ function rowToNeighbor(row: NeighborRow): FocusNeighbor {
     // show it marked, not hide it (symmetry with a marked thought).
     link_marked_for_deletion: row.link_marked_for_deletion === 1,
     // Placeholder; the CALLER overwrites these from `getLinkDirections`:
-    // `focus()` for the canvas zones, the MCP `etn.thoughts.neighbors` facade
-    // for its depth-1 page (аудит 12.12.2026 — раньше MCP отдавал константу
+    // `focus()` for the canvas zones, `annotateNeighborDirections` — for the
+    // MCP `etn.thoughts.neighbors` page, the REST neighbours route and the
+    // neighbours resource (аудит 12.12.2026: REST/ресурс отдавали константу
     // `false`). `getNeighbors` itself has no cheap way to compute them.
     has_incoming: false,
     has_outgoing: false,
@@ -213,6 +214,39 @@ function rowToNeighbor(row: NeighborRow): FocusNeighbor {
     // and surfaced as `null` (no position known, indicator hidden).
     manual_position: row.manual_position ?? null,
   };
+}
+
+/**
+ * Проставляет реальные `has_incoming`/`has_outgoing` странице соседей.
+ *
+ * `rowToNeighbor` отдаёт эти поля плейсхолдерами `false`: у `getNeighbors`
+ * нет дешёвого способа посчитать направления без второго запроса. Ошибка
+ * 251a5c8b (аудит 12.12.2026): MCP-фасад пересчитывал флаги, а REST-маршрут
+ * и ресурс `etn.thought.neighbors` отдавали константу — клиент/агент видел
+ * неверную закраску эллипсов. Единый источник — доменный `getLinkDirections`
+ * (те же `link_filter` и видимость корзины, что у раскрытия соседей).
+ */
+export function annotateNeighborDirections(
+  ndb: NetworkDb,
+  rows: readonly FocusNeighbor[],
+  linkFilter?: LinkTypeFilterInput,
+  showTrash = true,
+): FocusNeighbor[] {
+  if (rows.length === 0) return [];
+  const directions = getLinkDirections(
+    ndb,
+    rows.map((row) => row.id),
+    linkFilter,
+    showTrash,
+  );
+  return rows.map((row) => {
+    const flags = directions.get(row.id);
+    return {
+      ...row,
+      has_incoming: flags?.has_in ?? false,
+      has_outgoing: flags?.has_out ?? false,
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -382,6 +416,28 @@ export function getHomeThoughtId(ndb: NetworkDb): string | null {
  * full entity is unnecessary.
  */
 export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
+  return resolveThoughtRefsInternal(ndb, ids, THOUGHT_RESOLVE_MAX_IDS);
+}
+
+/**
+ * Лёгкий resolve БЕЗ лимита `THOUGHT_RESOLVE_MAX_IDS` — для уже собранного
+ * обхода `etn.thoughts.neighbors` при `depth > 1` (ошибка 251a5c8b, аудит
+ * 12.12.2026). `traverse` может вернуть до `max_nodes_per_subgraph` (500) id;
+ * капнутый `resolveThoughts` молча оставлял в `thoughts` 100 записей при 500
+ * в `ids` и `truncated: false` — агент терял узлы без сигнала.
+ *
+ * Не публичный REST/MCP-контракт: `POST /thoughts/resolve` по-прежнему
+ * ограничен 100 id (`resolveThoughts`).
+ */
+export function resolveThoughtsUncapped(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
+  return resolveThoughtRefsInternal(ndb, ids, null);
+}
+
+function resolveThoughtRefsInternal(
+  ndb: NetworkDb,
+  ids: string[],
+  cap: number | null,
+): ThoughtRef[] {
   // Короткие id (ошибка d8893a1f) резолвятся в полные; неизвестные — отсеиваются.
   const resolved = new Set<string>();
   for (const id of ids) {
@@ -390,9 +446,9 @@ export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
   }
   const unique = [...resolved];
   if (unique.length === 0) return [];
-  // Cap to THOUGHT_RESOLVE_MAX_IDS per the API contract.
-  const capped = unique.slice(0, THOUGHT_RESOLVE_MAX_IDS);
-  const placeholders = capped.map(() => '?').join(',');
+  // REST/MCP `resolve` держит контрактный кап; внутренний обход — без него.
+  const selected = cap === null ? unique : unique.slice(0, cap);
+  const placeholders = selected.map(() => '?').join(',');
   const rows = ndb
     .prepare(
       `SELECT id, title, type_id, icon, icon_kind, icon_attachment_id, icon_color, active,
@@ -401,7 +457,7 @@ export function resolveThoughts(ndb: NetworkDb, ids: string[]): ThoughtRef[] {
               font_bold, font_italic, font_underline, font_strike, font_manual
        FROM thoughts_v WHERE id IN (${placeholders})`,
     )
-    .all(...capped) as Array<{
+    .all(...selected) as Array<{
     id: string;
     title: string;
     type_id: string | null;

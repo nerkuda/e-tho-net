@@ -5514,6 +5514,12 @@ export interface ReaderSubgraphResult {
 /** Payload `thoughts.resolve` / `thoughts.resolveCards` — батч по id. */
 export interface ReaderResolvePayload {
   ids: string[];
+  /**
+   * `true` — внутренний resolve уже собранного обхода без контрактного кап
+   * `THOUGHT_RESOLVE_MAX_IDS` (ошибка 251a5c8b: BFS `neighbors` до `maxNodes`).
+   * Публичные `POST /thoughts/resolve` и `etn.thoughts.resolve` флаг не ставят.
+   */
+  uncapped?: boolean;
 }
 
 /**

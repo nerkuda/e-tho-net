@@ -973,6 +973,102 @@ describe('etn.thoughts.neighbors depth>1 — seed и dir siblings', { skip: !nat
 });
 
 // ---------------------------------------------------------------------------
+// Ошибка 251a5c8b (аудит 12.12.2026): направления в ресурсе соседей и
+// некапнутая гидратация BFS
+// ---------------------------------------------------------------------------
+
+describe('resource etn.thought.neighbors — реальные флаги направлений', { skip: !nativeAvailable() }, () => {
+  it('parents/children несут has_incoming/has_outgoing по рёбрам, а не плейсхолдеры', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const inboundOnly = insertThought(ndb, 'Только входящее', null, ctx.adminId);
+      const outboundOnly = insertThought(ndb, 'Только исходящее', null, ctx.adminId);
+      const both = insertThought(ndb, 'Оба направления', null, ctx.adminId);
+      const tail = insertThought(ndb, 'Хвост', null, ctx.adminId);
+      insertLink(ndb, focus, inboundOnly, null, ctx.adminId);
+      insertLink(ndb, outboundOnly, focus, null, ctx.adminId);
+      insertLink(ndb, focus, both, null, ctx.adminId);
+      insertLink(ndb, both, tail, null, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const read = await handle.client.readResource({
+          uri: `etn://networks/${ctx.networkId}/thoughts/${focus}/neighbors`,
+        });
+        const block = read.contents[0];
+        assert.ok(block !== undefined && 'text' in block);
+        const payload = JSON.parse(block.text) as {
+          parents: Array<{ id: string; has_incoming: boolean; has_outgoing: boolean }>;
+          children: Array<{ id: string; has_incoming: boolean; has_outgoing: boolean }>;
+        };
+
+        const outbound = payload.parents.find((n) => n.id === outboundOnly);
+        assert.ok(outbound, 'исходящий родитель потерялся');
+        assert.equal(outbound.has_incoming, false);
+        assert.equal(outbound.has_outgoing, true);
+
+        const inbound = payload.children.find((n) => n.id === inboundOnly);
+        assert.ok(inbound, 'входящий ребёнок потерялся');
+        assert.equal(inbound.has_incoming, true);
+        assert.equal(inbound.has_outgoing, false);
+
+        const bidirectional = payload.children.find((n) => n.id === both);
+        assert.ok(bidirectional, 'двунаправленный ребёнок потерялся');
+        assert.equal(bidirectional.has_incoming, true);
+        assert.equal(bidirectional.has_outgoing, true);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.thoughts.neighbors depth>1 — батч без кап 100', { skip: !nativeAvailable() }, () => {
+  it('121 id обхода дают 121 мысль, а не молчаливые 100', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      for (let i = 0; i < 120; i += 1) {
+        const child = insertThought(ndb, `Сын ${i}`, null, ctx.adminId);
+        insertLink(ndb, focus, child, null, ctx.adminId);
+      }
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          ids: string[];
+          thoughts: Array<{ id: string }>;
+          truncated: boolean;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              dir: 'children',
+              depth: 2,
+            },
+          }),
+        );
+        assert.equal(got.ids.length, 121, 'seed + 120 детей в ids');
+        assert.equal(got.thoughts.length, got.ids.length, 'thoughts не капнуты до 100');
+        assert.deepEqual(new Set(got.thoughts.map((t) => t.id)), new Set(got.ids));
+        assert.equal(got.truncated, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 

@@ -25,7 +25,7 @@ import type { ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { EtnError } from '@etn/shared';
 import type { Comment } from '@etn/shared';
 
-import { getThoughtOrThrow } from '../domain/thought-service.js';
+import { annotateNeighborDirections, getThoughtOrThrow } from '../domain/thought-service.js';
 import { getThoughtMeta } from '../domain/thought-meta.js';
 import { findThoughtUsage } from '../domain/property-service.js';
 import { findBacklinks } from '../domain/backlinks-service.js';
@@ -213,9 +213,20 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
           neighborsWithTotalAsync(ndb, thoughtId, 'children', opts),
           neighborsWithTotalAsync(ndb, thoughtId, 'siblings', opts),
         ]);
-        const parents = parentsPage.neighbors.map((n) => withSanitizedIcon(n));
-        const children = childrenPage.neighbors.map((n) => withSanitizedIcon(n));
-        const siblings = siblingsPage.neighbors.map((n) => withSanitizedIcon(n));
+        // Ошибка 251a5c8b: направления соседей — реальные, как в `focus()` и
+        // `etn.thoughts.neighbors`; `rowToNeighbor` отдаёт плейсхолдеры.
+        // Один `getLinkDirections` на все три зоны, как в `focus()`.
+        const parentsRaw = parentsPage.neighbors.map((n) => withSanitizedIcon(n));
+        const childrenRaw = childrenPage.neighbors.map((n) => withSanitizedIcon(n));
+        const siblingsRaw = siblingsPage.neighbors.map((n) => withSanitizedIcon(n));
+        const annotated = annotateNeighborDirections(ndb, [
+          ...parentsRaw,
+          ...childrenRaw,
+          ...siblingsRaw,
+        ]);
+        const parents = annotated.slice(0, parentsRaw.length);
+        const children = annotated.slice(parentsRaw.length, parentsRaw.length + childrenRaw.length);
+        const siblings = annotated.slice(parentsRaw.length + childrenRaw.length);
         const all = [...parents, ...children, ...siblings];
         return jsonContents(uri.href, {
           thought: { id: thought.id, title: thought.title },

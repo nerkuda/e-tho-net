@@ -46,6 +46,7 @@ import {
   getNeighbors,
   getThoughtsByIdsResolved,
   resolveThoughts,
+  resolveThoughtsUncapped,
 } from '../domain/thought-service.js';
 import {
   getCommentsPreview,
@@ -205,7 +206,12 @@ function execute(task: ReaderTask): ReaderTaskResponse {
         result: traverse(ndb, task.payload.seedIds, task.payload.direction, task.payload.bounds),
       };
     case 'thoughts.resolve':
-      return { ok: true, result: resolveThoughts(ndb, task.payload.ids) };
+      return {
+        ok: true,
+        result: task.payload.uncapped
+          ? resolveThoughtsUncapped(ndb, task.payload.ids)
+          : resolveThoughts(ndb, task.payload.ids),
+      };
     case 'thoughts.resolveCards':
       return { ok: true, result: getThoughtsByIdsResolved(ndb, task.payload.ids) };
     case 'thoughts.neighbors': {

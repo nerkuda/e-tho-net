@@ -22,10 +22,14 @@ import type {
   McpViewMode,
   PropertyQueryCondition,
 } from '@etn/shared';
-import { getThoughtOrThrow, getThoughtsByIds } from '../../domain/thought-service.js';
+import {
+  annotateNeighborDirections,
+  getThoughtOrThrow,
+  getThoughtsByIds,
+} from '../../domain/thought-service.js';
 import type { NetworkDb } from '../../db/network-db.js';
 import { ThoughtsFindDuplicates, ThoughtsGet, ThoughtsNeighbors, ThoughtsQuery, ThoughtsResolve, ThoughtsSearch, ThoughtsSubgraph, ThoughtsUsage } from '../../contracts.js';
-import { getLinkDirections, getLinkFillingFlags } from '../../domain/link-service.js';
+import { getLinkFillingFlags } from '../../domain/link-service.js';
 import { findThoughtUsage, getNetworkProperty, getPropertyValuesResolved, resolveConditionPropertyRef } from '../../domain/property-service.js';
 import { shrinkSubgraphToBudget } from '../subgraph-budget.js';
 import { mcpRequestToQuery } from '../../domain/query-service.js';
@@ -128,9 +132,10 @@ function toDomainPropertyCondition(cond: {
  * Аудит 12.12.2026: обе ветки `neighbors` (одно направление и `dir: "both"`)
  * дублировали один и тот же блок, а `has_incoming`/`has_outgoing` оставались
  * константой `false` из `rowToNeighbor` — агент читал «продолжения нет» там,
- * где рёбра есть. Флаги направлений считает доменный `getLinkDirections` —
- * тот же источник, что у `focus()` и `etn.thoughts.query` (рёбра `active = 1`,
- * с тем же `link_filter`).
+ * где рёбра есть. Флаги направлений проставляет доменный
+ * `annotateNeighborDirections` (внутри — `getLinkDirections`) — тот же
+ * источник, что у `focus()`, REST-маршрута и ресурса соседей (рёбра
+ * `active = 1`, с тем же `link_filter`).
  */
 function annotateNeighborRows(
   ndb: NetworkDb,
@@ -142,20 +147,13 @@ function annotateNeighborRows(
     ndb,
     sanitized.map((row) => row.link_id),
   );
-  const directions = getLinkDirections(
-    ndb,
-    sanitized.map((row) => row.id),
-    linkFilter,
-  );
-  return sanitized.map((row) => {
+  const directed = annotateNeighborDirections(ndb, sanitized, linkFilter);
+  return directed.map((row) => {
     const flags = fillingFlags.get(row.link_id);
-    const dirs = directions.get(row.id);
     return {
       ...row,
       has_properties: flags?.has_properties ?? false,
       has_comment: flags?.has_comment ?? false,
-      has_incoming: dirs?.has_in ?? false,
-      has_outgoing: dirs?.has_out ?? false,
     };
   });
 }
@@ -914,7 +912,9 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         });
         // Bug fix (§5.1e): sanitize before the O12 branch so both `view`s drop
         // any inline `data:` icon URL, not just the compact projection.
-        const thoughts = (await resolveThoughtRefsAsync(ndb, walk.ids)).map((t) =>
+        // Ошибка 251a5c8b: некапнутый лёгкий resolve через пул — `ids` обхода
+        // доходит до `max_nodes_per_subgraph` (500), и кап 100 молча терял узлы.
+        const thoughts = (await resolveThoughtRefsAsync(ndb, walk.ids, { uncapped: true })).map((t) =>
           withSanitizedIcon(t),
         );
         // Depth>1 returns ThoughtRef rows (the lightweight identity slice);

@@ -93,6 +93,7 @@ import {
 } from '../domain/cross-network-search-service.js';
 import { findDuplicatesAsync, neighborsWithTotalAsync, resolveThoughtRefsAsync } from '../domain/heavy-read.js';
 import {
+  annotateNeighborDirections,
   checkThoughtDeletion,
   deleteThought,
   focus,
@@ -583,7 +584,16 @@ export function createThoughtsRoutes(deps: RouteDeps): FastifyPluginAsync {
         // looked complete — no signal ever told the caller more rows exist.
         // `total` считается тем же WHERE без LIMIT/OFFSET в reader-воркере
         // (одна задача пула, ошибка 49e05ea0).
-        sendList(reply, page.neighbors, page.total, offset, limit);
+        // Ошибка 251a5c8b: `rowToNeighbor` отдаёт направления плейсхолдерами —
+        // REST обязан, как `focus()` и MCP, пересчитать их по рёбрам страницы
+        // с теми же `link_filter`/видимостью корзины, что у раскрытия.
+        const neighbors = annotateNeighborDirections(
+          ndb,
+          page.neighbors,
+          linkFilter,
+          neighborOpts.showTrash,
+        );
+        sendList(reply, neighbors, page.total, offset, limit);
       },
     );
 

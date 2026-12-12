@@ -59,6 +59,7 @@ import {
   getNeighbors,
   getThoughtsByIdsResolved,
   resolveThoughts,
+  resolveThoughtsUncapped,
   type NeighborOptions,
 } from './thought-service.js';
 import {
@@ -214,18 +215,28 @@ export async function subgraphAsync(
  * {@link resolveThoughts}) через пул. Батч до {@link THOUGHT_RESOLVE_MAX_IDS}
  * id: каждый короткий id резолвится отдельным lookup, поэтому на большой сети
  * вызов заметно занимает event loop (ошибка 49e05ea0).
+ *
+ * `options.uncapped` — внутренний resolve уже собранного обхода без кап 100
+ * (ошибка 251a5c8b: `etn.thoughts.neighbors` на `depth > 1` собирает до
+ * `max_nodes_per_subgraph` id). Публичные контракты флаг не ставят.
  */
 export async function resolveThoughtRefsAsync(
   ndb: NetworkDb,
   ids: string[],
+  options: { uncapped?: boolean } = {},
 ): Promise<ThoughtRef[]> {
   const pool = getReaderPool();
   const context = contextFor(ndb, pool);
-  if (pool === null || context === null) return resolveThoughts(ndb, ids);
+  if (pool === null || context === null) {
+    return options.uncapped === true ? resolveThoughtsUncapped(ndb, ids) : resolveThoughts(ndb, ids);
+  }
   const task: ReaderTask = {
     context,
     op: 'thoughts.resolve',
-    payload: { ids } satisfies ReaderResolvePayload,
+    payload: {
+      ids,
+      ...(options.uncapped === true ? { uncapped: true } : {}),
+    } satisfies ReaderResolvePayload,
   };
   return (await pool.run(task)) as ThoughtRef[];
 }
