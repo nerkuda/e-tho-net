@@ -14,7 +14,21 @@
  * Сторож краснеет на:
  *   1. регэксп-литерал с сигнатурой код-разметки в контексте кода;
  *   2. `new RegExp('…')` с той же сигнатурой;
- *   3. собственную функцию/константу `codeRanges` вне `markdown/`.
+ *   3. собственную функцию/константу `codeRanges` вне `markdown/`;
+ *   4. динамическую сборку той же сигнатуры из константы-тика/тильды или её
+ *      кода: `TICK.repeat(3)`, `String.fromCharCode(96).repeat(3)`,
+ *      ``'`'.repeat(3)``.
+ *
+ * Граница охвата. Это статический построчный сканер, а не анализ потока
+ * данных: он не обещает поймать «любой регэксп». Закрыт канонический обход,
+ * на котором сторож был обойдён (динамическая сборка
+ * `new RegExp('^' + TICK.repeat(3))`): сигнатуру несут сами конструкции —
+ * имя `*TICK*`/`*TILDE*`, коды 96/126 и литерал тика/тильды. Произвольная
+ * маскировка (код символа вычислен под нейтральным именем, серия собрана
+ * склейкой массива) построчному сканеру не видна — её закрывает ревью.
+ * Правило 3 ищет точное имя `codeRanges`: обёртки `maskCodeRanges`/
+ * `renderedCodeRanges` в потребителях легальны — они делегируют разбор
+ * пакету, а не повторяют грамматику.
  *
  * Проза в строках (документация MCP с `…` и `/` внутри текста) нарушением не
  * считается: регэксп ищется только после `= ( , : return replace( match(` и
@@ -96,7 +110,32 @@ const RULE_OWN_CODE_RANGES: GuardRule = {
   allow: (rel, line) => inMarkdownPackage(rel) || commentOnly(line),
 };
 
-const RULES = [RULE_CODE_MARKUP_REGEX, RULE_CODE_MARKUP_REGEXP_STRING, RULE_OWN_CODE_RANGES];
+/**
+ * Источник тика/тильды для динамической сборки: имя-константа (`TICK`, `TILDE`,
+ * `OPEN_TICKS`), код символа (`String.fromCharCode(96|126)`) или char-литерал
+ * (``'`'``/`'~'`). Дальше правило требует `.repeat(2)`/`.repeat(3)` — серия
+ * ограды или парного бэктика собирается именно так.
+ */
+const TICKISH_SOURCE =
+  `(?:[A-Za-z_$]*(?:[Tt][Ii][Cc][Kk]|[Tt][Ii][Ll][Dd][Ee])[A-Za-z0-9_$]*|` +
+  `String\\.fromCharCode\\(\\s*(?:96|0x60|126|0x7e)\\s*\\)|` +
+  `['"][${TICK}~]['"])`;
+
+const RULE_DYNAMIC_FENCE: GuardRule = {
+  name: 'code-markup-dynamic-fence-outside-package',
+  description:
+    'динамическая сборка ограды/тиков (TICK.repeat(3), String.fromCharCode(96).repeat(3)) вне @etn/markdown: диапазоны кода даёт codeRanges',
+  pattern: new RegExp(`${TICKISH_SOURCE}\\s*\\.\\s*repeat\\(\\s*[23]\\s*\\)`),
+  include: inSrc,
+  allow: (rel, line) => inMarkdownPackage(rel) || commentOnly(line),
+};
+
+const RULES = [
+  RULE_CODE_MARKUP_REGEX,
+  RULE_CODE_MARKUP_REGEXP_STRING,
+  RULE_OWN_CODE_RANGES,
+  RULE_DYNAMIC_FENCE,
+];
 
 /** Фактический долг: файл → точное число совпадений (новое сюда не добавлять). */
 const KNOWN_SITES: Readonly<Record<string, number>> = {
@@ -144,6 +183,13 @@ describe('сторож: грамматика код-разметки — тол�
           `const SPAN_RE = /${TICK}[^${TICK}]*${TICK}/;`,
           `const RE_STR = new RegExp('${TICK}{3,}');`,
           'function codeRanges(source: string) { return source; }',
+          // Динамическая сборка той же сигнатуры: обход сторожа, на котором
+          // он был обойдён (G6 проверки 780e5614).
+          `const FENCE_DYN = new RegExp('^' + TICK.repeat(3));`,
+          'const TICK_RUN = TICK.repeat(3);',
+          'const TILDE_RUN = TILDE.repeat(2);',
+          `const TICK_LITERAL_RUN = '${TICK}'.repeat(3);`,
+          'const CHAR_RUN = String.fromCharCode(96).repeat(3);',
           // Одиночный бэктик в символьном классе — не код-разметка.
           `const strip = line.replace(/[#*_>${TICK}[\\]]/g, '');`,
           // Проза в комментарии — не грамматика кода.
@@ -159,6 +205,12 @@ describe('сторож: грамматика код-разметки — тол�
           'code-markup-regex-outside-package',
           'code-markup-regexp-string-outside-package',
           'own-code-ranges-outside-package',
+          // Динамическая сборка: repeat(2|3) от тика/тильды/кода символа.
+          'code-markup-dynamic-fence-outside-package',
+          'code-markup-dynamic-fence-outside-package',
+          'code-markup-dynamic-fence-outside-package',
+          'code-markup-dynamic-fence-outside-package',
+          'code-markup-dynamic-fence-outside-package',
         ].sort(),
       );
     } finally {

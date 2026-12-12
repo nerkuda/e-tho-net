@@ -160,6 +160,32 @@ test('codeRanges: тильда-фенс в цитате закрывается �
   assert.ok(mask(source).includes(REAL), mask(source));
 });
 
+test('codeRanges: отступный блок кода (4 пробела) — литерал покрыт, ссылка после не покрыта', () => {
+  // Отступ в 4 пробела после пустой строки — блок кода markdown-it
+  // (`code_block`, не фенс): его литерал `etnimg://…` не ссылка, а строка
+  // ПОСЛЕ блока — обычный markdown с настоящей ссылкой. Раньше диапазон
+  // такого блока не отдавался, и сканер принимал литерал за ссылку.
+  const source = `Пример вставки:\n\n    ![](${URL})\n\nПосле: ![pic](${REAL})`;
+  const literalAt = source.indexOf(URL);
+  const realAt = source.indexOf(REAL);
+  assert.ok(literalAt >= 0 && realAt > literalAt, source);
+  const ranges = codeRanges(source);
+  assert.ok(
+    ranges.some((r) => literalAt >= r.start && literalAt < r.end),
+    `литерал в отступном блоке не покрыт: ${JSON.stringify(ranges)}`,
+  );
+  assert.ok(
+    !ranges.some((r) => realAt >= r.start && realAt < r.end),
+    `настоящая ссылка после блока покрыта: ${JSON.stringify(ranges)}`,
+  );
+  // Сверка с рендерером: литерал — блок кода, ссылка после — одна картинка.
+  const html = renderMarkdown(source);
+  assert.ok(html.includes('<pre><code>'), html);
+  assert.equal((html.match(/<img /g) ?? []).length, 1, html);
+  assert.ok(mask(source).includes(REAL), mask(source));
+  assert.ok(!mask(source).includes(URL), mask(source));
+});
+
 test('codeRanges: фенс из 4+ тиков закрывается только своим ограждением', () => {
   const source =
     `${TICK}${TICK}${TICK}${TICK}md\n${URL}\n${TICK}${TICK}${TICK}\n` +

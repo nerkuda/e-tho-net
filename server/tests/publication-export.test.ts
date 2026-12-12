@@ -776,6 +776,63 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(print.html.includes('etnimg://attachment/&lt;id&gt;'), print.html);
   });
 
+  it('отступный блок кода (4 пробела) не сканируется на etnimg:// — литерал не даёт предупреждения (780e5614)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 44, 8, 6]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Отступ в 4 пробела после пустой строки — блок кода (`code_block`), а не
+    // фенс: пример синтаксиса внутри — литерал, настоящая ссылка идёт ПОСЛЕ
+    // блока. Снятие ветки `code_block` в `codeRanges` краснит этот тест:
+    // сборщик видит `etnimg://attachment/` и даёт `attachment_unavailable`.
+    const literal = '![](etnimg://attachment/<id>)';
+    seedComment(
+      ctx.ndb,
+      a,
+      `## Предисловие\n\nПример вставки:\n\n    ${literal}\n\nПосле: ![pic](${realUrl})`,
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Отступный Блок',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.deepEqual(warnings, [], JSON.stringify(warnings));
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const mdName = names.find((n) => n.endsWith('.md'));
+    assert.ok(mdName, names.join(', '));
+    const md = (await readZipEntry(zip, mdName)).toString('utf8');
+    // Настоящая ссылка переписана на ассет, литерал в блоке — байт-в-байт.
+    assert.ok(md.includes(`](${asset})`), md);
+    assert.ok(md.includes(literal), md);
+
+    const print = renderPublicationPrintHtml(ctx.ndb, pub.id, ctx.adminId, () => 'Администратор');
+    assert.deepEqual(print.warnings, [], JSON.stringify(print.warnings));
+    assert.ok(print.html.includes('src="data:image/png;base64,'), print.html.slice(0, 400));
+    assert.ok(print.html.includes('etnimg://attachment/&lt;id&gt;'), print.html);
+  });
+
   it('литеральный код с тем же URL не переписывается при сборе ассетов (780e5614)', async () => {
     const ctx = await buildRestContext();
     cleanups.push(() => closeRestContext(ctx));
