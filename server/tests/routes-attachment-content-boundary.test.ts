@@ -186,6 +186,43 @@ describe('граница файлов вложений: внешний путь 
     }
   });
 
+  it('внешний путь не хешируется и не дедуплицируется при выключенной настройке', async () => {
+    const ctx = await buildRestContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
+    const attEvents = (): string[] =>
+      seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type);
+    try {
+      const a = await createThought(ctx, 'A');
+      const b = await createThought(ctx, 'B');
+      const filePath = join(externalDir(ctx), 'small-external.md');
+      writeFileSync(filePath, '# маленький внешний\n');
+
+      seen.length = 0;
+      const first = await createFileAttachment(ctx, a, filePath);
+      assert.equal(first.hash, null, 'внешний путь хеша не имеет');
+      assert.deepEqual(attEvents(), ['attachment.created']);
+
+      // Тот же внешний путь другому владельцу — новая строка, не дедуп:
+      // хеша нет, повторное создание идёт как `attachment.created`
+      // (признак reused = false).
+      seen.length = 0;
+      const second = await createFileAttachment(ctx, b, filePath);
+      assert.equal(second.hash, null, 'у второго владельца хеша тоже нет');
+      assert.notEqual(second.id, first.id, 'дедупликации нет: новая строка');
+      assert.deepEqual(
+        attEvents(),
+        ['attachment.created'],
+        'новая строка — создание, не добавление владения',
+      );
+    } finally {
+      unsubscribe();
+      await closeRestContext(ctx);
+    }
+  });
+
   it('файл внутри каталога вложений читается и пишется, attachment.updated приходит', async () => {
     const ctx = await buildRestContext();
     const seen: AnyRealtimeEvent[] = [];
@@ -335,15 +372,25 @@ describe('граница файлов вложений: внешний путь 
 });
 
 describe('граница файлов вложений: внешние пути включены настройкой', { skip }, () => {
-  it('при allowExternalPaths внешний путь снова читается и пишется (локальный drag&drop)', async () => {
+  it('настройка разрешает чтение и запись внешнего пути, но не хеш и не дедупликацию', async () => {
     const ctx = await buildRestContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
+    const attEvents = (): string[] =>
+      seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type);
     try {
       configureAttachmentPaths({ allowExternalPaths: true });
-      const thoughtId = await createThought(ctx, 'Внешний разрешён');
+      const thoughtA = await createThought(ctx, 'Внешний разрешён');
+      const thoughtB = await createThought(ctx, 'Внешний разрешён Б');
       const filePath = join(externalDir(ctx), 'allowed.md');
       writeFileSync(filePath, '# разрешено\n');
-      const { id, hash } = await createFileAttachment(ctx, thoughtId, filePath);
-      assert.notEqual(hash, null, 'при включённой настройке внешний файл хешируется');
+
+      seen.length = 0;
+      const { id, hash } = await createFileAttachment(ctx, thoughtA, filePath);
+      assert.equal(hash, null, 'настройка разрешает содержимое, но не хеш');
+      assert.deepEqual(attEvents(), ['attachment.created']);
 
       const get = await api(ctx, 'GET', `/attachments/${id}/content`);
       assert.equal(get.statusCode, 200, get.body);
@@ -355,12 +402,19 @@ describe('граница файлов вложений: внешние пути 
       assert.equal(put.statusCode, 200, put.body);
       assert.equal(readFileSync(filePath, 'utf8'), '# правка\n');
 
-      // Потолок хеша действует и при включённой настройке.
-      const bigPath = join(externalDir(ctx), 'allowed-big.bin');
-      writeFileSync(bigPath, Buffer.alloc(ATTACHMENT_FILE_MAX_BYTES + 1, 3));
-      const big = await createFileAttachment(ctx, thoughtId, bigPath, 'application/octet-stream');
-      assert.equal(big.hash, null, 'файл больше потолка без хеша и при включённой настройке');
+      // Тот же внешний путь другому владельцу — новая строка (reused = false):
+      // хеша нет и при включённой настройке, дедупликации нет.
+      seen.length = 0;
+      const second = await createFileAttachment(ctx, thoughtB, filePath);
+      assert.equal(second.hash, null, 'внешний путь хеша не имеет и при включённой настройке');
+      assert.notEqual(second.id, id, 'дедупликации нет: новая строка');
+      assert.deepEqual(
+        attEvents(),
+        ['attachment.created'],
+        'новая строка — создание, не добавление владения',
+      );
     } finally {
+      unsubscribe();
       configureAttachmentPaths();
       await closeRestContext(ctx);
     }
