@@ -5895,8 +5895,10 @@ export function deletePropertyValue(
         });
       }
       const cfg = prop.config ?? {};
-      const direction =
-        prop.direction ?? linkPropertyDirection(cfg, resolveOwnerBindingSide(ndb, ownerId, prop.id));
+      // Направление — та же единая точка, что у `set`/`add`/`remove` —
+      // `resolveWriteDirection` (аудит 12.12.2026: четвёртая копия цепочки
+      // «явное направление определения → сторона привязки → config.direction»).
+      const direction = resolveWriteDirection(ndb, ownerId, prop, prop.direction);
       const existing = listLiveLinkTargets(
         ndb,
         ownerId,

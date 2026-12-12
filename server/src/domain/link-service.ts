@@ -436,7 +436,7 @@ export function createLink(
       // восстановлении (аудит 12.12.2026): раньше ветка молча их теряла, и
       // создание связи с `position`/`color`/`style`/`width`/`active` возвращало
       // ребро с прежними значениями. Не переданный атрибут остаётся прежним —
-      // восстановление «как было» (`links.restore`).
+      // восстановление «как было».
       restoreLinkRow(ndb, twin.id, actorUserId, {
         ...(input.position === undefined ? {} : { position: input.position }),
         ...(input.color === undefined ? {} : { color: input.color }),

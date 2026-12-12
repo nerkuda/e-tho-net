@@ -12,12 +12,13 @@
  * сети) и `16e012ef` (тексты MCP).
  *
  * Правило сторожа:
- *   * предложение, где рядом стоят техническое поле и формулировка «как
- *     связать», обязано нести разрешающую рамку — «technical», «not the way»,
- *     отрицание или форму чтения (`read`, `counters`, `operand`, `filter`,
- *     `response`, `payload`, `bulk`): читающие поля (`dir`, `parents`/
- *     `children`, `meta.link_stats.direction`, `name_forward`/`name_reverse`)
- *     — законная форма ответа, а не решение агента;
+ *   * каждая клауза предложения, где рядом стоят техническое поле и
+ *     формулировка «как связать», обязана нести разрешающую рамку —
+ *     «technical», «not the way», отрицание или форму чтения (`counters`,
+ *     `operand`): читающие поля (`dir`, `parents`/`children`,
+ *     `meta.link_stats.direction`, `name_forward`/`name_reverse`) — законная
+ *     форма ответа, а не решение агента; рамка в соседней клаузе (в том числе
+ *     после тире) совет не разрешает;
  *   * точные легаси-формулировки, учившие направлению связи, запрещены всегда;
  *   * переведённые имена структурных свойств («Parents»/«Children» в кавычках)
  *     не выдаются за ключи сети: ключи — имена сети, как на карточке мысли
@@ -69,32 +70,57 @@ const LINKING_CUE =
  * «Use `links[]` to link two thoughts, then read the result» проходил зелёным.
  * Поэтому из рамки убраны свободные `read`/`filter`/`response`/`payload`/
  * `bulk` — они описывают чтение, а не снимают запрет учить связи через поле.
+ * Сторож сам держит это сужение: негатив «поле и совет в одной клаузе»
+ * («Use `links[]` to link two thoughts and read the result.») обязан краснеть,
+ * а возврат `read` в рамку ломает самопроверку.
  * `needs no` — отрицание необходимости поля в клаузе («needs no `links[]`
  * entry»), а не маркер рамки для совета: совет всё равно требует своей рамки.
  */
 const TECHNICAL_FRAME =
   /\btechnical\b|\bnot the way\b|\bdoes not\b|\bdo not\b|\bis not\b|\bare not\b|\bnever\b|\bnot a\b|\bnot the\b|\bneeds? no\b|\breading form\b|\bread-only\b|\bcounters?\b|\boperand\b/iu;
 
-/** Клаузы предложения: запятая, точка с запятой, двоеточие. Рамка в соседней
- *  клаузе НЕ разрешает совет использовать техническое поле — «then read the
- *  result» после «Use `links[]` to link two thoughts» не является рамкой. */
+/**
+ * Канонический совет: связать мысли заполнением подходящего свойства (и/или
+ * зеркала). При нём придаточное цели «To link two thoughts …» — законная
+ * вводная фраза, а не совет использовать техническое поле (ложный красный
+ * «To link two thoughts, fill the appropriate property; `links[]` is a
+ * technical address.», аудит 12.12.2026). Без канона в предложении то же
+ * придаточное собственной рамки не получает и краснеет.
+ */
+const PROPERTY_CANON =
+  /\b(?:fill|fills|filling|set|sets|setting)\b[^.;]{0,60}\bpropert(?:y|ies)\b|\bmirror propert(?:y|ies)\b|`etn\.properties\.add`/iu;
+
+/** Придаточное цели «to link/connect/attach …» — не совет, а вводная фраза. */
+const PURPOSE_CLAUSE = /^(?:so as\s+)?to\s+(?:link|connect|attach)\b/iu;
+
+/** Клаузы предложения: запятая, точка с запятой, двоеточие и тире (em/en dash,
+ *  дефис с пробелами). Тире — такой же делитель, как `;`: без него совет после
+ *  тире склеивался с обрамлённым полем и проходил зелёным («`links[]` is a
+ *  technical address — use it to link two thoughts»). Рамка в соседней клаузе
+ *  НЕ разрешает совет использовать техническое поле — «then read the result»
+ *  после «Use `links[]` to link two thoughts» не является рамкой. */
 function clausesOf(sentence: string): string[] {
   return sentence
-    .split(/[,;:]/u)
+    .split(/[,;:]|\s+[—–-]\s+/u)
     .map((clause) => clause.trim())
     .filter((clause) => clause !== '');
 }
 
 /**
  * Предложения агентской поверхности. Кроме `.!?` границами служат маркдаун-
- * маркеры: список ` - ` пункт реестра`etn.guide` и заголовок `##`. Без этого
- * весь реестр — одно «предложение», и рамка/поле из разных пунктов склеивались
- * (ложная зелень 12.12.2026).
+ * маркеры: пункт списка (строка, начинающаяся с `- `, — реестр `etn.guide`
+ * собран из строк `- **action** — when`) и заголовок `##`. Без этого весь
+ * реестр — одно «предложение», и рамка/поле из разных пунктов склеивались
+ * (ложная зелень 12.12.2026). Тире ВНУТРИ прозы границей предложения не
+ * является: оно делит клаузы (`clausesOf`), иначе вариант воспроизведения
+ * «…, not the way to link thoughts - use it to link two thoughts» снова
+ * зеленел бы (аудит 12.12.2026).
  */
 function sentencesOf(text: string): string[] {
   return text
+    .replace(/\n\s*-\s+/gu, '\n\uE000 ')
     .replace(/\s+/gu, ' ')
-    .split(/(?<=[.!?])\s+|\s+-\s+|\s+(?=##\s)/u)
+    .split(/\uE000|(?<=[.!?])\s+|\s+(?=##\s)/u)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence !== '');
 }
@@ -166,26 +192,35 @@ export function linkGuidanceViolations({ source, text }: AgentText): string[] {
         bad.push(`${source}: легаси-формулировка направления связи — «${shown}»`);
       }
     }
-    // Техническое поле и «как связать» в одном предложении: рамка обязана
-    // стоять и в клаузе с полем, и в клаузе с советом. Совет «Use `links[]` to
-    // link two thoughts, then read the result» краснеет — «read» в соседней
-    // клаузе рамкой не считается. Рамка только у поля тоже не разрешает:
-    // «`links[]` is a technical address; use it to link two thoughts» краснеет
-    // (аудит 12.12.2026). Текст «`links[]` is a technical address …, not the
-    // way to link thoughts» зелёный: рамка есть и у поля, и у совета.
+    // Техническое поле и «как связать» в одном предложении: рамка обязательна
+    // у КАЖДОЙ клаузы с советом (аудит 12.12.2026 — `some` пропускал
+    // «…; use it to link two thoughts», если другая клауза с советом была
+    // обрамлена). Рамка только у поля тоже не разрешает: «`links[]` is a
+    // technical address; use it to link two thoughts» краснеет. Текст
+    // «`links[]` is a technical address …, not the way to link thoughts»
+    // зелёный: рамка есть и у поля, и у совета. Канонический совет заполнить
+    // свойство с придаточным цели «To link two thoughts …» зелёный: это
+    // вводная фраза, а не совет использовать поле (`PROPERTY_CANON`).
     if (!TECHNICAL_FIELD.test(sentence) || !LINKING_CUE.test(sentence)) continue;
     const clauses = clausesOf(sentence);
-    const fieldClauses = clauses.filter((clause) => TECHNICAL_FIELD.test(clause));
-    const cueClauses = clauses.filter((clause) => LINKING_CUE.test(clause));
     const framed = (clause: string): boolean => TECHNICAL_FRAME.test(clause);
+    const fieldClauses = clauses.filter((clause) => TECHNICAL_FIELD.test(clause));
+    const fieldUnframed = !fieldClauses.some(framed);
     const fieldAndCueUnframed = clauses.some(
       (clause) => TECHNICAL_FIELD.test(clause) && LINKING_CUE.test(clause) && !framed(clause),
     );
-    const crossClauseUnframed =
-      fieldClauses.length > 0 &&
-      cueClauses.length > 0 &&
-      (!fieldClauses.some(framed) || !cueClauses.some(framed));
-    if (fieldAndCueUnframed || crossClauseUnframed) {
+    // Советы без самого поля в клаузе («use it to link two thoughts»): рамка
+    // нужна каждому. Клаузы, где поле и совет стоят вместе, уже покрыты
+    // `fieldAndCueUnframed` — у этого условия свой угол и свой негатив.
+    const canon = PROPERTY_CANON.test(sentence);
+    const cueUnframed = clauses.some(
+      (clause) =>
+        !TECHNICAL_FIELD.test(clause) &&
+        LINKING_CUE.test(clause) &&
+        !framed(clause) &&
+        !(canon && PURPOSE_CLAUSE.test(clause)),
+    );
+    if (fieldUnframed || fieldAndCueUnframed || cueUnframed) {
       bad.push(`${source}: техническое поле подано как способ связать мысли — «${shown}»`);
     }
   }
@@ -232,6 +267,9 @@ async function agentSurfaces(ctx: McpTestContext): Promise<AgentText[]> {
 
     const registry = await handle.client.callTool({ name: 'etn.guide', arguments: {} });
     texts.push({ source: 'etn.guide registry', text: toolText(registry) });
+    // Линия включения по данным: пустой список тем сделал бы обход вакуумным
+    // (стандарт f36a5207).
+    assert.ok(GUIDE_TOPIC_NAMES.length > 0, 'линия тем etn.guide пуста — сторож вакуумный');
     for (const topic of GUIDE_TOPIC_NAMES) {
       const response = await handle.client.callTool({
         name: 'etn.guide',
@@ -358,6 +396,71 @@ describe('guard: MCP учит связи свойством, а не напра�
       'сторож пропустил совет использовать links[], когда рамка стоит только у поля',
     );
 
+    // Рамка обязательна у КАЖДОЙ клаузы с советом (аудит 12.12.2026):
+    // обрамлённая клауза «not the way to link thoughts» не разрешает соседний
+    // совет «use it to link two thoughts». `some` по клаузам пропускал это.
+    const crossClauseAdvice = linkGuidanceViolations({
+      source: 'mutation:cross-clause-advice',
+      text: '`links[]` is a technical address, not the way to link thoughts; use it to link two thoughts.',
+    });
+    assert.ok(
+      crossClauseAdvice.length > 0,
+      'сторож пропустил необрамлённый совет в соседней клаузе при обрамлённой клаузе с советом',
+    );
+
+    // Тире — такой же делитель клауз, как `;` (аудит 12.12.2026): без этого
+    // совет после тире склеивался с обрамлённым полем и предложением-рамкой.
+    for (const [label, dash] of [
+      ['em dash', '—'],
+      ['дефис с пробелами', '-'],
+    ] as const) {
+      const dashed = linkGuidanceViolations({
+        source: `mutation:dash-clause-advice:${label}`,
+        text: `\`links[]\` is a technical address, not the way to link thoughts ${dash} use it to link two thoughts.`,
+      });
+      assert.ok(dashed.length > 0, `сторож пропустил совет после тире (${label})`);
+    }
+
+    // Поле и совет в ОДНОЙ клаузе (аудит 12.12.2026): клауза без рамки обязана
+    // краснеть и тогда, когда рамки соседних клауз есть. Негатив держит
+    // сужение рамки: возврат `\bread\b` в `TECHNICAL_FRAME` делает эту клаузу
+    // «обрамлённой» и ломает самопроверку.
+    const sameClauseAdviceWithRead = linkGuidanceViolations({
+      source: 'mutation:same-clause-read',
+      text: 'Use `links[]` to link two thoughts and read the result.',
+    });
+    assert.ok(
+      sameClauseAdviceWithRead.length > 0,
+      'сторож пропустил поле и совет в одной клаузе с «read» (рамка не должна расширяться до read)',
+    );
+
+    // Уникальный угол `fieldAndCueUnframed`: совет с полем в одной клаузе без
+    // рамки при обрамлённых клаузах рядом. Отключение именно этого условия
+    // обязано краснить самопроверку (совет без поля здесь отсутствует, поле
+    // в предложении обрамлено хотя бы одной клаузой).
+    const fieldAndCueInOneClause = linkGuidanceViolations({
+      source: 'mutation:field-and-cue-one-clause',
+      text: '`links[]` is a technical address; use `links[]` to link two thoughts; it is not a reading form.',
+    });
+    assert.ok(
+      fieldAndCueInOneClause.length > 0,
+      'сторож пропустил поле и совет в одной клаузе без рамки при обрамлённых клаузах рядом',
+    );
+
+    // Ложный красный (аудит 12.12.2026): совет канонический — заполнить
+    // подходящее свойство, — а поле `links[]` лишь названо техническим в
+    // соседней клаузе. Придаточное цели «To link two thoughts …» при каноне —
+    // вводная фраза, а не совет использовать поле; текст обязан быть зелёным.
+    const purposeWithCanon = linkGuidanceViolations({
+      source: 'mutation:purpose-with-canon',
+      text: 'To link two thoughts, fill the appropriate property; `links[]` is a technical address.',
+    });
+    assert.deepEqual(
+      purposeWithCanon,
+      [],
+      `канонический совет заполнить свойство ложно покраснел: ${purposeWithCanon.join('; ')}`,
+    );
+
     const reading = linkGuidanceViolations({
       source: 'mutation:reading',
       text: '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names.',
@@ -401,6 +504,17 @@ describe('guard: MCP учит связи свойством, а не напра�
       'Accepts an optional `side` (`source` | `target`): it addresses the side when one symmetric name maps to both, or creates the side that is still missing on the thought.',
       '- `etn.links.create` → one item with `links[0]`. Properties/comment on a link are now inline, not separate calls.',
     ];
+    // Линия включения по данным (стандарт f36a5207): пустой список проб сделал
+    // бы цикл вакуумным, а снятая проба — молча уменьшила покрытие. Каждая
+    // запись `LEGACY_PHRASING` обязана ловиться хотя бы одной пробой.
+    assert.ok(legacyTexts.length > 0, 'линия легаси-проб пуста — самопроверка вакуумная');
+    assert.ok(LEGACY_PHRASING.length > 0, 'линия запрещённых формулировок пуста — самопроверка вакуумная');
+    for (const legacy of LEGACY_PHRASING) {
+      assert.ok(
+        legacyTexts.some((text) => legacy.test(text)),
+        `запись LEGACY_PHRASING ${String(legacy)} не удержана ни одной пробой — её снятие не краснит`,
+      );
+    }
     for (const text of legacyTexts) {
       assert.ok(
         linkGuidanceViolations({ source: 'parent-revision', text }).length > 0,

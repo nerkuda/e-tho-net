@@ -96,7 +96,8 @@ export interface LinkRestoreAttributes {
  * (`createLink` на корзинном ребре) обязано применить переданные входом
  * `position`/`color`/`style`/`width`/`active` — иначе вызов молча терял
  * атрибуты, которые явно просил выставить. Не переданный атрибут остаётся
- * прежним (восстановление «как было» — вариант `links.restore`).
+ * прежним (восстановление «как было»). Операция корзины `links.restore` сюда
+ * не заходит: она идёт через `updateLink` и атрибуты ребра не трогает.
  */
 export function restoreLinkRow(
   ndb: NetworkDb,
