@@ -1207,6 +1207,18 @@ describe(
         );
     }
 
+    /** Надгробие мысли в слое A: физическая строка `deleted = 1` (layers-s3). */
+    function insertThoughtTombstone(ndb: NetworkDb, id: string, title: string): void {
+      const now = new Date().toISOString();
+      ndb
+        .prepare(
+          `INSERT INTO thoughts (id, layer_id, title, title_norm, active, deleted, version,
+             created_at, created_by, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, 1, 1, 2, ?, 'u', ?, 'u')`,
+        )
+        .run(id, LAYER_A, title, title.toLowerCase(), now, now);
+    }
+
     function layerManifest(
       thoughts: EtnxManifest['thoughts'],
       link: EtnxManifest['links'][number],
@@ -1386,6 +1398,86 @@ describe(
             return true;
           },
         );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('legacy thought_ref: цель видна в основе под надгробием слоя — ребро материализовано', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertLayerA(ndb);
+        const t1 = createThoughtDomain(ndb, { title: 'LEG1' }, USER);
+        const t2 = createThoughtDomain(ndb, { title: 'LEG2' }, USER);
+        const t1T = getThought(ndb, t1.id);
+        assert.ok(t1T !== null);
+        insertThoughtTombstone(ndb, t2.id, 'LEG2');
+        ndb.useLayer(LAYER_A);
+
+        // Архив до 0.8.1: значение свойства `thought_ref` материализуется
+        // ребром (фаза 8). Проверка существования цели — чтение того же слоя,
+        // куда пишет импорт (основа): надгробие слоя не должно скрывать
+        // существующую цель и терять ребро.
+        const now = new Date().toISOString();
+        const propId = randomUUID();
+        const manifest = {
+          format: 'etnx',
+          version: ETNX_VERSION,
+          exported_at: now,
+          source: { network_id: 'src', network_name: 'src', user_id: USER },
+          thought_types: [],
+          link_types: [],
+          properties: [
+            {
+              id: propId,
+              name: `LEG ${randomUUID().slice(0, 6)} ссылка`,
+              value_type: 'thought_ref',
+              config: { multiple: true },
+              description: null,
+              created_at: now,
+              updated_at: now,
+              created_by: USER,
+            },
+          ],
+          type_properties: [],
+          thoughts: [t1T],
+          thought_synonyms: [],
+          links: [],
+          comments: [],
+          comment_targets: [],
+          property_values: [
+            {
+              owner_type: 'thought',
+              owner_id: t1.id,
+              property_id: propId,
+              value: [t2.id],
+              updated_at: now,
+            },
+          ],
+          attachments: [],
+          publications: [],
+          publication_order: [],
+          publication_exclusions: [],
+          shelves: [],
+          shelf_items: [],
+        } as unknown as EtnxManifest;
+        applyManifest(
+          ndb,
+          manifest,
+          new Map(),
+          { actorUserId: USER, parentThoughtId: t1.id },
+          logger,
+        );
+
+        const edge = ndb
+          .prepare(
+            `SELECT type_id FROM links -- layers:physical-read
+              WHERE source_id = ? AND target_id = ? AND layer_id = ? AND deleted = 0
+              LIMIT 1`,
+          )
+          .get(t1.id, t2.id, BASE_LAYER_ID) as { type_id: string } | undefined;
+        assert.ok(edge !== undefined, 'ребро из legacy-значения материализовано в основу');
+        assert.equal(typeof edge.type_id, 'string');
       } finally {
         ndb.close();
       }

@@ -2439,9 +2439,14 @@ export function applyManifest(
         let position = 0;
         for (const targetId of targets) {
           const resolvedTargetId = thoughtIdRemap.get(targetId) ?? targetId;
+          // layers:physical-read — тот же слой, куда пишет ребро (основа):
+          // надгробие слоя сессии не должно скрывать существующую цель.
           const exists = ndb
-            .prepare('SELECT 1 FROM thoughts_v WHERE id = ? LIMIT 1')
-            .get(resolvedTargetId);
+            .prepare(
+              `SELECT 1 FROM thoughts -- layers:physical-read
+                WHERE id = ? AND layer_id = ? AND deleted = 0 LIMIT 1`,
+            )
+            .get(resolvedTargetId, BASE_LAYER_ID);
           if (exists === undefined) continue;
           const result = ndb
             .prepare(
