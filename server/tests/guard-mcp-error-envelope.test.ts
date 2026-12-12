@@ -15,11 +15,24 @@
  * не переданные в конструктор, правилом не считаются (AST, не регулярка по
  * тексту файла).
  *
- * Граница: конверт, собранный в переменной (`const text = 'ETN error …';
- * throw new Error(text)`), и `Promise.reject('ETN error …')` сторожем не
- * видны — на них правило опирается на ревью, а не на этот прогон. Само
- * правило и фикстуры «должно краснить / должно быть чисто» удерживаются
- * таблицей ниже.
+ * Граница правила: конверт, собранный в переменной (`const text = 'ETN error
+ * …'; throw new Error(text)`), и `Promise.reject('ETN error …')` сторожем не
+ * видны — на них правило опирается на ревью, а не на этот прогон.
+ *
+ * Самопроверка. Логика — чистые функции; фикстуры «должно краснить / должно
+ * быть чисто» — таблицей. У каждой линии включения по данным
+ * (`REQUIRED_SCANNED_FILES`, `FIXTURE_CASES`) есть независимый реестр
+ * (`REQUIRED_SCANNED_REGISTRY`, `FIXTURE_CASE_REGISTRY`): пустая линия и
+ * снятая запись линии краснят прогон, поэтому молча сузившийся обход не
+ * выглядит «чисто». Сама линия кейсов самопроверки удерживается собственной
+ * записью `LINE_CHECK_REGISTRY`.
+ *
+ * Граница линий: одновременное удаление строки линии и соответствующей
+ * строки данных (реестра) статически неотличимо от «так и было» — обе
+ * структуры лежат в одном файле. Зашитые в `LINE_CHECK_CASES` имена
+ * (`resources.ts`, кейс «литерал ETN error в new Error — красный») ловят это
+ * для себя, пока живы сам кейс и его строка `LINE_CHECK_REGISTRY`; удаление
+ * всех строк сразу — уже нет.
  *
  * Правило действует вместе со сторожем (AGENTS.md §2 п.5, стандарт f36a5207).
  */
@@ -104,9 +117,59 @@ export function relativeToRepo(file: string): string {
 }
 
 /**
- * Линии включения по данным: эти файлы обязаны попасть в обход. Пустая
+ * Нарушения линии включения по данным:
+ * - линия пуста — красный: молча сузившийся обход не должен выглядеть чисто;
+ * - запись реестра снята из линии — красный: реестр хранит обязательные
+ *   записи независимо от линии;
+ * - при `exact` ещё и запись линии, которой нет в реестре, — красный: линия
+ *   и реестр правятся вместе, снятие любой стороны различимо.
+ *
+ * Чистая функция — кейсы `LINE_CHECK_CASES` проверяют её напрямую.
+ */
+export function lineViolations(
+  lineName: string,
+  line: readonly string[],
+  registry: readonly string[],
+  options: { exact?: boolean } = {},
+): string[] {
+  const violations: string[] = [];
+  if (line.length === 0) {
+    violations.push(`линия ${lineName} пуста — обход не сокращается до нуля`);
+  }
+  const present = new Set(line);
+  for (const entry of registry) {
+    if (!present.has(entry)) {
+      violations.push(`${entry}: запись реестра снята из линии ${lineName}`);
+    }
+  }
+  if (options.exact === true) {
+    const required = new Set(registry);
+    for (const entry of line) {
+      if (!required.has(entry)) {
+        violations.push(`${entry}: запись линии ${lineName} отсутствует в реестре`);
+      }
+    }
+  }
+  return violations;
+}
+
+/**
+ * Реестр файлов, в которых аудит 12.12.2026 нашёл самодельные конверты
+ * (15 точек, ошибка db23eb57). Причина — часть записи: файл остаётся в
+ * обходе, пока причина не снята. Реестр и линия правятся вместе.
+ */
+export const REQUIRED_SCANNED_REGISTRY: ReadonlyArray<{ file: string; reason: string }> = [
+  { file: 'server/src/mcp/tools/comments.ts', reason: '4 самодельных конверта (f886ab0e)' },
+  { file: 'server/src/mcp/tools/ops.ts', reason: '6 самодельных конвертов (f886ab0e)' },
+  { file: 'server/src/mcp/resources.ts', reason: '5 самодельных конвертов (f886ab0e)' },
+];
+
+/**
+ * Линия включения по данным: эти файлы обязаны попасть в обход. Пустая
  * строка списка или переименованный файл — красный прогон: молча сузившийся
- * обход не должен выглядеть «чисто».
+ * обход не должен выглядеть «чисто». Литерал, а не `map` по реестру: вывод
+ * линии из реестра сделал бы снятие записи реестра неотличимым от «так и
+ * было».
  */
 export const REQUIRED_SCANNED_FILES: readonly string[] = [
   'server/src/mcp/tools/comments.ts',
@@ -166,7 +229,175 @@ export const FIXTURE_CASES: ReadonlyArray<{
   },
 ];
 
+/**
+ * Реестр фикстурных кейсов правила: таблица `FIXTURE_CASES` и реестр
+ * правятся вместе. Снятие кейса из таблицы (реестр жив) и снятие записи
+ * реестра (кейс жив) краснят — см. `lineViolations` с `exact`.
+ */
+export const FIXTURE_CASE_REGISTRY: readonly string[] = [
+  'официальный EtnError — чисто',
+  'литерал ETN error в new Error — красный',
+  'шаблон ETN error с подстановкой — красный',
+  'конверт в скобках — красный',
+  'обычный Error без конверта — чисто',
+  'строка конверта не в new Error — чисто',
+  'упоминание паттерна в комментарии — чисто',
+  'ETN error не в начале строки — не конверт',
+];
+
+/** Фикстурный кейс самопроверки функции линий. */
+interface LineCheckCase {
+  name: string;
+  expected: 'red' | 'clean';
+  violations: string[];
+}
+
+/**
+ * Самопроверка `lineViolations`: каждый кейс — строка таблицы со своим
+ * именем. Пустота и каждая сторона сверки различимы отдельными кейсами: в
+ * паре с непустым реестром стороны маскируют друг друга. Кейсы с реальными
+ * именами (`resources.ts`, кейс «литерал…») держат и настоящие линии.
+ */
+const LINE_CHECK_CASES: LineCheckCase[] = [
+  {
+    name: 'REQUIRED_SCANNED_FILES: пустая линия',
+    expected: 'red',
+    violations: lineViolations(
+      'REQUIRED_SCANNED_FILES',
+      [],
+      REQUIRED_SCANNED_REGISTRY.map((entry) => entry.file),
+      { exact: true },
+    ),
+  },
+  {
+    name: 'REQUIRED_SCANNED_FILES: снята запись resources.ts',
+    expected: 'red',
+    violations: lineViolations(
+      'REQUIRED_SCANNED_FILES',
+      REQUIRED_SCANNED_FILES.filter((file) => file !== 'server/src/mcp/resources.ts'),
+      REQUIRED_SCANNED_REGISTRY.map((entry) => entry.file),
+      { exact: true },
+    ),
+  },
+  {
+    name: 'REQUIRED_SCANNED_FILES: линия согласована с реестром',
+    expected: 'clean',
+    violations: lineViolations(
+      'REQUIRED_SCANNED_FILES',
+      REQUIRED_SCANNED_FILES,
+      REQUIRED_SCANNED_REGISTRY.map((entry) => entry.file),
+      { exact: true },
+    ),
+  },
+  {
+    name: 'FIXTURE_CASES: пустая линия',
+    expected: 'red',
+    violations: lineViolations('FIXTURE_CASES', [], FIXTURE_CASE_REGISTRY, { exact: true }),
+  },
+  {
+    name: 'FIXTURE_CASES: снят кейс «литерал ETN error в new Error — красный»',
+    expected: 'red',
+    violations: lineViolations(
+      'FIXTURE_CASES',
+      FIXTURE_CASES.map((testCase) => testCase.name).filter(
+        (name) => name !== 'литерал ETN error в new Error — красный',
+      ),
+      FIXTURE_CASE_REGISTRY,
+      { exact: true },
+    ),
+  },
+  {
+    name: 'FIXTURE_CASES: линия согласована с реестром',
+    expected: 'clean',
+    violations: lineViolations(
+      'FIXTURE_CASES',
+      FIXTURE_CASES.map((testCase) => testCase.name),
+      FIXTURE_CASE_REGISTRY,
+      { exact: true },
+    ),
+  },
+  {
+    name: 'линия: пустая без реестра',
+    expected: 'red',
+    violations: lineViolations('fixtureLine', [], []),
+  },
+  {
+    name: 'линия: запись линии отсутствует в реестре',
+    expected: 'red',
+    violations: lineViolations('fixtureLine', ['fixture-b.ts'], ['fixture-a.ts'], {
+      exact: true,
+    }),
+  },
+  {
+    name: 'линия: дополнительная запись допустима без exact',
+    expected: 'clean',
+    violations: lineViolations('fixtureLine', ['fixture-a.ts', 'fixture-b.ts'], ['fixture-a.ts']),
+  },
+];
+
+/**
+ * Реестр кейсов самопроверки: таблица `LINE_CHECK_CASES` и реестр правятся
+ * вместе; снятие строки любой стороны краснит. Граница — одновременное
+ * удаление строки кейса и строки реестра: обе структуры данные одного файла.
+ */
+const LINE_CHECK_REGISTRY: readonly string[] = [
+  'REQUIRED_SCANNED_FILES: пустая линия',
+  'REQUIRED_SCANNED_FILES: снята запись resources.ts',
+  'REQUIRED_SCANNED_FILES: линия согласована с реестром',
+  'FIXTURE_CASES: пустая линия',
+  'FIXTURE_CASES: снят кейс «литерал ETN error в new Error — красный»',
+  'FIXTURE_CASES: линия согласована с реестром',
+  'линия: пустая без реестра',
+  'линия: запись линии отсутствует в реестре',
+  'линия: дополнительная запись допустима без exact',
+];
+
 describe('guard: MCP — конверт ошибок только через EtnError (f886ab0e)', () => {
+  it('линии включения по данным не пусты и не сужены', () => {
+    const found = [
+      ...lineViolations(
+        'REQUIRED_SCANNED_FILES',
+        REQUIRED_SCANNED_FILES,
+        REQUIRED_SCANNED_REGISTRY.map((entry) => entry.file),
+        { exact: true },
+      ),
+      ...lineViolations(
+        'FIXTURE_CASES',
+        FIXTURE_CASES.map((testCase) => testCase.name),
+        FIXTURE_CASE_REGISTRY,
+        { exact: true },
+      ),
+      ...lineViolations(
+        'LINE_CHECK_CASES',
+        LINE_CHECK_CASES.map((testCase) => testCase.name),
+        LINE_CHECK_REGISTRY,
+        { exact: true },
+      ),
+    ];
+    assert.deepEqual(
+      found,
+      [],
+      'Линии включения сторожа сузились: пустая линия или снятая запись ' +
+        `ослабляет проверку молча.\n${found.join('\n')}`,
+    );
+  });
+
+  it('самопроверка: функция линий краснит пустоту и снятые записи', () => {
+    const failures: string[] = [];
+    for (const testCase of LINE_CHECK_CASES) {
+      const red = testCase.violations.length > 0;
+      if (testCase.expected === 'red' && !red) {
+        failures.push(`  • ${testCase.name}: ожидали красный, нарушений нет`);
+      }
+      if (testCase.expected === 'clean' && red) {
+        failures.push(
+          `  • ${testCase.name}: ожидали чисто, получили ${JSON.stringify(testCase.violations)}`,
+        );
+      }
+    }
+    assert.deepEqual(failures, [], `самопроверка функции линий:\n${failures.join('\n')}`);
+  });
+
   it('фикстуры: правило краснит самодельный конверт и не трогает чистые формы', () => {
     const failures: string[] = [];
     for (const testCase of FIXTURE_CASES) {
@@ -194,13 +425,13 @@ describe('guard: MCP — конверт ошибок только через Etn
         `файл ${required} не попал в обход сторожа (обход: ${scanned.length} файлов)`,
       );
     }
-    const report = files.flatMap((file) =>
-      findEnvelopeViolations(file, fs.readFileSync(file, 'utf8')),
-    ).map((v) => `  • ${relativeToRepo(v.file)}:${v.line} — ${v.argument}`);
+    const report = files
+      .flatMap((file) => findEnvelopeViolations(file, fs.readFileSync(file, 'utf8')))
+      .map((v) => `  • ${relativeToRepo(v.file)}:${v.line} — ${v.argument}`);
     assert.deepEqual(
       report,
       [],
-      'Самодельный конверт `new Error(\'ETN error [CODE]…\')` превращается в ' +
+      "Самодельный конверт `new Error('ETN error [CODE]…')` превращается в " +
         '`Unexpected error: …` и теряет details (ошибка db23eb57).\n' +
         `Бросайте \`EtnError(code, message, details)\`:\n${report.join('\n')}`,
     );
