@@ -48,16 +48,20 @@
  *  - реестр языков — `langRegistryViolations` и таблица фикстур: пустой
  *    реестр, язык генератора без контроля, язык контроля без вывода
  *    генератора и согласованная пара — каждый кейс отдельный;
- *  - вакуумный прогон — гейт `assertScanablePage`: пустой вывод не
- *    сканируется молча.
- * Линии включения (позитивы, негативы, контролируемые языки) держатся двумя
- * сторонами: каждая строка линии обязана иметь кейс, каждый кейс — строку
- * линии; пустая линия — красный тест. Сами таблицы фикстур удержаны линией
- * `FIXTURE_LINE_BASELINE`. Снятие правила, позитива, негатива, записи
- * реестра, строки любой таблицы фикстур, отключение или ослабление любой
- * проверочной ветки краснит прогон. Граница: одновременное удаление строки
- * линии и строки данных неотличимо от «так и было» — обе стороны данные
- * одного файла (стандарт f36a5207).
+ *  - вакуумный прогон — гейт `assertScanablePage` и его фикстуры: пустой
+ *    вывод и вывод без таблиц («это не страница») бросают, каждый со своим
+ *    сообщением, поэтому отключение любой из двух проверок гейта краснит
+ *    соответствующий кейс; страница с таблицами проходит.
+ * Линии включения (позитивы, негативы) держатся двумя сторонами: каждая
+ * строка линии обязана иметь кейс, каждый кейс — строку линии; пустая
+ * линия — красный тест. Реестр контролируемых языков — не линия-снимок:
+ * `CONTROLLED_LANGS` сверяется с `HOTKEYS_LANGS` генератора в обе стороны
+ * (`langRegistryViolations`; пустой реестр — красный). Сами таблицы фикстур
+ * удержаны линией `FIXTURE_LINE_BASELINE`. Снятие правила, позитива,
+ * негатива, записи реестра, строки любой таблицы фикстур, отключение или
+ * ослабление любой проверочной ветки краснит прогон. Граница: одновременное
+ * удаление строки линии и строки данных неотличимо от «так и было» — обе
+ * стороны данные одного файла (стандарт f36a5207).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -302,10 +306,26 @@ const LANG_FIXTURES: readonly LangFixtureCase[] = [
   { name: 'registry-matches-generator', expected: 'clean', controlled: ['ru'], generated: ['ru'] },
 ];
 
+/** Фикстурный кейс самопроверки гейта страницы: текст, ожидаемое сообщение (`null` — чисто) и имя. */
+type GateFixtureCase = readonly [text: string, expected: RegExp | null, name: string];
+
 /**
- * Линия фикстурных кейсов всех таблиц (`LINE_FIXTURES`, `LANG_FIXTURES`):
- * снятие любого фикстурного кейса краснит тест. Сверка по образцу
- * `guard-scenario-language-lookup` (`FIXTURE_LINE_BASELINE`).
+ * Фикстуры `assertScanablePage`: пустая страница и страница без таблиц
+ * обязаны бросить — каждая со своим сообщением, поэтому отключение любой
+ * из двух проверок гейта видно отдельным кейсом; страница с таблицей
+ * проходит. Без этих кейсов гейт можно было бы заменить на `void text;`,
+ * и сторож молча выключился бы вместе с генератором.
+ */
+const GATE_FIXTURES: readonly GateFixtureCase[] = [
+  ['   \n\t\n', /вывод генератора пуст/, 'gate-empty-page'],
+  ['# Горячие клавиши\n\nПросто текст без таблиц.', /в выводе нет таблиц/, 'gate-no-table'],
+  ['| `Ctrl+A` | Выбрать всё |\n| --- | --- |', null, 'gate-table-present'],
+];
+
+/**
+ * Линия фикстурных кейсов всех таблиц (`LINE_FIXTURES`, `LANG_FIXTURES`,
+ * `GATE_FIXTURES`): снятие любого фикстурного кейса краснит тест. Сверка
+ * по образцу `guard-scenario-language-lookup` (`FIXTURE_LINE_BASELINE`).
  */
 const FIXTURE_LINE_BASELINE: readonly string[] = [
   'empty-line',
@@ -318,6 +338,9 @@ const FIXTURE_LINE_BASELINE: readonly string[] = [
   'language-outside-control',
   'controlled-language-not-generated',
   'registry-matches-generator',
+  'gate-empty-page',
+  'gate-no-table',
+  'gate-table-present',
 ];
 
 /** Человекочитаемый список нарушений для сообщения assert. */
@@ -345,6 +368,17 @@ describe('сторож: страница «Горячие клавиши» бе�
         fixture.expected === 'red',
         `кейс «${fixture.name}»: ожидался ${fixture.expected}, получено [${problems.join('; ')}]`,
       );
+    }
+  });
+
+  it('фикстуры гейта пустой страницы: пусто и без таблиц — throw, таблица — чисто', () => {
+    for (const [text, expected, name] of GATE_FIXTURES) {
+      const probe = () => assertScanablePage('fixture', text);
+      if (expected === null) {
+        assert.doesNotThrow(probe, `кейс «${name}»: чистая страница отброшена гейтом`);
+      } else {
+        assert.throws(probe, expected, `кейс «${name}»: гейт не поймал непригодную страницу`);
+      }
     }
   });
 
@@ -384,20 +418,18 @@ describe('сторож: страница «Горячие клавиши» бе�
     const fixtureCases = [
       ...LINE_FIXTURES,
       ...LANG_FIXTURES,
+      ...GATE_FIXTURES.map(([, , name]) => ({ name })),
     ].map(({ name }) => ({ name }));
     const problems = caseLineViolations('FIXTURE_LINE_BASELINE', FIXTURE_LINE_BASELINE, fixtureCases);
     assert.deepEqual(problems, [], `линия фикстур разошлась с таблицами:\n${problems.join('\n')}`);
   });
 
   it('реестр языков включён по данным: контролируются ровно языки генератора', () => {
+    // Реестр языков — не линия-снимок: его сверка с `HOTKEYS_LANGS` уже
+    // двусторонняя (язык генератора без контроля и контроль без вывода
+    // генератора), поэтому производной от него же линии не заводится.
     const problems = langRegistryViolations(CONTROLLED_LANGS, HOTKEYS_LANGS);
     assert.deepEqual(problems, [], `реестр языков разошёлся с генератором:\n${problems.join('\n')}`);
-    const lineProblems = caseLineViolations(
-      'CONTROLLED_LANGS',
-      CONTROLLED_LANGS,
-      CONTROLLED_LANGS.map((lang) => ({ name: lang })),
-    );
-    assert.deepEqual(lineProblems, [], `линия контролируемых языков разошлась с реестром:\n${lineProblems.join('\n')}`);
   });
 
   it('вывод генератора на ru, en и zh не содержит проектных артефактов', () => {
