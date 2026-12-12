@@ -24,8 +24,9 @@
  *     --data-dir .tmp/<стенд>/data --network-id <uuid> --center-id <uuid> \
  *     --api http://127.0.0.1:<порт>/api/v1 --api-key etn_…
  *
- * Печатает JSON фикстуры: `{ childCount, parentCount }` — сценарий подставляет
- * их в `waitFor` как `{{childCount}}`/`{{parentCount}}`.
+ * Печатает JSON фикстуры: `{ childCount, parentCount }` — сводка состава;
+ * сценарий эти переменные не использует (зоны ждутся порогом «>= 2», полноту
+ * раскладки доказывает проба `under: 0`).
  */
 
 const CHILD_COUNT = 30;
