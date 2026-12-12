@@ -359,6 +359,34 @@ function unionFormsOf(issue: ZodIssueLike): string[] | undefined {
   return forms.length === 0 ? undefined : forms;
 }
 
+/** Тип фактически полученного значения по пути issue (для сообщения отказа). */
+function receivedTypeAt(input: unknown, path: Array<string | number>): string | null {
+  let cur: unknown = input;
+  for (const part of path) {
+    if (cur === null || typeof cur !== 'object') return null;
+    if (Array.isArray(cur)) {
+      if (typeof part !== 'number' || part < 0 || part >= cur.length) return null;
+      cur = cur[part];
+    } else {
+      cur = (cur as Record<string, unknown>)[String(part)];
+    }
+    if (cur === undefined) return null;
+  }
+  if (cur === null) return 'null';
+  if (Array.isArray(cur)) return 'array';
+  return typeof cur;
+}
+
+/** Перечень форм без повторных артиклей: «a string, number or null». */
+function joinForms(forms: string[]): string {
+  const strip = (form: string): string => form.replace(/^(?:a|an) /, '');
+  const first = forms[0]!;
+  if (forms.length === 1) return first;
+  const middle = forms.slice(1, -1).map(strip);
+  const last = forms[forms.length - 1]!;
+  return `${[first, ...middle].join(', ')} or ${last}`;
+}
+
 /**
  * Первый «полезный» issue zod-ошибки: для union — issue ветви с ПРИБАВЛЕННЫМ
  * путём самого union. В zod 4 пути issue ветвей относительны значению union,
@@ -499,6 +527,19 @@ export function messageForIssue(
     Array.isArray(issue.path) && issue.path.length > 0 ? vars : { key: specKey };
   if (issue.code === 'custom') {
     return issue.message;
+  }
+  // Отказ значения самого union-поля (ошибка 4cc50cf8): issue ветви не знает
+  // о других формах, поэтому сообщение строится по формам ВСЕХ ветвей и
+  // называет фактически полученный тип. Для отсутствующего значения остаётся
+  // прежний «{key} is required.» — адрес теперь есть, и `isAbsentIn` работает.
+  if (
+    issue.unionValue === true &&
+    issue.unionForms !== undefined &&
+    !isAbsentIn(input, issue.path)
+  ) {
+    const received = receivedTypeAt(input, issuePathOf(issue));
+    const suffix = received === null ? '' : ` (received ${received})`;
+    return template('{key} must be ' + joinForms(issue.unionForms) + suffix + '.', keyVars);
   }
   if (issue.code === 'invalid_type') {
     if (isAbsentIn(input, issue.path)) {

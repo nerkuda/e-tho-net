@@ -42,6 +42,7 @@ import {
   connectMcpClient,
   toolText,
 } from './mcp-helpers.js';
+import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
 /** Код и сообщение канонического MCP-текста `ETN error [CODE]: message`. */
 function mcpErrorParts(text: string): { code: string; message: string } {
   const match = /^ETN error \[([A-Z_]+)\]: (.*)$/s.exec(text);
@@ -321,6 +322,163 @@ describe('адрес отказа union-поля: полный путь в detai
       const sideRejection = mcpRejection(toolText(side));
       assert.equal(sideRejection.details?.['field'], 'side');
       assert.deepEqual(sideRejection.details?.['allowed'], ['source', 'target']);
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('сообщение отказа union-поля: полученный тип и допустимые формы', () => {
+  it('etn.thoughts.write: объект вместо значения свойства — формы и тип', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const res = await handle.client.callTool({
+        name: 'etn.thoughts.write',
+        arguments: {
+          network_id: ctx.networkId,
+          thoughts: [
+            { ref: 'a', thought: { title: 'union probe' }, properties: { Родители: {} } },
+          ],
+        },
+      });
+      assert.equal(res.isError, true);
+      const rejection = mcpRejection(toolText(res));
+      assert.equal(
+        rejection.message,
+        'thoughts.0.properties.Родители must be a string, number, boolean, ' +
+          'array of strings or null (received object).',
+      );
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('REST PATCH/POST /thoughts: synonyms — строка или массив строк, тип полученного', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const create = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+        headers: authHeaders(ctx),
+        payload: { title: 'union rest', synonyms: {} },
+      });
+      assert.equal(create.statusCode, 422);
+      const createError = (create.json() as {
+        error: { code: string; message: string; details?: Record<string, unknown> };
+      }).error;
+      assert.equal(createError.code, 'VALIDATION_ERROR');
+      assert.deepEqual(createError.details, { field: 'synonyms' });
+      assert.equal(
+        createError.message,
+        'synonyms must be a string or an array of strings (received object).',
+      );
+
+      const update = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts/${ctx.homeId}`,
+        headers: authHeaders(ctx),
+        payload: { synonyms: {} },
+      });
+      assert.equal(update.statusCode, 422);
+      const updateError = (update.json() as {
+        error: { code: string; message: string; details?: Record<string, unknown> };
+      }).error;
+      assert.equal(updateError.message, createError.message, 'паритет создания и правки');
+      assert.deepEqual(updateError.details, createError.details);
+
+      // Массив с неверным элементом: путь до элемента, тип элемента.
+      const badElement = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+        headers: authHeaders(ctx),
+        payload: { title: 'union rest', synonyms: [1] },
+      });
+      assert.equal(badElement.statusCode, 422);
+      const badElementError = (badElement.json() as {
+        error: { message: string; details?: Record<string, unknown> };
+      }).error;
+      assert.deepEqual(badElementError.details, { field: 'synonyms.0' });
+      assert.equal(badElementError.message, 'synonyms.0 must be a string.');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('REST PUT /thoughts/:id/properties/:key: value — формы PropertyValueSchema', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const invalid = await ctx.app.inject({
+        method: 'PUT',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts/${ctx.homeId}/properties/probe_key`,
+        headers: authHeaders(ctx),
+        payload: { value: {} },
+      });
+      assert.equal(invalid.statusCode, 422);
+      const invalidError = (invalid.json() as {
+        error: { code: string; message: string; details?: Record<string, unknown> };
+      }).error;
+      assert.equal(invalidError.code, 'VALIDATION_ERROR');
+      assert.deepEqual(invalidError.details, { field: 'value' });
+      assert.equal(
+        invalidError.message,
+        'value must be a string, number, boolean, array of strings or null ' +
+          '(received object).',
+      );
+
+      // Массив с неверным элементом — адрес до элемента.
+      const badElement = await ctx.app.inject({
+        method: 'PUT',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts/${ctx.homeId}/properties/probe_key`,
+        headers: authHeaders(ctx),
+        payload: { value: [1] },
+      });
+      assert.equal(badElement.statusCode, 422);
+      const badElementError = (badElement.json() as {
+        error: { message: string; details?: Record<string, unknown> };
+      }).error;
+      assert.deepEqual(badElementError.details, { field: 'value.0' });
+      assert.equal(badElementError.message, 'value.0 must be a string.');
+
+      // Отсутствие значения — прежнее сообщение обязательности (не меняется).
+      const missing = await ctx.app.inject({
+        method: 'PUT',
+        url: `/api/v1/networks/${ctx.networkId}/thoughts/${ctx.homeId}/properties/probe_key`,
+        headers: authHeaders(ctx),
+        payload: {},
+      });
+      assert.equal(missing.statusCode, 422);
+      const missingError = (missing.json() as {
+        error: { message: string; details?: Record<string, unknown> };
+      }).error;
+      assert.deepEqual(missingError.details, { field: 'value' });
+      assert.equal(missingError.message, 'The value field is required.');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('QUERY_PROPERTY_VALUE: отказ даёт custom-подсказку с формами (не меняется)', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      // `{}` проходит permissive-схему как presence-форма; отказ даёт refine
+      // с явным перечнем форм — сообщение custom-подсказки карточка требует
+      // не менять (строка аудита «не применимо»).
+      const res = await handle.client.callTool({
+        name: 'etn.thoughts.query',
+        arguments: {
+          network_id: ctx.networkId,
+          properties: [{ property: 'foo', operator: 'eq', value: {} }],
+        },
+      });
+      assert.equal(res.isError, true);
+      assert.equal(
+        mcpErrorParts(toolText(res)).message,
+        'value must be a string, number, boolean or a non-empty array of strings.',
+      );
     } finally {
       await handle.close();
       await closeMcpContext(ctx);
