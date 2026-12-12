@@ -21,7 +21,9 @@ import {
   createTypeProperty,
   filterApplicableLinkDefaultTargets,
   getLinkPropertyValues,
+  getNetworkProperty,
   getPropertyValuesWithLinks,
+  listNetworkProperties,
   removeLinkPropertyValue,
   setPropertyValue,
   updateNetworkProperty,
@@ -311,9 +313,12 @@ describe(
           e instanceof EtnError &&
           e.code === 'VALIDATION_ERROR' &&
           /references a missing thought/.test(e.message);
+        const storedConfig = (): Record<string, unknown> | null =>
+          (getNetworkProperty(ndb, prop.id)?.config ?? null) as Record<string, unknown> | null;
 
         // Путь записи реестра (:609 → normalizeLinkDefaultValue): несуществующий
         // id в config.default_value — VALIDATION_ERROR, конфиг не сохранён.
+        assert.equal(storedConfig()?.default_value, undefined, 'дефолта до записи нет');
         assert.throws(
           () =>
             updateNetworkProperty(
@@ -323,6 +328,11 @@ describe(
               USER,
             ),
           isMissingTargetError,
+        );
+        assert.equal(
+          storedConfig()?.default_value,
+          undefined,
+          'отказ не сохранил несуществующий id в конфиг свойства',
         );
         assert.throws(
           () =>
@@ -339,17 +349,44 @@ describe(
             ),
           isMissingTargetError,
         );
+        assert.equal(
+          listNetworkProperties(ndb).some((entry) => entry.name === 'default-link-bad'),
+          false,
+          'отказ не создал свойство с битым дефолтом',
+        );
 
-        // Применение дефолта (:1176): исчезнувшая цель молча пропускается —
-        // создание мысли не падает.
-        assert.deepEqual(filterApplicableLinkDefaultTargets(ndb, null, [missing]), []);
-        const live = createThought(ndb, { title: 'Живая цель дефолта' }, USER);
-        assert.deepEqual(filterApplicableLinkDefaultTargets(ndb, null, [live.id]), [live.id]);
-        ndb.prepare('DELETE FROM thoughts WHERE id = ?').run(live.id);
+        // Применение дефолта (:1176): тип цели не проверяется — живая цель
+        // «чужого» типа остаётся применимой; несуществующая молча пропускается.
+        const allowedType = createThoughtType(ndb, { name: 'Разрешённый тип дефолта' }, USER);
+        const foreignType = createThoughtType(ndb, { name: 'Чужой тип дефолта' }, USER);
+        const withAllowed = updateNetworkProperty(
+          ndb,
+          prop.id,
+          {
+            config: {
+              ...(prop.config ?? {}),
+              allowed_target_type_ids: [allowedType.id],
+            },
+          },
+          USER,
+        );
+        const allowed = createThought(ndb, { title: 'Цель разрешённого типа', type_id: allowedType.id }, USER);
+        const foreign = createThought(ndb, { title: 'Цель чужого типа', type_id: foreignType.id }, USER);
         assert.deepEqual(
-          filterApplicableLinkDefaultTargets(ndb, null, [live.id]),
+          filterApplicableLinkDefaultTargets(ndb, withAllowed.config, [
+            allowed.id,
+            foreign.id,
+            missing,
+          ]),
+          [allowed.id, foreign.id],
+          'тип цели не проверяется: цель вне allowed_target_type_ids остаётся применимой',
+        );
+        ndb.prepare('DELETE FROM thoughts WHERE id = ?').run(allowed.id);
+        ndb.prepare('DELETE FROM thoughts WHERE id = ?').run(foreign.id);
+        assert.deepEqual(
+          filterApplicableLinkDefaultTargets(ndb, withAllowed.config, [allowed.id, foreign.id]),
           [],
-          'физически удалённая цель не применяется',
+          'физически удалённые цели не применяются',
         );
       } finally {
         ndb.close();
