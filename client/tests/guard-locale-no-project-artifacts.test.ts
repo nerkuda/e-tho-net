@@ -48,7 +48,8 @@
  *    в пользовательских руководствах чистить». Команды запуска установленной
  *    поставки (`node dist/cli.js`, `node server/dist/index.js`) — не
  *    исходники: сегмент `dist` и имя файла после `dist/` под правило не
- *    попадают, негативы «operational-command» держат исключение явным.
+ *    попадают, негативы «operational-command» и
+ *    «operational-command-server-dist» держат исключение явным.
  *
  * Сами детекторы (`ARTIFACT_MARKER`, `HEX_ID`, `DOC_LINK`, `CODE_PATH`,
  * `CODE_FILE`, `findProjectArtifactViolations`) — общий модуль
@@ -220,6 +221,7 @@ const NEGATIVE_CASES: readonly NegativeCase[] = [
   ['需求', 'requirement-zh-alone'],
   ['Подробнее в docs', 'docs-bare-word'],
   ['Запуск: node dist/cli.js init', 'operational-command'],
+  ['Обычный процесс: node server/dist/index.js', 'operational-command-server-dist'],
   // Обычное латинское слово длиннее 8 букв: границы hex — соседние hex-цифры,
   // а не `\b`, и слово без hex-серии не должно ловиться (круг 5, 7b37c14b).
   ['federation', 'latin-word'],
@@ -242,6 +244,7 @@ const NEGATIVE_BASELINE: readonly string[] = [
   'requirement-zh-alone',
   'docs-bare-word',
   'operational-command',
+  'operational-command-server-dist',
   'latin-word',
 ];
 
