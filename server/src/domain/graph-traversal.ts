@@ -34,7 +34,7 @@ import type { NetworkDb } from '../db/network-db.js';
 import { linkTypeFilterClause } from './type-hierarchy.js';
 
 /** Which edge direction BFS steps through. */
-export type TraverseDirection = 'parents' | 'children' | 'both';
+export type TraverseDirection = 'parents' | 'children' | 'siblings' | 'both';
 
 /** Common bounds for all traversal helpers. */
 export interface TraversalBounds {
@@ -42,13 +42,30 @@ export interface TraversalBounds {
   maxDepth?: number;
   /** Maximum number of nodes to collect. Default `MCP_DEFAULTS.MAX_NODES_PER_SUBGRAPH`. */
   maxNodes?: number;
-  /** Whether inactive (`active=0`) thoughts are walked. Default `false`. */
+  /**
+   * Whether INACTIVE (`active=0`) LINKS are walked (and, for `subgraph`,
+   * returned as edges). Default `false`.
+   *
+   * Фильтрация узлов по `thoughts.active` — отдельный флаг
+   * {@link hideInactiveThoughts}: исторические потребители (`etnx-format`,
+   * `thought-subtree-copy-service`) экспортируют/копируют и неактуальные
+   * мысли, поэтому смена поведения по умолчанию недопустима (задача
+   * 112c311e, аудит 12.12.2026).
+   */
   showInactive?: boolean;
+  /**
+   * Hide INACTIVE (`active=0`) thoughts among the WALKED neighbours (seeds are
+   * always kept — direct access, as `etn.thoughts.get`). Default `false` —
+   * прежнее поведение экспорта/копирования; MCP `etn.thoughts.neighbors`
+   * включает фильтр, когда `show_inactive` не задан (аудит 12.12.2026).
+   */
+  hideInactiveThoughts?: boolean;
   /**
    * Traversal link-type filter (задача c965ad03, 0.8.1): restrict the edges
    * the walk steps through — typed ids expand to their `link_types` subtrees,
    * untyped (structural) links join only with `include_structural: true`.
-   * Absent — every edge walks, the historical behaviour.
+   * Absent — every edge walks, the historical behaviour. For `siblings` both
+   * edges of the path (focus↔parent and parent↔sibling) must pass the filter.
    */
   linkFilter?: LinkTypeFilterInput;
 }
@@ -67,6 +84,15 @@ export interface TraversalResult {
  * Collect a thought's neighbours along `direction` in breadth-first order,
  * bounded by `maxDepth`/`maxNodes`. Each node is visited once — diamonds
  * (two paths into one node) are fine, cycles terminate naturally.
+ *
+ * `direction: 'siblings'` walks the «common source» relation: a sibling is a
+ * target of another link leaving one of the node's sources (the same rule as
+ * the depth-1 `getNeighbors` siblings zone). One BFS step = one sibling hop.
+ *
+ * Seeds are always part of the result: they are addressed directly (like
+ * `etn.thoughts.get`) even when inactive. При `hideInactiveThoughts` неактивные
+ * СОСЕДИ отсекаются до постановки в очередь — узел не попадает в `ids` и его
+ * рёбра не продлевают обход (аудит 12.12.2026).
  */
 export function traverse(
   ndb: NetworkDb,
@@ -79,25 +105,46 @@ export function traverse(
   const showInactive = bounds.showInactive === true ? 1 : 0;
   // Задача c965ad03: ограничение рёбер обхода по типам связей. Условие
   // дописывается в WHERE каждого соседнего запроса; без фильтра — прежний
-  // обход по всем рёбрам.
-  const typeClause = linkTypeFilterClause(ndb, bounds.linkFilter, 'l');
-  const typeSql = typeClause === null ? '' : ` AND ${typeClause.sql}`;
-  const typeParams = typeClause === null ? [] : typeClause.params;
+  // обход по всем рёбрам. Для `siblings` фильтруются ОБА ребра пути
+  // (фокус↔родитель `lf` и родитель↔сиблинг `s`) — как в depth-1 зоне.
+  const edgeFilter = (alias: string): { sql: string; params: unknown[] } => {
+    const clause = linkTypeFilterClause(ndb, bounds.linkFilter, alias);
+    return clause === null ? { sql: '', params: [] } : { sql: ` AND ${clause.sql}`, params: clause.params };
+  };
+  const lEdge = edgeFilter('l');
+  const lfEdge = edgeFilter('lf');
+  const sEdge = edgeFilter('s');
+
+  const baseSql =
+    direction === 'parents'
+      ? `SELECT l.source_id AS nid FROM links_v l WHERE l.target_id = ? AND (l.active = 1 OR ?)${lEdge.sql}`
+      : direction === 'children'
+        ? `SELECT l.target_id AS nid FROM links_v l WHERE l.source_id = ? AND (l.active = 1 OR ?)${lEdge.sql}`
+        : direction === 'siblings'
+          ? `SELECT DISTINCT s.target_id AS nid
+               FROM links_v lf
+               JOIN links_v s ON s.source_id = lf.source_id
+              WHERE lf.target_id = ? AND s.target_id <> ?
+                AND (lf.active = 1 OR ?)${lfEdge.sql}
+                AND (s.active = 1 OR ?)${sEdge.sql}`
+          : `SELECT CASE WHEN l.source_id = ? THEN l.target_id ELSE l.source_id END AS nid
+               FROM links_v l WHERE (l.source_id = ? OR l.target_id = ?) AND (l.active = 1 OR ?)${lEdge.sql}`;
+
+  // Неактивные мысли-соседи отсекаются подзапросом по `thoughts_v` (слой
+  // учитывается той же вьюхой, что и выборки мыслей). Seeds сюда не попадают:
+  // они адресованы напрямую и остаются в выдаче.
+  const neighborSql =
+    bounds.hideInactiveThoughts === true
+      ? `SELECT q.nid AS nid FROM (${baseSql}) q
+          WHERE EXISTS (SELECT 1 FROM thoughts_v tn WHERE tn.id = q.nid AND tn.active = 1)`
+      : baseSql;
+  const neighborOf = ndb.prepare(neighborSql);
 
   const visited = new Set<string>();
   const queue: Array<{ id: string; depth: number }> = seedIds.map((id) => ({ id, depth: 0 }));
   const order: string[] = [];
   let truncated = false;
   let reason: TraversalResult['reason'];
-
-  const neighborOf = ndb.prepare(
-    direction === 'parents'
-      ? `SELECT l.source_id AS nid FROM links_v l WHERE l.target_id = ? AND (l.active = 1 OR ?)${typeSql}`
-      : direction === 'children'
-        ? `SELECT l.target_id AS nid FROM links_v l WHERE l.source_id = ? AND (l.active = 1 OR ?)${typeSql}`
-        : `SELECT CASE WHEN l.source_id = ? THEN l.target_id ELSE l.source_id END AS nid
-             FROM links_v l WHERE (l.source_id = ? OR l.target_id = ?) AND (l.active = 1 OR ?)${typeSql}`,
-  );
 
   while (queue.length > 0) {
     const { id, depth } = queue.shift() as { id: string; depth: number };
@@ -115,8 +162,10 @@ export function traverse(
 
     const rows = (
       direction === 'both'
-        ? neighborOf.all(id, id, id, showInactive, ...typeParams)
-        : neighborOf.all(id, showInactive, ...typeParams)
+        ? neighborOf.all(id, id, id, showInactive, ...lEdge.params)
+        : direction === 'siblings'
+          ? neighborOf.all(id, id, showInactive, ...lfEdge.params, showInactive, ...sEdge.params)
+          : neighborOf.all(id, showInactive, ...lEdge.params)
     ) as Array<{ nid: string }>;
     for (const { nid } of rows) {
       if (!visited.has(nid)) {
@@ -210,7 +259,13 @@ export function collectHierarchySubtree(
  * Extract a radius-bounded subgraph around `seedIds` as `{nodes, edges}`.
  * Nodes are thoughts reachable within `radius` edges (both directions by
  * default — the MCP subgraph semantics, 05-mcp-server.md §4.1); edges are the
- * active links between collected nodes.
+ * links between collected nodes.
+ *
+ * `showInactive` is applied symmetrically (аудит 12.12.2026): the walk steps
+ * through inactive links AND the edges query returns them, so an inactive edge
+ * between two collected nodes is never lost. Filtering NODES by thought
+ * activity is the caller's concern (`hideInactiveThoughts`) — the MCP subgraph
+ * hides inactive nodes at its own layer (требование N15b, задача 112c311e).
  */
 export function subgraph(
   ndb: NetworkDb,
@@ -226,6 +281,7 @@ export function subgraph(
     maxDepth: radius,
     maxNodes: bounds.maxNodes,
     showInactive: bounds.showInactive,
+    hideInactiveThoughts: bounds.hideInactiveThoughts,
     linkFilter: bounds.linkFilter,
   });
 
@@ -244,16 +300,22 @@ export function subgraph(
   // `l.marked_for_deletion` (ошибка 355319d4): ребро, помеченное на удаление,
   // остаётся в подграфе (помеченную сущность не прячем), но ответ несёт
   // признак корзины — `link_marked_for_deletion`, единый для всех DTO с рёбрами.
+  //
+  // `showInactive` (аудит 12.12.2026): запрос рёбер обязан видеть те же рёбра,
+  // по которым прошёл обход. Раньше здесь жёстко стояло `l.active = 1` — при
+  // `showInactive: true` узел неактивного ребра попадал в `nodes`, а ребро
+  // молча исчезало из `edges`.
+  const showInactive = bounds.showInactive === true ? 1 : 0;
   const edges = ndb
     .prepare(
       `SELECT l.id, l.source_id, l.target_id, l.type_id,
               l.marked_for_deletion AS link_marked_for_deletion
          FROM links_v l
-        WHERE l.active = 1
+        WHERE (l.active = 1 OR ?)
           AND l.source_id IN (${placeholders})
           AND l.target_id IN (${placeholders})${typeSql}`,
     )
-    .all(...ids, ...ids, ...typeParams) as Array<{
+    .all(showInactive, ...ids, ...ids, ...typeParams) as Array<{
     id: string;
     source_id: string;
     target_id: string;

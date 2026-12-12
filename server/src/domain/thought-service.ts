@@ -203,7 +203,10 @@ function rowToNeighbor(row: NeighborRow): FocusNeighbor {
     // physically alive and is still listed as a neighbour — the client must
     // show it marked, not hide it (symmetry with a marked thought).
     link_marked_for_deletion: row.link_marked_for_deletion === 1,
-    // Placeholder; `focus()` overwrites these from `getLinkDirections`.
+    // Placeholder; the CALLER overwrites these from `getLinkDirections`:
+    // `focus()` for the canvas zones, the MCP `etn.thoughts.neighbors` facade
+    // for its depth-1 page (аудит 12.12.2026 — раньше MCP отдавал константу
+    // `false`). `getNeighbors` itself has no cheap way to compute them.
     has_incoming: false,
     has_outgoing: false,
     // Only set when the query joined `user_focus_order`; otherwise undefined
@@ -536,6 +539,57 @@ export function getThoughtsByIdsResolved(
     .filter((r): r is (typeof rows)[number] => r !== undefined)
     .map((row) => rowToCard(ndb, row));
   return { items, missing };
+}
+
+/**
+ * Пакетное чтение полных мыслей по списку id — один SELECT + один запрос
+ * синонимов вместо N вызовов `getThoughtOrThrow` (аудит 12.12.2026: N+1
+ * гидратация узлов `etn.thoughts.subgraph`, до `max_nodes_per_subgraph`).
+ *
+ * В отличие от `resolveThoughts`/`getThoughtsByIdsResolved` лимит
+ * `THOUGHT_RESOLVE_MAX_IDS` не применяется: это внутренний помощник для уже
+ * собранного обхода, и молчаливое усечение исказило бы `nodes` относительно
+ * `edges`. Порядок — первый вход, дубли схлопываются. Неизвестный id —
+ * `NOT_FOUND`, как у `getThoughtOrThrow`: вызывающий не должен получить молча
+ * укороченный список.
+ */
+export function getThoughtsByIds(ndb: NetworkDb, ids: string[]): Thought[] {
+  if (ids.length === 0) return [];
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const full = resolveThoughtId(ndb, id);
+    if (full === null) {
+      throw new EtnError('NOT_FOUND', `thought ${id} not found`, { entity: 'thought', id });
+    }
+    if (seen.has(full)) continue;
+    seen.add(full);
+    unique.push(full);
+  }
+  const placeholders = unique.map(() => '?').join(',');
+  const rows = ndb
+    .prepare(`SELECT * FROM thoughts_v WHERE id IN (${placeholders})`)
+    .all(...unique) as ThoughtRow[];
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const synonymsById = new Map<string, string[]>();
+  const synonymRows = ndb
+    .prepare(
+      `SELECT thought_id, synonym FROM thought_synonyms_v
+        WHERE thought_id IN (${placeholders}) ORDER BY synonym`,
+    )
+    .all(...unique) as Array<{ thought_id: string; synonym: string }>;
+  for (const row of synonymRows) {
+    const list = synonymsById.get(row.thought_id);
+    if (list === undefined) synonymsById.set(row.thought_id, [row.synonym]);
+    else list.push(row.synonym);
+  }
+  return unique.map((id) => {
+    const row = rowById.get(id);
+    if (row === undefined) {
+      throw new EtnError('NOT_FOUND', `thought ${id} not found`, { entity: 'thought', id });
+    }
+    return rowToThought(row, synonymsById.get(id) ?? []);
+  });
 }
 
 /** Convert one `thoughts_v` row from `getThoughtsByIdsResolved` into a {@link ResolveResult}'s item. */
@@ -1459,12 +1513,27 @@ function isValidOrder(v: unknown): v is SortOrder {
  * Values are validated against the enum tuples so that untrusted HTTP input
  * can never reach {@link orderByClause} as raw text.
  *
+ * `viewed` and `manual` are USER-scoped sorts (their SQL joins
+ * `thought_views`/`user_focus_order` by user). Without `userId` there is no
+ * join to order by — the query used to reach SQLite with a dangling
+ * `tv.last_viewed_at`/`ufo.position` column and fail as an internal error.
+ * Fail fast with `VALIDATION_ERROR` instead of silently substituting another
+ * sort: the caller asked for a user-scoped order it cannot have (аудит
+ * 12.12.2026).
+ *
  * Stored focus preferences are applied by {@link focus} (which knows the focus
  * id); `getNeighbors` does not consult them.
  */
 function resolveSortOrder(opts: NeighborOptions): { sort: SortKind; order: SortOrder } {
   const sort: SortKind = isValidSort(opts.sort) ? opts.sort : 'created';
   const order: SortOrder = isValidOrder(opts.order) ? opts.order : 'asc';
+  if ((sort === 'viewed' || sort === 'manual') && opts.userId === undefined) {
+    throw new EtnError('VALIDATION_ERROR', `sort "${sort}" requires a user context`, {
+      field: 'sort',
+      sort,
+      requires: 'userId',
+    });
+  }
   return { sort, order };
 }
 
@@ -1472,6 +1541,10 @@ function resolveSortOrder(opts: NeighborOptions): { sort: SortKind; order: SortO
  * Build the `ORDER BY` clause for a neighbour listing. `sort` and `order` are
  * enum members (validated by the caller), never free user text, so embedding
  * them here is safe.
+ *
+ * The clause references the OUTER column aliases of the representative CTE
+ * (`title`/`created_at`/`last_viewed_at`/`manual_position`) — see
+ * {@link buildNeighborsQuery}.
  *
  * Manual order keeps un-positioned thoughts last (NULLS LAST) and falls back to
  * alphabetical for siblings, which never store a manual position
@@ -1482,17 +1555,17 @@ function orderByClause(sort: SortKind, order: SortOrder, dir: FocusDir): string 
   const nulls = order === 'desc' ? 'DESC' : 'ASC';
   switch (sort) {
     case 'alpha':
-      return `ORDER BY t.title COLLATE NOCASE ${dirKeyword}`;
+      return `ORDER BY title COLLATE NOCASE ${dirKeyword}`;
     case 'created':
-      return `ORDER BY t.created_at ${dirKeyword}`;
+      return `ORDER BY created_at ${dirKeyword}`;
     case 'viewed':
       // Never-viewed thoughts sort last regardless of direction.
-      return `ORDER BY (tv.last_viewed_at IS NULL) ${nulls}, tv.last_viewed_at ${dirKeyword}`;
+      return `ORDER BY (last_viewed_at IS NULL) ${nulls}, last_viewed_at ${dirKeyword}`;
     case 'manual':
       if (dir === 'siblings') {
-        return `ORDER BY t.title COLLATE NOCASE ${dirKeyword}`;
+        return `ORDER BY title COLLATE NOCASE ${dirKeyword}`;
       }
-      return `ORDER BY (ufo.position IS NULL) ${nulls}, ufo.position ${dirKeyword}, t.title COLLATE NOCASE ASC`;
+      return `ORDER BY (manual_position IS NULL) ${nulls}, manual_position ${dirKeyword}, title COLLATE NOCASE ASC`;
   }
 }
 
@@ -1520,18 +1593,38 @@ function buildNeighborsQuery(
   const useViewedJoin = sort === 'viewed' && !!userId;
   const useManualJoin = sort === 'manual' && dir !== 'siblings' && !!userId;
 
-  const select =
-    'SELECT t.id, t.title, t.type_id, t.icon, t.icon_color, t.active, t.created_at' +
-    (useViewedJoin ? ', tv.last_viewed_at' : '') +
+  // Внутренний SELECT — по строке на ребро. Представитель группы параллельных
+  // рёбер выбирается окном (аудит 12.12.2026): раньше `link_id`, `link_type_id`
+  // и флаги собирались независимыми `MIN(...)`, поэтому id и тип могли
+  // принадлежать РАЗНЫМ рёбрам, а «живость» не соответствовала адресуемому
+  // ребру. Теперь берётся ОДНО ребро: активное, затем не-корзинное (спека:
+  // пометка ставится, только когда помечены ВСЕ рёбра группы), затем
+  // наименьший id — правило схлопывания из спеки `etn.thoughts.neighbors`;
+  // link_id/link_type_id/link_active/link_marked_for_deletion едут из него.
+  const innerColumns: string[] = [
+    't.id AS id',
+    't.title AS title',
+    't.type_id AS type_id',
+    't.icon AS icon',
+    't.icon_color AS icon_color',
+    't.active AS active',
+    't.created_at AS created_at',
+  ];
+  if (useViewedJoin) innerColumns.push('tv.last_viewed_at AS last_viewed_at');
+  if (useManualJoin) {
     // Alias is required: rowToNeighbor reads `manual_position` by name.
-    (useManualJoin ? ', ufo.position AS manual_position' : '') +
-    // `l.marked_for_deletion` (ошибка 355319d4) rides along with the other
-    // link fields so the DTO can mark trashed edges. Every direction GROUPs BY
-    // the neighbour (see below), so several parallel links collapse into one
-    // row: `MIN` is the conservative aggregate — the row counts as trashed only
-    // when EVERY parallel link is trashed (same spirit as `MIN(l.active)`).
-    ', MIN(l.id) AS link_id, MIN(l.type_id) AS link_type_id, MIN(l.active) AS link_active,' +
-    ' MIN(l.marked_for_deletion) AS link_marked_for_deletion';
+    innerColumns.push('ufo.position AS manual_position');
+  }
+  innerColumns.push(
+    'l.id AS link_id',
+    'l.type_id AS link_type_id',
+    'l.active AS link_active',
+    'l.marked_for_deletion AS link_marked_for_deletion',
+    `ROW_NUMBER() OVER (
+       PARTITION BY t.id
+       ORDER BY (l.active = 1) DESC, (l.marked_for_deletion = 0) DESC, l.id ASC
+     ) AS representative_rank`,
+  );
 
   const joins: string[] = [];
   const params: unknown[] = [];
@@ -1611,16 +1704,37 @@ function buildNeighborsQuery(
     }
   }
 
-  const sqlParts = [select, 'FROM links_v l', ...joins.map((j) => j.trimStart())];
-  sqlParts.push('WHERE ' + where.join(' AND '));
+  const inner = [
+    `SELECT ${innerColumns.join(', ')}`,
+    'FROM links_v l',
+    ...joins.map((j) => j.trimStart()),
+    'WHERE ' + where.join(' AND '),
+  ].join('\n');
   // Every direction lists THOUGHTS, not links: a neighbour held by several
   // parallel links (e.g. the same target in two link properties, ошибка
-  // 7102308b) must appear once. GROUP BY t.id collapses those rows, so the
-  // page, the offsets and `countNeighbors` (COUNT over this subquery) all count
-  // unique thoughts — the zone counter and the visible clouds finally agree.
-  sqlParts.push('GROUP BY t.id');
-  sqlParts.push(orderByClause(sort, order, dir));
-  return { sql: sqlParts.join('\n'), params };
+  // 7102308b) must appear once. `representative_rank = 1` collapses the group
+  // to the representative edge, so the page, the offsets and `countNeighbors`
+  // (COUNT over this statement) all count unique thoughts.
+  const outerColumns = [
+    'id',
+    'title',
+    'type_id',
+    'icon',
+    'icon_color',
+    'active',
+    'created_at',
+    ...(useViewedJoin ? ['last_viewed_at'] : []),
+    ...(useManualJoin ? ['manual_position'] : []),
+    'link_id',
+    'link_type_id',
+    'link_active',
+    'link_marked_for_deletion',
+  ].join(', ');
+  const sql =
+    `WITH neighbor_links AS (\n${inner}\n)\n` +
+    `SELECT ${outerColumns}\nFROM neighbor_links\nWHERE representative_rank = 1\n` +
+    orderByClause(sort, order, dir);
+  return { sql, params };
 }
 
 /**

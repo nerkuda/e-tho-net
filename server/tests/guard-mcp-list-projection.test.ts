@@ -932,8 +932,13 @@ describe('guard: карточки, справочники и каталог ти
           network_id: ctx.networkId,
           thought_id: fixture.richId,
           dir: 'both',
-        })) as { link_types: Record<string, object> };
-        for (const [id, entry] of Object.entries(nb.link_types)) {
+        })) as { link_types?: Record<string, object> };
+        // Справочник — «только по реально использованным типам»: в смешанной
+        // параллельной группе представитель — наименьший link_id (спека
+        // 97c82a0e, ревизия 12.12.2026), и нетипизированный представитель даёт
+        // `link_type_id: null`, пустой `link_types` не сериализуется. Сторож
+        // проверяет ФОРМУ записей, если справочник есть, а не его наличие.
+        for (const [id, entry] of Object.entries(nb.link_types ?? {})) {
           assert.deepEqual(
             Object.keys(entry).sort(),
             ['id', 'name_forward', 'name_reverse'],

@@ -13,10 +13,19 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRuntime } from '../context.js';
 import { EtnError, MCP_TOOL_ANNOTATIONS, SUBGRAPH_PERMANENT_PREVIEW_CHARS, parseLinkTypeFilterValue } from '@etn/shared';
-import type { EffectiveThoughtView, FlatPropertyOp, McpViewMode, PropertyQueryCondition } from '@etn/shared';
-import { getThoughtOrThrow } from '../../domain/thought-service.js';
+import type {
+  EffectiveThoughtView,
+  FlatPropertyOp,
+  FocusDir,
+  FocusNeighbor,
+  LinkTypeFilterInput,
+  McpViewMode,
+  PropertyQueryCondition,
+} from '@etn/shared';
+import { getThoughtOrThrow, getThoughtsByIds } from '../../domain/thought-service.js';
+import type { NetworkDb } from '../../db/network-db.js';
 import { ThoughtsFindDuplicates, ThoughtsGet, ThoughtsNeighbors, ThoughtsQuery, ThoughtsResolve, ThoughtsSearch, ThoughtsSubgraph, ThoughtsUsage } from '../../contracts.js';
-import { getLinkFillingFlags } from '../../domain/link-service.js';
+import { getLinkDirections, getLinkFillingFlags } from '../../domain/link-service.js';
 import { findThoughtUsage, getNetworkProperty, getPropertyValuesResolved, resolveConditionPropertyRef } from '../../domain/property-service.js';
 import { shrinkSubgraphToBudget } from '../subgraph-budget.js';
 import { mcpRequestToQuery } from '../../domain/query-service.js';
@@ -109,6 +118,72 @@ function toDomainPropertyCondition(cond: {
         ? ''
         : (cond.value as PropertyQueryCondition['value']),
   };
+}
+
+/**
+ * Общая аннотация страницы `etn.thoughts.neighbors`: санитайз иконки, флаги
+ * ребра (`has_properties`/`has_comment`) и реальные `has_incoming`/
+ * `has_outgoing` по рёбрам каждого соседа.
+ *
+ * Аудит 12.12.2026: обе ветки `neighbors` (одно направление и `dir: "both"`)
+ * дублировали один и тот же блок, а `has_incoming`/`has_outgoing` оставались
+ * константой `false` из `rowToNeighbor` — агент читал «продолжения нет» там,
+ * где рёбра есть. Флаги направлений считает доменный `getLinkDirections` —
+ * тот же источник, что у `focus()` и `etn.thoughts.query` (рёбра `active = 1`,
+ * с тем же `link_filter`).
+ */
+function annotateNeighborRows(
+  ndb: NetworkDb,
+  rows: readonly FocusNeighbor[],
+  linkFilter: LinkTypeFilterInput | undefined,
+): FocusNeighbor[] {
+  const sanitized = rows.map((row) => withSanitizedIcon(row));
+  const fillingFlags = getLinkFillingFlags(
+    ndb,
+    sanitized.map((row) => row.link_id),
+  );
+  const directions = getLinkDirections(
+    ndb,
+    sanitized.map((row) => row.id),
+    linkFilter,
+  );
+  return sanitized.map((row) => {
+    const flags = fillingFlags.get(row.link_id);
+    const dirs = directions.get(row.id);
+    return {
+      ...row,
+      has_properties: flags?.has_properties ?? false,
+      has_comment: flags?.has_comment ?? false,
+      has_incoming: dirs?.has_in ?? false,
+      has_outgoing: dirs?.has_out ?? false,
+    };
+  });
+}
+
+/**
+ * Конверт страницы `etn.thoughts.neighbors` при `depth: 1`: мысль-фокус,
+ * направление, записи соседей, честный `total`/`truncated` и справочники
+ * только по реально использованным типам. Единая точка для обеих веток —
+ * контракт `dir: "both"` и одного направления не расходятся (аудит
+ * 12.12.2026).
+ */
+function neighborsDepthOneEnvelope(
+  ndb: NetworkDb,
+  thought: { id: string; title: string },
+  dir: FocusDir,
+  rows: readonly FocusNeighbor[],
+  total: number,
+) {
+  return omitEmptyContainers({
+    thought: { id: thought.id, title: thought.title },
+    dir,
+    depth: 1,
+    neighbors: projectThoughtRows(rows),
+    total,
+    truncated: total > rows.length,
+    link_types: linkTypeCatalog(ndb, rows.map((row) => row.link_type_id)),
+    thought_types: thoughtTypeCatalog(ndb, rows.map((row) => row.type_id)),
+  });
 }
 
 export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void {
@@ -740,9 +815,13 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
       description:
         'Direct neighbours of a thought by direction (`parents`/`children`/`siblings`) or `both`; ' +
         '`dir` is the required technical read-direction selector (a reading form, not a linking choice). ' +
-        '`depth > 1` does a bounded BFS walk. `dir: "both"` — both directions in one call, ' +
+        '`depth > 1` does a bounded BFS walk (`siblings` walks the common-source relation — one hop per ' +
+        'sibling step); the addressed seed is always the first walk node (direct access, like ' +
+        '`etn.thoughts.get`). `dir: "both"` — both directions in one call, ' +
         'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment` — ' +
-        'two aggregate queries for the whole edge set, not per edge; `link_marked_for_deletion` ' +
+        'two aggregate queries for the whole edge set, not per edge; `has_incoming`/`has_outgoing` ' +
+        'report whether the neighbour itself has any active incoming/outgoing link; ' +
+        '`link_marked_for_deletion` ' +
         'says the edge is marked for deletion (basket) — it stays ' +
         'visible but marked. INACTIVE neighbors (a thought or an edge with `active: false`) ' +
         'are hidden by default and are not counted in `total`; `show_inactive: true` shows them ' +
@@ -797,37 +876,11 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
             // single thought can appear in both lists when it has both an
             // incoming and an outgoing edge to the focus, in which case BOTH
             // entries surface (separate `link_id`s).
-            const rawNeighbors = [...parents, ...children];
-            const neighbors = rawNeighbors.map((n) => withSanitizedIcon(n));
-            // Edge flags: aggregating on the whole returned set.
-            const fillingFlags = getLinkFillingFlags(
-              ndb,
-              neighbors.map((n) => n.link_id),
-            );
-            const annotated = neighbors.map((n) => {
-              const flags = fillingFlags.get(n.link_id);
-              return {
-                ...n,
-                has_properties: flags?.has_properties ?? false,
-                has_comment: flags?.has_comment ?? false,
-              };
-            });
-            // 0.8.3: справочник типов связей в списках — худой (id + оба
-            // имени), `view` его не меняет. Описания типов — в `etn.types.list`.
-            const linkTypes = linkTypeCatalog(ndb, annotated.map((n) => n.link_type_id));
             // Bug fix (0.6.3): honest counts come from the pooled neighbours
             // op — `total` считается тем же WHERE без LIMIT/OFFSET.
             const total = parentsPage.total + childrenPage.total;
-            return omitEmptyContainers({
-              thought: { id: thought.id, title: thought.title },
-              dir: args.dir,
-              depth: 1,
-              neighbors: projectThoughtRows(annotated),
-              total,
-              truncated: total > annotated.length,
-              link_types: linkTypes,
-              thought_types: thoughtTypeCatalog(ndb, annotated.map((n) => n.type_id)),
-            });
+            const annotated = annotateNeighborRows(ndb, [...parents, ...children], linkFilter);
+            return neighborsDepthOneEnvelope(ndb, thought, args.dir, annotated, total);
           }
           const page = await neighborsWithTotalAsync(
             ndb,
@@ -835,54 +888,29 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
             args.dir,
             neighborOpts,
           );
-          const rawNeighbors = page.neighbors;
-          // `FocusNeighbor` carries no visual fields of its own (only `icon`,
-          // which is semantic), so the only O12 effect at depth=1 is on the
-          // link-type catalogue. Bug fix (§5.1e): sanitize the `icon` itself —
-          // it is not gated by `view`, a `data:` URL leaks at depth=1 either way.
-          const neighbors = rawNeighbors.map((n) => withSanitizedIcon(n));
-          // Edge flags: aggregating on the whole returned set.
-          const fillingFlags = getLinkFillingFlags(
-            ndb,
-            neighbors.map((n) => n.link_id),
-          );
-          const annotated = neighbors.map((n) => {
-            const flags = fillingFlags.get(n.link_id);
-            return {
-              ...n,
-              has_properties: flags?.has_properties ?? false,
-              has_comment: flags?.has_comment ?? false,
-            };
-          });
-          // 0.8.3: справочник типов связей в списках — худой (`view` его не меняет).
-          const linkTypes = linkTypeCatalog(ndb, annotated.map((n) => n.link_type_id));
           // Bug fix (0.6.3, thought f2c7c7d3): `total`/`truncated` give the
           // same honesty `etn.thoughts.query` already has; use
           // `etn.thoughts.query { in_subtree_of, max_depth: 1 }` to page
           // through the rest when `truncated` is true. `total` приходит из
           // той же pooled-задачи, что и страница (ошибка 49e05ea0).
-          const total = page.total;
-          return omitEmptyContainers({
-            thought: { id: thought.id, title: thought.title },
-            dir: args.dir,
-            depth: 1,
-            neighbors: projectThoughtRows(annotated),
-            total,
-            truncated: total > annotated.length,
-            link_types: linkTypes,
-            thought_types: thoughtTypeCatalog(ndb, annotated.map((n) => n.type_id)),
-          });
+          const annotated = annotateNeighborRows(ndb, page.neighbors, linkFilter);
+          return neighborsDepthOneEnvelope(ndb, thought, args.dir, annotated, page.total);
         }
-        // `traverse` already supports `direction: "both"` (graph-traversal.ts)
-        // — same BFS in both directions, used here for both `dir: "both"`
-        // (explicit) and `dir: "siblings"` (legacy remap). For `parents`/
-        // `children` we pass the dir as-is.
-        const direction = args.dir === 'siblings' ? 'both' : args.dir;
-        const walk = await traverseAsync(ndb, [args.thought_id], direction, {
+        // `depth > 1` — BFS по выбранному направлению. Seed проверяется ДО
+        // обхода (аудит 12.12.2026): раньше неизвестный id молча давал 200 с
+        // фантомным id, тогда как `depth: 1` отвечал `NOT_FOUND`; короткий
+        // префикс, кроме того, не доходил до рёбер и давал пустой обход.
+        // `dir: "siblings"` — настоящий обход сиблингов через общего родителя
+        // (graph-traversal.ts), а не молчаливая подмена на `both`.
+        const thought = getThoughtOrThrow(ndb, args.thought_id);
+        const walk = await traverseAsync(ndb, [thought.id], args.dir, {
           maxDepth: depth,
           maxNodes: rt.limits.maxNodesPerSubgraph,
           linkFilter,
           showInactive: args.show_inactive,
+          // Описание обещает скрытие неактивных мыслей-соседей и в BFS;
+          // seed остаётся в выдаче как прямо адресованная мысль.
+          hideInactiveThoughts: args.show_inactive !== true,
         });
         // Bug fix (§5.1e): sanitize before the O12 branch so both `view`s drop
         // any inline `data:` icon URL, not just the compact projection.
@@ -895,7 +923,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const projected =
           view === 'full' ? thoughts : projectThoughtRows(thoughts);
         return {
-          thought_id: args.thought_id,
+          thought_id: thought.id,
           dir: args.dir,
           depth,
           ids: walk.ids,
@@ -941,8 +969,11 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           linkFilter: parseLinkTypeFilterValue(args.link_filter),
         });
         // Bug fix (§5.1e): sanitize before the O12 branch so `view: 'full'`
-        // subgraphs cannot leak inline `data:` icon URLs either.
-        const nodes = result.nodes.map((id) => withSanitizedIcon(getThoughtOrThrow(ndb, id)));
+        // subgraphs cannot leak inline `data:` icon URLs either. Гидратация
+        // узлов — одним батчем (аудит 12.12.2026): раньше N+1 `getThoughtOrThrow`
+        // на каждый из до `max_nodes` узлов. Один `IN (...)` + один запрос
+        // синонимов; порядок — как у обхода.
+        const nodes = getThoughtsByIds(ndb, result.nodes).map((node) => withSanitizedIcon(node));
         // `nodes[].views` (задача c1fa71d4) — эффективный набор отборов только
         // для seed-узлов: для остальных узлов агент может прочитать карточку
         // через `etn.thoughts.get` отдельно.

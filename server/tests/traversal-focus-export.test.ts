@@ -104,6 +104,27 @@ describe(
       ndb.close();
     });
 
+    // Аудит 12.12.2026: `traverse` принимал showInactive, а запрос рёбер
+    // подграфа жёстко ставил `l.active = 1` — при showInactive: true узел
+    // неактивного ребра попадал в nodes, а само ребро исчезало.
+    it('subgraph with showInactive: true keeps nodes and inactive edges consistent', () => {
+      const ndb = createInMemoryNetworkDb();
+      const a = thought(ndb, 'A');
+      const b = thought(ndb, 'B');
+      const linkId = createLink(ndb, { source_id: a, target_id: b }, 'user-1').id;
+      ndb.prepare('UPDATE links SET active = 0 WHERE id = ?').run(linkId);
+
+      const hidden = subgraph(ndb, [a], 1);
+      assert.deepEqual(hidden.nodes, [a], 'по умолчанию неактивное ребро не обходится');
+      assert.equal(hidden.edges.length, 0);
+
+      const shown = subgraph(ndb, [a], 1, { showInactive: true });
+      assert.deepEqual(shown.nodes.slice().sort(), [a, b].sort());
+      assert.equal(shown.edges.length, 1, 'неактивное ребро в подграфе при showInactive: true');
+      assert.equal(shown.edges[0]?.id, linkId);
+      ndb.close();
+    });
+
     it('setFocusPreferences upserts and rejects manual for siblings', () => {
       const ndb = createInMemoryNetworkDb();
       const focusId = thought(ndb, 'Focus');

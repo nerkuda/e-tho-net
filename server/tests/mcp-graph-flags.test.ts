@@ -24,10 +24,12 @@ import {
   connectMcpClient,
   nativeAvailable,
   toolJson,
+  toolText,
 } from './mcp-helpers.js';
 import { openNetworkDb } from '../src/db/network-db.js';
 import { createComment } from '../src/domain/comment-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
+import { updateLink } from '../src/domain/link-service.js';
 import {
   createTypeProperty,
   setPropertyValue,
@@ -63,8 +65,9 @@ function insertLink(
   targetId: string,
   typeId: string | null,
   adminId: string,
+  options: { id?: string; active?: number } = {},
 ): string {
-  const id = randomUUID();
+  const id = options.id ?? randomUUID();
   const now = new Date().toISOString();
   ndb
     .prepare(
@@ -72,10 +75,10 @@ function insertLink(
                           position, active, marked_for_deletion, version,
                           created_at, updated_at, created_by, updated_by,
                           created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, 0, 1, 0, 1,
+       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, 0, 1,
                ?, ?, ?, ?, ?, ?)`,
     )
-    .run(id, ndb.layerId, sourceId, targetId, typeId, now, now, adminId, adminId,
+    .run(id, ndb.layerId, sourceId, targetId, typeId, options.active ?? 1, now, now, adminId, adminId,
          Date.now(), Date.now());
   return id;
 }
@@ -574,6 +577,392 @@ describe('etn.thoughts.neighbors show_inactive (0.8.3)', { skip: !nativeAvailabl
         );
         assert.equal(shown.total, 1, 'с show_inactive сосед виден');
         assert.equal(shown.neighbors[0]!.id, child);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Аудит чтения графа 12.12.2026: неактивные узлы BFS, флаги направлений,
+// представительное ребро параллельной группы, seed и сиблинги на depth > 1
+// ---------------------------------------------------------------------------
+
+describe('etn.thoughts.neighbors depth>1 — неактивные узлы', { skip: !nativeAvailable() }, () => {
+  it('неактивный внук скрыт по умолчанию и показывается с show_inactive: true', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const mid = insertThought(ndb, 'Сын', null, ctx.adminId);
+      const grand = insertThought(ndb, 'Внук', null, ctx.adminId);
+      insertLink(ndb, focus, mid, null, ctx.adminId);
+      insertLink(ndb, mid, grand, null, ctx.adminId);
+      ndb.prepare('UPDATE thoughts SET active = 0 WHERE id = ?').run(grand);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const hidden = toolJson<{
+          ids: string[];
+          thoughts: Array<{ id: string; active: boolean }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              dir: 'children',
+              depth: 2,
+            },
+          }),
+        );
+        // Ребро mid -> grand живое, но сам узел неактивен — по описанию
+        // инструмента неактивные СОСЕДИ скрыты и в BFS.
+        assert.deepEqual(hidden.ids, [focus, mid]);
+        assert.equal(hidden.thoughts.some((t) => t.id === grand), false);
+
+        const shown = toolJson<{
+          ids: string[];
+          thoughts: Array<{ id: string; active: boolean }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              dir: 'children',
+              depth: 2,
+              show_inactive: true,
+            },
+          }),
+        );
+        assert.ok(shown.ids.includes(grand), 'show_inactive: true возвращает неактивного внука');
+        assert.equal(shown.thoughts.find((t) => t.id === grand)?.active, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('неактивный seed виден явно (прямое обращение, как etn.thoughts.get), а не скрытно', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const seed = insertThought(ndb, 'Неактивный фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Живой сын', null, ctx.adminId);
+      insertLink(ndb, seed, child, null, ctx.adminId);
+      ndb.prepare('UPDATE thoughts SET active = 0 WHERE id = ?').run(seed);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          thought_id: string;
+          ids: string[];
+          thoughts: Array<{ id: string; active: boolean }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: seed,
+              dir: 'children',
+              depth: 2,
+            },
+          }),
+        );
+        // Seed адресован напрямую: он есть в выдаче и несёт honest `active: false`,
+        // а не появляется «скрытно» среди отфильтрованных соседей.
+        assert.equal(got.thought_id, seed);
+        assert.equal(got.ids[0], seed);
+        assert.equal(got.thoughts.find((t) => t.id === seed)?.active, false);
+        assert.ok(got.ids.includes(child));
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.thoughts.neighbors — реальные has_incoming/has_outgoing', { skip: !nativeAvailable() }, () => {
+  it('dir: both заполняет флаги по рёбрам каждого соседа, а не константой false', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const parentLeaf = insertThought(ndb, 'Родитель без входа', null, ctx.adminId);
+      const parentBoth = insertThought(ndb, 'Родитель с входом', null, ctx.adminId);
+      const childLeaf = insertThought(ndb, 'Потомок без выхода', null, ctx.adminId);
+      const childBoth = insertThought(ndb, 'Потомок с выходом', null, ctx.adminId);
+      const x = insertThought(ndb, 'Вход родителя', null, ctx.adminId);
+      const y = insertThought(ndb, 'Выход потомка', null, ctx.adminId);
+      insertLink(ndb, parentLeaf, focus, null, ctx.adminId);
+      insertLink(ndb, x, parentBoth, null, ctx.adminId);
+      insertLink(ndb, parentBoth, focus, null, ctx.adminId);
+      insertLink(ndb, focus, childLeaf, null, ctx.adminId);
+      insertLink(ndb, focus, childBoth, null, ctx.adminId);
+      insertLink(ndb, childBoth, y, null, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{
+            id: string;
+            direction: 'in' | 'out';
+            has_incoming: boolean;
+            has_outgoing: boolean;
+          }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'both' },
+          }),
+        );
+        const flags = new Map(got.neighbors.map((n) => [n.id, n]));
+        assert.deepEqual(
+          {
+            incoming: flags.get(parentLeaf)?.has_incoming,
+            outgoing: flags.get(parentLeaf)?.has_outgoing,
+          },
+          { incoming: false, outgoing: true },
+          'родитель без входных рёбер: only outgoing',
+        );
+        assert.deepEqual(
+          {
+            incoming: flags.get(parentBoth)?.has_incoming,
+            outgoing: flags.get(parentBoth)?.has_outgoing,
+          },
+          { incoming: true, outgoing: true },
+        );
+        assert.deepEqual(
+          {
+            incoming: flags.get(childLeaf)?.has_incoming,
+            outgoing: flags.get(childLeaf)?.has_outgoing,
+          },
+          { incoming: true, outgoing: false },
+        );
+        assert.deepEqual(
+          {
+            incoming: flags.get(childBoth)?.has_incoming,
+            outgoing: flags.get(childBoth)?.has_outgoing,
+          },
+          { incoming: true, outgoing: true },
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.thoughts.neighbors — представительное ребро параллельной группы', { skip: !nativeAvailable() }, () => {
+  it('link_id и link_type_id принадлежат одному живому ребру, а не MIN-агрегатам', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const typeA = createLinkType(ndb, { name_forward: 'вид A', name_reverse: 'вид A' }, ctx.adminId).id;
+      const typeB = createLinkType(ndb, { name_forward: 'вид B', name_reverse: 'вид B' }, ctx.adminId).id;
+      const [minType, maxType] = typeA < typeB ? [typeA, typeB] : [typeB, typeA];
+      // Явные id: мин-id ребро получает МАКС тип — так MIN(l.id) и
+      // MIN(l.type_id) указывают на РАЗНЫЕ рёбра (дефект аудита).
+      const minLink = '11111111-1111-4111-8111-111111111111';
+      const maxLink = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      insertLink(ndb, focus, child, maxType, ctx.adminId, { id: minLink });
+      insertLink(ndb, focus, child, minType, ctx.adminId, { id: maxLink });
+      // Мин-id ребро — в корзине: представитель обязан быть живым.
+      updateLink(ndb, minLink, { marked_for_deletion: true }, undefined, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{
+            id: string;
+            link_id: string;
+            link_type_id: string | null;
+            link_marked_for_deletion: boolean;
+            has_incoming: boolean;
+          }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(got.neighbors.length, 1, 'параллельные рёбра схлопываются в одну строку');
+        const row = got.neighbors[0]!;
+        assert.equal(row.link_marked_for_deletion, false);
+        // Пометка ставится только когда помечены ВСЕ рёбра группы (спека
+        // etn.thoughts.neighbors), значит представитель — живое ребро.
+        assert.equal(row.link_id, maxLink);
+        assert.equal(row.link_type_id, minType);
+        // Инвариант «одно ребро»: тип из БД у link_id совпадает с ответом.
+        const stored = ndb
+          .prepare('SELECT type_id, marked_for_deletion FROM links WHERE id = ?')
+          .get(row.link_id) as { type_id: string | null; marked_for_deletion: number };
+        assert.equal(stored.type_id, row.link_type_id);
+        assert.equal(stored.marked_for_deletion, 0);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('смешанная группа типизированное + нетипизированное: представитель — наименьший link_id по спеке', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const lt = createLinkType(ndb, { name_forward: 'вид', name_reverse: 'вид' }, ctx.adminId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      // Мин-id ребро — нетипизированное. Спека (97c82a0e): представитель
+      // группы параллельных рёбер — наименьший link_id; пара
+      // `link_id`/`link_type_id` обязана принадлежать одному ребру, поэтому у
+      // нетипизированного представителя тип — `null`, а справочник
+      // `link_types` по контракту «только реально использованные типы» пуст и
+      // не сериализуется.
+      const untypedId = '11111111-1111-4111-8111-111111111111';
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: untypedId });
+      insertLink(ndb, focus, child, lt.id, ctx.adminId, {
+        id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{ link_id: string; link_type_id: string | null }>;
+          link_types?: Record<string, { id: string }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(got.neighbors.length, 1);
+        const row = got.neighbors[0]!;
+        assert.equal(row.link_id, untypedId, 'представитель — минимальный link_id группы');
+        assert.equal(row.link_type_id, null, 'тип берётся из того же (нетипизированного) ребра');
+        assert.equal(got.link_types, undefined, 'пустой справочник типов не сериализуется');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('все рёбра группы в корзине — представитель помечен, пара полей согласована', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      const first = insertLink(ndb, focus, child, null, ctx.adminId);
+      const second = insertLink(ndb, focus, child, null, ctx.adminId);
+      updateLink(ndb, first, { marked_for_deletion: true }, undefined, ctx.adminId);
+      updateLink(ndb, second, { marked_for_deletion: true }, undefined, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{ link_id: string; link_marked_for_deletion: boolean }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(got.neighbors.length, 1);
+        assert.equal(got.neighbors[0]!.link_marked_for_deletion, true);
+        assert.ok([first, second].includes(got.neighbors[0]!.link_id));
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.thoughts.neighbors depth>1 — seed и dir siblings', { skip: !nativeAvailable() }, () => {
+  it('неизвестный seed при depth > 1 даёт NOT_FOUND, как при depth = 1', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const missingId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const result = await handle.client.callTool({
+          name: 'etn.thoughts.neighbors',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: missingId,
+            dir: 'children',
+            depth: 2,
+          },
+        });
+        assert.equal(result.isError, true, 'фантомный id не должен давать 200');
+        assert.match(toolText(result), /NOT_FOUND/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('dir: siblings при depth > 1 — обход сиблингов через общего родителя, без подмены both', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const p1 = insertThought(ndb, 'Общий родитель', null, ctx.adminId);
+      const p2 = insertThought(ndb, 'Родитель сиблинга', null, ctx.adminId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const s1 = insertThought(ndb, 'Сиблинг 1', null, ctx.adminId);
+      const s2 = insertThought(ndb, 'Сиблинг 2', null, ctx.adminId);
+      const t = insertThought(ndb, 'Сиблинг сиблинга', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок фокуса', null, ctx.adminId);
+      insertLink(ndb, p1, focus, null, ctx.adminId);
+      insertLink(ndb, p1, s1, null, ctx.adminId);
+      insertLink(ndb, p1, s2, null, ctx.adminId);
+      insertLink(ndb, p2, s1, null, ctx.adminId);
+      insertLink(ndb, p2, t, null, ctx.adminId);
+      insertLink(ndb, focus, child, null, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{ dir: string; ids: string[]; depth: number }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              dir: 'siblings',
+              depth: 2,
+            },
+          }),
+        );
+        assert.equal(got.dir, 'siblings');
+        assert.equal(got.depth, 2);
+        const ids = new Set(got.ids);
+        // 1-й уровень — сиблинги фокуса (дети общего родителя p1).
+        assert.ok(ids.has(s1) && ids.has(s2), 'прямые сиблинги в выдаче');
+        // 2-й уровень — сиблинги сиблинга (через p2).
+        assert.ok(ids.has(t), 'сиблинг сиблинга достигнут обходом сиблингов');
+        // Молчаливый `both` вернул бы родителя и потомка фокуса.
+        assert.equal(ids.has(p1), false, 'родитель не является сиблингом');
+        assert.equal(ids.has(child), false, 'потомок не является сиблингом');
       } finally {
         await handle.close();
       }
