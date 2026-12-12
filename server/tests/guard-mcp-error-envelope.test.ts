@@ -29,10 +29,13 @@
  *
  * Граница линий: одновременное удаление строки линии и соответствующей
  * строки данных (реестра) статически неотличимо от «так и было» — обе
- * структуры лежат в одном файле. Зашитые в `LINE_CHECK_CASES` имена
- * (`resources.ts`, кейс «литерал ETN error в new Error — красный») ловят это
- * для себя, пока живы сам кейс и его строка `LINE_CHECK_REGISTRY`; удаление
- * всех строк сразу — уже нет.
+ * структуры лежат в одном файле. Sentinel-кейсы `LINE_CHECK_CASES` на каждый
+ * файл `REQUIRED_SCANNED_FILES` и кейс «литерал ETN error в new Error —
+ * красный» ловят это для себя, пока живы сам кейс и его строка
+ * `LINE_CHECK_REGISTRY`; удаление всех строк сразу — уже нет. Пока реестр
+ * цел, литерал `REQUIRED_SCANNED_FILES` неотличим от `map` по реестру;
+ * связку «линия выведена из реестра + запись снята из реестра» ловит
+ * sentinel-кейс снятого файла.
  *
  * Правило действует вместе со сторожем (AGENTS.md §2 п.5, стандарт f36a5207).
  */
@@ -253,10 +256,24 @@ interface LineCheckCase {
 }
 
 /**
+ * Sentinel-файлы линии `REQUIRED_SCANNED_FILES`: имя зашито отдельно от линии
+ * и реестра, поэтому связка «линия выведена из реестра + запись снята из
+ * реестра» краснит кейс этого файла. Список литеральный: вывод из
+ * `REQUIRED_SCANNED_FILES` или реестра сделал бы проверку вакуумной.
+ */
+const SCANNED_FILE_SENTINELS: readonly string[] = [
+  'server/src/mcp/tools/comments.ts',
+  'server/src/mcp/tools/ops.ts',
+  'server/src/mcp/resources.ts',
+];
+
+/**
  * Самопроверка `lineViolations`: каждый кейс — строка таблицы со своим
- * именем. Пустота и каждая сторона сверки различимы отдельными кейсами: в
- * паре с непустым реестром стороны маскируют друг друга. Кейсы с реальными
- * именами (`resources.ts`, кейс «литерал…») держат и настоящие линии.
+ * именем. Ветки различимы отдельными кейсами: пустота, запись реестра,
+ * снятая из линии, и запись линии вне реестра при `exact`. Для ветки
+ * `exact` линия — надмножество реестра: иначе расхождение ловит первый цикл
+ * и снятие ветки остаётся зелёным. Sentinel-кейсы на каждый файл
+ * `REQUIRED_SCANNED_FILES` и кейс «литерал…» держат настоящие линии.
  */
 const LINE_CHECK_CASES: LineCheckCase[] = [
   {
@@ -269,16 +286,16 @@ const LINE_CHECK_CASES: LineCheckCase[] = [
       { exact: true },
     ),
   },
-  {
-    name: 'REQUIRED_SCANNED_FILES: снята запись resources.ts',
+  ...SCANNED_FILE_SENTINELS.map((file): LineCheckCase => ({
+    name: `REQUIRED_SCANNED_FILES: снята запись ${file}`,
     expected: 'red',
     violations: lineViolations(
       'REQUIRED_SCANNED_FILES',
-      REQUIRED_SCANNED_FILES.filter((file) => file !== 'server/src/mcp/resources.ts'),
+      REQUIRED_SCANNED_FILES.filter((entry) => entry !== file),
       REQUIRED_SCANNED_REGISTRY.map((entry) => entry.file),
       { exact: true },
     ),
-  },
+  })),
   {
     name: 'REQUIRED_SCANNED_FILES: линия согласована с реестром',
     expected: 'clean',
@@ -322,9 +339,16 @@ const LINE_CHECK_CASES: LineCheckCase[] = [
     violations: lineViolations('fixtureLine', [], []),
   },
   {
-    name: 'линия: запись линии отсутствует в реестре',
+    name: 'линия: запись реестра снята из линии',
     expected: 'red',
-    violations: lineViolations('fixtureLine', ['fixture-b.ts'], ['fixture-a.ts'], {
+    violations: lineViolations('fixtureLine', ['fixture-a.ts'], ['fixture-a.ts', 'fixture-b.ts'], {
+      exact: true,
+    }),
+  },
+  {
+    name: 'линия: надмножество реестра при exact — красный',
+    expected: 'red',
+    violations: lineViolations('fixtureLine', ['fixture-a.ts', 'fixture-b.ts'], ['fixture-a.ts'], {
       exact: true,
     }),
   },
@@ -342,13 +366,16 @@ const LINE_CHECK_CASES: LineCheckCase[] = [
  */
 const LINE_CHECK_REGISTRY: readonly string[] = [
   'REQUIRED_SCANNED_FILES: пустая линия',
-  'REQUIRED_SCANNED_FILES: снята запись resources.ts',
+  'REQUIRED_SCANNED_FILES: снята запись server/src/mcp/tools/comments.ts',
+  'REQUIRED_SCANNED_FILES: снята запись server/src/mcp/tools/ops.ts',
+  'REQUIRED_SCANNED_FILES: снята запись server/src/mcp/resources.ts',
   'REQUIRED_SCANNED_FILES: линия согласована с реестром',
   'FIXTURE_CASES: пустая линия',
   'FIXTURE_CASES: снят кейс «литерал ETN error в new Error — красный»',
   'FIXTURE_CASES: линия согласована с реестром',
   'линия: пустая без реестра',
-  'линия: запись линии отсутствует в реестре',
+  'линия: запись реестра снята из линии',
+  'линия: надмножество реестра при exact — красный',
   'линия: дополнительная запись допустима без exact',
 ];
 
