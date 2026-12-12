@@ -22,6 +22,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 
+import { EtnError } from '@etn/shared';
 import type { Comment } from '@etn/shared';
 
 import { getThoughtOrThrow } from '../domain/thought-service.js';
@@ -135,7 +136,9 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         openMemberNetwork(rt, networkId);
         const network = rt.deps.systemDb.getNetworkById(networkId);
         if (network === null) {
-          throw new Error(`ETN error [NOT_FOUND]: network ${networkId} not found`);
+          throw new EtnError('NOT_FOUND', `network ${networkId} not found`, {
+            network_id: networkId,
+          });
         }
         const role = rt.deps.systemDb.getMemberRole(rt.deps.auth.userId, networkId);
         return jsonContents(uri.href, { ...network, role });
@@ -348,7 +351,9 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const publicationId = requireVar(vars, 'publication_id');
         const ndb = openMemberNetwork(rt, networkId);
         if (getPublication(ndb, publicationId) === null) {
-          throw new Error(`ETN error [NOT_FOUND]: publication ${publicationId} not found`);
+          throw new EtnError('NOT_FOUND', `publication ${publicationId} not found`, {
+            publication_id: publicationId,
+          });
         }
         return jsonContents(uri.href, listAttachments(ndb, 'publication', publicationId));
       }),
@@ -370,7 +375,7 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const ndb = openMemberNetwork(rt, networkId);
         const link = getLink(ndb, linkId);
         if (link === null) {
-          throw new Error(`ETN error [NOT_FOUND]: link ${linkId} not found`);
+          throw new EtnError('NOT_FOUND', `link ${linkId} not found`, { link_id: linkId });
         }
         const type = link.type_id === null ? null : getLinkType(ndb, link.type_id);
         return jsonContents(uri.href, { ...link, type });
@@ -450,7 +455,9 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const ndb = openMemberNetwork(rt, networkId);
         const type = getThoughtType(ndb, typeId);
         if (type === null) {
-          throw new Error(`ETN error [NOT_FOUND]: thought type ${typeId} not found`);
+          throw new EtnError('NOT_FOUND', `thought type ${typeId} not found`, {
+            type_id: typeId,
+          });
         }
         // Bug fix (§5.1e): drop an inline `data:` icon URL.
         // 0.6.5 (f14cd5f1): use effective bindings (L21) instead of the type's
@@ -470,7 +477,11 @@ function requireVar(vars: Record<string, string | string[]>, name: string): stri
   const raw = vars[name];
   const value = Array.isArray(raw) ? (raw[0] ?? '') : raw;
   if (typeof value !== 'string' || value === '') {
-    throw new Error(`ETN error [VALIDATION_ERROR]: resource URI variable {${name}} is missing`);
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `resource URI variable {${name}} is missing`,
+      { variable: name },
+    );
   }
   return value;
 }

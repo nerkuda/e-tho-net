@@ -6,7 +6,7 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRuntime } from '../context.js';
-import { MCP_TOOL_ANNOTATIONS } from '@etn/shared';
+import { EtnError, MCP_TOOL_ANNOTATIONS } from '@etn/shared';
 import type { McpMutationResult, MutationWarning } from '@etn/shared';
 import { getThoughtOrThrow } from '../../domain/thought-service.js';
 import {
@@ -60,13 +60,18 @@ export function registerCommentsGetTool(mcp: McpServer, rt: McpRuntime): void {
           // устаревший легаси-id возвращал старый текст инструкции.
           const comment = await getPresentedCommentAsync(ndb, args.comment_id);
           if (comment === null) {
-            throw new Error(`ETN error [NOT_FOUND]: comment ${args.comment_id} not found`);
+            // Самодельный конверт `new Error('ETN error …')` до 0.17.2 давал
+            // агенту `Unexpected error: ETN error [NOT_FOUND] …` и терял
+            // details (аудит 12.12.2026, ошибка db23eb57): бросаем EtnError.
+            throw new EtnError('NOT_FOUND', `comment ${args.comment_id} not found`, {
+              comment_id: args.comment_id,
+            });
           }
           return comment;
         }
         // The refine guarantees exactly one of the two; TS needs an explicit check.
         if (args.thought_id === undefined) {
-          throw new Error('ETN error [VALIDATION_ERROR]: thought_id required');
+          throw new EtnError('VALIDATION_ERROR', 'thought_id required', { field: 'thought_id' });
         }
         getThoughtOrThrow(ndb, args.thought_id);
         // Видимый постоянный комментарий по владельцу (ошибка ec9918b3) —
@@ -179,8 +184,10 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
             listComments(ndb, 'thought', args.thought_id).find((c) => c.kind === 'permanent') ??
             null;
           if (permanent === null) {
-            throw new Error(
-              `ETN error [NOT_FOUND]: thought ${args.thought_id} has no permanent comment`,
+            throw new EtnError(
+              'NOT_FOUND',
+              `thought ${args.thought_id} has no permanent comment`,
+              { thought_id: args.thought_id },
             );
           }
           targetId = permanent.id;
@@ -188,7 +195,9 @@ export function registerCommentsWriteTools(mcp: McpServer, rt: McpRuntime): void
           targetId = args.comment_id;
         } else {
           // refine гарантирует одну из двух; здесь — для TS.
-          throw new Error('ETN error [VALIDATION_ERROR]: comment_id or thought_id required');
+          throw new EtnError('VALIDATION_ERROR', 'comment_id or thought_id required', {
+            fields: ['comment_id', 'thought_id'],
+          });
         }
         const result = runWrite(ndb, fx, () => {
           const edited = editComment(

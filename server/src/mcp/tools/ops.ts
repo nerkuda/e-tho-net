@@ -1406,9 +1406,13 @@ const HANDLERS: Record<string, OpHandler> = {
           source,
         });
         const downloaded = getExportJobContent(job.job_id, format);
-        if (downloaded === null) throw new Error('ETN error [INTERNAL]: export content unavailable');
+        if (downloaded === null) {
+          throw new EtnError('INTERNAL', 'export content unavailable', { format });
+        }
         if (typeof downloaded.body === 'string') {
-          throw new Error('ETN error [INTERNAL]: expected binary export content, got string');
+          throw new EtnError('INTERNAL', 'expected binary export content, got string', {
+            format,
+          });
         }
         return {
           format,
@@ -1425,9 +1429,13 @@ const HANDLERS: Record<string, OpHandler> = {
         },
       });
       const downloaded = getExportJobContent(job.job_id, format);
-      if (downloaded === null) throw new Error('ETN error [INTERNAL]: export content unavailable');
+      if (downloaded === null) {
+        throw new EtnError('INTERNAL', 'export content unavailable', { format });
+      }
       if (typeof downloaded.body !== 'string') {
-        throw new Error('ETN error [INTERNAL]: expected textual export content, got binary');
+        throw new EtnError('INTERNAL', 'expected textual export content, got binary', {
+          format,
+        });
       }
       return { format, truncated: result.truncated, content: downloaded.body };
     });
@@ -1457,7 +1465,11 @@ const HANDLERS: Record<string, OpHandler> = {
       let parentId = a.parent_thought_id;
       if (parentId === undefined) {
         const homeId = getHomeThoughtId(ndb);
-        if (homeId === null) throw new Error('ETN error [INTERNAL]: target network has no HOME thought');
+        if (homeId === null) {
+          throw new EtnError('INTERNAL', 'target network has no HOME thought', {
+            network_id: a.network_id,
+          });
+        }
         parentId = homeId;
       }
       const result = await importFromBuffer(
@@ -1793,7 +1805,9 @@ const HANDLERS: Record<string, OpHandler> = {
       runWrite(ndb, fx, () => {
         const existing = getComment(ndb, a.comment_id);
         if (existing === null) {
-          throw new Error(`ETN error [NOT_FOUND]: comment ${a.comment_id} not found`);
+          throw new EtnError('NOT_FOUND', `comment ${a.comment_id} not found`, {
+            comment_id: a.comment_id,
+          });
         }
         deleteComment(ndb, a.comment_id, a.expected_version, rt.deps.auth.userId);
         return {
