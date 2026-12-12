@@ -550,4 +550,62 @@ describe('сообщение отказа union-поля: полученный �
       await closeMcpContext(ctx);
     }
   });
+
+  it('схема-пример: ветвь-массив чисел — форма по типу элементов (d4d04c3b)', () => {
+    const contract = defineContract(
+      'probe:union-array-numbers',
+      z.object({ v: z.union([z.array(z.number()), z.string()]) }),
+      {},
+    );
+
+    // Значение не подошло ни одной ветви: форма массива — по элементу.
+    const asObject = mcpValidationError(contract, { v: {} });
+    assert.ok(asObject !== null, 'ожидался отказ валидации');
+    assert.equal(asObject.message, 'v must be an array of numbers or a string (received object).');
+    assert.deepEqual(asObject.details, { field: 'v' });
+
+    const asNumber = mcpValidationError(contract, { v: 5 });
+    assert.ok(asNumber !== null);
+    assert.equal(asNumber.message, 'v must be an array of numbers or a string (received number).');
+
+    // Адрес и сообщение отказа ЭЛЕМЕНТА массива не меняются: форма ветви
+    // участвует только в сообщении «не подошла ни одна форма».
+    const element = mcpValidationError(contract, { v: ['a'] });
+    assert.ok(element !== null);
+    assert.deepEqual(element.details, { field: 'v.0' });
+    assert.equal(element.message, 'v.0 must be an integer.');
+  });
+
+  it('схема-пример: ветвь-массив объектов и вложенный union — форма по элементам', () => {
+    const objects = defineContract(
+      'probe:union-array-objects',
+      z.object({ v: z.union([z.array(z.object({ x: z.string() })), z.string()]) }),
+      {},
+    );
+    const objectsErr = mcpValidationError(objects, { v: 5 });
+    assert.ok(objectsErr !== null);
+    assert.equal(
+      objectsErr.message,
+      'v must be an array of objects or a string (received number).',
+    );
+
+    // Union внутри вложенного объекта: схема ветвей резолвится по пути issue.
+    const nested = defineContract(
+      'probe:union-nested-array-numbers',
+      z.object({ outer: z.object({ v: z.union([z.array(z.number()), z.string()]) }) }),
+      {},
+    );
+    const nestedErr = mcpValidationError(nested, { outer: { v: {} } });
+    assert.ok(nestedErr !== null);
+    assert.deepEqual(nestedErr.details, { field: 'outer.v' });
+    assert.equal(
+      nestedErr.message,
+      'outer.v must be an array of numbers or a string (received object).',
+    );
+
+    // Провал на элементе вложенного union — прежний адрес элемента.
+    const nestedElement = mcpValidationError(nested, { outer: { v: ['a'] } });
+    assert.ok(nestedElement !== null);
+    assert.deepEqual(nestedElement.details, { field: 'outer.v.0' });
+  });
 });

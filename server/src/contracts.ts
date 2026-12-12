@@ -380,13 +380,89 @@ function unionBranchIssue(
   return best === undefined ? undefined : { issue: best, index: bestIndex };
 }
 
-/** Человекочитаемая форма значения ветви union (`a string`, `an object`, …). */
-function branchForm(issue: ZodIssueLike): string | null {
+/** Форма одного значения по issue ветви (`a string`, `a number`, …). */
+function scalarForm(issue: ZodIssueLike): string | null {
+  if (issue.code === 'invalid_type') {
+    switch (issue.expected) {
+      case 'string':
+        return 'a string';
+      case 'int':
+        return 'an integer';
+      case 'number':
+        return 'a number';
+      case 'boolean':
+        return 'a boolean';
+      case 'object':
+        return 'an object';
+      case 'null':
+        return 'null';
+      case 'array':
+        return 'an array';
+      default:
+        return null;
+    }
+  }
+  if (issue.code === 'too_small' && issue.origin === 'string') return 'a string';
+  return null;
+}
+
+/** Множественная форма элемента: `a number` → `an array of numbers`. */
+function arrayForm(elementForm: string | null): string | null {
+  switch (elementForm) {
+    case 'a string':
+      return 'an array of strings';
+    case 'a number':
+      return 'an array of numbers';
+    case 'an integer':
+      return 'an array of integers';
+    case 'a boolean':
+      return 'an array of booleans';
+    case 'an object':
+      return 'an array of objects';
+    case 'null':
+      return 'an array of nulls';
+    case 'an array':
+      return 'an array of arrays';
+    default:
+      return null;
+  }
+}
+
+/** Форма значения по схеме (публичный API zod): нужна ветви-массиву — в её
+ *  issue типа элементов нет (`expected: 'array'` говорит только о контейнере). */
+function schemaValueForm(schema: z.ZodType | undefined): string | null {
+  if (schema === undefined) return null;
+  const cur = unwrapSchemaForPath(schema);
+  if (cur instanceof z.ZodString) return 'a string';
+  if (cur instanceof z.ZodNumber) return 'a number';
+  if (cur instanceof z.ZodBoolean) return 'a boolean';
+  if (cur instanceof z.ZodObject) return 'an object';
+  if (cur instanceof z.ZodNull) return 'null';
+  if (cur instanceof z.ZodArray) return arrayForm(schemaValueForm(cur.element as z.ZodType));
+  if (cur instanceof z.ZodLiteral) {
+    const values = [...cur.values];
+    return values.length === 0 ? null : values.map((value) => JSON.stringify(value)).join(' or ');
+  }
+  return null;
+}
+
+/**
+ * Человекочитаемая форма значения ветви union (`a string`, `an object`, …).
+ * Ветвь-массив описывается типом ЭЛЕМЕНТОВ (ошибка d4d04c3b): по issue элемента
+ * при провале на элементе, по схеме ветви — когда не подошёл сам контейнер
+ * (`expected: 'array'` тип элементов не называет). Тип элементов неизвестен
+ * (схема не резолвится) — прежняя формулировка `an array of strings`.
+ */
+function branchForm(issue: ZodIssueLike, schema?: z.ZodType): string | null {
   const path = issuePathOf(issue);
   // Ветвь провалилась на своём поле: значение — объект, а если относительный
   // путь начинается с индекса — массив.
   if (path.length > 0) {
-    return typeof path[0] === 'number' ? 'an array of strings' : 'an object';
+    if (typeof path[0] !== 'number') return 'an object';
+    if (path.length > 1) {
+      return typeof path[1] === 'number' ? 'an array of arrays' : 'an array of objects';
+    }
+    return arrayForm(scalarForm(issue)) ?? 'an array of strings';
   }
   if (issue.code === 'invalid_type') {
     switch (issue.expected) {
@@ -398,8 +474,11 @@ function branchForm(issue: ZodIssueLike): string | null {
         return 'a number';
       case 'boolean':
         return 'a boolean';
-      case 'array':
-        return 'an array of strings';
+      case 'array': {
+        const cur = schema === undefined ? undefined : unwrapSchemaForPath(schema);
+        const element = cur instanceof z.ZodArray ? (cur.element as z.ZodType) : undefined;
+        return arrayForm(schemaValueForm(element)) ?? 'an array of strings';
+      }
       case 'object':
         return 'an object';
       case 'null':
@@ -417,12 +496,15 @@ function branchForm(issue: ZodIssueLike): string | null {
 }
 
 /** Формы значения, которые принимает union, — по первому issue каждой ветви.
- *  Нужны сообщению «не подошла ни одна форма»: в самом zod-issue их нет. */
-function unionFormsOf(issue: ZodIssueLike): string[] | undefined {
+ *  Нужны сообщению «не подошла ни одна форма»: в самом zod-issue их нет.
+ *  `options` — схемы ветвей (порядок `errors` совпадает с порядком union):
+ *  они уточняют тип элементов ветви-массива (ошибка d4d04c3b). */
+function unionFormsOf(issue: ZodIssueLike, options?: z.ZodType[]): string[] | undefined {
   const forms: string[] = [];
-  for (const branch of issue.errors ?? []) {
-    const first = branch[0];
-    const form = first === undefined ? null : branchForm(first);
+  const branches = issue.errors ?? [];
+  for (let index = 0; index < branches.length; index += 1) {
+    const first = branches[index]?.[0];
+    const form = first === undefined ? null : branchForm(first, options?.[index]);
     if (form !== null && !forms.includes(form)) forms.push(form);
   }
   return forms.length === 0 ? undefined : forms;
@@ -532,7 +614,7 @@ function firstIssue(error: z.ZodError, schema?: z.ZodType): ZodIssueLike {
       cursor === undefined ? undefined : schemaAtPath(cursor, issuePathOf(issue));
     const options = unionOptionsOf(unionSchema);
     prefix = [...prefix, ...issuePathOf(issue)];
-    unionForms = unionFormsOf(issue) ?? unionForms;
+    unionForms = unionFormsOf(issue, options) ?? unionForms;
     unionAllowed = unionAllowedOf(issue, picked.issue, options) ?? unionAllowed;
     unionValue = issuePathOf(picked.issue).length === 0;
     cursor = options?.[picked.index];
