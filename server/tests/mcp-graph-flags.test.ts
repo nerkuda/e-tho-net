@@ -1327,6 +1327,119 @@ describe('etn.thoughts.neighbors — группа параллельных рё�
       await closeMcpContext(ctx);
     }
   });
+
+  it('неактивное параллельное ребро при умолчании: комментарий скрыт, корзина — по видимой группе', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      // REP — активный представитель видимой группы, TAIL неактивно и скрыто
+      // умолчанием (`show_inactive` нет): его комментарий и пометка не видны.
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_REP_LINK });
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_TAIL_LINK, active: 0 });
+      await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: GROUP_TAIL_LINK,
+        kind: 'permanent',
+        body_md: 'постоянный на неактивном ребре',
+      });
+      // Корзина: в видимой группе только REP, и он помечен → true; скрытое
+      // неактивное ребро не помечено и не может «разжаловать» флаг.
+      updateLink(ndb, GROUP_REP_LINK, { marked_for_deletion: true }, undefined, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{
+            id: string;
+            link_id: string;
+            has_comment: boolean;
+            comment_id: string | null;
+            link_marked_for_deletion: boolean;
+          }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(got.neighbors.length, 1, 'группа схлопнута в строку видимой группы');
+        const row = got.neighbors[0]!;
+        assert.equal(row.link_id, GROUP_REP_LINK, 'представитель видимой группы — REP');
+        assert.equal(row.has_comment, false, 'комментарий скрытого ребра не протекает');
+        assert.equal(row.comment_id, null, 'постоянного у видимой группы нет');
+        assert.equal(
+          row.link_marked_for_deletion,
+          true,
+          'помечен единственный видимый член группы — строка помечена',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('show_inactive: true включает неактивное ребро: комментарий виден, корзина пересчитана', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_REP_LINK });
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_TAIL_LINK, active: 0 });
+      const hiddenPermanent = await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: GROUP_TAIL_LINK,
+        kind: 'permanent',
+        body_md: 'постоянный на неактивном ребре',
+      });
+      updateLink(ndb, GROUP_REP_LINK, { marked_for_deletion: true }, undefined, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{
+            id: string;
+            link_id: string;
+            has_comment: boolean;
+            comment_id: string | null;
+            link_marked_for_deletion: boolean;
+          }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              dir: 'children',
+              show_inactive: true,
+            },
+          }),
+        );
+        assert.equal(got.neighbors.length, 1, 'группа схлопнута в одну строку');
+        const row = got.neighbors[0]!;
+        assert.equal(row.link_id, GROUP_REP_LINK, 'представитель — активное ребро');
+        assert.equal(row.has_comment, true, 'комментарий вошедшего ребра виден группе');
+        assert.equal(
+          row.comment_id,
+          hiddenPermanent,
+          'постоянный неактивного ребра — единственный в группе',
+        );
+        assert.equal(
+          row.link_marked_for_deletion,
+          false,
+          'неактивное ребро вошло в группу и не помечено — флаг снят',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
 });
 
 describe('etn.thoughts.neighbors depth>1 — seed и dir siblings', { skip: !nativeAvailable() }, () => {

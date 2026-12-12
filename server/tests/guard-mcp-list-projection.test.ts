@@ -802,6 +802,91 @@ describe('guard: худые перечни MCP — инструкции/structur
 // справочники, каталог типов без повторов структурных свойств.
 // ===========================================================================
 
+/**
+ * Нарушения справочника `link_types` ответа `etn.thoughts.neighbors`
+ * (ошибка e4751f8f). Справочник строится по представителям видимой группы,
+ * поэтому его отсутствие законно, пока ни одна строка не несёт типа: в
+ * смешанной параллельной группе представителем может стать нетипизированное
+ * ребро (спека 97c82a0e, ревизия 12.12.2026). Обязательность условная — как
+ * только хотя бы у одной строки непустой `link_type_id`, справочник обязан
+ * присутствовать и содержать этот id; форма записей — прежняя
+ * (`id`+`name_forward`+`name_reverse`). Возвращает список нарушений (пусто —
+ * чисто), как самопроверки других сторожей (`guard-attachment-path-boundary`).
+ */
+function neighborCatalogViolations(
+  neighbors: ReadonlyArray<{ link_type_id?: string | null }>,
+  linkTypes: unknown,
+): string[] {
+  const violations: string[] = [];
+  const table =
+    typeof linkTypes === 'object' && linkTypes !== null && !Array.isArray(linkTypes)
+      ? (linkTypes as Record<string, unknown>)
+      : undefined;
+  for (const row of neighbors) {
+    const typeId = row.link_type_id;
+    if (typeof typeId !== 'string' || typeId.length === 0) continue;
+    if (table === undefined) {
+      violations.push(`строка с link_type_id ${typeId}: справочник link_types отсутствует`);
+    } else if (!(typeId in table)) {
+      violations.push(`строка с link_type_id ${typeId}: типа нет в справочнике link_types`);
+    }
+  }
+  for (const [id, entry] of Object.entries(table ?? {})) {
+    const keys =
+      typeof entry === 'object' && entry !== null && !Array.isArray(entry)
+        ? Object.keys(entry).sort()
+        : [];
+    if (keys.join(',') !== 'id,name_forward,name_reverse') {
+      violations.push(
+        `neighbors.link_types.${id}: только id+имена, получено ${JSON.stringify(keys)}`,
+      );
+    }
+  }
+  return violations;
+}
+
+describe('guard: справочник link_types ответа соседей (ошибка e4751f8f)', () => {
+  it('самопроверка: убрать таблицу из фикстуры — красный, вернуть — зелёный', () => {
+    const typeId = '11111111-1111-4111-8111-111111111111';
+    const typedRow = { link_type_id: typeId };
+    const fullTable = {
+      [typeId]: { id: typeId, name_forward: 'сторожит', name_reverse: 'охраняется' },
+    };
+    assert.deepEqual(
+      neighborCatalogViolations([typedRow], fullTable),
+      [],
+      'полная фикстура — сторож зелёный',
+    );
+    assert.notDeepEqual(
+      neighborCatalogViolations([typedRow], undefined),
+      [],
+      'таблица убрана из фикстуры — сторож обязан краснеть',
+    );
+    assert.notDeepEqual(
+      neighborCatalogViolations([typedRow], {}),
+      [],
+      'пустая таблица при типизированной строке — красный',
+    );
+    assert.deepEqual(
+      neighborCatalogViolations([typedRow], fullTable),
+      [],
+      'таблица возвращена — снова зелёный',
+    );
+    // Строка без типа: отсутствие справочника законно (смешанная группа).
+    assert.deepEqual(
+      neighborCatalogViolations([{ link_type_id: null }], undefined),
+      [],
+      'нетипизированная строка не требует справочника',
+    );
+    // Форма записи справочника — та же, что в исходном стороже.
+    assert.notDeepEqual(
+      neighborCatalogViolations([], { [typeId]: { id: typeId } }),
+      [],
+      'усечённая запись справочника — красный',
+    );
+  });
+});
+
 describe('guard: карточки, справочники и каталог типов (задача 8b8f8123)', { skip: !nativeAvailable() }, () => {
   it('карточка со счётчиками structural, link_stats с именами, справочники id+name(+icon), types.list без повторов', async () => {
     const ctx = await buildMcpContext();
@@ -932,19 +1017,49 @@ describe('guard: карточки, справочники и каталог ти
           network_id: ctx.networkId,
           thought_id: fixture.richId,
           dir: 'both',
-        })) as { link_types?: Record<string, object> };
-        // Справочник — «только по реально использованным типам»: в смешанной
-        // параллельной группе представитель — наименьший link_id (спека
-        // 97c82a0e, ревизия 12.12.2026), и нетипизированный представитель даёт
-        // `link_type_id: null`, пустой `link_types` не сериализуется. Сторож
-        // проверяет ФОРМУ записей, если справочник есть, а не его наличие.
-        for (const [id, entry] of Object.entries(nb.link_types ?? {})) {
-          assert.deepEqual(
-            Object.keys(entry).sort(),
-            ['id', 'name_forward', 'name_reverse'],
-            `neighbors.link_types.${id}: только id+имена`,
-          );
-        }
+        })) as {
+          neighbors: Array<{ link_type_id?: string | null }>;
+          link_types?: Record<string, unknown>;
+        };
+        // Ошибка e4751f8f: справочник — по представителям видимой группы,
+        // поэтому в смешанной параллельной группе его отсутствие законно;
+        // обязательность условная — типизированная строка требует справочник
+        // со своим id. Форма записей проверяется как раньше.
+        const catalogViolations = neighborCatalogViolations(nb.neighbors, nb.link_types);
+        assert.deepEqual(
+          catalogViolations,
+          [],
+          `neighbors.link_types: ${catalogViolations.join('; ')}`,
+        );
+
+        // Детерминированная типизированная строка: фильтр по типу оставляет в
+        // видимой группе только типизированное ребро, поэтому представитель
+        // несёт link_type_id и справочник обязан содержать этот тип — без
+        // фильтра нетипизированный представитель смешанной группы скрыл бы
+        // проверку наличия справочника.
+        const typedNeighbors = (await call(client, 'etn.thoughts.neighbors', {
+          network_id: ctx.networkId,
+          thought_id: fixture.richId,
+          dir: 'children',
+          link_filter: { type_ids: [linkTypeId] },
+        })) as {
+          neighbors: Array<{ link_id: string; link_type_id?: string | null }>;
+          link_types?: Record<string, unknown>;
+        };
+        assert.ok(typedNeighbors.neighbors.length > 0, 'фильтр по типу оставил ребро');
+        assert.ok(
+          typedNeighbors.neighbors.every((row) => row.link_type_id === linkTypeId),
+          'каждая строка под фильтром типа несёт его id',
+        );
+        const typedCatalogViolations = neighborCatalogViolations(
+          typedNeighbors.neighbors,
+          typedNeighbors.link_types,
+        );
+        assert.deepEqual(
+          typedCatalogViolations,
+          [],
+          `neighbors.link_types (typed): ${typedCatalogViolations.join('; ')}`,
+        );
 
         // --- types.list: без повторов структурных и сервисных полей ---------
         const types = (await call(client, 'etn.types.list', {
