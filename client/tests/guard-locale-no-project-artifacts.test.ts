@@ -20,7 +20,7 @@
  * исходника, пользователю не показывается) в проверку не попадают по
  * определению.
  *
- * Ловятся три формы утечки:
+ * Ловятся четыре формы утечки:
  * 1. `artifact-reference` — маркер артефакта и hex-идентификатор (8 и более
  *    hex-цифр: 8-значный префикс id, 16-hex, 40-hex git sha) в одном
  *    значении: «ADR 717f04df», «задача 968b24e4», «task 968b24e4»,
@@ -40,11 +40,18 @@
  * 3. `doc-link` — ссылка на проектную документацию: `ui-spec`, `AGENTS.md`,
  *    `docs/` (прямой и обратный слеш). Голое слово «docs» без слеша —
  *    не ссылка и нарушением не считается.
+ * 4. `code-path` — путь к исходникам репозитория (`client/src/...`,
+ *    `server/src/...`) или имя файла кода (`zh.ts`, `gen-hotkeys-doc.mjs`).
+ *    Решение заказчика 12.12.2026: «Пути к коду в пользовательских
+ *    руководствах чистить». Команды запуска установленной поставки
+ *    (`node dist/cli.js`) — не исходники: имя файла после `dist/` под
+ *    правило не попадает, позитив «operational-command» на стороне сторожа
+ *    «Горячих клавиш» держит исключение явным.
  *
- * Сами детекторы (`ARTIFACT_MARKER`, `HEX_ID`, `DOC_LINK`,
- * `findProjectArtifactViolations`) — общий модуль `project-artifacts.ts`:
- * их же использует сторож вывода страницы «Горячие клавиши»
- * (`guard-hotkeys-doc-no-project-artifacts.test.ts`), чтобы правило
+ * Сами детекторы (`ARTIFACT_MARKER`, `HEX_ID`, `DOC_LINK`, `CODE_PATH`,
+ * `CODE_FILE`, `findProjectArtifactViolations`) — общий модуль
+ * `project-artifacts.ts`: их же использует сторож вывода страницы «Горячие
+ * клавиши» (`guard-hotkeys-doc-no-project-artifacts.test.ts`), чтобы правило
  * «маркер+hex» жило в одном месте. Альтернативы маркера удержаны позитивами
  * ниже — по одному на каждую словоформу.
  *
@@ -143,6 +150,9 @@ const POSITIVE_CASES: readonly PositiveCase[] = [
   ['правила в AGENTS.md', ['doc-link'], 'agents-link'],
   ['подробнее в docs/localization', ['doc-link'], 'docs-link'],
   ['подробнее в docs\\localization', ['doc-link'], 'docs-link-backslash'],
+  ['файл client/src/renderer/app.ts', ['code-path'], 'code-path'],
+  ['каталог server/src/update', ['code-path'], 'code-path-server-src'],
+  ['см. zh.ts', ['code-path'], 'code-path-bare-file'],
 ];
 
 /**
@@ -180,6 +190,9 @@ const POSITIVE_BASELINE: readonly string[] = [
   'agents-link',
   'docs-link',
   'docs-link-backslash',
+  'code-path',
+  'code-path-server-src',
+  'code-path-bare-file',
 ];
 
 /**
@@ -204,6 +217,7 @@ const NEGATIVE_CASES: readonly NegativeCase[] = [
   ['revision', 'revision-alone'],
   ['需求', 'requirement-zh-alone'],
   ['Подробнее в docs', 'docs-bare-word'],
+  ['Запуск: node dist/cli.js init', 'operational-command'],
   // Обычное латинское слово длиннее 8 букв: границы hex — соседние hex-цифры,
   // а не `\b`, и слово без hex-серии не должно ловиться (круг 5, 7b37c14b).
   ['federation', 'latin-word'],
@@ -225,6 +239,7 @@ const NEGATIVE_BASELINE: readonly string[] = [
   'revision-alone',
   'requirement-zh-alone',
   'docs-bare-word',
+  'operational-command',
   'latin-word',
 ];
 

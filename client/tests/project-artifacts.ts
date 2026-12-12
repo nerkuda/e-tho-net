@@ -14,7 +14,7 @@
  * Самопроверки — таблицами фикстур в самих сторожах: детектор без фикстуры
  * вернул бы «чисто» на любом тексте, и оба сторожа остались бы зелёными.
  *
- * Ловятся три формы утечки:
+ * Ловятся четыре формы утечки:
  * 1. `artifact-reference` — маркер артефакта и hex-идентификатор (8 и более
  *    hex-цифр: 8-значный префикс id, 16-hex, 40-hex git sha) в одном значении:
  *    «ADR 717f04df», «задача 968b24e4», «task 968b24e4», «任务 968b24e4».
@@ -23,6 +23,16 @@
  * 3. `doc-link` — ссылка на проектную документацию: `ui-spec`, `AGENTS.md`,
  *    `docs/` (прямой и обратный слеш). Голое слово «docs» без слеша —
  *    не ссылка и нарушением не считается.
+ * 4. `code-path` — путь к файлу кода репозитория (`client/src/...`,
+ *    `server/src/...`, `client/tests/guard-...test.ts`) или имя файла кода
+ *    (`gen-hotkeys-doc.mjs`, `zh.ts`, `guard-...test.ts`). Решение заказчика
+ *    12.12.2026: «Пути к коду в пользовательских руководствах чистить» —
+ *    до него пути в преамбуле «Горячих клавиш» держались негативами сторожа.
+ *    Команды запуска установленной поставки (`node dist/cli.js`,
+ *    `node dist/index.js`) — не исходники, нарушением не считаются: имя
+ *    файла после `dist/` под правило не попадает, потому что `CODE_FILE`
+ *    требует границу слова слева, а `CODE_PATH` знает только каталоги
+ *    исходников (`server/dist` в него не входит).
  *
  * Обычные слова «ошибка», «задачи», «task» сами по себе нарушением НЕ
  * считаются: это доменные термины ETN и штатные подписи интерфейса; запрет
@@ -45,6 +55,21 @@ export const HEX_ID = /(?<![0-9a-f])[0-9a-f]{8,}(?![0-9a-f])/i;
 /** Ссылка на проектную документацию в тексте для пользователя. */
 export const DOC_LINK = /\b(?:ui-spec|AGENTS\.md|docs[/\\])/i;
 
+/**
+ * Путь к исходникам репозитория: рабочий каталог workspace и файл в нём.
+ * Каталоги поставки (`server/dist`) намеренно не входят — их пути встречаются
+ * в командах запуска установленного сервера.
+ */
+export const CODE_PATH =
+  /(?<![\w./\\-])(?:(?:client|shared|markdown|tools)[/\\]|server[/\\](?:src|tests|migrations)[/\\])[\w.*/-]+/;
+
+/**
+ * Имя файла кода без пути: `zh.ts`, `gen-hotkeys-doc.mjs`, `foo.test.ts`.
+ * `(?<![\w./\\-])` не даёт поймать имя после слеша (`dist/cli.js`) — такой
+ * файл проверяет `CODE_PATH`, а путь поставки остаётся чистым.
+ */
+export const CODE_FILE = /(?<![\w./\\-])[\w-]+(?:\.[\w-]+)*\.(?:ts|mts|cts|tsx|mjs|jsx|js)(?![\w-])/i;
+
 /** Правила утечки, которым противоречит значение. */
 export function findProjectArtifactViolations(value: string): string[] {
   const violations: string[] = [];
@@ -52,5 +77,6 @@ export function findProjectArtifactViolations(value: string): string[] {
   if (hasHex && ARTIFACT_MARKER.test(value)) violations.push('artifact-reference');
   else if (hasHex) violations.push('hex-identifier');
   if (DOC_LINK.test(value)) violations.push('doc-link');
+  if (CODE_PATH.test(value) || CODE_FILE.test(value)) violations.push('code-path');
   return violations;
 }

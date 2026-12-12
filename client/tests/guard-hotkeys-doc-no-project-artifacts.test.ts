@@ -17,20 +17,28 @@
  * что у сторожа локалей, детекторы — общий модуль `project-artifacts.ts`:
  * `artifact-reference` (маркер проектного артефакта и hex-идентификатор
  * в одной строке, включая склейку «ADR717f04df»), `hex-identifier` (голый
- * hex ≥ 8 цифр) и `doc-link` (`ui-spec`, `AGENTS.md`, `docs/`). Грануляция
- * проверки — строка страницы (единица, аналогичная значению локали): маркер
- * и hex из разных строк не складываются в нарушение.
+ * hex ≥ 8 цифр), `doc-link` (`ui-spec`, `AGENTS.md`, `docs/`) и `code-path`
+ * (путь к исходникам репозитория `client/…`/`server/src/…` или имя файла
+ * кода `.ts`/`.mjs`). Грануляция проверки — строка страницы (единица,
+ * аналогичная значению локали): маркер и hex из разных строк не
+ * складываются в нарушение.
  *
  * НЕ контролируется и намеренно не освобождается исключением:
  *  - якорь публикации `<a id="pub-...">` — он появляется в экспорте
  *    публикации, а не в выводе генератора, и в объект контроля не входит;
- *  - пути к файлам кода в преамбуле (`client/src/renderer/lib/
- *    action-registry.ts`, `client/scripts/gen-hotkeys-doc.mjs`) — решение
- *    заказчика по ним ещё не принято, сторож его не опережает (негативы
- *    держат эти пути чистыми);
  *  - внутренние комментарии скрипта (шапка файла и ADR-пометки в тексте
  *    исходника) — в вывод не попадают, поэтому сканирование вывода их
- *    не видит по определению.
+ *    не видит по определению;
+ *  - команды запуска установленной поставки (`node dist/cli.js`,
+ *    `node dist/index.js`) — это не исходники: имя файла после `dist/`
+ *    под `code-path` не попадает (детектор знает только каталоги
+ *    исходников), негативы «operational-command» держат исключение явным.
+ *
+ * **Пути к коду — решение заказчика 12.12.2026.** «Пути к коду
+ * в пользовательских руководствах чистить»: преамбулы ru/en/zh больше
+ * не называют `action-registry.ts` и `gen-hotkeys-doc.mjs`, а прежние
+ * негативы `code-paths-ru`/`code-paths-en` стали позитивами. Правило
+ * с этого дня действует и на сторож локалей — оно живёт в общем детекторе.
  *
  * **Самопроверка.** Логика — чистые функции `documentViolations`,
  * `langRegistryViolations`, `caseLineViolations`; фикстуры «должно краснить»
@@ -43,6 +51,11 @@
  *    «task-glued-hex» (склейка маркер+hex, где латинский маркер не имеет
  *    границы, но голый hex ловится);
  *  - `doc-link` — позитивы `docs`/`AGENTS.md`/`ui-spec`;
+ *  - `code-path` — позитивы «code-path-preamble-ru» (реальная мутация:
+ *    возврат прежней преамбулы с путями), «code-path-preamble-en»,
+ *    «code-path-bare-file» (голое имя `zh.ts`) и «code-path-server-src»
+ *    (`server/src/update`); негативы «operational-command» держат команды
+ *    поставки чистыми;
  *  - обычные слова и доменные термины («federation», «Список задач»,
  *    `task-row`) — негативы: маркер без идентификатора нарушением не считается;
  *  - реестр языков — `langRegistryViolations` и таблица фикстур: пустой
@@ -189,6 +202,23 @@ const POSITIVE_CASES: readonly PositiveCase[] = [
   ['см. docs/userdocs/hotkeys.md', ['doc-link'], 'docs-link'],
   ['правила в AGENTS.md', ['doc-link'], 'agents-link'],
   ['см. ui-spec', ['doc-link'], 'ui-spec-link'],
+  [
+    RU_DOC.replace(
+      'Сгенерировано из реестра действий клиента.',
+      'Сгенерировано из реестра действий клиента ' +
+        '(`client/src/renderer/lib/action-registry.ts`) скриптом `client/scripts/gen-hotkeys-doc.mjs`.',
+    ),
+    ['code-path'],
+    'code-path-preamble-ru',
+  ],
+  [
+    'Generated from the client action registry (`client/src/renderer/lib/action-registry.ts`) ' +
+      'by `client/scripts/gen-hotkeys-doc.mjs`.',
+    ['code-path'],
+    'code-path-preamble-en',
+  ],
+  ['файл zh.ts', ['code-path'], 'code-path-bare-file'],
+  ['модуль server/src/update', ['code-path'], 'code-path-server-src'],
 ];
 
 /** Линия позитивов: снятый кейс краснит тест, линия не сокращается до нуля. */
@@ -206,16 +236,21 @@ const POSITIVE_BASELINE: readonly string[] = [
   'docs-link',
   'agents-link',
   'ui-spec-link',
+  'code-path-preamble-ru',
+  'code-path-preamble-en',
+  'code-path-bare-file',
+  'code-path-server-src',
 ];
 
 /** Негатив самопроверки: текст, который обязан остаться чистым, и имя строки в линии. */
 type NegativeCase = readonly [text: string, name: string];
 
 /**
- * Негативы — штатные строки страницы: доменные термины, id действий и пути
- * к файлам кода. Маркер без идентификатора и обычные слова нарушением не
- * считаются; кодовые пути в преамбуле — решение заказчика ещё не принято,
- * поэтому сторож их не ловит.
+ * Негативы — штатные строки страницы: доменные термины, id действий и
+ * команды запуска установленной поставки. Маркер без идентификатора и
+ * обычные слова нарушением не считаются; пути к файлам кода с 12.12.2026
+ * краснят сторож (позитивы `code-path-*`), а команды поставки остаются
+ * чистыми.
  */
 const NEGATIVE_CASES: readonly NegativeCase[] = [
   ['federation', 'latin-word'],
@@ -224,14 +259,8 @@ const NEGATIVE_CASES: readonly NegativeCase[] = [
   ['| Строка задачи | `task-row` | `action.scope.taskRow` | 2 | 0 |', 'coverage-row-ru'],
   ['## Task row `task-row`', 'scope-row-en'],
   ['任务行 `task-row`', 'scope-row-zh'],
-  [
-    'Сгенерировано из реестра действий клиента (`client/src/renderer/lib/action-registry.ts`) скриптом `client/scripts/gen-hotkeys-doc.mjs`.',
-    'code-paths-ru',
-  ],
-  [
-    'Generated from the client action registry (`client/src/renderer/lib/action-registry.ts`) by `client/scripts/gen-hotkeys-doc.mjs`.',
-    'code-paths-en',
-  ],
+  ['Запуск: node dist/cli.js init', 'operational-command'],
+  ['Обычный процесс: node server/dist/index.js', 'operational-command-server-dist'],
   ['ADR', 'adr-alone'],
   ['коммит', 'commit-alone'],
   ['специальный режим', 'special-mode'],
@@ -246,8 +275,8 @@ const NEGATIVE_BASELINE: readonly string[] = [
   'coverage-row-ru',
   'scope-row-en',
   'scope-row-zh',
-  'code-paths-ru',
-  'code-paths-en',
+  'operational-command',
+  'operational-command-server-dist',
   'adr-alone',
   'commit-alone',
   'special-mode',
