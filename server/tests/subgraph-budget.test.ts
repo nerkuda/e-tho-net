@@ -16,13 +16,59 @@ import type { SubgraphBudgetPayload } from '../src/mcp/subgraph-budget.js';
 import { shrinkSubgraphToBudget } from '../src/mcp/subgraph-budget.js';
 
 /**
+ * One comment slot in the shape produced by `getCommentsPreview`: the body is
+ * already a preview (here — 1500 chars), `chars_total` is the FULL body length
+ * the preview was cut from. `fullBodyChars` differs from the preview length
+ * when the producer had already truncated the text.
+ */
+function commentSlot(
+  thought_id: string,
+  body: string,
+  fullBodyChars: number = body.length,
+): NonNullable<SubgraphBudgetPayload['comments']>[number] {
+  const truncated = fullBodyChars > body.length;
+  return {
+    thought_id,
+    permanent: {
+      id: `p-${thought_id}`,
+      body_md: body,
+      chars_returned: body.length,
+      chars_total: fullBodyChars,
+      truncated,
+      valid_from: '2024-01-01',
+      created_at: '2024-01-01',
+      updated_at: '2024-01-01',
+    },
+    chronological: {
+      entries: [
+        {
+          id: `c-${thought_id}`,
+          title: null,
+          body_md: body,
+          chars_returned: body.length,
+          chars_total: fullBodyChars,
+          truncated,
+          valid_from: '2024-01-01',
+          valid_to: null,
+          created_by: 'u',
+          created_at: '2024-01-01',
+        },
+      ],
+      total: 1,
+      returned: 1,
+      truncated: false,
+    },
+  };
+}
+
+/**
  * Build a chain `seed → n1 → n2 → n3 → n4` (5 nodes, 4 edges). Comments
  * default to a 1500-character body on the last node, so the chain is
  * naturally a few KB — enough to exercise both shrink steps without
  * making the test slow.
  */
 function buildPayload(
-  opts: { withComments?: boolean; longBodies?: boolean } = {},
+  opts: { withComments?: boolean; longBodies?: boolean; fullBodyChars?: number } = {},
 ): SubgraphBudgetPayload {
   const body = opts.longBodies === false ? '' : 'x'.repeat(1500);
   const nodes: SubgraphBudgetPayload['nodes'] = [
@@ -40,38 +86,9 @@ function buildPayload(
   ];
   const comments = opts.withComments === false
     ? undefined
-    : (['seed', 'n1', 'n2', 'n3', 'n4'].map((thought_id) => ({
-        thought_id,
-        permanent: {
-          id: `p-${thought_id}`,
-          body_md: body,
-          chars_returned: body.length,
-          chars_total: body.length,
-          truncated: false,
-          valid_from: '2024-01-01',
-          created_at: '2024-01-01',
-          updated_at: '2024-01-01',
-        },
-        chronological: {
-          entries: [
-            {
-              id: `c-${thought_id}`,
-              title: null,
-              body_md: body,
-              chars_returned: body.length,
-              chars_total: body.length,
-              truncated: false,
-              valid_from: '2024-01-01',
-              valid_to: null,
-              created_by: 'u',
-              created_at: '2024-01-01',
-            },
-          ],
-          total: 1,
-          returned: 1,
-          truncated: false,
-        },
-      })) satisfies SubgraphBudgetPayload['comments']);
+    : (['seed', 'n1', 'n2', 'n3', 'n4'].map((thought_id) =>
+        commentSlot(thought_id, body, opts.fullBodyChars),
+      ) satisfies SubgraphBudgetPayload['comments']);
   return { nodes, edges, ...(comments === undefined ? {} : { comments }) };
 }
 
@@ -116,6 +133,60 @@ describe('shrinkSubgraphToBudget (task O13)', () => {
     }
   });
 
+  it('recomputes chars_returned/truncated when the preview body is shortened', () => {
+    const payload = buildPayload();
+    const originalSize = JSON.stringify(payload).length;
+    const result = shrinkSubgraphToBudget(payload, {
+      seed_ids: ['seed'],
+      max_chars: Math.floor(originalSize * 0.6),
+    });
+    assert.equal(result.reason, 'max_chars_preview');
+    for (const c of result.payload.comments ?? []) {
+      assert.ok(c.permanent !== null);
+      // Тело ужато до потолка бюджета (SUBGRAPH_BUDGET_PREVIEW_CHARS = 500)…
+      assert.equal(c.permanent.body_md.length, 500);
+      // …и метаданные описывают ИМЕННО это тело, а не исходное превью:
+      // иначе агент видит `chars_returned: 1500` при теле в 500 символов.
+      assert.equal(c.permanent.chars_returned, c.permanent.body_md.length);
+      assert.equal(c.permanent.chars_total, 1500);
+      assert.equal(c.permanent.truncated, true);
+      for (const entry of c.chronological.entries) {
+        assert.equal(entry.body_md.length, 500);
+        assert.equal(entry.chars_returned, entry.body_md.length);
+        assert.equal(entry.chars_total, 1500);
+        assert.equal(entry.truncated, true);
+      }
+      // Полнота самого списка хронологии бюджетом не меняется.
+      assert.equal(c.chronological.truncated, false);
+    }
+  });
+
+  it('keeps chars_total (the full body length) when the preview was already truncated', () => {
+    // Продюсер превью уже отдал 1500 символов из 9000: сокращение бюджета не
+    // должно «потерять» полную длину — `truncated` остаётся true, а
+    // `chars_returned` описывает ужатое тело.
+    const payload = buildPayload({ fullBodyChars: 9000 });
+    const originalSize = JSON.stringify(payload).length;
+    const result = shrinkSubgraphToBudget(payload, {
+      seed_ids: ['seed'],
+      max_chars: Math.floor(originalSize * 0.6),
+    });
+    assert.equal(result.reason, 'max_chars_preview');
+    for (const c of result.payload.comments ?? []) {
+      assert.ok(c.permanent !== null);
+      assert.equal(c.permanent.body_md.length, 500);
+      assert.equal(c.permanent.chars_returned, 500);
+      assert.equal(c.permanent.chars_total, 9000);
+      assert.equal(c.permanent.truncated, true);
+      for (const entry of c.chronological.entries) {
+        assert.equal(entry.body_md.length, 500);
+        assert.equal(entry.chars_returned, 500);
+        assert.equal(entry.chars_total, 9000);
+        assert.equal(entry.truncated, true);
+      }
+    }
+  });
+
   it('drops the farthest nodes first when even shortened previews do not fit', () => {
     const payload = buildPayload();
     // Force the budget well below what comment shrinking can achieve —
@@ -140,6 +211,45 @@ describe('shrinkSubgraphToBudget (task O13)', () => {
       result.payload.nodes.some((n) => n.id === 'n3'),
       false,
       'second-farthest n3 should also be dropped before any nearer node',
+    );
+  });
+
+  it('drops nodes unreachable from the seeds before any reachable node', () => {
+    const payload = buildPayload();
+    assert.ok(payload.comments !== undefined);
+    // Отдельная компонента, не связанная с seed: BFS до неё не доходит.
+    payload.nodes.push(
+      { id: 'orphan-a', title: 'Orphan A' },
+      { id: 'orphan-b', title: 'Orphan B' },
+    );
+    payload.edges.push({ id: 'eo', source_id: 'orphan-a', target_id: 'orphan-b', type_id: null });
+    payload.comments.push(
+      commentSlot('orphan-a', 'x'.repeat(1500)),
+      commentSlot('orphan-b', 'x'.repeat(1500)),
+    );
+
+    const result = shrinkSubgraphToBudget(payload, {
+      seed_ids: ['seed'],
+      max_chars: 1600,
+      preview_chars: 50,
+    });
+    assert.equal(result.reason, 'max_chars_nodes');
+    // Недостижимые узлы — «бесконечно далёкие»: уходят раньше достижимых.
+    assert.equal(
+      result.payload.nodes.some((n) => n.id === 'orphan-a'),
+      false,
+      'unreachable orphan-a should be dropped before any reachable node',
+    );
+    assert.equal(
+      result.payload.nodes.some((n) => n.id === 'orphan-b'),
+      false,
+      'unreachable orphan-b should be dropped before any reachable node',
+    );
+    // Ближайший достижимый узел переживает недостижимые — при уровне 0
+    // (прежнее обещание JSDoc) недостижимые удалялись бы последними.
+    assert.ok(
+      result.payload.nodes.some((n) => n.id === 'n1'),
+      'nearest reachable node n1 must outlive the unreachable ones',
     );
   });
 
