@@ -118,7 +118,7 @@ export const READ_POOL_RULES: GuardRule[] = [
     description:
       'Батч `resolve` идёт через `resolveThoughtRefsAsync`/`resolveThoughtCardsAsync`: ' +
       'короткие id резолвятся отдельными lookup-ами и на большой сети занимают event loop.',
-    pattern: /(?:\bresolveThoughts|\bgetThoughtsByIdsResolved)\(/,
+    pattern: /(?:\bresolveThoughts(?:Uncapped)?|\bgetThoughtsByIdsResolved)\(/,
     include: inFacades,
     allow: (_rel, line) => inComment(line),
   },
@@ -239,6 +239,25 @@ describe('guard: точечные тяжёлые чтения идут чере�
       assert.ok(
         violations.some((v) => v.rule === 'no-sync-neighbors-in-facades'),
         'сторож обязан поймать прямой getNeighbors( в фасаде',
+      );
+    } finally {
+      fs.rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('мутационно краснеет: синхронный resolveThoughtsUncapped ловится', () => {
+    const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-guard-read-'));
+    try {
+      fs.mkdirSync(path.join(fixtureRoot, 'mcp', 'tools'), { recursive: true });
+      fs.writeFileSync(
+        path.join(fixtureRoot, 'mcp', 'tools', 'bad.ts'),
+        'const refs = resolveThoughtsUncapped(ndb, walk.ids);\n',
+        'utf8',
+      );
+      const violations = collectViolations(fixtureRoot, READ_POOL_RULES);
+      assert.ok(
+        violations.some((v) => v.rule === 'no-sync-resolve-in-facades'),
+        'сторож обязан поймать прямой resolveThoughtsUncapped( в фасаде',
       );
     } finally {
       fs.rmSync(fixtureRoot, { recursive: true, force: true });
