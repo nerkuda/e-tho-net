@@ -10,6 +10,8 @@
  * сервера — `ETN_UPDATE_FEED`, `ETN_UPDATE_CHANNEL`,
  * `ETN_UPDATE_CHECK_INTERVAL_HOURS` (сущность fc0a99ba, задача 8264988a) и
  * режим развёртывания `ETN_DEPLOYMENT` (модуль `update/deployment.ts`).
+ * Граница серверного хранения вложений — `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`
+ * (ошибка 079163d8, по умолчанию выключена).
  *
  * A bad configuration raises {@link ConfigError} with a human-readable message;
  * the CLI/server entry point surfaces it to the operator at startup.
@@ -119,6 +121,15 @@ export interface ServerConfig {
    * `update/deployment.ts`): поле `deployment` кеша проверки обновлений.
    */
   deployment: ServerDeployment;
+  /**
+   * Разрешение внешних путей вложений (`ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`,
+   * ошибка 079163d8, решение пользователя 12.12.2026). По умолчанию `false`:
+   * сервер читает, пишет и хеширует файл вложения только внутри каталога
+   * `<dataDir>/networks/<nid>/attachments`. Включает настройку администратор
+   * локальной установки — встроенный просмотр и правка вложений-путей
+   * настольного клиента; на удалённом сервере она не переключается через API.
+   */
+  allowExternalAttachmentPaths: boolean;
 }
 
 /** Настройки канала обновлений сервера (сущность fc0a99ba). */
@@ -220,6 +231,10 @@ const MCP_SESSION_IDLE_TTL_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 /** pino log levels accepted by `ETN_LOG_LEVEL`. */
 const VALID_LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'] as const;
 type LogLevel = (typeof VALID_LOG_LEVELS)[number];
+
+/** Допустимые истинные и ложные значения булевых `ETN_*` (регистр не важен). */
+const BOOLEAN_TRUE_VALUES: readonly string[] = ['1', 'true', 'yes', 'on'];
+const BOOLEAN_FALSE_VALUES: readonly string[] = ['0', 'false', 'no', 'off'];
 
 /**
  * Дефолтный размер пула reader-воркеров (ADR bec191e6): по одному на свободное
@@ -476,6 +491,27 @@ export function loadConfig(
     walCheckpointIntervalMs = parsed;
   }
 
+  // --- ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS (ошибка 079163d8) ----------------
+  // Сервер читает, пишет и хеширует файл вложения только внутри каталога
+  // вложений сети. Внешние пути (перетаскивание файла в настольном клиенте)
+  // обслуживаются лишь явно включённой настройкой: по умолчанию выключена,
+  // включает администратор локальной установки. Мусорное значение — отказ
+  // старта, как у остальных `ETN_*`: молча включённая граница файловой системы
+  // хуже явной ошибки.
+  const allowExternalAttachmentPathsRaw =
+    env.ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS?.trim().toLowerCase() ?? '';
+  let allowExternalAttachmentPaths = false;
+  if (allowExternalAttachmentPathsRaw !== '') {
+    if (BOOLEAN_TRUE_VALUES.includes(allowExternalAttachmentPathsRaw)) {
+      allowExternalAttachmentPaths = true;
+    } else if (!BOOLEAN_FALSE_VALUES.includes(allowExternalAttachmentPathsRaw)) {
+      throw new ConfigError(
+        `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS must be one of ${[...BOOLEAN_TRUE_VALUES, ...BOOLEAN_FALSE_VALUES].join(', ')}, ` +
+          `got: ${JSON.stringify(allowExternalAttachmentPathsRaw)}`,
+      );
+    }
+  }
+
   // --- ETN_CLIENT_* (задача 89a6ea40, сущность «Ответ GET /version») -------
   // Диапазон совместимости, рекомендация, страница релиза и хеш Linux-архива:
   // по умолчанию выводятся из версии сервера (`version.ts`), переменные —
@@ -563,6 +599,7 @@ export function loadConfig(
       intervalMs: updateIntervalMs,
     },
     deployment,
+    allowExternalAttachmentPaths,
   };
 }
 

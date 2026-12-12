@@ -129,6 +129,7 @@ async function buildHttpContext(): Promise<{
   writePool: { size: 0, taskTimeoutMs: 120000, idleEvictionMs: 30000 },
   clientChannel: resolveClientChannel({}),
   update: DEFAULT_UPDATE_CONFIG,
+  allowExternalAttachmentPaths: false,
   deployment: 'standalone',
   };
   const app = await createServer({ config, systemDb: sys, logger: createLogger('silent') });
@@ -902,6 +903,7 @@ describe('MCP HTTP endpoint (F1/F2)', { skip: !nativeAvailable() }, () => {
           writePool: { size: 0, taskTimeoutMs: 120000, idleEvictionMs: 30000 },
           clientChannel: resolveClientChannel({}),
           update: DEFAULT_UPDATE_CONFIG,
+          allowExternalAttachmentPaths: false,
           deployment: 'standalone',
           // Фоновый чекпойнт WAL в тестах выключен: сеть чекпойнтит сам тест.
           walCheckpoint: { intervalMs: 0 },

@@ -15,8 +15,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import type { AnyRealtimeEvent } from '@etn/shared';
@@ -451,9 +451,12 @@ describe('REST: realtime-события владений (109be255, f77382ba)', 
     try {
       const a = await createThought(ctx, 'A');
       const b = await createThought(ctx, 'B');
-      // Файл, читаемый СЕРВЕРОМ: `kind=file` + абсолютный `file_path` — именно
-      // этот путь дедуплицируется по content_hash (ADR e3a35864).
-      const filePath = join(ctx.dataDir, 'meta-dedup.png');
+      // Файл внутри каталога вложений сети: дедуплицируется по content_hash
+      // (ADR e3a35864) только файл, который сервер вправе читать; внешний путь
+      // хеша не имеет (ошибка 079163d8, ADR «вложения без файла»).
+      const attachmentsDir = join(dirname(ctx.ndb.dbPath), 'attachments');
+      mkdirSync(attachmentsDir, { recursive: true });
+      const filePath = join(attachmentsDir, 'meta-dedup.png');
       writeFileSync(filePath, Buffer.from(PNG_BASE64, 'base64'));
       const payload = { kind: 'file', file_path: filePath, mime_type: 'image/png', title: 'meta' };
 
@@ -707,7 +710,11 @@ describe('MCP: события владений вложения (f77382ba)', { s
           { ref: 'mcp-meta-owner', thought: { title: 'MCP meta-владелец' } },
         ]);
         const ownerId = written.items[0]!.id;
-        const filePath = join(ctx.dataDir, 'mcp-meta-dedup.png');
+        // Файл внутри каталога вложений сети: только такой файл сервер
+        // хеширует и дедуплицирует (ошибка 079163d8).
+        const attachmentsDir = join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+        mkdirSync(attachmentsDir, { recursive: true });
+        const filePath = join(attachmentsDir, 'mcp-meta-dedup.png');
         writeFileSync(filePath, Buffer.from(PNG_BASE64, 'base64'));
         const params = {
           network_id: ctx.networkId,

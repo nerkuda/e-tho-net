@@ -253,3 +253,44 @@ describe('loadConfig', () => {
     }
   });
 });
+
+describe('loadConfig: граница внешних путей вложений (079163d8)', () => {
+  it('по умолчанию внешние пути запрещены', () => {
+    const cfg = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data' });
+    assert.equal(cfg.allowExternalAttachmentPaths, false);
+    const blank = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data', ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS: '  ' });
+    assert.equal(blank.allowExternalAttachmentPaths, false);
+  });
+
+  it('разбирает истинные и ложные значения', () => {
+    for (const value of ['1', 'true', 'YES', 'On']) {
+      const cfg = loadConfig({
+        ETN_DATA_DIR: '/tmp/etn-data',
+        ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS: value,
+      });
+      assert.equal(cfg.allowExternalAttachmentPaths, true, value);
+    }
+    for (const value of ['0', 'false', 'NO', 'off']) {
+      const cfg = loadConfig({
+        ETN_DATA_DIR: '/tmp/etn-data',
+        ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS: value,
+      });
+      assert.equal(cfg.allowExternalAttachmentPaths, false, value);
+    }
+  });
+
+  it('мусорное значение — ConfigError на старте', () => {
+    for (const value of ['yes please', '2', 'enabled']) {
+      assert.throws(
+        () =>
+          loadConfig({
+            ETN_DATA_DIR: '/tmp/etn-data',
+            ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS: value,
+          }),
+        (err: unknown) =>
+          err instanceof ConfigError &&
+          /ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS/.test(err.message),
+      );
+    }
+  });
+});

@@ -9,16 +9,20 @@
  * вложение (в отличие от MCP-канала, где такой путь — `VALIDATION_ERROR`).
  *
  * Покрытие DoD:
- *   * существующий читаемый файл — 201, содержимое читается через `/content`;
+ *   * существующий читаемый файл внутри каталога вложений сети — 201,
+ *     содержимое читается через `/content`;
  *   * несуществующий путь / каталог — 422 сразу, записи не остаётся;
  *   * ошибка указывает поле `file_path` и подсказывает, как передать файл.
+ *
+ * Файл обязан лежать внутри каталога вложений сети: содержимое внешнего пути
+ * сервер не читает (ошибка 079163d8, граница — `getAttachmentContent`).
  *
  * Пропускается, когда нативная сборка `better-sqlite3` недоступна.
  */
 
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
@@ -68,11 +72,15 @@ describe(
   'REST: file_path вложения проверяется при создании (93925275)',
   { skip: !nativeAvailable() },
   () => {
-    it('существующий читаемый файл — 201, содержимое доступно через /content', async () => {
+    it('существующий файл внутри каталога вложений — 201, содержимое доступно через /content', async () => {
       const ctx = await buildRestContext();
       try {
         const thoughtId = await createThought(ctx, 'С файлом');
-        const filePath = join(ctx.dataDir, 'readable.md');
+        // Граница серверного хранения (079163d8): содержимое читается только
+        // у файла внутри каталога вложений сети.
+        const attachmentsDir = join(dirname(ctx.ndb.dbPath), 'attachments');
+        mkdirSync(attachmentsDir, { recursive: true });
+        const filePath = join(attachmentsDir, 'readable.md');
         writeFileSync(filePath, '# Разбор\n\nТекст файла.\n');
 
         const res = await api(ctx, 'POST', `/thoughts/${thoughtId}/attachments`, {

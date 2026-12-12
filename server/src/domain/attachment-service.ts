@@ -23,6 +23,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -214,9 +215,138 @@ function sha256Hex(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-/** SHA-256 of a server-resolvable file, or `null` when it cannot be read. */
-function fileContentHash(filePath: string): string | null {
+// ---------------------------------------------------------------------------
+// Граница серверного хранения файлов вложений (ошибка 079163d8)
+// ---------------------------------------------------------------------------
+//
+// Решение пользователя 12.12.2026: сервер читает, пишет и хеширует файл
+// вложения только внутри каталога вложений сети
+// (`<dataDir>/networks/<nid>/attachments/`). Внешние пути — метаданные
+// локального диска клиента (перетаскивание файла) — обслуживаются только при
+// явно включённой серверной настройке `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS`
+// (по умолчанию выключена; включает администратор локальной установки).
+// Правило одно для чтения содержимого, записи содержимого и хеша при создании.
+
+/**
+ * Разрешены ли внешние пути. Модульная настройка по образцу
+ * `configureReaderPool`/`configureWritePool`: значение ставится один раз на
+ * старте сервера (`index.ts`) из `ServerConfig`; домен `process.env` не читает.
+ * По умолчанию `false` — внешние пути запрещены. Тесты настраивают и
+ * сбрасывают значение явно.
+ */
+let allowExternalAttachmentPaths = false;
+
+/** Настройки границы серверного хранения файлов вложений. */
+export interface AttachmentPathOptions {
+  /** Разрешить чтение/запись/хеширование файла вне каталога вложений сети. */
+  allowExternalPaths?: boolean;
+}
+
+/**
+ * Применить настройку границы. Вызывается на старте сервера; повторный вызов
+ * с `{ allowExternalPaths: false }` возвращает значение по умолчанию.
+ */
+export function configureAttachmentPaths(options: AttachmentPathOptions = {}): void {
+  allowExternalAttachmentPaths = options.allowExternalPaths === true;
+}
+
+/**
+ * Реальный путь `realTarget` лежит внутри реального каталога `realDir` (или
+ * совпадает с ним). На Windows сравнение регистронезависимо, на остальных
+ * платформах — регистрозависимо.
+ */
+function realPathWithinDir(realDir: string, realTarget: string): boolean {
+  const fold = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const dirPrefix = fold(path.normalize(realDir)).replace(/[\\/]+$/, '');
+  const target = fold(path.normalize(realTarget));
+  return target === dirPrefix || target.startsWith(dirPrefix + path.sep);
+}
+
+/**
+ * Файл вложения считается серверным, когда его РЕАЛЬНЫЙ путь лежит внутри
+ * каталога вложений сети: сравниваются реальные пути
+ * (`<dirname(ndb.dbPath)>/attachments`), поэтому символьные ссылки и junction
+ * раскрываются.
+ *
+ * Экспортируется как единый помощник границы для задачи 0ba37e4d (маршруты
+ * обмена по токену действия и выдача токена): сигнатура `(ndb, filePath)`
+ * пригодна в обеих точках — маршруты открывают `ndb` сети, выдача токена
+ * тоже. Возвращает `false`, когда путь относительный, каталог или файл не
+ * существует и когда реальный путь файла выходит из каталога (в том числе
+ * через ссылку из каталога наружу).
+ */
+export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): boolean {
+  if (!path.isAbsolute(filePath)) return false;
+  const storedDir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  let realDir: string;
+  let realFile: string;
   try {
+    realDir = realpathSync.native(storedDir);
+    realFile = realpathSync.native(filePath);
+  } catch {
+    return false;
+  }
+  return realPathWithinDir(realDir, realFile);
+}
+
+/**
+ * Реальный родительский каталог пути лежит внутри каталога вложений сети.
+ * Нужен для ОТСУТСТВУЮЩЕГО файла: сам файл разрешить через `realpath` нельзя,
+ * но место серверное — чтение завершится прежним `422` («файл не читается»),
+ * а не `404` («путь не серверный»). Родитель разрешается через `realpath`,
+ * поэтому ссылка (junction/симлинк) из каталога наружу сюда не проходит.
+ */
+function isPathParentInsideStoredDir(ndb: NetworkDb, filePath: string): boolean {
+  if (!path.isAbsolute(filePath)) return false;
+  const storedDir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  let realDir: string;
+  let realParent: string;
+  try {
+    realDir = realpathSync.native(storedDir);
+    realParent = realpathSync.native(path.dirname(filePath));
+  } catch {
+    return false;
+  }
+  return realPathWithinDir(realDir, realParent);
+}
+
+/**
+ * Файл вложения обслуживается сервером: лежит внутри каталога вложений сети
+ * либо внешние пути явно разрешены настройкой. Отсутствующий файл внутри
+ * каталога тоже считается серверным местом — его отсутствие обрабатывают
+ * чтение и запись прежним `422`; `404` отвечает только за путь вне каталога.
+ */
+function attachmentFileIsServiceable(ndb: NetworkDb, filePath: string): boolean {
+  if (allowExternalAttachmentPaths) return true;
+  if (isServerStoredAttachmentPath(ndb, filePath)) return true;
+  return !existsSync(filePath) && isPathParentInsideStoredDir(ndb, filePath);
+}
+
+/**
+ * Отказ доступа к содержимому вложения, файл которого сервер не хранит.
+ * Контракт отказа одинаков для чтения и записи (ошибка 079163d8): `404
+ * NOT_FOUND`, `details: { field: 'file_path', reason: 'not_server_stored' }`,
+ * текст без значения пути — прецедент {@link getAttachmentRawByPath}.
+ */
+function assertAttachmentFileServiceable(ndb: NetworkDb, filePath: string): void {
+  if (attachmentFileIsServiceable(ndb, filePath)) return;
+  throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+    field: 'file_path',
+    reason: 'not_server_stored',
+  });
+}
+
+/**
+ * SHA-256 файла вложения, когда сервер вправе его читать, или `null`.
+ * Читается только файл внутри каталога вложений (или внешний при включённой
+ * настройке) и не больше {@link ATTACHMENT_FILE_MAX_BYTES}: файл сверх потолка
+ * хеша не получает (`content_hash = null`, дедупликации нет).
+ */
+function fileContentHash(ndb: NetworkDb, filePath: string): string | null {
+  if (!attachmentFileIsServiceable(ndb, filePath)) return null;
+  try {
+    const stat = statSync(filePath);
+    if (!stat.isFile() || stat.size > ATTACHMENT_FILE_MAX_BYTES) return null;
     return sha256Hex(readFileSync(filePath));
   } catch {
     return null;
@@ -792,7 +922,7 @@ export function createAttachmentResult(
     // путь); клиентские локальные пути и URL дедупликации не подлежат.
     const hash =
       kind === 'file' && filePath !== null && isResolvableFile(filePath)
-        ? fileContentHash(filePath)
+        ? fileContentHash(ndb, filePath)
         : null;
     if (hash !== null) {
       const reusedId = findReusableByHash(ndb, hash);
@@ -2235,14 +2365,20 @@ function isMarkdownFile(a: Attachment): boolean {
  * spikes memory just to be truncated (ошибка 0dbe5d72). Response contract
  * (`text`/`html`/`truncated`) is unchanged.
  *
- * Throws `NOT_FOUND` (404) for a missing attachment and `VALIDATION_ERROR`
- * (422) when the backing file cannot be read.
+ * The backing file is read only when the server stores it (ошибка 079163d8):
+ * a path outside the network's `attachments/` directory — unless external paths
+ * are enabled by the server setting — is refused with the same `NOT_FOUND`
+ * contract as {@link getAttachmentRawByPath}; the file is not touched.
+ *
+ * Throws `NOT_FOUND` (404) for a missing attachment and for a file the server
+ * does not store; `VALIDATION_ERROR` (422) when the backing file cannot be read.
  */
 export function getAttachmentContent(ndb: NetworkDb, id: string): AttachmentContent {
   const a = getAttachmentOrThrow(ndb, id);
   if (!isTextLikeFile(a)) {
     return { mime_type: a.mime_type, text: null, html: null, truncated: false };
   }
+  assertAttachmentFileServiceable(ndb, a.file_path!);
   let raw: string;
   try {
     raw = readUtf8Prefix(a.file_path!, CONTENT_TEXT_MAX_BYTES);
@@ -2321,6 +2457,12 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
  * Decodes `data_base64` (≤10 MiB), writes it to `file_path` and refreshes
  * `file_size`/`mime_type` in the row. Last-write-wins (no version column).
  *
+ * The file is written only when the server stores it (ошибка 079163d8): a path
+ * outside the network's `attachments/` directory — unless external paths are
+ * enabled by the server setting — is refused BEFORE decoding and writing, with
+ * the same `NOT_FOUND` contract as {@link getAttachmentContent}; the file and
+ * the row are left untouched.
+ *
  * Throws `NOT_FOUND` (404), `VALIDATION_ERROR` (422) for a non-text
  * attachment, a bad payload, an unwritable file or a markdown body longer than
  * the renderer limit (checked before the file/row are touched, error 9f2e94b0).
@@ -2339,6 +2481,7 @@ export function updateAttachmentContent(
         { field: 'id' },
       );
     }
+    assertAttachmentFileServiceable(ndb, current.file_path!);
 
     const b64 = input.data_base64.replace(/^data:[^,]*,/, '').trim();
     if (b64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {

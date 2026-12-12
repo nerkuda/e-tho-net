@@ -1,0 +1,368 @@
+/**
+ * Граница серверного хранения файлов вложений (ошибка 079163d8, решение
+ * пользователя 12.12.2026).
+ *
+ * Правило: сервер читает, пишет и хеширует файл вложения только внутри
+ * каталога `<dataDir>/networks/<nid>/attachments`; внешние пути запрещены по
+ * умолчанию и обслуживаются лишь при включённой настройке
+ * `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` (`configureAttachmentPaths`). Отказ
+ * одинаков для `GET` и `PUT …/content`: `404 NOT_FOUND`,
+ * `details: { field: 'file_path', reason: 'not_server_stored' }`, без значения
+ * пути; файл и метаданные не меняются, `attachment.updated` не эмитится,
+ * журнала нет.
+ *
+ * Покрытие раздела «Проверка» карточки: контракт отказа GET/PUT; файл и
+ * метаданные прежние; нет события; внутри каталога — читается и пишется;
+ * не-текстовое внешнее — `200` с `null`; отсутствующий внутри — `422`; файл
+ * больше потолка — без хеша; junction из каталога наружу не проходит; при
+ * включённой настройке внешний путь снова читается и пишется.
+ *
+ * Пропускается, когда нативная сборка `better-sqlite3` недоступна.
+ */
+
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+
+import type { AnyRealtimeEvent } from '@etn/shared';
+
+import { ATTACHMENT_FILE_MAX_BYTES, configureAttachmentPaths } from '../src/domain/attachment-service.js';
+import {
+  authHeaders,
+  buildRestContext,
+  closeRestContext,
+  nativeAvailable,
+  type RestTestContext,
+} from './rest-helpers.js';
+
+const skip = !nativeAvailable();
+
+async function api(
+  ctx: RestTestContext,
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  payload?: Record<string, unknown>,
+) {
+  return ctx.app.inject({
+    method,
+    url: `/api/v1/networks/${ctx.networkId}${path}`,
+    headers: authHeaders(ctx),
+    ...(payload === undefined ? {} : { payload }),
+  });
+}
+
+async function createThought(ctx: RestTestContext, title: string): Promise<string> {
+  const res = await api(ctx, 'POST', '/thoughts', { title });
+  assert.equal(res.statusCode, 201, res.body);
+  return (res.json().data as { id: string }).id;
+}
+
+function attachmentsDir(ctx: RestTestContext): string {
+  return join(dirname(ctx.ndb.dbPath), 'attachments');
+}
+
+function externalDir(ctx: RestTestContext): string {
+  const dir = join(ctx.dataDir, 'scratch');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+interface ErrorBody {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+function errorBody(res: { json: () => unknown }): ErrorBody {
+  return (res.json() as { error: ErrorBody }).error;
+}
+
+/** Контракт отказа доступа к несерверному файлу (одинаков для GET и PUT). */
+function assertNotServerStored(res: { statusCode: number; body: string; json: () => unknown }): void {
+  assert.equal(res.statusCode, 404, res.body);
+  const error = errorBody(res);
+  assert.equal(error.code, 'NOT_FOUND');
+  assert.equal(error.message, 'the attachment file was not found');
+  assert.equal(error.details?.['field'], 'file_path');
+  assert.equal(error.details?.['reason'], 'not_server_stored');
+}
+
+async function createFileAttachment(
+  ctx: RestTestContext,
+  thoughtId: string,
+  filePath: string,
+  mime = 'text/markdown',
+): Promise<{ id: string; hash: string | null }> {
+  const res = await api(ctx, 'POST', `/thoughts/${thoughtId}/attachments`, {
+    kind: 'file',
+    file_path: filePath,
+    mime_type: mime,
+    title: 'boundary',
+  });
+  assert.equal(res.statusCode, 201, res.body);
+  const id = (res.json().data as { id: string }).id;
+  const hash = ctx.ndb
+    .prepare('SELECT content_hash FROM attachments WHERE id = ?')
+    .pluck()
+    .get(id) as string | null;
+  return { id, hash };
+}
+
+/** Живые строки журнала сети. */
+function activityCount(ctx: RestTestContext): number {
+  return ctx.ndb.prepare('SELECT COUNT(*) FROM activity_log').pluck().get() as number;
+}
+
+/** Детерминированное байтовое содержимое до правок. */
+function snapshotMetadata(ctx: RestTestContext, id: string): Promise<Record<string, unknown>> {
+  return api(ctx, 'GET', `/attachments/${id}`).then(
+    (res) => (res.json().data as Record<string, unknown>),
+  );
+}
+
+afterEach(() => {
+  configureAttachmentPaths();
+});
+
+describe('граница файлов вложений: внешний путь по умолчанию запрещён', { skip }, () => {
+  it('GET и PUT внешнего пути — 404 по контракту; файл, метаданные, события и журнал не тронуты', async () => {
+    const ctx = await buildRestContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
+    try {
+      const thoughtId = await createThought(ctx, 'Внешний');
+      const filePath = join(externalDir(ctx), 'server-secret.md');
+      const original = Buffer.from('# секрет сервера\n', 'utf8');
+      writeFileSync(filePath, original);
+      const { id } = await createFileAttachment(ctx, thoughtId, filePath);
+
+      const beforeMeta = await snapshotMetadata(ctx, id);
+      const beforeActivity = activityCount(ctx);
+      const beforeEventTypes = seen
+        .filter((e) => e.type.startsWith('attachment.'))
+        .map((e) => e.type);
+
+      const get = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assertNotServerStored(get);
+      assert.ok(
+        !get.body.includes(filePath) && !get.body.includes('server-secret.md'),
+        'ответ не должен раскрывать значение пути',
+      );
+
+      const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: Buffer.from('# перезаписано\n').toString('base64'),
+      });
+      assertNotServerStored(put);
+      assert.ok(
+        !put.body.includes(filePath) && !put.body.includes('server-secret.md'),
+        'ответ не должен раскрывать значение пути',
+      );
+
+      assert.deepEqual(readFileSync(filePath), original, 'файл побайтно прежний');
+      assert.deepEqual(await snapshotMetadata(ctx, id), beforeMeta, 'метаданные прежние');
+      assert.deepEqual(
+        seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type),
+        beforeEventTypes,
+        'новых attachment.* событий нет',
+      );
+      assert.equal(activityCount(ctx), beforeActivity, 'записи журнала нет');
+
+      // Повтор GET — состояние не изменилось.
+      const again = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assertNotServerStored(again);
+    } finally {
+      unsubscribe();
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('файл внутри каталога вложений читается и пишется, attachment.updated приходит', async () => {
+    const ctx = await buildRestContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
+    try {
+      const thoughtId = await createThought(ctx, 'Внутренний');
+      mkdirSync(attachmentsDir(ctx), { recursive: true });
+      const filePath = join(attachmentsDir(ctx), 'inner.md');
+      writeFileSync(filePath, '# внутренний\n');
+
+      const { id, hash } = await createFileAttachment(ctx, thoughtId, filePath);
+      assert.notEqual(hash, null, 'файл внутри каталога хешируется');
+
+      const get = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assert.equal(get.statusCode, 200, get.body);
+      assert.match((get.json().data as { text: string }).text, /внутренний/);
+
+      seen.length = 0;
+      const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: Buffer.from('# обновлено\n', 'utf8').toString('base64'),
+      });
+      assert.equal(put.statusCode, 200, put.body);
+      assert.equal(readFileSync(filePath, 'utf8'), '# обновлено\n');
+      assert.deepEqual(
+        seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type),
+        ['attachment.updated'],
+      );
+    } finally {
+      unsubscribe();
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('не-текстовое внешнее вложение: GET — 200 с null, PUT — 422', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'PDF');
+      const filePath = join(externalDir(ctx), 'doc.pdf');
+      writeFileSync(filePath, Buffer.from('%PDF-1.4'));
+      const { id } = await createFileAttachment(ctx, thoughtId, filePath, 'application/pdf');
+
+      const get = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assert.equal(get.statusCode, 200, get.body);
+      const content = get.json().data as { text: null; html: null };
+      assert.equal(content.text, null);
+      assert.equal(content.html, null);
+
+      const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: Buffer.from('x').toString('base64'),
+      });
+      assert.equal(put.statusCode, 422, put.body);
+      assert.equal(readFileSync(filePath).toString(), '%PDF-1.4', 'файл не тронут');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('отсутствующий файл внутри каталога — 422, как прежде', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'Пропавший');
+      mkdirSync(attachmentsDir(ctx), { recursive: true });
+      const filePath = join(attachmentsDir(ctx), 'gone.md');
+      writeFileSync(filePath, 'временный');
+      const { id } = await createFileAttachment(ctx, thoughtId, filePath);
+      rmSync(filePath);
+
+      const get = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assert.equal(get.statusCode, 422, get.body);
+      assert.equal(errorBody(get).code, 'VALIDATION_ERROR');
+      assert.equal(errorBody(get).details?.['field'], 'file_path');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('файл больше потолка не хешируется: content_hash = null, reused = false', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtA = await createThought(ctx, 'A');
+      const thoughtB = await createThought(ctx, 'B');
+      const bigBytes = Buffer.alloc(ATTACHMENT_FILE_MAX_BYTES + 1, 7);
+
+      // Внешний файл сверх потолка: при выключенной настройке не читается вовсе.
+      const extBig = join(externalDir(ctx), 'big-external.bin');
+      writeFileSync(extBig, bigBytes);
+      const ext = await createFileAttachment(ctx, thoughtA, extBig, 'application/octet-stream');
+      assert.equal(ext.hash, null, 'внешний файл хеша не имеет');
+
+      // Внутри каталога действует тот же потолок.
+      mkdirSync(attachmentsDir(ctx), { recursive: true });
+      const innerBig = join(attachmentsDir(ctx), 'big-inner.bin');
+      writeFileSync(innerBig, bigBytes);
+      const inner = await createFileAttachment(ctx, thoughtA, innerBig, 'application/octet-stream');
+      assert.equal(inner.hash, null, 'файл внутри каталога больше потолка хеша не имеет');
+
+      // Повторная привязка того же большого файла — не переиспользование.
+      const repeat = await api(ctx, 'POST', `/thoughts/${thoughtB}/attachments`, {
+        kind: 'file',
+        file_path: innerBig,
+        mime_type: 'application/octet-stream',
+        title: 'big again',
+      });
+      assert.equal(repeat.statusCode, 201, repeat.body);
+      const repeatId = (repeat.json().data as { id: string }).id;
+      assert.notEqual(repeatId, inner.id, 'переиспользования нет');
+
+      // Контроль: файл ровно на потолке — читается и хешируется.
+      const atLimit = join(attachmentsDir(ctx), 'at-limit.bin');
+      writeFileSync(atLimit, Buffer.alloc(ATTACHMENT_FILE_MAX_BYTES, 1));
+      const exact = await createFileAttachment(ctx, thoughtA, atLimit, 'application/octet-stream');
+      assert.notEqual(exact.hash, null, 'ровно потолок — хеш есть');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
+  it('junction из каталога вложений наружу не проходит (реальный путь снаружи)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      const thoughtId = await createThought(ctx, 'Junction');
+      const targetDir = join(externalDir(ctx), 'junction-target');
+      mkdirSync(targetDir, { recursive: true });
+      const secretPath = join(targetDir, 'secret.md');
+      writeFileSync(secretPath, 'junction secret');
+      mkdirSync(attachmentsDir(ctx), { recursive: true });
+      const linkPath = join(attachmentsDir(ctx), 'escape');
+      if (!existsSync(linkPath)) {
+        symlinkSync(targetDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+      }
+      const viaLink = join(linkPath, 'secret.md');
+      const { id } = await createFileAttachment(ctx, thoughtId, viaLink);
+
+      const get = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assertNotServerStored(get);
+      const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: Buffer.from('переписано через ссылку').toString('base64'),
+      });
+      assertNotServerStored(put);
+      assert.equal(readFileSync(secretPath, 'utf8'), 'junction secret', 'файл наружу не тронут');
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+});
+
+describe('граница файлов вложений: внешние пути включены настройкой', { skip }, () => {
+  it('при allowExternalPaths внешний путь снова читается и пишется (локальный drag&drop)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      configureAttachmentPaths({ allowExternalPaths: true });
+      const thoughtId = await createThought(ctx, 'Внешний разрешён');
+      const filePath = join(externalDir(ctx), 'allowed.md');
+      writeFileSync(filePath, '# разрешено\n');
+      const { id, hash } = await createFileAttachment(ctx, thoughtId, filePath);
+      assert.notEqual(hash, null, 'при включённой настройке внешний файл хешируется');
+
+      const get = await api(ctx, 'GET', `/attachments/${id}/content`);
+      assert.equal(get.statusCode, 200, get.body);
+      assert.match((get.json().data as { text: string }).text, /разрешено/);
+
+      const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: Buffer.from('# правка\n', 'utf8').toString('base64'),
+      });
+      assert.equal(put.statusCode, 200, put.body);
+      assert.equal(readFileSync(filePath, 'utf8'), '# правка\n');
+
+      // Потолок хеша действует и при включённой настройке.
+      const bigPath = join(externalDir(ctx), 'allowed-big.bin');
+      writeFileSync(bigPath, Buffer.alloc(ATTACHMENT_FILE_MAX_BYTES + 1, 3));
+      const big = await createFileAttachment(ctx, thoughtId, bigPath, 'application/octet-stream');
+      assert.equal(big.hash, null, 'файл больше потолка без хеша и при включённой настройке');
+    } finally {
+      configureAttachmentPaths();
+      await closeRestContext(ctx);
+    }
+  });
+});

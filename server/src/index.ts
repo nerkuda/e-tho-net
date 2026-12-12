@@ -22,6 +22,7 @@ import {
 } from './db/wal-checkpoint.js';
 import { sweepCommentHtml } from './domain/markdown-sweep.js';
 import { sweepTaskProjection } from './domain/task-projection.js';
+import { configureAttachmentPaths } from './domain/attachment-service.js';
 import { createServer } from './http/server.js';
 import { logger } from './logger.js';
 import { handleMcpNodeRequest } from './mcp/http.js';
@@ -78,6 +79,19 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
         idleEvictionMs: writePool.idleEvictionMs,
       },
       'Write pool configured',
+    );
+  }
+
+  // Граница серверного хранения файлов вложений (ошибка 079163d8, решение
+  // пользователя 12.12.2026): сервер читает, пишет и хеширует файл вложения
+  // только внутри каталога вложений сети; внешние пути (перетаскивание файла
+  // в настольном клиенте) обслуживаются лишь явно включённой настройкой.
+  // По умолчанию выключена — её включает администратор локальной установки.
+  configureAttachmentPaths({ allowExternalPaths: config.allowExternalAttachmentPaths });
+  if (config.allowExternalAttachmentPaths) {
+    logger.warn(
+      'External attachment paths are allowed (ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS): ' +
+        'the server reads and writes files outside the network attachments directory',
     );
   }
 
