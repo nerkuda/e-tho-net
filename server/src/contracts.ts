@@ -353,31 +353,98 @@ function unionOptionsOf(schema: z.ZodType | undefined): z.ZodType[] | undefined 
   return undefined;
 }
 
+/** Относительный путь ветви, на котором она провалила литерал. Пустой путь —
+ *  провал самого значения union, дискриминатором он не является. */
+function literalPathKey(issue: ZodIssueLike): string | undefined {
+  if (issue.code !== 'invalid_value') return undefined;
+  const path = issuePathOf(issue);
+  return path.length === 0 ? undefined : path.map(String).join('.');
+}
+
+/**
+ * Ветвь union, чей литерал дискриминатора совпал с входом (ошибка bda0be1a):
+ * при равной глубине провала сообщение первой ветви может называть литерал,
+ * который на самом деле допустим (`source: { kind: 'etnx_base64' }` без
+ * `content_base64` давал `Invalid source.kind.`, хотя `kind` — верный).
+ * Совпадение видно по issue: совпавшая ветвь на общем литеральном пути issue
+ * не даёт, а остальные падают там с `invalid_value`. Путь считается
+ * дискриминатором, только если литерал объявлен минимум в двух ветвях-кандидатах
+ * (по схемам): одиночный литерал одной ветви — не дискриминатор. Совпало
+ * несколько ветвей или путей — выбор неоднозначен, поведение прежнее.
+ */
+function literalMatchedBranch(
+  candidates: Array<{ index: number; issue: ZodIssueLike }>,
+  branches: Array<Array<ZodIssueLike>>,
+  options: z.ZodType[],
+): number | undefined {
+  const literalPaths = new Map<string, Array<string | number>>();
+  for (const candidate of candidates) {
+    for (const issue of branches[candidate.index] ?? []) {
+      const key = literalPathKey(issue);
+      if (key !== undefined && !literalPaths.has(key)) {
+        literalPaths.set(key, issuePathOf(issue));
+      }
+    }
+  }
+  let matched: number | undefined;
+  for (const [key, path] of literalPaths) {
+    let declaresLiteral = 0;
+    for (const candidate of candidates) {
+      const option = options[candidate.index];
+      if (option === undefined) continue;
+      const at = schemaAtPath(option, path);
+      if (at instanceof z.ZodLiteral || at instanceof z.ZodEnum) declaresLiteral += 1;
+    }
+    if (declaresLiteral < 2) continue;
+    const failed = candidates.filter((candidate) =>
+      (branches[candidate.index] ?? []).some((issue) => literalPathKey(issue) === key),
+    );
+    // Литерал не совпал ни с одной ветвью (нет значения/неизвестное значение) —
+    // прежнее поведение: сообщение по первой ветви с перечнем `allowed`.
+    if (failed.length === candidates.length) continue;
+    const survived = candidates.filter((candidate) => !failed.includes(candidate));
+    if (survived.length !== 1) return undefined;
+    if (matched !== undefined && matched !== survived[0]!.index) return undefined;
+    matched = survived[0]!.index;
+  }
+  return matched;
+}
+
 /**
  * Ветвь union, по которой строится сообщение: первый issue САМОЙ ГЛУБОКОЙ
  * ветви. В zod 4 пути issue ветвей относительны значению union, поэтому ветвь,
  * прошедшая глубже, даёт более точный адрес и сообщение (`synonyms: [1]` —
  * ветвь массива с путём `0`, а не ветвь строки с пустым путём). При равной
- * глубине — первая ветвь (поведение прежних версий).
+ * глубине побеждает ветвь, чей литерал дискриминатора совпал с входом
+ * (ошибка bda0be1a); неоднозначно — первая ветвь (поведение прежних версий).
  */
 function unionBranchIssue(
   issue: ZodIssueLike,
+  options?: z.ZodType[],
 ): { issue: ZodIssueLike; index: number } | undefined {
-  let best: ZodIssueLike | undefined;
-  let bestIndex = -1;
-  let bestDepth = -1;
   const branches = issue.errors ?? [];
+  const candidates: Array<{ index: number; issue: ZodIssueLike }> = [];
+  let bestDepth = -1;
   for (let index = 0; index < branches.length; index += 1) {
     const first = branches[index]?.[0];
     if (first === undefined) continue;
     const depth = issuePathOf(first).length;
     if (depth > bestDepth) {
-      best = first;
-      bestIndex = index;
+      candidates.length = 0;
       bestDepth = depth;
     }
+    if (depth === bestDepth) candidates.push({ index, issue: first });
   }
-  return best === undefined ? undefined : { issue: best, index: bestIndex };
+  const first = candidates[0];
+  if (first === undefined) return undefined;
+  let picked = first;
+  if (candidates.length > 1 && options !== undefined) {
+    const matched = literalMatchedBranch(candidates, branches, options);
+    const candidate =
+      matched === undefined ? undefined : candidates.find((item) => item.index === matched);
+    if (candidate !== undefined) picked = candidate;
+  }
+  return { issue: picked.issue, index: picked.index };
 }
 
 /** Форма одного значения по issue ветви (`a string`, `a number`, …). */
@@ -608,11 +675,13 @@ function firstIssue(error: z.ZodError, schema?: z.ZodType): ZodIssueLike {
   let unionValue = false;
   let cursor: z.ZodType | undefined = schema;
   while (issue !== undefined && issue.code === 'invalid_union') {
-    const picked = unionBranchIssue(issue);
-    if (picked === undefined) break;
     const unionSchema =
       cursor === undefined ? undefined : schemaAtPath(cursor, issuePathOf(issue));
     const options = unionOptionsOf(unionSchema);
+    // Схемы ветвей нужны выбору ветви при равной глубине (ошибка bda0be1a):
+    // литерал дискриминатора резолвится в ветвях по общему относительному пути.
+    const picked = unionBranchIssue(issue, options);
+    if (picked === undefined) break;
     prefix = [...prefix, ...issuePathOf(issue)];
     unionForms = unionFormsOf(issue, options) ?? unionForms;
     unionAllowed = unionAllowedOf(issue, picked.issue, options) ?? unionAllowed;

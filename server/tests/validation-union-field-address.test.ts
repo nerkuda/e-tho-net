@@ -294,6 +294,64 @@ describe('адрес отказа union-поля: полный путь в detai
     }
   });
 
+  it('etn.import.dry_run/subgraph: литерал kind совпал со второй ветвью — адрес её поля (bda0be1a)', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      // `kind: 'etnx_base64'` допустим для второй ветви: её литерал совпал,
+      // и отказ обязан адресовать недостающее поле этой ветви, а не литерал,
+      // который совпал с другой ветвью.
+      const missing = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId, source: { kind: 'etnx_base64' } },
+      });
+      assert.equal(missing.isError, true);
+      const missingRejection = mcpRejection(toolText(missing));
+      assert.equal(missingRejection.message, 'source.content_base64 is required.');
+      assert.deepEqual(missingRejection.details, { field: 'source.content_base64' });
+
+      // Вторая операция с той же схемой — паритет.
+      const subgraph = await handle.client.callTool({
+        name: 'etn.import.subgraph',
+        arguments: {
+          network_id: ctx.networkId,
+          source: { kind: 'etnx_base64' },
+          confirm: true,
+        },
+      });
+      assert.equal(subgraph.isError, true);
+      assert.deepEqual(mcpRejection(toolText(subgraph)).details, {
+        field: 'source.content_base64',
+      });
+
+      // Неверный тип поля совпавшей ветви — тоже фактическая причина провала.
+      const wrongType = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: {
+          network_id: ctx.networkId,
+          source: { kind: 'etnx_base64', content_base64: 5 },
+        },
+      });
+      assert.equal(wrongType.isError, true);
+      const wrongTypeRejection = mcpRejection(toolText(wrongType));
+      assert.equal(wrongTypeRejection.message, 'source.content_base64 must be a string.');
+      assert.deepEqual(wrongTypeRejection.details, { field: 'source.content_base64' });
+
+      // Литерал первой ветви совпал — адрес её поля прежний.
+      const file = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId, source: { kind: 'etnx_file' } },
+      });
+      assert.equal(file.isError, true);
+      const fileRejection = mcpRejection(toolText(file));
+      assert.equal(fileRejection.message, 'source.path is required.');
+      assert.deepEqual(fileRejection.details, { field: 'source.path' });
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('union литералов: allowed — значения всех ветвей, без дублей (схема-пример)', () => {
     const contract = defineContract(
       'probe:union-literals',
