@@ -44,14 +44,19 @@
  * **Самопроверка.** Логика — чистые функции `findViolations`,
  * `caseLineViolations`, `registryViolations`, `pluralValues`,
  * `pluralScanViolations`; фикстуры «должно краснить» и «должно быть чисто» —
- * таблицами. Линии включения (позитивы, негативы, реестр локалей) держатся
- * двумя сторонами: каждая строка линии обязана иметь кейс, каждый кейс —
- * строку линии; пустая линия — красный тест, её пустую ветку держит фикстура
- * «пустая линия без кейсов». Сами таблицы фикстур удержаны линией
- * `FIXTURE_LINE_BASELINE`. Снятие правила, позитива, негатива, записи реестра
- * или строки любой таблицы фикстур краснит прогон. Граница: одновременное
- * удаление строки линии и строки данных неотличимо от «так и было» — обе
- * стороны данные одного файла (стандарт f36a5207).
+ * таблицами. Каждая проверочная ветка удержана фикстурой, которая краснеет
+ * именно на ней, а не на второй стороне сверки: пустые линии — «пустая линия
+ * без кейсов» и «пустой реестр без файлов»; обе стороны сверки линий и
+ * реестра; дубль реестра; предикат плюральной формы — «каталог без формы»;
+ * проверки формы данных `pluralValues` — кейсы невалидного входа. Линии
+ * включения (позитивы, негативы, реестр локалей) держатся двумя сторонами:
+ * каждая строка линии обязана иметь кейс, каждый кейс — строку линии;
+ * пустая линия — красный тест. Сами таблицы фикстур удержаны линией
+ * `FIXTURE_LINE_BASELINE`. Снятие правила, позитива, негатива, записи
+ * реестра, строки любой таблицы фикстур, отключение или ослабление любой
+ * проверочной ветки краснит прогон. Граница: одновременное удаление строки
+ * линии и строки данных неотличимо от «так и было» — обе стороны данные
+ * одного файла (стандарт f36a5207).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -337,6 +342,10 @@ interface RegistryFixtureCase {
 /** Фикстуры `registryViolations`: пустота, обе стороны сверки и дубль. */
 const REGISTRY_FIXTURES: readonly RegistryFixtureCase[] = [
   { name: 'empty-registry', expected: 'red', registry: [], files: ['ru'] },
+  // Пустой реестр БЕЗ файлов: держит пустую ветку помощника. С непустым
+  // `files` (кейс выше) пустота краснеет и за счёт второй стороны сверки,
+  // поэтому отключение пустой ветки оставалось зелёным (круг 3, 7b37c14b).
+  { name: 'empty-registry-no-files', expected: 'red', registry: [], files: [] },
   {
     name: 'file-without-registry-entry',
     expected: 'red',
@@ -363,21 +372,63 @@ const REGISTRY_FIXTURES: readonly RegistryFixtureCase[] = [
   },
 ];
 
-/** Фикстурный кейс самопроверки плюральных форм: формы, ожидаемые правила и имя. */
+/**
+ * Фикстурный кейс самопроверки плюральных форм: вход (в том числе заведомо
+ * неверный по форме), ожидаемый итог (правила или текст ошибки формы) и имя.
+ */
 type PluralFixtureCase = readonly [
-  plurals: Record<string, Record<string, string>>,
-  rules: readonly string[],
+  plurals: unknown,
+  expected: readonly string[],
   name: string,
 ];
 
+/** Ожидаемый текст ошибки формы данных `pluralValues` для фикстуры. */
+function shapeMessage(name: string, text: string): string {
+  return `shape: фикстура «${name}»: ${text}`;
+}
+
 /**
  * Фикстуры `pluralValues`: форма плюрализации с артефактом обязана ловиться
- * теми же правилами, штатная форма — оставаться чистой.
+ * теми же правилами, штатная форма — оставаться чистой. Невалидный вход —
+ * тоже красный кейс с ожидаемым текстом проверки формы: снятие assert'а даёт
+ * другой текст (падение ниже по коду) или пустой результат, поэтому кейс
+ * краснеет (класс «вырожденная фикстура», круг 4 верификации 7b37c14b).
  */
 const PLURAL_FIXTURES: readonly PluralFixtureCase[] = [
   [{ 'zzz.probe.plural': { other: '规范 deadbeef' } }, ['artifact-reference'], 'plural-form-artifact-zh'],
   [{ 'zzz.probe.plural': { one: 'одна ошибка', other: 'несколько ошибок' } }, [], 'plural-form-clean-ru'],
+  [
+    null,
+    [shapeMessage('plural-form-not-object', 'ожидался объект форм плюрализации (соглашение <код>Plurals)')],
+    'plural-form-not-object',
+  ],
+  [
+    { 'zzz.probe.plural': null },
+    [shapeMessage('plural-form-forms-not-object', 'формы ключа «zzz.probe.plural» — не объект')],
+    'plural-form-forms-not-object',
+  ],
+  [
+    { 'zzz.probe.plural': { other: 42 } },
+    [shapeMessage('plural-form-text-not-string', 'форма «zzz.probe.plural[other]» — не строка')],
+    'plural-form-text-not-string',
+  ],
 ];
+
+/**
+ * Итог фикстуры `pluralValues`: найденные правила или текст ошибки формы
+ * (`shape: ...`). Для `assert.equal` берётся первая строка сообщения — сам
+ * текст проверки без хвоста Node («'number' !== 'string'»).
+ */
+function pluralFixtureProblems(plurals: unknown, name: string): string[] {
+  try {
+    return pluralValues(plurals, `фикстура «${name}»`).flatMap(([, value]) =>
+      findViolations(value),
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [`shape: ${message.split('\n')[0]}`];
+  }
+}
 
 /** Фикстурный кейс сверки плюральных форм: значения, ожидаемый вердикт и имя. */
 type ScanFixtureCase = readonly [
@@ -393,13 +444,19 @@ type ScanFixtureCase = readonly [
  */
 const SCAN_FIXTURES: readonly ScanFixtureCase[] = [
   [[], 'red', 'plural-scan-missing'],
+  // Каталог без единой плюральной формы: держит предикат `PLURAL_KEY.test`.
+  // С пустым списком (кейс выше) «форм нет» неотличимо от «значений нет»,
+  // поэтому ослабление предиката до `values.length > 0` оставалось зелёным
+  // (круг 3, 7b37c14b).
+  [[['k', 'текст']], 'red', 'plural-scan-catalog-only'],
   [[['k', 'текст'], ['k[other]', 'тексты']], 'clean', 'plural-scan-present'],
 ];
 
 /**
  * Линия фикстурных кейсов всех таблиц (`LINE_FIXTURES`, `REGISTRY_FIXTURES`,
- * `PLURAL_FIXTURES`): снятие любого фикстурного кейса краснит тест. Сверка
- * по образцу `guard-scenario-language-lookup` (`FIXTURE_LINE_BASELINE`).
+ * `PLURAL_FIXTURES`, `SCAN_FIXTURES`): снятие любого фикстурного кейса краснит
+ * тест. Сверка по образцу `guard-scenario-language-lookup`
+ * (`FIXTURE_LINE_BASELINE`).
  */
 const FIXTURE_LINE_BASELINE: readonly string[] = [
   'empty-line',
@@ -408,13 +465,18 @@ const FIXTURE_LINE_BASELINE: readonly string[] = [
   'case-outside-line',
   'line-matches-cases',
   'empty-registry',
+  'empty-registry-no-files',
   'file-without-registry-entry',
   'registry-entry-without-file',
   'duplicate-registry-entry',
   'registry-matches-files',
   'plural-form-artifact-zh',
   'plural-form-clean-ru',
+  'plural-form-not-object',
+  'plural-form-forms-not-object',
+  'plural-form-text-not-string',
   'plural-scan-missing',
+  'plural-scan-catalog-only',
   'plural-scan-present',
 ];
 
@@ -562,11 +624,9 @@ describe('сторож: тексты локалей без проектных а
     }
   });
 
-  it('фикстуры плюральных форм: артефакт в форме красный, штатная форма чиста', () => {
+  it('фикстуры плюральных форм: артефакт красный, штатная форма чиста, невалидная — ошибка формы', () => {
     for (const [plurals, expected, name] of PLURAL_FIXTURES) {
-      const caught = pluralValues(plurals, `фикстура «${name}»`).flatMap(([, value]) =>
-        findViolations(value),
-      );
+      const caught = pluralFixtureProblems(plurals, name);
       assert.deepEqual(
         caught,
         [...expected],
