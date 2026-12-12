@@ -3152,7 +3152,7 @@ export const zh = {
     '章节节点类型决定网络结构（通过 `etn.networks.structure` 读取）。所选类型的所有有效想法都会成为章节。在移除引用之前，无法删除此处选择的类型。',
   'settings.label.uzlovoyTypeRazdela': '章节节点类型',
   'settings.typeInstructionAgentsZadaetKakieThought':
-    '代理指令类型决定 `etn.instructions` 展示哪些想法（ADR 717f04df）。未选择时，展示返回空列表。此处选择的类型与节点类型一样受删除保护。',
+    '代理指令类型决定 `etn.instructions` 展示哪些想法。未选择时，展示返回空列表。此处选择的类型与节点类型一样受删除保护。',
   'settings.label.typeInstructionAgents': '代理指令类型',
   'settings.vidimost': '可见性',
   'settings.commonSettingAllVashihKlientovNetwork': '此网络中所有客户端的通用设置。',

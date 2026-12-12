@@ -4648,7 +4648,7 @@ export const en = {
     'The section root type defines the network structure (read via `etn.networks.structure`). All active thoughts of the selected type become sections. The type selected here cannot be deleted until the reference is removed.',
   'settings.label.uzlovoyTypeRazdela': 'Section root type',
   'settings.typeInstructionAgentsZadaetKakieThought':
-    'The agent instruction type defines which thoughts are served by `etn.instructions` (ADR 717f04df). Without a selection, the showcase returns an empty list. The type selected here is protected from deletion just like the root type.',
+    'The agent instruction type defines which thoughts are served by `etn.instructions`. Without a selection, the showcase returns an empty list. The type selected here is protected from deletion just like the root type.',
   'settings.label.typeInstructionAgents': 'Agent instruction type',
   'settings.vidimost': 'Visibility',
   'settings.commonSettingAllVashihKlientovNetwork':
