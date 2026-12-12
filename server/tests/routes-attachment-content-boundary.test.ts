@@ -17,6 +17,12 @@
  * больше потолка — без хеша; junction из каталога наружу не проходит; при
  * включённой настройке внешний путь снова читается и пишется.
  *
+ * Остаток класса 079163d8 (ошибка 378341fd): потоковая выдача
+ * `GET …/attachments/raw?path=` обязана идти по РЕАЛЬНОМУ пути внутри каталога
+ * вложений. Junction наружу не расширяет поток ни при выключенной, ни при
+ * включённой настройке внешних путей: настройка разрешает только содержимое
+ * (`/content`), но не бинарный поток.
+ *
  * Пропускается, когда нативная сборка `better-sqlite3` недоступна.
  */
 
@@ -365,6 +371,20 @@ describe('граница файлов вложений: внешний путь 
       });
       assertNotServerStored(put);
       assert.equal(readFileSync(secretPath, 'utf8'), 'junction secret', 'файл наружу не тронут');
+
+      // Потоковая выдача идёт по реальному пути: путь через junction наружу —
+      // 404 по контракту raw и без байтов внешнего файла (378341fd).
+      const raw = await api(
+        ctx,
+        'GET',
+        `/attachments/raw?path=${encodeURIComponent(viaLink)}`,
+      );
+      assert.equal(raw.statusCode, 404, raw.body);
+      const rawError = errorBody(raw);
+      assert.equal(rawError.code, 'NOT_FOUND');
+      assert.equal(rawError.details?.['field'], 'path');
+      assert.ok(!raw.body.includes('junction secret'), 'байты внешнего файла не отданы');
+      assert.ok(!raw.body.includes(viaLink), 'ответ не раскрывает значение пути');
     } finally {
       await closeRestContext(ctx);
     }
@@ -401,6 +421,20 @@ describe('граница файлов вложений: внешние пути 
       });
       assert.equal(put.statusCode, 200, put.body);
       assert.equal(readFileSync(filePath, 'utf8'), '# правка\n');
+
+      // Настройка не расширяет потоковую выдачу: raw внешнего пути — 404 без
+      // байтов и без значения пути (378341fd).
+      const raw = await api(
+        ctx,
+        'GET',
+        `/attachments/raw?path=${encodeURIComponent(filePath)}`,
+      );
+      assert.equal(raw.statusCode, 404, raw.body);
+      const rawError = errorBody(raw);
+      assert.equal(rawError.code, 'NOT_FOUND');
+      assert.equal(rawError.details?.['field'], 'path');
+      assert.ok(!raw.body.includes('# правка'), 'содержимое внешнего файла не отдано');
+      assert.ok(!raw.body.includes(filePath), 'ответ не раскрывает значение пути');
 
       // Тот же внешний путь другому владельцу — новая строка (reused = false):
       // хеша нет и при включённой настройке, дедупликации нет.

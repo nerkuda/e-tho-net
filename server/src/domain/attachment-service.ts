@@ -270,51 +270,92 @@ function realPathWithinDir(realDir: string, realTarget: string): boolean {
 }
 
 /**
- * Файл вложения считается серверным, когда его РЕАЛЬНЫЙ путь лежит внутри
- * каталога вложений сети: сравниваются реальные пути
- * (`<dirname(ndb.dbPath)>/attachments`), поэтому символьные ссылки и junction
- * раскрываются.
+ * РЕАЛЬНЫЙ путь файла внутри реального каталога `dir` либо `null`.
  *
- * Экспортируется как единый помощник границы для задачи 0ba37e4d (маршруты
- * обмена по токену действия и выдача токена): сигнатура `(ndb, filePath)`
- * пригодна в обеих точках — маршруты открывают `ndb` сети, выдача токена
- * тоже. Возвращает `false`, когда путь относительный, каталог или файл не
- * существует и когда реальный путь файла выходит из каталога (в том числе
- * через ссылку из каталога наружу).
+ * ЕДИНСТВЕННАЯ реализация правила границы серверного каталога (ошибки
+ * 079163d8 и 378341fd): каталог и цель раскрываются `realpathSync.native`,
+ * поэтому символьные ссылки и junction раскрываются — ссылка из каталога
+ * наружу даёт `null`. `null` также для относительного пути, несуществующего
+ * каталога/файла и пути вне каталога. Сравнение — {@link realPathWithinDir}
+ * (на Windows без учёта регистра).
+ *
+ * Экспортируется для вызывающих, которым нужен сам путь для чтения, записи,
+ * удаления или копирования: raw-поток, raw/удаление по `ndb`
+ * ({@link resolveServerStoredAttachmentPath}), межсетевое копирование и
+ * экспорт (`joinWithinDir`, `storedAttachmentPath`). Не дублировать сравнение
+ * реальных путей в других местах — все границы идут через этот помощник.
  */
-export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): boolean {
-  if (!path.isAbsolute(filePath)) return false;
-  const storedDir = path.join(path.dirname(ndb.dbPath), 'attachments');
+export function resolveStoredAttachmentPathInside(dir: string, filePath: string): string | null {
+  if (!path.isAbsolute(filePath)) return null;
   let realDir: string;
   let realFile: string;
   try {
-    realDir = realpathSync.native(storedDir);
+    realDir = realpathSync.native(dir);
     realFile = realpathSync.native(filePath);
   } catch {
-    return false;
+    return null;
   }
-  return realPathWithinDir(realDir, realFile);
+  return realPathWithinDir(realDir, realFile) ? realFile : null;
 }
 
 /**
- * Реальный родительский каталог пути лежит внутри каталога вложений сети.
- * Нужен для ОТСУТСТВУЮЩЕГО файла: сам файл разрешить через `realpath` нельзя,
- * но место серверное — чтение завершится прежним `422` («файл не читается»),
- * а не `404` («путь не серверный»). Родитель разрешается через `realpath`,
- * поэтому ссылка (junction/симлинк) из каталога наружу сюда не проходит.
+ * РЕАЛЬНЫЙ путь серверного файла вложения либо `null`: путь целиком внутри
+ * каталога вложений сети (`<dirname(ndb.dbPath)>/attachments`). Каталожный
+ * вариант единого правила — {@link resolveStoredAttachmentPathInside}.
  */
-function isPathParentInsideStoredDir(ndb: NetworkDb, filePath: string): boolean {
+export function resolveServerStoredAttachmentPath(
+  ndb: NetworkDb,
+  filePath: string,
+): string | null {
+  return resolveStoredAttachmentPathInside(
+    path.join(path.dirname(ndb.dbPath), 'attachments'),
+    filePath,
+  );
+}
+
+/**
+ * Файл вложения считается серверным, когда его РЕАЛЬНЫЙ путь лежит внутри
+ * каталога вложений сети (см. {@link resolveServerStoredAttachmentPath}).
+ * Возвращает `false`, когда путь относительный, каталог или файл не
+ * существует и когда реальный путь файла выходит из каталога (в том числе
+ * через ссылку из каталога наружу).
+ *
+ * Экспортируется как единый помощник границы для задачи 0ba37e4d (маршруты
+ * обмена по токену действия и выдача токена): сигнатура `(ndb, filePath)`
+ * пригодна в обеих точках.
+ */
+export function isServerStoredAttachmentPath(ndb: NetworkDb, filePath: string): boolean {
+  return resolveServerStoredAttachmentPath(ndb, filePath) !== null;
+}
+
+/**
+ * Реальный родительский каталог `filePath` лежит внутри реального `dir`.
+ * Ответ на вопрос для ОТСУТСТВУЮЩЕГО файла: сам файл разрешить через
+ * `realpath` нельзя, но место серверное — прежний `422` («файл не читается»)
+ * или предупреждение `file_missing`, а не «путь не серверный». Родитель
+ * раскрывается через `realpath`, поэтому ссылка (junction/симлинк) из каталога
+ * наружу сюда не проходит. Экспортируется для экспорта публикации (там нет
+ * `ndb`-контекста в помощнике `storedAttachmentPath`).
+ */
+export function isPathParentInsideDir(dir: string, filePath: string): boolean {
   if (!path.isAbsolute(filePath)) return false;
-  const storedDir = path.join(path.dirname(ndb.dbPath), 'attachments');
   let realDir: string;
   let realParent: string;
   try {
-    realDir = realpathSync.native(storedDir);
+    realDir = realpathSync.native(dir);
     realParent = realpathSync.native(path.dirname(filePath));
   } catch {
     return false;
   }
   return realPathWithinDir(realDir, realParent);
+}
+
+/**
+ * Реальный родительский каталог пути лежит внутри каталога вложений сети.
+ * Каталожный вариант — {@link isPathParentInsideDir}.
+ */
+function isPathParentInsideStoredDir(ndb: NetworkDb, filePath: string): boolean {
+  return isPathParentInsideDir(path.join(path.dirname(ndb.dbPath), 'attachments'), filePath);
 }
 
 /**
@@ -1373,21 +1414,39 @@ export class AttachmentFileCopier {
   }
 
   /**
-   * Путь для копии вложения. Файл из каталога сети-источника ставится в
-   * очередь на копирование и получает уникальное имя в целевой сети; всё
-   * прочее (клиентский локальный путь, отсутствующий файл) возвращается как
-   * есть.
+   * Путь для копии вложения. Копируется только РЕАЛЬНЫЙ файл внутри каталога
+   * вложений источника (единое правило {@link resolveStoredAttachmentPathInside}):
+   * ссылка или junction из каталога наружу раскрывается и не выносит внешний
+   * файл в сеть-получатель (ошибка 378341fd). Файл из каталога источника
+   * ставится в очередь на копирование и получает уникальное имя в целевой
+   * сети; всё прочее (клиентский локальный путь, отсутствующий файл, ссылка
+   * наружу) возвращается как есть.
    */
   resolveFilePath(filePath: string): string {
     const resolvedSource = path.resolve(filePath);
     const resolvedSourceDir = path.resolve(this.sourceDir);
     const cached = this.copied.get(resolvedSource);
     if (cached !== undefined) return cached;
-    // Переносим только файлы, реально лежащие в каталоге вложений источника
-    // (та же граница безопасности, что у `getAttachmentRawByPath`): чужой
-    // путь не читаем, метаданные остаются как есть.
-    if (!resolvedSource.startsWith(resolvedSourceDir + path.sep)) return filePath;
-    if (!isResolvableFile(resolvedSource)) {
+    // Лексическая принадлежность каталогу — только для наблюдаемости (warn для
+    // ссылки/отсутствующего файла ВНУТРИ каталога); решение о копировании
+    // принимает realpath-помощник ниже.
+    const lexicallyInside =
+      resolvedSource === resolvedSourceDir ||
+      resolvedSource.startsWith(resolvedSourceDir + path.sep);
+    const realSource = resolveStoredAttachmentPathInside(this.sourceDir, resolvedSource);
+    if (realSource === null) {
+      // Ссылка наружу раскрылась за каталог либо файла в серверном месте нет:
+      // не копируем. Отказ наблюдаем тем же warn, что и «не найден»;
+      // клиентский внешний путь на сервере — штатно молча.
+      if (lexicallyInside) {
+        this.copied.set(resolvedSource, filePath);
+        this.warn?.("attachment: source file not found, the copy was not created", {
+          file_path: filePath,
+        });
+      }
+      return filePath;
+    }
+    if (!isResolvableFile(realSource)) {
       // Кэшируем и «не найден», чтобы один и тот же файл не сыпал warn'ами
       // при нескольких строках вложений.
       this.copied.set(resolvedSource, filePath);
@@ -1396,9 +1455,9 @@ export class AttachmentFileCopier {
       });
       return filePath;
     }
-    const dest = this.reserveName(path.basename(resolvedSource));
+    const dest = this.reserveName(path.basename(realSource));
     this.copied.set(resolvedSource, dest);
-    this.pending.push({ source: resolvedSource, dest });
+    this.pending.push({ source: realSource, dest });
     return dest;
   }
 
@@ -2210,9 +2269,11 @@ export function updateAttachment(
 
 /**
  * Best-effort removal of a server-stored upload: only `kind='file'` rows whose
- * `file_path` points **inside the network's `attachments/` directory** are
- * deleted from disk. Client-local paths (drag-and-drop of OS files keeps them
- * on the user's machine) are never touched.
+ * **real** `file_path` points inside the network's `attachments/` directory
+ * are deleted from disk (ошибка 378341fd: ссылка или junction из каталога
+ * наружу не должна удалять внешний файл — удаляется только разрешённый
+ * реальный путь). Client-local paths (drag-and-drop of OS files keeps them on
+ * the user's machine) are never touched.
  */
 export function removeStoredFile(
   ndb: NetworkDb,
@@ -2220,14 +2281,14 @@ export function removeStoredFile(
   filePath: string | null,
 ): void {
   if (kind !== 'file' || filePath === null) return;
-  const storedDir = path.resolve(path.dirname(ndb.dbPath), 'attachments');
-  const resolved = path.resolve(filePath);
-  if (resolved.startsWith(storedDir + path.sep) && existsSync(resolved)) {
-    try {
-      rmSync(resolved);
-    } catch {
-      // File cleanup is best-effort; callers delete the row regardless.
-    }
+  // Вход резолвится как прежде (in-memory сеть хранит путь относительно CWD);
+  // границу решает реальный путь, а не строка.
+  const real = resolveServerStoredAttachmentPath(ndb, path.resolve(filePath));
+  if (real === null) return;
+  try {
+    rmSync(real);
+  } catch {
+    // File cleanup is best-effort; callers delete the row regardless.
   }
 }
 
@@ -2424,19 +2485,29 @@ export interface AttachmentRawFile {
  * Resolve a server-stored attachment file by its absolute `file_path` (the
  * path the `etnimg:` scheme of a remote client resolves to) for streaming.
  *
- * Only files stored **inside the network's `attachments/` directory** (uploads
- * of `POST …/attachments/file`, the same rule as {@link removeStoredFile}) are
- * served: a `file_path` pointing elsewhere belongs to some client's local disk
- * and must not be exposed through the API.
+ * Only files whose **real** path lies inside the network's `attachments/`
+ * directory are served (ошибка 378341fd, остаток границы 079163d8): the path
+ * resolves through {@link resolveServerStoredAttachmentPath}, so a symlink or
+ * junction inside the directory leading outside is refused, and the stream
+ * reads the resolved REAL path, not the original link. The
+ * `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` setting never widens the stream: it
+ * permits content reads/writes only, raw bytes are always server-stored.
  *
- * Throws `NOT_FOUND` (404) when no `kind='file'` attachment resolves to the
- * path, the path is outside the stored-files directory or the backing file is
- * missing; `VALIDATION_ERROR` (422) when its size cannot be read.
+ * Throws `NOT_FOUND` (404) when the path is relative, outside the
+ * stored-files directory (including via a link) or no `kind='file'`
+ * attachment resolves to the path; `VALIDATION_ERROR` (422) when the backing
+ * file is missing or its size cannot be read — the missing file inside the
+ * directory keeps the existing `422` contract.
  */
 export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): AttachmentRawFile {
   const resolved = path.resolve(filePath);
-  const storedDir = path.resolve(path.dirname(ndb.dbPath), 'attachments');
-  if (!resolved.startsWith(storedDir + path.sep)) {
+  // Не серверное место (относительный путь, внешний путь, ссылка наружу) —
+  // 404 ДО запроса к БД. Отсутствующий файл ВНУТРИ каталога — по-прежнему
+  // серверное место: сверка со строкой вложения и прежний 422 ниже.
+  const real = resolveServerStoredAttachmentPath(ndb, filePath);
+  const missingInServerPlace =
+    real === null && !existsSync(filePath) && isPathParentInsideStoredDir(ndb, filePath);
+  if (real === null && !missingInServerPlace) {
     throw new EtnError('NOT_FOUND', "the attachment file was not found", { field: 'path' });
   }
   const rows = ndb
@@ -2446,9 +2517,14 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
   if (row === undefined) {
     throw new EtnError('NOT_FOUND', "the attachment file was not found", { field: 'path' });
   }
+  if (real === null) {
+    throw new EtnError('VALIDATION_ERROR', "the attachment file is not readable", {
+      field: 'path',
+    });
+  }
   let size: number;
   try {
-    size = statSync(resolved).size;
+    size = statSync(real).size;
   } catch {
     throw new EtnError('VALIDATION_ERROR', "the attachment file is not readable", {
       field: 'path',
@@ -2457,7 +2533,7 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
   return {
     mime_type: row.mime_type ?? 'application/octet-stream',
     filename: path.basename(resolved),
-    filePath: resolved,
+    filePath: real,
     size,
   };
 }

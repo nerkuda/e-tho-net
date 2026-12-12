@@ -1,17 +1,29 @@
 /**
- * Сторож: content-функции вложений и хеш обязаны проходить через единый
- * помощник границы серверного хранения (ошибка 079163d8, решение пользователя
- * 12.12.2026; стандарт «Правило без теста-сторожа не считается введённым»).
+ * Сторож: функции, читающие, пишущие, хеширующие, отдающие потоком,
+ * удаляющие и копирующие файл вложения, обязаны проходить через единый
+ * помощник границы серверного хранения (ошибки 079163d8 и 378341fd, решение
+ * пользователя 12.12.2026; стандарт «Правило без теста-сторожа не считается
+ * введённым»).
  *
- * Правило: сервер читает и пишет файл вложения только внутри каталога
- * `<dataDir>/networks/<nid>/attachments`; внешние пути запрещены по умолчанию
- * и разрешаются лишь серверной настройкой. Хеш и дедупликация внешних путей не
- * считаются никогда — настройка разрешает только чтение и запись содержимого.
- * Код, трогающий файл, обязан вызывать помощник границы:
+ * Правило: сервер трогает файл вложения только по РЕАЛЬНОМУ пути внутри
+ * каталога `<dataDir>/networks/<nid>/attachments`; символьная ссылка или
+ * junction из каталога наружу раскрывается и отвергается. Внешние пути
+ * разрешаются только серверной настройкой и только для чтения/записи
+ * содержимого; хеш, raw-поток, удаление серверной копии, межсетевое
+ * копирование и экспорт внешние файлы не получают никогда. Код, трогающий
+ * файл, обязан вызывать помощник границы:
  *   `getAttachmentContent` / `updateAttachmentContent` →
  *   `assertAttachmentFileServiceable` → `attachmentFileIsServiceable` →
- *   `isServerStoredAttachmentPath`; `fileContentHash` →
- *   `isServerStoredAttachmentPath` напрямую (без учёта настройки).
+ *   `isServerStoredAttachmentPath` → `resolveServerStoredAttachmentPath` →
+ *   `resolveStoredAttachmentPathInside` (единственная реализация сравнения
+ *   реальных путей);
+ *   `fileContentHash` → `isServerStoredAttachmentPath`;
+ *   `getAttachmentRawByPath` / `removeStoredFile` →
+ *   `resolveServerStoredAttachmentPath`;
+ *   `AttachmentFileCopier.resolveFilePath` → `resolveStoredAttachmentPathInside`.
+ * Файловые точки экспорта ведутся отдельным реестром {@link BOUNDARY_FILE_POINTS}:
+ *   `joinWithinDir` (экспорт `.etnx`) и `storedAttachmentPath` (экспорт
+ *   публикации) → `resolveStoredAttachmentPathInside`.
  *
  * Проводка: `server/src/index.ts` обязан передать
  * `config.allowExternalAttachmentPaths` в `configureAttachmentPaths` — иначе
@@ -24,12 +36,17 @@
  * Линия кейсов самопроверки {@link SELF_CHECK_BASELINE} строгая: кейс без
  * строки линии и строка линии без кейса краснят.
  *
- * Граница сторожа: он видит только текст `server/src/domain/attachment-service.ts`
+ * Граница сторожа: он видит только текст `server/src/domain/attachment-service.ts`,
+ * `server/src/domain/export-service.ts`, `server/src/domain/publication-export-service.ts`
  * и `server/src/index.ts` (проводка) и наличие вызова по имени. Вызов из
  * другого файла, обход вида `void assertAttachmentFileServiceable;` и вызов в
- * теле недостижимой ветки статически неотличимы — поведение держит
- * `server/tests/routes-attachment-content-boundary.test.ts` (контракт 404,
- * файл и метаданные прежние, junction, потолок хеша, внешний путь без хеша).
+ * теле недостижимой ветки статически неотличимы — поведение держат
+ * `server/tests/routes-attachment-content-boundary.test.ts`,
+ * `server/tests/attachment-service.test.ts`,
+ * `server/tests/publication-export.test.ts` и
+ * `server/tests/etnx-direct-export.test.ts` (контракт 404/422, файл и
+ * метаданные прежние, junction, потолок хеша, внешний путь без хеша, удаление
+ * и копирование через ссылку, экспорт через ссылку).
  *
  * Сторож входит в обычный прогон `npm -w @etn/server test`.
  */
@@ -40,13 +57,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const SERVICE_SRC_PATH = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '..',
-  'src',
-  'domain',
-  'attachment-service.ts',
-);
+/** Корень `server/src` — для файловых точек вне сервиса вложений. */
+const SERVER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
+
+const SERVICE_SRC_PATH = path.join(SERVER_SRC, 'domain', 'attachment-service.ts');
 
 /** Точка старта сервера: здесь настройка из конфига передаётся в домен. */
 const INDEX_SRC_PATH = path.resolve(
@@ -67,12 +81,42 @@ const BOUNDARY_CALLERS: Record<string, string> = {
   // Хеш — строго по реальному пути файла: настройка внешних путей на него не
   // влияет (ADR e3a35864).
   fileContentHash: 'isServerStoredAttachmentPath',
+  // Потоковая выдача — строго по реальному пути внутри каталога: настройка
+  // внешних путей поток не расширяет (ошибка 378341fd).
+  getAttachmentRawByPath: 'resolveServerStoredAttachmentPath',
+  // Удаление серверной копии — только реальный путь внутри каталога: ссылка
+  // из каталога наружу не удаляет внешний файл (ошибка 378341fd).
+  removeStoredFile: 'resolveServerStoredAttachmentPath',
+  // Межсетевое копирование — только реальный файл внутри каталога источника:
+  // ссылка наружу не выносит внешний файл в сеть-получатель (378341fd).
+  'AttachmentFileCopier.resolveFilePath': 'resolveStoredAttachmentPathInside',
 };
 
-/** Цепочка внутренних помощников до единственного экспортируемого помощника. */
+/** Цепочка внутренних помощников до единственной реализации правила. */
 const BOUNDARY_HELPER_CHAIN: Record<string, string> = {
   assertAttachmentFileServiceable: 'attachmentFileIsServiceable',
   attachmentFileIsServiceable: 'isServerStoredAttachmentPath',
+  isServerStoredAttachmentPath: 'resolveServerStoredAttachmentPath',
+  resolveServerStoredAttachmentPath: 'resolveStoredAttachmentPathInside',
+};
+
+/**
+ * Файловые точки экспорта вне сервиса вложений: `файл:функция` → обязательный
+ * вызов помощника границы (ошибка 378341fd).
+ */
+const BOUNDARY_FILE_POINTS: Readonly<
+  Record<string, { file: string; function: string; required: string }>
+> = {
+  'export-service.ts:joinWithinDir': {
+    file: 'domain/export-service.ts',
+    function: 'joinWithinDir',
+    required: 'resolveStoredAttachmentPathInside',
+  },
+  'publication-export-service.ts:storedAttachmentPath': {
+    file: 'domain/publication-export-service.ts',
+    function: 'storedAttachmentPath',
+    required: 'resolveStoredAttachmentPathInside',
+  },
 };
 
 /** Снимок реестра вызывающих на момент введения сторожа (только растёт). */
@@ -80,12 +124,23 @@ const BOUNDARY_CALLERS_LINE = [
   'getAttachmentContent',
   'updateAttachmentContent',
   'fileContentHash',
+  'getAttachmentRawByPath',
+  'removeStoredFile',
+  'AttachmentFileCopier.resolveFilePath',
 ];
 
 /** Снимок цепочки помощников на момент введения сторожа (только растёт). */
 const BOUNDARY_HELPER_CHAIN_LINE = [
   'assertAttachmentFileServiceable',
   'attachmentFileIsServiceable',
+  'isServerStoredAttachmentPath',
+  'resolveServerStoredAttachmentPath',
+];
+
+/** Снимок файловых точек экспорта (только растёт). */
+const BOUNDARY_FILE_POINTS_LINE = [
+  'export-service.ts:joinWithinDir',
+  'publication-export-service.ts:storedAttachmentPath',
 ];
 
 /**
@@ -99,10 +154,19 @@ const SELF_CHECK_BASELINE = [
   'красный: вызов упомянут только в блочном комментарии',
   'красный: функции нет в исходнике',
   'красный: цепочка помощников оборвана',
+  'чисто: метод класса вызывает помощник',
+  'красный: метод класса без обязательного вызова',
 ];
 
-/** Тело функции верхнего уровня по её имени либо `null`, если объявления нет. */
+/**
+ * Тело функции верхнего уровня по её имени (`Owner.method` — тела метода
+ * класса) либо `null`, если объявления нет.
+ */
 function extractFunctionBody(source: string, name: string): string | null {
+  const dot = name.indexOf('.');
+  if (dot !== -1) {
+    return extractMethodBody(source, name.slice(0, dot), name.slice(dot + 1));
+  }
   const marker = `function ${name}(`;
   const start = source.indexOf(marker);
   if (start === -1) return null;
@@ -112,6 +176,29 @@ function extractFunctionBody(source: string, name: string): string | null {
   const end = source.indexOf('\n}', start);
   if (end === -1) return null;
   return source.slice(start, end + 2);
+}
+
+/**
+ * Тело метода класса по `Owner` и имени метода либо `null`. Объявление
+ * ищется после `class Owner`; перед именем метода допускаются только
+ * модификаторы — вызов `this.method(` этой ветке не удовлетворяет. Конец
+ * тела — первая строка ровно с двумя пробелами и `}` (Prettier: тело метода
+ * на отступе 4, вложенные блоки закрываются глубже).
+ */
+function extractMethodBody(source: string, owner: string, method: string): string | null {
+  const classStart = source.indexOf(`class ${owner}`);
+  if (classStart === -1) return null;
+  const marker = `${method}(`;
+  const at = source.indexOf(marker, classStart);
+  if (at === -1) return null;
+  const lineStart = source.lastIndexOf('\n', at) + 1;
+  const prefix = source.slice(lineStart, at);
+  if (!/^[ \t]*(?:(?:public|private|protected|static|readonly|async|get|set)\s+)*$/.test(prefix)) {
+    return null;
+  }
+  const end = source.indexOf('\n  }', at);
+  if (end === -1) return null;
+  return source.slice(at, end + 4);
 }
 
 /** Убрать комментарии (строчные и блочные): упоминание в комментарии вызовом не считается. */
@@ -222,6 +309,23 @@ const BROKEN_CHAIN_FIXTURE = [
   '}',
 ].join('\n');
 
+const METHOD_CLEAN_FIXTURE = [
+  'export class Copier {',
+  '  copy(file: string): string {',
+  '    boundary(file);',
+  '    return file;',
+  '  }',
+  '}',
+].join('\n');
+
+const METHOD_NO_CALL_FIXTURE = [
+  'export class Copier {',
+  '  copy(file: string): string {',
+  '    return file;',
+  '  }',
+  '}',
+].join('\n');
+
 const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
   {
     name: 'чисто: каждый вызов на месте',
@@ -257,6 +361,18 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
     name: 'красный: цепочка помощников оборвана',
     source: BROKEN_CHAIN_FIXTURE,
     registry: { helperA: 'boundary' },
+    violations: 1,
+  },
+  {
+    name: 'чисто: метод класса вызывает помощник',
+    source: METHOD_CLEAN_FIXTURE,
+    registry: { 'Copier.copy': 'boundary' },
+    violations: 0,
+  },
+  {
+    name: 'красный: метод класса без обязательного вызова',
+    source: METHOD_NO_CALL_FIXTURE,
+    registry: { 'Copier.copy': 'boundary' },
     violations: 1,
   },
 ];
@@ -345,7 +461,7 @@ function indexSource(): string {
 }
 
 describe('guard: граница серверного хранения файлов вложений (079163d8)', () => {
-  it('content-функции и хеш вызывают помощник границы', () => {
+  it('файловые функции, хеш, поток, удаление и копирование вызывают помощник границы', () => {
     assert.deepEqual(
       missingBoundaryCalls(serviceSource(), BOUNDARY_CALLERS),
       [],
@@ -353,19 +469,39 @@ describe('guard: граница серверного хранения файло
     );
   });
 
-  it('внутренние помощники ведут к единственному экспортируемому помощнику', () => {
+  it('помощники ведут к единственной реализации правила', () => {
     assert.deepEqual(missingBoundaryCalls(serviceSource(), BOUNDARY_HELPER_CHAIN), []);
+  });
+
+  it('файловые точки экспорта вызывают помощник границы', () => {
+    const violations: string[] = [];
+    for (const [key, point] of Object.entries(BOUNDARY_FILE_POINTS)) {
+      const src = fs.readFileSync(path.join(SERVER_SRC, point.file), 'utf8');
+      const found = missingBoundaryCalls(src, { [point.function]: point.required });
+      for (const violation of found) violations.push(`${key}: ${violation}`);
+    }
+    assert.deepEqual(violations, []);
   });
 
   it('помощник границы экспортируется и сравнивает реальные пути', () => {
     const src = serviceSource();
+    assert.match(
+      src,
+      /export function resolveStoredAttachmentPathInside\(/,
+      'единственная реализация правила не экспортирована',
+    );
+    assert.match(
+      src,
+      /export function resolveServerStoredAttachmentPath\(/,
+      'каталожный помощник границы не экспортирован',
+    );
     assert.match(src, /export function isServerStoredAttachmentPath\(/, 'помощник не экспортирован');
     assert.match(src, /export function configureAttachmentPaths\(/, 'настройка не экспортирована');
-    const body = extractFunctionBody(src, 'isServerStoredAttachmentPath');
-    assert.ok(body !== null, 'тело помощника не найдено');
-    assert.match(body!, /realpathSync\.native\s*\(/, 'помощник не раскрывает реальные пути');
-    assert.match(body!, /path\.isAbsolute\s*\(/, 'относительный путь обязан считаться внешним');
-    assert.match(body!, /realPathWithinDir\s*\(/, 'сравнение реальных путей вынесено в помощник');
+    const impl = extractFunctionBody(src, 'resolveStoredAttachmentPathInside');
+    assert.ok(impl !== null, 'тело единственной реализации правила не найдено');
+    assert.match(impl!, /realpathSync\.native\s*\(/, 'помощник не раскрывает реальные пути');
+    assert.match(impl!, /path\.isAbsolute\s*\(/, 'относительный путь обязан считаться внешним');
+    assert.match(impl!, /realPathWithinDir\s*\(/, 'сравнение реальных путей вынесено в помощник');
     const compare = extractFunctionBody(src, 'realPathWithinDir');
     assert.ok(compare !== null, 'тело сравнения реальных путей не найдено');
     assert.match(
@@ -382,6 +518,16 @@ describe('guard: граница серверного хранения файло
         'BOUNDARY_HELPER_CHAIN',
         BOUNDARY_HELPER_CHAIN_LINE,
         BOUNDARY_HELPER_CHAIN,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      registryGrowthViolations(
+        'BOUNDARY_FILE_POINTS',
+        BOUNDARY_FILE_POINTS_LINE,
+        Object.fromEntries(
+          Object.entries(BOUNDARY_FILE_POINTS).map(([key, point]) => [key, point.required]),
+        ),
       ),
       [],
     );

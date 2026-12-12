@@ -45,6 +45,10 @@ import { renderMarkdown } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { logger } from '../logger.js';
+import {
+  isPathParentInsideDir,
+  resolveStoredAttachmentPathInside,
+} from './attachment-service.js';
 import { buildManifest } from './etnx-format.js';
 import { getThoughtOrThrow } from './thought-service.js';
 import { listComments } from './comment-service.js';
@@ -545,11 +549,22 @@ function collectZip(manifest: EtnxManifest, ndb: NetworkDb, outputPath: string):
 
 /**
  * Resolve `attachments/<rel>` against the network's `attachments/` directory.
- * Returns `null` for path-traversal attempts (zip-slip protection). The
- * `rel` argument is the literal attachment file basename as stored in the DB,
+ * Returns `null` for path-traversal attempts (zip-slip protection) and for a
+ * path whose REAL path escapes the directory through a symlink or junction
+ * (ошибка 378341fd, остаток класса 079163d8): экспорт не затягивает внешний
+ * файл через ссылку. Возвращается РЕАЛЬНЫЙ путь — поток читает его, а не
+ * исходную ссылку. Отсутствующий файл ВНУТРИ каталога (родитель раскрывается
+ * внутрь) возвращается лексическим путём: вызывающий срабатывает прежним
+ * `existsSync` и предупреждением «attachment missing on export — skipping».
+ * The `rel` argument is the literal attachment file name as stored in the DB,
  * never user input — this guard is a defence-in-depth check.
  */
 function joinWithinDir(dir: string, rel: string): string | null {
   if (rel.includes('..') || rel.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(rel)) return null;
-  return `${dir.replace(/[\\/]+$/, '')}/${rel}`;
+  const abs = `${dir.replace(/[\\/]+$/, '')}/${rel}`;
+  const real = resolveStoredAttachmentPathInside(dir, path.resolve(abs));
+  if (real !== null) return real;
+  // Файла нет — но место серверное ли? Родитель раскрывается через realpath,
+  // поэтому ссылка наружу сюда не проходит (ошибка 378341fd).
+  return isPathParentInsideDir(dir, path.resolve(abs)) ? abs : null;
 }

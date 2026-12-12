@@ -24,7 +24,7 @@ import { createLinkType } from '../src/domain/link-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
 import { createPublication } from '../src/domain/publication-service.js';
 import { publicationSlug, renderPublicationPrintHtml } from '../src/domain/publication-export-service.js';
-import { createAttachmentFile } from '../src/domain/attachment-service.js';
+import { createAttachment, createAttachmentFile } from '../src/domain/attachment-service.js';
 import type { NetworkDb } from '../src/db/network-db.js';
 import {
   authHeaders,
@@ -582,6 +582,88 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(printHtml.includes('src="data:image/png;base64,'), printHtml);
     assert.ok(!printHtml.includes(`etnimg://attachment/${att.id}`), printHtml);
     assert.ok(printHtml.includes(`etnimg://attachment/${missingId}`), printHtml);
+  });
+
+  it('картинка через junction наружу не попадает в архив и печать (378341fd)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const externalDir = path.join(ctx.dataDir, 'scratch');
+    fs.mkdirSync(externalDir, { recursive: true });
+    const secretBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9]);
+    fs.writeFileSync(path.join(externalDir, 'secret.png'), secretBytes);
+    const escape = path.join(attachmentsDir, 'escape');
+    fs.symlinkSync(externalDir, escape, process.platform === 'win32' ? 'junction' : 'dir');
+    const viaLink = path.join(escape, 'secret.png');
+    // Вложение-путь с путём через junction: текстовый префикс (до 378341fd)
+    // пропускал его, и внешний файл читался при сборе ассетов.
+    const secretAtt = createAttachment(
+      ctx.ndb,
+      'thought',
+      a,
+      { kind: 'file', file_path: viaLink, mime_type: 'image/png' },
+      ctx.adminId,
+    );
+    assert.equal(secretAtt.kind, 'file');
+
+    // Контроль: легитимная картинка внутри каталога по-прежнему уходит в assets.
+    const legitBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 1, 1, 1]);
+    const legit = createAttachmentFile(
+      ctx.ndb,
+      'thought',
+      a,
+      { title: 'legit', mime_type: 'image/png', data_base64: legitBytes.toString('base64') },
+      ctx.adminId,
+    );
+
+    seedComment(
+      ctx.ndb,
+      a,
+      `![secret](etnimg://attachment/${secretAtt.id})\n\n![legit](etnimg://attachment/${legit.id})`,
+      ctx.adminId,
+    );
+    const pub = createPublication(
+      ctx.ndb,
+      { title: 'Junction Doc', title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' } },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'html');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    assert.ok(
+      job.report?.publications[0]?.warnings.some(
+        (w) => w.code === 'attachment_unavailable' && w.details?.reason === 'outside_attachments',
+      ),
+      `ожидалось предупреждение outside_attachments: ${JSON.stringify(job.report)}`,
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const entries = await listZipEntries(zip);
+    const assets = entries.filter((e) => e.fileName.startsWith('assets/'));
+    assert.equal(assets.length, 1, 'в архив попал только легитимный ассет');
+    assert.deepEqual(
+      await readZipEntry(zip, assets[0]!.fileName),
+      legitBytes,
+      'внешние байты через ссылку в архив не попали',
+    );
+
+    // Печать: внешний ресурс не вклеен, легитимный — data-URI.
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(res.statusCode, 200);
+    const printHtml = res.body;
+    assert.ok(printHtml.includes('src="data:image/png;base64,'), printHtml);
+    assert.ok(!printHtml.includes(secretBytes.toString('base64')), 'внешние байты не вклеены');
+    assert.ok(printHtml.includes(`etnimg://attachment/${secretAtt.id}`), printHtml);
   });
 
   it('код-спаны и фенсы не сканируются на etnimg://: литеральный пример не даёт предупреждения (780e5614)', async () => {

@@ -47,7 +47,11 @@ import {
 
 import type { NetworkDb } from '../db/network-db.js';
 import { logger } from '../logger.js';
-import { getAttachment } from './attachment-service.js';
+import {
+  getAttachment,
+  isPathParentInsideDir,
+  resolveStoredAttachmentPathInside,
+} from './attachment-service.js';
 import { getPublication, listPublications } from './publication-service.js';
 import {
   buildPublicationExportDocument,
@@ -437,17 +441,29 @@ function resolveEtnimgPath(ndb: NetworkDb, href: string): EtnimgResolution {
   return { absPath: abs };
 }
 
-/** Normalized absolute path for containment checks (case-folded on Windows). */
-function normalizeForCompare(abs: string): string {
-  const normalized = path.resolve(abs).replace(/\\/g, '/');
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+/**
+ * РЕАЛЬНЫЙ путь серверного файла-ассета либо `null`: реальный путь обязан
+ * лежать внутри реального каталога вложений сети (единое правило
+ * {@link resolveStoredAttachmentPathInside}, ошибка 378341fd). Символьная
+ * ссылка или junction наружу раскрывается и отвергается; на Windows сравнение
+ * регистронезависимо (внутри помощника). Возвращается реальный путь — чтение
+ * идёт по нему, а не по исходной ссылке.
+ */
+function storedAttachmentPath(dir: string, abs: string): string | null {
+  // Вход резолвится как прежде (`normalizeForCompare` делал `path.resolve`):
+  // сеть с in-memory БД хранит путь вложения относительно CWD.
+  return resolveStoredAttachmentPathInside(dir, path.resolve(abs));
 }
 
-/** True when `abs` lives inside the network's attachments directory. */
-function isInsideAttachments(dir: string, abs: string): boolean {
-  const root = normalizeForCompare(dir);
-  const target = normalizeForCompare(abs);
-  return target === root || target.startsWith(`${root}/`);
+/**
+ * Причина отказа для пути, который не раскрылся в реальный путь каталога:
+ * отсутствующий файл ВНУТРИ каталога (родитель раскрывается внутрь) — прежний
+ * `file_missing`; всё остальное, включая ссылку наружу, — `outside_attachments`.
+ */
+function unavailableReason(dir: string, abs: string): 'file_missing' | 'outside_attachments' {
+  return !existsSync(abs) && isPathParentInsideDir(dir, path.resolve(abs))
+    ? 'file_missing'
+    : 'outside_attachments';
 }
 
 /**
@@ -592,24 +608,21 @@ function collectAssets(ndb: NetworkDb, sources: readonly string[], withAssets: b
       continue;
     }
     const abs = resolved.absPath;
-    if (!isInsideAttachments(dir, abs)) {
-      warnings.push(attachmentIssue(url, 'outside_attachments', path.basename(abs)));
-      continue;
-    }
-    if (!existsSync(abs)) {
-      warnings.push(attachmentIssue(url, 'file_missing', path.basename(abs)));
+    const real = storedAttachmentPath(dir, abs);
+    if (real === null) {
+      warnings.push(attachmentIssue(url, unavailableReason(dir, abs), path.basename(abs)));
       continue;
     }
     let name: string;
     try {
-      name = assetNameFor(abs);
+      name = assetNameFor(real);
     } catch {
-      warnings.push(attachmentIssue(url, 'read_failed', path.basename(abs)));
+      warnings.push(attachmentIssue(url, 'read_failed', path.basename(real)));
       continue;
     }
     if (!byName.has(name)) {
-      byName.set(name, abs);
-      files.push({ name, absPath: abs });
+      byName.set(name, real);
+      files.push({ name, absPath: real });
     }
     replacements.set(url, `${ASSETS_DIR}/${name}`);
   }
@@ -730,17 +743,14 @@ function collectInlineAssets(
       continue;
     }
     const abs = resolved.absPath;
-    if (!isInsideAttachments(dir, abs)) {
-      warnings.push(attachmentIssue(url, 'outside_attachments', path.basename(abs)));
+    const real = storedAttachmentPath(dir, abs);
+    if (real === null) {
+      warnings.push(attachmentIssue(url, unavailableReason(dir, abs), path.basename(abs)));
       continue;
     }
-    if (!existsSync(abs)) {
-      warnings.push(attachmentIssue(url, 'file_missing', path.basename(abs)));
-      continue;
-    }
-    const uri = assetDataUri(abs);
+    const uri = assetDataUri(real);
     if (uri === null) {
-      warnings.push(attachmentIssue(url, 'read_failed', path.basename(abs)));
+      warnings.push(attachmentIssue(url, 'read_failed', path.basename(real)));
       continue;
     }
     replacements.set(url, uri);
@@ -767,17 +777,15 @@ function resolveCoverDataUri(
     return null;
   }
   const abs = attachment.file_path;
-  if (!isInsideAttachments(attachmentsDir(ndb), abs)) {
-    warnings.push(coverAttachmentIssue('outside_attachments', path.basename(abs)));
+  const dir = attachmentsDir(ndb);
+  const real = storedAttachmentPath(dir, abs);
+  if (real === null) {
+    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs), path.basename(abs)));
     return null;
   }
-  if (!existsSync(abs)) {
-    warnings.push(coverAttachmentIssue('file_missing', path.basename(abs)));
-    return null;
-  }
-  const uri = assetDataUri(abs);
+  const uri = assetDataUri(real);
   if (uri === null) {
-    warnings.push(coverAttachmentIssue('read_failed', path.basename(abs)));
+    warnings.push(coverAttachmentIssue('read_failed', path.basename(real)));
     return null;
   }
   return uri;
@@ -1021,22 +1029,20 @@ function resolveCoverSource(
     return null;
   }
   const abs = attachment.file_path;
-  if (!isInsideAttachments(attachmentsDir(ndb), abs)) {
-    warnings.push(coverAttachmentIssue('outside_attachments', path.basename(abs)));
-    return null;
-  }
-  if (!existsSync(abs)) {
-    warnings.push(coverAttachmentIssue('file_missing', path.basename(abs)));
+  const dir = attachmentsDir(ndb);
+  const real = storedAttachmentPath(dir, abs);
+  if (real === null) {
+    warnings.push(coverAttachmentIssue(unavailableReason(dir, abs), path.basename(abs)));
     return null;
   }
   let name: string;
   try {
-    name = assetNameFor(abs);
+    name = assetNameFor(real);
   } catch {
-    warnings.push(coverAttachmentIssue('read_failed', path.basename(abs)));
+    warnings.push(coverAttachmentIssue('read_failed', path.basename(real)));
     return null;
   }
-  if (!assets.files.some((f) => f.name === name)) assets.files.push({ name, absPath: abs });
+  if (!assets.files.some((f) => f.name === name)) assets.files.push({ name, absPath: real });
   return `${ASSETS_DIR}/${name}`;
 }
 
