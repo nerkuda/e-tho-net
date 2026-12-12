@@ -517,8 +517,10 @@ function schemaValueForm(schema: z.ZodType | undefined): string | null {
  * Человекочитаемая форма значения ветви union (`a string`, `an object`, …).
  * Ветвь-массив описывается типом ЭЛЕМЕНТОВ (ошибка d4d04c3b): по issue элемента
  * при провале на элементе, по схеме ветви — когда не подошёл сам контейнер
- * (`expected: 'array'` тип элементов не называет). Тип элементов неизвестен
- * (схема не резолвится) — прежняя формулировка `an array of strings`.
+ * (`expected: 'array'` тип элементов не называет). Скалярные случаи — общий
+ * switch {@link scalarForm}: своя копия здесь дублировала его и расходилась
+ * при правках. Тип элементов неизвестен (схема не резолвится) — прежняя
+ * формулировка `an array of strings`.
  */
 function branchForm(issue: ZodIssueLike, schema?: z.ZodType): string | null {
   const path = issuePathOf(issue);
@@ -531,35 +533,21 @@ function branchForm(issue: ZodIssueLike, schema?: z.ZodType): string | null {
     }
     return arrayForm(scalarForm(issue)) ?? 'an array of strings';
   }
-  if (issue.code === 'invalid_type') {
-    switch (issue.expected) {
-      case 'string':
-        return 'a string';
-      case 'int':
-        return 'an integer';
-      case 'number':
-        return 'a number';
-      case 'boolean':
-        return 'a boolean';
-      case 'array': {
-        const cur = schema === undefined ? undefined : unwrapSchemaForPath(schema);
-        const element = cur instanceof z.ZodArray ? (cur.element as z.ZodType) : undefined;
-        return arrayForm(schemaValueForm(element)) ?? 'an array of strings';
-      }
-      case 'object':
-        return 'an object';
-      case 'null':
-        return 'null';
-      default:
-        return null;
+  const form = scalarForm(issue);
+  if (form === null) {
+    if (issue.code === 'invalid_value') {
+      const values = issue.values ?? [];
+      return values.length === 0
+        ? null
+        : values.map((value) => JSON.stringify(value)).join(' or ');
     }
+    return null;
   }
-  if (issue.code === 'invalid_value') {
-    const values = issue.values ?? [];
-    return values.length === 0 ? null : values.map((value) => JSON.stringify(value)).join(' or ');
-  }
-  if (issue.code === 'too_small' && issue.origin === 'string') return 'a string';
-  return null;
+  if (form !== 'an array') return form;
+  // Ветвь-массив: issue контейнера типа элементов не называет — берём схему.
+  const cur = schema === undefined ? undefined : unwrapSchemaForPath(schema);
+  const element = cur instanceof z.ZodArray ? (cur.element as z.ZodType) : undefined;
+  return arrayForm(schemaValueForm(element)) ?? 'an array of strings';
 }
 
 /** Формы значения, которые принимает union, — по первому issue каждой ветви.
