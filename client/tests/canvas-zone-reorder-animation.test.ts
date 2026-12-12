@@ -15,6 +15,11 @@
  * (в Node нет движка анимаций).
  *
  * Красная фаза (до фикса): после смены порядка transform-анимаций облачков нет.
+ *
+ * Здесь же проверяется критерий ошибки 101f8831 — число входов `render()` на
+ * ту же перестановку (`canvasInternals.renderEnterCount`): лишняя проекция
+ * неизменённого ответа фокуса давала рендер СТАРОГО расклада между
+ * оптимистичной записью порядка и подтверждёнными данными.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -429,6 +434,49 @@ describe('перестановка порядка в зоне: FLIP на жив�
       movedCloudAnimations().length,
       0,
       'постороннее изменение расклада не должно играть FLIP-переход',
+    );
+  });
+});
+
+describe('критерий 101f8831: рендеры одной перестановки', () => {
+  it('перестановка без realtime-события: два входа render(), лишней проекции неизменённого ответа нет', async () => {
+    // Слой запросов живёт между кейсами файла — начинаем с чистого кэша и
+    // серверного порядка, иначе первый ответ подписки будет прежним снимком.
+    const registry = await import('../src/renderer/lib/live/query-registry.js');
+    registry.resetQueryRegistry();
+    stateModule.store.update({
+      focus: null,
+      zoneOrder: { parents: [], children: [CHILD_A, CHILD_B, CHILD_C] },
+    });
+    await mountMap();
+    await waitFor(
+      'исходный порядок — серверный',
+      () => childIdsInDom().join(',') === [CHILD_A, CHILD_B, CHILD_C].join(','),
+    );
+
+    const base = canvas.canvasInternals.renderEnterCount();
+    await dragCloud.reorderZone(CHILD_C, 'children', 0);
+    // Рендер №1 — оптимистичная локальная запись порядка (`drag-cloud.ts`
+    // пишет `zoneOrder` до подтверждения сервером; `zoneOrder` входит в
+    // `canvasRenderKey`). Это не проекция фокуса и не наша ветка.
+    await waitFor(
+      'локальная запись порядка дала рендер',
+      () => canvas.canvasInternals.renderEnterCount() - base === 1,
+    );
+    await waitFor(
+      'сервер подтвердил порядок',
+      () => childIdsInDom().join(',') === [CHILD_C, CHILD_A, CHILD_B].join(','),
+    );
+    // Дать отработать хвосту debounce/сети: до фикса 101f8831 здесь было ещё
+    // два входа — `stale`-проекция откатывала порядок (рендер СТАРОГО
+    // расклада) и лишь затем приходили подтверждённые данные.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    const total = canvas.canvasInternals.renderEnterCount() - base;
+    assert.equal(
+      total,
+      2,
+      `входов render() на одну перестановку: ${total}; ожидалось 2 — оптимистичная запись порядка + подтверждённые данные (новый порядок), без рендера неизменённого ответа`,
     );
   });
 });

@@ -76,8 +76,31 @@ export function currentFocusOpSeq(): number {
 let activeFocus: { key: string; networkId: string; thoughtId: string; unsub: () => void } | null =
   null;
 
-/** Спроецировать ответ фокуса в store (окрестность + порядок/сортировки зон). */
+/**
+ * Спроецировать ответ фокуса в store (окрестность + порядок/сортировки зон).
+ *
+ * Ответ, идентичный уже лежащему (`store.state.focus === response`), не
+ * проецируется (ошибка 101f8831): слой запросов уведомляет подписчика на КАЖДОЕ
+ * изменение статуса записи — `stale` при инвалидации и `loading` при старте
+ * перезапроса приходят с ТЕМ ЖЕ объектом `data`, а `store.update` уведомляет
+ * всех подписчиков безусловно. Без гарда холст пересобирал расклад по данным,
+ * которых не менялось, и заодно откатывал локальный порядок зоны
+ * (`drag-cloud.ts` пишет его оптимистично до подтверждения сервером).
+ *
+ * Сравнение — ссылочное и только с уже лежащим `store.state.focus`: свежий
+ * ответ приходит НОВЫМ объектом, повторная проекция того же снимка — тем же
+ * самым, глубокое сравнение здесь не нужно и не заводится.
+ *
+ * Гард стоит в единственной точке проекции, поэтому покрывает оба пути: и
+ * подписчика (`activateFocusQuery`), и `publishFocusResponse`. Последнему
+ * собственный гард не нужен: при активной подписке `setQueryData` уведомляет её
+ * синхронно, и повторный вызов из `publishFocusResponse` станет no-op; его
+ * проверка `activeFocus.thoughtId` остаётся ранним выходом (не строит лишний
+ * `zoneState`), а не защитой от дубля. Когда подписка на другую мысль,
+ * `store.state.focus` — не этот объект, и проекция выполняется как нужно.
+ */
 function applyFocusResponse(response: FocusResponse): void {
+  if (store.state.focus === response) return;
   const zoneState = zoneStateFromFocus(response);
   store.update({ focus: response, ...zoneState });
   const networkId = store.state.networkId;
@@ -109,6 +132,8 @@ export function activateFocusQuery(networkId: string, thoughtId: string): void {
     key,
     () => etn.thoughts.focus(networkId, thoughtId),
     (state) => {
+      // `stale`/`loading` приходят с тем же объектом `data` — проекцию такого
+      // ответа гасит гард в `applyFocusResponse` (ошибка 101f8831).
       if (state.data !== undefined) applyFocusResponse(state.data);
     },
   );
@@ -137,6 +162,9 @@ export function publishFocusResponse(response: FocusResponse, seq?: number): voi
   setQueryData(queryKeys.focus(response.focused.id), response);
   // Если на этот фокус уже подписана активная окрестность, её слушатель сам
   // спроецировал данные (setQueryData уведомляет синхронно) — не дублируем.
+  // Второй проекции не будет и без этой проверки: `applyFocusResponse` гасит
+  // ответ, уже лежащий в `store.state.focus` (ошибка 101f8831); проверка —
+  // ранний выход, не строящий лишний `zoneState`.
   if (activeFocus === null || activeFocus.thoughtId !== response.focused.id) {
     applyFocusResponse(response);
   }
