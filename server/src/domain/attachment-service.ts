@@ -271,6 +271,25 @@ function realPathWithinDir(realDir: string, realTarget: string): boolean {
 }
 
 /**
+ * Один и тот же путь на текущей платформе: на Windows регистр букв не важен
+ * (`C:\Data\x.bin` ≡ `c:\data\X.BIN`), на остальных — важен. Сравнение
+ * ЛЕКСИЧЕСКОЕ (`path.resolve`, хвостовые разделители сняты): границу реального
+ * пути оно не заменяет и не ослабляет — её решают
+ * {@link resolveStoredAttachmentPathInside} и {@link isPathParentInsideDir}.
+ * Нужно там, где путь пришёл из БД или от клиента в другом регистре: raw-выдача
+ * ищет строку вложения по пути, удаление проверяет, не занят ли файл другой
+ * строкой (замечание верификатора к 378341fd: точное равенство давало ложный
+ * 404 при точном 200 на Windows).
+ */
+function samePathOnPlatform(a: string, b: string): boolean {
+  const normalize = (p: string): string => {
+    const resolved = path.resolve(p).replace(/[\\/]+$/, '');
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(a) === normalize(b);
+}
+
+/**
  * РЕАЛЬНЫЙ путь файла внутри реального каталога `dir` либо `null`.
  *
  * ЕДИНСТВЕННАЯ реализация правила границы серверного каталога (ошибки
@@ -2308,7 +2327,7 @@ export function storedFileInUse(ndb: NetworkDb, resolvedPath: string): boolean {
       "SELECT file_path FROM attachments WHERE kind = 'file' AND file_path IS NOT NULL AND deleted = 0", // layers:physical-read
     )
     .all() as { file_path: string }[];
-  return rows.some((row) => path.resolve(row.file_path) === resolvedPath);
+  return rows.some((row) => samePathOnPlatform(row.file_path, resolvedPath));
 }
 
 /**
@@ -2514,7 +2533,7 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
   const rows = ndb
     .prepare("SELECT mime_type, file_path FROM attachments_v WHERE kind = 'file' AND file_path IS NOT NULL")
     .all() as { mime_type: string | null; file_path: string }[];
-  const row = rows.find((r) => path.resolve(r.file_path) === resolved);
+  const row = rows.find((r) => samePathOnPlatform(r.file_path, resolved));
   if (row === undefined) {
     throw new EtnError('NOT_FOUND', "the attachment file was not found", { field: 'path' });
   }

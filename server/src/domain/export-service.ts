@@ -534,7 +534,16 @@ function collectZip(manifest: EtnxManifest, ndb: NetworkDb, outputPath: string):
       const rel = att.file_path.replace(/^\/+/, '');
       if (archived.has(rel)) continue;
       const abs = joinWithinDir(attachDir, rel);
-      if (abs === null) continue;
+      if (abs === null) {
+        // Внешний/ссылочный путь и путь, чью серверную принадлежность доказать
+        // нельзя (например, каталога вложений нет целиком), в архив не
+        // затягиваются — отказ наблюдаем в журнале (замечание верификатора).
+        logger.warn(
+          { rel },
+          'attachment path outside the attachments directory on export — skipping',
+        );
+        continue;
+      }
       if (!existsSync(abs)) {
         logger.warn({ rel }, 'attachment missing on export — skipping');
         continue;
@@ -553,18 +562,27 @@ function collectZip(manifest: EtnxManifest, ndb: NetworkDb, outputPath: string):
  * path whose REAL path escapes the directory through a symlink or junction
  * (ошибка 378341fd, остаток класса 079163d8): экспорт не затягивает внешний
  * файл через ссылку. Возвращается РЕАЛЬНЫЙ путь — поток читает его, а не
- * исходную ссылку. Отсутствующий файл ВНУТРИ каталога (родитель раскрывается
- * внутрь) возвращается лексическим путём: вызывающий срабатывает прежним
- * `existsSync` и предупреждением «attachment missing on export — skipping».
+ * исходную ссылку.
+ *
+ * Запасная лексическая ветка — ТОЛЬКО для отсутствующей записи: файл внутри
+ * каталога, которого ещё нет на диске, остаётся «серверным местом» и даёт
+ * прежнее предупреждение «attachment missing on export — skipping». Проверка
+ * `!existsSync(abs)` обязательна: существующая ссылка наружу существует и
+ * поэтому лексическим путём не возвращается (иначе `collectZip` увидел бы
+ * `existsSync(abs) = true` и затянул внешний файл — дефект, найденный
+ * тестировщиком в коммите `22d94408`, итерация 5).
+ *
  * The `rel` argument is the literal attachment file name as stored in the DB,
  * never user input — this guard is a defence-in-depth check.
  */
 function joinWithinDir(dir: string, rel: string): string | null {
   if (rel.includes('..') || rel.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(rel)) return null;
   const abs = `${dir.replace(/[\\/]+$/, '')}/${rel}`;
-  const real = resolveStoredAttachmentPathInside(dir, path.resolve(abs));
+  const resolvedAbs = path.resolve(abs);
+  const real = resolveStoredAttachmentPathInside(dir, resolvedAbs);
   if (real !== null) return real;
-  // Файла нет — но место серверное ли? Родитель раскрывается через realpath,
-  // поэтому ссылка наружу сюда не проходит (ошибка 378341fd).
-  return isPathParentInsideDir(dir, path.resolve(abs)) ? abs : null;
+  // Файла нет — но место серверное ли? Существующая ссылка наружу сюда не
+  // проходит: она существует, а лексическая ветка обслуживает только
+  // отсутствующую запись (ошибка 378341fd).
+  return !existsSync(resolvedAbs) && isPathParentInsideDir(dir, resolvedAbs) ? abs : null;
 }

@@ -230,6 +230,81 @@ describe(
       }
     });
 
+    it('отсутствующий каталог вложений целиком: пропуск с предупреждением (378341fd)', async () => {
+      const ctx = await buildRestContext();
+      const outPath = path.join(tmpdir(), `etnx-no-dir-${randomUUID()}.zip`);
+      const originalWarn = logger.warn;
+      const warned: unknown[][] = [];
+      logger.warn = ((...args: unknown[]) => {
+        warned.push(args);
+      }) as typeof logger.warn;
+      try {
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: authHeaders(ctx),
+          payload: { title: 'Нет каталога' },
+        });
+        assert.equal(created.statusCode, 201);
+        const thoughtId = (created.json().data as { id: string }).id;
+        const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+        mkdirSync(attachmentsDir, { recursive: true });
+        const filePath = path.join(attachmentsDir, 'gone.txt');
+        writeFileSync(filePath, 'payload');
+        createAttachment(
+          ctx.ndb,
+          'thought',
+          thoughtId,
+          { kind: 'file', file_path: filePath, mime_type: 'text/plain' },
+          ctx.adminId,
+        );
+
+        // Каталог вложений пропал целиком: принадлежность пути каталогу
+        // доказать нельзя, поэтому путь считается внешним — файл в архив не
+        // попадает, отказ виден в журнале (безопасный отказ, не прежний warn
+        // «attachment missing on export»).
+        rmSync(attachmentsDir, { recursive: true, force: true });
+
+        await exportToEtnx(
+          ctx.ndb,
+          [thoughtId],
+          { include_attachments: true, include_chronology: false, include_types: true },
+          { network_id: ctx.networkId, network_name: ctx.networkId, user_id: 'test-user' },
+          outPath,
+        );
+
+        const archive = readFileSync(outPath);
+        const zip = await yauzlFromBuffer(archive, { lazyEntries: true });
+        const names: string[] = [];
+        await new Promise<void>((resolve, reject) => {
+          zip.on('entry', (entry) => {
+            names.push(entry.fileName);
+            zip.readEntry();
+          });
+          zip.on('end', resolve);
+          zip.on('error', reject);
+          zip.readEntry();
+        });
+        zip.close();
+        assert.ok(
+          !names.some((name) => name.startsWith('attachments/')),
+          `файл без доказуемого серверного места в архив не попал: ${names.join(', ')}`,
+        );
+        const skippedWarning = (args: unknown[]): boolean =>
+          args.includes(
+            'attachment path outside the attachments directory on export — skipping',
+          );
+        assert.ok(
+          warned.some(skippedWarning),
+          `ожидалось предупреждение о пропущенном внешнем/ссылочном пути: ${JSON.stringify(warned)}`,
+        );
+      } finally {
+        logger.warn = originalWarn;
+        rmSync(outPath, { force: true });
+        await closeRestContext(ctx);
+      }
+    });
+
     it(
       'файл через симлинк наружу не попадает в архив .etnx (378341fd)',
       {

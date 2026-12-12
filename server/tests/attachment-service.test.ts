@@ -1008,6 +1008,67 @@ describe(
       }
     });
 
+    it(
+      'getAttachmentRawByPath находит строку по пути в другом регистре на Windows (378341fd)',
+      {
+        // Регистр значим только на Windows; на Unix другой регистр — другой
+        // путь, и поиск по нему обязан промахнуться.
+        skip:
+          process.platform !== 'win32'
+            ? 'case-insensitive paths are a Windows-only behaviour'
+            : false,
+      },
+      () => {
+        const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+        const db = new DatabaseConstructor(':memory:');
+        db.pragma('foreign_keys = ON');
+        registerMigrationHelpers(db);
+        runMigrations(db, networkMigrationsDir());
+        const ndb = new NetworkDb(db, 'att-raw-case', path.join(tmp, 'data.db'));
+        try {
+          const t = seedThought(ndb);
+          const stored = createAttachmentFile(
+            ndb,
+            'thought',
+            t,
+            {
+              title: 'Case',
+              mime_type: 'text/plain',
+              data_base64: Buffer.from('case payload').toString('base64'),
+            },
+            USER,
+          );
+          // Тот же файл, буквы другого регистра: файловая система Windows его
+          // находит, но точное сравнение строк (до правки) давало ложный 404 при
+          // точном 200.
+          const altCase = path.join(
+            path.dirname(stored.file_path!),
+            path.basename(stored.file_path!).toUpperCase(),
+          );
+          const raw = getAttachmentRawByPath(ndb, altCase);
+          assert.equal(raw.filePath, realpathSync.native(stored.file_path!));
+          assert.equal(raw.size, Buffer.byteLength('case payload'));
+          assert.equal(raw.mime_type, 'text/plain');
+
+          // Граница реального пути не ослаблена: внешний файл в другом регистре
+          // по-прежнему получает 404 без значения пути.
+          const external = path.join(tmp, 'external.txt');
+          writeFileSync(external, 'external secret');
+          createAttachment(ndb, 'thought', t, { kind: 'file', file_path: external }, USER);
+          assert.throws(
+            () => getAttachmentRawByPath(ndb, path.join(tmp, 'EXTERNAL.TXT')),
+            (e: unknown) =>
+              e instanceof EtnError &&
+              e.code === 'NOT_FOUND' &&
+              !JSON.stringify(e.details).includes('external.txt'),
+          );
+        } finally {
+          ndb.close();
+          rmSync(tmp, { recursive: true, force: true });
+        }
+      },
+    );
+
     it('removeStoredFile deletes only real paths inside the attachments dir (378341fd)', () => {
       const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
       const db = new DatabaseConstructor(':memory:');

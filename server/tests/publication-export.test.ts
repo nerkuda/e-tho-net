@@ -666,6 +666,65 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(printHtml.includes(`etnimg://attachment/${secretAtt.id}`), printHtml);
   });
 
+  it('отсутствующий каталог вложений целиком: предупреждение outside_attachments (378341fd)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 5, 5, 5, 5]);
+    const filePath = path.join(attachmentsDir, 'gone.png');
+    fs.writeFileSync(filePath, pngBytes);
+    const att = createAttachment(
+      ctx.ndb,
+      'thought',
+      a,
+      { kind: 'file', file_path: filePath, mime_type: 'image/png' },
+      ctx.adminId,
+    );
+    seedComment(ctx.ndb, a, `![gone](etnimg://attachment/${att.id})`, ctx.adminId);
+    const pub = createPublication(
+      ctx.ndb,
+      { title: 'Нет каталога', title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' } },
+      ctx.adminId,
+    );
+
+    // Каталог вложений пропал целиком: принадлежность пути каталогу доказать
+    // нельзя, поэтому путь трактуется как внешний — прежний безопасный отказ
+    // `outside_attachments`, а не `file_missing`.
+    fs.rmSync(attachmentsDir, { recursive: true, force: true });
+
+    const jobId = await startExport(ctx, pub.id, 'html');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    assert.ok(
+      job.report?.publications[0]?.warnings.some(
+        (w) => w.code === 'attachment_unavailable' && w.details?.reason === 'outside_attachments',
+      ),
+      `ожидалось предупреждение outside_attachments: ${JSON.stringify(job.report)}`,
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const entries = await listZipEntries(zip);
+    assert.deepEqual(
+      entries.filter((e) => e.fileName.startsWith('assets/')),
+      [],
+      'ассетов в архиве нет',
+    );
+
+    // Печать не падает и сохраняет исходную схему: картинка не вклеена.
+    const res = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(res.statusCode, 200);
+    assert.ok(res.body.includes(`etnimg://attachment/${att.id}`), res.body);
+  });
+
   it('код-спаны и фенсы не сканируются на etnimg://: литеральный пример не даёт предупреждения (780e5614)', async () => {
     const ctx = await buildRestContext();
     cleanups.push(() => closeRestContext(ctx));
