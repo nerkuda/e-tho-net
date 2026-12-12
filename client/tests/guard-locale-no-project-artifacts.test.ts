@@ -24,7 +24,12 @@
  * 1. `artifact-reference` — маркер артефакта и hex-идентификатор (8 и более
  *    hex-цифр: 8-значный префикс id, 16-hex, 40-hex git sha) в одном
  *    значении: «ADR 717f04df», «задача 968b24e4», «task 968b24e4»,
- *    «任务 968b24e4». Маркеры — на языках всех каталогов (кириллица,
+ *    «任务 968b24e4». Разделитель между маркером и hex не нужен: границы
+ *    hex-последовательности — соседние hex-цифры, а не `\b`, поэтому
+ *    склейка «ADR717f04df» ловится как маркер с hex, а «task968b24e4» — как
+ *    голый hex-идентификатор (латинский `\b`-маркер к склеенной форме не
+ *    применяется, но значение всё равно красное; круг 5 верификации
+ *    7b37c14b). Маркеры — на языках всех каталогов (кириллица,
  *    латиница с границами слова, иероглифы), чтобы перевод не обходил
  *    правило; на каждую альтернативу маркера есть позитив ниже.
  * 2. `hex-identifier` — голый hex-идентификатор без маркера:
@@ -45,11 +50,15 @@
  * `caseLineViolations`, `registryViolations`, `pluralValues`,
  * `pluralScanViolations`; фикстуры «должно краснить» и «должно быть чисто» —
  * таблицами. Каждая проверочная ветка удержана фикстурой, которая краснеет
- * именно на ней, а не на второй стороне сверки: пустые линии — «пустая линия
- * без кейсов» и «пустой реестр без файлов»; обе стороны сверки линий и
- * реестра; дубль реестра; предикат плюральной формы — «каталог без формы»;
- * проверки формы данных `pluralValues` — кейсы невалидного входа. Линии
- * включения (позитивы, негативы, реестр локалей) держатся двумя сторонами:
+ * именно на ней, а не на второй стороне сверки, либо — для формата ключа
+ * плюральной формы — data-тестом: пустые линии — «пустая линия без кейсов»
+ * и «пустой реестр без файлов»; обе стороны сверки линий и реестра; дубль
+ * реестра; предикат плюральной формы — «каталог без формы»; проверки формы
+ * данных `pluralValues` — кейсы невалидного входа; ключ формы
+ * `ключ[категория]` — data-тест «формы плюрализации каждой локали
+ * участвуют в сканировании» (без `[категория]` формы выпадают из условия
+ * `PLURAL_KEY` и тест краснеет). Линии включения (позитивы, негативы,
+ * реестр локалей) держатся двумя сторонами:
  * каждая строка линии обязана иметь кейс, каждый кейс — строку линии;
  * пустая линия — красный тест. Сами таблицы фикстур удержаны линией
  * `FIXTURE_LINE_BASELINE`. Снятие правила, позитива, негатива, записи
@@ -74,8 +83,13 @@ const LOCALES_DIR = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'locales');
 const ARTIFACT_MARKER =
   /ADR|задач|ошибк|спек|требовани|тех\.?\s*проект|коммит|ревизи|\btasks?\b|\bissues?\b|\bspecs?\b|\bspecifications?\b|\brequirements?\b|\bcommits?\b|\brevisions?\b|任务|错误|需求|规范|提交|修订/i;
 
-/** Голый hex-идентификатор: 8 и больше hex-цифр (8-hex id, 16-hex, 40-hex sha). */
-const HEX_ID = /\b[0-9a-f]{8,}\b/i;
+/**
+ * Голый hex-идентификатор: 8 и больше hex-цифр (8-hex id, 16-hex, 40-hex sha).
+ * Границы — соседние hex-цифры, а не `\b`: латинская буква перед hex не даёт
+ * границы слова, поэтому `\b` пропускал склейку «маркер+hex» без разделителя
+ * (круг 5 верификации 7b37c14b).
+ */
+const HEX_ID = /(?<![0-9a-f])[0-9a-f]{8,}(?![0-9a-f])/i;
 
 /** Ссылка на проектную документацию в тексте для пользователя. */
 const DOC_LINK = /\b(?:ui-spec|AGENTS\.md|docs[/\\])/i;
@@ -115,6 +129,7 @@ type PositiveCase = readonly [value: string, rules: readonly string[], name: str
  */
 const POSITIVE_CASES: readonly PositiveCase[] = [
   ['витриной `etn.instructions` (ADR 717f04df)', ['artifact-reference'], 'adr-settings'],
+  ['ADR717f04df', ['artifact-reference'], 'adr-glued-hex'],
   ['Создана задача 968b24e4', ['artifact-reference'], 'task-ru'],
   ['ошибка 9bdf8ce3 закрыта', ['artifact-reference'], 'error-ru'],
   ['спека 717f04df', ['artifact-reference'], 'spec-ru'],
@@ -123,6 +138,7 @@ const POSITIVE_CASES: readonly PositiveCase[] = [
   ['коммит abcdef12', ['artifact-reference'], 'commit-ru'],
   ['ревизия 1234abcd', ['artifact-reference'], 'revision-ru'],
   ['task 968b24e4', ['artifact-reference'], 'task-en'],
+  ['task968b24e4', ['hex-identifier'], 'task-glued-hex'],
   ['See issue 9bdf8ce3', ['artifact-reference'], 'issue-en'],
   ['spec 0e5ff1c6', ['artifact-reference'], 'spec-en'],
   ['specification 0e5ff1c6', ['artifact-reference'], 'specification-en'],
@@ -150,6 +166,7 @@ const POSITIVE_CASES: readonly PositiveCase[] = [
  */
 const POSITIVE_BASELINE: readonly string[] = [
   'adr-settings',
+  'adr-glued-hex',
   'task-ru',
   'error-ru',
   'spec-ru',
@@ -158,6 +175,7 @@ const POSITIVE_BASELINE: readonly string[] = [
   'commit-ru',
   'revision-ru',
   'task-en',
+  'task-glued-hex',
   'issue-en',
   'spec-en',
   'specification-en',
@@ -201,6 +219,9 @@ const NEGATIVE_CASES: readonly NegativeCase[] = [
   ['revision', 'revision-alone'],
   ['需求', 'requirement-zh-alone'],
   ['Подробнее в docs', 'docs-bare-word'],
+  // Обычное латинское слово длиннее 8 букв: границы hex — соседние hex-цифры,
+  // а не `\b`, и слово без hex-серии не должно ловиться (круг 5, 7b37c14b).
+  ['federation', 'latin-word'],
 ];
 
 /** Линия негативов: снятый негатив краснит тест, линия не сокращается до нуля. */
@@ -219,6 +240,7 @@ const NEGATIVE_BASELINE: readonly string[] = [
   'revision-alone',
   'requirement-zh-alone',
   'docs-bare-word',
+  'latin-word',
 ];
 
 /**
