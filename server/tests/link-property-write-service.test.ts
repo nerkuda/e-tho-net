@@ -19,10 +19,12 @@ import {
   computeThoughtCardWarnings,
   createNetworkProperty,
   createTypeProperty,
+  filterApplicableLinkDefaultTargets,
   getLinkPropertyValues,
   getPropertyValuesWithLinks,
   removeLinkPropertyValue,
   setPropertyValue,
+  updateNetworkProperty,
 } from '../src/domain/property-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createLink, getLink, updateLink } from '../src/domain/link-service.js';
@@ -229,7 +231,7 @@ describe(
       }
     });
 
-    it('проверяет allowed_target_type_ids при записи', () => {
+    it('allowed_target_type_ids — подсказка пикера, а не ограничение записи (ревизия 11.12.2026)', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         const lt = createLinkType(ndb, { name_forward: 'применяется к', name_reverse: 'регулируется из' }, USER);
@@ -243,9 +245,111 @@ describe(
         );
         const r = createThought(ndb, { title: 'Требование T1', type_id: req.id }, USER);
         const o = createThought(ndb, { title: 'Задача T1', type_id: other.id }, USER);
+        // Цель вне allowed_target_type_ids принимается: набор привязок —
+        // подсказка пикера, сервер его как запрет не применяет (55853d6e).
+        const written = setPropertyValue(ndb, 'thought', r.id, 'применяется к', o.id, USER);
+        assert.equal(written.value, o.id);
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', r.id, lt.id, 'out').map((v) => v.target_id),
+          [o.id],
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('несуществующая цель — VALIDATION_ERROR; ни set, ни add не создают ребро (ревизия 12.12.2026)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const lt = createLinkType(ndb, { name_forward: 'ссылается на', name_reverse: 'сослано из' }, USER);
+        const t = createThoughtType(ndb, { name: 'Узел существования' }, USER);
+        createTypeProperty(
+          ndb, 'thought_type', t.id,
+          { key: 'ссылается на', value_type: 'link', config: { link_type_id: lt.id, direction: 'out' } },
+          USER,
+        );
+        const owner = createThought(ndb, { title: 'Владелец существования', type_id: t.id }, USER);
+        const missing = '00000000-0000-4000-8000-0000000000ff';
+        const isMissingTargetError = (e: unknown): boolean =>
+          e instanceof EtnError &&
+          e.code === 'VALIDATION_ERROR' &&
+          /references a missing thought/.test(e.message);
+
         assert.throws(
-          () => setPropertyValue(ndb, 'thought', r.id, 'применяется к', o.id, USER),
-          (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
+          () => setPropertyValue(ndb, 'thought', owner.id, 'ссылается на', missing, USER),
+          isMissingTargetError,
+        );
+        assert.throws(
+          () => addLinkPropertyValue(ndb, 'thought', owner.id, 'ссылается на', missing, null, USER),
+          isMissingTargetError,
+        );
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', owner.id, lt.id, 'out'),
+          [],
+          'отказ по несуществующей цели не меняет состояние сети',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('дефолт в реестре отвергает несуществующую цель; применение молча пропускает её (55853d6e)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const prop = createNetworkProperty(
+          ndb,
+          {
+            name: 'default-link',
+            value_type: 'link',
+            name_forward: 'default-link',
+            name_reverse: 'default-link-back',
+          },
+          USER,
+        );
+        const missing = '00000000-0000-4000-8000-0000000000fe';
+        const isMissingTargetError = (e: unknown): boolean =>
+          e instanceof EtnError &&
+          e.code === 'VALIDATION_ERROR' &&
+          /references a missing thought/.test(e.message);
+
+        // Путь записи реестра (:609 → normalizeLinkDefaultValue): несуществующий
+        // id в config.default_value — VALIDATION_ERROR, конфиг не сохранён.
+        assert.throws(
+          () =>
+            updateNetworkProperty(
+              ndb,
+              prop.id,
+              { config: { ...(prop.config ?? {}), default_value: [missing] } },
+              USER,
+            ),
+          isMissingTargetError,
+        );
+        assert.throws(
+          () =>
+            createNetworkProperty(
+              ndb,
+              {
+                name: 'default-link-bad',
+                value_type: 'link',
+                name_forward: 'default-link-bad',
+                name_reverse: 'default-link-bad-back',
+                config: { default_value: [missing] },
+              },
+              USER,
+            ),
+          isMissingTargetError,
+        );
+
+        // Применение дефолта (:1176): исчезнувшая цель молча пропускается —
+        // создание мысли не падает.
+        assert.deepEqual(filterApplicableLinkDefaultTargets(ndb, null, [missing]), []);
+        const live = createThought(ndb, { title: 'Живая цель дефолта' }, USER);
+        assert.deepEqual(filterApplicableLinkDefaultTargets(ndb, null, [live.id]), [live.id]);
+        ndb.prepare('DELETE FROM thoughts WHERE id = ?').run(live.id);
+        assert.deepEqual(
+          filterApplicableLinkDefaultTargets(ndb, null, [live.id]),
+          [],
+          'физически удалённая цель не применяется',
         );
       } finally {
         ndb.close();
@@ -568,25 +672,30 @@ describe(
       }
     });
 
-    it('валидация значений — по противоположной стороне привязки', () => {
+    it('любой тип цели принимается; направление — по стороне привязки (ревизия 11.12.2026)', () => {
       const ndb = createInMemoryNetworkDb();
       try {
-        const { category, org, other } = seedCategoryOrg(ndb);
+        const { category, org, other, linkTypeId } = seedCategoryOrg(ndb);
         const c = createThought(ndb, { title: 'Медицина 4', type_id: category.id }, USER);
         const o = createThought(ndb, { title: 'Поликлиника 4', type_id: org.id }, USER);
         const x = createThought(ndb, { title: 'Прочее 4', type_id: other.id }, USER);
 
-        // Владелец target принимает только источники (Категория) — «Прочее» отвергается.
-        assert.throws(
-          () => setPropertyValue(ndb, 'thought', o.id, 'категория организации', x.id, USER),
-          (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
+        // Владелец target: «Прочее» не отвергается — тип привязки подсказывает
+        // пикеру, но запись принимает любую существующую мысль (55853d6e).
+        setPropertyValue(ndb, 'thought', o.id, 'категория организации', x.id, USER);
+        assert.deepEqual(liveTypedEdges(ndb, linkTypeId), [
+          { source_id: x.id, target_id: o.id },
+        ]);
+        // Владелец source: та же свобода, направление — владелец → цель.
+        setPropertyValue(ndb, 'thought', c.id, 'организации категории', x.id, USER);
+        assert.deepEqual(
+          liveTypedEdges(ndb, linkTypeId),
+          [
+            { source_id: x.id, target_id: o.id },
+            { source_id: c.id, target_id: x.id },
+          ].sort((a, b) => a.source_id.localeCompare(b.source_id)),
         );
-        // Владелец source принимает только цели (Организация) — «Прочее» отвергается.
-        assert.throws(
-          () => setPropertyValue(ndb, 'thought', c.id, 'организации категории', x.id, USER),
-          (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
-        );
-        // Правильная сторона проходит.
+        // Правильная по привязке сторона по-прежнему проходит.
         setPropertyValue(ndb, 'thought', o.id, 'категория организации', c.id, USER);
       } finally {
         ndb.close();

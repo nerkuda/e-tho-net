@@ -516,33 +516,16 @@ describe(
         assert.equal(readTarget?.outside_type, true);
         assert.equal(readRows.find((entry) => entry.side === 'source')?.count, 0);
 
-        // 2) Гейт круга 2: РЕЕСТРОВОЕ (типовое) имя «версия» + явный
-        //    противоположный side=target. Владелец стоит на стороне назначения,
-        //    значит цель обязана быть источником ребра (задача/ошибка); версия
-        //    недопустима — 422, рёбра не меняются.
+        // 2) Реестровое (типовое) имя «версия» + явный противоположный
+        //    side=target. Тип цели НЕ проверяется (ревизия 11.12.2026, ошибка
+        //    55853d6e): версия — существующая мысль, ребро создаётся.
         const registryReverse = await putProperty(ctx, task, 'версия', version, 'target');
-        assert.equal(registryReverse.statusCode, 422, registryReverse.body);
-        const reverseError = registryReverse.json() as {
-          error: {
-            message: string;
-            details: { field?: string; reason?: string; allowed_type_ids: string[] };
-          };
-        };
-        // Текст — русский и пользовательский, без английской фразы и GUID
-        // (0.14.1, круг 3 d9bc6012); машиночитаемые field/reason — для клиента.
-        assert.match(reverseError.error.message, /does not accept a value of this type/);
-        assert.doesNotMatch(
-          reverseError.error.message,
-          /thought|required type|[0-9a-f]{8}-[0-9a-f]{4}/i,
-        );
-        assert.equal(reverseError.error.details.field, 'value');
-        assert.equal(reverseError.error.details.reason, 'target-type-mismatch');
+        assert.equal(registryReverse.statusCode, 200, registryReverse.body);
         assert.deepEqual(
-          reverseError.error.details.allowed_type_ids,
-          [taskType.id],
-          'ограничение взято с source-стороны привязки (типы источников ребра)',
+          inTargets(),
+          [version],
+          'тип цели не ограничен: версия принимается стороной назначения',
         );
-        assert.deepEqual(inTargets(), [version], 'отказ валидации не трогает рёбра');
 
         // 3) Та же сторона target с допустимой целью (задача) — 200; set-запись
         //    заменяет набор входящих рёбер.
@@ -550,11 +533,11 @@ describe(
         assert.equal(registryReverseOk.statusCode, 200, registryReverseOk.body);
         assert.deepEqual(inTargets(), [taskPeer]);
 
-        // 4) Прямая сторона: недопустимая цель при явном side=source — задача,
-        //    допустимая — версия. Ограничение действует в обе стороны.
-        const forwardWrong = await putProperty(ctx, task, 'версия', taskPeer, 'source');
-        assert.equal(forwardWrong.statusCode, 422, forwardWrong.body);
-        assert.match(forwardWrong.body, /does not accept a value of this type/);
+        // 4) Прямая сторона: любая существующая цель принимается и при явном
+        //    side=source — тип цели не ограничен (ревизия 11.12.2026).
+        const forwardAny = await putProperty(ctx, task, 'версия', taskPeer, 'source');
+        assert.equal(forwardAny.statusCode, 200, forwardAny.body);
+        assert.deepEqual(outTargets(), [taskPeer], 'задача-цель принята на прямой стороне');
         const forward = await putProperty(ctx, task, 'версия', version);
         assert.equal(forward.statusCode, 200, forward.body);
         assert.deepEqual(outTargets(), [version]);
@@ -663,12 +646,12 @@ describe(
       }
     });
 
-    it('владелец того же типа, что цель, — свободен; ограничение ЦЕЛИ по привязке остаётся (уточнение d9bc6012)', async () => {
+    it('владелец и цель любого типа свободны: тип цели при записи не проверяется (ревизия 11.12.2026)', async () => {
       const ctx = await buildRestContext();
       try {
-        // Разграничение двух ограничений (уточнение заказчика к d9bc6012):
-        // тип ВЛАДЕЛЬЦА не проверяется (ADR cb95fb4e), тип ЦЕЛИ проверяется по
-        // противоположной стороне привязки (a6513df0) и остаётся в силе.
+        // Тип ВЛАДЕЛЬЦА не проверялся и не проверяется (ADR cb95fb4e); тип ЦЕЛИ
+        // снят с проверки записи (ревизия 11.12.2026, ошибка 55853d6e) — набор
+        // привязок остался подсказкой пикера.
         const taskType = createThoughtType(ctx.ndb, { name: 'Задача-владелец d9' }, USER);
         const versionType = createThoughtType(ctx.ndb, { name: 'Версия-цель d9' }, USER);
         const prop = createNetworkProperty(
@@ -722,11 +705,15 @@ describe(
           'свойство назначено мысли-версии — без 422 по типу владельца',
         );
 
-        // Ограничение ЦЕЛИ сохраняется: прямая строка задачи допускает только
-        // типы target-привязок (версию); задача как цель — 422.
-        const wrongTarget = await putProperty(ctx, task, 'версия владельца', taskPeer);
-        assert.equal(wrongTarget.statusCode, 422, wrongTarget.body);
-        assert.match(wrongTarget.body, /does not accept a value of this type/);
+        // Тип цели не ограничен: задача как цель прямой строки принимается.
+        const anyTarget = await putProperty(ctx, task, 'версия владельца', taskPeer);
+        assert.equal(anyTarget.statusCode, 200, anyTarget.body);
+        assert.deepEqual(
+          getLinkPropertyValues(ctx.ndb, 'thought', task, linkTypeId, 'out').map(
+            (v) => v.target_id,
+          ),
+          [taskPeer],
+        );
         const rightTarget = await putProperty(ctx, task, 'версия владельца', versionTarget);
         assert.equal(rightTarget.statusCode, 200, rightTarget.body);
       } finally {
@@ -1360,7 +1347,7 @@ describe(
       }
     });
 
-    it('etn.properties.add: ограничение цели по привязке и при явном side (d9bc6012, круг 2)', async () => {
+    it('etn.properties.add: тип цели при записи не проверяется (ревизия 11.12.2026, ошибка 55853d6e)', async () => {
       const ctx = await buildMcpContext();
       try {
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -1422,27 +1409,28 @@ describe(
               (v) => v.target_id,
             );
 
-          // Типовое имя + противоположный side=target: цель проверяется
-          // привязкой стороны назначения (источники ребра — задачи/ошибки),
-          // версия недопустима → 422, ребра нет.
-          const wrong = await add('версия mcp', version.id, 'target');
-          assert.equal(wrong.isError, true, toolText(wrong));
-          assert.match(toolText(wrong), /does not accept a value of this type/);
-          assert.doesNotMatch(toolText(wrong), /thought|required type/i);
-          assert.deepEqual(targets('in'), []);
+          // Типовое имя + противоположный side=target: тип цели не проверяется
+          // (ревизия 11.12.2026, ошибка 55853d6e) — версия принимается.
+          const anyTarget = await add('версия mcp', version.id, 'target');
+          assert.notEqual(anyTarget.isError, true, toolText(anyTarget));
+          assert.deepEqual(targets('in'), [version.id]);
 
-          // Допустимая цель той же стороны (задача) — ребро стороны назначения.
+          // Любая существующая цель той же стороны (задача) — ADD добавляет
+          // ребро, уже стоящая версия сохраняется.
           const ok = await add('версия mcp', peer.id, 'target');
           assert.notEqual(ok.isError, true, toolText(ok));
-          assert.deepEqual(targets('in'), [peer.id]);
+          assert.deepEqual(
+            targets('in').slice().sort(),
+            [peer.id, version.id].sort(),
+            'ADD сохраняет обе цели стороны назначения',
+          );
 
-          // Прямая сторона: версия допустима, задача — нет.
-          const forwardWrong = await add('версия mcp', peer.id);
-          assert.equal(forwardWrong.isError, true, toolText(forwardWrong));
-          assert.match(toolText(forwardWrong), /does not accept a value of this type/);
+          // Прямая сторона: задача и версия одинаково допустимы.
+          const forwardAny = await add('версия mcp', peer.id);
+          assert.notEqual(forwardAny.isError, true, toolText(forwardAny));
           const forward = await add('версия mcp', version.id);
           assert.notEqual(forward.isError, true, toolText(forward));
-          assert.deepEqual(targets('out'), [version.id]);
+          assert.deepEqual(targets('out').slice().sort(), [peer.id, version.id].sort());
         } finally {
           await handle.close();
         }

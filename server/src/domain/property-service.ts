@@ -1013,49 +1013,17 @@ function linkEndpoints(
 }
 
 /**
- * Типы-кандидаты значения свойства-связи с ПРОТИВОПОЛОЖНОЙ стороны привязки
- * владельца (0.8.2, ошибка c67676f3): реестр привязок — единственный источник
- * истины ограничения (та же единая точка `loadBindingTypesBySide`, что и
- * `allowed_opposite_type_ids` при чтении карточки, см.
- * {@link attachAllowedOppositeTypeIds}). Привязка со стороны источника
- * ограничивает цели (типы стороны назначения), со стороны назначения —
- * источники. Поддеревья раскрываются (L21). Пусто — ограничения по реестру нет.
- */
-function allowedOppositeTypeIdsForValidation(
-  ndb: NetworkDb,
-  propertyId: string,
-  side: LinkPropertySide,
-): string[] {
-  const entry = loadBindingTypesBySide(ndb, [propertyId]).get(propertyId);
-  if (entry === undefined) return [];
-  const types = side === 'source' ? entry.target : entry.source;
-  if (types.length === 0) return [];
-  return expandTypeIdsToSubtree(ndb, 'thought_types', types);
-}
-
-/**
- * Проверить, что цель существует и подходит по типу. Тип-отбор берётся с
- * противоположной стороны привязки владельца (`side`, 0.8.2, ошибка c67676f3) —
- * единая точка {@link allowedOppositeTypeIdsForValidation}; при отсутствии
- * привязки (`side === null`) или пустом реестровом ограничении — legacy
- * `config.allowed_target_type_ids` (совместимость с привязками до миграции 041
- * и валидацией дефолтов реестра).
+ * Проверить, что мысль-цель значения свойства-связи существует.
  *
- * Тексты отказов — русские и пользовательские, без `source`/`target` и GUID
- * (0.14.1, доработка d9bc6012): их читают и MCP/REST-клиенты. Для несовпадения
- * типа добавлены машиночитаемые `details.field = "value"` и
- * `details.reason = PROPERTY_SIDE_ERROR_REASON.targetType` — клиент переводит
- * причину в свой текст централизованно, как side-причины.
+ * Тип цели НЕ проверяется (ревизия 11.12.2026, ошибка 55853d6e): набор
+ * привязок `allowed_opposite_type_ids` и legacy `config.allowed_target_type_ids` —
+ * подсказка пикера GUI и материал миграций, а не ограничение записи. REST
+ * `PUT …/properties/{key}` и MCP `etn.thoughts.write` / `etn.properties.add`
+ * идут одним доменным путём и принимают любую существующую мысль.
+ * Несуществующая цель — `VALIDATION_ERROR`; состояние сети не меняется.
  */
-function validateLinkTargetType(
-  ndb: NetworkDb,
-  prop: PropertyLike,
-  targetId: string,
-  side: LinkPropertySide | null = null,
-): void {
-  const target = ndb.prepare('SELECT type_id FROM thoughts_v WHERE id = ?').get(targetId) as
-    | { type_id: string | null }
-    | undefined;
+function assertLinkTargetExists(ndb: NetworkDb, prop: PropertyLike, targetId: string): void {
+  const target = ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(targetId);
   if (!target) {
     throw new EtnError(
       'VALIDATION_ERROR',
@@ -1063,36 +1031,13 @@ function validateLinkTargetType(
       { key: prop.name, ref: targetId },
     );
   }
-  const registryAllowed =
-    side === null ? [] : allowedOppositeTypeIdsForValidation(ndb, prop.id, side);
-  const allowedIds =
-    registryAllowed.length > 0
-      ? registryAllowed
-      : expandTypeIdsToSubtree(
-          ndb,
-          'thought_types',
-          (prop.config?.allowed_target_type_ids ?? []).filter((id) => id !== ''),
-        );
-  if (allowedIds.length > 0 && (target.type_id === null || !allowedIds.includes(target.type_id))) {
-    throw new EtnError(
-      'VALIDATION_ERROR',
-      `property "${prop.name}" does not accept a value of this type`,
-      {
-        key: prop.name,
-        ref: targetId,
-        field: 'value',
-        reason: PROPERTY_SIDE_ERROR_REASON.targetType,
-        allowed_type_ids: allowedIds,
-        actual_type_id: target.type_id,
-      },
-    );
-  }
 }
 
 /**
  * Дефолт свойства-связи — набор целей (ошибка bb67e546): дедупликация с
- * сохранением порядка + полная валидация каждой цели (существование, отбор
- * по типам цели). Пустой набор — `null` (дефолта нет).
+ * сохранением порядка + проверка существования каждой цели. Тип цели не
+ * проверяется (ревизия 11.12.2026, ошибка 55853d6e). Пустой набор — `null`
+ * (дефолта нет).
  */
 function normalizeLinkDefaultValue(
   ndb: NetworkDb,
@@ -1109,7 +1054,7 @@ function normalizeLinkDefaultValue(
   const ids = [
     ...new Set((value as string[]).map((id) => resolveTargetThoughtId(ndb, id))),
   ];
-  for (const id of ids) validateLinkTargetType(ndb, prop, id);
+  for (const id of ids) assertLinkTargetExists(ndb, prop, id);
   return ids.length > 0 ? ids : null;
 }
 
@@ -1160,10 +1105,12 @@ export function filterApplicableLinkDefaultSources(ndb: NetworkDb, ids: string[]
 }
 
 /**
- * Отфильтровать цели link-дефолта, применимые СЕЙЧАС: живые (не удалённые и не
- * в корзине) и проходящие отбор по типам цели. Применение дефолта при создании
- * мысли не должно падать из-за цели, исчезнувшей или сменившей тип после
- * установки дефолта (bb67e546) — такие молча пропускаются.
+ * Отфильтровать цели link-дефолта, применимые СЕЙЧАС: существующие и живые
+ * (не удалённые и не в корзине). Применение дефолта при создании мысли не
+ * должно падать из-за цели, исчезнувшей после установки дефолта (bb67e546), —
+ * такие молча пропускаются. Тип цели не проверяется: набор привязок —
+ * подсказка пикера, а не ограничение записи (ревизия 11.12.2026, ошибка
+ * 55853d6e).
  */
 export function filterApplicableLinkDefaultTargets(
   ndb: NetworkDb,
@@ -1173,7 +1120,7 @@ export function filterApplicableLinkDefaultTargets(
   const prop: PropertyLike = { id: '', name: 'default', value_type: 'link', config };
   return ids.filter((id) => {
     try {
-      validateLinkTargetType(ndb, prop, id);
+      assertLinkTargetExists(ndb, prop, id);
       const row = ndb
         .prepare('SELECT marked_for_deletion FROM thoughts_v WHERE id = ?')
         .get(id) as { marked_for_deletion: number } | undefined;
@@ -1285,28 +1232,26 @@ function nextStructuralPosition(ndb: NetworkDb, sourceId: string): number {
 }
 
 /**
- * Направление рёбер и сторона привязки владельца — единая точка записи значения
- * свойства-связи (операции `set`/`add`/`remove`, аудит 12.12.2026). До неё
- * цепочка «display-имя/side → сторона привязки → `config.direction`» была
- * скопирована в трёх местах и расходилась.
+ * Направление рёбер — единая точка записи значения свойства-связи (операции
+ * `set`/`add`/`remove`, аудит 12.12.2026). До неё цепочка «display-имя/side →
+ * сторона привязки → `config.direction`» была скопирована в трёх местах и
+ * расходилась.
  *
  * `nameDirection` — направление, уже вычисленное {@link resolveDefinition} по
  * display-имени и явному `side`; `null` — вывод по стороне привязки владельца
- * (0.8.2, ошибка c67676f3), иначе по каноническому `config.direction`.
- * `bindingSide` возвращается вместе с направлением: ограничение типа цели и
- * адрес записи берутся с ОДНОЙ прочитанной привязки, без повторного резолва.
+ * (0.8.2, ошибка c67676f3), иначе по каноническому `config.direction`. Тип
+ * цели при записи не проверяется (ревизия 11.12.2026, ошибка 55853d6e):
+ * сторона привязки нужна только для выбора направления, а не для ограничения
+ * набора целей.
  */
 function resolveWriteDirection(
   ndb: NetworkDb,
   ownerId: string,
   prop: PropertyLike,
   nameDirection: LinkPropertyDirection | null,
-): { direction: LinkPropertyDirection; bindingSide: LinkPropertySide | null } {
+): LinkPropertyDirection {
   const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
-  return {
-    bindingSide,
-    direction: nameDirection ?? linkPropertyDirection(prop.config ?? null, bindingSide),
-  };
+  return nameDirection ?? linkPropertyDirection(prop.config ?? null, bindingSide);
 }
 
 /**
@@ -1322,23 +1267,18 @@ function setLinkPropertyTargets(
   targetIds: string[],
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-  typedKey = false,
 ): { targets: string[]; createdLinkIds: string[]; removals: LinkRemoval[] } {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление записи и сторона привязки владельца — единая точка (0.8.2,
-  // ошибки 748b80fd/c67676f3; 0.14.1, явный `side`). Валидация цели — по
-  // привязке той стороны, на которой стоит владелец в создаваемом ребре
-  // (0.14.1, доработка по верификации d9bc6012): явный `side` адресует сторону
-  // записи и НЕ отменяет ограничение — оно берётся с ПРОТИВОПОЛОЖНОЙ стороны
-  // привязки, как и при записи стороной привязки. Внетиповой display-ключ
-  // (`typedKey === false`) привязки владельца не имеет: реестрового ограничения
-  // нет, остаётся legacy `config.allowed_target_type_ids`.
-  const { direction, bindingSide } = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
-  const side = typedKey && bindingSide !== null ? sideFromDirection(direction) : null;
+  // Направление записи — единая точка (0.8.2, ошибки 748b80fd/c67676f3; 0.14.1,
+  // явный `side`). Тип цели НЕ проверяется (ревизия 11.12.2026, ошибка
+  // 55853d6e): набор привязок `allowed_opposite_type_ids` / legacy
+  // `config.allowed_target_type_ids` — подсказка пикера GUI; проверяется только
+  // существование цели.
+  const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
 
-  for (const targetId of targetIds) validateLinkTargetType(ndb, prop, targetId, side);
+  for (const targetId of targetIds) assertLinkTargetExists(ndb, prop, targetId);
   for (const targetId of targetIds) {
     const [src, dst] = linkEndpoints(ownerId, direction, targetId);
     if (src === dst) {
@@ -1520,19 +1460,16 @@ function addLinkPropertyTarget(
   actorUserId: string,
   warnings: MutationWarning[],
   nameDirection: LinkPropertyDirection | null = null,
-  typedKey = false,
 ): LinkTargetWrite {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление записи и сторона привязки владельца — единая точка
-  // (`resolveWriteDirection`); валидация цели — по привязке стороны записи
-  // (явный `side` приоритетен, 0.14.1, доработка d9bc6012); внетиповой
-  // display-ключ привязки владельца не имеет — реестрового ограничения нет.
-  const { direction, bindingSide } = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
-  const side = typedKey && bindingSide !== null ? sideFromDirection(direction) : null;
+  // Направление записи — единая точка (`resolveWriteDirection`). Тип цели НЕ
+  // проверяется (ревизия 11.12.2026, ошибка 55853d6e): набор привязок —
+  // подсказка пикера GUI; проверяется только существование цели.
+  const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
 
-  validateLinkTargetType(ndb, prop, targetId, side);
+  assertLinkTargetExists(ndb, prop, targetId);
   const [src, dst] = linkEndpoints(ownerId, direction, targetId);
   if (src === dst) {
     // Конкретная причина для отчёта массового изменения значений (ошибка
@@ -1579,7 +1516,7 @@ function removeLinkPropertyTarget(
   const linkTypeId = linkPropertyLinkTypeId(cfg);
   // Направление — та же единая точка, что у `set`/`add` (`resolveWriteDirection`):
   // display-имя/`side` (748b80fd), иначе сторона привязки владельца (c67676f3).
-  const { direction } = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
+  const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
   const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
   if (existing === undefined) return [];
   return removeLinkTargets(ndb, existing.id, actorUserId);
@@ -3880,15 +3817,6 @@ export function attachedPropertyIds(
  */
 export interface ResolvedDefinition extends PropertyLike {
   direction: LinkPropertyDirection | null;
-  /**
-   * Ключ разрешён через ЭФФЕКТИВНЫЙ НАБОР типа владельца (типовой ключ):
-   * значение при записи ограничено привязкой той стороны, на которой стоит
-   * владелец (`direction`). Внетиповой display-ключ и имя реестра — `false`:
-   * привязки владельца у такой строки нет, реестровое ограничение цели не
-   * применяется (остаётся legacy `config.allowed_target_type_ids`).
-   * 0.14.1, доработка по верификации ошибки d9bc6012.
-   */
-  typedKey: boolean;
 }
 
 /**
@@ -4216,7 +4144,6 @@ export function resolveDefinition(
           value_type: def.value_type,
           config: def.config,
           direction,
-          typedKey: true,
         };
       }
       if (matches.length > 1) {
@@ -4242,7 +4169,6 @@ export function resolveDefinition(
                   value_type: def.value_type,
                   config: def.config,
                   direction: sideDir,
-                  typedKey: true,
                 };
               }
             }
@@ -4281,7 +4207,6 @@ export function resolveDefinition(
                 value_type: def.value_type,
                 config: def.config,
                 direction: wanted,
-                typedKey: true,
               };
             }
           } else if (allowAmbiguous) {
@@ -4294,7 +4219,6 @@ export function resolveDefinition(
               value_type: def.value_type,
               config: def.config,
               direction: null,
-              typedKey: true,
             };
           }
         }
@@ -4341,10 +4265,6 @@ export function resolveDefinition(
       value_type: prop.value_type,
       config: prop.config,
       direction,
-      // Имя реестра (не ключ эффективного набора): владелец может иметь
-      // привязку, но адресация идёт мимо строки типа — реестровое ограничение
-      // цели не применяем, остаётся legacy `config.allowed_target_type_ids`.
-      typedKey: false,
     };
   }
   // 3) Внетиповая запись свойства-связи: ключ может быть display-именем любой
@@ -4382,9 +4302,6 @@ export function resolveDefinition(
           resolveOwnerBindingSide(ndb, ownerId, hit.prop.id),
           allowAmbiguous,
         ),
-        // Внетиповая строка: привязки владельца у неё нет — ограничение по
-        // реестру не применяется (legacy config остаётся).
-        typedKey: false,
       };
     }
     if (byDisplay.size > 1) {
@@ -5328,9 +5245,6 @@ export function setPropertyValue(
       { key },
       actorUserId,
       prop.direction,
-      // Типовой ключ (эффективный набор типа владельца): ограничение цели по
-      // привязке стороны записи действует и при явном `side` (d9bc6012).
-      prop.typedKey,
       crossNetworkAccess,
     );
   });
@@ -5397,7 +5311,6 @@ function setPropertyValueForProperty(
   errKey: { key: string },
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-  typedKey = false,
   crossNetworkAccess?: CrossNetworkAccessContext,
 ): PropertyValue {
   // 0.14.1 (ADR cb95fb4e): у владельца-мысли привязка свойства к типу НЕ
@@ -5424,7 +5337,6 @@ function setPropertyValueForProperty(
       normalizeLinkTargets(ndb, value, errKey.key),
       actorUserId,
       nameDirection,
-      typedKey,
     );
     touchOwner(ndb, ownerType, ownerId, actorUserId);
     const nowMs = Date.now();
@@ -5627,9 +5539,6 @@ export function setPropertyValueById(
       { key: registryProp.name },
       actorUserId,
       null,
-      // Значение пришло из эффективного набора типа (дефолт привязки) —
-      // ограничение цели по привязке сохраняется, как и до 0.14.1.
-      true,
       crossNetworkAccess,
     );
   });
@@ -5739,7 +5648,6 @@ export function addLinkPropertyValue(
       actorUserId,
       warnings,
       prop.direction,
-      prop.typedKey,
     );
     touchOwner(ndb, ownerType, ownerId, actorUserId);
     return { link_id: written.linkId, created: written.created, warnings };
