@@ -18,14 +18,16 @@ import type {
   FlatPropertyOp,
   FocusDir,
   FocusNeighbor,
-  LinkTypeFilterInput,
   McpViewMode,
   PropertyQueryCondition,
 } from '@etn/shared';
 import {
   annotateNeighborDirections,
+  getLinkPermanentCommentIds,
+  getNeighborLinkGroups,
   getThoughtOrThrow,
   getThoughtsByIds,
+  type NeighborOptions,
 } from '../../domain/thought-service.js';
 import type { NetworkDb } from '../../db/network-db.js';
 import { ThoughtsFindDuplicates, ThoughtsGet, ThoughtsNeighbors, ThoughtsQuery, ThoughtsResolve, ThoughtsSearch, ThoughtsSubgraph, ThoughtsUsage } from '../../contracts.js';
@@ -125,9 +127,40 @@ function toDomainPropertyCondition(cond: {
 }
 
 /**
+ * Запись соседа в выдаче MCP: доменный {@link FocusNeighbor} плюс аннотация
+ * `comment_id`. Поле живёт только в MCP-слое — REST/ресурс и доменный
+ * `FocusNeighbor` не меняются (спека `etn.thoughts.neighbors`, 97c82a0e).
+ */
+type McpNeighborRow = FocusNeighbor & { comment_id: string | null };
+
+/**
+ * `comment_id` строки соседей по норме `etn.thoughts.neighbors` (ошибка
+ * 16aaa252): постоянный комментарий ребра-представителя; если у него
+ * постоянного нет — постоянный комментарий ребра группы с наименьшим
+ * `link_id` среди имеющих постоянный; иначе `null`. Хронологические записи в
+ * `comment_id` не попадают (их видит только `has_comment`).
+ *
+ * `groupLinkIds` — рёбра группы по возрастанию `link_id`
+ * ({@link getNeighborLinkGroups}); для строки без группы это представитель.
+ */
+function pickNeighborCommentId(
+  representativeLinkId: string,
+  groupLinkIds: readonly string[],
+  permanentComments: ReadonlyMap<string, string>,
+): string | null {
+  const representative = permanentComments.get(representativeLinkId);
+  if (representative !== undefined) return representative;
+  for (const linkId of groupLinkIds) {
+    const commentId = permanentComments.get(linkId);
+    if (commentId !== undefined) return commentId;
+  }
+  return null;
+}
+
+/**
  * Общая аннотация страницы `etn.thoughts.neighbors`: санитайз иконки, флаги
- * ребра (`has_properties`/`has_comment`) и реальные `has_incoming`/
- * `has_outgoing` по рёбрам каждого соседа.
+ * ребра (`has_properties`/`has_comment`/`comment_id`) и реальные
+ * `has_incoming`/`has_outgoing` по рёбрам каждого соседа.
  *
  * Аудит 12.12.2026: обе ветки `neighbors` (одно направление и `dir: "both"`)
  * дублировали один и тот же блок, а `has_incoming`/`has_outgoing` оставались
@@ -136,24 +169,46 @@ function toDomainPropertyCondition(cond: {
  * `annotateNeighborDirections` (внутри — `getLinkDirections`) — тот же
  * источник, что у `focus()`, REST-маршрута и ресурса соседей (рёбра
  * `active = 1`, с тем же `link_filter`).
+ *
+ * Ошибка 16aaa252: строка — представитель группы параллельных рёбер, поэтому
+ * `has_comment`/`comment_id`/пометка корзины считаются по ВСЕЙ видимой группе
+ * (тот же набор, что у страницы и `total`): комментарий любого ребра группы
+ * виден, а корзина ставится, только когда помечены все рёбра. `has_properties`
+ * остаётся признаком представителя — это техническое поле адресуемого ребра.
+ * `dir` нужен, чтобы группа считалась тем же направлением и с теми же
+ * фильтрами (`showInactive`/`showTrash`/`link_filter`), что и страница.
  */
 function annotateNeighborRows(
   ndb: NetworkDb,
+  thoughtId: string,
+  dir: FocusDir,
   rows: readonly FocusNeighbor[],
-  linkFilter: LinkTypeFilterInput | undefined,
-): FocusNeighbor[] {
+  opts: NeighborOptions,
+): McpNeighborRow[] {
   const sanitized = rows.map((row) => withSanitizedIcon(row));
-  const fillingFlags = getLinkFillingFlags(
+  const groups = getNeighborLinkGroups(
     ndb,
-    sanitized.map((row) => row.link_id),
+    thoughtId,
+    dir,
+    opts,
+    sanitized.map((row) => row.id),
   );
-  const directed = annotateNeighborDirections(ndb, sanitized, linkFilter);
+  // Один батч на все рёбра групп страницы: флаги наполнения и постоянные
+  // комментарии считаются агрегирующими запросами, не по запросу на ребро.
+  const groupLinkIds = [...new Set([...groups.values()].flatMap((group) => group.link_ids))];
+  const fillingFlags = getLinkFillingFlags(ndb, groupLinkIds);
+  const permanentComments = getLinkPermanentCommentIds(ndb, groupLinkIds);
+  const directed = annotateNeighborDirections(ndb, sanitized, opts.linkFilter);
   return directed.map((row) => {
-    const flags = fillingFlags.get(row.link_id);
+    const group = groups.get(row.id);
+    // Страховка: строка без группы ведёт себя как группа из одного ребра.
+    const groupIds = group?.link_ids ?? [row.link_id];
     return {
       ...row,
-      has_properties: flags?.has_properties ?? false,
-      has_comment: flags?.has_comment ?? false,
+      has_properties: fillingFlags.get(row.link_id)?.has_properties ?? false,
+      has_comment: groupIds.some((linkId) => fillingFlags.get(linkId)?.has_comment === true),
+      comment_id: pickNeighborCommentId(row.link_id, groupIds, permanentComments),
+      link_marked_for_deletion: group?.all_marked_for_deletion ?? row.link_marked_for_deletion,
     };
   });
 }
@@ -816,11 +871,17 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '`depth > 1` does a bounded BFS walk (`siblings` walks the common-source relation — one hop per ' +
         'sibling step); the addressed seed is always the first walk node (direct access, like ' +
         '`etn.thoughts.get`). `dir: "both"` — both directions in one call, ' +
-        'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment` — ' +
-        'two aggregate queries for the whole edge set, not per edge; `has_incoming`/`has_outgoing` ' +
+        'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment`/' +
+        '`comment_id` — aggregate queries for the whole edge set, not per edge; the record is ' +
+        'ONE representative of a collapsed group of parallel edges, so `has_comment` covers ANY ' +
+        'comment of any group edge (permanent, chronological or via `comment_targets`), while ' +
+        '`comment_id` is the id of a PERMANENT comment only: of the representative edge, else of ' +
+        'the group edge with the smallest `link_id` that has one, else `null` (`has_comment` and ' +
+        '`comment_id != null` may disagree). `has_incoming`/`has_outgoing` ' +
         'report whether the neighbour itself has any active incoming/outgoing link; ' +
         '`link_marked_for_deletion` ' +
-        'says the edge is marked for deletion (basket) — it stays ' +
+        'says the group is marked for deletion (basket) — only when ALL its parallel edges are ' +
+        'marked; a marked edge stays ' +
         'visible but marked. INACTIVE neighbors (a thought or an edge with `active: false`) ' +
         'are hidden by default and are not counted in `total`; `show_inactive: true` shows them ' +
         '(as in `search`/`query`) — both at `depth: 1` and in the BFS walk. At `depth: 1` the page is 50 — ' +
@@ -862,22 +923,30 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
               'children',
               neighborOpts,
             );
-            const parents = parentsPage.neighbors.map((n) => ({
-              ...n,
-              direction: 'in' as const,
-            }));
-            const children = childrenPage.neighbors.map((n) => ({
-              ...n,
-              direction: 'out' as const,
-            }));
             // Concatenate in arrival order (parents first, then children) — a
             // single thought can appear in both lists when it has both an
             // incoming and an outgoing edge to the focus, in which case BOTH
-            // entries surface (separate `link_id`s).
+            // entries surface (separate `link_id`s). Аннотация группы рёбер
+            // считается ПО НАПРАВЛЕНИЮ (ошибка 16aaa252): группа строки — рёбра
+            // того же направления, а не смесь входящих и исходящих.
+            const parents = annotateNeighborRows(
+              ndb,
+              args.thought_id,
+              'parents',
+              parentsPage.neighbors,
+              neighborOpts,
+            ).map((n) => ({ ...n, direction: 'in' as const }));
+            const children = annotateNeighborRows(
+              ndb,
+              args.thought_id,
+              'children',
+              childrenPage.neighbors,
+              neighborOpts,
+            ).map((n) => ({ ...n, direction: 'out' as const }));
             // Bug fix (0.6.3): honest counts come from the pooled neighbours
             // op — `total` считается тем же WHERE без LIMIT/OFFSET.
             const total = parentsPage.total + childrenPage.total;
-            const annotated = annotateNeighborRows(ndb, [...parents, ...children], linkFilter);
+            const annotated = [...parents, ...children];
             return neighborsDepthOneEnvelope(ndb, thought, args.dir, annotated, total);
           }
           const page = await neighborsWithTotalAsync(
@@ -891,7 +960,13 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           // `etn.thoughts.query { in_subtree_of, max_depth: 1 }` to page
           // through the rest when `truncated` is true. `total` приходит из
           // той же pooled-задачи, что и страница (ошибка 49e05ea0).
-          const annotated = annotateNeighborRows(ndb, page.neighbors, linkFilter);
+          const annotated = annotateNeighborRows(
+            ndb,
+            args.thought_id,
+            args.dir,
+            page.neighbors,
+            neighborOpts,
+          );
           return neighborsDepthOneEnvelope(ndb, thought, args.dir, annotated, page.total);
         }
         // `depth > 1` — BFS по выбранному направлению. Seed проверяется ДО
