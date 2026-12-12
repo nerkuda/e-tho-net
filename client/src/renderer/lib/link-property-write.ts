@@ -54,7 +54,8 @@ export async function addLinkPropertyValue(
   }
   const targets = existing.includes(anchorId) ? existing : [...existing, anchorId];
   await etn.properties.set(networkId, 'thought', ownerId, pick.key, targets, pick.side ?? null);
-  // Своё значение свойства-связи меняет состав публикации: сигнал слоя (до B1)
-  // с владельцем и якорем.
+  // Своё значение свойства-связи меняет состав публикации: сигнал слоя —
+  // ускоритель (своё realtime-эхо приходит с B1, но асинхронно) — с владельцем
+  // и якорем.
   signalPublicationCompositionChanged([ownerId, anchorId]);
 }

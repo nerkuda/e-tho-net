@@ -2590,9 +2590,10 @@ function buildOutsideLinkCell(
         side,
       );
       repaintAfterLinkValueWrite(ownerType, ownerId);
-      // Своё значение свойства-связи меняет состав публикации: сигнал слоя
-      // (до B1; гейт `repaintAfterLinkValueWrite` по фокусу здесь не годится —
-      // публикация может быть открыта и без фокуса на владельце).
+      // Своё значение свойства-связи меняет состав публикации: сигнал слоя —
+      // ускоритель (своё realtime-эхо приходит с B1, но асинхронно); гейт
+      // `repaintAfterLinkValueWrite` по фокусу здесь не годится — публикация
+      // может быть открыта и без фокуса на владельце.
       signalCompositionForOwner(ownerType, ownerId);
       onRemove();
       return true;
@@ -3283,9 +3284,10 @@ function buildEditorCell(opts: {
           definition.value_type === 'link' ? opts.side ?? null : null,
         );
       }
-      // Своя запись значения свойства меняет состав публикации: сигнал слоя
-      // (до B1). Скаляр — как в realtime `property-value.set` — тоже помечает
-      // живой текст устаревшим.
+      // Своя запись значения свойства меняет состав публикации: сигнал слоя —
+      // ускоритель (своё realtime-эхо приходит с B1, но асинхронно). Скаляр —
+      // как в realtime `property-value.set` — тоже помечает живой текст
+      // устаревшим.
       signalCompositionForOwner(ownerType, ownerId);
       // Свойство-связь создало/убрало РЕБРО серверной записью (ошибка
       // f0b959dd): своё событие приходит асинхронно (B1) — окрестность фокуса

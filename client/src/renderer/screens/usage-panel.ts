@@ -324,8 +324,8 @@ export function createUsagePanel(options: CreateUsagePanelOptions): UsagePanelHa
           { marked_for_deletion: false },
           entity.version,
         );
-        // B1: собственное realtime-эхо приходит позже — отражаем ответ сразу
-        // (холст, редактор, структуры, полосы истории/закреплённых).
+        // B1: собственное realtime-эхо приходит асинхронно — отражаем ответ
+        // сразу (холст, редактор, структуры, полосы истории/закреплённых).
         reflectThoughtUpdate(updated, { marked_for_deletion: false });
       } else {
         const entity = await etn.links.get(networkId, target.id);
