@@ -183,8 +183,17 @@ export interface RestFieldSpec {
   t?: ZodType;
   /** Обязательно в REST (для полей вне общей схемы). */
   req?: boolean;
-  /** Каноническое сообщение; шаблоны: {key}, {min}, {max}. */
+  /** Каноническое сообщение; шаблоны: {key}, {min}, {max}. Одно сообщение
+   *  обслуживает и «поле обязательно», и «значение недопустимо» — формулируй
+   *  так, чтобы оно читалось в обоих случаях (пример: `dir must be …`). */
   msg?: string;
+  /** Явный HTTP-статус отказа ЗНАЧЕНИЯ поля: кладётся в `details.status`,
+   *  транспорт его уважает (`explicitStatus` в `http/errors.ts`). Нужен,
+   *  когда код ошибки один, а на проводе требуется иной статус (`dir` соседей
+   *  отвечает 400, а не каноническими 422 — ошибка 791f14a9). Отсутствие
+   *  обязательного значения не затрагивает: там остаётся канонический статус
+   *  кода (у `dir` это 422). */
+  errorStatus?: number;
   /** Кастомный разбор сырого значения (до zod-проверки); бросает EtnError сам. */
   parse?: (raw: unknown, requestId: string) => unknown;
   /** Дополнительная проверка после zod: вернуть текст ошибки или null. */
@@ -1020,11 +1029,18 @@ export function parseRest<S extends z.ZodObject>(
         const nested = fieldKey !== key;
         const issueSpec = nested ? contract.rest[fieldKey] : spec;
         const issueField = nested ? undefined : field;
+        const details = issueDetails(fieldKey, issue);
+        // Явный статус отказа значения (ошибка 791f14a9): `dir` соседей
+        // отвергается как 400, хотя канон `VALIDATION_ERROR` — 422. Статус
+        // применяется только к ошибке самого поля, не вложенного пути.
+        if (spec.errorStatus !== undefined && fieldKey === key) {
+          details.status = spec.errorStatus;
+        }
         throw fieldError(
           requestId,
           fieldKey,
           messageForIssue(key, fieldKey, issueSpec, issueField, issue, value),
-          issueDetails(fieldKey, issue),
+          details,
         );
       }
       value = res.data;
@@ -1033,7 +1049,9 @@ export function parseRest<S extends z.ZodObject>(
     if (spec.check !== undefined) {
       const message = spec.check(value, out);
       if (message !== null) {
-        throw fieldError(requestId, key, template(message, { key }), { field: key });
+        const details: Record<string, unknown> = { field: key };
+        if (spec.errorStatus !== undefined) details.status = spec.errorStatus;
+        throw fieldError(requestId, key, template(message, { key }), details);
       }
     }
     out[key] = value;
@@ -4685,12 +4703,20 @@ export const RestIdsBody = defineContract('rest:ids-body', z.object({}), {
   },
 });
 
-/** Query GET /networks/:id/thoughts/:id/neighbors (сообщения — прежние). */
+/**
+ * Направления REST-маршрута соседей (ошибка 791f14a9): только три значения,
+ * которые обещает сообщение контракта. `both` — расширение MCP (оба
+ * направления одним списком), REST его не поддерживает; домен неизвестное
+ * значение молча трактует как `siblings`, поэтому отказывает контракт.
+ */
+const REST_NEIGHBOR_DIRS = ['parents', 'children', 'siblings'] as const;
+
+/** Query GET /networks/:id/thoughts/:id/neighbors (`dir` — 400, ошибка 791f14a9). */
 export const RestNeighborsQuery = defineContract(
   'rest:thoughts.neighbors-query',
   z.object({
     network_id: NetworkId,
-    dir: z.string().min(1),
+    dir: z.enum(REST_NEIGHBOR_DIRS),
     sort: z.string().optional(),
     order: z.string().optional(),
     type_id: z.string().optional(),
@@ -4703,7 +4729,11 @@ export const RestNeighborsQuery = defineContract(
     network_id: { from: { kind: 'param', name: 'networkId' } },
     dir: {
       from: { kind: 'query' },
-      msg: 'dir is required (parents|children|siblings).',
+      msg: 'dir must be parents|children|siblings.',
+      // Ошибка 791f14a9: `?dir=both` (расширение MCP) и произвольная строка
+      // до домена не доходят — 400 VALIDATION_ERROR; отсутствие `dir` —
+      // по-прежнему канонические 422.
+      errorStatus: 400,
     },
     sort: {
       from: { kind: 'query' },

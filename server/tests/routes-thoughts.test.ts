@@ -546,6 +546,66 @@ describe(
       }
     });
 
+    // Ошибка 791f14a9 (найдена при проверке 16aaa252): REST-контракт соседей
+    // принимал любое непустое значение `dir`, а домен неизвестное значение
+    // молча трактовал как `siblings` — `?dir=both` (расширение MCP) отдавал
+    // 200 и соседей-сиблингов вместо отказа.
+    it('neighbors: dir — только parents|children|siblings; both и неизвестное — 400 VALIDATION_ERROR', async () => {
+      const ctx = await buildRestContext();
+      try {
+        // Фикстура различает все три направления: parent -> focus -> child,
+        // parent -> sibling.
+        const parent = await createThought(ctx, { title: 'Родитель' });
+        const focus = await createThought(ctx, {
+          title: 'Фокус',
+          create_link: { direction: 'parent', target_thought_id: parent },
+        });
+        const child = await createThought(ctx, {
+          title: 'Потомок',
+          create_link: { direction: 'parent', target_thought_id: focus },
+        });
+        const sibling = await createThought(ctx, {
+          title: 'Сиблинг',
+          create_link: { direction: 'parent', target_thought_id: parent },
+        });
+
+        const expected: Array<[string, string]> = [
+          ['parents', parent],
+          ['children', child],
+          ['siblings', sibling],
+        ];
+        for (const [dir, expectedId] of expected) {
+          const res = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${focus}/neighbors?dir=${dir}`,
+            headers: authHeaders(ctx),
+          });
+          assert.equal(res.statusCode, 200, `${dir}: ${res.body}`);
+          const ids = (res.json().data as Array<{ id: string }>).map((n) => n.id);
+          assert.deepEqual(ids, [expectedId], `${dir} отдаёт своё направление`);
+        }
+
+        for (const [dir, label] of [
+          ['both', 'расширение MCP'],
+          ['uncles', 'произвольная строка'],
+        ] as const) {
+          const res = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${ctx.networkId}/thoughts/${focus}/neighbors?dir=${dir}`,
+            headers: authHeaders(ctx),
+          });
+          assert.equal(res.statusCode, 400, `dir=${dir} (${label}): ${res.body}`);
+          const error = (res.json() as { error: { code: string; message: string } }).error;
+          assert.equal(error.code, 'VALIDATION_ERROR');
+          assert.match(error.message, /parents\|children\|siblings/);
+          // Соседей в ответе нет — отказ не маскируется пустой выдачей.
+          assert.equal('data' in (res.json() as Record<string, unknown>), false);
+        }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     // Bug fix 0.6.3 (thought f2c7c7d3-f19d-4c98-a80e-db373848da94): `meta.total`
     // used to echo the returned page's length, so a section with more
     // children than the default page size (50) looked complete even though
