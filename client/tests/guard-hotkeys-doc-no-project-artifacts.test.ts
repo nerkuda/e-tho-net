@@ -1,0 +1,417 @@
+/**
+ * Сторож: вывод генератора страницы «Горячие клавиши» не ссылается на
+ * проектную документацию и иные артефакты проектирования и программирования
+ * (правило заказчика 12.12.2026; ошибка 7b37c14b, карточка сторожа локалей
+ * 04372ef3).
+ *
+ * Правило дословно: «В текстах для пользователей не должно быть никаких
+ * указаний на проектную документацию или иные артефакты проектирования
+ * и программирования!» Регресс, ради которого заведён сторож, — «(ADR
+ * 3748f368)» в ru-преамбуле генератора: коммит 2572c948 убрал её, но ни один
+ * тест не краснел при её возврате, а по стандарту f36a5207 «правило без
+ * сторожа не считается введённым».
+ *
+ * Объект контроля — ровно вывод `buildHotkeysDoc(lang)` генератора
+ * `client/scripts/gen-hotkeys-doc.mjs` для всех языков страницы (ru, en, zh):
+ * преамбула, заголовки, таблицы и снимок покрытия. Классы маркеров — те же,
+ * что у сторожа локалей, детекторы — общий модуль `project-artifacts.ts`:
+ * `artifact-reference` (маркер проектного артефакта и hex-идентификатор
+ * в одной строке, включая склейку «ADR717f04df»), `hex-identifier` (голый
+ * hex ≥ 8 цифр) и `doc-link` (`ui-spec`, `AGENTS.md`, `docs/`). Грануляция
+ * проверки — строка страницы (единица, аналогичная значению локали): маркер
+ * и hex из разных строк не складываются в нарушение.
+ *
+ * НЕ контролируется и намеренно не освобождается исключением:
+ *  - якорь публикации `<a id="pub-...">` — он появляется в экспорте
+ *    публикации, а не в выводе генератора, и в объект контроля не входит;
+ *  - пути к файлам кода в преамбуле (`client/src/renderer/lib/
+ *    action-registry.ts`, `client/scripts/gen-hotkeys-doc.mjs`) — решение
+ *    заказчика по ним ещё не принято, сторож его не опережает (негативы
+ *    держат эти пути чистыми);
+ *  - внутренние комментарии скрипта (шапка файла и ADR-пометки в тексте
+ *    исходника) — в вывод не попадают, поэтому сканирование вывода их
+ *    не видит по определению.
+ *
+ * **Самопроверка.** Логика — чистые функции `documentViolations`,
+ * `langRegistryViolations`, `caseLineViolations`; фикстуры «должно краснить»
+ * и «должно быть чисто» — таблицами. Каждая проверочная ветка удержана
+ * кейсом, который краснеет именно на ней:
+ *  - `artifact-reference` — позитив «adr-preamble-ru» (реальная мутация
+ *    верификатора: возврат «(ADR 3748f368)» в ru-преамбулу), «adr-glued-hex»
+ *    (склейка без разделителя), маркеры ru/en/zh с hex;
+ *  - `hex-identifier` — позитивы «bare-hex-8», «bare-hex-40» и
+ *    «task-glued-hex» (склейка маркер+hex, где латинский маркер не имеет
+ *    границы, но голый hex ловится);
+ *  - `doc-link` — позитивы `docs`/`AGENTS.md`/`ui-spec`;
+ *  - обычные слова и доменные термины («federation», «Список задач»,
+ *    `task-row`) — негативы: маркер без идентификатора нарушением не считается;
+ *  - реестр языков — `langRegistryViolations` и таблица фикстур: пустой
+ *    реестр, язык генератора без контроля, язык контроля без вывода
+ *    генератора и согласованная пара — каждый кейс отдельный;
+ *  - вакуумный прогон — гейт `assertScanablePage`: пустой вывод не
+ *    сканируется молча.
+ * Линии включения (позитивы, негативы, контролируемые языки) держатся двумя
+ * сторонами: каждая строка линии обязана иметь кейс, каждый кейс — строку
+ * линии; пустая линия — красный тест. Сами таблицы фикстур удержаны линией
+ * `FIXTURE_LINE_BASELINE`. Снятие правила, позитива, негатива, записи
+ * реестра, строки любой таблицы фикстур, отключение или ослабление любой
+ * проверочной ветки краснит прогон. Граница: одновременное удаление строки
+ * линии и строки данных неотличимо от «так и было» — обе стороны данные
+ * одного файла (стандарт f36a5207).
+ *
+ * Сторож входит в обычный прогон `npm -w @etn/client test`.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { findProjectArtifactViolations } from './project-artifacts.js';
+
+const { HOTKEYS_LANGS, buildHotkeysDoc } = await import('../scripts/gen-hotkeys-doc.mjs');
+
+/** Языки, страницы которых сторожа обязан контролировать: все языки вывода генератора. */
+const CONTROLLED_LANGS: readonly string[] = ['ru', 'en', 'zh'];
+
+/** Одно нарушение в выводе генератора: язык, строка страницы, правило и текст строки. */
+interface DocumentViolation {
+  /** Язык страницы. */
+  lang: string;
+  /** Номер строки страницы (с 1). */
+  line: number;
+  /** Имя правила из `findProjectArtifactViolations`. */
+  rule: string;
+  /** Текст строки с нарушением (обрезан по краям). */
+  value: string;
+}
+
+/**
+ * Нарушения в выводе генератора: строка страницы — единица проверки, как
+ * значение локали в стороже `guard-locale-no-project-artifacts.test.ts`.
+ */
+function documentViolations(lang: string, text: string): DocumentViolation[] {
+  const violations: DocumentViolation[] = [];
+  text.split('\n').forEach((line, index) => {
+    for (const rule of findProjectArtifactViolations(line)) {
+      violations.push({ lang, line: index + 1, rule, value: line.trim() });
+    }
+  });
+  return violations;
+}
+
+/**
+ * Гейт против вакуумного прогона: пустой вывод сканировался бы «чисто», и
+ * сторож молча выключался бы вместе с генератором.
+ */
+function assertScanablePage(lang: string, text: string): void {
+  assert.ok(text.trim() !== '', `${lang}: вывод генератора пуст — сканировать нечего`);
+  assert.ok(text.includes('|'), `${lang}: в выводе нет таблиц — это не страница «Горячие клавиши»`);
+}
+
+/**
+ * Реестр контролируемых языков включён по данным: сверяется с `HOTKEYS_LANGS`
+ * генератора в обе стороны. Новый язык вывода краснит тест (его страница не
+ * контролируется), снятый — тоже (сторож зовёт язык, которого генератор не
+ * выводит). Пустой реестр — красный: проверка не сокращается до нуля.
+ */
+function langRegistryViolations(
+  controlled: readonly string[],
+  generated: readonly string[],
+): string[] {
+  if (controlled.length === 0) {
+    return ['реестр контролируемых языков пуст — проверка не сокращается до нуля'];
+  }
+  return [
+    ...generated
+      .filter((lang) => !controlled.includes(lang))
+      .map((lang) => `язык ${lang} есть у генератора, но его страница не контролируется`),
+    ...controlled
+      .filter((lang) => !generated.includes(lang))
+      .map((lang) => `сторож контролирует язык ${lang}, а генератор его страницы не выводит`),
+  ];
+}
+
+/**
+ * Расхождения линии кейсов с таблицей: пустая линия, снятый кейс и кейс вне
+ * линии. Проверка двусторонняя: линия — снимок таблицы, поэтому её строка
+ * не сокращается молча, а новый кейс заводится вместе со строкой линии.
+ * Образец — `guard-locale-no-project-artifacts.test.ts`.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/** Реальная страница ru: база позитивов-мутаций и проверки чистых строк. */
+const RU_DOC = buildHotkeysDoc('ru');
+
+/**
+ * Позитив самопроверки: текст страницы, ожидаемые правила и имя строки
+ * в линии `POSITIVE_BASELINE`. Позитивы собраны на реальной ru-странице:
+ * первый кейс возвращает «(ADR 3748f368)» в преамбулу — ровно мутацию
+ * верификатора, на которой прежние тесты оставались зелёными.
+ */
+type PositiveCase = readonly [text: string, rules: readonly string[], name: string];
+
+/** Позитивы — на каждое правило и на мутации верификатора (ADR, склейка, языки). */
+const POSITIVE_CASES: readonly PositiveCase[] = [
+  [
+    RU_DOC.replace('# Горячие клавиши', '# Горячие клавиши\n\n(ADR 3748f368)'),
+    ['artifact-reference'],
+    'adr-preamble-ru',
+  ],
+  [`${RU_DOC}\nADR717f04df`, ['artifact-reference'], 'adr-glued-hex'],
+  ['Создана задача 968b24e4', ['artifact-reference'], 'task-ru-hex'],
+  ['See task 968b24e4', ['artifact-reference'], 'task-en-hex'],
+  ['任务 968b24e4', ['artifact-reference'], 'task-zh-hex'],
+  ['See issue 9bdf8ce3', ['artifact-reference'], 'issue-en-hex'],
+  ['规范 0e5ff1c6', ['artifact-reference'], 'spec-zh-hex'],
+  ['реестр 717f04df', ['hex-identifier'], 'bare-hex-8'],
+  ['92a658a14686461a516b1485dae6a2ba3986fb2f', ['hex-identifier'], 'bare-hex-40'],
+  ['task968b24e4', ['hex-identifier'], 'task-glued-hex'],
+  ['см. docs/userdocs/hotkeys.md', ['doc-link'], 'docs-link'],
+  ['правила в AGENTS.md', ['doc-link'], 'agents-link'],
+  ['см. ui-spec', ['doc-link'], 'ui-spec-link'],
+];
+
+/** Линия позитивов: снятый кейс краснит тест, линия не сокращается до нуля. */
+const POSITIVE_BASELINE: readonly string[] = [
+  'adr-preamble-ru',
+  'adr-glued-hex',
+  'task-ru-hex',
+  'task-en-hex',
+  'task-zh-hex',
+  'issue-en-hex',
+  'spec-zh-hex',
+  'bare-hex-8',
+  'bare-hex-40',
+  'task-glued-hex',
+  'docs-link',
+  'agents-link',
+  'ui-spec-link',
+];
+
+/** Негатив самопроверки: текст, который обязан остаться чистым, и имя строки в линии. */
+type NegativeCase = readonly [text: string, name: string];
+
+/**
+ * Негативы — штатные строки страницы: доменные термины, id действий и пути
+ * к файлам кода. Маркер без идентификатора и обычные слова нарушением не
+ * считаются; кодовые пути в преамбуле — решение заказчика ещё не принято,
+ * поэтому сторож их не ловит.
+ */
+const NEGATIVE_CASES: readonly NegativeCase[] = [
+  ['federation', 'latin-word'],
+  ['| `Ctrl+Shift+9` | Список задач |', 'marker-ru-without-hex'],
+  ['## Строка задачи `task-row`', 'scope-row-ru'],
+  ['| Строка задачи | `task-row` | `action.scope.taskRow` | 2 | 0 |', 'coverage-row-ru'],
+  ['## Task row `task-row`', 'scope-row-en'],
+  ['任务行 `task-row`', 'scope-row-zh'],
+  [
+    'Сгенерировано из реестра действий клиента (`client/src/renderer/lib/action-registry.ts`) скриптом `client/scripts/gen-hotkeys-doc.mjs`.',
+    'code-paths-ru',
+  ],
+  [
+    'Generated from the client action registry (`client/src/renderer/lib/action-registry.ts`) by `client/scripts/gen-hotkeys-doc.mjs`.',
+    'code-paths-en',
+  ],
+  ['ADR', 'adr-alone'],
+  ['коммит', 'commit-alone'],
+  ['специальный режим', 'special-mode'],
+  ['Подробнее в docs', 'docs-bare-word'],
+];
+
+/** Линия негативов: снятый негатив краснит тест, линия не сокращается до нуля. */
+const NEGATIVE_BASELINE: readonly string[] = [
+  'latin-word',
+  'marker-ru-without-hex',
+  'scope-row-ru',
+  'coverage-row-ru',
+  'scope-row-en',
+  'scope-row-zh',
+  'code-paths-ru',
+  'code-paths-en',
+  'adr-alone',
+  'commit-alone',
+  'special-mode',
+  'docs-bare-word',
+];
+
+/** Фикстурный кейс самопроверки помощника линий. */
+interface LineFixtureCase {
+  /** Имя кейса таблицы. */
+  name: string;
+  /** Ожидаемый вердикт: красный или чистый. */
+  expected: 'red' | 'clean';
+  /** Базовая линия кейса. */
+  baseline: readonly string[];
+  /** Таблица кейсов. */
+  cases: readonly { name: string }[];
+}
+
+/** Фикстуры `caseLineViolations`: каждая сторона сверки и пустота различимы отдельно. */
+const LINE_FIXTURES: readonly LineFixtureCase[] = [
+  { name: 'empty-line', expected: 'red', baseline: [], cases: [{ name: 'known' }] },
+  // Пустая линия БЕЗ кейсов: держит пустую ветку помощника. С непустой
+  // таблицей (кейс выше) пустота краснеет и за счёт второй стороны сверки.
+  { name: 'empty-line-no-cases', expected: 'red', baseline: [], cases: [] },
+  { name: 'case-removed', expected: 'red', baseline: ['known'], cases: [] },
+  {
+    name: 'case-outside-line',
+    expected: 'red',
+    baseline: ['known'],
+    cases: [{ name: 'known' }, { name: 'extra' }],
+  },
+  { name: 'line-matches-cases', expected: 'clean', baseline: ['known'], cases: [{ name: 'known' }] },
+];
+
+/** Фикстурный кейс самопроверки реестра языков. */
+interface LangFixtureCase {
+  /** Имя кейса таблицы. */
+  name: string;
+  /** Ожидаемый вердикт: красный или чистый. */
+  expected: 'red' | 'clean';
+  /** Реестр кейса. */
+  controlled: readonly string[];
+  /** Языки генератора в кейсе. */
+  generated: readonly string[];
+}
+
+/** Фикстуры `langRegistryViolations`: пустота, обе стороны сверки и согласованная пара. */
+const LANG_FIXTURES: readonly LangFixtureCase[] = [
+  { name: 'empty-registry', expected: 'red', controlled: [], generated: ['ru'] },
+  // Пустой реестр БЕЗ языков генератора: держит пустую ветку помощника.
+  // С непустым `generated` (кейс выше) пустота краснеет и за счёт второй
+  // стороны сверки, поэтому отключение пустой ветки оставалось бы зелёным.
+  { name: 'empty-registry-no-languages', expected: 'red', controlled: [], generated: [] },
+  { name: 'language-outside-control', expected: 'red', controlled: ['ru'], generated: ['ru', 'en'] },
+  { name: 'controlled-language-not-generated', expected: 'red', controlled: ['ru', 'en'], generated: ['ru'] },
+  { name: 'registry-matches-generator', expected: 'clean', controlled: ['ru'], generated: ['ru'] },
+];
+
+/**
+ * Линия фикстурных кейсов всех таблиц (`LINE_FIXTURES`, `LANG_FIXTURES`):
+ * снятие любого фикстурного кейса краснит тест. Сверка по образцу
+ * `guard-scenario-language-lookup` (`FIXTURE_LINE_BASELINE`).
+ */
+const FIXTURE_LINE_BASELINE: readonly string[] = [
+  'empty-line',
+  'empty-line-no-cases',
+  'case-removed',
+  'case-outside-line',
+  'line-matches-cases',
+  'empty-registry',
+  'empty-registry-no-languages',
+  'language-outside-control',
+  'controlled-language-not-generated',
+  'registry-matches-generator',
+];
+
+/** Человекочитаемый список нарушений для сообщения assert. */
+function formatViolations(violations: readonly DocumentViolation[]): string {
+  return violations.map((v) => `${v.lang}:${v.line} [${v.rule}] ${v.value}`).join('\n');
+}
+
+describe('сторож: страница «Горячие клавиши» без проектных артефактов', () => {
+  it('фикстуры помощника линий: пустая линия, снятый кейс и кейс вне линии красны', () => {
+    for (const fixture of LINE_FIXTURES) {
+      const problems = caseLineViolations(fixture.name, fixture.baseline, fixture.cases);
+      assert.equal(
+        problems.length > 0,
+        fixture.expected === 'red',
+        `кейс «${fixture.name}»: ожидался ${fixture.expected}, получено [${problems.join('; ')}]`,
+      );
+    }
+  });
+
+  it('фикстуры реестра языков: пустота и обе стороны сверки красны', () => {
+    for (const fixture of LANG_FIXTURES) {
+      const problems = langRegistryViolations(fixture.controlled, fixture.generated);
+      assert.equal(
+        problems.length > 0,
+        fixture.expected === 'red',
+        `кейс «${fixture.name}»: ожидался ${fixture.expected}, получено [${problems.join('; ')}]`,
+      );
+    }
+  });
+
+  it('самодоказательство: каждый позитив линии реально детектируется', () => {
+    for (const [text, expected, name] of POSITIVE_CASES) {
+      assert.deepEqual(
+        documentViolations('fixture', text).map((violation) => violation.rule),
+        [...expected],
+        `позитив «${name}» не поймался: ${text.slice(0, 120)}`,
+      );
+    }
+    const problems = caseLineViolations(
+      'POSITIVE_BASELINE',
+      POSITIVE_BASELINE,
+      POSITIVE_CASES.map(([, , name]) => ({ name })),
+    );
+    assert.deepEqual(problems, [], `линия позитивов разошлась с кейсами:\n${problems.join('\n')}`);
+  });
+
+  it('самодоказательство: негативы линии остаются чистыми', () => {
+    for (const [text, name] of NEGATIVE_CASES) {
+      assert.deepEqual(
+        documentViolations('fixture', text).map((violation) => violation.rule),
+        [],
+        `негатив «${name}» дал ложное срабатывание: ${text}`,
+      );
+    }
+    const problems = caseLineViolations(
+      'NEGATIVE_BASELINE',
+      NEGATIVE_BASELINE,
+      NEGATIVE_CASES.map(([, name]) => ({ name })),
+    );
+    assert.deepEqual(problems, [], `линия негативов разошлась с кейсами:\n${problems.join('\n')}`);
+  });
+
+  it('линия фикстурных кейсов не сокращается: снятие любого кейса — красный', () => {
+    const fixtureCases = [
+      ...LINE_FIXTURES,
+      ...LANG_FIXTURES,
+    ].map(({ name }) => ({ name }));
+    const problems = caseLineViolations('FIXTURE_LINE_BASELINE', FIXTURE_LINE_BASELINE, fixtureCases);
+    assert.deepEqual(problems, [], `линия фикстур разошлась с таблицами:\n${problems.join('\n')}`);
+  });
+
+  it('реестр языков включён по данным: контролируются ровно языки генератора', () => {
+    const problems = langRegistryViolations(CONTROLLED_LANGS, HOTKEYS_LANGS);
+    assert.deepEqual(problems, [], `реестр языков разошёлся с генератором:\n${problems.join('\n')}`);
+    const lineProblems = caseLineViolations(
+      'CONTROLLED_LANGS',
+      CONTROLLED_LANGS,
+      CONTROLLED_LANGS.map((lang) => ({ name: lang })),
+    );
+    assert.deepEqual(lineProblems, [], `линия контролируемых языков разошлась с реестром:\n${lineProblems.join('\n')}`);
+  });
+
+  it('вывод генератора на ru, en и zh не содержит проектных артефактов', () => {
+    const violations: DocumentViolation[] = [];
+    for (const lang of CONTROLLED_LANGS) {
+      const doc = buildHotkeysDoc(lang);
+      assertScanablePage(lang, doc);
+      violations.push(...documentViolations(lang, doc));
+    }
+    assert.deepEqual(
+      violations,
+      [],
+      `в странице «Горячие клавиши» найдены проектные артефакты ` +
+        `(правило заказчика 12.12.2026, ошибка 7b37c14b):\n${formatViolations(violations)}`,
+    );
+  });
+});

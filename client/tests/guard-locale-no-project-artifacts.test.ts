@@ -41,12 +41,20 @@
  *    `docs/` (прямой и обратный слеш). Голое слово «docs» без слеша —
  *    не ссылка и нарушением не считается.
  *
+ * Сами детекторы (`ARTIFACT_MARKER`, `HEX_ID`, `DOC_LINK`,
+ * `findProjectArtifactViolations`) — общий модуль `project-artifacts.ts`:
+ * их же использует сторож вывода страницы «Горячие клавиши»
+ * (`guard-hotkeys-doc-no-project-artifacts.test.ts`), чтобы правило
+ * «маркер+hex» жило в одном месте. Альтернативы маркера удержаны позитивами
+ * ниже — по одному на каждую словоформу.
+ *
  * Обычные слова «ошибка», «задачи», «task» сами по себе нарушением НЕ
  * считаются: это доменные термины ETN и штатные подписи интерфейса; запрет
  * касается указаний на артефакты проектирования, поэтому работает в связке
  * с идентификатором или ссылкой.
  *
- * **Самопроверка.** Логика — чистые функции `findViolations`,
+ * **Самопроверка.** Логика — чистые функции `findProjectArtifactViolations`
+ * (общий модуль `project-artifacts.ts`),
  * `caseLineViolations`, `registryViolations`, `pluralValues`,
  * `pluralScanViolations`; фикстуры «должно краснить» и «должно быть чисто» —
  * таблицами. Каждая проверочная ветка удержана фикстурой, которая краснеет
@@ -76,23 +84,10 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { findProjectArtifactViolations } from './project-artifacts.js';
+
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCALES_DIR = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'locales');
-
-/** Маркер проектного артефакта: кириллические словоформы, английские слова, иероглифы. */
-const ARTIFACT_MARKER =
-  /ADR|задач|ошибк|спек|требовани|тех\.?\s*проект|коммит|ревизи|\btasks?\b|\bissues?\b|\bspecs?\b|\bspecifications?\b|\brequirements?\b|\bcommits?\b|\brevisions?\b|任务|错误|需求|规范|提交|修订/i;
-
-/**
- * Голый hex-идентификатор: 8 и больше hex-цифр (8-hex id, 16-hex, 40-hex sha).
- * Границы — соседние hex-цифры, а не `\b`: латинская буква перед hex не даёт
- * границы слова, поэтому `\b` пропускал склейку «маркер+hex» без разделителя
- * (круг 5 верификации 7b37c14b).
- */
-const HEX_ID = /(?<![0-9a-f])[0-9a-f]{8,}(?![0-9a-f])/i;
-
-/** Ссылка на проектную документацию в тексте для пользователя. */
-const DOC_LINK = /\b(?:ui-spec|AGENTS\.md|docs[/\\])/i;
 
 /** Одно нарушение в значении локали. */
 interface Violation {
@@ -104,16 +99,6 @@ interface Violation {
   rule: string;
   /** Само значение. */
   value: string;
-}
-
-/** Правила утечки, которым противоречит значение. */
-function findViolations(value: string): string[] {
-  const violations: string[] = [];
-  const hasHex = HEX_ID.test(value);
-  if (hasHex && ARTIFACT_MARKER.test(value)) violations.push('artifact-reference');
-  else if (hasHex) violations.push('hex-identifier');
-  if (DOC_LINK.test(value)) violations.push('doc-link');
-  return violations;
 }
 
 /**
@@ -444,7 +429,7 @@ const PLURAL_FIXTURES: readonly PluralFixtureCase[] = [
 function pluralFixtureProblems(plurals: unknown, name: string): string[] {
   try {
     return pluralValues(plurals, `фикстура «${name}»`).flatMap(([, value]) =>
-      findViolations(value),
+      findProjectArtifactViolations(value),
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -567,7 +552,7 @@ async function collectViolations(): Promise<Violation[]> {
   const violations: Violation[] = [];
   for (const spec of LOCALES) {
     for (const [key, value] of await loadLocale(spec)) {
-      for (const rule of findViolations(value)) {
+      for (const rule of findProjectArtifactViolations(value)) {
         violations.push({ locale: spec.code, key, rule, value });
       }
     }
@@ -595,7 +580,7 @@ describe('сторож: тексты локалей без проектных а
   it('самодоказательство: каждый позитив линии реально детектируется', () => {
     for (const [value, expected, name] of POSITIVE_CASES) {
       assert.deepEqual(
-        findViolations(value),
+        findProjectArtifactViolations(value),
         [...expected],
         `позитив «${name}» не поймался: ${value}`,
       );
@@ -610,10 +595,10 @@ describe('сторож: тексты локалей без проектных а
     // детектируемая строка обязана быть в линии.
     const undetectedBaseline = POSITIVE_BASELINE.filter((name) => {
       const testCase = POSITIVE_CASES.find(([, , caseName]) => caseName === name);
-      return testCase === undefined || findViolations(testCase[0]).length === 0;
+      return testCase === undefined || findProjectArtifactViolations(testCase[0]).length === 0;
     });
     assert.deepEqual(undetectedBaseline, [], `строки линии не детектируются: ${undetectedBaseline.join(', ')}`);
-    const detectedNotInBaseline = POSITIVE_CASES.filter(([value]) => findViolations(value).length > 0)
+    const detectedNotInBaseline = POSITIVE_CASES.filter(([value]) => findProjectArtifactViolations(value).length > 0)
       .map(([, , name]) => name)
       .filter((name) => !POSITIVE_BASELINE.includes(name));
     assert.deepEqual(
@@ -625,7 +610,7 @@ describe('сторож: тексты локалей без проектных а
 
   it('самодоказательство: каждый негатив линии остаётся чистым', () => {
     for (const [value, name] of NEGATIVE_CASES) {
-      assert.deepEqual(findViolations(value), [], `негатив «${name}» дал ложное срабатывание: ${value}`);
+      assert.deepEqual(findProjectArtifactViolations(value), [], `негатив «${name}» дал ложное срабатывание: ${value}`);
     }
     const problems = caseLineViolations(
       'NEGATIVE_BASELINE',
