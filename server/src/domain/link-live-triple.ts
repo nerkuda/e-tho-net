@@ -77,25 +77,67 @@ export function findLinkTripleRow(
   return { id: row.id, marked_for_deletion: row.marked_for_deletion === 1 };
 }
 
+/** Атрибуты ребра, которые запись вправе применить при восстановлении из корзины. */
+export interface LinkRestoreAttributes {
+  position?: number;
+  color?: string | null;
+  style?: string | null;
+  width?: number | null;
+  active?: boolean;
+}
+
 /**
  * Снять пометку на удаление (обратная операция к умному удалению цели в
  * `link-target-removal`/`property-service`): постоянный комментарий ребра
  * сохраняется. Слой-осознанно: в рабочем слое сначала материализуется тень,
  * затем правится строка слоя.
+ *
+ * `attributes` (аудит 12.12.2026): восстановление по ЗАПРОСУ СОЗДАНИЯ
+ * (`createLink` на корзинном ребре) обязано применить переданные входом
+ * `position`/`color`/`style`/`width`/`active` — иначе вызов молча терял
+ * атрибуты, которые явно просил выставить. Не переданный атрибут остаётся
+ * прежним (восстановление «как было» — вариант `links.restore`).
  */
-export function restoreLinkRow(ndb: NetworkDb, linkId: string, actorUserId: string): void {
+export function restoreLinkRow(
+  ndb: NetworkDb,
+  linkId: string,
+  actorUserId: string,
+  attributes: LinkRestoreAttributes = {},
+): void {
   materializeLiveLinkShadow(ndb, linkId);
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const sets = [
+    'marked_for_deletion = 0',
+    'marked_for_deletion_at = NULL',
+    'marked_for_deletion_by = NULL',
+  ];
+  const args: unknown[] = [];
+  if (attributes.position !== undefined) {
+    sets.push('position = ?');
+    args.push(attributes.position);
+  }
+  if (attributes.color !== undefined) {
+    sets.push('color = ?');
+    args.push(attributes.color);
+  }
+  if (attributes.style !== undefined) {
+    sets.push('style = ?');
+    args.push(attributes.style);
+  }
+  if (attributes.width !== undefined) {
+    sets.push('width = ?');
+    args.push(attributes.width);
+  }
+  if (attributes.active !== undefined) {
+    sets.push('active = ?');
+    args.push(attributes.active ? 1 : 0);
+  }
+  sets.push('updated_at = ?', 'updated_by = ?', 'updated_at_ms = ?', 'version = version + 1');
+  args.push(now, actorUserId, nowMs, linkId, ndb.layerId);
   ndb
-    .prepare(
-      `UPDATE links
-          SET marked_for_deletion = 0, marked_for_deletion_at = NULL,
-              marked_for_deletion_by = NULL,
-              updated_at = ?, updated_by = ?, updated_at_ms = ?, version = version + 1
-        WHERE id = ? AND layer_id = ?`,
-    )
-    .run(now, actorUserId, nowMs, linkId, ndb.layerId);
+    .prepare(`UPDATE links SET ${sets.join(', ')} WHERE id = ? AND layer_id = ?`)
+    .run(...args);
 }
 
 /**

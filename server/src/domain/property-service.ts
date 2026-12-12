@@ -87,7 +87,7 @@ import {
   type LinkRemoval,
   type LinkRemovalAction,
 } from './link-target-removal.js';
-import { createComment, listComments, updateComment } from './comment-service.js';
+import { createComment, getPermanentComment, updateComment } from './comment-service.js';
 import {
   type CrossNetworkRefValue,
   parseCrossNetworkAddress,
@@ -1285,6 +1285,31 @@ function nextStructuralPosition(ndb: NetworkDb, sourceId: string): number {
 }
 
 /**
+ * Направление рёбер и сторона привязки владельца — единая точка записи значения
+ * свойства-связи (операции `set`/`add`/`remove`, аудит 12.12.2026). До неё
+ * цепочка «display-имя/side → сторона привязки → `config.direction`» была
+ * скопирована в трёх местах и расходилась.
+ *
+ * `nameDirection` — направление, уже вычисленное {@link resolveDefinition} по
+ * display-имени и явному `side`; `null` — вывод по стороне привязки владельца
+ * (0.8.2, ошибка c67676f3), иначе по каноническому `config.direction`.
+ * `bindingSide` возвращается вместе с направлением: ограничение типа цели и
+ * адрес записи берутся с ОДНОЙ прочитанной привязки, без повторного резолва.
+ */
+function resolveWriteDirection(
+  ndb: NetworkDb,
+  ownerId: string,
+  prop: PropertyLike,
+  nameDirection: LinkPropertyDirection | null,
+): { direction: LinkPropertyDirection; bindingSide: LinkPropertySide | null } {
+  const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
+  return {
+    bindingSide,
+    direction: nameDirection ?? linkPropertyDirection(prop.config ?? null, bindingSide),
+  };
+}
+
+/**
  * Полная замена набора свойства-связи (операция `set`): создаёт недостающие
  * рёбра, помечает в корзину лишние. Направление из определения, симметрия —
  * заполнение прямого и обратного свойства создаёт одно и то же ребро.
@@ -1302,19 +1327,15 @@ function setLinkPropertyTargets(
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление — из display-имени стороны внетиповой записи (0.8.2, ошибка
-  // 748b80fd), иначе — по стороне привязки владельца (0.8.2, ошибка c67676f3),
-  // fallback на config.direction вне типа владельца.
-  const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
-  const bindingDirection =
-    bindingSide === null ? null : linkPropertyDirection(cfg, bindingSide);
-  const direction = nameDirection ?? bindingDirection ?? linkPropertyDirection(cfg);
-  // Валидация цели — по привязке той стороны, на которой стоит владелец в
-  // создаваемом ребре (0.14.1, доработка по верификации d9bc6012): явный `side`
-  // адресует сторону записи и НЕ отменяет ограничение — оно берётся с
-  // ПРОТИВОПОЛОЖНОЙ стороны привязки, как и при записи стороной привязки.
-  // Внетиповой display-ключ (`typedKey === false`) привязки владельца не имеет:
-  // реестрового ограничения нет, остаётся legacy `config.allowed_target_type_ids`.
+  // Направление записи и сторона привязки владельца — единая точка (0.8.2,
+  // ошибки 748b80fd/c67676f3; 0.14.1, явный `side`). Валидация цели — по
+  // привязке той стороны, на которой стоит владелец в создаваемом ребре
+  // (0.14.1, доработка по верификации d9bc6012): явный `side` адресует сторону
+  // записи и НЕ отменяет ограничение — оно берётся с ПРОТИВОПОЛОЖНОЙ стороны
+  // привязки, как и при записи стороной привязки. Внетиповой display-ключ
+  // (`typedKey === false`) привязки владельца не имеет: реестрового ограничения
+  // нет, остаётся legacy `config.allowed_target_type_ids`.
+  const { direction, bindingSide } = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
   const side = typedKey && bindingSide !== null ? sideFromDirection(direction) : null;
 
   for (const targetId of targetIds) validateLinkTargetType(ndb, prop, targetId, side);
@@ -1455,7 +1476,11 @@ function setLinkPosition(
 
 /** Написать/обновить постоянный комментарий ребра («зачем именно эта ссылка»).
  *  `warnings` — коллектор предупреждений записи (требование 822a9149):
- *  перезапись комментария ребра может потерять живые трансклюзии. */
+ *  перезапись комментария ребра может потерять живые трансклюзии.
+ *
+ *  Видимый постоянный комментарий читается единым помощником
+ *  {@link getPermanentComment} (детерминированно — строка ближайшего слоя), а
+ *  не перебором всех комментариев владельца (аудит 12.12.2026). */
 function upsertLinkComment(
   ndb: NetworkDb,
   linkId: string,
@@ -1463,18 +1488,28 @@ function upsertLinkComment(
   actorUserId: string,
   warnings: MutationWarning[],
 ): void {
-  const existing = listComments(ndb, 'link', linkId).find((c) => c.kind === 'permanent');
-  if (existing !== undefined) {
+  const existing = getPermanentComment(ndb, 'link', linkId);
+  if (existing !== null) {
     updateComment(ndb, existing.id, { body_md: comment }, undefined, actorUserId, { warnings });
-  } else {
-    createComment(ndb, 'link', linkId, { kind: 'permanent', title: null, body_md: comment }, actorUserId);
+    return;
   }
+  createComment(ndb, 'link', linkId, { kind: 'permanent', title: null, body_md: comment }, actorUserId);
+}
+
+/** Итог добавления одной цели: `created` — живого ребра не было до записи. */
+interface LinkTargetWrite {
+  linkId: string;
+  created: boolean;
 }
 
 /**
  * Добавить одну цель в набор свойства-связи (операция `add`): идемпотентно
  * (живое ребро уже есть — no-op), принимает необязательный комментарий.
  * Один вызов, без чтения текущего набора.
+ *
+ * Единственное чтение живых рёбер и привязки владельца — здесь: вызывающий
+ * ({@link addLinkPropertyValue}) берёт `created`/направление из результата и не
+ * повторяет `listLiveLinkTargets`/`resolveOwnerBindingSide` (аудит 12.12.2026).
  */
 function addLinkPropertyTarget(
   ndb: NetworkDb,
@@ -1486,19 +1521,15 @@ function addLinkPropertyTarget(
   warnings: MutationWarning[],
   nameDirection: LinkPropertyDirection | null = null,
   typedKey = false,
-): string {
+): LinkTargetWrite {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление — из display-имени/side (0.14.1), иначе сторона привязки
-  // владельца (c67676f3).
-  const bindingSide = resolveOwnerBindingSide(ndb, ownerId, prop.id);
-  const bindingDirection =
-    bindingSide === null ? null : linkPropertyDirection(cfg, bindingSide);
-  const direction = nameDirection ?? bindingDirection ?? linkPropertyDirection(cfg);
-  // Валидация цели — по привязке стороны, на которой стоит владелец (явный
-  // `side` приоритетен, 0.14.1, доработка d9bc6012); внетиповой display-ключ
-  // привязки владельца не имеет — реестрового ограничения нет.
+  // Направление записи и сторона привязки владельца — единая точка
+  // (`resolveWriteDirection`); валидация цели — по привязке стороны записи
+  // (явный `side` приоритетен, 0.14.1, доработка d9bc6012); внетиповой
+  // display-ключ привязки владельца не имеет — реестрового ограничения нет.
+  const { direction, bindingSide } = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
   const side = typedKey && bindingSide !== null ? sideFromDirection(direction) : null;
 
   validateLinkTargetType(ndb, prop, targetId, side);
@@ -1521,12 +1552,13 @@ function addLinkPropertyTarget(
   const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
   if (existing !== undefined) {
     if (comment !== null) upsertLinkComment(ndb, existing.id, comment, actorUserId, warnings);
-    return existing.id;
+    return { linkId: existing.id, created: false };
   }
-  const position = structural ? (direction === 'out' ? nextStructuralPosition(ndb, src) : nextStructuralPosition(ndb, src)) : 0;
+  // Структурное свойство: новое ребро — в конец списка детей источника.
+  const position = structural ? nextStructuralPosition(ndb, src) : 0;
   const id = insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId);
   if (comment !== null) upsertLinkComment(ndb, id, comment, actorUserId, warnings);
-  return id;
+  return { linkId: id, created: true };
 }
 
 /**
@@ -1545,11 +1577,9 @@ function removeLinkPropertyTarget(
 ): LinkRemoval[] {
   const cfg = prop.config ?? {};
   const linkTypeId = linkPropertyLinkTypeId(cfg);
-  // Направление — из display-имени (748b80fd), иначе сторона привязки
-  // владельца (c67676f3).
-  const direction =
-    nameDirection ??
-    linkPropertyDirection(cfg, resolveOwnerBindingSide(ndb, ownerId, prop.id));
+  // Направление — та же единая точка, что у `set`/`add` (`resolveWriteDirection`):
+  // display-имя/`side` (748b80fd), иначе сторона привязки владельца (c67676f3).
+  const { direction } = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
   const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
   if (existing === undefined) return [];
   return removeLinkTargets(ndb, existing.id, actorUserId);
@@ -5239,9 +5269,10 @@ function validatePublicationRefTarget(ndb: NetworkDb, prop: PropertyLike, id: st
  * недопустим (422).
  *
  * Throws:
- *   * `NOT_FOUND` (404) if the owner is missing;
  *   * `VALIDATION_ERROR` (422) if the property is absent from the registry
- *     (for thoughts) or the value does not match `value_type`.
+ *     (for thoughts) or the value does not match `value_type`;
+ *   * `NOT_FOUND` (404) if the owner is missing — свойство резолвится первым,
+ *     владелец проверяется в общей ветке записи (`attachedPropertyIds`).
  */
 export function setPropertyValue(
   ndb: NetworkDb,
@@ -5259,15 +5290,11 @@ export function setPropertyValue(
     });
   }
   return ndb.transaction(() => {
-    // Ensure the owner exists (attachedPropertyIds re-reads it too, but the
-    // 404 there must not precede property resolution errors in tests).
-    const owner = ndb.prepare(`SELECT 1 FROM ${ownerTable(ownerType)} WHERE id = ?`).get(ownerId);
-    if (!owner) {
-      throw new EtnError('NOT_FOUND', `${ownerType} ${ownerId} not found`, {
-        entity: ownerType,
-        id: ownerId,
-      });
-    }
+    // Порядок фиксирован контрактом, а не тестами (аудит 12.12.2026): сначала
+    // резолв свойства. Владельца проверяет единственное место —
+    // `attachedPropertyIds` в общей ветке записи (для владельца-ребра — та же
+    // проверка через его тип), поэтому отдельного 404-стража здесь нет и
+    // порядок ошибок не подгоняется под ожидания тестов.
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side);
     if (!prop) {
       // 0.14.1: единственный 422 записи — свойство отсутствует в справочнике
@@ -5699,20 +5726,11 @@ export function addLinkPropertyValue(
         key,
       });
     }
-    // Короткий id цели → полный (ошибка 68802297): иначе `existing` и
-    // addLinkPropertyTarget ищут живое ребро по усечённому id и его не находят.
+    // Короткий id цели → полный (ошибка 68802297): иначе `addLinkPropertyTarget`
+    // ищет живое ребро по усечённому id и его не находит.
     targetId = resolveTargetThoughtId(ndb, targetId);
-    const existing = listLiveLinkTargets(
-      ndb,
-      ownerId,
-      linkPropertyLinkTypeId(prop.config),
-      // Направление — из display-имени/side (0.14.1), иначе сторона привязки
-      // владельца (0.8.2, ошибка c67676f3).
-      prop.direction ??
-        linkPropertyDirection(prop.config, resolveOwnerBindingSide(ndb, ownerId, prop.id)),
-    ).get(targetId);
     const warnings: MutationWarning[] = [];
-    const id = addLinkPropertyTarget(
+    const written = addLinkPropertyTarget(
       ndb,
       ownerId,
       prop,
@@ -5724,7 +5742,7 @@ export function addLinkPropertyValue(
       prop.typedKey,
     );
     touchOwner(ndb, ownerType, ownerId, actorUserId);
-    return { link_id: id, created: existing === undefined, warnings };
+    return { link_id: written.linkId, created: written.created, warnings };
   });
 }
 

@@ -62,9 +62,67 @@ const TECHNICAL_FIELD =
 const LINKING_CUE =
   /\b(?:to link|to connect|to attach|link (?:two|both|the|these) thoughts?|connect (?:two|the) thoughts?|attach (?:two|the) thoughts?|creates? (?:a )?links?|creating links?|the way to link)\b/iu;
 
-/** Разрешающая рамка: технический адрес, отрицание или форма чтения. */
+/**
+ * Разрешающая рамка: технический адрес/форма чтения ИМЕННО поля, отрицание или
+ * ограничение. Рамка действует только в своей клаузе (аудит проверок
+ * 12.12.2026): раньше `\bread\b` разрешал всё предложение, и совет
+ * «Use `links[]` to link two thoughts, then read the result» проходил зелёным.
+ * Поэтому из рамки убраны свободные `read`/`filter`/`response`/`payload`/
+ * `bulk` — они описывают чтение, а не снимают запрет учить связи через поле.
+ * `needs no` — отрицание необходимости поля в клаузе («needs no `links[]`
+ * entry»), а не маркер рамки для совета: совет всё равно требует своей рамки.
+ */
 const TECHNICAL_FRAME =
-  /\btechnical\b|\bnot the way\b|\bdoes not\b|\bnever\b|\breading\b|\bread\b|\bcounters?\b|\boperand\b|\bfilter\b|\bresponse\b|\bpayload\b|\bbulk\b/iu;
+  /\btechnical\b|\bnot the way\b|\bdoes not\b|\bdo not\b|\bis not\b|\bare not\b|\bnever\b|\bnot a\b|\bnot the\b|\bneeds? no\b|\breading form\b|\bread-only\b|\bcounters?\b|\boperand\b/iu;
+
+/** Клаузы предложения: запятая, точка с запятой, двоеточие. Рамка в соседней
+ *  клаузе НЕ разрешает совет использовать техническое поле — «then read the
+ *  result» после «Use `links[]` to link two thoughts» не является рамкой. */
+function clausesOf(sentence: string): string[] {
+  return sentence
+    .split(/[,;:]/u)
+    .map((clause) => clause.trim())
+    .filter((clause) => clause !== '');
+}
+
+/**
+ * Предложения агентской поверхности. Кроме `.!?` границами служат маркдаун-
+ * маркеры: список ` - ` пункт реестра`etn.guide` и заголовок `##`. Без этого
+ * весь реестр — одно «предложение», и рамка/поле из разных пунктов склеивались
+ * (ложная зелень 12.12.2026).
+ */
+function sentencesOf(text: string): string[] {
+  return text
+    .replace(/\s+/gu, ' ')
+    .split(/(?<=[.!?])\s+|\s+-\s+|\s+(?=##\s)/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence !== '');
+}
+
+/**
+ * Проза схемы `inputSchema` — только строковые ЗНАЧЕНИЯ (описания полей), а не
+ * сырой JSON. Сырой JSON дробится запятыми/двоеточиями структуры на
+ * псевдоклаузы и даёт ложные срабатывания; агенту важна проза, которую он
+ * читает, — имена полей в описаниях и так называют себя в бэктиках.
+ */
+function schemaDescriptions(schema: unknown): string {
+  const texts: string[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') {
+      if (value.includes(' ')) texts.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (typeof value === 'object' && value !== null) {
+      for (const item of Object.values(value)) walk(item);
+    }
+  };
+  walk(schema);
+  return texts.join('. ');
+}
 
 /** Легаси-формулировки, учившие направлению связи (задача 16e012ef). */
 const LEGACY_PHRASING: readonly RegExp[] = [
@@ -89,10 +147,8 @@ const TRANSLATED_STRUCTURAL_KEY =
 /** Нарушения правила «ключи структурных свойств — имена сети» на поверхности. */
 export function structuralKeyViolations({ source, text }: AgentText): string[] {
   const bad: string[] = [];
-  const normalized = text.replace(/\s+/gu, ' ');
-  for (const sentence of normalized.split(/(?<=[.!?])\s+/u)) {
-    const shown = sentence.trim().slice(0, 200);
-    if (shown === '') continue;
+  for (const sentence of sentencesOf(text)) {
+    const shown = sentence.slice(0, 200);
     if (TRANSLATED_STRUCTURAL_KEY.test(sentence)) {
       bad.push(`${source}: переведённое имя структурного свойства выдано за ключ — «${shown}»`);
     }
@@ -103,20 +159,33 @@ export function structuralKeyViolations({ source, text }: AgentText): string[] {
 /** Нарушения правила на одной поверхности (экспортируется для мутационной пробы). */
 export function linkGuidanceViolations({ source, text }: AgentText): string[] {
   const bad: string[] = [];
-  const normalized = text.replace(/\s+/gu, ' ');
-  for (const sentence of normalized.split(/(?<=[.!?])\s+/u)) {
-    const shown = sentence.trim().slice(0, 200);
-    if (shown === '') continue;
+  for (const sentence of sentencesOf(text)) {
+    const shown = sentence.slice(0, 200);
     for (const legacy of LEGACY_PHRASING) {
       if (legacy.test(sentence)) {
         bad.push(`${source}: легаси-формулировка направления связи — «${shown}»`);
       }
     }
-    if (
-      TECHNICAL_FIELD.test(sentence) &&
-      LINKING_CUE.test(sentence) &&
-      !TECHNICAL_FRAME.test(sentence)
-    ) {
+    // Техническое поле и «как связать» в одном предложении: рамка обязана
+    // стоять и в клаузе с полем, и в клаузе с советом. Совет «Use `links[]` to
+    // link two thoughts, then read the result» краснеет — «read» в соседней
+    // клаузе рамкой не считается. Рамка только у поля тоже не разрешает:
+    // «`links[]` is a technical address; use it to link two thoughts» краснеет
+    // (аудит 12.12.2026). Текст «`links[]` is a technical address …, not the
+    // way to link thoughts» зелёный: рамка есть и у поля, и у совета.
+    if (!TECHNICAL_FIELD.test(sentence) || !LINKING_CUE.test(sentence)) continue;
+    const clauses = clausesOf(sentence);
+    const fieldClauses = clauses.filter((clause) => TECHNICAL_FIELD.test(clause));
+    const cueClauses = clauses.filter((clause) => LINKING_CUE.test(clause));
+    const framed = (clause: string): boolean => TECHNICAL_FRAME.test(clause);
+    const fieldAndCueUnframed = clauses.some(
+      (clause) => TECHNICAL_FIELD.test(clause) && LINKING_CUE.test(clause) && !framed(clause),
+    );
+    const crossClauseUnframed =
+      fieldClauses.length > 0 &&
+      cueClauses.length > 0 &&
+      (!fieldClauses.some(framed) || !cueClauses.some(framed));
+    if (fieldAndCueUnframed || crossClauseUnframed) {
       bad.push(`${source}: техническое поле подано как способ связать мысли — «${shown}»`);
     }
   }
@@ -156,7 +225,7 @@ async function agentSurfaces(ctx: McpTestContext): Promise<AgentText[]> {
       texts.push({ source: `tools/list ${tool.name}.description`, text: tool.description ?? '' });
       texts.push({
         source: `tools/list ${tool.name}.inputSchema`,
-        text: JSON.stringify(tool.inputSchema),
+        text: schemaDescriptions(tool.inputSchema),
       });
     }
     texts.push(...(await promptTexts(handle.client, ctx.networkId, ctx.homeId)));
@@ -264,6 +333,30 @@ describe('guard: MCP учит связи свойством, а не напра�
       text: "`links[]` is a technical address for the edge's own comment, not the way to link thoughts.",
     });
     assert.deepEqual(technical, [], `разрешённая техническая рамка ложно покраснела: ${technical.join('; ')}`);
+
+    // Ложная зелень (аудит проверок 12.12.2026): `\bread\b` в рамке разрешал
+    // всё предложение, и совет использовать `links[]` с «read» проходил
+    // зелёным. Рамка теперь клаузная, а `read`/`filter`/`response` из неё убраны.
+    const adviceWithRead = linkGuidanceViolations({
+      source: 'mutation:read-advice',
+      text: 'Use `links[]` to link two thoughts, then read the result.',
+    });
+    assert.ok(
+      adviceWithRead.length > 0,
+      'сторож пропустил совет использовать links[] с «read» в соседней клаузе',
+    );
+
+    // Вторая половина той же ложной зелени (аудит 12.12.2026): рамка стоит
+    // только у поля, а совет в соседней клаузе не обрамлён. Техническое
+    // описание поля не разрешает совет использовать его для связи.
+    const frameOnFieldOnly = linkGuidanceViolations({
+      source: 'mutation:frame-on-field-only',
+      text: '`links[]` is a technical address; use it to link two thoughts.',
+    });
+    assert.ok(
+      frameOnFieldOnly.length > 0,
+      'сторож пропустил совет использовать links[], когда рамка стоит только у поля',
+    );
 
     const reading = linkGuidanceViolations({
       source: 'mutation:reading',

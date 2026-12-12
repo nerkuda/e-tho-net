@@ -163,6 +163,72 @@ describe(
       }
     });
 
+    it('паритет set/add/remove по side: направление записи одно (аудит 12.12.2026)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        // Симметричное имя адресует обе стороны; сторону выбирает `side`.
+        const lt = createLinkType(ndb, { name_forward: 'связано с', name_reverse: 'связано с' }, USER);
+        const tt = createThoughtType(ndb, { name: 'Узел паритета' }, USER);
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          tt.id,
+          {
+            key: 'связано с',
+            value_type: 'link',
+            config: { link_type_id: lt.id, direction: 'out' },
+            side: 'source',
+          },
+          USER,
+        );
+        const owner = createThought(ndb, { title: 'Владелец паритета', type_id: tt.id }, USER);
+        const mk = (title: string): string =>
+          createThought(ndb, { title, type_id: tt.id }, USER).id;
+        const a = mk('A');
+        const b = mk('B');
+        const c = mk('C');
+        const d = mk('D');
+
+        /** Живое ребро пары владелец↔цель: кто источник, кто назначение. */
+        const edge = (
+          targetId: string,
+        ): { source_id: string; target_id: string } | undefined =>
+          ndb
+            .prepare(
+              `SELECT source_id, target_id FROM links_v
+                WHERE type_id = ? AND active = 1 AND marked_for_deletion = 0
+                  AND ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))`,
+            )
+            .get(lt.id, owner.id, targetId, targetId, owner.id) as
+            | { source_id: string; target_id: string }
+            | undefined;
+
+        // side=source: все три операции работают ребром владелец → цель.
+        setPropertyValue(ndb, 'thought', owner.id, 'связано с', [a], USER, undefined, 'source');
+        assert.equal(edge(a)?.source_id, owner.id, 'set source: owner → target');
+        addLinkPropertyValue(ndb, 'thought', owner.id, 'связано с', b, null, USER, 'source');
+        assert.equal(edge(b)?.source_id, owner.id, 'add source: owner → target');
+        const removedOut = removeLinkPropertyValue(
+          ndb, 'thought', owner.id, 'связано с', a, USER, 'source',
+        );
+        assert.notEqual(removedOut.link_id, null, 'remove source снял ребро');
+        assert.equal(edge(a), undefined);
+
+        // side=target: те же операции работают ребром цель → владелец.
+        setPropertyValue(ndb, 'thought', owner.id, 'связано с', [c], USER, undefined, 'target');
+        assert.equal(edge(c)?.target_id, owner.id, 'set target: target → owner');
+        addLinkPropertyValue(ndb, 'thought', owner.id, 'связано с', d, null, USER, 'target');
+        assert.equal(edge(d)?.target_id, owner.id, 'add target: target → owner');
+        const removedIn = removeLinkPropertyValue(
+          ndb, 'thought', owner.id, 'связано с', c, USER, 'target',
+        );
+        assert.notEqual(removedIn.link_id, null, 'remove target снял ребро');
+        assert.equal(edge(c), undefined);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('проверяет allowed_target_type_ids при записи', () => {
       const ndb = createInMemoryNetworkDb();
       try {

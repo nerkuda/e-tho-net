@@ -41,7 +41,7 @@ import {
 } from './link-live-triple.js';
 import { purgeOwnerDependants, tombstoneOwnerDependants } from './owner-cleanup.js';
 import { assertLinkTypeAssignable } from './link-type-service.js';
-import { createComment, listComments, updateComment } from './comment-service.js';
+import { createComment, getPermanentComment, updateComment } from './comment-service.js';
 import { setPropertyValues } from './property-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { linkTypeFilterClause } from './type-hierarchy.js';
@@ -431,7 +431,19 @@ export function createLink(
     const now = new Date(nowMs).toISOString();
     let id: string;
     if (twin !== null) {
-      restoreLinkRow(ndb, twin.id, actorUserId);
+      // Корзинное ребро той же тройки восстанавливается, а не дублируется
+      // (требование 4591f837). Запрошенные входом атрибуты применяются при
+      // восстановлении (аудит 12.12.2026): раньше ветка молча их теряла, и
+      // создание связи с `position`/`color`/`style`/`width`/`active` возвращало
+      // ребро с прежними значениями. Не переданный атрибут остаётся прежним —
+      // восстановление «как было» (`links.restore`).
+      restoreLinkRow(ndb, twin.id, actorUserId, {
+        ...(input.position === undefined ? {} : { position: input.position }),
+        ...(input.color === undefined ? {} : { color: input.color }),
+        ...(input.style === undefined ? {} : { style: input.style }),
+        ...(input.width === undefined ? {} : { width: input.width }),
+        ...(input.active === undefined ? {} : { active: input.active }),
+      });
       id = twin.id;
     } else {
       id = randomUUID();
@@ -471,8 +483,11 @@ export function createLink(
       setPropertyValues(ndb, 'link', id, input.properties, actorUserId);
     }
     if (input.comment !== undefined) {
-      const existing = listComments(ndb, 'link', id).find((c) => c.kind === 'permanent');
-      if (existing !== undefined) {
+      // Видимый постоянный комментарий — единым помощником (аудит 12.12.2026):
+      // перебор всех комментариев владельца ради одной строки лишний и
+      // недетерминирован для легаси-данных с двумя логическими рядами.
+      const existing = getPermanentComment(ndb, 'link', id);
+      if (existing !== null) {
         updateComment(
           ndb,
           existing.id,
@@ -969,8 +984,12 @@ export interface LinkFillingFlags {
  * `has_properties` — the link has at least one stored value whose value
  * column (`value_text` / `value_number` / `value_bool` / `value_date`) is
  * non-NULL. Tombstoned rows are excluded by the `property_values_v` view
- * (13-layers.md §4.2). После миграции 040 значений на рёбрах нет (свернуты в
- * постоянный комментарий ребра), флаг остаётся для совместимости контракта.
+ * (13-layers.md §4.2). Значения на рёбрах пишутся штатно и сегодня:
+ * `setPropertyValue(..., 'link', ...)`, `createLink` с `properties` и батч
+ * `etn.thoughts.write` (аудит 12.12.2026). Прежняя формулировка «после
+ * миграции 040 значений на рёбрах нет» устарела и вводила в заблуждение —
+ * миграция свернула ТОГДАШНИЕ значения в постоянный комментарий ребра, но
+ * запись после неё снова наполняет `property_values`.
  *
  * `has_comment` — at least one comment of any kind (`permanent` or
  * `chronological`) is attached to the link as primary owner OR via the
