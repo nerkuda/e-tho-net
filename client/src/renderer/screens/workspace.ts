@@ -73,6 +73,7 @@ import { mountReminderTodayBadge } from './chronicle/reminder-badge.js';
 import { mountActivity } from './activity/activity.js';
 import { mountPublications } from './publications/publications.js';
 import { setActiveView } from './active-view.js';
+import { canvasFreeArea } from '../lib/canvas-free-area.js';
 import { paletteSurfaceHost, setPaletteSurfaceHost } from '../lib/palette-surface-host.js';
 import type { PaletteSurface } from '../lib/palette-surface.js';
 import { mountPinnedBar } from './pinned-bar.js';
@@ -862,6 +863,17 @@ export function buildWorkspace(): HTMLElement {
     // (ошибка 265c3214), в потоке не участвует и шов не сдвигает.
     const usageSeamW = (st.editorPosition === 'left' ? st.editorW : 0) + st.usageW;
     body.style.setProperty('--usage-seam', `${usageSeamW}px`);
+    // Свободная область плекса под раскладку облачков (ошибка a6cb4910,
+    // ревизия спеки 2fc9d85c 2026-12-12): панель выделения остаётся плавающим
+    // слоем (коробка `.canvas` не меняется — фон не пересчитывается, решение
+    // 265c3214), но её полоса изымается из content-box холста через padding.
+    // Дальше работает существующая механика ресайза плекса: ResizeObserver зон
+    // пересчитывает число колонок, ResizeObserver хоста — полосу фокуса и
+    // счётчики зон. Форму панели задаёт док редактора: сверху/снизу — полоса
+    // сверху, иначе — слева (`lib/canvas-free-area.ts`).
+    const freeArea = canvasFreeArea(st.editorPosition, st.selection.length > 0, st.selectionW);
+    canvasHost.style.setProperty('--canvas-free-left', `${freeArea.left}px`);
+    canvasHost.style.setProperty('--canvas-free-top', `${freeArea.top}px`);
     // The selection panel (and its resizer) are visible only while the list is
     // non-empty (mountSelection toggles the panel's own hidden class).
     selectionResizer.classList.toggle('hidden', st.selection.length === 0);

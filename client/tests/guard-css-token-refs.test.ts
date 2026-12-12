@@ -71,6 +71,12 @@ const RUNTIME_TOKENS = new Set([
   // screens/usage-panel.ts (ширина) + screens/workspace.ts (шов панели)
   '--usage-w',
   '--usage-seam',
+  // screens/workspace.ts — свободная область плекса под панелью выделения
+  // (ошибка a6cb4910): отступы считает `lib/canvas-free-area.ts` из состояния
+  // (открыта панель, её ширина, док редактора), `.canvas` изымает их из
+  // content-box; объявить в CSS нельзя — значения меняются в рантайме.
+  '--canvas-free-left',
+  '--canvas-free-top',
   // trash.ts — ширина док-панели использования в корзине (сессия, d23279f6)
   '--usage-dock-w',
   // screens/structures/structures.ts
