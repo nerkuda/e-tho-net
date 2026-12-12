@@ -81,16 +81,21 @@ const TECHNICAL_FRAME =
 
 /**
  * Канонический совет: связать мысли заполнением подходящего свойства (и/или
- * зеркала). При нём придаточное цели «To link two thoughts …» — законная
- * вводная фраза, а не совет использовать техническое поле (ложный красный
+ * зеркала). Освобождает от рамки САМУ клаузу-совет (или придаточное цели, за
+ * которым сразу идёт такая клауза) — но не всё предложение (проверка
+ * bc4b48df): иначе «…; fill the appropriate property; to link two thoughts,
+ * use `links[]`» освобождал придаточное, а необрамлённое указание
+ * использовать поле уходило из-под проверки. Освобождение действует только
+ * когда ВСЕ клаузы с техническим полем обрамлены: рядом не должно стоять
+ * указания использовать поле. Ложные красные, которые канон снимает:
  * «To link two thoughts, fill the appropriate property; `links[]` is a
- * technical address.», аудит 12.12.2026). Без канона в предложении то же
- * придаточное собственной рамки не получает и краснеет.
+ * technical address.» и «…; use the mirror property to link two thoughts.».
  */
 const PROPERTY_CANON =
   /\b(?:fill|fills|filling|set|sets|setting)\b[^.;]{0,60}\bpropert(?:y|ies)\b|\bmirror propert(?:y|ies)\b|`etn\.properties\.add`/iu;
 
-/** Придаточное цели «to link/connect/attach …» — не совет, а вводная фраза. */
+/** Придаточное цели «to link/connect/attach …» — не совет, а вводная фраза.
+ *  Освобождается, только если следующая клауза называет путь через свойство. */
 const PURPOSE_CLAUSE = /^(?:so as\s+)?to\s+(?:link|connect|attach)\b/iu;
 
 /** Клаузы предложения: запятая, точка с запятой, двоеточие и тире (em/en dash,
@@ -198,12 +203,11 @@ export function linkGuidanceViolations({ source, text }: AgentText): string[] {
     // обрамлена). Рамка только у поля тоже не разрешает: «`links[]` is a
     // technical address; use it to link two thoughts» краснеет. Текст
     // «`links[]` is a technical address …, not the way to link thoughts»
-    // зелёный: рамка есть и у поля, и у совета. Канонический совет заполнить
-    // свойство с придаточным цели «To link two thoughts …» зелёный: это
-    // вводная фраза, а не совет использовать поле (`PROPERTY_CANON`).
+    // зелёный: рамка есть и у поля, и у совета.
     if (!TECHNICAL_FIELD.test(sentence) || !LINKING_CUE.test(sentence)) continue;
     const clauses = clausesOf(sentence);
     const framed = (clause: string): boolean => TECHNICAL_FRAME.test(clause);
+    const namesPropertyPath = (clause: string): boolean => PROPERTY_CANON.test(clause);
     const fieldClauses = clauses.filter((clause) => TECHNICAL_FIELD.test(clause));
     const fieldUnframed = !fieldClauses.some(framed);
     const fieldAndCueUnframed = clauses.some(
@@ -212,14 +216,27 @@ export function linkGuidanceViolations({ source, text }: AgentText): string[] {
     // Советы без самого поля в клаузе («use it to link two thoughts»): рамка
     // нужна каждому. Клаузы, где поле и совет стоят вместе, уже покрыты
     // `fieldAndCueUnframed` — у этого условия свой угол и свой негатив.
-    const canon = PROPERTY_CANON.test(sentence);
-    const cueUnframed = clauses.some(
-      (clause) =>
-        !TECHNICAL_FIELD.test(clause) &&
-        LINKING_CUE.test(clause) &&
-        !framed(clause) &&
-        !(canon && PURPOSE_CLAUSE.test(clause)),
-    );
+    //
+    // Канон привязан к КЛАУЗЕ-совету, а не ко всему предложению (проверка
+    // bc4b48df): иначе «…; fill the appropriate property; to link two thoughts,
+    // use `links[]`» освобождал придаточное, а необрамлённое указание
+    // использовать поле в соседней клаузе уходило из-под проверки. Совет
+    // освобождается, только если (а) сам называет путь через свойство/зеркало
+    // («use the mirror property to link …»), либо (б) это придаточное цели,
+    // за которым СРАЗУ идёт такая клауза, и (в) все клаузы с полем обрамлены:
+    // рядом не стоит указания использовать поле.
+    const allFieldsFramed = fieldClauses.every(framed);
+    const cueUnframed = clauses.some((clause, index) => {
+      if (TECHNICAL_FIELD.test(clause) || !LINKING_CUE.test(clause) || framed(clause)) {
+        return false;
+      }
+      if (allFieldsFramed && namesPropertyPath(clause)) return false;
+      if (allFieldsFramed && PURPOSE_CLAUSE.test(clause)) {
+        const next = clauses[index + 1];
+        if (next !== undefined && namesPropertyPath(next)) return false;
+      }
+      return true;
+    });
     if (fieldUnframed || fieldAndCueUnframed || cueUnframed) {
       bad.push(`${source}: техническое поле подано как способ связать мысли — «${shown}»`);
     }
@@ -459,6 +476,37 @@ describe('guard: MCP учит связи свойством, а не напра�
       purposeWithCanon,
       [],
       `канонический совет заполнить свойство ложно покраснел: ${purposeWithCanon.join('; ')}`,
+    );
+
+    // Канон привязан к клаузе-совету, а не ко всему предложению (проверка
+    // bc4b48df): придаточное цели не освобождается, если соседняя клауза —
+    // необрамлённое указание использовать техническое поле, а канон «fill the
+    // appropriate property» стоит отдельно. Все обходы обязаны краснеть.
+    const canonBypasses: readonly string[] = [
+      '`links[]` is a technical address; fill the appropriate property; to link two thoughts, use `links[]`.',
+      '`direction` is a technical address; fill the appropriate property; to link two thoughts, use `direction`.',
+      '`side` is a technical address; fill the appropriate property; to link two thoughts, use `side`.',
+      'To link two thoughts, use `links[]`; fill the appropriate property; `links[]` is a technical address.',
+      // Хвостовой обход: придаточное стоит перед каноном, а необрамлённое
+      // указание использовать поле — после него. Держится требованием «все
+      // клаузы с полем обрамлены», а не только соседством.
+      '`links[]` is a technical address; to link two thoughts, fill the appropriate property; use `links[]`.',
+    ];
+    for (const [index, text] of canonBypasses.entries()) {
+      const bypass = linkGuidanceViolations({ source: `mutation:canon-bypass-${index}`, text });
+      assert.ok(bypass.length > 0, `каноническое исключение открыло обход — текст зелёный:\n${text}`);
+    }
+
+    // Зеркальный канон (проверка bc4b48df): совет сам называет путь через
+    // зеркальное свойство — законная форма, рамки не требует.
+    const mirrorAdvice = linkGuidanceViolations({
+      source: 'mutation:mirror-canon',
+      text: '`links[]` is a technical address; fill the appropriate property; use the mirror property to link two thoughts.',
+    });
+    assert.deepEqual(
+      mirrorAdvice,
+      [],
+      `канонический совет использовать зеркальное свойство ложно покраснел: ${mirrorAdvice.join('; ')}`,
     );
 
     const reading = linkGuidanceViolations({
