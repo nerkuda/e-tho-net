@@ -239,6 +239,48 @@ describe('адрес отказа union-поля: полный путь в detai
     }
   });
 
+  it('discriminated union: неизвестный дискриминатор возвращает адрес, а не зависает', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      // На HEAD первый вызов зацикливал `firstIssue` (errors: []) — процесса
+      // не дождаться; shell-таймаут красной фазы зафиксирован в отчёте.
+      const edit = await handle.client.callTool({
+        name: 'etn.comments.edit',
+        arguments: {
+          network_id: ctx.networkId,
+          thought_id: ctx.homeId,
+          ops: [{ op: 'nope', text: 'x' }],
+        },
+      });
+      assert.equal(edit.isError, true);
+      const editRejection = mcpRejection(toolText(edit));
+      assert.equal(editRejection.details?.['field'], 'ops.0.op');
+      assert.deepEqual(editRejection.details?.['allowed'], [
+        'append',
+        'prepend',
+        'replace_section',
+        'delete_section',
+      ]);
+
+      const views = await handle.client.callTool({
+        name: 'etn.custom_views.write',
+        arguments: {
+          network_id: ctx.networkId,
+          thought_id: ctx.homeId,
+          views: [{ action: 'nope', name: 'probe', definition: '{}' }],
+        },
+      });
+      assert.equal(views.isError, true);
+      const viewsRejection = mcpRejection(toolText(views));
+      assert.equal(viewsRejection.details?.['field'], 'views.0.action');
+      assert.deepEqual(viewsRejection.details?.['allowed'], ['create', 'update', 'delete']);
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('прочие ошибки валидации не меняются: custom-подсказка, details.fields, side', async () => {
     const ctx = await buildMcpContext();
     const handle = await connectMcpClient(ctx, ctx.adminKey);

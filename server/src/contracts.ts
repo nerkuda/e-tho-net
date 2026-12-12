@@ -373,7 +373,8 @@ function firstIssue(error: z.ZodError): ZodIssueLike {
   let unionForms: string[] | undefined;
   let unionValue = false;
   while (issue !== undefined && issue.code === 'invalid_union') {
-    const branch = unionBranchIssue(issue) ?? issue;
+    const branch = unionBranchIssue(issue);
+    if (branch === undefined) break;
     prefix = [...prefix, ...issuePathOf(issue)];
     unionForms = unionFormsOf(issue) ?? unionForms;
     unionValue = issuePathOf(branch).length === 0;
@@ -457,6 +458,12 @@ function issueDetails(
   const details: Record<string, unknown> = { field: key };
   if (issue.code === 'invalid_value' && issue.values !== undefined) {
     details.allowed = issue.values;
+  }
+  // Discriminated union с неизвестным значением (zod 4 кладёт допустимые
+  // значения дискриминатора в `options`, а ветви — пустые): тот же машинный
+  // перечень `allowed`, что у `invalid_value`, плюс адрес дискриминатора.
+  if (issue.code === 'invalid_union' && Array.isArray(issue.options)) {
+    details.allowed = issue.options;
   }
   if (issue.code === 'unrecognized_keys' && Array.isArray(issue.keys)) {
     details.fields = issue.keys;
