@@ -632,11 +632,57 @@ function collectAssetSources(document: PublicationExportDocument, expand: BodyEx
   return sources;
 }
 
-/** Apply asset URL replacements to rendered text (markdown or HTML). */
-function applyAssetReplacements(text: string, replacements: Map<string, string>): string {
-  let out = text;
-  for (const [from, to] of replacements) out = out.split(from).join(to);
-  return out;
+/**
+ * Диапазоны литерального кода в ГОТОВОМ тексте: в markdown — тот же
+ * `codeRanges` пакета (код-спаны и фенсы), в HTML — элементы `<pre>`/`<code>`
+ * единого рендерера. Служебный URL в такой разметке — пример, а не ссылка.
+ */
+function renderedCodeRanges(
+  text: string,
+  format: PublicationExportFormat,
+): Array<{ start: number; end: number }> {
+  if (format === 'md') return codeRanges(text);
+  const ranges: Array<{ start: number; end: number }> = [];
+  // `<pre><code>…</code></pre>` закрывается внешним `</pre>` (non-greedy
+  // совпадение с открывающим тегом по обратной ссылке): одна пара скобок на
+  // блок, вложенности внутри нет — markdown-it экранирует содержимое.
+  for (const match of text.matchAll(/<(pre|code)\b[^>]*>[\s\S]*?<\/\1>/g)) {
+    ranges.push({ start: match.index ?? 0, end: (match.index ?? 0) + match[0].length });
+  }
+  return ranges;
+}
+
+/**
+ * Apply asset URL replacements to rendered text (markdown or HTML) OUTSIDE its
+ * literal code. A code span/fence/`<code>` block may legitimately contain the
+ * very URL of a real attachment as a syntax example (`780e5614`, замечание
+ * проверки): a blind global replacement rewrote the example too, breaking the
+ * «код-разметка байт-в-байт» invariant. The ranges come from the single
+ * markdown pipeline, so the example and the reference are told apart exactly as
+ * the renderer does.
+ */
+function applyAssetReplacements(
+  text: string,
+  replacements: Map<string, string>,
+  format: PublicationExportFormat,
+): string {
+  if (replacements.size === 0) return text;
+  const replaceIn = (chunk: string): string => {
+    let out = chunk;
+    for (const [from, to] of replacements) out = out.split(from).join(to);
+    return out;
+  };
+  const ranges = renderedCodeRanges(text, format);
+  if (ranges.length === 0) return replaceIn(text);
+  let out = '';
+  let from = 0;
+  for (const range of ranges) {
+    if (range.start < from) continue;
+    out += replaceIn(text.slice(from, range.start));
+    out += text.slice(range.start, range.end);
+    from = range.end;
+  }
+  return out + replaceIn(text.slice(from));
 }
 
 /** MIME картинок-вложений, встраиваемых в печатный HTML как data-URI. */
@@ -783,7 +829,7 @@ export function renderPublicationPrintHtml(
     expand,
   );
   return {
-    html: applyAssetReplacements(rendered, assets.replacements),
+    html: applyAssetReplacements(rendered, assets.replacements, 'html'),
     slug: publicationSlug(pub.title),
     warnings,
   };
@@ -927,7 +973,7 @@ export function buildPublicationArtifact(
   // блочными обёртками (ошибка 3b3035cf).
   const rendered = renderDocument(document, format, coverSrc, expandBlock, expandPlain);
   const entries: PublicationFile[] = [
-    { name: mainName, data: applyAssetReplacements(rendered, assets.replacements) },
+    { name: mainName, data: applyAssetReplacements(rendered, assets.replacements, format) },
   ];
   const fileNames: string[] = [mainName];
   for (const file of assets.files) {

@@ -22,7 +22,7 @@
 
 import type MarkdownIt from 'markdown-it';
 
-import { TRANSCLUSION_MARKER_PREFIX, TRANSCLUSION_MAX_DEPTH } from './transclusion.js';
+import { TRANSCLUSION_MARKER_PREFIX, TRANSCLUSION_MAX_DEPTH } from './transclusion-markers.js';
 
 /** Корневой класс обёртки блока трансклюзии. */
 export const TRANSCLUSION_BLOCK_CLASS = 'md-transclusion';

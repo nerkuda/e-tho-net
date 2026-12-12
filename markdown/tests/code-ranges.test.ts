@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { codeRanges } from '../src/index.js';
+import { codeRanges, renderMarkdown } from '../src/index.js';
 
 /** `source` без литерального кода: диапазоны заменены пробелами (как в сканере). */
 function mask(source: string): string {
@@ -84,4 +84,117 @@ test('codeRanges: несколько диапазонов в порядке ис
   assert.ok(ranges[0]!.end <= ranges[1]!.start);
   assert.equal(mask(source).includes('etnimg://'), false, mask(source));
   assert.ok(mask(source).includes('A ') && mask(source).includes('C'), mask(source));
+});
+
+// ---------------------------------------------------------------------------
+// Границы код-разметки: маскируется ровно литеральный код (проверка 780e5614)
+// ---------------------------------------------------------------------------
+
+/** Бэктик и экранированный бэктик — без heredoc-эскейпов в шаблонных строках. */
+const TICK = String.fromCharCode(96);
+const ESCAPED_TICK = String.fromCharCode(92) + TICK;
+
+/** Мини-ссылка «настоящего» вложения, отличная от литерального примера `URL`. */
+const REAL = 'etnimg://attachment/real.png';
+
+test('codeRanges: экранированные бэктики не открывают код-спан (Б1)', () => {
+  const sources = [
+    `Пример ${ESCAPED_TICK} и ![pic](${REAL}) и ${ESCAPED_TICK} конец`,
+    // Открыт только один «настоящий» бэктик — пара не складывается.
+    `Пример ${ESCAPED_TICK} и ![pic](${REAL}) и ${TICK} конец`,
+  ];
+  for (const source of sources) {
+    // Сверка с рендерером: markdown-it видит картинку, кода в разметке нет.
+    assert.ok(renderMarkdown(source).includes('<img'), source);
+    assert.deepEqual(codeRanges(source), [], source);
+    assert.ok(mask(source).includes(REAL), mask(source));
+  }
+});
+
+test('codeRanges: бэктики в разных абзацах не образуют код-спан (Б1)', () => {
+  const separate = `Начало ${TICK} абзац\n\n![pic](${REAL})\n\nконец ${TICK} текст`;
+  assert.ok(renderMarkdown(separate).includes('<img'), separate);
+  assert.deepEqual(codeRanges(separate), []);
+  assert.ok(mask(separate).includes(REAL), mask(separate));
+
+  // Контроль: в ОДНОМ абзаце мягкий перенос спан не разрывает — там код.
+  const same = `Начало ${TICK} абзац\n![pic](${REAL})\nконец ${TICK} текст`;
+  assert.ok(!renderMarkdown(same).includes('<img'), same);
+  assert.equal(codeRanges(same).length, 1);
+  assert.ok(!mask(same).includes('etnimg://'), mask(same));
+});
+
+test('codeRanges: фенс на строке пункта списка не съедает ссылку после блока (Б2)', () => {
+  const source = `- ${TICK}${TICK}${TICK}md\n  ![](${URL})\n  ${TICK}${TICK}${TICK}\n\nПосле: ![pic](${REAL})`;
+  const literalAt = source.indexOf(URL);
+  const realAt = source.indexOf(REAL);
+  assert.ok(literalAt >= 0 && realAt > literalAt, source);
+  const ranges = codeRanges(source);
+  assert.ok(
+    ranges.some((r) => literalAt >= r.start && literalAt < r.end),
+    `литерал в блоке не покрыт: ${JSON.stringify(ranges)}`,
+  );
+  assert.ok(
+    !ranges.some((r) => realAt >= r.start && realAt < r.end),
+    `настоящая ссылка после блока покрыта: ${JSON.stringify(ranges)}`,
+  );
+  // Хвост за блоком — обычный markdown: рендерер рисует ровно одну картинку.
+  assert.equal((renderMarkdown(source).match(/<img /g) ?? []).length, 1);
+  assert.ok(mask(source).includes(REAL), mask(source));
+  assert.ok(!mask(source).includes(URL), mask(source));
+});
+
+test('codeRanges: тильда-фенс в цитате закрывается своей строкой (Б2)', () => {
+  const source = `> ~~~md\n> ![](${URL})\n> ~~~\n\nПосле: ![pic](${REAL})`;
+  const literalAt = source.indexOf(URL);
+  const realAt = source.indexOf(REAL);
+  const ranges = codeRanges(source);
+  assert.ok(
+    ranges.some((r) => literalAt >= r.start && literalAt < r.end),
+    JSON.stringify(ranges),
+  );
+  assert.ok(
+    !ranges.some((r) => realAt >= r.start && realAt < r.end),
+    JSON.stringify(ranges),
+  );
+  assert.ok(mask(source).includes(REAL), mask(source));
+});
+
+test('codeRanges: фенс из 4+ тиков закрывается только своим ограждением', () => {
+  const source =
+    `${TICK}${TICK}${TICK}${TICK}md\n${URL}\n${TICK}${TICK}${TICK}\n` +
+    `ещё ${URL}\n${TICK}${TICK}${TICK}${TICK}\n\nПосле: ![pic](${REAL})`;
+  const ranges = codeRanges(source);
+  assert.equal(ranges.length, 1, JSON.stringify(ranges));
+  // Три тика внутри четырёхтикового блока — содержимое: оба литерала покрыты.
+  let from = 0;
+  for (;;) {
+    const at = source.indexOf(URL, from);
+    if (at === -1) break;
+    assert.ok(
+      ranges.some((r) => at >= r.start && at < r.end),
+      `литерал на ${at} не покрыт: ${JSON.stringify(ranges)}`,
+    );
+    from = at + URL.length;
+  }
+  const realAt = source.indexOf(REAL);
+  assert.ok(!ranges.some((r) => realAt >= r.start && realAt < r.end), JSON.stringify(ranges));
+  assert.ok(mask(source).includes(REAL), mask(source));
+});
+
+test('codeRanges: маска сохраняет длину и не склеивает URL через границу', () => {
+  const source = `etnimg:${TICK}код${TICK}//attachment/x`;
+  const ranges = codeRanges(source);
+  assert.equal(ranges.length, 1);
+  const masked = mask(source);
+  // Длина сохраняется: маскирование заменой на пробелы, не удалением.
+  assert.equal(masked.length, source.length);
+  // Через границу диапазона ничего не склеивается — ложного URL не возникает.
+  assert.ok(!masked.includes('etnimg://'), masked);
+  // Положительный контроль: удаление символов дало бы ложное совпадение.
+  const deleted = source
+    .split('')
+    .filter((_, i) => !ranges.some((r) => i >= r.start && i < r.end))
+    .join('');
+  assert.ok(deleted.includes('etnimg://'), deleted);
 });
