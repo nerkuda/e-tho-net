@@ -24,6 +24,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -2539,6 +2540,108 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
 }
 
 /**
+ * Подготовленная замена файла вложения (аудит 12.12.2026, задача d8252cfa):
+ * новые байты лежат во временном файле рядом с целевым, прежние — в резервной
+ * копии, целевой файл до {@link commit} не тронут.
+ *
+ * Порядок использования внутри транзакции: подготовить замену → выполнить
+ * изменения БД (`materializeShadow` + `UPDATE`) → {@link commit} (подмена
+ * файла) → вернуться из транзакции. Успешный коммит БД и подмена файла
+ * происходят вместе; при исключении транзакция откатывается, а
+ * {@link dispose} `restore: true` возвращает прежние байты и убирает
+ * временные файлы.
+ */
+interface StagedFileReplacement {
+  /** Подменить целевой файл новыми байтами (атомарный `rename` поверх). */
+  commit(): void;
+  /**
+   * Убрать временные файлы. `restore: true` — транзакция не состоялась:
+   * вернуть прежние байты, если подмена уже произошла.
+   */
+  dispose(restore: boolean): void;
+}
+
+/**
+ * Разложить новую версию файла по временным файлам в каталоге цели: `.tmp` с
+ * новыми байтами и `.bak` с прежними (копией). Ничего не меняет в целевом
+ * файле — подмену делает {@link StagedFileReplacement.commit}.
+ *
+ * Временные файлы — в том же каталоге, что и цель: `rename` не работает между
+ * томами. На Windows `fs.renameSync` заменяет существующий файл (`MoveFileEx`
+ * с `MOVEFILE_REPLACE_EXISTING`); если файл заперт другим процессом, `rename`
+ * падает — цель при этом не тронута, транзакция откатится.
+ *
+ * Сбой подготовки — `VALIDATION_ERROR` (422) `field: 'file_path'`, как у
+ * прежней прямой записи; временные файлы удаляются.
+ */
+function stageFileReplacement(targetPath: string, buffer: Buffer): StagedFileReplacement {
+  const dir = path.dirname(targetPath);
+  const token = randomUUID();
+  const tempPath = path.join(dir, `.etn-attachment-${token}.tmp`);
+  const backupPath = path.join(dir, `.etn-attachment-${token}.bak`);
+  const drop = (filePath: string): void => {
+    try {
+      rmSync(filePath, { force: true });
+    } catch {
+      // Уборка временного файла не должна подменять исходную ошибку.
+    }
+  };
+  const writeFailed = (): EtnError =>
+    new EtnError('VALIDATION_ERROR', "failed to write the attachment file", {
+      field: 'file_path',
+    });
+
+  try {
+    writeFileSync(tempPath, buffer);
+  } catch {
+    drop(tempPath);
+    throw writeFailed();
+  }
+  let replaced = false;
+  try {
+    // Прежние байты сохраняются копией: целевой файл остаётся на месте и
+    // читается, пока транзакция не завершилась.
+    copyFileSync(targetPath, backupPath);
+  } catch {
+    drop(tempPath);
+    drop(backupPath);
+    throw writeFailed();
+  }
+
+  return {
+    commit(): void {
+      try {
+        renameSync(tempPath, targetPath);
+      } catch {
+        drop(tempPath);
+        drop(backupPath);
+        throw writeFailed();
+      }
+      replaced = true;
+    },
+    dispose(restore: boolean): void {
+      if (restore && replaced) {
+        try {
+          // Возврат прежних байтов — тоже подменой, а не записью поверх.
+          renameSync(backupPath, targetPath);
+        } catch {
+          try {
+            copyFileSync(backupPath, targetPath);
+          } catch {
+            // Файл вернуть не удалось — резервную копию НЕ удаляем: старые
+            // байты остаются на диске для ручного восстановления.
+            drop(tempPath);
+            return;
+          }
+        }
+      }
+      drop(tempPath);
+      drop(backupPath);
+    },
+  };
+}
+
+/**
  * Overwrite the file of a text-like attachment (docs/03-server-api.md §11).
  * Decodes `data_base64` (≤10 MiB), writes it to `file_path` and refreshes
  * `file_size`/`mime_type` in the row. Last-write-wins (no version column).
@@ -2547,94 +2650,130 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
  * outside the network's `attachments/` directory — unless external paths are
  * enabled by the server setting — is refused BEFORE decoding and writing, with
  * the same `NOT_FOUND` contract as {@link getAttachmentContent}; the file and
- * the row are left untouched.
+ * the row are left untouched. The bytes go to the RESOLVED real path
+ * ({@link resolveServerStoredAttachmentPath}) rather than the stored link, so a
+ * symlink/junction inside the directory cannot redirect the write; an external
+ * path enabled by the setting keeps being written by its absolute path.
+ *
+ * The target file must already exist and be a regular file (аудит 12.12.2026,
+ * остаток K2 ошибки 079163d8): a missing file inside the directory keeps the
+ * pre-existing `VALIDATION_ERROR` (422) of the read side instead of being
+ * created by the write; the row, events and journal stay untouched.
+ *
+ * The file and the row are replaced atomically (задача d8252cfa): the new bytes
+ * are staged in a temporary file in the same directory, the row is updated
+ * inside the transaction, and then the target file is replaced by `rename`
+ * still inside the transaction. On any exception the transaction rolls back,
+ * `dispose(true)` restores the previous bytes and removes temporary files; a
+ * commit failure after the rename is compensated the same way.
  *
  * Throws `NOT_FOUND` (404), `VALIDATION_ERROR` (422) for a non-text
- * attachment, a bad payload, an unwritable file or a markdown body longer than
- * the renderer limit (checked before the file/row are touched, error 9f2e94b0).
+ * attachment, a missing/non-regular file, a bad payload, an unwritable file or
+ * a markdown body longer than the renderer limit (checked before the file/row
+ * are touched, error 9f2e94b0).
  */
 export function updateAttachmentContent(
   ndb: NetworkDb,
   id: string,
   input: AttachmentContentUpdateInput,
 ): AttachmentContentUpdateResult {
-  return ndb.transaction(() => {
-    const current = getAttachmentOrThrow(ndb, id);
-    if (!isTextLikeFile(current)) {
-      throw new EtnError(
-        'VALIDATION_ERROR',
-        "content is available only for text attachments",
-        { field: 'id' },
-      );
-    }
-    assertAttachmentFileServiceable(ndb, current.file_path!);
+  // Стадия замены видна внешнему catch: коммит транзакции выполняется ПОСЛЕ
+  // возврата колбэка, и его сбой должен вернуть прежние байты.
+  let staging: StagedFileReplacement | undefined;
+  try {
+    const result = ndb.transaction(() => {
+      const current = getAttachmentOrThrow(ndb, id);
+      if (!isTextLikeFile(current)) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          "content is available only for text attachments",
+          { field: 'id' },
+        );
+      }
+      assertAttachmentFileServiceable(ndb, current.file_path!);
 
-    const b64 = input.data_base64.replace(/^data:[^,]*,/, '').trim();
-    if (b64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
-      throw new EtnError('VALIDATION_ERROR', 'data_base64 must be base64 content', {
-        field: 'data_base64',
-      });
-    }
-    const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
-    const bytes = Math.floor((b64.length * 3) / 4) - padding;
-    if (bytes < 0 || bytes > ATTACHMENT_FILE_MAX_BYTES) {
-      throw new EtnError(
-        'VALIDATION_ERROR',
-        `file exceeds the ${ATTACHMENT_FILE_MAX_BYTES} byte limit (${bytes})`,
-        { field: 'data_base64', limit: ATTACHMENT_FILE_MAX_BYTES },
-      );
-    }
-    const buffer = Buffer.from(b64, 'base64');
-    if (buffer.length !== bytes) {
-      throw new EtnError('VALIDATION_ERROR', 'data_base64 is not valid base64', {
-        field: 'data_base64',
-      });
-    }
+      // K2 (аудит 12.12.2026): отсутствующий файл внутри каталога — 422 и для
+      // чтения, и для записи; без проверки `writeFileSync` создал бы файл.
+      // Проверка идёт после границы и ДО декодирования/записи; путь — тот же
+      // РАЗРЕШЁННЫЙ, по которому пойдёт запись.
+      const targetPath =
+        resolveServerStoredAttachmentPath(ndb, current.file_path!) ??
+        path.resolve(current.file_path!);
+      if (!isResolvableFile(targetPath)) {
+        throw new EtnError('VALIDATION_ERROR', "the attachment file is not readable", {
+          field: 'file_path',
+        });
+      }
 
-    const nextMime =
-      input.mime_type !== undefined && input.mime_type.trim() !== ''
-        ? input.mime_type.trim().toLowerCase()
-        : current.mime_type;
-    const text = buffer.toString('utf8');
-    const markdown = isMarkdownFile({ ...current, mime_type: nextMime });
-    // Лимит рендера проверяется ДО `renderMarkdown` (ошибка 9f2e94b0, тот же
-    // класс, что уже исправленный 2764d7bb): единый рендерер отвергает источник
-    // длиннее DEFAULT_MAX_LENGTH обычным `Error`, который глобальный обработчик
-    // мапит в 500 INTERNAL. Это клиентская ошибка ввода, а не внутренняя.
-    // Граница включительна: ровно DEFAULT_MAX_LENGTH символов допустимо.
-    if (markdown && text.length > DEFAULT_MAX_LENGTH) {
-      throw new EtnError(
-        'VALIDATION_ERROR',
-        `the attachment content exceeds the render limit (${text.length} > ${DEFAULT_MAX_LENGTH} characters).`,
-        { field: 'data_base64', limit: DEFAULT_MAX_LENGTH },
-      );
-    }
-    // Рендер — тоже до записи: любой его сбой не должен оставлять
-    // перезаписанный файл при откатанной транзакции (рассогласование файла и БД).
-    const html = markdown ? renderMarkdown(text) : null;
+      const b64 = input.data_base64.replace(/^data:[^,]*,/, '').trim();
+      if (b64 === '' || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+        throw new EtnError('VALIDATION_ERROR', 'data_base64 must be base64 content', {
+          field: 'data_base64',
+        });
+      }
+      const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+      const bytes = Math.floor((b64.length * 3) / 4) - padding;
+      if (bytes < 0 || bytes > ATTACHMENT_FILE_MAX_BYTES) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `file exceeds the ${ATTACHMENT_FILE_MAX_BYTES} byte limit (${bytes})`,
+          { field: 'data_base64', limit: ATTACHMENT_FILE_MAX_BYTES },
+        );
+      }
+      const buffer = Buffer.from(b64, 'base64');
+      if (buffer.length !== bytes) {
+        throw new EtnError('VALIDATION_ERROR', 'data_base64 is not valid base64', {
+          field: 'data_base64',
+        });
+      }
 
-    try {
-      writeFileSync(current.file_path!, buffer);
-    } catch {
-      throw new EtnError('VALIDATION_ERROR', "failed to write the attachment file", {
-        field: 'file_path',
-      });
-    }
+      const nextMime =
+        input.mime_type !== undefined && input.mime_type.trim() !== ''
+          ? input.mime_type.trim().toLowerCase()
+          : current.mime_type;
+      const text = buffer.toString('utf8');
+      const markdown = isMarkdownFile({ ...current, mime_type: nextMime });
+      // Лимит рендера проверяется ДО `renderMarkdown` (ошибка 9f2e94b0, тот же
+      // класс, что уже исправленный 2764d7bb): единый рендерер отвергает источник
+      // длиннее DEFAULT_MAX_LENGTH обычным `Error`, который глобальный обработчик
+      // мапит в 500 INTERNAL. Это клиентская ошибка ввода, а не внутренняя.
+      // Граница включительна: ровно DEFAULT_MAX_LENGTH символов допустимо.
+      if (markdown && text.length > DEFAULT_MAX_LENGTH) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `the attachment content exceeds the render limit (${text.length} > ${DEFAULT_MAX_LENGTH} characters).`,
+          { field: 'data_base64', limit: DEFAULT_MAX_LENGTH },
+        );
+      }
+      // Рендер — тоже до записи: любой его сбой не должен оставлять
+      // перезаписанный файл при откатанной транзакции (рассогласование файла и БД).
+      const html = markdown ? renderMarkdown(text) : null;
 
-    // Запись контента — это правка вложения: обновляем `updated_by` и
-    // `updated_at_ms` (требование e6d4165e; ISO-колонки `updated_at` у
-    // `attachments` исторически нет). Актор — создатель вложения; смена
-    // владельца файла идёт отдельным PATCH и имеет своего актора через REST/MCP.
-    const nowMs = Date.now();
-    materializeShadow(ndb, 'attachments', id);
-    ndb
-      .prepare(
-        'UPDATE attachments SET file_size = ?, mime_type = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?',
-      )
-      .run(buffer.length, nextMime, current.updated_by || current.created_by, nowMs, id, ndb.layerId);
+      staging = stageFileReplacement(targetPath, buffer);
 
-    return { html };
-  });
+      // Запись контента — это правка вложения: обновляем `updated_by` и
+      // `updated_at_ms` (требование e6d4165e; ISO-колонки `updated_at` у
+      // `attachments` исторически нет). Актор — создатель вложения; смена
+      // владельца файла идёт отдельным PATCH и имеет своего актора через REST/MCP.
+      const nowMs = Date.now();
+      materializeShadow(ndb, 'attachments', id);
+      ndb
+        .prepare(
+          'UPDATE attachments SET file_size = ?, mime_type = ?, updated_by = ?, updated_at_ms = ? WHERE id = ? AND layer_id = ?',
+        )
+        .run(buffer.length, nextMime, current.updated_by || current.created_by, nowMs, id, ndb.layerId);
+
+      // Подмена файла — после успешных изменений БД, но ДО коммита: откат
+      // транзакции компенсируется возвратом прежних байтов во внешнем catch.
+      staging.commit();
+      return { html };
+    });
+    staging?.dispose(false);
+    return result;
+  } catch (err) {
+    staging?.dispose(true);
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------

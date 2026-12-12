@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -771,6 +772,146 @@ describe(
         const refreshed = getAttachment(ndb, md.id);
         assert.ok(refreshed !== null);
         assert.equal(refreshed.file_size, DEFAULT_MAX_LENGTH);
+      } finally {
+        ndb.close();
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('updateAttachmentContent does not touch file or row when the UPDATE fails after staging (d8252cfa)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-content-atomic', path.join(tmp, 'data.db'));
+      try {
+        const t = seedThought(ndb);
+        const md = createAttachmentFile(
+          ndb,
+          'thought',
+          t,
+          {
+            title: 'Атомарность',
+            mime_type: 'text/markdown',
+            data_base64: Buffer.from('старый текст').toString('base64'),
+          },
+          USER,
+        );
+        const before = getAttachment(ndb, md.id);
+        assert.ok(before !== null);
+        const dir = path.dirname(md.file_path!);
+        const onlyStoredFile = (): string[] => readdirSync(dir).sort();
+
+        // Сбой UPDATE после подготовки временного файла и резервной копии:
+        // RAISE(ABORT) откатывает транзакцию до подмены целевого файла.
+        db.exec(
+          `CREATE TRIGGER fail_attachment_update BEFORE UPDATE ON attachments
+           BEGIN SELECT RAISE(ABORT, 'simulated attachment update failure'); END;`,
+        );
+        assert.throws(
+          () =>
+            updateAttachmentContent(ndb, md.id, {
+              data_base64: Buffer.from('# новый текст').toString('base64'),
+              mime_type: 'text/plain',
+            }),
+          /simulated attachment update failure/,
+        );
+        db.exec('DROP TRIGGER fail_attachment_update');
+
+        assert.equal(readFileSync(md.file_path!, 'utf8'), 'старый текст', 'файл прежний');
+        const after = getAttachment(ndb, md.id);
+        assert.ok(after !== null);
+        assert.equal(after.file_size, before.file_size, 'file_size прежний');
+        assert.equal(after.mime_type, before.mime_type, 'mime_type прежний');
+        assert.equal(after.updated_at_ms, before.updated_at_ms, 'строка не тронута');
+        assert.deepEqual(
+          onlyStoredFile(),
+          [path.basename(md.file_path!)],
+          'временных файлов не осталось',
+        );
+
+        // После снятия сбоя запись проходит: файл, размер и mime обновляются.
+        const result = updateAttachmentContent(ndb, md.id, {
+          data_base64: Buffer.from('# новый текст').toString('base64'),
+          mime_type: 'text/plain',
+        });
+        assert.ok(result.html !== null);
+        assert.equal(readFileSync(md.file_path!, 'utf8'), '# новый текст');
+        const refreshed = getAttachment(ndb, md.id);
+        assert.ok(refreshed !== null);
+        assert.equal(refreshed.file_size, Buffer.byteLength('# новый текст', 'utf8'));
+        assert.equal(refreshed.mime_type, 'text/plain');
+        assert.deepEqual(
+          onlyStoredFile(),
+          [path.basename(md.file_path!)],
+          'временных файлов не осталось',
+        );
+      } finally {
+        ndb.close();
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('updateAttachmentContent restores the previous bytes when the transaction fails after the rename (d8252cfa)', () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), 'etn-att-'));
+      const db = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      registerMigrationHelpers(db);
+      runMigrations(db, networkMigrationsDir());
+      const ndb = new NetworkDb(db, 'att-content-commit', path.join(tmp, 'data.db'));
+      try {
+        const t = seedThought(ndb);
+        const md = createAttachmentFile(
+          ndb,
+          'thought',
+          t,
+          {
+            title: 'Откат коммита',
+            mime_type: 'text/markdown',
+            data_base64: Buffer.from('старый текст').toString('base64'),
+          },
+          USER,
+        );
+        const before = getAttachment(ndb, md.id);
+        assert.ok(before !== null);
+        const dir = path.dirname(md.file_path!);
+
+        // Колбэк транзакции завершается успешно (файл уже подменён), но
+        // транзакция откатывается — имитация сбоя коммита после `rename`.
+        const failing = new Proxy(ndb, {
+          get(target, prop, receiver) {
+            if (prop === 'transaction') {
+              return <T>(fn: () => T): T =>
+                target.transaction(() => {
+                  fn();
+                  throw new Error('simulated commit failure');
+                });
+            }
+            const value = Reflect.get(target, prop, receiver) as unknown;
+            return typeof value === 'function'
+              ? (value as (...args: unknown[]) => unknown).bind(target)
+              : value;
+          },
+        });
+        assert.throws(
+          () =>
+            updateAttachmentContent(failing, md.id, {
+              data_base64: Buffer.from('# новый текст').toString('base64'),
+            }),
+          /simulated commit failure/,
+        );
+
+        assert.equal(readFileSync(md.file_path!, 'utf8'), 'старый текст', 'байты возвращены');
+        const after = getAttachment(ndb, md.id);
+        assert.ok(after !== null);
+        assert.equal(after.file_size, before.file_size, 'file_size прежний');
+        assert.equal(after.updated_at_ms, before.updated_at_ms, 'строка не тронута');
+        assert.deepEqual(
+          readdirSync(dir).sort(),
+          [path.basename(md.file_path!)],
+          'временных файлов не осталось',
+        );
       } finally {
         ndb.close();
         rmSync(tmp, { recursive: true, force: true });

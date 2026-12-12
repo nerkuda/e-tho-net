@@ -31,11 +31,12 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import type { AnyRealtimeEvent } from '@etn/shared';
@@ -249,14 +250,27 @@ describe('граница файлов вложений: внешний путь 
       assert.match((get.json().data as { text: string }).text, /внутренний/);
 
       seen.length = 0;
+      const beforeActivity = activityCount(ctx);
       const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
         data_base64: Buffer.from('# обновлено\n', 'utf8').toString('base64'),
       });
       assert.equal(put.statusCode, 200, put.body);
       assert.equal(readFileSync(filePath, 'utf8'), '# обновлено\n');
+      const meta = (await snapshotMetadata(ctx, id)) as {
+        file_size: number;
+        mime_type: string;
+      };
+      assert.equal(meta.file_size, Buffer.byteLength('# обновлено\n', 'utf8'));
+      assert.equal(meta.mime_type, 'text/markdown');
       assert.deepEqual(
         seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type),
         ['attachment.updated'],
+      );
+      assert.equal(activityCount(ctx), beforeActivity + 1, 'правка записана в журнал');
+      // Подмена файла не оставляет временных файлов рядом с целью.
+      assert.deepEqual(
+        readdirSync(attachmentsDir(ctx)).sort(),
+        [basename(filePath)],
       );
     } finally {
       unsubscribe();
@@ -288,8 +302,12 @@ describe('граница файлов вложений: внешний путь 
     }
   });
 
-  it('отсутствующий файл внутри каталога — 422, как прежде', async () => {
+  it('отсутствующий файл внутри каталога — 422 для GET и PUT, как прежде (K2)', async () => {
     const ctx = await buildRestContext();
+    const seen: AnyRealtimeEvent[] = [];
+    const unsubscribe = ctx.app.pubsub.subscribe(ctx.networkId, (e) =>
+      seen.push(e as unknown as AnyRealtimeEvent),
+    );
     try {
       const thoughtId = await createThought(ctx, 'Пропавший');
       mkdirSync(attachmentsDir(ctx), { recursive: true });
@@ -302,7 +320,30 @@ describe('граница файлов вложений: внешний путь 
       assert.equal(get.statusCode, 422, get.body);
       assert.equal(errorBody(get).code, 'VALIDATION_ERROR');
       assert.equal(errorBody(get).details?.['field'], 'file_path');
+
+      // K2 (аудит 12.12.2026): PUT не создаёт отсутствующий файл внутри
+      // каталога — 422, а строка, события и журнал остаются прежними.
+      const beforeMeta = await snapshotMetadata(ctx, id);
+      const beforeActivity = activityCount(ctx);
+      seen.length = 0;
+
+      const put = await api(ctx, 'PUT', `/attachments/${id}/content`, {
+        data_base64: Buffer.from('# созданный файл\n', 'utf8').toString('base64'),
+      });
+      assert.equal(put.statusCode, 422, put.body);
+      const putError = errorBody(put);
+      assert.equal(putError.code, 'VALIDATION_ERROR');
+      assert.equal(putError.details?.['field'], 'file_path');
+      assert.equal(existsSync(filePath), false, 'PUT не создаёт отсутствующий файл');
+      assert.deepEqual(await snapshotMetadata(ctx, id), beforeMeta, 'метаданные прежние');
+      assert.deepEqual(
+        seen.filter((e) => e.type.startsWith('attachment.')).map((e) => e.type),
+        [],
+        'новых attachment.* событий нет',
+      );
+      assert.equal(activityCount(ctx), beforeActivity, 'записи журнала нет');
     } finally {
+      unsubscribe();
       await closeRestContext(ctx);
     }
   });
