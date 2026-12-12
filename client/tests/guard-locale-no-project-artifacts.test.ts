@@ -8,37 +8,48 @@
  * и программирования!» Нарушение-образец — «витриной `etn.instructions`
  * (ADR 717f04df)» в описании настройки «Тип инструкций агентам».
  *
- * Сторож обходит ЗНАЧЕНИЯ каталогов всех четырёх локалей (`ru`, `en`, `zh`
- * и тестовая фикстура `test`) — и обычные ключи, и формы плюрализации.
- * Значения читаются из загруженных модулей, поэтому JSDoc-комментарии над
- * ключами (документация исходника, пользователю не показывается) в проверку
- * не попадают по определению.
+ * Сторож обходит ЗНАЧЕНИЯ каталогов всех локалей из `lib/locales/*.ts`
+ * (реестр `LOCALES` сверяется с каталогом по данным: новый файл без записи
+ * и запись без файла краснят тест). Проверяются обычные ключи и формы
+ * плюрализации; значения читаются из загруженных модулей, поэтому
+ * JSDoc-комментарии над ключами (документация исходника, пользователю не
+ * показывается) в проверку не попадают по определению.
  *
  * Ловятся три формы утечки:
- * 1. `artifact-reference` — маркер артефакта и hex-идентификатор в одном
+ * 1. `artifact-reference` — маркер артефакта и hex-идентификатор (8 и более
+ *    hex-цифр: 8-значный префикс id, 16-hex, 40-hex git sha) в одном
  *    значении: «ADR 717f04df», «задача 968b24e4», «task 968b24e4»,
- *    «任务 968b24e4». Маркеры — на языках всех каталогов (кириллица, латиница
- *    с границами слова, иероглифы), чтобы перевод не обходил правило.
- * 2. `hex-identifier` — голый hex-идентификатор (8 и больше hex-цифр) без
- *    маркера: идентификатор проектного артефакта сам по себе — не
- *    пользовательский текст. Легитимных 8-hex значений в каталогах нет
- *    (разведка 12.12.2026); появление такого значения — повод осознанно
- *    решить, что это, а не молча ослабить правило.
+ *    «任务 968b24e4». Маркеры — на языках всех каталогов (кириллица,
+ *    латиница с границами слова, иероглифы), чтобы перевод не обходил
+ *    правило; на каждую альтернативу маркера есть позитив ниже.
+ * 2. `hex-identifier` — голый hex-идентификатор без маркера:
+ *    идентификатор проектного артефакта сам по себе — не пользовательский
+ *    текст. Легитимных hex ≥8 в значениях каталогов нет (разведка
+ *    12.12.2026); появление такого значения — повод осознанно решить, что
+ *    это, а не молча ослабить правило.
  * 3. `doc-link` — ссылка на проектную документацию: `ui-spec`, `AGENTS.md`,
- *    `docs/` (прямой и обратный слеш).
+ *    `docs/` (прямой и обратный слеш). Голое слово «docs» без слеша —
+ *    не ссылка и нарушением не считается.
  *
  * Обычные слова «ошибка», «задачи», «task» сами по себе нарушением НЕ
  * считаются: это доменные термины ETN и штатные подписи интерфейса; запрет
  * касается указаний на артефакты проектирования, поэтому работает в связке
  * с идентификатором или ссылкой.
  *
- * Самодоказательство: каждый маркер и каждая форма утечки в синтетическом
- * значении детектируются, а штатные подписи и JSDoc-подобный текст — нет.
+ * **Самопроверка.** Логика — чистые функции `findViolations`,
+ * `caseLineViolations`, `registryViolations`; фикстуры «должно краснить» и
+ * «должно быть чисто» — таблицами. Линии включения (позитивы, негативы,
+ * реестр локалей) держатся двумя сторонами: каждая строка линии обязана
+ * иметь кейс, каждый кейс — строку линии; пустая линия — красный тест.
+ * Снятие правила, позитива, негатива или записи реестра краснит прогон.
+ * Граница: одновременное удаление строки линии и строки данных неотличимо
+ * от «так и было» — обе стороны данные одного файла (стандарт f36a5207).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -50,8 +61,8 @@ const LOCALES_DIR = path.join(CLIENT_ROOT, 'src', 'renderer', 'lib', 'locales');
 const ARTIFACT_MARKER =
   /ADR|задач|ошибк|спек|требовани|тех\.?\s*проект|коммит|ревизи|\btasks?\b|\bissues?\b|\bspecs?\b|\bspecifications?\b|\brequirements?\b|\bcommits?\b|\brevisions?\b|任务|错误|需求|规范|提交|修订/i;
 
-/** Голый hex-идентификатор: канональная 8-значная форма id артефакта. */
-const HEX_ID = /\b[0-9a-f]{8}\b/i;
+/** Голый hex-идентификатор: 8 и больше hex-цифр (8-hex id, 16-hex, 40-hex sha). */
+const HEX_ID = /\b[0-9a-f]{8,}\b/i;
 
 /** Ссылка на проектную документацию в тексте для пользователя. */
 const DOC_LINK = /\b(?:ui-spec|AGENTS\.md|docs[/\\])/i;
@@ -78,6 +89,169 @@ function findViolations(value: string): string[] {
   return violations;
 }
 
+/**
+ * Позитив самопроверки: значение, которое обязано пойматься, ожидаемые
+ * правила и имя строки в линии `POSITIVE_BASELINE`.
+ */
+type PositiveCase = readonly [value: string, rules: readonly string[], name: string];
+
+/**
+ * Позитивы — по одному на каждую альтернативу `ARTIFACT_MARKER`, каждое
+ * правило и каждую длину hex: снятие любой альтернативы или правила
+ * оставляет соответствующий кейс недойденным, и прогон краснеет.
+ */
+const POSITIVE_CASES: readonly PositiveCase[] = [
+  ['витриной `etn.instructions` (ADR 717f04df)', ['artifact-reference'], 'adr-settings'],
+  ['Создана задача 968b24e4', ['artifact-reference'], 'task-ru'],
+  ['ошибка 9bdf8ce3 закрыта', ['artifact-reference'], 'error-ru'],
+  ['спека 717f04df', ['artifact-reference'], 'spec-ru'],
+  ['требование 0e5ff1c6', ['artifact-reference'], 'requirement-ru'],
+  ['тех.проект 3690fc8f', ['artifact-reference'], 'tech-project-ru'],
+  ['коммит abcdef12', ['artifact-reference'], 'commit-ru'],
+  ['ревизия 1234abcd', ['artifact-reference'], 'revision-ru'],
+  ['task 968b24e4', ['artifact-reference'], 'task-en'],
+  ['See issue 9bdf8ce3', ['artifact-reference'], 'issue-en'],
+  ['spec 0e5ff1c6', ['artifact-reference'], 'spec-en'],
+  ['specification 0e5ff1c6', ['artifact-reference'], 'specification-en'],
+  ['requirement 0e5ff1c6', ['artifact-reference'], 'requirement-en'],
+  ['commit abcdef12', ['artifact-reference'], 'commit-en'],
+  ['revision 1234abcd', ['artifact-reference'], 'revision-en'],
+  ['任务 968b24e4', ['artifact-reference'], 'task-zh'],
+  ['错误 9bdf8ce3', ['artifact-reference'], 'error-zh'],
+  ['需求 0e5ff1c6', ['artifact-reference'], 'requirement-zh'],
+  ['规范 717f04df', ['artifact-reference'], 'spec-zh'],
+  ['提交 abcdef12', ['artifact-reference'], 'commit-zh'],
+  ['修订 1234abcd', ['artifact-reference'], 'revision-zh'],
+  ['код 717f04df', ['hex-identifier'], 'hex-8'],
+  ['код abcdef1234567890', ['hex-identifier'], 'hex-16'],
+  ['коммит 92a658a14686461a516b1485dae6a2ba3986fb2f', ['artifact-reference'], 'hex-40'],
+  ['см. ui-spec', ['doc-link'], 'ui-spec-link'],
+  ['правила в AGENTS.md', ['doc-link'], 'agents-link'],
+  ['подробнее в docs/localization', ['doc-link'], 'docs-link'],
+  ['подробнее в docs\\localization', ['doc-link'], 'docs-link-backslash'],
+];
+
+/**
+ * Линия позитивов: её строки не сокращаются молча — новый позитив заводится
+ * вместе со строкой линии, снятый кейс краснит тест.
+ */
+const POSITIVE_BASELINE: readonly string[] = [
+  'adr-settings',
+  'task-ru',
+  'error-ru',
+  'spec-ru',
+  'requirement-ru',
+  'tech-project-ru',
+  'commit-ru',
+  'revision-ru',
+  'task-en',
+  'issue-en',
+  'spec-en',
+  'specification-en',
+  'requirement-en',
+  'commit-en',
+  'revision-en',
+  'task-zh',
+  'error-zh',
+  'requirement-zh',
+  'spec-zh',
+  'commit-zh',
+  'revision-zh',
+  'hex-8',
+  'hex-16',
+  'hex-40',
+  'ui-spec-link',
+  'agents-link',
+  'docs-link',
+  'docs-link-backslash',
+];
+
+/**
+ * Негатив самопроверки: значение, которое обязано остаться чистым, и имя
+ * строки в линии `NEGATIVE_BASELINE`.
+ */
+type NegativeCase = readonly [value: string, name: string];
+
+/** Негативы: штатные подписи, доменные термины и маркеры без идентификатора. */
+const NEGATIVE_CASES: readonly NegativeCase[] = [
+  ['Ошибка сети', 'network-error'],
+  ['Задачи и напоминания', 'tasks-panel-title'],
+  ['Строка задачи', 'task-row'],
+  ['Есть задачи', 'has-tasks'],
+  ['Тип инструкций агентам задаёт, какие мысли отдаются витриной `etn.instructions`.', 'settings-without-artifact'],
+  ['ADR', 'adr-alone'],
+  ['коммит', 'commit-alone'],
+  ['специальный режим', 'special-mode'],
+  ['В отборе есть ошибки — исправьте их перед сохранением.', 'filter-errors'],
+  ['代理指令类型决定 `etn.instructions` 展示哪些想法。', 'settings-zh-without-artifact'],
+  ['spec', 'spec-alone'],
+  ['revision', 'revision-alone'],
+  ['需求', 'requirement-zh-alone'],
+  ['Подробнее в docs', 'docs-bare-word'],
+];
+
+/** Линия негативов: снятый негатив краснит тест, линия не сокращается до нуля. */
+const NEGATIVE_BASELINE: readonly string[] = [
+  'network-error',
+  'tasks-panel-title',
+  'task-row',
+  'has-tasks',
+  'settings-without-artifact',
+  'adr-alone',
+  'commit-alone',
+  'special-mode',
+  'filter-errors',
+  'settings-zh-without-artifact',
+  'spec-alone',
+  'revision-alone',
+  'requirement-zh-alone',
+  'docs-bare-word',
+];
+
+/**
+ * Расхождения линии кейсов с таблицей: пустая линия, снятый кейс и кейс вне
+ * линии. Проверка двусторонняя: линия — снимок таблицы, поэтому её строка
+ * не сокращается молча, а новый кейс заводится вместе со строкой линии.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
+/** Фикстурный кейс самопроверки помощника линий. */
+interface LineFixtureCase {
+  /** Имя кейса таблицы. */
+  name: string;
+  /** Ожидаемый вердикт: красный или чистый. */
+  expected: 'red' | 'clean';
+  /** Базовая линия кейса. */
+  baseline: readonly string[];
+  /** Таблица кейсов. */
+  cases: readonly { name: string }[];
+}
+
+/** Фикстуры `caseLineViolations`: каждая сторона сверки и пустота различимы отдельно. */
+const LINE_FIXTURES: readonly LineFixtureCase[] = [
+  { name: 'empty-line', expected: 'red', baseline: [], cases: [{ name: 'known' }] },
+  { name: 'case-removed', expected: 'red', baseline: ['known'], cases: [] },
+  { name: 'case-outside-line', expected: 'red', baseline: ['known'], cases: [{ name: 'known' }, { name: 'extra' }] },
+  { name: 'line-matches-cases', expected: 'clean', baseline: ['known'], cases: [{ name: 'known' }] },
+];
+
 /** Описание каталога для загрузки: файл, имя экспорта и имя экспорта форм. */
 interface LocaleSpec {
   /** Код языка — совпадает с именем файла и именем экспорта каталога. */
@@ -88,11 +262,86 @@ interface LocaleSpec {
   pluralsExport: string | null;
 }
 
+/** Реестр каталогов: включение по данным, сверяется с файлами `lib/locales/*.ts`. */
 const LOCALES: readonly LocaleSpec[] = [
   { code: 'ru', catalogExport: 'ru', pluralsExport: 'ruPlurals' },
   { code: 'en', catalogExport: 'en', pluralsExport: 'enPlurals' },
   { code: 'zh', catalogExport: 'zh', pluralsExport: 'zhPlurals' },
   { code: 'test', catalogExport: 'testLocale', pluralsExport: 'testPlurals' },
+];
+
+/** Запись реестра для фикстур: код языка — он же имя экспорта каталога. */
+function localeSpec(code: string, pluralsExport: string | null): LocaleSpec {
+  return { code, catalogExport: code, pluralsExport };
+}
+
+/** Коды локалей по фактическому составу каталога `lib/locales` (источник включения). */
+function localeFileCodes(): string[] {
+  return fs
+    .readdirSync(LOCALES_DIR)
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => name.slice(0, -'.ts'.length))
+    .sort();
+}
+
+/** Расхождения реестра с файлами: пустой реестр, пропущенная запись, лишняя запись, дубль. */
+function registryViolations(registry: readonly LocaleSpec[], files: readonly string[]): string[] {
+  if (registry.length === 0) {
+    return ['реестр локалей пуст — обход каталогов не сокращается до нуля'];
+  }
+  const codes = registry.map((spec) => spec.code);
+  return [
+    ...files
+      .filter((code) => !codes.includes(code))
+      .map((code) => `локаль ${code} есть в lib/locales, но её нет в реестре сторожа`),
+    ...codes
+      .filter((code) => !files.includes(code))
+      .map((code) => `реестр сторожа называет локаль ${code}, а файла lib/locales/${code}.ts нет`),
+    ...codes
+      .filter((code, index) => codes.indexOf(code) !== index)
+      .map((code) => `локаль ${code} записана в реестре сторожа дважды`),
+  ];
+}
+
+/** Фикстурный кейс самопроверки реестра локалей. */
+interface RegistryFixtureCase {
+  /** Имя кейса таблицы. */
+  name: string;
+  /** Ожидаемый вердикт: красный или чистый. */
+  expected: 'red' | 'clean';
+  /** Реестр кейса. */
+  registry: readonly LocaleSpec[];
+  /** Фактические файлы кейса. */
+  files: readonly string[];
+}
+
+/** Фикстуры `registryViolations`: пустота, обе стороны сверки и дубль. */
+const REGISTRY_FIXTURES: readonly RegistryFixtureCase[] = [
+  { name: 'empty-registry', expected: 'red', registry: [], files: ['ru'] },
+  {
+    name: 'file-without-registry-entry',
+    expected: 'red',
+    registry: [localeSpec('ru', 'ruPlurals')],
+    files: ['ru', 'en'],
+  },
+  {
+    name: 'registry-entry-without-file',
+    expected: 'red',
+    registry: [localeSpec('ru', 'ruPlurals'), localeSpec('en', 'enPlurals')],
+    files: ['ru'],
+  },
+  {
+    name: 'duplicate-registry-entry',
+    expected: 'red',
+    registry: [localeSpec('ru', 'ruPlurals'), localeSpec('ru', 'ruPlurals')],
+    files: ['ru'],
+  },
+  {
+    name: 'registry-matches-files',
+    expected: 'clean',
+    registry: [localeSpec('ru', 'ruPlurals')],
+    files: ['ru'],
+  },
 ];
 
 /** Значения одного каталога: ключ → текст, плюральные формы — `ключ[категория]`. */
@@ -152,57 +401,81 @@ async function collectViolations(): Promise<Violation[]> {
 
 /** Человекочитаемый список нарушений для сообщения assert. */
 function formatViolations(violations: readonly Violation[]): string {
-  return violations
-    .map((v) => `${v.locale}:${v.key} [${v.rule}] ${v.value}`)
-    .join('\n');
+  return violations.map((v) => `${v.locale}:${v.key} [${v.rule}] ${v.value}`).join('\n');
 }
 
 describe('сторож: тексты локалей без проектных артефактов', () => {
-  it('самодоказательство: маркеры + hex и ссылки на документацию ловятся', () => {
-    const cases: Array<[string, string[]]> = [
-      ['витриной `etn.instructions` (ADR 717f04df)', ['artifact-reference']],
-      ['Создана задача 968b24e4', ['artifact-reference']],
-      ['ошибка 9bdf8ce3 закрыта', ['artifact-reference']],
-      ['спека 717f04df', ['artifact-reference']],
-      ['требование 0e5ff1c6', ['artifact-reference']],
-      ['тех.проект 3690fc8f', ['artifact-reference']],
-      ['коммит abcdef12', ['artifact-reference']],
-      ['ревизия 1234abcd', ['artifact-reference']],
-      ['task 968b24e4', ['artifact-reference']],
-      ['See issue 9bdf8ce3', ['artifact-reference']],
-      ['requirement 0e5ff1c6', ['artifact-reference']],
-      ['commit abcdef12', ['artifact-reference']],
-      ['任务 968b24e4', ['artifact-reference']],
-      ['错误 9bdf8ce3', ['artifact-reference']],
-      ['код 717f04df', ['hex-identifier']],
-      ['см. ui-spec', ['doc-link']],
-      ['правила в AGENTS.md', ['doc-link']],
-      ['подробнее в docs/localization', ['doc-link']],
-    ];
-    for (const [value, expected] of cases) {
-      assert.deepEqual(findViolations(value), expected, `не поймано: ${value}`);
+  it('фикстуры помощника линий: пустая линия, снятый кейс и кейс вне линии красны', () => {
+    for (const fixture of LINE_FIXTURES) {
+      const problems = caseLineViolations(fixture.name, fixture.baseline, fixture.cases);
+      assert.equal(
+        problems.length > 0,
+        fixture.expected === 'red',
+        `кейс «${fixture.name}»: ожидался ${fixture.expected}, получено [${problems.join('; ')}]`,
+      );
     }
   });
 
-  it('самодоказательство: штатные подписи и доменные термины не краснят', () => {
-    const negatives = [
-      'Ошибка сети',
-      'Задачи и напоминания',
-      'Строка задачи',
-      'Есть задачи',
-      'Тип инструкций агентам задаёт, какие мысли отдаются витриной `etn.instructions`.',
-      'ADR',
-      'коммит',
-      'специальный режим',
-      'В отборе есть ошибки — исправьте их перед сохранением.',
-      '代理指令类型决定 `etn.instructions` 展示哪些想法。',
-    ];
-    for (const value of negatives) {
-      assert.deepEqual(findViolations(value), [], `ложное срабатывание: ${value}`);
+  it('самодоказательство: каждый позитив линии реально детектируется', () => {
+    for (const [value, expected, name] of POSITIVE_CASES) {
+      assert.deepEqual(
+        findViolations(value),
+        [...expected],
+        `позитив «${name}» не поймался: ${value}`,
+      );
+    }
+    const problems = caseLineViolations(
+      'POSITIVE_BASELINE',
+      POSITIVE_BASELINE,
+      POSITIVE_CASES.map(([, , name]) => ({ name })),
+    );
+    assert.deepEqual(problems, [], `линия позитивов разошлась с кейсами:\n${problems.join('\n')}`);
+    // Каждый элемент линии обязан детектироваться на деле; каждая
+    // детектируемая строка обязана быть в линии.
+    const undetectedBaseline = POSITIVE_BASELINE.filter((name) => {
+      const testCase = POSITIVE_CASES.find(([, , caseName]) => caseName === name);
+      return testCase === undefined || findViolations(testCase[0]).length === 0;
+    });
+    assert.deepEqual(undetectedBaseline, [], `строки линии не детектируются: ${undetectedBaseline.join(', ')}`);
+    const detectedNotInBaseline = POSITIVE_CASES.filter(([value]) => findViolations(value).length > 0)
+      .map(([, , name]) => name)
+      .filter((name) => !POSITIVE_BASELINE.includes(name));
+    assert.deepEqual(
+      detectedNotInBaseline,
+      [],
+      `детектируемые позитивы вне линии: ${detectedNotInBaseline.join(', ')}`,
+    );
+  });
+
+  it('самодоказательство: каждый негатив линии остаётся чистым', () => {
+    for (const [value, name] of NEGATIVE_CASES) {
+      assert.deepEqual(findViolations(value), [], `негатив «${name}» дал ложное срабатывание: ${value}`);
+    }
+    const problems = caseLineViolations(
+      'NEGATIVE_BASELINE',
+      NEGATIVE_BASELINE,
+      NEGATIVE_CASES.map(([, name]) => ({ name })),
+    );
+    assert.deepEqual(problems, [], `линия негативов разошлась с кейсами:\n${problems.join('\n')}`);
+  });
+
+  it('фикстуры реестра локалей: пустота, обе стороны сверки и дубль красны', () => {
+    for (const fixture of REGISTRY_FIXTURES) {
+      const problems = registryViolations(fixture.registry, fixture.files);
+      assert.equal(
+        problems.length > 0,
+        fixture.expected === 'red',
+        `кейс «${fixture.name}»: ожидался ${fixture.expected}, получено [${problems.join('; ')}]`,
+      );
     }
   });
 
-  it('значения ru/en/zh/test не содержат проектных артефактов', async () => {
+  it('реестр локалей включён по данным: сверен с файлами lib/locales', () => {
+    const problems = registryViolations(LOCALES, localeFileCodes());
+    assert.deepEqual(problems, [], `реестр локалей разошёлся с каталогом:\n${problems.join('\n')}`);
+  });
+
+  it('значения каталогов не содержат проектных артефактов', async () => {
     const violations = await collectViolations();
     assert.deepEqual(
       violations,
