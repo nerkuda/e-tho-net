@@ -273,6 +273,10 @@ export interface ZodIssueLike {
   /** Формы значения ветвей union, в который спустился {@link firstIssue}:
    *  нужны сообщению «не подошла ни одна форма» (в zod-issue их нет). */
   unionForms?: string[];
+  /** Допустимые значения литералов ВСЕХ ветвей union на относительном пути
+   *  выбранной ветви (ошибка d4d04c3b): issue ветви знает только свой литерал
+   *  (`ImportSourceSchema`: `etnx_file` / `etnx_base64` на пути `kind`). */
+  unionAllowed?: unknown[];
   /** Issue ветви относится к самому значению union (относительный путь пуст):
    *  сообщение строится по всем формам, а не по одной ветви. */
   unionValue?: boolean;
@@ -289,6 +293,66 @@ function issuePathOf(issue: ZodIssueLike): Array<string | number> {
   );
 }
 
+/** Развернуть обёртку схемы (optional/nullable/default/readonly/catch) для
+ *  навигации по пути issue. `pipe`/`transform` не разворачиваются: выход
+ *  преобразования не адресует исходное значение. */
+function unwrapSchemaForPath(schema: z.ZodType): z.ZodType {
+  let cur = schema;
+  for (let i = 0; i < 20; i += 1) {
+    if (
+      cur instanceof z.ZodOptional ||
+      cur instanceof z.ZodNullable ||
+      cur instanceof z.ZodDefault ||
+      cur instanceof z.ZodReadonly ||
+      cur instanceof z.ZodCatch ||
+      cur instanceof z.ZodNonOptional
+    ) {
+      cur = cur.unwrap() as z.ZodType;
+      continue;
+    }
+    break;
+  }
+  return cur;
+}
+
+/**
+ * Схема по абсолютному пути issue: поле объекта, элемент массива, значение
+ * record; обёртки разворачиваются. Нужна диагностике union (ошибка d4d04c3b):
+ * в zod-issue нет ни литералов других ветвей, ни типа элементов ветви-массива.
+ */
+function schemaAtPath(
+  schema: z.ZodType,
+  path: Array<string | number>,
+): z.ZodType | undefined {
+  let cur: z.ZodType | undefined = schema;
+  for (const part of path) {
+    if (cur === undefined) return undefined;
+    cur = unwrapSchemaForPath(cur);
+    if (cur instanceof z.ZodObject) {
+      if (typeof part !== 'string') return undefined;
+      cur = cur.shape[part] as z.ZodType | undefined;
+    } else if (cur instanceof z.ZodArray) {
+      if (typeof part !== 'number') return undefined;
+      cur = cur.element as z.ZodType;
+    } else if (cur instanceof z.ZodRecord) {
+      cur = cur.valueType as z.ZodType;
+    } else {
+      return undefined;
+    }
+  }
+  return cur === undefined ? undefined : unwrapSchemaForPath(cur);
+}
+
+/** Ветви union-схемы (для литералов и форм ветвей); не union — undefined. */
+function unionOptionsOf(schema: z.ZodType | undefined): z.ZodType[] | undefined {
+  if (schema === undefined) return undefined;
+  const unwrapped = unwrapSchemaForPath(schema);
+  if (unwrapped instanceof z.ZodUnion || unwrapped instanceof z.ZodDiscriminatedUnion) {
+    return unwrapped.options as z.ZodType[];
+  }
+  return undefined;
+}
+
 /**
  * Ветвь union, по которой строится сообщение: первый issue САМОЙ ГЛУБОКОЙ
  * ветви. В zod 4 пути issue ветвей относительны значению union, поэтому ветвь,
@@ -296,19 +360,24 @@ function issuePathOf(issue: ZodIssueLike): Array<string | number> {
  * ветвь массива с путём `0`, а не ветвь строки с пустым путём). При равной
  * глубине — первая ветвь (поведение прежних версий).
  */
-function unionBranchIssue(issue: ZodIssueLike): ZodIssueLike | undefined {
+function unionBranchIssue(
+  issue: ZodIssueLike,
+): { issue: ZodIssueLike; index: number } | undefined {
   let best: ZodIssueLike | undefined;
+  let bestIndex = -1;
   let bestDepth = -1;
-  for (const branch of issue.errors ?? []) {
-    const first = branch[0];
+  const branches = issue.errors ?? [];
+  for (let index = 0; index < branches.length; index += 1) {
+    const first = branches[index]?.[0];
     if (first === undefined) continue;
     const depth = issuePathOf(first).length;
     if (depth > bestDepth) {
       best = first;
+      bestIndex = index;
       bestDepth = depth;
     }
   }
-  return best;
+  return best === undefined ? undefined : { issue: best, index: bestIndex };
 }
 
 /** Человекочитаемая форма значения ветви union (`a string`, `an object`, …). */
@@ -359,6 +428,56 @@ function unionFormsOf(issue: ZodIssueLike): string[] | undefined {
   return forms.length === 0 ? undefined : forms;
 }
 
+/**
+ * Допустимые значения литералов union на относительном пути выбранной ветви
+ * (ошибка d4d04c3b). Литерал `kind` есть в обеих ветвях `ImportSourceSchema`,
+ * а issue выбранной ветви знает только свой — поэтому перечень собирается по
+ * СХЕМАМ всех ветвей: литерал разрешается по тому же относительному пути и
+ * там, где issue ветви ушёл на другое поле (`{ kind: 'etnx_base64' }` —
+ * ветвь base64 не ругается на `kind`, но значение допустимо). Схемы ветвей
+ * недоступны (union в экзотической обёртке) — запасной путь по issue ветвей
+ * с тем же относительным путём. Дубли не повторяются.
+ */
+function unionAllowedOf(
+  issue: ZodIssueLike,
+  branch: ZodIssueLike,
+  options: z.ZodType[] | undefined,
+): unknown[] | undefined {
+  if (branch.code !== 'invalid_value') return undefined;
+  const path = issuePathOf(branch);
+  const values: unknown[] = [];
+  const add = (value: unknown): void => {
+    if (!values.includes(value)) values.push(value);
+  };
+  let fromSchema = false;
+  for (const option of options ?? []) {
+    const at = schemaAtPath(option, path);
+    if (at instanceof z.ZodLiteral) {
+      for (const value of at.values) add(value);
+      fromSchema = true;
+    } else if (at instanceof z.ZodEnum) {
+      for (const value of at.options) add(value);
+      fromSchema = true;
+    }
+  }
+  if (!fromSchema) {
+    const target = path.map(String).join('.');
+    for (const other of issue.errors ?? []) {
+      for (const candidate of other) {
+        if (
+          candidate.code !== 'invalid_value' ||
+          !Array.isArray(candidate.values) ||
+          issuePathOf(candidate).map(String).join('.') !== target
+        ) {
+          continue;
+        }
+        for (const value of candidate.values ?? []) add(value);
+      }
+    }
+  }
+  return values.length === 0 ? undefined : values;
+}
+
 /** Тип фактически полученного значения по пути issue (для сообщения отказа). */
 function receivedTypeAt(input: unknown, path: Array<string | number>): string | null {
   let cur: unknown = input;
@@ -394,22 +513,35 @@ function joinForms(forms: string[]): string {
  * Для discriminated union с неизвестным дискриминатором zod 4 отдаёт
  * `invalid_union` с пустым `errors`: спуск невозможен, возвращается сам issue
  * (его путь адресует дискриминатор) — а не бесконечный цикл.
+ *
+ * `schema` — схема, которой проверялся вход: по пути union-issue она даёт
+ * схемы ветвей (литералы для `details.allowed` и типы элементов массивов,
+ * ошибка d4d04c3b). Схема не найдена — диагностика остаётся по issue.
  */
-function firstIssue(error: z.ZodError): ZodIssueLike {
+function firstIssue(error: z.ZodError, schema?: z.ZodType): ZodIssueLike {
   let issue = error.issues[0] as unknown as ZodIssueLike | undefined;
   let prefix: Array<string | number> = [];
   let unionForms: string[] | undefined;
+  let unionAllowed: unknown[] | undefined;
   let unionValue = false;
+  let cursor: z.ZodType | undefined = schema;
   while (issue !== undefined && issue.code === 'invalid_union') {
-    const branch = unionBranchIssue(issue);
-    if (branch === undefined) break;
+    const picked = unionBranchIssue(issue);
+    if (picked === undefined) break;
+    const unionSchema =
+      cursor === undefined ? undefined : schemaAtPath(cursor, issuePathOf(issue));
+    const options = unionOptionsOf(unionSchema);
     prefix = [...prefix, ...issuePathOf(issue)];
     unionForms = unionFormsOf(issue) ?? unionForms;
-    unionValue = issuePathOf(branch).length === 0;
-    issue = branch;
+    unionAllowed = unionAllowedOf(issue, picked.issue, options) ?? unionAllowed;
+    unionValue = issuePathOf(picked.issue).length === 0;
+    cursor = options?.[picked.index];
+    issue = picked.issue;
   }
   if (issue === undefined) return error.issues[0] as unknown as ZodIssueLike;
-  if (prefix.length === 0 && unionForms === undefined) return issue;
+  if (prefix.length === 0 && unionForms === undefined && unionAllowed === undefined) {
+    return issue;
+  }
   const withAddress: ZodIssueLike = { ...issue, path: [...prefix, ...issuePathOf(issue)] };
   if (unionForms !== undefined) {
     withAddress.unionForms = unionForms;
@@ -418,6 +550,7 @@ function firstIssue(error: z.ZodError): ZodIssueLike {
     withAddress.unionValue =
       unionValue && (issue.code === 'invalid_type' || issue.code === 'invalid_value');
   }
+  if (unionAllowed !== undefined) withAddress.unionAllowed = unionAllowed;
   return withAddress;
 }
 
@@ -485,7 +618,9 @@ function issueDetails(
 ): Record<string, unknown> {
   const details: Record<string, unknown> = { field: key };
   if (issue.code === 'invalid_value' && issue.values !== undefined) {
-    details.allowed = issue.values;
+    // `unionAllowed` — литералы всех ветвей на этом относительном пути
+    // (ошибка d4d04c3b); без него — значения выбранной ветви, как раньше.
+    details.allowed = issue.unionAllowed ?? issue.values;
   }
   // Discriminated union с неизвестным значением (zod 4 кладёт допустимые
   // значения дискриминатора в `options`, а ветви — пустые): тот же машинный
@@ -735,7 +870,7 @@ export function parseRest<S extends z.ZodObject>(
     if (field !== undefined) {
       const res = field.safeParse(value);
       if (!res.success) {
-        const issue = firstIssue(res.error);
+        const issue = firstIssue(res.error, field);
         const fieldKey = restFieldIssueKey(key, issue);
         // Путь zod-ошибки REST относителен значению поля: при вложенной ошибке
         // (`fieldKey !== key`) заблуждение не о самом поле, а о его элементе —
@@ -785,7 +920,7 @@ export function parseRest<S extends z.ZodObject>(
   }
   const res = contract.schema.safeParse(merged);
   if (!res.success) {
-    const issue = firstIssue(res.error);
+    const issue = firstIssue(res.error, contract.schema);
     if (issue.code === 'custom') {
       // Симметрично MCP: `params` custom-issue уходят в `details`.
       throw new EtnError('VALIDATION_ERROR', issue.message, issue.params, requestId);
@@ -818,7 +953,7 @@ export function mcpValidationError(contract: OperationContract, args: unknown): 
   if (res.success) {
     return null;
   }
-  const issue = firstIssue(res.error);
+  const issue = firstIssue(res.error, contract.schema);
   if (issue.code === 'custom') {
     // `params` custom-issue (zod 4) — машинные детали правила; их же отдаёт
     // REST-парсер в `details` (например, форма `value` у `contains`,

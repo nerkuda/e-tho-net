@@ -29,6 +29,14 @@
  *
  * Механика путей ветвей закреплена тестом на используемой версии zod: при
  * обновлении библиотеки тест обязан упасть и заставить перепроверить спуск.
+ *
+ * Остаток класса (ошибка d4d04c3b, версия 0.17.2):
+ *  - `details.allowed` при провале литерала union собирается по ВСЕМ ветвям
+ *    на том же относительном пути (раньше — значения первой ветви:
+ *    `source: {}` давал `allowed: ["etnx_file"]` вместо пары литералов);
+ *  - форма ветви-массива описывается типом элементов (`an array of numbers`),
+ *    а не всегда `an array of strings`; проверка — на схеме-примере внутри
+ *    теста, потому что в текущих контрактах нестроковых массивов в union нет.
  */
 
 import assert from 'node:assert/strict';
@@ -36,6 +44,7 @@ import { describe, it } from 'node:test';
 
 import { z } from 'zod';
 
+import { defineContract, mcpValidationError } from '../src/contracts.js';
 import {
   buildMcpContext,
   closeMcpContext,
@@ -238,6 +247,63 @@ describe('адрес отказа union-поля: полный путь в detai
       await handle.close();
       await closeMcpContext(ctx);
     }
+  });
+
+  it('etn.import.dry_run/subgraph: allowed — литералы всех ветвей без дублей (d4d04c3b)', async () => {
+    const ctx = await buildMcpContext();
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      // Обе ветви ImportSourceSchema — литералы `kind` на одном относительном
+      // пути; машинный перечень обязан включать оба, а не только первый.
+      const empty = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId, source: {} },
+      });
+      assert.equal(empty.isError, true);
+      const emptyRejection = mcpRejection(toolText(empty));
+      assert.equal(emptyRejection.message, 'Invalid source.kind.');
+      assert.deepEqual(emptyRejection.details, {
+        field: 'source.kind',
+        allowed: ['etnx_file', 'etnx_base64'],
+      });
+
+      // Неизвестный дискриминатор — тот же перечень и то же сообщение.
+      const unknown = await handle.client.callTool({
+        name: 'etn.import.dry_run',
+        arguments: { network_id: ctx.networkId, source: { kind: 'nope' } },
+      });
+      assert.equal(unknown.isError, true);
+      assert.deepEqual(mcpRejection(toolText(unknown)).details, {
+        field: 'source.kind',
+        allowed: ['etnx_file', 'etnx_base64'],
+      });
+
+      // Вторая операция с той же схемой — паритет.
+      const subgraph = await handle.client.callTool({
+        name: 'etn.import.subgraph',
+        arguments: { network_id: ctx.networkId, source: {}, confirm: true },
+      });
+      assert.equal(subgraph.isError, true);
+      assert.deepEqual(mcpRejection(toolText(subgraph)).details, {
+        field: 'source.kind',
+        allowed: ['etnx_file', 'etnx_base64'],
+      });
+    } finally {
+      await handle.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('union литералов: allowed — значения всех ветвей, без дублей (схема-пример)', () => {
+    const contract = defineContract(
+      'probe:union-literals',
+      z.object({ v: z.union([z.literal('a'), z.literal('b'), z.literal('a')]) }),
+      {},
+    );
+    const err = mcpValidationError(contract, { v: {} });
+    assert.ok(err !== null, 'ожидался отказ валидации');
+    assert.equal(err.message, 'v must be "a" or "b" (received object).');
+    assert.deepEqual(err.details, { field: 'v', allowed: ['a', 'b'] });
   });
 
   it('discriminated union: неизвестный дискриминатор возвращает адрес, а не зависает', async () => {
