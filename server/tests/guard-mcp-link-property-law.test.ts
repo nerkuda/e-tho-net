@@ -60,15 +60,24 @@ const TECHNICAL_FIELD =
   /(?:links\[\]|\bdirection\b|\bdir\b|\bside\b|\bname_forward\b|\bname_reverse\b|\blink_direction\b)/u;
 
 /**
- * Формулировки «как связать мысли»: инфинитив (`to link`), императив с
- * определителем и без (`link two thoughts` / `link thoughts`), герундий
- * (`linking two thoughts`, `connecting thoughts`) и легаси-обороты. Не в одном
- * предложении с техническим полем без рамки. Императив без артикля и герундий
- * добавлены проверкой `10de75e4`: без них «link thoughts with `links[]`» и
- * «connecting thoughts is done with `links[]`» проходили зелёными.
+ * Формулировки «как связать мысли»: инфинитив (`to link`), императив и
+ * герундий с определителем и без (`link thoughts`, `linking two thoughts`,
+ * `linking the two thoughts`, `connecting both of the thoughts`), а также
+ * легаси-обороты. Не в одном предложении с техническим полем без рамки.
+ * Составные определители `the`/`these`/`those`/`both (of) (the)` и `two`
+ * добавлены проверкой `10de75e4`.
+ *
+ * Граница эвристики (осознанно): покрыты инфинитив, императив, герундий и
+ * перечисленные определители; НЕ покрыты экзотические формулировки — «link
+ * some thoughts», «link a pair of thoughts», «link a couple of thoughts»,
+ * герундий с `a` («linking a thought»). Описательная проза с теми же словами
+ * («the link the thoughts refer to») при техническом поле в предложении
+ * покраснеет — принятая цена; на 79 поверхностях таких нет. Расширять список —
+ * только на реальном воспроизведении, а не «на всякий случай»: каждое
+ * расширение рискует ложным красным на технических описаниях.
  */
 const LINKING_CUE =
-  /\b(?:to link|to connect|to attach|(?:link|connect|attach) thoughts?|(?:linking|connecting|attaching) (?:two |both |the |these )?thoughts?|link (?:two|both|the|these) thoughts?|connect (?:two|the) thoughts?|attach (?:two|the) thoughts?|creates? (?:a )?links?|creating links?|the way to link)\b/iu;
+  /\b(?:to link|to connect|to attach|(?:linking|connecting|attaching|link|connect|attach) (?:the |these |those |both (?:of )?(?:the )?)?(?:two )?thoughts?|creates? (?:a )?links?|creating links?|the way to link)\b/iu;
 
 /**
  * Разрешающая рамка: технический адрес/форма чтения ИМЕННО поля, отрицание или
@@ -516,14 +525,19 @@ describe('guard: MCP учит связи свойством, а не напра�
       `канонический совет использовать зеркальное свойство ложно покраснел: ${mirrorAdvice.join('; ')}`,
     );
 
-    // Полнота списка форм совета (проверка `10de75e4`): императив без артикля
-    // и герундий обязаны ловиться так же, как инфинитив и «link two thoughts».
-    // Иначе «link thoughts with `links[]`» и «connecting thoughts is done with
+    // Полнота списка форм совета (проверка `10de75e4`): императив без артикля,
+    // герундий и составные определители (`the two`, `these two`, `both of the`)
+    // обязаны ловиться так же, как инфинитив и «link two thoughts». Иначе
+    // «link thoughts with `links[]`» и «linking the two thoughts is done with
     // `links[]`» проходили зелёными.
     const cueForms: readonly string[] = [
       '`links[]` is a technical address; fill the appropriate property; link thoughts with `links[]`.',
       '`links[]` is a technical address; fill the appropriate property; connecting thoughts is done with `links[]`.',
       '`links[]` is a technical address; fill the appropriate property; linking two thoughts is done with `links[]`.',
+      '`links[]` is a technical address; fill the appropriate property; linking the two thoughts is done with `links[]`.',
+      '`links[]` is a technical address; fill the appropriate property; linking these two thoughts is done with `links[]`.',
+      '`links[]` is a technical address; fill the appropriate property; connecting both of the thoughts is done with `links[]`.',
+      '`links[]` is a technical address; fill the appropriate property; link the two thoughts with `links[]`.',
     ];
     for (const [index, text] of cueForms.entries()) {
       const violation = linkGuidanceViolations({ source: `mutation:cue-form-${index}`, text });
