@@ -120,7 +120,7 @@ import {
   type ShownTypeChain,
   type TypeChangeFacts,
 } from '../lib/type-definitions.js';
-import { patchFocusEdge, store } from '../state.js';
+import { applyFocusPatch, patchFocusEdge, store } from '../state.js';
 import {
   groupSection,
   getGroupHandle,
@@ -3447,7 +3447,10 @@ export function reflectThoughtUpdate(
   if (focus !== null) {
     if (focus.focused.id === id) {
       // The editor (focus follower) and the focus cloud repaint from the store.
-      store.update({ focus: { ...focus, focused: updated } });
+      // Через `applyFocusPatch`: кэш `focus:@id` получает тот же объект, иначе
+      // уведомление `loading` после инвалидации (`signalThoughtUpdated` идёт
+      // первым) принесло бы прежний ответ и откатило правку (ошибка c5bfd043).
+      applyFocusPatch({ ...focus, focused: updated });
     } else if (inNeighbourhood(id)) {
       // The thought is visible on the canvas as a focus neighbour — refetch
       // the focus so its icon/type/colours repaint right away. The actor gets
