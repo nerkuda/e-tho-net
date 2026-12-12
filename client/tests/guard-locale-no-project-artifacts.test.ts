@@ -11,9 +11,14 @@
  * Сторож обходит ЗНАЧЕНИЯ каталогов всех локалей из `lib/locales/*.ts`
  * (реестр `LOCALES` сверяется с каталогом по данным: новый файл без записи
  * и запись без файла краснят тест). Проверяются обычные ключи и формы
- * плюрализации; значения читаются из загруженных модулей, поэтому
- * JSDoc-комментарии над ключами (документация исходника, пользователю не
- * показывается) в проверку не попадают по определению.
+ * плюрализации: имя экспорта форм выводится по соглашению `<код>Plurals`
+ * (как в `guard-i18n-parity`), отсутствие экспорта — красный тест, участие
+ * форм в сканировании проверяется на данных всех локалей. Имя экспорта не
+ * хранится в реестре: поле-переключатель (`null`) молча выключало бы формы
+ * из проверки (круг 2 верификации 7b37c14b). Значения читаются из
+ * загруженных модулей, поэтому JSDoc-комментарии над ключами (документация
+ * исходника, пользователю не показывается) в проверку не попадают по
+ * определению.
  *
  * Ловятся три формы утечки:
  * 1. `artifact-reference` — маркер артефакта и hex-идентификатор (8 и более
@@ -37,13 +42,16 @@
  * с идентификатором или ссылкой.
  *
  * **Самопроверка.** Логика — чистые функции `findViolations`,
- * `caseLineViolations`, `registryViolations`; фикстуры «должно краснить» и
- * «должно быть чисто» — таблицами. Линии включения (позитивы, негативы,
- * реестр локалей) держатся двумя сторонами: каждая строка линии обязана
- * иметь кейс, каждый кейс — строку линии; пустая линия — красный тест.
- * Снятие правила, позитива, негатива или записи реестра краснит прогон.
- * Граница: одновременное удаление строки линии и строки данных неотличимо
- * от «так и было» — обе стороны данные одного файла (стандарт f36a5207).
+ * `caseLineViolations`, `registryViolations`, `pluralValues`,
+ * `pluralScanViolations`; фикстуры «должно краснить» и «должно быть чисто» —
+ * таблицами. Линии включения (позитивы, негативы, реестр локалей) держатся
+ * двумя сторонами: каждая строка линии обязана иметь кейс, каждый кейс —
+ * строку линии; пустая линия — красный тест, её пустую ветку держит фикстура
+ * «пустая линия без кейсов». Сами таблицы фикстур удержаны линией
+ * `FIXTURE_LINE_BASELINE`. Снятие правила, позитива, негатива, записи реестра
+ * или строки любой таблицы фикстур краснит прогон. Граница: одновременное
+ * удаление строки линии и строки данных неотличимо от «так и было» — обе
+ * стороны данные одного файла (стандарт f36a5207).
  *
  * Сторож входит в обычный прогон `npm -w @etn/client test`.
  */
@@ -247,32 +255,43 @@ interface LineFixtureCase {
 /** Фикстуры `caseLineViolations`: каждая сторона сверки и пустота различимы отдельно. */
 const LINE_FIXTURES: readonly LineFixtureCase[] = [
   { name: 'empty-line', expected: 'red', baseline: [], cases: [{ name: 'known' }] },
+  // Пустая линия БЕЗ кейсов: держит пустую ветку помощника. С непустой
+  // таблицей (кейс выше) пустота краснеет и за счёт второй стороны сверки,
+  // поэтому отключение пустой ветки оставалось зелёным (круг 2, 7b37c14b).
+  { name: 'empty-line-no-cases', expected: 'red', baseline: [], cases: [] },
   { name: 'case-removed', expected: 'red', baseline: ['known'], cases: [] },
   { name: 'case-outside-line', expected: 'red', baseline: ['known'], cases: [{ name: 'known' }, { name: 'extra' }] },
   { name: 'line-matches-cases', expected: 'clean', baseline: ['known'], cases: [{ name: 'known' }] },
 ];
 
-/** Описание каталога для загрузки: файл, имя экспорта и имя экспорта форм. */
+/** Описание каталога для загрузки: файл и имя экспорта каталога. */
 interface LocaleSpec {
-  /** Код языка — совпадает с именем файла и именем экспорта каталога. */
+  /** Код языка — совпадает с именем файла. */
   code: string;
   /** Имя экспорта каталога (у тестовой фикстуры — `testLocale`). */
   catalogExport: string;
-  /** Имя экспорта форм плюрализации; `null` — форм нет. */
-  pluralsExport: string | null;
+}
+
+/**
+ * Имя экспорта форм плюрализации — по соглашению `<код>Plurals` (как в
+ * `guard-i18n-parity`). В реестре имя не хранится: поле-переключатель
+ * (`null`) молча выключало бы формы локали из проверки.
+ */
+function pluralExportName(code: string): string {
+  return `${code}Plurals`;
 }
 
 /** Реестр каталогов: включение по данным, сверяется с файлами `lib/locales/*.ts`. */
 const LOCALES: readonly LocaleSpec[] = [
-  { code: 'ru', catalogExport: 'ru', pluralsExport: 'ruPlurals' },
-  { code: 'en', catalogExport: 'en', pluralsExport: 'enPlurals' },
-  { code: 'zh', catalogExport: 'zh', pluralsExport: 'zhPlurals' },
-  { code: 'test', catalogExport: 'testLocale', pluralsExport: 'testPlurals' },
+  { code: 'ru', catalogExport: 'ru' },
+  { code: 'en', catalogExport: 'en' },
+  { code: 'zh', catalogExport: 'zh' },
+  { code: 'test', catalogExport: 'testLocale' },
 ];
 
 /** Запись реестра для фикстур: код языка — он же имя экспорта каталога. */
-function localeSpec(code: string, pluralsExport: string | null): LocaleSpec {
-  return { code, catalogExport: code, pluralsExport };
+function localeSpec(code: string): LocaleSpec {
+  return { code, catalogExport: code };
 }
 
 /** Коды локалей по фактическому составу каталога `lib/locales` (источник включения). */
@@ -321,27 +340,82 @@ const REGISTRY_FIXTURES: readonly RegistryFixtureCase[] = [
   {
     name: 'file-without-registry-entry',
     expected: 'red',
-    registry: [localeSpec('ru', 'ruPlurals')],
+    registry: [localeSpec('ru')],
     files: ['ru', 'en'],
   },
   {
     name: 'registry-entry-without-file',
     expected: 'red',
-    registry: [localeSpec('ru', 'ruPlurals'), localeSpec('en', 'enPlurals')],
+    registry: [localeSpec('ru'), localeSpec('en')],
     files: ['ru'],
   },
   {
     name: 'duplicate-registry-entry',
     expected: 'red',
-    registry: [localeSpec('ru', 'ruPlurals'), localeSpec('ru', 'ruPlurals')],
+    registry: [localeSpec('ru'), localeSpec('ru')],
     files: ['ru'],
   },
   {
     name: 'registry-matches-files',
     expected: 'clean',
-    registry: [localeSpec('ru', 'ruPlurals')],
+    registry: [localeSpec('ru')],
     files: ['ru'],
   },
+];
+
+/** Фикстурный кейс самопроверки плюральных форм: формы, ожидаемые правила и имя. */
+type PluralFixtureCase = readonly [
+  plurals: Record<string, Record<string, string>>,
+  rules: readonly string[],
+  name: string,
+];
+
+/**
+ * Фикстуры `pluralValues`: форма плюрализации с артефактом обязана ловиться
+ * теми же правилами, штатная форма — оставаться чистой.
+ */
+const PLURAL_FIXTURES: readonly PluralFixtureCase[] = [
+  [{ 'zzz.probe.plural': { other: '规范 deadbeef' } }, ['artifact-reference'], 'plural-form-artifact-zh'],
+  [{ 'zzz.probe.plural': { one: 'одна ошибка', other: 'несколько ошибок' } }, [], 'plural-form-clean-ru'],
+];
+
+/** Фикстурный кейс сверки плюральных форм: значения, ожидаемый вердикт и имя. */
+type ScanFixtureCase = readonly [
+  values: ReadonlyArray<readonly [string, string]>,
+  expected: 'red' | 'clean',
+  name: string,
+];
+
+/**
+ * Фикстуры `pluralScanViolations`: локаль без плюральных ключей — красный,
+ * с плюральными — чисто. Держат саму сверку: без них проверка участия форм
+ * глушится одной правкой `if (false)`.
+ */
+const SCAN_FIXTURES: readonly ScanFixtureCase[] = [
+  [[], 'red', 'plural-scan-missing'],
+  [[['k', 'текст'], ['k[other]', 'тексты']], 'clean', 'plural-scan-present'],
+];
+
+/**
+ * Линия фикстурных кейсов всех таблиц (`LINE_FIXTURES`, `REGISTRY_FIXTURES`,
+ * `PLURAL_FIXTURES`): снятие любого фикстурного кейса краснит тест. Сверка
+ * по образцу `guard-scenario-language-lookup` (`FIXTURE_LINE_BASELINE`).
+ */
+const FIXTURE_LINE_BASELINE: readonly string[] = [
+  'empty-line',
+  'empty-line-no-cases',
+  'case-removed',
+  'case-outside-line',
+  'line-matches-cases',
+  'empty-registry',
+  'file-without-registry-entry',
+  'registry-entry-without-file',
+  'duplicate-registry-entry',
+  'registry-matches-files',
+  'plural-form-artifact-zh',
+  'plural-form-clean-ru',
+  'plural-scan-missing',
+  'plural-scan-present',
 ];
 
 /** Значения одного каталога: ключ → текст, плюральные формы — `ключ[категория]`. */
@@ -355,34 +429,52 @@ function catalogValues(catalog: unknown, label: string): Array<[string, string]>
   return values;
 }
 
-/** Загружает каталог и его формы плюрализации из модуля локали. */
+/** Ключ формы плюрализации в собранных значениях: `ключ[категория]`. */
+const PLURAL_KEY = /\[[^\]]+\]$/;
+
+/** Значения форм плюрализации: `ключ[категория]` → текст, с проверкой формы данных. */
+function pluralValues(plurals: unknown, label: string): Array<[string, string]> {
+  assert.ok(
+    plurals !== null && typeof plurals === 'object',
+    `${label}: ожидался объект форм плюрализации (соглашение <код>Plurals)`,
+  );
+  const values: Array<[string, string]> = [];
+  for (const [key, forms] of Object.entries(plurals as Record<string, unknown>)) {
+    assert.ok(
+      forms !== null && typeof forms === 'object',
+      `${label}: формы ключа «${key}» — не объект`,
+    );
+    for (const [category, text] of Object.entries(forms as Record<string, unknown>)) {
+      assert.equal(
+        typeof text,
+        'string',
+        `${label}: форма «${key}[${category}]» — не строка`,
+      );
+      values.push([`${key}[${category}]`, text as string]);
+    }
+  }
+  return values;
+}
+
+/** Расхождения сверки плюральных форм: локаль отдала значения без единой формы — красный. */
+function pluralScanViolations(
+  code: string,
+  values: ReadonlyArray<readonly [string, string]>,
+): string[] {
+  return values.some(([key]) => PLURAL_KEY.test(key))
+    ? []
+    : [`${code}: формы ${pluralExportName(code)} не попали в сканирование`];
+}
+
+/** Загружает каталог и его формы плюрализации (`<код>Plurals`) из модуля локали. */
 async function loadLocale(spec: LocaleSpec): Promise<Array<[string, string]>> {
   const module = (await import(
     pathToFileURL(path.join(LOCALES_DIR, `${spec.code}.ts`)).href
   )) as Record<string, unknown>;
   const label = `lib/locales/${spec.code}.ts`;
+  const pluralsExport = pluralExportName(spec.code);
   const values = catalogValues(module[spec.catalogExport], `${label}: ${spec.catalogExport}`);
-  if (spec.pluralsExport !== null) {
-    const plurals = module[spec.pluralsExport];
-    assert.ok(
-      plurals !== null && typeof plurals === 'object',
-      `${label}: ожидался объект ${spec.pluralsExport}`,
-    );
-    for (const [key, forms] of Object.entries(plurals as Record<string, unknown>)) {
-      assert.ok(
-        forms !== null && typeof forms === 'object',
-        `${label}: формы ключа «${key}» — не объект`,
-      );
-      for (const [category, text] of Object.entries(forms as Record<string, unknown>)) {
-        assert.equal(
-          typeof text,
-          'string',
-          `${label}: форма «${key}[${category}]» — не строка`,
-        );
-        values.push([`${key}[${category}]`, text as string]);
-      }
-    }
-  }
+  values.push(...pluralValues(module[pluralsExport], `${label}: ${pluralsExport}`));
   return values;
 }
 
@@ -468,6 +560,52 @@ describe('сторож: тексты локалей без проектных а
         `кейс «${fixture.name}»: ожидался ${fixture.expected}, получено [${problems.join('; ')}]`,
       );
     }
+  });
+
+  it('фикстуры плюральных форм: артефакт в форме красный, штатная форма чиста', () => {
+    for (const [plurals, expected, name] of PLURAL_FIXTURES) {
+      const caught = pluralValues(plurals, `фикстура «${name}»`).flatMap(([, value]) =>
+        findViolations(value),
+      );
+      assert.deepEqual(
+        caught,
+        [...expected],
+        `кейс «${name}»: ожидались [${expected.join(', ')}], получено [${caught.join(', ')}]`,
+      );
+    }
+  });
+
+  it('фикстуры сверки плюральных форм: локаль без форм — красный', () => {
+    for (const [values, expected, name] of SCAN_FIXTURES) {
+      const problems = pluralScanViolations('zz', values);
+      assert.equal(
+        problems.length > 0,
+        expected === 'red',
+        `кейс «${name}»: ожидался ${expected}, получено [${problems.join('; ')}]`,
+      );
+    }
+  });
+
+  it('формы плюрализации каждой локали участвуют в сканировании', async () => {
+    // Имя экспорта форм — по данным (`<код>Plurals`), его отсутствие краснит
+    // loadLocale; здесь — что формы реально дошли до правил: выпадение форм
+    // из обхода иначе осталось бы зелёным (круг 2 верификации 7b37c14b).
+    const problems: string[] = [];
+    for (const spec of LOCALES) {
+      problems.push(...pluralScanViolations(spec.code, await loadLocale(spec)));
+    }
+    assert.deepEqual(problems, [], `формы плюрализации выпали из проверки:\n${problems.join('\n')}`);
+  });
+
+  it('линия фикстурных кейсов не сокращается: снятие любого кейса — красный', () => {
+    const fixtureCases = [
+      ...LINE_FIXTURES,
+      ...REGISTRY_FIXTURES,
+      ...PLURAL_FIXTURES.map(([, , name]) => ({ name })),
+      ...SCAN_FIXTURES.map(([, , name]) => ({ name })),
+    ];
+    const problems = caseLineViolations('FIXTURE_LINE_BASELINE', FIXTURE_LINE_BASELINE, fixtureCases);
+    assert.deepEqual(problems, [], `линия фикстур разошлась с таблицами:\n${problems.join('\n')}`);
   });
 
   it('реестр локалей включён по данным: сверен с файлами lib/locales', () => {
