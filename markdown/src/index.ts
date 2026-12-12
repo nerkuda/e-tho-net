@@ -51,6 +51,7 @@ export type {
 export {
   TRANSCLUSION_MAX_DEPTH,
   TRANSCLUSION_MARKER_PREFIX,
+  codeRanges,
   formatTransclusionRef,
   parseTransclusions,
   extractSection,

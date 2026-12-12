@@ -584,6 +584,73 @@ describe('publication-export: одиночный экспорт', { skip }, () =
     assert.ok(printHtml.includes(`etnimg://attachment/${missingId}`), printHtml);
   });
 
+  it('код-спаны и фенсы не сканируются на etnimg://: литеральный пример не даёт предупреждения (780e5614)', async () => {
+    const ctx = await buildRestContext();
+    cleanups.push(() => closeRestContext(ctx));
+
+    const docType = createThoughtType(ctx.ndb, { name: 'Doc' }, ctx.adminId);
+    const a = seedThought(ctx.ndb, 'Раздел A', docType.id, ctx.adminId);
+
+    const attachmentsDir = path.join(ctx.dataDir, 'networks', ctx.networkId, 'attachments');
+    fs.mkdirSync(attachmentsDir, { recursive: true });
+    const imgPath = path.join(attachmentsDir, 'pic.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 2, 1]));
+    const realUrl = etnimgUrl(imgPath);
+
+    // Литеральный пример синтаксиса в код-спане и фенсе — не ссылка: путь-
+    // плейсхолдер `<id>` не разбирается (url_unparsed), а внутри кода markdown
+    // не исполняется. Настоящая ссылка — рядом, вне кода.
+    const codeSpan = '`![](etnimg://attachment/<id>)`';
+    const fence = '```md\n![](etnimg://attachment/<id>)\n```';
+    const tildes = '~~~md\n![](etnimg://attachment/<id>)\n~~~';
+    seedComment(
+      ctx.ndb,
+      a,
+      `## Предисловие\n\nПример вставки: ${codeSpan}.\n\n${fence}\n\n${tildes}\n\n![pic](${realUrl})`,
+      ctx.adminId,
+    );
+
+    const pub = createPublication(
+      ctx.ndb,
+      {
+        title: 'Код И Ссылка',
+        title_recipe: { type_ids: [docType.id], sort: 'alpha', order: 'asc' },
+      },
+      ctx.adminId,
+    );
+
+    const jobId = await startExport(ctx, pub.id, 'md');
+    const job = await getJob(ctx, jobId);
+    assert.equal(job.status, 'done');
+    const warnings = job.report?.publications[0]?.warnings ?? [];
+    assert.ok(
+      !warnings.some((w) => w.code === 'attachment_unavailable'),
+      `код-разметка не должна давать предупреждений о вложении: ${JSON.stringify(warnings)}`,
+    );
+
+    const zip = await downloadJob(ctx, jobId);
+    const names = (await listZipEntries(zip)).map((e) => e.fileName);
+    const asset = names.find((n) => n.startsWith('assets/') && n.endsWith('.png'));
+    assert.ok(asset, names.join(', '));
+    const md = (await readZipEntry(zip, 'kod-i-ssylka.md')).toString('utf8');
+    // Настоящая ссылка собрана как раньше, код-разметка — байт-в-байт.
+    assert.ok(md.includes(`](${asset})`), md);
+    assert.ok(md.includes(codeSpan), md);
+    assert.ok(md.includes(fence), md);
+    assert.ok(md.includes(tildes), md);
+
+    // Печать — вторая обёртка того же сканера: настоящая ссылка вклеена
+    // data-URI, литеральный пример в коде остался текстом (в HTML экранирован).
+    const print = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/networks/${ctx.networkId}/publications/${pub.id}/print`,
+      headers: authHeaders(ctx),
+    });
+    assert.equal(print.statusCode, 200);
+    assert.ok(print.body.includes('src="data:image/png;base64,'), print.body);
+    assert.ok(print.body.includes('etnimg://attachment/&lt;id&gt;'), print.body);
+  });
+
   it('zip: картинка из источника трансклюзии собирается в assets и переписывается (6ab79f3d)', async () => {
     const ctx = await buildRestContext();
     cleanups.push(() => closeRestContext(ctx));

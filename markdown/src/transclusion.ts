@@ -32,6 +32,8 @@
  * - `<!-- etn:transclusion missing source=<uuid>[ section="…"] reason=<source|section> -->`
  */
 
+import type { SourceRange } from './source-map.js';
+
 /** Depth cap of the recursive expansion (requirement `166a7555`, const). */
 export const TRANSCLUSION_MAX_DEPTH = 5;
 
@@ -110,10 +112,7 @@ export interface ExpandTransclusionsOptions {
 }
 
 /** Half-open character range in the source markdown. */
-interface Range {
-  start: number;
-  end: number;
-}
+type Range = SourceRange;
 
 /** A source line with its absolute offsets (`end` excludes the line break). */
 interface Line {
@@ -193,6 +192,22 @@ function inlineCodeRanges(source: string, fenced: Range[]): Range[] {
 function protectedRanges(source: string): Range[] {
   const fenced = fencedRanges(source);
   return [...fenced, ...inlineCodeRanges(source, fenced)];
+}
+
+/**
+ * Source ranges occupied by literal code: fenced blocks and inline code spans.
+ * Markdown syntax inside them is not interpreted, so a scanner of RAW markdown
+ * (transclusion references `![[…]]`, attachment links `etnimg://…`) must skip
+ * these ranges — otherwise a syntax example in a code span becomes a real
+ * link (ошибка `780e5614`: the public export collector took
+ * `![](etnimg://attachment/<id>)` from a code span for an attachment and warned
+ * `url_unparsed`). One definition for every such scanner: the package owns the
+ * code-markup grammar.
+ *
+ * Returns non-overlapping half-open ranges in source order.
+ */
+export function codeRanges(source: string): SourceRange[] {
+  return protectedRanges(source).sort((a, b) => a.start - b.start);
 }
 
 /**

@@ -38,6 +38,7 @@ import {
 } from '@etn/shared';
 import {
   buildToc,
+  codeRanges,
   renderPublicationFragment,
   renderPublicationMarkdownFragment,
   shortId,
@@ -449,12 +450,30 @@ function isInsideAttachments(dir: string, abs: string): boolean {
   return target === root || target.startsWith(`${root}/`);
 }
 
-/** Extract unique `etnimg://` URLs from a set of fragment sources. */
+/**
+ * Замаскировать код-разметку: внутри код-спанов и фенсов markdown не
+ * исполняется, поэтому служебный синтаксис (`etnimg://…`) там — литеральный
+ * пример, а не ссылка (ошибка `780e5614`: `![](etnimg://attachment/<id>)` в
+ * код-спане давал `attachment_unavailable`/`url_unparsed`). Диапазоны даёт
+ * единый markdown-пакет, маскируются все символы, включая переводы строк:
+ * длина сохраняется, а `ETNIMG_URL_RE` не может склеить URL через границу.
+ */
+function maskCodeRanges(source: string): string {
+  const ranges = codeRanges(source);
+  if (ranges.length === 0) return source;
+  const chars = source.split('');
+  for (const range of ranges) {
+    for (let i = range.start; i < range.end; i += 1) chars[i] = ' ';
+  }
+  return chars.join('');
+}
+
+/** Extract unique `etnimg://` URLs from a set of fragment sources (outside code). */
 function collectEtnimgUrls(sources: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const source of sources) {
-    for (const match of source.matchAll(ETNIMG_URL_RE)) {
+    for (const match of maskCodeRanges(source).matchAll(ETNIMG_URL_RE)) {
       const url = match[0];
       if (!seen.has(url)) {
         seen.add(url);
