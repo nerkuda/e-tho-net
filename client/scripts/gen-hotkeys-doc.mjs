@@ -79,8 +79,8 @@ const TEXT = Object.freeze({
     title: 'Горячие клавиши',
     intro:
       'Сгенерировано из реестра действий клиента (`client/src/renderer/lib/action-registry.ts`) ' +
-      'скриптом `client/scripts/gen-hotkeys-doc.mjs`. Ручная правка страницы запрещена ' +
-      '(ADR 3748f368): добавление действия в реестр меняет страницу при следующей генерации.',
+      'скриптом `client/scripts/gen-hotkeys-doc.mjs`. Ручная правка страницы запрещена: ' +
+      'добавление действия в реестр меняет страницу при следующей генерации.',
     chord: 'Сочетание',
     action: 'Действие',
     gesture: 'жест',
@@ -114,8 +114,8 @@ const TEXT = Object.freeze({
     title: 'Keyboard shortcuts',
     intro:
       'Generated from the client action registry (`client/src/renderer/lib/action-registry.ts`) ' +
-      'by `client/scripts/gen-hotkeys-doc.mjs`. Do not edit this page by hand ' +
-      '(ADR 3748f368): adding an action to the registry changes this page on the next run.',
+      'by `client/scripts/gen-hotkeys-doc.mjs`. Do not edit this page by hand: ' +
+      'adding an action to the registry changes this page on the next run.',
     chord: 'Shortcut',
     action: 'Action',
     gesture: 'gesture',
@@ -149,7 +149,7 @@ const TEXT = Object.freeze({
     title: '快捷键',
     intro:
       '本页由 `client/scripts/gen-hotkeys-doc.mjs` 根据客户端动作注册表 ' +
-      '(`client/src/renderer/lib/action-registry.ts`) 生成。禁止手工编辑（ADR 3748f368）：' +
+      '(`client/src/renderer/lib/action-registry.ts`) 生成。禁止手工编辑：' +
       '向注册表添加动作后，下次生成会更新本页。',
     chord: '快捷键',
     action: '动作',

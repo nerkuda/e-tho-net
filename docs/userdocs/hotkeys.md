@@ -10,7 +10,7 @@
 
 ### Горячие клавиши
 
-Сгенерировано из реестра действий клиента (`client/src/renderer/lib/action-registry.ts`) скриптом `client/scripts/gen-hotkeys-doc.mjs`. Ручная правка страницы запрещена (ADR 3748f368): добавление действия в реестр меняет страницу при следующей генерации.
+Сгенерировано из реестра действий клиента (`client/src/renderer/lib/action-registry.ts`) скриптом `client/scripts/gen-hotkeys-doc.mjs`. Ручная правка страницы запрещена: добавление действия в реестр меняет страницу при следующей генерации.
 
 #### Глобальные
 
@@ -22,11 +22,12 @@
 | `Ctrl+Shift+P` | Перейти в центральную область |
 | `Ctrl+Shift+L` | Перейти в ленту записей |
 | `Ctrl+Shift+F` | Перейти в поиск на карте |
+| без сочетания | Начать поиск с введённого символа |
 | `Ctrl+Shift+O` | Перейти в отборы |
 | `Ctrl+Shift+M` | Перейти в комментарий |
 | `Ctrl+Shift+D` | Перейти к дневнику текущей мысли |
-| `Ctrl+Alt++` / `Ctrl+Alt+Shift++` / `Ctrl+Alt+Num +` | Увеличить масштаб |
-| `Ctrl+Alt+−` / `Ctrl+Alt+Num −` | Уменьшить масштаб |
+| `Ctrl+Alt++` / `Ctrl+Alt+Shift++` | Увеличить масштаб |
+| `Ctrl+Alt+−` | Уменьшить масштаб |
 | `Ctrl+Alt+0` | Сбросить масштаб |
 | `F6` | Следующая панель |
 | `Shift+F6` | Предыдущая панель |
@@ -110,9 +111,10 @@
 
 | Сочетание | Действие |
 | --- | --- |
-| `Ctrl+Alt++` / `Ctrl+Alt+Shift++` / `Ctrl+Alt+Num +` | Увеличить масштаб графа |
-| `Ctrl+Alt+−` / `Ctrl+Alt+Num −` | Уменьшить масштаб графа |
+| `Ctrl+Alt++` / `Ctrl+Alt+Shift++` | Увеличить масштаб графа |
+| `Ctrl+Alt+−` | Уменьшить масштаб графа |
 | `Ctrl+Alt+0` | Сбросить масштаб графа |
+| без сочетания | Вернуть расположение графа |
 
 #### Дерево `ui-tree`
 
@@ -283,8 +285,8 @@
 | `Shift+Tab` | Предыдущий элемент |
 | `Ctrl+Enter` / `Ctrl+Alt+Enter` / `Ctrl+Shift+Enter` / `Ctrl+Alt+Shift+Enter` / `Ctrl+Meta+Enter` / `Ctrl+Alt+Meta+Enter` / `Ctrl+Shift+Meta+Enter` / `Ctrl+Alt+Shift+Meta+Enter` | Перевести в фокус |
 | `Enter` / `Alt+Enter` / `Shift+Enter` / `Alt+Shift+Enter` | Открыть |
-| `Ctrl+Shift+↑` | Переставить раньше |
-| `Ctrl+Shift+↓` | Переставить позже |
+| `Alt+←` | Переставить влево |
+| `Alt+→` | Переставить вправо |
 | `↑` | Вверх |
 | `↓` | Вниз |
 | `←` | Влево |
@@ -384,6 +386,7 @@
 | `Enter` | Выбрать |
 | `Ctrl+↑` | Свернуть |
 | `Ctrl+↓` | Развернуть |
+| `Shift+F10` / `ContextMenu` | Меню строки |
 
 #### Поле комментария `comment-field`
 
@@ -436,8 +439,8 @@
 
 | Сочетание | Действие |
 | --- | --- |
-| `Ctrl+Alt++` / `Ctrl+Alt+Shift++` / `Ctrl+Alt+Num +` | Увеличить масштаб текста |
-| `Ctrl+Alt+−` / `Ctrl+Alt+Num −` | Уменьшить масштаб текста |
+| `Ctrl+Alt++` / `Ctrl+Alt+Shift++` | Увеличить масштаб текста |
+| `Ctrl+Alt+−` | Уменьшить масштаб текста |
 | `Ctrl+Alt+0` | Сбросить масштаб текста |
 
 #### Полоса кнопок `strip`
@@ -495,6 +498,7 @@
 | `End` | В конец |
 
 #### Редактор мысли `editor`
+
 | Сочетание | Действие |
 | --- | --- |
 | `Ctrl+Alt+Shift+F` | Перевести мысль в фокус |
@@ -529,6 +533,7 @@
 | `Ctrl+Home` | В начало списка |
 | `Ctrl+End` | В конец списка |
 | `Enter` / `Ctrl+Enter` / `Shift+Enter` / `Ctrl+Shift+Enter` / `Ctrl+Meta+Enter` / `Ctrl+Shift+Meta+Enter` | Выбрать |
+| `Пробел` | Выбрать |
 | `Tab` | Следующий элемент |
 | `Shift+Tab` | Предыдущий элемент |
 | `Esc` | Выйти |
@@ -601,25 +606,27 @@
 Команды механизмов поверхностей не переназначаются в редакторе сочетаний и не показываются в палитре команд: это стандартные клавиши взаимодействия со списком или таблицей (решение заказчика 2026-12-06).
 
 #### Снимок покрытия
-- Действий в реестре: **321**
-- Строк в таблицах (OS-двойники слиты): **315**
-- OS-двойников слито с базовыми строками: **6**
+
+- Действий в реестре: **323**
+- Строк в таблицах (OS-двойники слиты): **319**
+- OS-двойников слито с базовыми строками: **4**
 - Областей: глобальная и локальные контексты: **54**
-- Глобальных действий: **36**
-- Локальных действий: **285**
+- Глобальных действий: **37**
+- Локальных действий: **286**
+- Действий с сочетаниями: **317**
 - Жестов (модификатор-онли и keyup-пары): **4**
-- Действий без сочетаний, кроме жестов: **0**
+- Действий без сочетания (кроме жестов): **2**
 
 | Область | id | Ключ области | Действий в реестре | Жестов в реестре |
 | --- | --- | --- | --- | --- |
-| Глобальные | `global` | `action.scope.global` | 25 | 0 |
+| Глобальные | `global` | `action.scope.global` | 26 | 0 |
 | Панельный уровень | `global` | `action.scope.panelLevel` | 11 | 0 |
 | Вкладки интерфейса | `ui-tabs` | `action.scope.ui-tabs` | 4 | 0 |
 | Вкладки контейнера | `tabs-container` | `action.scope.tabContainer` | 9 | 0 |
 | Выбор вложения | `attachment-picker` | `action.scope.attachment-picker` | 2 | 0 |
 | Выпадающие подсказки | `suggest` | `action.scope.suggest` | 1 | 0 |
 | Глобальный поиск | `global-search` | `action.scope.global-search` | 7 | 0 |
-| Граф редактора | `editor-graph` | `action.scope.editorGraph` | 3 | 0 |
+| Граф редактора | `editor-graph` | `action.scope.editorGraph` | 4 | 0 |
 | Дерево | `ui-tree` | `action.scope.ui-tree` | 14 | 0 |
 | Дерево отбора | `filter-tree` | `action.scope.filter-tree` | 4 | 0 |
 | Дерево с перетаскиванием | `drag-tree` | `action.scope.drag-tree` | 1 | 0 |
@@ -637,7 +644,7 @@
 | Карта мыслей | `panel-map` | `action.scope.panelMap` | 11 | 0 |
 | Лупа | `image-zoom` | `action.scope.imageZoom` | 3 | 2 |
 | Меню | `menu` | `action.scope.menu` | 2 | 0 |
-| Навигация по карте | `canvas-nav` | `action.scope.canvas-nav` | 19 | 0 |
+| Навигация по карте | `canvas-nav` | `action.scope.canvas-nav` | 17 | 0 |
 | Навигация по структурам | `structures-nav` | `action.scope.structures-nav` | 15 | 0 |
 | Отбор Дневника | `chronicle-filter` | `action.scope.chronicle-filter` | 1 | 0 |
 | Палитра команд | `command-palette` | `action.scope.commandPalette` | 1 | 0 |
@@ -647,7 +654,7 @@
 | Перетаскивание на карте | `canvas-drag` | `action.scope.canvas-drag` | 1 | 0 |
 | Поиск в комментарии | `comment-search` | `action.scope.comment-search` | 3 | 0 |
 | Поиск записи | `record-search` | `action.scope.record-search` | 6 | 0 |
-| Поиск по списку | `search-nav` | `action.scope.search-nav` | 9 | 0 |
+| Поиск по списку | `search-nav` | `action.scope.search-nav` | 10 | 0 |
 | Поле комментария | `comment-field` | `comment.scope.field` | 36 | 0 |
 | Поле отбора | `filter-form` | `action.scope.filter-form` | 1 | 0 |
 | Поле markdown | `markdown-zoom` | `action.scope.markdownZoom` | 3 | 0 |
@@ -659,7 +666,7 @@
 | Разделитель панелей | `splitter` | `action.scope.splitter` | 8 | 0 |
 | Редактор мысли | `editor` | `action.scope.editor` | 7 | 0 |
 | События | `panel-activity` | `action.scope.panelActivity` | 2 | 0 |
-| Список | `ui-list` | `action.scope.ui-list` | 20 | 0 |
+| Список | `ui-list` | `action.scope.ui-list` | 21 | 0 |
 | Список с перетаскиванием | `drag-list` | `action.scope.drag-list` | 3 | 0 |
 | Сравнение слоёв | `layers-diff` | `action.scope.layers-diff` | 2 | 0 |
 | Строка задачи | `task-row` | `action.scope.taskRow` | 2 | 0 |
@@ -672,3 +679,4 @@
 macOS: клавиши Insert на клавиатурах Apple нет, поэтому клавиатурное добавление в списках и таблицах не поддерживается — добавление мышью и кнопкой (решение заказчика 2026-12-06, «Пока ограничение»); умолчания для macOS не вводятся.
 
 Язык вывода: ru. Другие языки — `--lang en|zh`.
+
