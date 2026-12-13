@@ -149,6 +149,14 @@ export function createNetworksRoutes(networkService: NetworkService): FastifyPlu
             typeRoles,
           );
         } catch (err) {
+          // K1 (задача 5a5adeaa): доменную ошибку (в частности
+          // `VALIDATION_ERROR` 422 с `details` из `createNetwork` — превышен
+          // предел самоописания) пробрасываем без обёртки. Оборачивать в
+          // `INTERNAL` можно только неожиданное, иначе POST терял бы код и
+          // `details`, и DoD «все каналы — один код» недостижим.
+          if (err instanceof EtnError) {
+            throw err;
+          }
           throw new EtnError('INTERNAL', (err as Error).message, undefined, req.id);
         }
         app.systemDb.insertAuditLog({

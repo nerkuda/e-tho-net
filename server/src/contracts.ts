@@ -2163,6 +2163,15 @@ export const NetworksStructure = defineContract(
   {},
 );
 
+/**
+ * `etn.networks.write` — создать сеть (без `network_id`) или изменить её.
+ *
+ * Длина `description`/`when_to_use` — доменная проверка (не длиннее 600
+ * знаков Unicode, требование `2da0e70e`; code points, не UTF-16, поэтому
+ * `Zod .max(600)` здесь не ставится). При создании проверяется только
+ * `description`; переданный `when_to_use` отклоняется `VALIDATION_ERROR` с
+ * `details.field = when_to_use` — поле задаётся обновлением.
+ */
 export const NetworksWrite = defineContract(
   'etn.networks.write',
   z
@@ -3774,7 +3783,15 @@ export const RestAttachmentContentPut = defineContract(
 // Сети и участники (REST — routes/networks.ts)
 // ---------------------------------------------------------------------------
 
-/** POST /networks — создание сети. */
+/**
+ * POST /networks — создание сети.
+ *
+ * `description` проходит доменную проверку длины (не длиннее 600 знаков
+ * Unicode, требование `2da0e70e`; code points, не UTF-16 — `Zod .max` здесь
+ * намеренно не используется). `when_to_use` этот канал не принимает: при
+ * создании он не сохраняется, молчаливое отбрасывание допустимо для REST
+ * (MCP-канал отклоняет переданное поле `VALIDATION_ERROR`).
+ */
 export const RestNetworkCreate = defineContract(
   'rest:networks.create',
   z.object({

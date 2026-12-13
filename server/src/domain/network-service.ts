@@ -23,6 +23,7 @@ import { closeWritePoolNetwork } from '../db/write-pool.js';
 import { closeReaderPoolNetwork } from '../db/reader-pool.js';
 import { networkDir } from '../paths.js';
 import { ensureDefaultShelf } from './publication-service.js';
+import { assertNetworkSelfDescriptionLimit } from './network-write-service.js';
 import { removeNetworkUserFiles } from './user-file-service.js';
 import type { Logger } from '../logger.js';
 
@@ -91,6 +92,13 @@ export class NetworkServiceImpl implements NetworkService {
     description?: string | null,
     typeRoles: TypeRoles = {},
   ): Promise<Network> {
+    // Предел самоописания (требование 2da0e70e): при создании проверяется
+    // ТОЛЬКО `description` — `when_to_use` при создании не сохраняется, он
+    // задаётся обновлением и проверяется там. Проверка обязана быть ДО
+    // `openNetworkDb` (N17): иначе отказ 601 оставит orphan-каталог и
+    // `data.db` сети, которой нет в реестре.
+    assertNetworkSelfDescriptionLimit('description', description);
+
     const networkId = randomUUID();
     this.log?.debug({ networkId, ownerId, displayName }, 'creating network');
 

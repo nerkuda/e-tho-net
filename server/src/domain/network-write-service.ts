@@ -39,6 +39,80 @@ export function normalizeOptionalText(
   return incoming.length === 0 ? null : incoming;
 }
 
+/** Поля самоописания сети с жёстким серверным пределом (требование 2da0e70e). */
+export type NetworkSelfDescriptionField = 'description' | 'when_to_use';
+
+/**
+ * Предел самоописания сети — 600 знаков Unicode (требование `2da0e70e`).
+ *
+ * Считаются КОДОВЫЕ ТОЧКИ, не UTF-16-единицы (N17): суррогатная пара — один
+ * знак, строка никогда не разрезается посередине пары. Поэтому зодовая
+ * `.max(600)` здесь не годится — она считает UTF-16 code units.
+ */
+export const NETWORK_SELF_DESCRIPTION_MAX_CHARS = 600;
+
+/**
+ * Число знаков Unicode (code points) в строке. `for…of` обходит строку по
+ * кодовым точкам, поэтому эмодзи-суррогат считается одним знаком.
+ */
+export function networkTextLength(value: string): number {
+  let length = 0;
+  for (const _char of value) {
+    length += 1;
+  }
+  return length;
+}
+
+/**
+ * Проверить предел одного поля самоописания сети.
+ *
+ * `null`/`undefined` предела не нарушают. Нарушение — `VALIDATION_ERROR`
+ * (422 на REST) с `details: { field, value }`: одинаково во всех каналах —
+ * `POST /networks` (там проверяется только `description`), `PATCH
+ * /networks/{id}` и MCP `etn.ops { action: "networks.write" }`.
+ */
+export function assertNetworkSelfDescriptionLimit(
+  field: NetworkSelfDescriptionField,
+  value: string | null | undefined,
+): void {
+  if (value === null || value === undefined) {
+    return;
+  }
+  const length = networkTextLength(value);
+  if (length > NETWORK_SELF_DESCRIPTION_MAX_CHARS) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `${field} must be at most ${NETWORK_SELF_DESCRIPTION_MAX_CHARS} Unicode code points; got ${length}.`,
+      { field, value },
+    );
+  }
+}
+
+/**
+ * Разобрать `description`/`when_to_use` патча и проверить предел ТОЛЬКО
+ * изменяемых значений — требование `7faff500`: значение, равное хранимому,
+ * не проверяется, поэтому уже сохранённое длинное самоописание не делает
+ * сеть нередактируемой (клиент шлёт `PATCH` полным набором изменённых полей).
+ *
+ * Одна функция на оба входа: домен применяет возвращённые значения, а
+ * MCP-фасад вызывает её ДО списания бюджета записи, чтобы отказ по пределу
+ * не тратил бюджет и не писал `audit_log`.
+ */
+export function resolveNetworkSelfDescriptionPatch(
+  existing: Pick<Network, 'description' | 'when_to_use'>,
+  patch: Pick<UpdateNetworkInput, 'description' | 'when_to_use'>,
+): { description: string | null; when_to_use: string | null } {
+  const description = normalizeOptionalText(patch.description, existing.description);
+  const whenToUse = normalizeOptionalText(patch.when_to_use, existing.when_to_use);
+  if (description !== existing.description) {
+    assertNetworkSelfDescriptionLimit('description', description);
+  }
+  if (whenToUse !== existing.when_to_use) {
+    assertNetworkSelfDescriptionLimit('when_to_use', whenToUse);
+  }
+  return { description, when_to_use: whenToUse };
+}
+
 /** Актор обновления: кто сделал и (для MCP) отметка канала вызова. */
 export interface UpdateNetworkActor {
   userId: string;
@@ -79,9 +153,12 @@ export function updateNetwork(
       ? patch.display_name.trim() || existing.display_name
       : existing.display_name;
   // Markdown self-description fields (task O5): null/empty clears, undefined
-  // preserves.
-  const description = normalizeOptionalText(patch.description, existing.description);
-  const whenToUse = normalizeOptionalText(patch.when_to_use, existing.when_to_use);
+  // preserves. Предел 600 знаков проверяется только у изменяемых значений
+  // (требование 7faff500) — в том числе в MCP-фасаде до списания бюджета.
+  const { description, when_to_use: whenToUse } = resolveNetworkSelfDescriptionPatch(
+    existing,
+    patch,
+  );
   const conventions = normalizeOptionalText(patch.conventions, existing.conventions);
   const examples = normalizeOptionalText(patch.examples, existing.examples);
   // type_roles (task ba024a45 / 0.7.2, ADR 46d17a91): partial update —

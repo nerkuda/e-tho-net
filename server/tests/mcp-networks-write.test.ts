@@ -14,7 +14,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
@@ -61,6 +62,167 @@ describe('etn.networks.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.equal(data.owner_id, ctx.adminId);
         assert.deepEqual(data.type_roles, {});
         assert.equal(data.has_structure, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('create: 601 и when_to_use отклоняются до бюджета; 600 проходит (5a5adeaa)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      // Лимит 1 запись/мин: если отказ по пределу списывает бюджет, следующий
+      // валидный вызов получит RATE_LIMITED — тест это поймает.
+      ctx.rawDb
+        .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+        .run('mcp.max_writes_per_minute', '1', new Date().toISOString());
+      const networksDir = path.join(ctx.dataDir, 'networks');
+      const dirsBefore = readdirSync(networksDir).length;
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        // when_to_use при создании не сохраняется: отклоняется с подсказкой
+        // задать поле обновлением, а не отбрасывается молча.
+        const when = await callOp(handle.client, 'networks.write', {
+          display_name: 'With when_to_use',
+          when_to_use: 'Coding tasks',
+        });
+        assert.equal(when.isError, true);
+        const whenText = toolText(when);
+        assert.match(whenText, /VALIDATION_ERROR/);
+        assert.match(whenText, /"field":"when_to_use"/);
+        assert.match(whenText, /update/i, 'подсказка задать поле обновлением');
+
+        const over = '😀'.repeat(601);
+        const overRes = await callOp(handle.client, 'networks.write', {
+          display_name: 'Over the limit',
+          description: over,
+        });
+        assert.equal(overRes.isError, true);
+        const overText = toolText(overRes);
+        assert.match(overText, /VALIDATION_ERROR/);
+        assert.match(overText, /601/);
+        assert.match(overText, /"field":"description"/);
+        assert.ok(overText.includes(over), 'details.value — отправленное значение');
+
+        // Отказы не списали бюджет, не создали сеть/каталог и не оставили
+        // строк audit_log (ни доменных, ни агентских).
+        assert.equal(ctx.sys.listNetworksForUser(ctx.adminId).length, 1, 'сеть не создана');
+        assert.equal(readdirSync(networksDir).length, dirsBefore, 'orphan-каталога нет');
+        assert.equal(ctx.sys.queryAudit({ category: 'network' }).length, 0);
+        assert.equal(ctx.sys.queryAudit({ category: 'data' }).length, 0);
+
+        // Бюджет цел: 600 code points проходят и сохраняются целиком.
+        const exactly600 = `${'😀'.repeat(300)}${'я'.repeat(300)}`;
+        const ok = await callOp(handle.client, 'networks.write', {
+          display_name: 'At the limit',
+          description: exactly600,
+        });
+        assert.equal(ok.isError, undefined, toolText(ok));
+        assert.equal(toolJson<NetworkCard>(ok).description, exactly600);
+        assert.equal(ctx.sys.queryAudit({ category: 'network' }).length, 1);
+        assert.equal(ctx.sys.queryAudit({ category: 'data' }).length, 1);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('update: отказ 601 не тратит бюджет и audit_log; неизменённое длинное описание правится (7faff500, K5)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      ctx.rawDb
+        .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+        .run('mcp.max_writes_per_minute', '1', new Date().toISOString());
+      // Уже сохранённое длинное значение (сеть создана до ограничения).
+      const longDescription = 'я'.repeat(900);
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: longDescription,
+        when_to_use: null,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: current.type_roles,
+      });
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const over = 'ж'.repeat(601);
+        const bad = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          description: over,
+        });
+        assert.equal(bad.isError, true);
+        assert.match(toolText(bad), /VALIDATION_ERROR/);
+        assert.match(toolText(bad), /"field":"description"/);
+        // 0 доменных строк и 0 строк вызова: проверка до requireWriteBudget.
+        assert.equal(ctx.sys.queryAudit({ category: 'network' }).length, 0);
+        assert.equal(ctx.sys.queryAudit({ category: 'data' }).length, 0);
+        assert.equal(
+          ctx.sys.getNetworkById(ctx.networkId)?.description,
+          longDescription,
+          'при отказе не изменилось ни одно поле',
+        );
+
+        // Бюджет не потрачен отказом: неизменённое длинное описание +
+        // правка другого поля проходит (лимит 1/мин).
+        const ok = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          display_name: 'Renamed after long',
+          description: longDescription,
+        });
+        assert.equal(ok.isError, undefined, toolText(ok));
+        const card = toolJson<NetworkCard>(ok);
+        assert.equal(card.display_name, 'Renamed after long');
+        assert.equal(card.description, longDescription, 'значение не обрезано');
+
+        // K5: ровно одна ДОМЕННАЯ строка network.update; агентская строка
+        // `etn.networks.write` считается отдельно.
+        const domainRows = ctx.sys
+          .queryAudit({ category: 'network' })
+          .filter((r) => r.action === 'network.update' && r.target_id === ctx.networkId);
+        assert.equal(domainRows.length, 1);
+        const agentRows = ctx.sys
+          .queryAudit({ category: 'data' })
+          .filter((r) => r.action === 'etn.networks.write');
+        assert.equal(agentRows.length, 1);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('update: изменённый 601 отклоняется, изменённый ровно 600 проходит (5a5adeaa)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      ctx.rawDb
+        .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+        .run('mcp.max_writes_per_minute', '2', new Date().toISOString());
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const overWhen = 'ж'.repeat(601);
+        const bad = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          when_to_use: overWhen,
+        });
+        assert.equal(bad.isError, true);
+        assert.match(toolText(bad), /VALIDATION_ERROR/);
+        assert.match(toolText(bad), /"field":"when_to_use"/);
+        assert.equal(ctx.sys.getNetworkById(ctx.networkId)?.when_to_use, null);
+
+        const exactly600 = 'я'.repeat(600);
+        const ok = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          description: exactly600,
+        });
+        assert.equal(ok.isError, undefined, toolText(ok));
+        assert.equal(toolJson<NetworkCard>(ok).description, exactly600);
+        assert.equal(ctx.sys.getNetworkById(ctx.networkId)?.description, exactly600);
       } finally {
         await handle.close();
       }

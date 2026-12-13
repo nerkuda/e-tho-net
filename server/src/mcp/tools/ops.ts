@@ -144,7 +144,11 @@ import {
   toEffectiveTypeView,
 } from '../../domain/thought-type-views-service.js';
 import type { CrossNetworkAccessContext } from '../../domain/cross-network-ref-service.js';
-import { updateNetwork } from '../../domain/network-write-service.js';
+import {
+  assertNetworkSelfDescriptionLimit,
+  resolveNetworkSelfDescriptionPatch,
+  updateNetwork,
+} from '../../domain/network-write-service.js';
 import { resolveSessionLayer, resolveSessionSwitchSeq } from '../../domain/layer-service.js';
 import { isEventVisibleInLayer } from '../../realtime/layer-visibility.js';
 import { emitDomainEvent, emitNetworkDeletedEvent } from '../../realtime/emit.js';
@@ -1601,6 +1605,36 @@ const HANDLERS: Record<string, OpHandler> = {
     const a = p as unknown as z.infer<typeof NetworksWrite.schema>;
     const op = async (): Promise<unknown> => {
       requireWritable(rt);
+      // Проверки самоописания — ДО списания бюджета записи (задача 5a5adeaa):
+      // превышение предела 600 и `when_to_use` при создании не тратят бюджет
+      // и не оставляют строк `audit_log` (ни доменной, ни агентской).
+      // При создании проверяется только `description`; `when_to_use` при
+      // создании не сохраняется и отклоняется с подсказкой задать его
+      // обновлением (молчаливое отбрасывание запрещено).
+      let createDescription: string | null = null;
+      let preExisting: Network | null = null;
+      if (a.network_id === undefined) {
+        if (a.when_to_use !== undefined) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            'when_to_use cannot be set when creating a network: create the network first and set the field with an update (PATCH /networks/{id} or etn.networks.write with network_id).',
+            { field: 'when_to_use' },
+          );
+        }
+        createDescription = a.description === undefined || a.description === '' ? null : a.description;
+        assertNetworkSelfDescriptionLimit('description', createDescription);
+      } else {
+        // Для «проверять только изменяемое значение» (7faff500) нужно
+        // хранимое значение; отсутствующую сеть не проверяем — штатный
+        // NOT_FOUND придёт ниже, как и раньше.
+        preExisting = rt.deps.systemDb.getNetworkById(a.network_id);
+        if (preExisting !== null) {
+          resolveNetworkSelfDescriptionPatch(preExisting, {
+            ...(a.description !== undefined ? { description: a.description } : {}),
+            ...(a.when_to_use !== undefined ? { when_to_use: a.when_to_use } : {}),
+          });
+        }
+      }
       requireWriteBudget(rt);
       const requestedRoles = a.type_roles !== undefined ? validateTypeRoles(a.type_roles) : undefined;
       let network: Network;
@@ -1611,8 +1645,6 @@ const HANDLERS: Record<string, OpHandler> = {
             field: 'display_name',
           });
         }
-        const description =
-          a.description === undefined || a.description === '' ? null : a.description;
         for (const [role, value] of Object.entries(requestedRoles ?? {}) as Array<[string, string | null]>) {
           if (value !== null) {
             throw new EtnError(
@@ -1625,7 +1657,7 @@ const HANDLERS: Record<string, OpHandler> = {
         network = await rt.deps.networkService.createNetwork(
           rt.deps.auth.userId,
           displayName,
-          description,
+          createDescription,
           requestedRoles ?? {},
         );
         rt.deps.systemDb.insertAuditLog({
@@ -1639,7 +1671,7 @@ const HANDLERS: Record<string, OpHandler> = {
         });
       } else {
         const networkId = a.network_id;
-        const existing = rt.deps.systemDb.getNetworkById(networkId);
+        const existing = preExisting;
         if (existing === null) {
           throw new EtnError('NOT_FOUND', `Network ${networkId} not found.`, { network_id: networkId });
         }

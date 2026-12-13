@@ -18,6 +18,8 @@ import DatabaseConstructor from 'better-sqlite3';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 
+import { EtnError } from '@etn/shared';
+
 import {
   DEFAULT_MCP_SESSION_IDLE_TTL_MS,
   DEFAULT_UPDATE_CONFIG,
@@ -31,6 +33,7 @@ import { systemMigrationsDir } from '../src/paths.js';
 import { createServer } from '../src/http/server.js';
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
 import { createLogger } from '../src/logger.js';
+import { NetworkServiceImpl } from '../src/domain/network-service.js';
 
 function nativeAvailable(): boolean {
   try {
@@ -247,6 +250,221 @@ describe(
         await app.close();
         sys.close();
         fs.rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
+    it('POST /networks: предел 600 code points; 601 → 422 без сети, каталога и audit_log (5a5adeaa)', async () => {
+      const { app, sys, admin } = await buildApp();
+      try {
+        const networksDir = path.join(TEST_DATA_DIR, 'networks');
+        const dirsBefore = fs.existsSync(networksDir) ? fs.readdirSync(networksDir).length : 0;
+
+        // 601 code point: доменная VALIDATION_ERROR должна дойти до клиента
+        // (K1), сеть не создаётся, orphan-каталога и строк audit_log нет.
+        const over = '😀'.repeat(601);
+        const bad = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'Over the limit', description: over },
+        });
+        assert.equal(bad.statusCode, 422);
+        const badBody = bad.json() as {
+          error: { code: string; message: string; details: { field: string; value: string } };
+        };
+        assert.equal(badBody.error.code, 'VALIDATION_ERROR');
+        assert.deepEqual(badBody.error.details, { field: 'description', value: over });
+        assert.equal(sys.listNetworksForUser(admin.userId).length, 0, 'сеть не создана');
+        const dirsAfterFail = fs.existsSync(networksDir) ? fs.readdirSync(networksDir).length : 0;
+        assert.equal(dirsAfterFail, dirsBefore, 'orphan-каталога нет');
+        assert.equal(sys.queryAudit({ category: 'network' }).length, 0, 'доменных строк нет');
+        assert.equal(sys.queryAudit({ category: 'data' }).length, 0, 'строк вызова нет');
+
+        // Ровно 600 code points (300 суррогатных пар + 300 знаков) проходят,
+        // значение сохраняется целиком.
+        const exactly600 = `${'😀'.repeat(300)}${'я'.repeat(300)}`;
+        const ok = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'At the limit', description: exactly600 },
+        });
+        assert.equal(ok.statusCode, 201);
+        const okBody = ok.json().data as { id: string; description: string | null };
+        assert.equal(okBody.description, exactly600, 'значение не обрезано');
+        assert.equal(sys.queryAudit({ category: 'network' }).length, 1, 'одна network.create');
+      } finally {
+        await app.close();
+        sys.close();
+      }
+    });
+
+    it('POST /networks: многострочный description 600 проходит, 601 → 422 (5a5adeaa)', async () => {
+      const { app, sys, admin } = await buildApp();
+      try {
+        const multiline600 = 'абв\n'.repeat(150);
+        const ok = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'Multiline 600', description: multiline600 },
+        });
+        assert.equal(ok.statusCode, 201);
+        assert.equal((ok.json().data as { description: string }).description, multiline600);
+
+        const multiline601 = `${multiline600}х`;
+        const bad = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'Multiline 601', description: multiline601 },
+        });
+        assert.equal(bad.statusCode, 422);
+        assert.deepEqual(
+          (bad.json() as { error: { details: unknown } }).error.details,
+          { field: 'description', value: multiline601 },
+        );
+      } finally {
+        await app.close();
+        sys.close();
+      }
+    });
+
+    it('K1: POST /networks пробрасывает доменную EtnError — 422 с теми же details, не 500 (5a5adeaa)', async () => {
+      const { app, sys, admin } = await buildApp();
+      // Сервис-заглушка: доменная ошибка предела обязана дойти без обёртки в
+      // INTERNAL. Патчим прототип, потому что `createServer` конструирует
+      // NetworkServiceImpl сам.
+      const originalCreate = NetworkServiceImpl.prototype.createNetwork;
+      const stubDetails = { field: 'description', value: 'stub-601-5a5adeaa' };
+      NetworkServiceImpl.prototype.createNetwork = async function () {
+        throw new EtnError('VALIDATION_ERROR', 'stub: description over the limit', stubDetails);
+      };
+      try {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'Stub throws' },
+        });
+        assert.equal(res.statusCode, 422, 'доменный 422 не должен превращаться в 500');
+        const body = res.json() as {
+          error: { code: string; message: string; details: unknown };
+        };
+        assert.equal(body.error.code, 'VALIDATION_ERROR');
+        assert.equal(body.error.message, 'stub: description over the limit');
+        assert.deepEqual(body.error.details, stubDetails);
+      } finally {
+        NetworkServiceImpl.prototype.createNetwork = originalCreate;
+        await app.close();
+        sys.close();
+      }
+    });
+
+    it('PATCH /networks/{id}: изменённый 601 → 422 без записи, 600 проходит (5a5adeaa)', async () => {
+      const { app, sys, db, admin } = await buildApp();
+      const networkId = seedNetwork(db, admin.userId);
+      try {
+        const over = 'ж'.repeat(601);
+        const bad = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'Renamed anyway', description: over },
+        });
+        assert.equal(bad.statusCode, 422);
+        assert.deepEqual(
+          (bad.json() as { error: { details: unknown } }).error.details,
+          { field: 'description', value: over },
+        );
+        // Ни одно поле не записано, audit_log пуст.
+        assert.equal(sys.getNetworkById(networkId)?.display_name, 'Net');
+        assert.equal(sys.getNetworkById(networkId)?.description, 'desc');
+        assert.equal(sys.queryAudit({ category: 'network' }).length, 0);
+
+        const exactly600 = 'я'.repeat(600);
+        const ok = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { description: exactly600 },
+        });
+        assert.equal(ok.statusCode, 200);
+        assert.equal((ok.json().data as { description: string }).description, exactly600);
+        assert.equal(sys.queryAudit({ category: 'network' }).length, 1, 'одна network.update');
+      } finally {
+        await app.close();
+        sys.close();
+      }
+    });
+
+    it('PATCH /networks/{id}: неизменённое длинное самоописание не блокирует правку (7faff500)', async () => {
+      const { app, sys, db, admin } = await buildApp();
+      const networkId = seedNetwork(db, admin.userId);
+      const longDescription = 'я'.repeat(900);
+      const longWhenToUse = 'ж'.repeat(900);
+      db.prepare('UPDATE networks SET description = ?, when_to_use = ? WHERE id = ?').run(
+        longDescription,
+        longWhenToUse,
+        networkId,
+      );
+      try {
+        // Сеть с длинным значением читается целиком.
+        const get = await app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${networkId}`,
+          headers: { authorization: `Bearer ${admin.key}` },
+        });
+        assert.equal(get.statusCode, 200);
+        const got = get.json().data as { description: string; when_to_use: string };
+        assert.equal(got.description, longDescription);
+        assert.equal(got.when_to_use, longWhenToUse);
+
+        // Неизменённое длинное описание + правка другого поля — проходит.
+        const renamed = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { display_name: 'Renamed', description: longDescription },
+        });
+        assert.equal(renamed.statusCode, 200);
+        const renamedDto = renamed.json().data as {
+          display_name: string;
+          description: string;
+          when_to_use: string;
+        };
+        assert.equal(renamedDto.display_name, 'Renamed');
+        assert.equal(renamedDto.description, longDescription, 'значение не обрезано');
+        assert.equal(sys.getNetworkById(networkId)?.description, longDescription);
+
+        // Неизменённый длинный when_to_use + правка conventions — проходит.
+        const conventions = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { when_to_use: longWhenToUse, conventions: 'Новые правила.' },
+        });
+        assert.equal(conventions.statusCode, 200);
+        assert.equal((conventions.json().data as { when_to_use: string }).when_to_use, longWhenToUse);
+        assert.equal(sys.getNetworkById(networkId)?.conventions, 'Новые правила.');
+
+        // Изменённый when_to_use сверх предела — 422, значения не меняются.
+        const overWhen = 'ж'.repeat(601);
+        const bad = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers: { authorization: `Bearer ${admin.key}` },
+          payload: { when_to_use: overWhen },
+        });
+        assert.equal(bad.statusCode, 422);
+        assert.deepEqual(
+          (bad.json() as { error: { details: unknown } }).error.details,
+          { field: 'when_to_use', value: overWhen },
+        );
+        assert.equal(sys.getNetworkById(networkId)?.when_to_use, longWhenToUse);
+      } finally {
+        await app.close();
+        sys.close();
       }
     });
 
