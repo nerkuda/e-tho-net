@@ -36,6 +36,7 @@ import {
 } from './mcp-helpers.js';
 import { openNetworkDb } from '../src/db/network-db.js';
 import { closeWritePool, configureWritePool } from '../src/db/write-pool.js';
+import { getLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
@@ -57,7 +58,25 @@ interface WriteItemResult {
   }>;
   comment?: { id: string; version: number; action: 'created' | 'updated' };
   chronicle?: Array<{ id: string; version: number }>;
-  properties?: Record<string, { id: string | null; targets?: string[] }>;
+  properties?: Record<
+    string,
+    {
+      id: string | null;
+      targets?: string[];
+      added?: Array<{
+        target_id: string;
+        link_id: string;
+        comment_id: string | null;
+        created: boolean;
+        restored: boolean;
+      }>;
+      removed?: Array<{
+        target_id: string;
+        link_id: string;
+        action: 'deleted' | 'trashed';
+      }>;
+    }
+  >;
   links?: Array<{
     id: string;
     version: number;
@@ -2102,6 +2121,186 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         await handle.close();
       }
     } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('владелец не найден: NOT_FOUND, без рёбер, событий и аудита (cd67777c)', async () => {
+    const ctx = await buildMcpContext();
+    const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+    try {
+      const lt = createLinkType(
+        ndb,
+        { name_forward: 'cd владелец отсутствует', name_reverse: 'cd у отсутствующего' },
+        ctx.adminId,
+      );
+      const tt = createThoughtType(ndb, { name: 'CD Владелец отсутствует' }, ctx.adminId);
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        tt.id,
+        {
+          key: 'cd владелец отсутствует',
+          value_type: 'link',
+          config: { link_type_id: lt.id, direction: 'out' },
+        },
+        ctx.adminId,
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const createdTarget = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [{ ref: 't', thought: { title: 'CD цель владельца' } }],
+          },
+        });
+        const targetId = toolJson<{ items: WriteItemResult[] }>(createdTarget).items[0]!.id;
+
+        const auditBefore = (
+          ctx.rawDb
+            .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+            .get('etn.thoughts.write', ctx.networkId) as { c: number }
+        ).c;
+        const seqBefore = ctx.sys.readEventsAfter(ctx.networkId, 0, 1000).at(-1)?.seq ?? 0;
+
+        const missing = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [
+              {
+                thought_id: '00000000-0000-4000-8000-000000000999',
+                properties: { 'cd владелец отсутствует': targetId },
+              },
+            ],
+          },
+        });
+        assert.equal(missing.isError, true, 'несуществующий владелец обязан отвергаться');
+        assert.match(toolText(missing), /NOT_FOUND/);
+        assert.equal(
+          (
+            ndb.prepare('SELECT COUNT(*) AS c FROM links WHERE type_id = ?').get(lt.id) as {
+              c: number;
+            }
+          ).c,
+          0,
+          'ребро не создано',
+        );
+        assert.deepEqual(
+          ctx.sys
+            .readEventsAfter(ctx.networkId, seqBefore, 100)
+            .filter((event) => event.type.startsWith('link.')),
+          [],
+          'событий по рёбрам нет',
+        );
+        assert.equal(
+          (
+            ctx.rawDb
+              .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+              .get('etn.thoughts.write', ctx.networkId) as { c: number }
+          ).c - auditBefore,
+          0,
+          'строки аудита нет',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      ndb.close();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('replace по корзинному ребру — target-in-basket; add восстанавливает; пустой блок — no-op (cd67777c)', async () => {
+    const ctx = await buildMcpContext();
+    const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+    try {
+      const lt = createLinkType(
+        ndb,
+        { name_forward: 'cd свойство матрицы', name_reverse: 'cd обратное матрицы' },
+        ctx.adminId,
+      );
+      const tt = createThoughtType(ndb, { name: 'CD Матрица MCP' }, ctx.adminId);
+      const key = 'cd свойство матрицы';
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        tt.id,
+        { key, value_type: 'link', config: { link_type_id: lt.id, direction: 'out' } },
+        ctx.adminId,
+      );
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const write = async (payload: Record<string, unknown>) =>
+          handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: { network_id: ctx.networkId, ...payload },
+          });
+        const seeded = await write({
+          thoughts: [
+            { ref: 'o', thought: { title: 'CD владелец MCP', type_id: tt.id } },
+            { ref: 't', thought: { title: 'CD цель MCP' } },
+          ],
+        });
+        const seededItems = toolJson<{ items: WriteItemResult[] }>(seeded).items;
+        const ownerId = seededItems[0]!.id;
+        const targetId = seededItems[1]!.id;
+
+        // create через ADD.
+        const created = await write({
+          thoughts: [{ thought_id: ownerId, properties: { [key]: targetId } }],
+        });
+        const createdEcho = toolJson<{ items: WriteItemResult[] }>(created).items[0]!.properties?.[key];
+        assert.deepEqual(createdEcho?.targets, [targetId]);
+        assert.equal(createdEcho?.added?.[0]?.created, true);
+        const linkId = createdEcho?.added?.[0]?.link_id;
+        assert.ok(linkId !== undefined);
+
+        // Пустой блок — no-op: эхо без added/removed, событий по рёбрам нет.
+        const seqBefore = ctx.sys.readEventsAfter(ctx.networkId, 0, 1000).at(-1)?.seq ?? 0;
+        const empty = await write({
+          thoughts: [{ thought_id: ownerId, properties: { [key]: [] } }],
+        });
+        const emptyEcho = toolJson<{ items: WriteItemResult[] }>(empty).items[0]!.properties?.[key];
+        assert.deepEqual(emptyEcho?.targets, [targetId]);
+        assert.deepEqual(emptyEcho?.added, []);
+        assert.deepEqual(emptyEcho?.removed, []);
+        assert.deepEqual(
+          ctx.sys
+            .readEventsAfter(ctx.networkId, seqBefore, 100)
+            .filter((event) => event.type.startsWith('link.')),
+          [],
+          'пустой блок не порождает событий по рёбрам',
+        );
+        assert.equal(getLink(ndb, linkId)?.marked_for_deletion, false);
+
+        // Корзина: replace отвергается явно, add восстанавливает то же ребро.
+        updateLink(ndb, linkId, { marked_for_deletion: true }, undefined, ctx.adminId);
+        const replaced = await write({
+          thoughts: [{ thought_id: ownerId, properties_replace: { [key]: [targetId] } }],
+        });
+        assert.equal(replaced.isError, true, 'replace по корзинному ребру обязан отвергаться');
+        assert.match(toolText(replaced), /target-in-basket/);
+        assert.equal(
+          getLink(ndb, linkId)?.marked_for_deletion,
+          true,
+          'состояние после ошибки не изменилось',
+        );
+
+        const restored = await write({
+          thoughts: [{ thought_id: ownerId, properties: { [key]: targetId } }],
+        });
+        const restoredEcho = toolJson<{ items: WriteItemResult[] }>(restored).items[0]!.properties?.[key];
+        assert.equal(restoredEcho?.added?.[0]?.link_id, linkId);
+        assert.equal(restoredEcho?.added?.[0]?.created, false);
+        assert.equal(restoredEcho?.added?.[0]?.restored, true);
+        assert.equal(getLink(ndb, linkId)?.marked_for_deletion, false);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      ndb.close();
       await closeMcpContext(ctx);
     }
   });

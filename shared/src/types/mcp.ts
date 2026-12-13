@@ -609,8 +609,23 @@ export interface McpThoughtWriteItem {
   comment?: { title?: string | null; body_md: string; valid_from?: string; valid_to?: string | null };
   /** Chronicle entries appended (never overwritten) to the owner's comment. */
   chronicle?: McpThoughtWriteChronicleItem[];
-  /** Map of property key → value applied to the thought. */
+  /** Map of property key → value applied to the thought. Для свойства-связи
+   *  это ADD: переданные цели добавляются к живому набору, прежние рёбра
+   *  (и их комментарии) остаются. Скаляры заменяются, как прежде. Пустой
+   *  массив целей по ключу свойства-связи — no-op. */
   properties?: Record<string, PropertyValueValue>;
+  /** Явное снятие целей со свойства-связи: карта `key → string[]`. Один ключ
+   *  не может одновременно стоять здесь и в `properties_replace`
+   *  (`VALIDATION_ERROR`), а цель из `properties` не может повторяться здесь
+   *  (`VALIDATION_ERROR`, `details.target_id`). Пустой массив — no-op. */
+  properties_remove?: Record<string, string[]>;
+  /** Явная замена набора свойства-связи (SET) либо значения скаляра: карта
+   *  `key → значение`. Пустой массив целей очищает набор. Совместно с
+   *  `properties` по одному ключу допустимо — перечисленные в `properties`
+   *  цели добавляются, остальной живой набор заменяется. Цель, чьё ребро лежит
+   *  в корзине, отвергается `VALIDATION_ERROR` с `reason: target-in-basket`
+   *  (replace корзину не восстанавливает и не удаляет). */
+  properties_replace?: Record<string, PropertyValueValue>;
   /** Links attached to this thought, addressed by `target_id` (existing) or
    *  `target_ref` (a ref inside this batch). Cycles via `target_ref` are
    *  allowed: the batch creates all thoughts first, then attaches links. */
@@ -630,6 +645,27 @@ export interface McpThoughtWriteParams {
   local_refs?: Record<string, string>;
   /** The batch — 1..{@link MCP_MAX_THOUGHTS_PER_WRITE} items. */
   thoughts: McpThoughtWriteItem[];
+}
+
+/** Исход записи одной цели свойства-связи (`added[]` канона 068a4bca).
+ *  Ровно один из `created`/`restored` истинен — ребро создано этим вызовом
+ *  либо поднято из корзины; оба `false` — живое ребро уже было (no-op). */
+export interface McpThoughtWriteLinkAdded {
+  target_id: string;
+  link_id: string;
+  /** Id постоянного комментария ребра, если он есть; иначе `null`. У
+   *  восстановленного ребра — сохранённый комментарий. */
+  comment_id: string | null;
+  created: boolean;
+  restored: boolean;
+}
+
+/** Снятая этой записью цель свойства-связи (`removed[]` канона 068a4bca):
+ *  одна запись на цель; `action` — фактическое действие с ребром. */
+export interface McpThoughtWriteLinkRemoved {
+  target_id: string;
+  link_id: string;
+  action: 'deleted' | 'trashed';
 }
 
 /** Один результат per-item: id свежезаписанной/переиспользованной мысли
@@ -657,16 +693,24 @@ export interface McpThoughtWriteItemResult {
   /** Chronicle entries appended in this batch. */
   chronicle?: Array<{ id: string; version: number }>;
   /**
-   * Per-key property value ids set in this batch. `id` — id строки
+   * Per-key property echo of this batch item. `id` — id строки
    * `property_values` для скалярного свойства; `null` для свойства-связи
    * (её значение — проекция рёбер, отдельной строки нет). Для свойства-связи
-   * `targets` несёт ИТОГОВЫЙ набор целей ребра — по нему агент видит, что
-   * запись состоялась, не перечитывая карточку (ошибка 5a50f906: раньше для
-   * свойства-связи отдавалась пустая строка; ошибка 17cc0d54: `id: null` без
-   * целей бесполезен). `link_ids` — id рёбер, СОЗДАННЫХ этой записью
-   * (ошибка 1b719d76: по ним публикуется `link.created`).
+   * `targets` несёт ИТОГОВЫЙ живой набор целей после записи (порядок — по
+   * id), `added[]` — исход для каждой упомянутой цели (канон `068a4bca`:
+   * `created` — ребро физически создано, `restored` — поднято из корзины,
+   * оба `false` — живое ребро уже было), `removed[]` — снятые этой записью
+   * цели с фактическим `action`. По `added[]` публикуется `link.created`.
    */
-  properties?: Record<string, { id: string | null; targets?: string[]; link_ids?: string[] }>;
+  properties?: Record<
+    string,
+    {
+      id: string | null;
+      targets?: string[];
+      added?: McpThoughtWriteLinkAdded[];
+      removed?: McpThoughtWriteLinkRemoved[];
+    }
+  >;
   /** Link results: id + (if any) attached properties/comments. */
   links?: Array<{
     id: string;
@@ -680,7 +724,7 @@ export interface McpThoughtWriteItemResult {
   /**
    * Id рёбер, материализованных применением link-дефолтов типа при создании
    * мысли (ошибка 8655842b). Не путать с `links` (явные `links[]` запроса) и
-   * с `properties[].link_ids` (рёбра set-записи свойства). По ним публикуется
+   * с `properties[*].added[]` (запись свойства-связи). По ним публикуется
    * `link.created` — иначе создание мысли с непустым link-дефолтом ставило
    * рёбра «молча». Пусто/не задано — дефолтов-связей не было.
    */

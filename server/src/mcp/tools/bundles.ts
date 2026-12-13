@@ -139,6 +139,14 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
       comment: BundleCommentSchema.optional(),
       chronicle: z.array(WriteChronicleItemSchema).optional(),
       properties: z.record(z.string(), PropertyValueSchema).optional(),
+      // Явные блоки (требование a3daa59b, канон 068a4bca): снятие целей и
+      // замена набора — только по имени, без `side` и без чтения текущего
+      // набора. `properties_remove` и `properties_replace` по одному ключу
+      // взаимоисключающие (проверяет домен); `properties` вместе с
+      // `properties_replace` допустимы — «добавить эти цели и заменить
+      // остальной набор». Пустой массив remove — no-op, replace — очистка набора.
+      properties_remove: z.record(z.string(), z.array(z.string().min(1))).optional(),
+      properties_replace: z.record(z.string(), PropertyValueSchema).optional(),
       links: z.array(WriteLinkSpecSchema).optional(),
       attachments: z.array(WriteAttachmentSpecSchema).optional(),
     })
@@ -237,15 +245,24 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'several parents — an array). `on_duplicate`: ' +
         '`fail`/`reuse`/`update`. `properties` accepts ANY property from the catalogue, not only ' +
         'one bound to the type: the value is created as out-of-type (`outside_type: true` on read). ' +
-        '`properties` is SET semantics per key: the value replaces the whole target set of that key; ' +
-        'to add one target without reading the set, use `etn.properties.add` (idempotent). ' +
+        'For a link property `properties` is ADD: targets are added to the live set, standing edges ' +
+        'and their comments stay; an empty array is a no-op. To add one target without reading the ' +
+        'set, use `etn.properties.add` (idempotent). Removal/replacement are explicit blocks: ' +
+        '`properties_remove` (key → target ids) and `properties_replace` (key → value; `[]` clears). ' +
+        'A target in both `properties` and `properties_remove` of one key is `VALIDATION_ERROR` ' +
+        '(`details.target_id`); the two SET blocks of one key are exclusive; `properties` with ' +
+        '`properties_replace` adds those targets and replaces the rest. A `properties_replace` target ' +
+        'whose edge is in the basket is rejected with `reason: target-in-basket` (replace does not ' +
+        'restore; ADD does, reporting `restored: true`). The echo carries `targets`, `added[]` ' +
+        '(`{ target_id, link_id, comment_id, created, restored }`) and `removed[]` ' +
+        '(`{ target_id, link_id, action }`); `link.created` on `created || restored`. ' +
         'The `config.options` list is a recommendation, not a restriction: a value outside the list ' +
         'is accepted. ' +
         '`links[]` is a technical address for an edge\'s own comment/properties (`target_id` XOR ' +
         '`target_ref`), not the way to link thoughts. For a link property the key is the property name ' +
-        'shown on the card. If one symmetric name maps to both sides and both are live, the server ' +
-        'answers "both sides live — specify side": the batch `properties` map has no side field — ' +
-        'address the side with `etn.properties.add { side }`. ' +
+        'shown on the card. A symmetric property needs no side — a live mirror edge is a no-op; ' +
+        'a name collision of different properties is a `VALIDATION_ERROR` with ' +
+        '`details.field: "side"`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
         'an entry title is `chronicle[].title`. ' +
         'One write budget and one `audit_log` row per call; ' +
@@ -276,6 +293,12 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
             ...(item.comment === undefined ? {} : { comment: item.comment }),
             ...(item.chronicle === undefined ? {} : { chronicle: item.chronicle }),
             ...(item.properties === undefined ? {} : { properties: item.properties }),
+            ...(item.properties_remove === undefined
+              ? {}
+              : { properties_remove: item.properties_remove }),
+            ...(item.properties_replace === undefined
+              ? {}
+              : { properties_replace: item.properties_replace }),
             ...(item.links === undefined ? {} : { links: item.links }),
             ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
           })),

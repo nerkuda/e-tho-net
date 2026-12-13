@@ -3124,7 +3124,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           link: { direction: 'parent', target_thought_id: ctx.homeId },
         });
 
-        const written = toolJson<{ items: Array<{ properties?: Record<string, { id: string | null; targets?: string[]; link_ids?: string[] }> }> }>(
+        const written = toolJson<{ items: Array<{ properties?: Record<string, { id: string | null; targets?: string[]; added?: Array<{ target_id: string; link_id: string; created: boolean; restored: boolean }> }> }> }>(
           await handle.client.callTool({
             name: 'etn.thoughts.write',
             arguments: {
@@ -3141,7 +3141,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         );
         const echo = written.items[0]!.properties?.[linkKey];
         assert.deepEqual(echo?.targets, [target.id], `echo targets: ${JSON.stringify(echo)}`);
-        assert.equal(echo?.link_ids?.length, 1, `echo link_ids: ${JSON.stringify(echo)}`);
+        assert.equal(echo?.added?.length, 1, `echo added: ${JSON.stringify(echo)}`);
+        assert.equal(echo?.added?.[0]?.target_id, target.id);
+        assert.equal(echo?.added?.[0]?.created, true);
 
         const body = toolJson<McpChangesListResult>(
           await callOp(handle.client, 'changes.list', { network_id: ctx.networkId, since_seq: 0 }),
@@ -3152,7 +3154,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           `link.created must be published for the property-set edge: ${body.events.map((e) => e.type).join(',')}`,
         );
         const payload = createdLinks[createdLinks.length - 1]!.data as { link?: { id?: string } };
-        assert.equal(payload.link?.id, echo?.link_ids?.[0], 'event must carry the created link id');
+        assert.equal(payload.link?.id, echo?.added?.[0]?.link_id, 'event must carry the created link id');
       } finally {
         await handle.close();
       }

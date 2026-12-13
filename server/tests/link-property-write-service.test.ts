@@ -23,10 +23,12 @@ import {
   getLinkPropertyValues,
   getNetworkProperty,
   getPropertyValuesWithLinks,
+  linkWriteEchoOf,
   listNetworkProperties,
   removeLinkPropertyValue,
   setPropertyValue,
   updateNetworkProperty,
+  writePropertySet,
 } from '../src/domain/property-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createLink, getLink, updateLink } from '../src/domain/link-service.js';
@@ -469,7 +471,8 @@ describe(
         // Постановка значения поверх корзинного ребра той же тройки: не сырая
         // ошибка UNIQUE (029) и не дубль, а восстановление того же ребра.
         const again = addLinkPropertyValue(ndb, 'thought', a.id, 'зависит от', b.id, null, USER);
-        assert.equal(again.created, true);
+        assert.equal(again.created, false, 'восстановление — не создание');
+        assert.equal(again.restored, true);
         assert.equal(again.link_id, link_id, 'восстанавливается то же ребро');
         const link = getLink(ndb, link_id);
         assert.ok(link !== null && link.marked_for_deletion === false);
@@ -914,6 +917,385 @@ describe(
         const pairs = new Set(edges.map((e) => `${e.source_id}|${e.target_id}`));
         assert.ok(pairs.has(`${c.id}|${x.id}`), 'обратный ключ создал входящее ребро c→x');
         assert.ok(pairs.has(`${x.id}|${o.id}`), 'прямой ключ создал исходящее ребро x→o');
+      } finally {
+        ndb.close();
+      }
+    });
+  },
+);
+
+/** Набор для матрицы записи: типовое свойство-связь + владелец + четыре цели. */
+function seedWriteMatrix(ndb: NetworkDb): {
+  owner: ReturnType<typeof createThought>;
+  targets: ReturnType<typeof createThought>[];
+  linkTypeId: string;
+  key: string;
+  typeId: string;
+} {
+  const lt = createLinkType(
+    ndb,
+    { name_forward: 'матрица зависит от', name_reverse: 'матрица используется в' },
+    USER,
+  );
+  const tt = createThoughtType(ndb, { name: 'МатрицаЗаписи' }, USER);
+  const key = 'матрица зависит от';
+  createTypeProperty(
+    ndb,
+    'thought_type',
+    tt.id,
+    { key, value_type: 'link', config: { link_type_id: lt.id, direction: 'out' } },
+    USER,
+  );
+  const owner = createThought(ndb, { title: 'Владелец матрицы', type_id: tt.id }, USER);
+  const targets = ['M1', 'M2', 'M3', 'M4'].map((suffix) =>
+    createThought(ndb, { title: `Цель матрицы ${suffix}`, type_id: tt.id }, USER),
+  );
+  return { owner, targets, linkTypeId: lt.id, key, typeId: tt.id };
+}
+
+describe(
+  'матрица записи свойств-связей (cd67777c)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    /** Эхо записи по ключу: канон `targets`/`added[]`/`removed[]` обязателен. */
+    function echoOf(
+      result: ReturnType<typeof writePropertySet>,
+      key: string,
+    ): NonNullable<ReturnType<typeof linkWriteEchoOf>> {
+      const value = result.values[key];
+      assert.ok(value !== undefined, `нет значения по ключу ${key}`);
+      const echo = linkWriteEchoOf(value);
+      assert.ok(echo !== null, `нет канона эха по ключу ${key}`);
+      return echo;
+    }
+
+    it('create / no-op / restore / remove / replace / add+remove / add+replace / симметрия', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const s = seedWriteMatrix(ndb);
+        const [t1, t2, t3, t4] = s.targets.map((t) => t.id) as [string, string, string, string];
+
+        // create: новое ребро.
+        const created = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        assert.deepEqual(created.targets, [t1]);
+        assert.deepEqual(
+          created.added.map((a) => ({
+            target_id: a.target_id,
+            created: a.created,
+            restored: a.restored,
+          })),
+          [{ target_id: t1, created: true, restored: false }],
+        );
+        assert.deepEqual(created.removed, []);
+        const t1Link = created.added[0]!.link_id;
+        assert.notEqual(getLink(ndb, t1Link), null);
+
+        // no-op: живое ребро — запись есть, оба флага false, id тот же.
+        const noop = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        assert.deepEqual(
+          noop.added.map((a) => ({
+            target_id: a.target_id,
+            created: a.created,
+            restored: a.restored,
+          })),
+          [{ target_id: t1, created: false, restored: false }],
+        );
+        assert.equal(noop.added[0]!.link_id, t1Link);
+        assert.deepEqual(noop.removed, []);
+
+        // ADD не снимает прежние цели: ребро t1 остаётся живым.
+        const added2 = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t2 } }, USER),
+          s.key,
+        );
+        assert.deepEqual(added2.targets, [t1, t2].sort());
+        const t2Link = added2.added[0]!.link_id;
+        assert.equal(added2.added[0]!.created, true);
+        assert.equal(getLink(ndb, t1Link)?.marked_for_deletion, false);
+
+        // restore: корзинное ребро той же тройки поднимается, id не меняется.
+        updateLink(ndb, t1Link, { marked_for_deletion: true }, undefined, USER);
+        const restored = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        assert.deepEqual(
+          restored.added.map((a) => ({
+            target_id: a.target_id,
+            created: a.created,
+            restored: a.restored,
+          })),
+          [{ target_id: t1, created: false, restored: true }],
+        );
+        assert.equal(restored.added[0]!.link_id, t1Link);
+        assert.equal(getLink(ndb, t1Link)?.marked_for_deletion, false);
+
+        // remove: одна запись на цель, action — фактическое действие.
+        const removedT2 = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties_remove: { [s.key]: [t2] } }, USER),
+          s.key,
+        );
+        assert.deepEqual(removedT2.targets, [t1]);
+        assert.deepEqual(
+          removedT2.removed.map((r) => ({ target_id: r.target_id, action: r.action })),
+          [{ target_id: t2, action: 'deleted' }],
+        );
+        assert.equal(removedT2.removed[0]!.link_id, t2Link);
+        assert.equal(getLink(ndb, t2Link), null);
+
+        // replace: живой набор заменяется, снятая цель — в removed[].
+        const replaced = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties_replace: { [s.key]: [t3] } }, USER),
+          s.key,
+        );
+        assert.deepEqual(replaced.targets, [t3]);
+        assert.deepEqual(
+          replaced.removed.map((r) => ({ target_id: r.target_id, action: r.action })),
+          [{ target_id: t1, action: 'deleted' }],
+        );
+        assert.equal(replaced.removed[0]!.link_id, t1Link);
+        const t3Link = replaced.added[0]!.link_id;
+        assert.equal(replaced.added[0]!.created, true);
+
+        // add+remove одной цели — противоречие N5, состояние не меняется.
+        assert.throws(
+          () =>
+            writePropertySet(
+              ndb,
+              s.owner.id,
+              {
+                properties: { [s.key]: t3 },
+                properties_remove: { [s.key]: [t3] },
+              },
+              USER,
+            ),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { target_id?: string }).target_id === t3,
+        );
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', s.owner.id, s.linkTypeId, 'out').map(
+            (v) => v.target_id,
+          ),
+          [t3],
+          'состояние не изменилось',
+        );
+
+        // add+replace с повторной целью: цель жива, запись в added[] одна.
+        const addReplace = echoOf(
+          writePropertySet(
+            ndb,
+            s.owner.id,
+            {
+              properties: { [s.key]: t4 },
+              properties_replace: { [s.key]: [t3, t4] },
+            },
+            USER,
+          ),
+          s.key,
+        );
+        assert.deepEqual(addReplace.targets, [t3, t4].sort());
+        assert.deepEqual(
+          addReplace.added.map((a) => ({
+            target_id: a.target_id,
+            created: a.created,
+            restored: a.restored,
+          })),
+          [
+            { target_id: t4, created: true, restored: false },
+            { target_id: t3, created: false, restored: false },
+          ],
+        );
+
+        // replace и корзина: MCP-путь — явная ошибка до записи.
+        updateLink(ndb, t3Link, { marked_for_deletion: true }, undefined, USER);
+        assert.throws(
+          () =>
+            writePropertySet(
+              ndb,
+              s.owner.id,
+              { properties_replace: { [s.key]: [t3, t4] } },
+              USER,
+              undefined,
+              { rejectBasketTargets: true },
+            ),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { reason?: string }).reason === 'target-in-basket' &&
+            (err.details as { target_id?: string }).target_id === t3,
+        );
+        assert.equal(getLink(ndb, t3Link)?.marked_for_deletion, true);
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', s.owner.id, s.linkTypeId, 'out').map(
+            (v) => v.target_id,
+          ),
+          [t4],
+        );
+
+        // add+replace с целью в корзине: ADD восстанавливает её, replace не
+        // отвергает — запись по факту (restored: true), без ошибки.
+        const t4Link = addReplace.added.find((a) => a.target_id === t4)!.link_id;
+        updateLink(ndb, t4Link, { marked_for_deletion: true }, undefined, USER);
+        const addReplaceBasket = echoOf(
+          writePropertySet(
+            ndb,
+            s.owner.id,
+            {
+              properties: { [s.key]: t4 },
+              properties_replace: { [s.key]: [t4] },
+            },
+            USER,
+            undefined,
+            { rejectBasketTargets: true },
+          ),
+          s.key,
+        );
+        assert.deepEqual(
+          addReplaceBasket.added.map((a) => ({
+            target_id: a.target_id,
+            created: a.created,
+            restored: a.restored,
+          })),
+          [{ target_id: t4, created: false, restored: true }],
+        );
+        assert.deepEqual(addReplaceBasket.removed, []);
+        assert.equal(getLink(ndb, t4Link)?.marked_for_deletion, false);
+
+        // Симметричное свойство: одна цель, no-op по встречному ребру, снятие
+        // обоих встречных рёбер — одна запись removed[] с исходящим link_id.
+        const symLt = createLinkType(
+          ndb,
+          { name_forward: 'матрица см. также', name_reverse: 'матрица см. также' },
+          USER,
+        );
+        const symKey = 'матрица см. также';
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          s.typeId,
+          { key: symKey, value_type: 'link', config: { link_type_id: symLt.id, direction: 'out' } },
+          USER,
+        );
+        const symOwner = createThought(ndb, { title: 'Владелец симметрии', type_id: s.typeId }, USER);
+        const symTarget = createThought(ndb, { title: 'Цель симметрии', type_id: s.typeId }, USER);
+        const symCreated = echoOf(
+          writePropertySet(ndb, symOwner.id, { properties: { [symKey]: symTarget.id } }, USER),
+          symKey,
+        );
+        assert.deepEqual(symCreated.targets, [symTarget.id]);
+        const symLink = symCreated.added[0]!.link_id;
+        const symNoop = echoOf(
+          writePropertySet(ndb, symOwner.id, { properties: { [symKey]: symTarget.id } }, USER),
+          symKey,
+        );
+        assert.deepEqual(
+          symNoop.added.map((a) => ({ created: a.created, restored: a.restored })),
+          [{ created: false, restored: false }],
+        );
+        assert.equal(symNoop.added[0]!.link_id, symLink);
+        addLinkPropertyValue(ndb, 'thought', symOwner.id, symKey, symTarget.id, null, USER, 'target');
+        assert.equal(
+          getLinkPropertyValues(ndb, 'thought', symOwner.id, symLt.id, 'in').length,
+          1,
+          'встречное ребро создано техническим адресом стороны',
+        );
+        const symRemoved = echoOf(
+          writePropertySet(ndb, symOwner.id, { properties_remove: { [symKey]: [symTarget.id] } }, USER),
+          symKey,
+        );
+        assert.deepEqual(
+          symRemoved.removed.map((r) => ({ target_id: r.target_id, action: r.action })),
+          [{ target_id: symTarget.id, action: 'deleted' }],
+        );
+        assert.equal(symRemoved.removed[0]!.link_id, symLink, 'link_id — исходящее ребро владельца');
+        assert.deepEqual(getLinkPropertyValues(ndb, 'thought', symOwner.id, symLt.id, 'out'), []);
+        assert.deepEqual(getLinkPropertyValues(ndb, 'thought', symOwner.id, symLt.id, 'in'), []);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('N25: пустые массивы, дубли и предел 500 целей на ключ', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const s = seedWriteMatrix(ndb);
+        const [t1, t2] = s.targets.map((t) => t.id) as [string, string, string, string];
+        const first = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        const firstLink = first.added[0]!.link_id;
+        const updatedBefore = (
+          ndb.prepare('SELECT updated_at FROM thoughts_v WHERE id = ?').get(s.owner.id) as {
+            updated_at: string;
+          }
+        ).updated_at;
+
+        // Пустые блоки — no-op: состояние и владелец не меняются.
+        const noopAdd = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: [] } }, USER),
+          s.key,
+        );
+        assert.deepEqual(noopAdd.targets, [t1]);
+        assert.deepEqual(noopAdd.added, []);
+        assert.deepEqual(noopAdd.removed, []);
+        const noopRemove = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties_remove: { [s.key]: [] } }, USER),
+          s.key,
+        );
+        assert.deepEqual(noopRemove.targets, [t1]);
+        assert.deepEqual(noopRemove.added, []);
+        assert.deepEqual(noopRemove.removed, []);
+        const updatedAfter = (
+          ndb.prepare('SELECT updated_at FROM thoughts_v WHERE id = ?').get(s.owner.id) as {
+            updated_at: string;
+          }
+        ).updated_at;
+        assert.equal(updatedAfter, updatedBefore, 'пустые блоки не трогают владельца');
+
+        // Дубли не размножают added[] и рёбра.
+        const dedup = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: [t2, t2, t2] } }, USER),
+          s.key,
+        );
+        assert.equal(dedup.added.length, 1);
+        assert.equal(dedup.added[0]!.target_id, t2);
+        assert.deepEqual(dedup.targets, [t1, t2].sort());
+        assert.equal(getLink(ndb, firstLink)?.id, firstLink, 'прежнее ребро не снято');
+
+        // Пустой replace очищает набор.
+        const cleared = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties_replace: { [s.key]: [] } }, USER),
+          s.key,
+        );
+        assert.deepEqual(cleared.targets, []);
+        assert.equal(cleared.removed.length, 2);
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', s.owner.id, s.linkTypeId, 'out'),
+          [],
+        );
+
+        // Предел N25 проверяется до записи: 501 цель — VALIDATION_ERROR.
+        const tooMany = Array.from(
+          { length: 501 },
+          (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+        );
+        assert.throws(
+          () => writePropertySet(ndb, s.owner.id, { properties: { [s.key]: tooMany } }, USER),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { limit?: number }).limit === 500 &&
+            (err.details as { actual?: number }).actual === 501,
+        );
       } finally {
         ndb.close();
       }

@@ -1208,10 +1208,22 @@ describe(
             [sibling.id],
           );
 
-          // Обе стороны живы — без side 422.
-          const ambiguous = await add('см. также', hall.id);
-          assert.equal(ambiguous.isError, true, 'нужен side');
-          assert.match(toolText(ambiguous), /side/);
+          // Обе стороны живы — без side не ошибка: у симметричного свойства
+          // стороны нет (требование 876a59ac, ревизия 12.12.2026), а для новой
+          // цели ребро идёт от владельца.
+          const noSide = await add('см. также', hall.id);
+          assert.notEqual(noSide.isError, true, toolText(noSide));
+          const noSideJson = toolJson<{ created: boolean; restored: boolean }>(noSide);
+          assert.equal(noSideJson.created, true);
+          assert.equal(noSideJson.restored, false);
+
+          // Живое встречное ребро между парой — no-op без side: новое ребро не
+          // создаётся, ответ возвращает существующее (created/restored false).
+          const existing = await add('см. также', sibling.id);
+          assert.notEqual(existing.isError, true, toolText(existing));
+          const existingJson = toolJson<{ created: boolean; restored: boolean }>(existing);
+          assert.equal(existingJson.created, false);
+          assert.equal(existingJson.restored, false);
         } finally {
           await handle.close();
         }

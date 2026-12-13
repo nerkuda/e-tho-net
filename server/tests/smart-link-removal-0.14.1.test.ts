@@ -704,7 +704,10 @@ describe(
                 thoughts: [
                   {
                     thought_id: s.owner,
-                    properties: { [s.key]: targets },
+                    // Сужение набора — только явным `properties_replace`:
+                    // `properties` со значениями-связями работает как ADD
+                    // (задача cd67777c, ADR cebe580f).
+                    properties_replace: { [s.key]: targets },
                   },
                 ],
               },

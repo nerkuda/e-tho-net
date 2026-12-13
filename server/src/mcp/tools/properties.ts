@@ -42,10 +42,11 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         'filling the suitable property of the thought; the mirror property on the other thought fills ' +
         'automatically). For a symmetric link property both sides express the same relation — one edge, ' +
         'readable from either side. Accepts an optional `comment` explaining «why this link» and an ' +
-        'optional `side` (`source` | `target`) — a technical address required only when the server ' +
-        'answers "both sides live — specify side" (the thought already has live edges on both sides ' +
-        'of that property, so the side cannot be inferred); otherwise the side comes from the live ' +
-        'edges or the property definition. Returns { link_id, created }.',
+        'optional `side` (`source` | `target`) — a technical address required only when different ' +
+        'properties share a display name and the thought has live edges on both sides of that ' +
+        'property; a symmetric property needs no side, and a live mirror edge is a no-op. ' +
+        'An edge restored from the basket keeps its comment and ' +
+        'returns `restored: true`. Returns { link_id, created, restored }.',
       inputSchema: PropertiesAdd.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.properties.add'],
     },
@@ -66,7 +67,9 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
             rt.deps.auth.userId,
             args.side ?? null,
           );
-          const createdLink = result.created ? getLink(ndb, result.link_id) : null;
+          const createdLink = result.created || result.restored
+            ? getLink(ndb, result.link_id)
+            : null;
           return {
             result,
             ...(createdLink === null
@@ -88,6 +91,7 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         return {
           link_id: res.link_id,
           created: res.created,
+          restored: res.restored,
           request_id: String(extra.requestId),
           ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
         };

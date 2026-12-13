@@ -169,4 +169,21 @@ describe('guard: MCP — описания несут контрактные фо
       `etn.thoughts.write: вернулась формулировка «ref внутри блока thought»\n---\n${description}`,
     );
   });
+
+  it('etn.thoughts.write: ADD по умолчанию, эхо added[]/removed[] и target-in-basket (cd67777c)', async () => {
+    // Ревизия 12.12.2026 (ADR cebe580f): `properties` для свойства-связи —
+    // ADD, снятие/замена — только явными блоками; ответ обязан называть
+    // `added[]`/`removed[]`, а replace по корзинному ребру — `target-in-basket`.
+    const all = await toolDescriptions();
+    const description = descriptionOf(all, 'etn.thoughts.write');
+    assertMentions(description, 'etn.thoughts.write', [
+      'For a link property `properties` is ADD',
+      '`properties_remove`',
+      '`properties_replace`',
+      '`added[]`',
+      '`removed[]`',
+      '`reason: target-in-basket`',
+      '`restored: true`',
+    ]);
+  });
 });

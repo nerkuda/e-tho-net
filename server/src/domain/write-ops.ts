@@ -276,15 +276,17 @@ export function composeThoughtsWrite(
         }
       }
     }
-    // Рёбра, созданные set-записью свойства-связи в `properties`, — публикуем
-    // `link.created` так же, как для `links[]` и `etn.properties.add` (ошибка
+    // Рёбра, созданные/восстановленные записью свойства-связи в `properties`
+    // (канон `068a4bca`: `link.created` при `created || restored`), —
+    // публикуем так же, как для `links[]` и `etn.properties.add` (ошибка
     // 1b719d76): без этого подписчики и журнал `changes.list` не видели новых
-    // рёбер.
+    // рёбер. Живое ребро (оба флага false) записи не порождает.
     if (item.properties !== undefined) {
       for (const pv of Object.values(item.properties)) {
-        if (pv.link_ids === undefined) continue;
-        for (const linkId of pv.link_ids) {
-          const l = getLink(ndb, linkId);
+        if (pv.added === undefined) continue;
+        for (const added of pv.added) {
+          if (!added.created && !added.restored) continue;
+          const l = getLink(ndb, added.link_id);
           if (l !== null) {
             events.push({ type: 'link.created', data: { link: l } });
             activity.push({ kind: 'link', action: 'created', link: l });
@@ -548,6 +550,9 @@ export function thoughtsBatchNeedsMainThread(input: McpThoughtWriteParams): bool
   };
   for (const item of input.thoughts) {
     if (valuesAreAddress(item.properties)) return true;
+    // Явная замена значения (в т.ч. скаляра) тоже может нести кросс-сетевой
+    // адрес — батч обязан остаться в главном потоке (задача 7849008a).
+    if (valuesAreAddress(item.properties_replace)) return true;
     for (const link of item.links ?? []) {
       if (valuesAreAddress(link.properties)) return true;
     }

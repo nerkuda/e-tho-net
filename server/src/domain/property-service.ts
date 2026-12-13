@@ -1163,6 +1163,11 @@ function listLiveLinkTargets(
  * выставляем позицию. Иначе повторная установка значения поверх корзинного
  * ребра падала сырой ошибкой `UNIQUE constraint failed` (миграция 029 держит
  * тройку и за помеченными строками).
+ *
+ * Возвращает ФАКТ: `created` — строка физически вставлена этим вызовом,
+ * `restored` — корзинная строка той же тройки поднята (канон `068a4bca`:
+ * ровно один из флагов истинен у нового/восстановленного ребра, оба `false` —
+ * живое ребро уже было).
  */
 function insertLinkRow(
   ndb: NetworkDb,
@@ -1171,14 +1176,14 @@ function insertLinkRow(
   linkTypeId: string | null,
   position: number,
   actorUserId: string,
-): string {
+): { id: string; created: boolean; restored: boolean } {
   const twin = findLinkTripleRow(ndb, sourceId, targetId, linkTypeId);
   if (twin !== null) {
     if (twin.marked_for_deletion) {
-      restoreLinkRow(ndb, twin.id, actorUserId);
-      setLinkPosition(ndb, twin.id, position, actorUserId);
+      restoreLinkRow(ndb, twin.id, actorUserId, { position });
+      return { id: twin.id, created: false, restored: true };
     }
-    return twin.id;
+    return { id: twin.id, created: false, restored: false };
   }
   const id = randomUUID();
   const nowMs = Date.now();
@@ -1190,7 +1195,7 @@ function insertLinkRow(
        VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
     )
     .run(id, ndb.layerId, sourceId, targetId, linkTypeId, position, now, now, actorUserId, actorUserId, nowMs, nowMs);
-  return id;
+  return { id, created: true, restored: false };
 }
 
 /**
@@ -1218,6 +1223,421 @@ function attachLinkRemovals(value: PropertyValue, removals: readonly LinkRemoval
  */
 export function linkRemovalsOf(value: PropertyValue): LinkRemoval[] {
   return (value as PropertyValueWithRemovals)[LINK_REMOVALS] ?? [];
+}
+
+/** Предел N25: не более 500 целей на ключ за вызов (дедупликация — до счёта,
+ *  дубликаты не размножают `added[]`/`removed[]`). */
+export const LINK_PROPERTY_WRITE_MAX_TARGETS = 500;
+
+/** Исход записи одной цели свойства-связи — элемент `added[]` канона
+ *  `068a4bca`. Ровно один из `created`/`restored` истинен у нового ребра;
+ *  оба `false` — живое ребро уже было (no-op). */
+export interface LinkPropertyWriteAdded {
+  target_id: string;
+  link_id: string;
+  /** Постоянный комментарий ребра, если он есть; иначе `null`. */
+  comment_id: string | null;
+  created: boolean;
+  restored: boolean;
+}
+
+/** Снятая этой записью цель — элемент `removed[]` канона `068a4bca`.
+ *  Одна запись на цель даже у симметричной связи (два встречных ребра). */
+export interface LinkPropertyWriteRemoved {
+  target_id: string;
+  link_id: string;
+  action: LinkRemovalAction;
+}
+
+/** Внутренний канал эха записи свойства-связи: `targets`/`added[]`/`removed[]`
+ *  в форме канона `068a4bca`. Наружу через REST не проецируется (символ не
+ *  сериализуется в JSON); MCP-фасад батча читает его
+ *  {@link linkWriteEchoOf}. */
+export interface LinkPropertyWriteEcho {
+  targets: string[];
+  added: LinkPropertyWriteAdded[];
+  removed: LinkPropertyWriteRemoved[];
+}
+
+const LINK_WRITE_ECHO = Symbol('etn.linkWriteEcho');
+
+interface PropertyValueWithEcho extends PropertyValue {
+  [LINK_WRITE_ECHO]?: LinkPropertyWriteEcho;
+}
+
+/** Прикрепить к эху записи канон `added[]`/`removed[]` (внутренний канал). */
+function attachLinkWriteEcho(value: PropertyValue, echo: LinkPropertyWriteEcho): PropertyValue {
+  Object.defineProperty(value, LINK_WRITE_ECHO, { value: echo, enumerable: false });
+  return value;
+}
+
+/** Канон эха записи свойства-связи (только путь записи, не чтение). */
+export function linkWriteEchoOf(value: PropertyValue): LinkPropertyWriteEcho | null {
+  return (value as PropertyValueWithEcho)[LINK_WRITE_ECHO] ?? null;
+}
+
+/**
+ * Нормализовать список целей одного блока записи: строковые id, дедупликация
+ * с сохранением первого вхождения, резолв короткого id в полный, предел N25
+ * (500 уникальных целей на ключ за вызов). Проверка идёт ДО записи.
+ */
+function normalizeBlockTargets(
+  ndb: NetworkDb,
+  raw: PropertyValueValue | string[],
+  key: string,
+  block: 'properties' | 'properties_remove' | 'properties_replace',
+): string[] {
+  const ids = normalizeLinkTargets(ndb, raw, key);
+  if (ids.length > LINK_PROPERTY_WRITE_MAX_TARGETS) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `property "${key}" has more than ${LINK_PROPERTY_WRITE_MAX_TARGETS} targets in ${block}`,
+      { field: block, key, limit: LINK_PROPERTY_WRITE_MAX_TARGETS, actual: ids.length },
+    );
+  }
+  return ids;
+}
+
+/** Блоки записи свойств одного элемента батча (MCP `etn.thoughts.write`). */
+export interface PropertyWriteBlocks {
+  properties?: Record<string, PropertyValueValue>;
+  properties_remove?: Record<string, string[]>;
+  properties_replace?: Record<string, PropertyValueValue>;
+}
+
+/** Опции записи набора свойств: `rejectBasketTargets` — MCP-пути отвергают
+ *  `properties_replace` по цели, чьё ребро лежит в корзине (REST молча
+ *  пропускает, как прежде). */
+export interface PropertyWriteSetOptions {
+  rejectBasketTargets?: boolean;
+}
+
+/** Итог записи набора свойств: эхо по ключам и снятые рёбра (для событий). */
+export interface PropertyWriteSetResult {
+  values: Record<string, PropertyValue>;
+  link_removals: LinkRemoval[];
+}
+
+/**
+ * Записать набор свойств элемента батча в порядке канона `a3daa59b`:
+ * `properties` (ADD по умолчанию) → `properties_remove` → `properties_replace`.
+ *
+ * Семантика:
+ *   * свойство-связь: `properties` ДОБАВЛЯЕТ цели к живому набору, прежние
+ *     рёбра и комментарии сохраняются; пустой массив — no-op (требование
+ *     e094a3e9);
+ *   * корзинное ребро той же тройки add восстанавливает (`restored: true`,
+ *     требование f9155d35); replace корзину не восстанавливает — при
+ *     `rejectBasketTargets` это явная ошибка `reason: target-in-basket`
+ *     (ревизия 12.12.2026), иначе тихий пропуск (REST);
+ *   * `properties_remove` снимает перечисленные цели, `properties_replace`
+ *     заменяет остальной живой набор; вместе с `properties` по одному ключу
+ *     replace заменяет лишь ОСТАТОК (цели add остаются живыми);
+ *   * `properties_remove` + `properties_replace` по одному ключу — ошибка
+ *     (взаимоисключающие намерения); цель одновременно в `properties` и
+ *     `properties_remove` — ошибка N5 (`details.target_id`);
+ *   * скаляры заменяются, как прежде (SET).
+ */
+export function writePropertySet(
+  ndb: NetworkDb,
+  ownerId: string,
+  blocks: PropertyWriteBlocks,
+  actorUserId: string,
+  crossNetworkAccess?: CrossNetworkAccessContext,
+  options: PropertyWriteSetOptions = {},
+): PropertyWriteSetResult {
+  return ndb.transaction(() => {
+    const addMap = blocks.properties ?? {};
+    const removeMap = blocks.properties_remove ?? {};
+    const replaceMap = blocks.properties_replace ?? {};
+    const keys = [
+      ...new Set([...Object.keys(addMap), ...Object.keys(removeMap), ...Object.keys(replaceMap)]),
+    ];
+    const values: Record<string, PropertyValue> = {};
+    const linkRemovals: LinkRemoval[] = [];
+    let ownerTouched = false;
+
+    for (const key of keys) {
+      const hasAdd = Object.prototype.hasOwnProperty.call(addMap, key);
+      const hasRemove = Object.prototype.hasOwnProperty.call(removeMap, key);
+      const hasReplace = Object.prototype.hasOwnProperty.call(replaceMap, key);
+      const prop = resolveDefinition(ndb, 'thought', ownerId, key, null, {
+        allowAmbiguousLink: true,
+      });
+      if (prop === null) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}" is not in the network registry — create it explicitly (ontology.write)`,
+          { owner_type: 'thought', owner_id: ownerId, key },
+        );
+      }
+      if (prop.value_type !== 'link') {
+        if (hasRemove) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `property "${key}" is not a link property: properties_remove applies to link properties only`,
+            { fields: [key], key },
+          );
+        }
+        // Скаляр: `properties_replace` — явная запись значения, иначе прежняя
+        // SET-запись из `properties`. Оба блока сразу не конфликтуют: replace
+        // задаёт итоговое значение (add для скаляра — тоже SET).
+        const value = hasReplace ? replaceMap[key]! : addMap[key]!;
+        values[key] = setPropertyValueForProperty(
+          ndb,
+          'thought',
+          ownerId,
+          prop,
+          value,
+          { key },
+          actorUserId,
+          prop.direction,
+          crossNetworkAccess,
+        );
+        continue;
+      }
+
+      if (hasRemove && hasReplace) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}": properties_remove and properties_replace are mutually exclusive`,
+          { fields: [key], key },
+        );
+      }
+      const addTargets = hasAdd
+        ? normalizeBlockTargets(ndb, addMap[key]!, key, 'properties')
+        : [];
+      const removeTargets = hasRemove
+        ? normalizeBlockTargets(ndb, removeMap[key]!, key, 'properties_remove')
+        : [];
+      const replaceTargets = hasReplace
+        ? normalizeBlockTargets(ndb, replaceMap[key]!, key, 'properties_replace')
+        : [];
+
+      // N5: цель не может одновременно добавляться и сниматься (ревизия
+      // 12.12.2026). Остальные пересечения разрешены: add+replace — «добавить
+      // эти цели и заменить остальной набор».
+      const addSet = new Set(addTargets);
+      const conflict = removeTargets.find((targetId) => addSet.has(targetId));
+      if (conflict !== undefined) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}": target ${conflict} cannot be added and removed in the same call`,
+          { fields: [key], key, target_id: conflict },
+        );
+      }
+      // N25: предел — на ключ за вызов, поэтому объединение блоков (повторная
+      // цель add+replace считается один раз). Проверка до записи.
+      const uniqueTargetCount = new Set([...addTargets, ...removeTargets, ...replaceTargets]).size;
+      if (uniqueTargetCount > LINK_PROPERTY_WRITE_MAX_TARGETS) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          `property "${key}" has more than ${LINK_PROPERTY_WRITE_MAX_TARGETS} targets in the write blocks`,
+          {
+            fields: [key],
+            key,
+            limit: LINK_PROPERTY_WRITE_MAX_TARGETS,
+            actual: uniqueTargetCount,
+          },
+        );
+      }
+      // Существование целей и самосвязь — до первой записи (состояние сети
+      // при отказе не меняется). Remove несуществующей цели — no-op, как и
+      // отсутствующее ребро.
+      for (const targetId of [...addTargets, ...replaceTargets]) {
+        assertLinkTargetExists(ndb, prop, targetId);
+        if (targetId === ownerId) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `property "${prop.name}" cannot link a thought to itself`,
+            {
+              key: prop.name,
+              ref: targetId,
+              field: 'value',
+              reason: PROPERTY_SIDE_ERROR_REASON.selfLink,
+            },
+          );
+        }
+      }
+
+      const direction = resolveWriteDirection(ndb, ownerId, prop, prop.direction);
+      const directions = resolveLinkWriteDirections(ndb, prop, direction, true);
+      const live = listLiveTargetEdges(ndb, ownerId, prop, directions);
+
+      // Replace и корзина (ревизия 12.12.2026): цель, чьё ребро той же тройки
+      // лежит в корзине, — явная ошибка на MCP-пути, а не тихий пропуск и не
+      // восстановление. Цель, перечисленная ещё и в `properties`, исключена:
+      // её восстанавливает ADD, и матрица канона требует запись по факту
+      // (`restored: true`), а не ошибку. Проверка до записи — состояние не
+      // меняется.
+      if (hasReplace && options.rejectBasketTargets === true) {
+        for (const targetId of replaceTargets) {
+          if (addSet.has(targetId)) continue;
+          if (live.has(targetId)) continue;
+          if (findTrashedTwin(ndb, ownerId, prop, targetId, directions) !== null) {
+            throw new EtnError(
+              'VALIDATION_ERROR',
+              `property "${prop.name}": target ${targetId} is in the basket — properties_replace ` +
+                'does not restore it; restore the edge explicitly or remove the target from the set',
+              { key: prop.name, target_id: targetId, reason: 'target-in-basket' },
+            );
+          }
+        }
+      }
+
+      const added: LinkPropertyWriteAdded[] = [];
+      const removed: LinkPropertyWriteRemoved[] = [];
+      const keyRemovals: LinkRemoval[] = [];
+      let changed = false;
+
+      // ADD: живое ребро — no-op с записью в `added[]` (оба флага false);
+      // корзинное — восстановление; иначе создание.
+      for (const targetId of addTargets) {
+        const write = addLinkPropertyTarget(
+          ndb,
+          ownerId,
+          prop,
+          targetId,
+          null,
+          actorUserId,
+          [],
+          prop.direction,
+          true,
+        );
+        added.push({
+          target_id: targetId,
+          link_id: write.linkId,
+          comment_id: permanentLinkCommentId(ndb, write.linkId),
+          created: write.created,
+          restored: write.restored,
+        });
+        if (write.created || write.restored) changed = true;
+      }
+
+      // REMOVE: одна запись `removed[]` на цель; у симметричной связи два
+      // встречных ребра дают одну запись (`link_id` — исходящее, иначе входящее).
+      for (const targetId of removeTargets) {
+        const outcome = removeLinkPropertyTarget(
+          ndb,
+          ownerId,
+          prop,
+          targetId,
+          actorUserId,
+          prop.direction,
+          true,
+        );
+        if (outcome.removals.length === 0) continue;
+        keyRemovals.push(...outcome.removals);
+        removed.push({
+          target_id: targetId,
+          link_id: outcome.link_id!,
+          action: outcome.action!,
+        });
+        changed = true;
+      }
+
+      // REPLACE (SET): живой набор заменяется; цели add остаются живыми
+      // («добавить эти цели и заменить остальной набор»).
+      if (hasReplace) {
+        const wanted = new Set([...addTargets, ...replaceTargets]);
+        const afterAdd = listLiveTargetEdges(ndb, ownerId, prop, directions);
+        for (const targetId of afterAdd.keys()) {
+          if (wanted.has(targetId)) continue;
+          const outcome = removeLinkPropertyTarget(
+            ndb,
+            ownerId,
+            prop,
+            targetId,
+            actorUserId,
+            prop.direction,
+            true,
+          );
+          if (outcome.removals.length === 0) continue;
+          keyRemovals.push(...outcome.removals);
+          removed.push({
+            target_id: targetId,
+            link_id: outcome.link_id!,
+            action: outcome.action!,
+          });
+          changed = true;
+        }
+        for (const targetId of replaceTargets) {
+          // Повторная цель из `properties` уже получила запись по факту
+          // (created/restored), повторно её не дублируем.
+          if (addSet.has(targetId)) continue;
+          const liveNow = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
+          if (liveNow !== undefined) {
+            added.push({
+              target_id: targetId,
+              link_id: liveNow.link_id,
+              comment_id: permanentLinkCommentId(ndb, liveNow.link_id),
+              created: false,
+              restored: false,
+            });
+            continue;
+          }
+          // Корзинное ребро: MCP отвергает выше, REST молча пропускает —
+          // replace корзину не восстанавливает и не удаляет.
+          if (findTrashedTwin(ndb, ownerId, prop, targetId, directions) !== null) continue;
+          const write = addLinkPropertyTarget(
+            ndb,
+            ownerId,
+            prop,
+            targetId,
+            null,
+            actorUserId,
+            [],
+            prop.direction,
+            true,
+          );
+          added.push({
+            target_id: targetId,
+            link_id: write.linkId,
+            comment_id: permanentLinkCommentId(ndb, write.linkId),
+            created: write.created,
+            restored: write.restored,
+          });
+          if (write.created || write.restored) changed = true;
+        }
+      }
+
+      const finalLive = listLiveTargetEdges(ndb, ownerId, prop, directions);
+      const targets = [...finalLive.keys()].sort();
+      const nowMs = Date.now();
+      const result: PropertyValue = {
+        id: null,
+        owner_type: 'thought',
+        owner_id: ownerId,
+        property_id: prop.id,
+        outside_type: false,
+        property_name: prop.name,
+        value_type: 'link',
+        value: targets.length === 0 ? null : targets.length === 1 ? (targets[0] ?? null) : targets,
+        // Внутренний канал фасада: `link.created` публикуется при
+        // `created || restored` (канон 068a4bca).
+        link_ids: added
+          .filter((item) => item.created || item.restored)
+          .map((item) => item.link_id),
+        updated_at: new Date(nowMs).toISOString(),
+        created_by: actorUserId,
+        updated_by: actorUserId,
+        created_at_ms: nowMs,
+        updated_at_ms: nowMs,
+      };
+      // `outside_type` — фактический признак привязки свойства к типу
+      // владельца (как у set-пути), не константа.
+      const attached = attachedPropertyIds(ndb, 'thought', ownerId);
+      result.outside_type = !attached.has(prop.id);
+      attachLinkRemovals(result, keyRemovals);
+      attachLinkWriteEcho(result, { targets, added, removed });
+      values[key] = result;
+      linkRemovals.push(...keyRemovals);
+      if (changed) ownerTouched = true;
+    }
+
+    if (ownerTouched) touchOwner(ndb, 'thought', ownerId, actorUserId);
+    return { values, link_removals: linkRemovals };
+  });
 }
 
 /** Позиция нового ребра в списке детей источника (структурное: в конец). */
@@ -1337,7 +1757,7 @@ function setLinkPropertyTargets(
     // `insertLinkRow` может восстановить корзинное ребро той же тройки — для
     // наблюдателя оно так же становится живым, поэтому идёт в `created`
     // (та же семантика, что у `etn.properties.add`: `created = no live edge`).
-    createdLinkIds.push(insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId));
+    createdLinkIds.push(insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId).id);
     result.push(targetId);
   });
   return { targets: result, createdLinkIds, removals };
@@ -1389,7 +1809,7 @@ export function setLinkPropertySourcesForTarget(
         result.push(sourceId);
         continue;
       }
-      createdLinkIds.push(insertLinkRow(ndb, sourceId, ownerId, linkTypeId, 0, actorUserId));
+      createdLinkIds.push(insertLinkRow(ndb, sourceId, ownerId, linkTypeId, 0, actorUserId).id);
       result.push(sourceId);
     }
     return { targets: result, createdLinkIds, removals };
@@ -1436,10 +1856,83 @@ function upsertLinkComment(
   createComment(ndb, 'link', linkId, { kind: 'permanent', title: null, body_md: comment }, actorUserId);
 }
 
-/** Итог добавления одной цели: `created` — живого ребра не было до записи. */
+/** Итог добавления одной цели: `created` — ребро физически создано,
+ *  `restored` — поднято из корзины, оба `false` — живое ребро уже было. */
 interface LinkTargetWrite {
   linkId: string;
   created: boolean;
+  restored: boolean;
+}
+
+/** Симметричный тип связи (`name_forward == name_reverse`): обе стороны
+ *  выражают одно отношение, стороны у значения нет (требование 876a59ac). */
+function isSymmetricLinkType(ndb: NetworkDb, linkTypeId: string | null): boolean {
+  if (linkTypeId === null) return false;
+  const lt = getLinkType(ndb, linkTypeId);
+  return lt !== null && typeNameKey(lt.name_forward) === typeNameKey(lt.name_reverse);
+}
+
+/**
+ * Направления, по которым живёт значение свойства-связи у владельца. Для
+ * симметричного типа — обе стороны (одна связь читается с любой стороны);
+ * иначе — единственное направление записи. `symmetric: false` оставляет одну
+ * сторону даже у симметричного типа — так `etn.properties.add` с явным `side`
+ * адресует сторону, пока `side` остаётся техническим адресом (его сужение —
+ * задача 74e94948).
+ */
+function resolveLinkWriteDirections(
+  ndb: NetworkDb,
+  prop: PropertyLike,
+  direction: LinkPropertyDirection | null,
+  symmetric: boolean,
+): LinkPropertyDirection[] {
+  if (symmetric && isSymmetricLinkType(ndb, linkPropertyLinkTypeId(prop.config ?? null))) {
+    return ['out', 'in'];
+  }
+  return [direction ?? 'out'];
+}
+
+/** Живые рёбра цели по проверяемым направлениям: `link_id` — исходящее ребро
+ *  владельца, если оно есть, иначе входящее (канон 068a4bca). */
+function listLiveTargetEdges(
+  ndb: NetworkDb,
+  ownerId: string,
+  prop: PropertyLike,
+  directions: readonly LinkPropertyDirection[],
+): Map<string, { link_id: string; out: boolean }> {
+  const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
+  const out = new Map<string, { link_id: string; out: boolean }>();
+  for (const direction of directions) {
+    for (const [targetId, row] of listLiveLinkTargets(ndb, ownerId, linkTypeId, direction)) {
+      const previous = out.get(targetId);
+      if (previous === undefined || (!previous.out && direction === 'out')) {
+        out.set(targetId, { link_id: row.id, out: direction === 'out' });
+      }
+    }
+  }
+  return out;
+}
+
+/** Корзинное ребро той же тройки в одном из направлений (или `null`). */
+function findTrashedTwin(
+  ndb: NetworkDb,
+  ownerId: string,
+  prop: PropertyLike,
+  targetId: string,
+  directions: readonly LinkPropertyDirection[],
+): string | null {
+  const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
+  for (const direction of directions) {
+    const [src, dst] = linkEndpoints(ownerId, direction, targetId);
+    const twin = findLinkTripleRow(ndb, src, dst, linkTypeId);
+    if (twin !== null && twin.marked_for_deletion) return twin.id;
+  }
+  return null;
+}
+
+/** Id постоянного комментария ребра (иначе `null`) — `added[].comment_id`. */
+function permanentLinkCommentId(ndb: NetworkDb, linkId: string): string | null {
+  return getPermanentComment(ndb, 'link', linkId)?.id ?? null;
 }
 
 /**
@@ -1447,8 +1940,13 @@ interface LinkTargetWrite {
  * (живое ребро уже есть — no-op), принимает необязательный комментарий.
  * Один вызов, без чтения текущего набора.
  *
+ * Корзинное ребро той же тройки восстанавливается с сохранением комментария,
+ * вложений и свойств (требование f9155d35) и помечается фактом `restored`.
+ * Для симметричного свойства живое встречное ребро — тоже no-op с возвратом
+ * существующего `link_id` (требование 876a59ac).
+ *
  * Единственное чтение живых рёбер и привязки владельца — здесь: вызывающий
- * ({@link addLinkPropertyValue}) берёт `created`/направление из результата и не
+ * ({@link addLinkPropertyValue}) берёт `created`/`restored` из результата и не
  * повторяет `listLiveLinkTargets`/`resolveOwnerBindingSide` (аудит 12.12.2026).
  */
 function addLinkPropertyTarget(
@@ -1460,6 +1958,7 @@ function addLinkPropertyTarget(
   actorUserId: string,
   warnings: MutationWarning[],
   nameDirection: LinkPropertyDirection | null = null,
+  symmetric = false,
 ): LinkTargetWrite {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
@@ -1468,10 +1967,10 @@ function addLinkPropertyTarget(
   // проверяется (ревизия 11.12.2026, ошибка 55853d6e): набор привязок —
   // подсказка пикера GUI; проверяется только существование цели.
   const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
+  const directions = resolveLinkWriteDirections(ndb, prop, direction, symmetric);
 
   assertLinkTargetExists(ndb, prop, targetId);
-  const [src, dst] = linkEndpoints(ownerId, direction, targetId);
-  if (src === dst) {
+  if (ownerId === targetId) {
     // Конкретная причина для отчёта массового изменения значений (ошибка
     // 884919f6): клиент переводит `reason` в пользовательский текст, а не
     // подставляет общий «проверьте введённые данные».
@@ -1486,16 +1985,29 @@ function addLinkPropertyTarget(
       },
     );
   }
-  const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
+  const existing = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
   if (existing !== undefined) {
-    if (comment !== null) upsertLinkComment(ndb, existing.id, comment, actorUserId, warnings);
-    return { linkId: existing.id, created: false };
+    if (comment !== null) upsertLinkComment(ndb, existing.link_id, comment, actorUserId, warnings);
+    return { linkId: existing.link_id, created: false, restored: false };
+  }
+  const trashed = findTrashedTwin(ndb, ownerId, prop, targetId, directions);
+  if (trashed !== null) {
+    // Restore keeps the edge's permanent comment, attachments and properties.
+    restoreLinkRow(
+      ndb,
+      trashed,
+      actorUserId,
+      structural ? { position: nextStructuralPosition(ndb, direction === 'out' ? ownerId : targetId) } : {},
+    );
+    if (comment !== null) upsertLinkComment(ndb, trashed, comment, actorUserId, warnings);
+    return { linkId: trashed, created: false, restored: true };
   }
   // Структурное свойство: новое ребро — в конец списка детей источника.
+  const [src, dst] = linkEndpoints(ownerId, direction, targetId);
   const position = structural ? nextStructuralPosition(ndb, src) : 0;
-  const id = insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId);
-  if (comment !== null) upsertLinkComment(ndb, id, comment, actorUserId, warnings);
-  return { linkId: id, created: true };
+  const inserted = insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId);
+  if (comment !== null) upsertLinkComment(ndb, inserted.id, comment, actorUserId, warnings);
+  return { linkId: inserted.id, created: inserted.created, restored: inserted.restored };
 }
 
 /**
@@ -1503,6 +2015,10 @@ function addLinkPropertyTarget(
  * единое умное удаление (ADR a967d865 — основа физически, слой по
  * происхождению ребра; живой дубль тройки снимается целиком, ошибка
  * 374c9776). Отсутствующее/уже помеченное ребро — no-op (пустой список).
+ *
+ * Для симметричного свойства снимаются ОБА встречных ребра между парой
+ * (требование 876a59ac); запись `removed[]` одна — `link_id` исходящего ребра
+ * владельца, если оно было, иначе входящего.
  */
 function removeLinkPropertyTarget(
   ndb: NetworkDb,
@@ -1511,15 +2027,23 @@ function removeLinkPropertyTarget(
   targetId: string,
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-): LinkRemoval[] {
-  const cfg = prop.config ?? {};
-  const linkTypeId = linkPropertyLinkTypeId(cfg);
+  symmetric = false,
+): { removals: LinkRemoval[]; link_id: string | null; action: LinkRemovalAction | null } {
+  const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
   // Направление — та же единая точка, что у `set`/`add` (`resolveWriteDirection`):
   // display-имя/`side` (748b80fd), иначе сторона привязки владельца (c67676f3).
   const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
-  const existing = listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).get(targetId);
-  if (existing === undefined) return [];
-  return removeLinkTargets(ndb, existing.id, actorUserId);
+  const directions = resolveLinkWriteDirections(ndb, prop, direction, symmetric).sort((a, b) =>
+    a === 'out' ? -1 : b === 'out' ? 1 : 0,
+  );
+  const removals: LinkRemoval[] = [];
+  for (const d of directions) {
+    const live = listLiveLinkTargets(ndb, ownerId, linkTypeId, d).get(targetId);
+    if (live === undefined) continue;
+    removals.push(...removeLinkTargets(ndb, live.id, actorUserId));
+  }
+  const primary = removals[0] ?? null;
+  return { removals, link_id: primary?.link_id ?? null, action: primary?.action ?? null };
 }
 
 // ===========================================================================
@@ -5612,7 +6136,7 @@ export function addLinkPropertyValue(
   comment: string | null,
   actorUserId: string,
   side: LinkPropertySide | null = null,
-): { link_id: string; created: boolean; warnings: MutationWarning[] } {
+): { link_id: string; created: boolean; restored: boolean; warnings: MutationWarning[] } {
   if (ownerType !== 'thought') {
     throw new EtnError('VALIDATION_ERROR', "link properties are filled on thoughts only", {
       owner_type: ownerType,
@@ -5620,7 +6144,11 @@ export function addLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
-    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side);
+    // Без `side` симметричное имя неоднозначно по стороне, но сторона значению
+    // и не нужна: одна связь читается с любой стороны (требование 876a59ac).
+    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
+      allowAmbiguousLink: side === null,
+    });
     if (!prop || prop.value_type !== 'link') {
       if (prop === null) {
         throw new EtnError(
@@ -5648,9 +6176,15 @@ export function addLinkPropertyValue(
       actorUserId,
       warnings,
       prop.direction,
+      side === null,
     );
     touchOwner(ndb, ownerType, ownerId, actorUserId);
-    return { link_id: written.linkId, created: written.created, warnings };
+    return {
+      link_id: written.linkId,
+      created: written.created,
+      restored: written.restored,
+      warnings,
+    };
   });
 }
 
@@ -5712,7 +6246,7 @@ export function removeLinkPropertyValue(
     // Короткий id цели → полный (ошибка 68802297): иначе живое ребро по
     // усечённому id не находится и `remove` молча ничего не делает.
     targetId = resolveTargetThoughtId(ndb, targetId);
-    const linkTypeId = linkPropertyLinkTypeId(prop.config);
+    const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
     let direction: LinkPropertyDirection | null = prop.direction;
     if (direction === null) {
       // Имя неоднозначно (обе стороны живы) и side не задан: направление
@@ -5731,7 +6265,7 @@ export function removeLinkPropertyValue(
       }
       direction = outLive ? 'out' : 'in';
     }
-    const removals = removeLinkPropertyTarget(
+    const outcome = removeLinkPropertyTarget(
       ndb,
       ownerId,
       prop,
@@ -5739,13 +6273,12 @@ export function removeLinkPropertyValue(
       actorUserId,
       direction,
     );
-    if (removals.length > 0) touchOwner(ndb, ownerType, ownerId, actorUserId);
-    const primary = removals[0] ?? null;
+    if (outcome.removals.length > 0) touchOwner(ndb, ownerType, ownerId, actorUserId);
     return {
-      link_id: primary?.link_id ?? null,
-      action: primary?.action ?? null,
-      link: primary?.link ?? null,
-      removals,
+      link_id: outcome.link_id,
+      action: outcome.action,
+      link: outcome.removals[0]?.link ?? null,
+      removals: outcome.removals,
     };
   });
 }
