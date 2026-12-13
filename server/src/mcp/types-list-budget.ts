@@ -55,14 +55,26 @@ export interface TypesListBudgetPayload {
 }
 
 /** Options accepted by {@link shrinkTypesListToBudget}. */
-export interface TypesListBudgetOptions {
-  /** Hard cap on the JSON-encoded response size (characters). */
+export interface TypesListBudgetOptions<
+  T extends TypesListBudgetPayload = TypesListBudgetPayload,
+> {
+  /** Hard cap on the measured response size (characters by default). */
   max_chars: number;
   /**
    * Override the per-description floor used in the first shrink step.
    * Defaults to {@link TYPES_LIST_BUDGET_PREVIEW_CHARS}.
    */
   preview_chars?: number;
+  /**
+   * How to measure the payload. Defaults to the compact `JSON.stringify`
+   * length — the legacy catalogue semantics (`max_chars` counts the payload
+   * before `meta` and pretty-printing).
+   *
+   * `scope: "properties"` passes its own measure (0.17.2, проверка
+   * `cec11411`): the cap applies to the FINAL MCP text — pretty JSON,
+   * including `meta` — because that is what the client actually receives.
+   */
+  measure?: (payload: T) => number;
 }
 
 /** Result of {@link shrinkTypesListToBudget}. */
@@ -73,9 +85,9 @@ export interface TypesListBudgetResult<T> {
   truncated: boolean;
   /** Why the shrink ran; `null` when nothing was trimmed. */
   reason: McpTypesListTruncationReason | null;
-  /** JSON-encoded size before shrinking (for diagnostics / tests). */
+  /** Measured size before shrinking (for diagnostics / tests). */
   original_chars: number;
-  /** JSON-encoded size after shrinking (for diagnostics / tests). */
+  /** Measured size after shrinking (for diagnostics / tests). */
   final_chars: number;
 }
 
@@ -106,11 +118,15 @@ function shrinkEntryTexts(
  */
 export function shrinkTypesListToBudget<T extends TypesListBudgetPayload>(
   payload: T,
-  options: TypesListBudgetOptions,
+  options: TypesListBudgetOptions<T>,
 ): TypesListBudgetResult<T> {
   const previewChars = options.preview_chars ?? TYPES_LIST_BUDGET_PREVIEW_CHARS;
   const maxChars = options.max_chars;
-  const originalChars = JSON.stringify(payload).length;
+  // Default measure — compact JSON of the payload (legacy catalogue semantics).
+  // `properties` overrides it with the final MCP text incl. `meta` (0.17.2).
+  const measure = (): number =>
+    options.measure === undefined ? JSON.stringify(payload).length : options.measure(payload);
+  const originalChars = measure();
 
   if (originalChars <= maxChars) {
     return {
@@ -130,7 +146,7 @@ export function shrinkTypesListToBudget<T extends TypesListBudgetPayload>(
     for (const t of payload.link_types ?? []) shrinkEntryTexts(t, previewChars);
     for (const p of payload.properties ?? []) shrinkEntryTexts(p, previewChars);
   }
-  const afterPreviewChars = JSON.stringify(payload).length;
+  const afterPreviewChars = measure();
   if (afterPreviewChars <= maxChars) {
     return {
       payload,
@@ -154,7 +170,7 @@ export function shrinkTypesListToBudget<T extends TypesListBudgetPayload>(
   ): boolean => {
     if (arr === undefined || arr.length === 0) return false;
     arr.pop();
-    lastChars = JSON.stringify(payload).length;
+    lastChars = measure();
     return lastChars <= maxChars;
   };
 

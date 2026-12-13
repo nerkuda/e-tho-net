@@ -835,8 +835,24 @@ describe(
         );
         assert.deepEqual(
           linkPropertyPairNames(ndb, symmetric.config),
-          { name_forward: 'рядом', name_reverse: 'Рядом', symmetric: true },
-          'симметричность — по `name_key`, регистр не важен',
+          { name_forward: 'рядом', name_reverse: 'Рядом', symmetric: false },
+          'симметричность — строгое равенство имён: регистр значим (требование 8e9a7114)',
+        );
+
+        const strictSymmetric = createNetworkProperty(
+          ndb,
+          {
+            name: 'симметрично',
+            value_type: 'link',
+            name_forward: 'симметрично',
+            name_reverse: 'симметрично',
+          },
+          USER,
+        );
+        assert.deepEqual(
+          linkPropertyPairNames(ndb, strictSymmetric.config),
+          { name_forward: 'симметрично', name_reverse: 'симметрично', symmetric: true },
+          'одинаковые имена сторон — симметричное свойство',
         );
 
         const scalar = createNetworkProperty(ndb, { name: 'Число', value_type: 'number' }, USER);

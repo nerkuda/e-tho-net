@@ -14,7 +14,9 @@
  *     с `description` и `config`; `NOT_FOUND` и `VALIDATION_ERROR` с
  *     `details.candidates` при совпадении имени у разных свойств;
  *   * компактность: строки не несут `config`, служебных полей и описаний по
- *     умолчанию; витрина укладывается в 5 КБ на реалистичном наборе;
+ *     умолчанию; витрина полного реестра ETN (фикстура 45 строк реальной формы)
+ *     укладывается в 9216 Б фактического MCP-текста и 7168 Б компактного JSON
+ *     (критерий 6 сценария 400d0ab2 v3, проверка cec11411);
  *   * каталоги типов без `scope` работают как прежде.
  *
  * Пропускается, если нативный биндинг `better-sqlite3` недоступен.
@@ -27,7 +29,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import type { NetworkProperty } from '@etn/shared';
 
 import { openNetworkDb } from '../src/db/network-db.js';
-import { createNetworkProperty } from '../src/domain/property-service.js';
+import { createNetworkProperty, createTypeProperty } from '../src/domain/property-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import {
   buildMcpContext,
@@ -422,18 +424,24 @@ describe('MCP types.showcase: scope properties (1b8c9b7e)', { skip: !nativeAvail
       }
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const body = await list(handle.client, ctx.networkId, {
-          scope: 'properties',
-          compact: false,
-          max_chars: 1000,
+        const result = await handle.client.callTool({
+          name: 'etn.types.list',
+          arguments: { network_id: ctx.networkId, scope: 'properties', compact: false, max_chars: 1000 },
         });
+        assert.equal(result.isError, undefined, toolText(result));
+        const text = toolText(result);
+        const body = toolJson<PropertiesListBody>(result);
         assert.equal(body.meta?.max_chars, 1000);
         assert.equal(body.meta?.truncated, true, 'витрина не влезла в бюджет — обрезка');
         assert.equal(body.meta?.reason, 'max_chars_items');
-        assert.ok(
-          (body.meta?.final_chars ?? Number.POSITIVE_INFINITY) <= 1000,
-          `final_chars ${body.meta?.final_chars} должен уложиться в 1000`,
+        // Honest-семантика (проверка cec11411): потолок применяется к итоговому
+        // MCP-тексту (pretty JSON с `meta`), а не к компактному payload до него.
+        assert.equal(
+          body.meta?.final_chars,
+          text.length,
+          'final_chars — длина фактического MCP-текста с meta',
         );
+        assert.ok(text.length <= 1000, `MCP-текст ${text.length} симв. — больше 1000`);
         assert.ok(
           (body.meta?.properties_returned ?? 0) < (body.meta?.properties_total ?? 0),
           'часть строк выброшена',
@@ -447,36 +455,106 @@ describe('MCP types.showcase: scope properties (1b8c9b7e)', { skip: !nativeAvail
     }
   });
 
-  it('list: компактная витрина укладывается в 5 КБ (критерий 5 техпроекта)', async () => {
+  it('list: полный реестр 45 строк — 9216 Б MCP-текста / 7168 Б компактного JSON', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-      // Реалистичный набор: 8 свойств-связей и 20 скаляров + 2 структурных.
-      // Замер строки: скаляр ~90 Б, связь ~245 Б (кириллица — 2 байта/знак).
-      for (let i = 0; i < 8; i += 1) {
+      // Фикстура повторяет форму и длины живого реестра ETN (проверка cec11411,
+      // сценарий 400d0ab2 v3): 26 скалярных свойств, 17 свойств-связей
+      // (15 привязаны к типу, 2 — нет), 2 структурных «Родители»/«Потомки»
+      // засеяны миграцией. UUID, кириллические имена и самые длинные стороны
+      // пар реестра — в наборе.
+      const scalarNames = [
+        'Статус задачи разработки',
+        'Статус ошибки',
+        'Статус прочей задачи',
+        'Путь',
+        'Срок',
+        'Приоритет',
+        'Оценка',
+        'Автор',
+        'Редактор',
+        'Дата создания',
+        'Дата изменения',
+        'Заголовок',
+        'Наименование',
+        'Код',
+        'Значение',
+        'Единица измерения',
+        'Количество',
+        'Порядок',
+        'Условие',
+        'Решение',
+        'Причина',
+        'Источник',
+        'Ссылка',
+        'Адрес',
+        'Телефон',
+        'Электронная почта',
+      ];
+      for (const name of scalarNames) {
         createNetworkProperty(
           ndb,
+          { name, value_type: 'text', description: `Свойство реестра «${name}».` },
+          ctx.adminId,
+        );
+      }
+
+      const linkPairs: Array<{ forward: string; reverse: string; bound: boolean }> = [
+        { forward: 'зависит от', reverse: 'используется в', bound: true },
+        { forward: 'затрагивает', reverse: 'затронут', bound: true },
+        { forward: 'относится к подсистемам', reverse: 'охватывает элементы', bound: true },
+        { forward: 'запланировано в версию', reverse: 'включает работы', bound: true },
+        { forward: 'проверяет сценарии', reverse: 'проверяется в работах', bound: true },
+        { forward: 'наводит', reverse: 'наведено', bound: true },
+        { forward: 'применяется к', reverse: 'регулируется из', bound: true },
+        { forward: 'документирует', reverse: 'документируется в', bound: true },
+        { forward: 'взято из документа', reverse: 'разобрано на элементы', bound: true },
+        { forward: 'см. также', reverse: 'см. также', bound: true },
+        { forward: 'предшествует', reverse: 'следует за', bound: true },
+        { forward: 'уточняет', reverse: 'уточняется', bound: true },
+        { forward: 'ссылается на', reverse: 'упоминается в', bound: true },
+        { forward: 'включает', reverse: 'входит в', bound: true },
+        { forward: 'сопровождает', reverse: 'сопровождается', bound: true },
+        { forward: 'порождает', reverse: 'порождено', bound: false },
+        { forward: 'обсуждает', reverse: 'обсуждается в', bound: false },
+      ];
+      const boundProperties: NetworkProperty[] = [];
+      const unboundProperties: NetworkProperty[] = [];
+      for (const pair of linkPairs) {
+        const property = createNetworkProperty(
+          ndb,
           {
-            name: `Связь ${i}`,
+            name: pair.forward,
             value_type: 'link',
-            name_forward: `Связь ${i}`,
-            name_reverse: `Обратная связь ${i}`,
-            description: 'Описание свойства-связи.',
+            name_forward: pair.forward,
+            name_reverse: pair.reverse,
+            description: `Свойство-связь «${pair.forward}» / «${pair.reverse}».`,
           },
           ctx.adminId,
         );
+        (pair.bound ? boundProperties : unboundProperties).push(property);
       }
-      for (let i = 0; i < 20; i += 1) {
-        createNetworkProperty(
+      const boundType = createThoughtType(ndb, { name: 'Проверочный тип витрины' }, ctx.adminId);
+      for (const property of boundProperties) {
+        createTypeProperty(
           ndb,
-          {
-            name: `Поле ${i}`,
-            value_type: 'text',
-            description: 'Описание скалярного свойства.',
-          },
+          'thought_type',
+          boundType.id,
+          { key: property.name, value_type: 'link', config: property.config },
           ctx.adminId,
         );
       }
+      const boundCount = (
+        ndb
+          .prepare(
+            'SELECT COUNT(*) AS n FROM type_properties_v WHERE owner_type = ? AND owner_id = ?',
+          )
+          .get('thought_type', boundType.id) as { n: number }
+      ).n;
+      assert.equal(boundCount, 15, '15 свойств-связей привязаны к типу');
+      assert.equal(unboundProperties.length, 2, '2 свойства-связи без привязки к типам');
+
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
         const result = await handle.client.callTool({
@@ -484,10 +562,43 @@ describe('MCP types.showcase: scope properties (1b8c9b7e)', { skip: !nativeAvail
           arguments: { network_id: ctx.networkId, scope: 'properties' },
         });
         assert.equal(result.isError, undefined, toolText(result));
-        const bytes = Buffer.byteLength(toolText(result), 'utf8');
-        assert.ok(bytes <= 5120, `компактная витрина ${bytes} Б — больше 5 КБ`);
+        const text = toolText(result);
         const body = toolJson<PropertiesListBody>(result);
-        assert.equal(body.properties?.length, 30, '2 структурных + 28 посевов');
+        const rows = body.properties ?? [];
+        assert.equal(rows.length, 45, '26 скаляров + 17 связей + 2 структурных');
+
+        const structural = rows.filter(
+          (row) => row.name_forward === null && row.name_reverse === null,
+        );
+        assert.equal(structural.length, 2, 'структурные — без пары имён');
+        assert.deepEqual(
+          structural.map((row) => row.name).sort(),
+          ['Потомки', 'Родители'],
+        );
+        const links = rows.filter((row) => row.value_type === 'link' && row.name_forward !== null);
+        assert.equal(links.length, 17, '17 свойств-связей с парой имён');
+        assert.equal(rows.filter((row) => row.value_type !== 'link').length, 26, '26 скаляров');
+
+        const pairNames = new Set(
+          links.flatMap((row) => [row.name_forward ?? '', row.name_reverse ?? '']),
+        );
+        for (const name of [
+          'относится к подсистемам',
+          'запланировано в версию',
+          'включает работы',
+        ]) {
+          assert.ok(pairNames.has(name), `пара «${name}» есть в витрине`);
+        }
+
+        const mcpBytes = Buffer.byteLength(text, 'utf8');
+        const jsonBytes = Buffer.byteLength(JSON.stringify(body), 'utf8');
+        if (process.env.ETN_SHOWCASE_METRICS === '1') {
+          console.log(
+            `showcase fixture: rows=${rows.length} mcp=${mcpBytes}B/${text.length}ch json=${jsonBytes}B`,
+          );
+        }
+        assert.ok(mcpBytes <= 9216, `MCP-текст ${mcpBytes} Б — больше 9216 Б`);
+        assert.ok(jsonBytes <= 7168, `компактный JSON ${jsonBytes} Б — больше 7168 Б`);
       } finally {
         await handle.close();
       }

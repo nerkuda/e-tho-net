@@ -380,7 +380,7 @@ export interface McpPropertyListEntry {
   /** Пара имён свойства-связи; `null` — структурное свойство без типа связи. */
   name_forward?: string | null;
   name_reverse?: string | null;
-  /** `name_forward == name_reverse` (регистр не важен): свойство без стороны. */
+  /** Строго `name_forward === name_reverse` (требование 8e9a7114): свойство без стороны. */
   symmetric?: boolean;
   /** Полный текст описания реестра (`compact: false`), на привязках не подменяется. */
   description?: string | null;
@@ -476,10 +476,14 @@ export interface McpTypesListMeta {
   /** Echo of the `max_chars` budget that triggered shrinking; absent when the
    *  caller did not set `max_chars` and nothing was trimmed. */
   max_chars?: number;
-  /** JSON-encoded size of the (untrimmed, fully paginated) payload — present
-   *  whenever the shrinker ran, for diagnostics. */
+  /** Measured size of the (untrimmed, fully paginated) payload — present
+   *  whenever the shrinker ran, for diagnostics. Каталоги типов меряются
+   *  компактным JSON до `meta` (legacy); витрина свойств — итоговым MCP-текстом
+   *  (pretty JSON с `meta`, 0.17.2, проверка `cec11411`). */
   original_chars?: number;
-  /** JSON-encoded size of the final payload after shrinking. */
+  /** Размер итогового ответа после обрезки. Для `scope: "properties"` —
+   *  длина фактического MCP-текста (pretty JSON с `meta`); у каталогов типов —
+   *  прежняя семантика компактного JSON. */
   final_chars?: number;
 }
 
@@ -526,8 +530,14 @@ export interface McpTypesListResult {
  * эффективные свойства, `views[]`), но без `usage_count` — поддерева нет.
  * Совпадение в обоих каталогах при `scope: "all"` возвращается обоими (не
  * неоднозначность); `scope: "thoughts"`/`"links"` оставляет только свой ключ.
+ *
+ * `scope: "properties"` (0.17.2, задача 1b8c9b7e) отдаёт ОДНО свойство реестра
+ * плоской записью {@link McpPropertyEntry} — без обёртки каталогов.
  */
-export interface McpTypesGetResult {
+export type McpTypesGetResult = McpTypesGetCatalogueResult | McpPropertyEntry;
+
+/** Ветка `etn.types.get` для каталогов типов (`scope` ≠ `properties`). */
+export interface McpTypesGetCatalogueResult {
   thought_types?: McpThoughtTypeEntry[];
   link_types?: McpLinkTypeEntry[];
   /** Присутствует, когда в ответе есть тип мысли (см. `etn.types.list`). */

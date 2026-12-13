@@ -2111,7 +2111,7 @@ export function getNetworkPropertyByName(ndb: NetworkDb, name: string): NetworkP
 export interface LinkPropertyPairNames {
   name_forward: string;
   name_reverse: string;
-  /** `name_forward == name_reverse` (регистр не важен) — свойство без стороны. */
+  /** Строго `name_forward === name_reverse` (требование 8e9a7114) — свойство без стороны. */
   symmetric: boolean;
 }
 
@@ -2136,7 +2136,7 @@ export function linkPropertyPairNames(
   return {
     name_forward: lt.name_forward,
     name_reverse: lt.name_reverse,
-    symmetric: typeNameKey(lt.name_forward) === typeNameKey(lt.name_reverse),
+    symmetric: lt.name_forward === lt.name_reverse,
   };
 }
 

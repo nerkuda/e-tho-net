@@ -365,27 +365,20 @@ function buildPropertiesShowcase(
 
   const payload: McpTypesListResult = { properties: entries };
 
-  // `max_chars` — общий мягкий потолок каталога; в витрине свойств сжимаются
-  // описания и затем выбрасывается хвост (types-list-budget.ts).
-  let truncated = false;
-  let reason: McpTypesListTruncationReason | null = null;
-  let originalChars: number | undefined;
-  let finalChars: number | undefined;
-  if (args.max_chars !== undefined) {
-    const result = shrinkTypesListToBudget(
-      payload as unknown as TypesListBudgetPayload,
-      { max_chars: args.max_chars },
-    );
-    truncated = result.truncated;
-    reason = result.reason;
-    originalChars = result.original_chars;
-    finalChars = result.final_chars;
-  }
-
-  const delivered = payload.properties?.length ?? 0;
-  const hasMore = offset + delivered < filtered.length;
-  if (wantsTypesListMeta(args)) {
-    payload.meta = {
+  // `meta` строится одной функцией: при `max_chars` он входит в измеряемый
+  // текст, поэтому `properties_returned`/`has_more`/`next_offset` обязаны
+  // совпадать с текущим хвостом на каждом шаге обрезки (0.17.2, проверка
+  // cec11411).
+  const buildMeta = (
+    current: McpPropertyListEntry[],
+    truncated: boolean,
+    reason: McpTypesListTruncationReason | null,
+    originalChars: number | undefined,
+    finalChars: number | undefined,
+  ): McpTypesListMeta => {
+    const delivered = current.length;
+    const hasMore = offset + delivered < filtered.length;
+    return {
       truncated,
       reason,
       properties_total: filtered.length,
@@ -404,6 +397,78 @@ function buildPropertiesShowcase(
             final_chars: finalChars,
           }),
     } satisfies McpTypesListMeta;
+  };
+
+  // `max_chars` в витрине свойств — «honest»-бюджет ФАКТИЧЕСКОГО MCP-текста
+  // (0.17.2, проверка cec11411): `runTool` отдаёт payload как pretty-JSON,
+  // поэтому мерим `JSON.stringify(payload, null, 2)` ВМЕСТЕ с `meta` (он
+  // присутствует при `max_chars`). Числа `original_chars`/`final_chars` в
+  // пробном `meta` — заглушки той же разрядности, что и потолок; точное
+  // значение `final_chars` доводится ниже до неподвижной точки.
+  let truncated = false;
+  let reason: McpTypesListTruncationReason | null = null;
+  let originalChars: number | undefined;
+  let finalChars: number | undefined;
+  if (args.max_chars !== undefined) {
+    const maxChars = args.max_chars;
+    const measure = (candidate: TypesListBudgetPayload): number =>
+      JSON.stringify(
+        {
+          ...candidate,
+          meta: buildMeta(
+            (candidate.properties ?? []) as unknown as McpPropertyListEntry[],
+            true,
+            'max_chars_preview',
+            maxChars,
+            maxChars,
+          ),
+        },
+        null,
+        2,
+      ).length;
+    const result = shrinkTypesListToBudget(payload as unknown as TypesListBudgetPayload, {
+      max_chars: maxChars,
+      measure,
+    });
+    truncated = result.truncated;
+    reason = result.reason;
+    originalChars = result.original_chars;
+    finalChars = result.final_chars;
+  }
+
+  if (wantsTypesListMeta(args)) {
+    // `final_chars` — длина ИТОГОВОГО текста с `meta` (honest), а не размер
+    // компактного payload до него. Доводим до неподвижной точки: значение
+    // само входит в текст, и его разрядность меняет длину.
+    const syncMeta = (): number => {
+      payload.meta = buildMeta(
+        payload.properties ?? [],
+        truncated,
+        reason,
+        originalChars,
+        finalChars,
+      );
+      let length = JSON.stringify(payload, null, 2).length;
+      for (let i = 0; i < 4 && payload.meta.final_chars !== length; i += 1) {
+        payload.meta.final_chars = length;
+        length = JSON.stringify(payload, null, 2).length;
+      }
+      return length;
+    };
+
+    let length = syncMeta();
+    // Страховка от недоучёта заглушки `original_chars`: если реальный текст
+    // всё же выше потолка, выбрасываем хвост и пересобираем `meta`.
+    while (
+      args.max_chars !== undefined &&
+      length > args.max_chars &&
+      (payload.properties?.length ?? 0) > 0
+    ) {
+      payload.properties!.pop();
+      truncated = true;
+      reason = 'max_chars_items';
+      length = syncMeta();
+    }
   }
   return payload;
 }
@@ -421,7 +486,8 @@ export function registerTypesListTool(mcp: McpServer, rt: McpRuntime): void {
         'only `id`, names, `parent_id`, `is_root`, `usage_count` (with `in_subtree_of`). ' +
         '`in_subtree_of`(+`max_depth`) — subtree types; `limit`/`offset` (1..500 / ≥0) paginate each ' +
         'catalogue; `max_chars` (≥1000) — a soft ceiling. Those parameters enable `meta`: `truncated`, ' +
-        '`reason`, totals, `has_more`, `next_offset`. `scope: "properties"` — the network property ' +
+        '`reason`, totals, `has_more`, `next_offset` (`null` — everything returned; `has_more` without ' +
+        'a shift of `next_offset` — the page did not fit `max_chars`). `scope: "properties"` — the network property ' +
         'registry instead of catalogues: compact rows `{id, name, value_type}`; a link property adds ' +
         '`name_forward`, `name_reverse`, `symmetric`; `compact: false` adds `description`; `keywords` ' +
         'matches both names; `in_subtree_of`/`max_depth` are rejected.',
@@ -662,8 +728,10 @@ export function registerTypesGetTool(mcp: McpServer, rt: McpRuntime): void {
         '(`thoughts`/`links`/`all`, default `all`); a thought name — by `name`, a link — by `name_forward` ' +
         'OR `name_reverse` (case-insensitive). Several matches in one catalogue → ' +
         '`VALIDATION_ERROR` with `details.candidates`; matches in different catalogues with `all` — not ' +
-        'an ambiguity, both are returned; none — `NOT_FOUND`. The record — as in `etn.types.list`, ' +
-        'without `usage_count`. `scope: "properties"` — one property by `id` XOR `name` (either side ' +
+        'an ambiguity, both are returned; none — `NOT_FOUND`. The record shape — as in ' +
+        '`etn.types.list` (transclusions, `comment_template_md`, `icon`, effective properties, ' +
+        '`views[]`, `structural_properties_note`), without `usage_count`. `scope: "properties"` — one ' +
+        'property by `id` XOR `name` (either side ' +
         'of a link pair) with `description`, `config`, `symmetric`; unknown — `NOT_FOUND`; one name on ' +
         'different properties — `VALIDATION_ERROR` with `details.candidates`.',
       inputSchema: TypesGet.schema,
