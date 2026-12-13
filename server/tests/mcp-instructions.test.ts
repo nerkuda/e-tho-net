@@ -28,19 +28,28 @@ import {
   upsertPermanentViaWrite,
 } from './mcp-helpers.js';
 
-interface InstructionSummary {
+// Карточка перечня (задача dda232e6): название и первое предложение своего
+// постоянного комментария; `synonyms`/`preview` из перечня сняты, полный
+// текст — режимом `instruction_id`.
+interface InstructionCard {
   id: string;
   title: string;
-  synonyms: string[];
-  preview: { id: string; body_md: string; truncated: boolean; chars_total?: number };
+  summary: string | null;
   type_id: string | null;
 }
 
 interface InstructionsList {
   network_id: string;
   has_instructions: boolean;
-  instructions: InstructionSummary[];
+  instructions: InstructionCard[];
   meta: { total: number; matched?: number };
+}
+
+/** Поля карточки перечня — ровно четыре; снятые `synonyms`/`preview` не вернутся. */
+function assertCardShape(item: InstructionCard): void {
+  assert.deepEqual(Object.keys(item).sort(), ['id', 'summary', 'title', 'type_id']);
+  assert.equal('preview' in item, false, 'preview снят из карточки перечня');
+  assert.equal('synonyms' in item, false, 'synonyms сняты из карточки перечня');
 }
 
 interface InstructionFull {
@@ -187,7 +196,7 @@ describe('etn.instructions (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('lists every active instruction with preview when the role is set', async () => {
+  it('lists every active instruction with the summary card when the role is set', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -217,9 +226,14 @@ describe('etn.instructions (0.7.2)', { skip: !nativeAvailable() }, () => {
           data.instructions.map((i) => i.title).sort(),
           ['Alpha', 'Beta'],
         );
+        // summary — первое предложение своего комментария (знак не входит).
+        assert.deepEqual(
+          data.instructions.map((i) => i.summary).sort(),
+          ['Вторая инструкция', 'Первая инструкция'],
+        );
         for (const item of data.instructions) {
-          assert.ok(typeof item.preview.id === 'string');
-          assert.ok(item.preview.body_md.length > 0);
+          assertCardShape(item);
+          assert.equal(item.type_id, instructionsTypeId);
         }
         assert.equal(data.meta.total, 2);
       } finally {
@@ -230,13 +244,13 @@ describe('etn.instructions (0.7.2)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  // Контракт перечневого пути: карточка перечня несёт комментарий ИМЕННО своей
-  // мысли — один и тот же `preview.id` не может принадлежать двум инструкциям.
-  // Сверяем `preview.id`/тело каждой карточки с реальным владельцем постоянного
-  // комментария по базе (`etn.comments.get` по `thought_id`) и FULL режим — с
-  // телом запрошенной мысли. Это контрактный сторож (не регресс 50098756:
-  // аномалия не воспроизводится).
-  it('контракт: карточка перечня несёт комментарий своей мысли', async () => {
+  // Контракт перечневого пути: карточка перечня несёт summary ИМЕННО своей
+  // мысли — прежний `preview.id` чужого комментария не мог принадлежать двум
+  // инструкциям. Сверяем summary каждой карточки с реальным владельцем
+  // постоянного комментария по базе (`etn.comments.get` по `thought_id`),
+  // а FULL-режим — с телом запрошенной мысли. Контрактный сторож (не регресс
+  // 50098756: аномалия не воспроизводится).
+  it('контракт: карточка перечня несёт summary своей мысли', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -275,11 +289,14 @@ describe('etn.instructions (0.7.2)', { skip: !nativeAvailable() }, () => {
         const alphaItem = byId.get(alpha);
         const betaItem = byId.get(beta);
         assert.ok(alphaItem !== undefined && betaItem !== undefined);
-        // Карточка Alpha несёт комментарий Alpha, карточка Beta — комментарий Beta.
-        assert.equal(alphaItem.preview.id, alphaCommentId);
-        assert.equal(betaItem.preview.id, betaCommentId);
-        assert.ok(alphaItem.preview.body_md.startsWith('ALPHA:'));
-        assert.ok(betaItem.preview.body_md.startsWith('BETA:'));
+        // Карточка Alpha несёт summary Alpha, карточка Beta — summary Beta.
+        assertCardShape(alphaItem);
+        assertCardShape(betaItem);
+        assert.equal(alphaItem.summary, 'ALPHA: тело первой инструкции');
+        assert.equal(betaItem.summary, 'BETA: тело второй инструкции');
+        assert.notEqual(alphaItem.summary, betaItem.summary, 'summary не подмешивает чужой комментарий');
+        assert.equal(alphaItem.type_id, instructionsTypeId);
+        assert.equal(betaItem.type_id, instructionsTypeId);
 
         // FULL-режим отдаёт тело ровно запрошенной мысли.
         const full = toolJson<InstructionFull>(
@@ -730,9 +747,77 @@ describe('etn.instructions (0.7.2)', { skip: !nativeAvailable() }, () => {
         assert.deepEqual(data.missing, [ghost]);
         assert.equal(data.meta.total, 2);
         for (const item of data.instructions) {
-          assert.ok(typeof item.preview.id === 'string');
-          assert.ok(item.preview.body_md.length > 0);
+          assertCardShape(item);
+          assert.equal(item.type_id, instructionsTypeId);
+          assert.ok(typeof item.summary === 'string' && item.summary.length > 0);
         }
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  // Края `summary` (задача dda232e6, N10): первое предложение СВОЕГО
+  // комментария; метка «Когда применять»/«Зачем» отброшена; шаблон без
+  // содержания и отсутствие комментария дают `null`; длинный первый абзац
+  // обрезается до 200 знаков по границе слова с многоточием.
+  it('summary: метки отброшены, шаблон/пусто → null, длинный абзац ≤ 200 с многоточием', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const instructionsTypeId = makeThoughtType(ndb, 'Инструкция', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const boldLabel = makeThought(ndb, 'BoldLabel', { typeId: instructionsTypeId }, ctx.adminId);
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          boldLabel,
+          '**Когда применять.** Открой базу и проверь запись.',
+        );
+        const headingLabel = makeThought(
+          ndb,
+          'HeadingLabel',
+          { typeId: instructionsTypeId },
+          ctx.adminId,
+        );
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          headingLabel,
+          '## Зачем\n\nНужна для проверки записи.\n\nОстальное не входит.',
+        );
+        const templateOnly = makeThought(
+          ndb,
+          'TemplateOnly',
+          { typeId: instructionsTypeId },
+          ctx.adminId,
+        );
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, templateOnly, '**Зачем.**');
+        const noComment = makeThought(ndb, 'NoComment', { typeId: instructionsTypeId }, ctx.adminId);
+        const longFirst = makeThought(ndb, 'LongFirst', { typeId: instructionsTypeId }, ctx.adminId);
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, longFirst, 'Слово '.repeat(100));
+        setTypeRoles(ctx, { instructions: instructionsTypeId });
+
+        const res = await handle.client.callTool({
+          name: 'etn.instructions',
+          arguments: { network_id: ctx.networkId },
+        });
+        assert.equal(res.isError, undefined, toolText(res));
+        const data = toolJson<InstructionsList>(res);
+        for (const item of data.instructions) assertCardShape(item);
+        const byId = new Map(data.instructions.map((i) => [i.id, i]));
+        assert.equal(byId.get(boldLabel)?.summary, 'Открой базу и проверь запись');
+        assert.equal(byId.get(headingLabel)?.summary, 'Нужна для проверки записи');
+        assert.equal(byId.get(templateOnly)?.summary, null, 'шаблонная метка без текста → null');
+        assert.equal(byId.get(noComment)?.summary, null, 'комментария нет → null');
+        const longSummary = byId.get(longFirst)?.summary;
+        assert.ok(typeof longSummary === 'string', 'длинный комментарий — summary есть');
+        assert.ok(longSummary.length <= 200, 'summary ≤ 200 знаков');
+        assert.ok(longSummary.endsWith('…'), 'обрезка по границе слова с многоточием');
+        assert.match(longSummary, /^(?:Слово )+Слово…$/u);
       } finally {
         await handle.close();
       }

@@ -55,14 +55,15 @@ export function registerInstructionsTool(mcp: McpServer, rt: McpRuntime): void {
       // под-инструкции находятся `keywords` или `scope: "all"`. Клауза в
       // описании; проза сжата под бюджет tools/list без потери смысла.
       description:
-        'Read network instructions. `instruction_id` — full UUID or unambiguous hex prefix (≥ 4). ' +
-        'Modes: `{ instruction_id }` → FULL comment; `{ instruction_ids }` → cards (title, synonyms, ' +
-        'preview ≤ 300) in order; unresolved → `missing`; `{ keywords }` → filter over title+synonyms ' +
-        'of ALL instructions incl. sub-instructions (whitespace-AND, `-word`; plain word also matches ' +
-        'a stored `*`-synonym word: `task*` → "tasks"; root filter off); `{ network_id }` → active, ' +
-        'default ROOT only (no other INSTRUCTION among structural parents; sections/catalogues ' +
-        'children count as root), `scope: "all"` adds sub-instructions. No role → ' +
-        '`{ has_instructions: false, instructions: [] }`.',
+        'Network instructions. `instruction_id` — full UUID or unambiguous hex prefix (≥ 4). ' +
+        'Modes: `{ instruction_id }` → FULL comment; `{ instruction_ids }` → cards `{ id, title, ' +
+        'summary, type_id }` (summary: first sentence ≤200) in order; unresolved → `missing`; ' +
+        '`{ keywords }` → filter over title+synonyms of ALL instructions incl. sub-instructions ' +
+        '(whitespace-AND, `-word`; plain word also matches a stored `*`-synonym word: `task*` → ' +
+        '"tasks"; root filter off); `{ network_id }` → active, default ROOT only (no other ' +
+        'INSTRUCTION among structural parents; sections/catalogues children count as root), ' +
+        '`scope: "all"` adds sub-instructions. No role → `{ has_instructions: false, ' +
+        'instructions: [] }`.',
       inputSchema: Instructions.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.instructions'],
     },
@@ -83,9 +84,10 @@ export function registerInstructionsTool(mcp: McpServer, rt: McpRuntime): void {
           network.type_roles.instructions ?? null,
           args.network_id,
           {
-            // Нормы перечня (только корневые инструкции, превью 300) — дефолты
-            // доменного сервиса, общие для MCP-витрины и REST-фасада
-            // (задача 65cf6074). Здесь остаются только параметры выбора режима.
+            // Нормы перечня (только корневые инструкции, карточка
+            // { id, title, summary, type_id }) — дефолты доменного сервиса,
+            // общие для MCP-витрины и REST-фасада (задача 65cf6074). Здесь
+            // остаются только параметры выбора режима.
             ...(args.instruction_id !== undefined
               ? { instructionId: args.instruction_id }
               : {}),
@@ -97,8 +99,9 @@ export function registerInstructionsTool(mcp: McpServer, rt: McpRuntime): void {
             ...(args.limit !== undefined ? { limit: args.limit } : {}),
             ...(args.offset !== undefined ? { offset: args.offset } : {}),
           },
-          // MCP-витрина разворачивает трансклюзии в теле/превью инструкции
-          // (ТП2, задача bcfc7eb7, ADR 85a7a01e); REST-фасад — без развёртки.
+          // MCP-витрина разворачивает трансклюзии в теле/блоке summary
+          // инструкции (ТП2, задача bcfc7eb7, ADR 85a7a01e); REST-фасад — без
+          // развёртки.
           createBodyExpander(ndb),
         );
         // Списочный режим собирает записи через общий сериализатор домена

@@ -14,8 +14,6 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
-import { INSTRUCTIONS_PREVIEW_CHARS } from '@etn/shared';
-
 import {
   authHeaders,
   buildRestContext,
@@ -151,6 +149,13 @@ describe('GET /networks/:id/instructions (REST-аналог etn.instructions)', 
         ['Cleanup', 'Setup'],
       );
       assert.equal(listBody.meta.total, 2);
+      // Карточка перечня (задача dda232e6): summary — первое предложение
+      // своего комментария; снятые preview/synonyms отсутствуют.
+      const setupRow = listBody.instructions.find((i: { id: string }) => i.id === setup);
+      assert.equal(setupRow.summary, 'Первая инструкция');
+      assert.equal(setupRow.type_id, instructionsTypeId);
+      assert.equal('preview' in setupRow, false);
+      assert.equal('synonyms' in setupRow, false);
 
       const byId = await ctx.app.inject({
         method: 'GET',
@@ -232,9 +237,10 @@ describe('GET /networks/:id/instructions (REST-аналог etn.instructions)', 
   });
 
   // Норма 825800fc для REST (задача 65cf6074): перечень без keywords — только
-  // корневые инструкции (модель скиллов), превью постоянного комментария ≤ 300;
-  // под-инструкция достижима поиском по keywords.
-  it('перечень — только корневые, превью ≤ 300; под-инструкция — через keywords', async () => {
+  // корневые инструкции (модель скиллов); карточка — { id, title, summary,
+  // type_id }, summary ≤ 200 с многоточием (задача dda232e6); под-инструкция
+  // достижима поиском по keywords.
+  it('перечень — только корневые, summary ≤ 200; под-инструкция — через keywords', async () => {
     const ctx = await buildRestContext();
     try {
       const instructionsTypeId = makeThoughtType(ctx, 'Инструкция');
@@ -247,7 +253,8 @@ describe('GET /networks/:id/instructions (REST-аналог etn.instructions)', 
       assert.equal(patch.statusCode, 200);
 
       const root = makeThought(ctx, 'Корневая инструкция', instructionsTypeId);
-      setPermanent(ctx, root, 'К'.repeat(INSTRUCTIONS_PREVIEW_CHARS + 200));
+      // Длинный первый абзац без терминаторов: 600 знаков, больше предела 200.
+      setPermanent(ctx, root, 'Слово '.repeat(100));
       const flatRoot = makeThought(ctx, 'Плоская инструкция', instructionsTypeId);
       setPermanent(ctx, flatRoot, 'Коротко.');
       const nested = makeThought(ctx, 'Под-инструкция', instructionsTypeId);
@@ -267,9 +274,19 @@ describe('GET /networks/:id/instructions (REST-аналог etn.instructions)', 
       const rootRow = listBody.instructions.find(
         (i: { title: string }) => i.title === 'Корневая инструкция',
       );
-      assert.equal(rootRow.preview.chars_returned, INSTRUCTIONS_PREVIEW_CHARS);
-      assert.equal(rootRow.preview.truncated, true);
-      assert.equal(rootRow.preview.body_md.length, INSTRUCTIONS_PREVIEW_CHARS);
+      assert.equal(typeof rootRow.summary, 'string');
+      assert.ok(rootRow.summary.length <= 200, 'summary ≤ 200 знаков');
+      assert.ok(rootRow.summary.endsWith('…'), 'длинный первый абзац обрезан многоточием');
+      assert.match(rootRow.summary, /^(?:Слово )+Слово…$/u, 'обрезка по границе слова');
+      assert.equal(rootRow.type_id, instructionsTypeId);
+      assert.equal('preview' in rootRow, false, 'preview снят из карточки перечня');
+      assert.equal('synonyms' in rootRow, false, 'synonyms сняты из карточки перечня');
+      // Короткий комментарий — первое предложение целиком, знак не входит.
+      const flatRow = listBody.instructions.find(
+        (i: { title: string }) => i.title === 'Плоская инструкция',
+      );
+      assert.equal(flatRow.summary, 'Коротко');
+      assert.equal(flatRow.type_id, instructionsTypeId);
 
       const byKeywords = await ctx.app.inject({
         method: 'GET',

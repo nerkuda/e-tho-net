@@ -34,7 +34,6 @@ import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import {
-  INSTRUCTIONS_PREVIEW_CHARS,
   STRUCTURE_SECTION_PREVIEW_CHARS,
   SUBGRAPH_PERMANENT_PREVIEW_CHARS,
 } from '@etn/shared';
@@ -44,8 +43,10 @@ import {
   COMPACT_EMPTY_CONTAINER_KEYS,
   COMPACT_SERVICE_FIELD_KEYS,
   COMPACT_VISUAL_FIELD_KEYS,
+  FIRST_SENTENCE_MAX_CHARS,
   PROPERTY_BINDING_SERVICE_FIELDS,
   STRUCTURAL_PROPERTIES_NOTE,
+  firstSentence,
   isEmptyContainer,
 } from '../src/domain/response-projection.js';
 import {
@@ -110,6 +111,8 @@ interface Fixture {
   sectionId: string;
   instructionId: string;
   nestedInstructionId: string;
+  /** Тип инструкции — проверяет `type_id` карточки перечня. */
+  instructionTypeId: string;
   searchId: string;
   trashedId: string;
   versionTypeId: string;
@@ -285,6 +288,7 @@ function seedFixture(ctx: McpTestContext): Fixture {
     sectionId,
     instructionId,
     nestedInstructionId,
+    instructionTypeId,
     searchId: '',
     trashedId,
     versionTypeId,
@@ -387,9 +391,18 @@ describe('guard: форма записей списочных ответов MCP
           network_id: ctx.networkId,
         })) as { instructions: Array<Record<string, unknown>> };
         assertRowsShape(instructions.instructions, 'instructions.instructions');
-        // У инструкции нет синонимов — пустое поле не сериализуется.
+        // Карточка перечня (задача dda232e6) — ровно { id, title, summary,
+        // type_id }: снятые preview/synonyms не возвращаются. В фикстуре у
+        // инструкций нет постоянного комментария — summary null.
         for (const item of instructions.instructions) {
-          assert.equal('synonyms' in item, false, 'instructions: пустой synonyms не сериализуется');
+          assert.deepEqual(
+            Object.keys(item).sort(),
+            ['id', 'summary', 'title', 'type_id'],
+            'instructions: карточка перечня — четыре поля',
+          );
+          assert.equal('preview' in item, false, 'instructions: preview снят');
+          assert.equal('synonyms' in item, false, 'instructions: synonyms сняты');
+          assert.equal(item.summary, null, 'instructions: нет комментария — summary null');
         }
 
         // --- networks.structure ---------------------------------------------
@@ -463,13 +476,18 @@ function responseBytes(result: ClientCallToolResult): number {
  * свойства в каждом типе. Ранее `networks.structure` уменьшился
  * (1704 → 1681): из разделов ушли
  * структурные свойства-связи «Родители»/«Потомки» (требование «networks.structure
- * отдаёт худой перечень разделов», задача 2ea88bba). Пределы превью
- * (инструкции 300, раздел 600, узел subgraph 600) здесь не видны — фикстура
- * этого теста держит короткие комментарии; их отдельно проверяет
- * describe «худые перечни MCP» ниже.
+ * отдаёт худой перечень разделов», задача 2ea88bba). Пределы текста в
+ * перечнях (summary инструкции ≤ 200, превью раздела 600, узел subgraph 600)
+ * здесь не видны — фикстура этого теста держит короткие комментарии; их
+ * отдельно проверяет describe «худые перечни MCP» ниже.
  *
  * 0.15.4 (ошибка bb862b8d): `conventions` возвращаются всегда (спека
  * f13c1f0f) — на этой фикстуре networks.structure=1595 Б (было 1562).
+ *
+ * 0.17.2 (задача dda232e6): карточка инструкции в перечне — `{id, title,
+ * summary, type_id}` (первое предложение вместо превью 300 знаков), порог
+ * `instructions` 600 Б оставлен с запасом. Предел summary отдельно проверяют
+ * describe «худые перечни MCP» ниже и тесты хелпера `firstSentence`.
  *
  * 0.17.1 (задача 2d48584f): карточки get/resolve снова несут структурные
  * «Родители»/«Потомки» счётчиками — на этой фикстуре resolve=5796 Б (2 карточки),
@@ -667,7 +685,8 @@ describe('guard: худые перечни MCP — инструкции/structur
 
   interface InstructionRow {
     id: string;
-    preview: { body_md: string; truncated: boolean; chars_returned: number } | null;
+    summary: string | null;
+    type_id: string | null;
   }
   interface StructureRow {
     id: string;
@@ -675,7 +694,7 @@ describe('guard: худые перечни MCP — инструкции/structur
     properties: Array<{ structural?: boolean }>;
   }
 
-  it('instructions — только корневые + превью ≤ 300; structure — ≤ 600, без structural-свойств, conventions всегда; subgraph — permanent ≤ 600', async () => {
+  it('instructions — только корневые + summary первого предложения; structure — ≤ 600, без structural-свойств, conventions всегда; subgraph — permanent ≤ 600', async () => {
     const ctx = await buildMcpContext();
     try {
       const fixture = seedFixture(ctx);
@@ -727,14 +746,14 @@ describe('guard: худые перечни MCP — инструкции/structur
         }>(subgraphRaw);
 
         // --- замер (до проверок, чтобы факт печатался и при провале) ---------
-        const longInstructionPreview = instructions.instructions.find(
+        const longInstructionCard = instructions.instructions.find(
           (i) => i.id === longInstruction.id,
         );
         const longSectionRow = structure.sections.find((s) => s.id === longSection.id);
         const longNodeComments = subgraph.comments?.find((c) => c.thought_id === longNode.id);
         console.log(
-          `[preview] instructions.preview=${
-            longInstructionPreview?.preview?.body_md.length ?? -1
+          `[summary] instructions.summary=${
+            longInstructionCard?.summary?.length ?? -1
           } structure.preview=${longSectionRow?.permanent?.body_md.length ?? -1} subgraph.permanent=${
             longNodeComments?.permanent?.body_md.length ?? -1
           } | bytes: instructions=${bytesOf(instructionsRaw)} structure=${bytesOf(
@@ -742,20 +761,25 @@ describe('guard: худые перечни MCP — инструкции/structur
           )} subgraph=${bytesOf(subgraphRaw)}`,
         );
 
-        // --- instructions: только корневые + превью ≤ 300 -------------------
+        // --- instructions: только корневые + summary первого предложения -----
         const instructionIds = instructions.instructions.map((i) => i.id);
         assert.ok(instructionIds.includes(fixture.instructionId), 'корневая инструкция в перечне');
         assert.ok(
           !instructionIds.includes(fixture.nestedInstructionId),
           'под-инструкция НЕ должна попадать в перечень без keywords',
         );
-        assert.ok(longInstructionPreview !== undefined, 'длинная корневая инструкция в перечне');
+        assert.ok(longInstructionCard !== undefined, 'длинная корневая инструкция в перечне');
         assert.equal(
-          longInstructionPreview!.preview!.body_md.length,
-          INSTRUCTIONS_PREVIEW_CHARS,
-          `превью инструкции обязано быть ${INSTRUCTIONS_PREVIEW_CHARS} символов`,
+          longInstructionCard!.summary,
+          'Текст постоянного комментария для проверки предела превью',
+          'summary — первое предложение своего комментария',
         );
-        assert.equal(longInstructionPreview!.preview!.truncated, true, 'превью инструкции усечено');
+        assert.equal(longInstructionCard!.type_id, fixture.instructionTypeId);
+        assert.equal(
+          'preview' in (longInstructionCard as unknown as Record<string, unknown>),
+          false,
+          'preview снят из карточки перечня',
+        );
 
         // keywords ищет по всем инструкциям, включая подчинённые.
         const byKeywords = (await call(client, 'etn.instructions', {
@@ -1303,3 +1327,71 @@ describe(
     });
   },
 );
+
+// ===========================================================================
+// Общий хелпер первого предложения (задача dda232e6, N10)
+//
+// Тесты общие для `summary` инструкции (эта задача) и `purpose` раздела
+// (задача 31d66cd6): один алгоритм — один набор краёв. Проверяется сигнатура
+// `firstSentence(text, maxChars?)` и зафиксированный N10 алгоритм: терминатор
+// `.`/`!`/`?` с пробелом или концом строки (знак не входит), переносы — в
+// пробел, шаблонные метки «Когда применять»/«Зачем» отбрасываются, длинное
+// предложение обрезается по границе слова с многоточием и итог ≤ maxChars.
+// ===========================================================================
+
+describe('firstSentence — общий хелпер первого предложения (N10, задача dda232e6)', () => {
+  it('терминаторы .!? с пробелом или концом строки; знак не входит; переносы — пробел', () => {
+    assert.equal(firstSentence('Первое. Второе!'), 'Первое');
+    assert.equal(firstSentence('Первое! Второе?'), 'Первое');
+    assert.equal(firstSentence('Вопрос? Ответ.'), 'Вопрос');
+    assert.equal(firstSentence('Точка в конце.'), 'Точка в конце');
+    assert.equal(firstSentence('Единственное предложение'), 'Единственное предложение');
+    // Десятичная точка и имя файла предложение не рвут — после знака нет пробела.
+    assert.equal(firstSentence('Число 3.14 не конец. Конец.'), 'Число 3.14 не конец');
+    assert.equal(
+      firstSentence('Код в `server/src/domain/file.ts:12`. Дальше.'),
+      'Код в `server/src/domain/file.ts:12`',
+    );
+    // Перенос строки внутри абзаца — пробел, а не граница предложения.
+    assert.equal(firstSentence('Строка\nпродолжается. Вторая.'), 'Строка продолжается');
+  });
+
+  it('метка «Когда применять» отбрасывается — жирная и заголовком', () => {
+    assert.equal(
+      firstSentence('**Когда применять.** Абзац с содержанием. Ещё.'),
+      'Абзац с содержанием',
+    );
+    assert.equal(firstSentence('## Когда применять\n\nАбзац с содержанием.'), 'Абзац с содержанием');
+    // Заголовок и содержание без пустой строки — метка-строка отброшена.
+    assert.equal(firstSentence('## Когда применять\nПо команде пользователя.'), 'По команде пользователя');
+    assert.equal(firstSentence('**Когда применять.**'), null);
+  });
+
+  it('метка «Зачем» отбрасывается; шаблон без содержания и пустой текст — null', () => {
+    assert.equal(firstSentence('## Зачем\n\nНужна для проверки.'), 'Нужна для проверки');
+    assert.equal(firstSentence('**Зачем.** Смысл правила.'), 'Смысл правила');
+    assert.equal(firstSentence('**Зачем.**'), null);
+    assert.equal(firstSentence('## Зачем'), null);
+    assert.equal(firstSentence(''), null);
+    assert.equal(firstSentence('   \n\n '), null);
+    assert.equal(firstSentence(null), null);
+    assert.equal(firstSentence(undefined), null);
+  });
+
+  it('maxChars: длинный первый абзац — обрезка по границе слова с многоточием', () => {
+    const summary = firstSentence('Слово '.repeat(100), FIRST_SENTENCE_MAX_CHARS);
+    assert.ok(summary !== null);
+    assert.ok(summary.length <= FIRST_SENTENCE_MAX_CHARS, 'итог ≤ maxChars');
+    assert.ok(summary.endsWith('…'), 'многоточие в конце');
+    assert.match(summary, /^(?:Слово )+Слово…$/u, 'слово не разорвано');
+    // Итог не длиннее maxChars, включая многоточие.
+    const capped = firstSentence('Alpha Beta Gamma Delta', 12);
+    assert.equal(capped, 'Alpha Beta…');
+    assert.ok((capped ?? '').length <= 12);
+  });
+
+  it('maxChars не задан — предложение целиком, без обрезки', () => {
+    const long = `${'Очень длинное предложение '.repeat(20)}конец`;
+    assert.equal(firstSentence(long), long);
+  });
+});

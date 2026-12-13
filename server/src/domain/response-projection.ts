@@ -196,6 +196,110 @@ export function omitEmptyContainers<T>(payload: T): T {
 }
 
 // ---------------------------------------------------------------------------
+// Первое предложение перечня (`summary` инструкции, `purpose` раздела)
+// ---------------------------------------------------------------------------
+
+/**
+ * Предел первого предложения в карточках перечней: `summary` инструкции и
+ * `purpose` раздела — ≤ 200 знаков с многоточием (задача dda232e6, N10;
+ * `purpose` переиспользует задачу 31d66cd6). Одна норма на оба поля — здесь,
+ * рядом с хелпером, чтобы значение не расходилось между читателями.
+ */
+export const FIRST_SENTENCE_MAX_CHARS = 200;
+
+/** Строка-метка целиком — шаблонный заголовок постоянного комментария. */
+const TEMPLATE_LABEL_LINE =
+  /^(?:#{1,6}\s*)?(?:\*\*)?\s*(?:когда применять|зачем)\s*[.:]?\s*(?:\*\*)?$/i;
+
+/** Метка в начале абзаца с точкой/двоеточием: `**Когда применять.** Текст`. */
+const INLINE_TEMPLATE_LABEL =
+  /^(?:#{1,6}\s*)?(?:\*\*)?\s*(?:когда применять|зачем)\s*[.:]\s*(?:\*\*)?\s*/i;
+
+/** Заголовок markdown — структурная метка, не содержательный абзац. */
+const HEADING_LINE = /^#{1,6}\s/;
+
+/**
+ * Первый содержательный абзац текста (после отбрасывания ведущих заголовков
+ * и шаблонных меток). Внутри абзаца переносы строк схлопываются в пробелы —
+ * markdown-текст переносится по ширине, а предложение может занимать
+ * несколько строк.
+ */
+function firstContentParagraph(text: string): string | null {
+  const blocks = text.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/);
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    let start = 0;
+    while (start < lines.length) {
+      const line = (lines[start] ?? '').trim();
+      if (line === '' || HEADING_LINE.test(line) || TEMPLATE_LABEL_LINE.test(line)) {
+        start += 1;
+        continue;
+      }
+      break;
+    }
+    if (start >= lines.length) continue;
+    const paragraph = lines
+      .slice(start)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(INLINE_TEMPLATE_LABEL, '')
+      .trim();
+    if (paragraph !== '') return paragraph;
+  }
+  return null;
+}
+
+/**
+ * Обрезать значение до `maxChars` по границе слова, поставив многоточие «…».
+ * Итоговая длина не превышает `maxChars`: под многоточие резервируется один
+ * знак (та же норма, что у `truncateTitle`). Слово не рвётся посередине; если
+ * пробелов в пределах лимита нет — жёсткая обрезка.
+ */
+function truncateToWordBoundary(value: string, maxChars: number): string {
+  const head = value.slice(0, Math.max(maxChars - 1, 0));
+  const lastSpace = head.search(/\s\S*$/);
+  const cut = lastSpace === -1 ? head : head.slice(0, lastSpace);
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * Первое предложение первого содержательного абзаца текста — общий хелпер
+ * карточек перечней (задача dda232e6, N10; переиспользуют `31d66cd6` для
+ * `purpose` и `68e7d0ed` для `get` без лимита).
+ *
+ * Алгоритм (единый для `summary` и `purpose`):
+ *   * ведущие заголовки и шаблонные метки первого блока («Когда применять»,
+ *     «Зачем» — заголовком или жирным) — не содержание; метка отбрасывается,
+ *     в том числе внутри абзаца (`**Когда применять.** Текст`);
+ *   * переносы строк внутри абзаца — пробелы;
+ *   * предложение кончается на `.`/`!`/`?`, за которым пробел или конец
+ *     строки; знак в результат НЕ входит (`3.14` и имя файла предложение не
+ *     рвут);
+ *   * `maxChars` задан и предложение длиннее — обрезка по границе слова с
+ *     многоточием, итог ≤ `maxChars`; `maxChars` не задан — предложение
+ *     целиком (режим `get` без лимита).
+ *
+ * `null` — текста нет, он пуст или после отбрасывания меток не осталось
+ * содержания (шаблонный комментарий).
+ */
+export function firstSentence(
+  text: string | null | undefined,
+  maxChars?: number,
+): string | null {
+  if (typeof text !== 'string') return null;
+  const paragraph = firstContentParagraph(text);
+  if (paragraph === null) return null;
+  const terminator = /[.!?](?=\s|$)/.exec(paragraph);
+  const sentence = (terminator === null ? paragraph : paragraph.slice(0, terminator.index)).trim();
+  if (sentence === '') return null;
+  if (maxChars !== undefined && sentence.length > maxChars) {
+    return truncateToWordBoundary(sentence, maxChars);
+  }
+  return sentence;
+}
+
+// ---------------------------------------------------------------------------
 // Перечень разделов `etn.networks.structure`
 // ---------------------------------------------------------------------------
 
