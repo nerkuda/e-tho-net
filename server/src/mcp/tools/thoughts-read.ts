@@ -20,6 +20,7 @@ import type {
   FocusNeighbor,
   McpViewMode,
   PropertyQueryCondition,
+  SubgraphEdge,
 } from '@etn/shared';
 import {
   annotateNeighborDirections,
@@ -236,10 +237,55 @@ function resolveFlatPropertyConditions(
 
 /**
  * Запись соседа в выдаче MCP: доменный {@link FocusNeighbor} плюс аннотация
- * `comment_id`. Поле живёт только в MCP-слое — REST/ресурс и доменный
+ * `comment_id`. Поле живёт только в MCP-слое — REST и доменный
  * `FocusNeighbor` не меняются (спека `etn.thoughts.neighbors`, 97c82a0e).
  */
-type McpNeighborRow = FocusNeighbor & { comment_id: string | null };
+export type McpNeighborRow = FocusNeighbor & { comment_id: string | null };
+
+/**
+ * Ребро подграфа в выдаче MCP: `SubgraphEdge` плюс `comment_id` — адрес
+ * постоянного комментария ИМЕННО этого ребра (`null` — постоянного нет).
+ * Как и у соседей, поле — только MCP-слой (требование efaa94f4).
+ */
+type McpSubgraphEdge = SubgraphEdge & { comment_id: string | null };
+
+/**
+ * Аннотация ребра MCP-выдачи: признаки наполнения связи плюс адрес
+ * постоянного комментария. `has_comment` — любой комментарий ребра
+ * (постоянный, хронологический или через `comment_targets`);
+ * `comment_id` — id ТОЛЬКО постоянного комментария. Поля независимы:
+ * `has_comment: true` при `comment_id: null` — норма.
+ */
+interface McpEdgeFilling {
+  has_properties: boolean;
+  has_comment: boolean;
+  comment_id: string | null;
+}
+
+/**
+ * Общий помощник аннотации рёбер MCP-выдачи (`etn.thoughts.neighbors` и
+ * `etn.thoughts.subgraph`): на весь набор id — две агрегирующие выборки
+ * ({@link getLinkFillingFlags} и {@link getLinkPermanentCommentIds}), а не
+ * запрос на ребро. Возвращает запись для каждого переданного id; отсутствие
+ * id в карте вызывающий трактует как пустое ребро.
+ */
+function annotateEdgeFillings(
+  ndb: NetworkDb,
+  linkIds: readonly string[],
+): Map<string, McpEdgeFilling> {
+  const flags = getLinkFillingFlags(ndb, linkIds);
+  const permanentComments = getLinkPermanentCommentIds(ndb, linkIds);
+  const result = new Map<string, McpEdgeFilling>();
+  for (const linkId of new Set(linkIds)) {
+    const flag = flags.get(linkId);
+    result.set(linkId, {
+      has_properties: flag?.has_properties ?? false,
+      has_comment: flag?.has_comment ?? false,
+      comment_id: permanentComments.get(linkId) ?? null,
+    });
+  }
+  return result;
+}
 
 /**
  * `comment_id` строки соседей по норме `etn.thoughts.neighbors` (ошибка
@@ -254,13 +300,13 @@ type McpNeighborRow = FocusNeighbor & { comment_id: string | null };
 function pickNeighborCommentId(
   representativeLinkId: string,
   groupLinkIds: readonly string[],
-  permanentComments: ReadonlyMap<string, string>,
+  fillings: ReadonlyMap<string, McpEdgeFilling>,
 ): string | null {
-  const representative = permanentComments.get(representativeLinkId);
-  if (representative !== undefined) return representative;
+  const representative = fillings.get(representativeLinkId)?.comment_id;
+  if (representative !== undefined && representative !== null) return representative;
   for (const linkId of groupLinkIds) {
-    const commentId = permanentComments.get(linkId);
-    if (commentId !== undefined) return commentId;
+    const commentId = fillings.get(linkId)?.comment_id;
+    if (commentId !== undefined && commentId !== null) return commentId;
   }
   return null;
 }
@@ -285,8 +331,10 @@ function pickNeighborCommentId(
  * остаётся признаком представителя — это техническое поле адресуемого ребра.
  * `dir` нужен, чтобы группа считалась тем же направлением и с теми же
  * фильтрами (`showInactive`/`showTrash`/`link_filter`), что и страница.
+ * Экспортируется для MCP-ресурса `etn.thought.neighbors` — ресурс и
+ * инструмент обязаны отдавать одну форму записи (требование efaa94f4).
  */
-function annotateNeighborRows(
+export function annotateNeighborRows(
   ndb: NetworkDb,
   thoughtId: string,
   dir: FocusDir,
@@ -301,11 +349,11 @@ function annotateNeighborRows(
     opts,
     sanitized.map((row) => row.id),
   );
-  // Один батч на все рёбра групп страницы: флаги наполнения и постоянные
-  // комментарии считаются агрегирующими запросами, не по запросу на ребро.
+  // Один батч на все рёбра групп страницы: флаги наполнения, постоянные
+  // комментарии и `comment_id` считаются агрегирующими запросами, не по
+  // запросу на ребро (общий помощник с subgraph).
   const groupLinkIds = [...new Set([...groups.values()].flatMap((group) => group.link_ids))];
-  const fillingFlags = getLinkFillingFlags(ndb, groupLinkIds);
-  const permanentComments = getLinkPermanentCommentIds(ndb, groupLinkIds);
+  const fillings = annotateEdgeFillings(ndb, groupLinkIds);
   const directed = annotateNeighborDirections(ndb, sanitized, opts.linkFilter);
   return directed.map((row) => {
     const group = groups.get(row.id);
@@ -313,9 +361,9 @@ function annotateNeighborRows(
     const groupIds = group?.link_ids ?? [row.link_id];
     return {
       ...row,
-      has_properties: fillingFlags.get(row.link_id)?.has_properties ?? false,
-      has_comment: groupIds.some((linkId) => fillingFlags.get(linkId)?.has_comment === true),
-      comment_id: pickNeighborCommentId(row.link_id, groupIds, permanentComments),
+      has_properties: fillings.get(row.link_id)?.has_properties ?? false,
+      has_comment: groupIds.some((linkId) => fillings.get(linkId)?.has_comment === true),
+      comment_id: pickNeighborCommentId(row.link_id, groupIds, fillings),
       link_marked_for_deletion: group?.all_marked_for_deletion ?? row.link_marked_for_deletion,
     };
   });
@@ -914,27 +962,25 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Thought neighbors',
       description:
-        'Direct neighbours of a thought by direction (`parents`/`children`/`siblings`) or `both`; ' +
-        '`dir` is the required technical read-direction selector (a reading form, not a linking choice). ' +
-        '`depth > 1` does a bounded BFS walk (`siblings` walks the common-source relation — one hop per ' +
-        'sibling step); the seed is the first walk node (direct access, like ' +
-        '`etn.thoughts.get`). `dir: "both"` — both directions in one call, ' +
-        'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment`/' +
-        '`comment_id` — aggregate over the whole edge set, not per edge; the record is ' +
-        'ONE representative of a parallel-edge group, so `has_comment` covers ANY ' +
-        'comment of any group edge (permanent, chronological or via `comment_targets`), while ' +
-        '`comment_id` is the id of a PERMANENT comment only: of the representative edge, else of ' +
-        'the group edge with the smallest `link_id` that has one, else `null` (`has_comment` and ' +
-        '`comment_id != null` may disagree). `has_incoming`/`has_outgoing` ' +
-        'report whether the neighbour itself has any active incoming/outgoing link; ' +
-        '`link_marked_for_deletion` ' +
-        'says the group is marked for deletion (basket) — only when ALL its parallel edges are ' +
-        'marked; a marked edge stays ' +
-        'visible but marked. INACTIVE neighbors (a thought or an edge with `active: false`) ' +
-        'are hidden by default and are not counted in `total`; `show_inactive: true` shows them ' +
-        '(as in `search`/`query`) — both at `depth: 1` and in the BFS walk. At `depth: 1` the page is 50 — ' +
-        '`total`/`truncated` show the remainder; beyond that — `etn.thoughts.query { in_subtree_of, max_depth: 1 }`. ' +
-        '`link_filter` — { type_ids?, include_structural? } limits the links over which neighbors are counted. ' +
+        'Neighbours by direction (`parents`/`children`/`siblings`/`both`); ' +
+        '`dir` is a read-direction selector, not a linking choice: `parents` — INCOMING edges (the ' +
+        'thought is the target, neighbours are sources), `children` — OUTGOING (the thought is the ' +
+        'source, neighbours are targets), by DATA direction, never by property name or side. ' +
+        '`depth > 1` does a bounded BFS walk (`siblings` — the common-source relation, one hop per ' +
+        'step); the seed is the first walk node (direct access, like `etn.thoughts.get`). ' +
+        '`dir: "both"` — both directions, entries carry `direction: "in"|"out"`. Edges ' +
+        'carry `has_properties`/`has_comment`/`comment_id` (one aggregate per parallel-edge group): ' +
+        '`has_comment` covers ANY comment of any group edge (permanent, chronological or via ' +
+        '`comment_targets`); `comment_id` is a PERMANENT comment only — of the representative edge, ' +
+        'else of the group edge with the smallest `link_id` having one, else `null` (it may disagree ' +
+        'with `has_comment`). `has_incoming`/`has_outgoing` — whether the neighbour has any ' +
+        'active incoming/outgoing link; `link_marked_for_deletion` — the group is in the basket only ' +
+        'when ALL its parallel edges are marked; a marked edge stays visible but marked. INACTIVE ' +
+        'neighbors (a thought or an edge with `active: false`) are hidden by default and not counted ' +
+        'in `total`; `show_inactive: true` shows them (as in `search`/`query`) — both at `depth: 1` ' +
+        'and in the BFS walk. At `depth: 1` the page is 50 — `total`/`truncated` show the remainder; ' +
+        'beyond that — `etn.thoughts.query { in_subtree_of, max_depth: 1 }`. `link_filter` — ' +
+        '{ type_ids?, include_structural? } limits counted links. ' +
         'Reference tables `link_types`/`thought_types`.',
       inputSchema: ThoughtsNeighbors.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.neighbors'],
@@ -1062,18 +1108,19 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Subgraph within N edges',
       description:
-        'The key RAG tool: the radius-bounded subgraph around seeds — nodes, active edges, `thought_types`/' +
-        '`link_types` reference tables, and with `include_comments` per-node comment previews (permanent ' +
-        'truncated to 600 chars, last 10 chronological; fetch full texts via `etn.comments.get` when ' +
-        '`truncated`). `max_nodes` is capped by the server setting max_nodes_per_subgraph; `max_chars` ' +
-        'caps the JSON size — the server first shrinks comment previews, then drops the farthest nodes ' +
-        '(BFS level), reporting `truncated: true` + `reason`. Edges carry `has_properties`/`has_comment`; ' +
-        '`link_marked_for_deletion` — the edge is marked for deletion (basket). ' +
+        'The key RAG tool: radius-bounded subgraph around seeds — nodes, active edges, `thought_types`/' +
+        '`link_types` tables, and with `include_comments` per-node previews (permanent ≤ 600 chars, ' +
+        'last 10 chronological; full texts via `etn.comments.get` when `truncated`). `max_nodes` is ' +
+        'capped by max_nodes_per_subgraph; `max_chars` caps the JSON size — the server first shrinks ' +
+        'previews, then drops the farthest nodes (BFS level), reporting `truncated: true` + `reason`. ' +
+        'Edges carry `has_properties`/`has_comment`/' +
+        '`comment_id`: `comment_id` — that edge\'s PERMANENT comment only (`null` — none), `has_comment` — ' +
+        'ANY comment (permanent, chronological or via `comment_targets`), so `true` with ' +
+        '`comment_id: null` is normal; `link_marked_for_deletion` — the edge is in the basket. ' +
         '`nodes[].views` — the effective view set only on seed nodes (type and out-of-type with ' +
-        '`scope`); on others `views: []` (in `compact` the field is dropped by projection), executed via ' +
+        '`scope`); on others `views: []` (dropped in `compact`), executed via ' +
         '`etn.views.run { view_name }`. ' +
-        '`link_filter` — { type_ids?, include_structural? } ' +
-        'limits the subgraph edges. ' +
+        '`link_filter` — { type_ids?, include_structural? } limits edges; ' +
         '`view: "compact"` (default) drops visual fields.',
       inputSchema: ThoughtsSubgraph.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.subgraph'],
@@ -1144,19 +1191,27 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const linkTypes = linkTypeCatalog(ndb, result.edges.map((e) => e.type_id));
         // 0.7.2 (requirement 8ab42ea8) — annotate every edge with two presence
         // flags (`has_properties`, `has_comment`) so the agent sees, in one
-        // read, which links hold knowledge worth following up. Two aggregating
-        // queries on the whole edge set, not one per edge.
-        const fillingFlags = getLinkFillingFlags(
+        // read, which links hold knowledge worth following up. 0.17.2
+        // (требование efaa94f4): каждое ребро несёт свой `comment_id` — адрес
+        // постоянного комментария ЭТОГО ребра (`null` — постоянного нет);
+        // хронология и `comment_targets` дают только `has_comment`, поэтому
+        // `has_comment: true` при `comment_id: null` — норма. Общий помощник с
+        // `neighbors`: один агрегирующий батч на весь набор рёбер.
+        const fillings = annotateEdgeFillings(
           ndb,
           result.edges.map((e) => e.id),
         );
         const edges = result.edges.map((edge) => {
-          const flags = fillingFlags.get(edge.id);
+          const filling = fillings.get(edge.id);
+          // `satisfies` сверяет форму с MCP-типом ребра, но оставляет вывод
+          // объектным литералом — иначе интерфейс без индекс-сигнатуры не
+          // проходит в бюджет подграфа (`SubgraphBudgetPayload`).
           const annotated = {
             ...edge,
-            has_properties: flags?.has_properties ?? false,
-            has_comment: flags?.has_comment ?? false,
-          };
+            has_properties: filling?.has_properties ?? false,
+            has_comment: filling?.has_comment ?? false,
+            comment_id: filling?.comment_id ?? null,
+          } satisfies McpSubgraphEdge;
           return view === 'full' ? annotated : projectLinkRow(annotated);
         });
         // When the hard `max_nodes` bound fires during traversal, the response is

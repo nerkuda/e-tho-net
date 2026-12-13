@@ -25,7 +25,7 @@ import type { ReadResourceResult } from '@modelcontextprotocol/sdk/types.js';
 import { EtnError } from '@etn/shared';
 import type { Comment } from '@etn/shared';
 
-import { annotateNeighborDirections, getThoughtOrThrow } from '../domain/thought-service.js';
+import { getThoughtOrThrow } from '../domain/thought-service.js';
 import { getThoughtMeta } from '../domain/thought-meta.js';
 import { findThoughtUsage } from '../domain/property-service.js';
 import { findBacklinks } from '../domain/backlinks-service.js';
@@ -44,6 +44,10 @@ import {
 import { recordReads } from '../domain/read-metrics-service.js';
 import { linkTypeCatalog, thoughtTypeCatalog, withSanitizedIcon } from './catalogs.js';
 import { etnErrorText, openMemberNetwork, type McpRuntime } from './context.js';
+// Ресурс соседей и инструмент `etn.thoughts.neighbors` обязаны отдавать одну
+// форму записи (требование efaa94f4): флаги наполнения, `comment_id`
+// постоянного комментария ребра и реальные `has_incoming`/`has_outgoing`.
+import { annotateNeighborRows } from './tools/thoughts-read.js';
 
 /** JSON content of one resource read (pretty-printed for the agent). */
 function jsonContents(uri: string, value: unknown): ReadResourceResult {
@@ -194,8 +198,12 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
     {
       title: 'Thought neighbors',
       description:
-        'Parents, children and siblings of the thought (as on the focus canvas), plus the catalogues ' +
-        'of the types used (`link_types`/`thought_types` with AI descriptions).',
+        'Parents (incoming edges), children (outgoing edges) and siblings of the thought (as on the ' +
+        'focus canvas), plus the catalogues of the types used (`link_types`/`thought_types` with AI ' +
+        'descriptions). Each record follows the `etn.thoughts.neighbors` record form: `link_id` is the ' +
+        'representative of a parallel-edge group, `has_comment` covers any comment of the group, ' +
+        '`comment_id` is a PERMANENT comment id only (`null` — none; may be `null` with `has_comment: ' +
+        'true`), `link_marked_for_deletion` when all visible group edges are in the basket.',
       mimeType: JSON_MIME,
     },
     (uri, vars) =>
@@ -204,29 +212,38 @@ export function registerResources(mcp: McpServer, rt: McpRuntime): void {
         const thoughtId = requireVar(vars, 'thought_id');
         const ndb = openMemberNetwork(rt, networkId);
         const thought = getThoughtOrThrow(ndb, thoughtId);
-        // Bug fix (§5.1e): sanitize each neighbour's `icon` — `FocusNeighbor`
-        // is not gated by a `view` param, a `data:` URL would otherwise leak.
-        // Три направления — три задачи reader-пула (задача 514dc30f).
+        // Три направления — три задачи reader-пула (задача 514dc30f). Форма
+        // записи — через общий с инструментом помощник: он же санитайзит
+        // `icon`, проставляет реальные направления (ошибка 251a5c8b) и
+        // аннотацию рёбер `has_properties`/`has_comment`/`comment_id`
+        // (требование efaa94f4).
         const opts = { userId: rt.deps.auth.userId };
         const [parentsPage, childrenPage, siblingsPage] = await Promise.all([
           neighborsWithTotalAsync(ndb, thoughtId, 'parents', opts),
           neighborsWithTotalAsync(ndb, thoughtId, 'children', opts),
           neighborsWithTotalAsync(ndb, thoughtId, 'siblings', opts),
         ]);
-        // Ошибка 251a5c8b: направления соседей — реальные, как в `focus()` и
-        // `etn.thoughts.neighbors`; `rowToNeighbor` отдаёт плейсхолдеры.
-        // Один `getLinkDirections` на все три зоны, как в `focus()`.
-        const parentsRaw = parentsPage.neighbors.map((n) => withSanitizedIcon(n));
-        const childrenRaw = childrenPage.neighbors.map((n) => withSanitizedIcon(n));
-        const siblingsRaw = siblingsPage.neighbors.map((n) => withSanitizedIcon(n));
-        const annotated = annotateNeighborDirections(ndb, [
-          ...parentsRaw,
-          ...childrenRaw,
-          ...siblingsRaw,
-        ]);
-        const parents = annotated.slice(0, parentsRaw.length);
-        const children = annotated.slice(parentsRaw.length, parentsRaw.length + childrenRaw.length);
-        const siblings = annotated.slice(parentsRaw.length + childrenRaw.length);
+        const parents = annotateNeighborRows(
+          ndb,
+          thoughtId,
+          'parents',
+          parentsPage.neighbors,
+          opts,
+        );
+        const children = annotateNeighborRows(
+          ndb,
+          thoughtId,
+          'children',
+          childrenPage.neighbors,
+          opts,
+        );
+        const siblings = annotateNeighborRows(
+          ndb,
+          thoughtId,
+          'siblings',
+          siblingsPage.neighbors,
+          opts,
+        );
         const all = [...parents, ...children, ...siblings];
         return jsonContents(uri.href, {
           thought: { id: thought.id, title: thought.title },
