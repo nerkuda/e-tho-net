@@ -1600,7 +1600,7 @@ function astSubqueryLeafClause(
   switch (entity.kind) {
     case 'property': {
       const propertyRef = entity.property_id ?? entity.property;
-      const ref = propertyRef === undefined ? null : resolveConditionPropertyRef(ndb, propertyRef, requestId);
+      const ref = propertyRef === undefined ? null : resolveConditionPropertyRef(ndb, propertyRef, requestId, entity.direction);
       if (ref === null) return NO_MATCH_CLAUSE;
       const def = lookupPropertyRow(ndb, ref.propertyId);
       if (def === null) return NO_MATCH_CLAUSE;
@@ -2665,7 +2665,7 @@ function propertyLeafClause(
   if (propertyRef === undefined) {
     throw new EtnError('VALIDATION_ERROR', "The \"property\" operand does not address a property.", { field: entityPath }, requestId);
   }
-  const ref = resolveConditionPropertyRef(ndb, propertyRef, requestId);
+  const ref = resolveConditionPropertyRef(ndb, propertyRef, requestId, entity.direction);
   if (ref === null) return NO_MATCH_CLAUSE;
   const def = lookupPropertyRow(ndb, ref.propertyId);
   if (def === null) return NO_MATCH_CLAUSE;
@@ -3449,9 +3449,11 @@ function propertyClauses(
   // Резолвинг ссылки условия (задача df992826): registry id ИЛИ имя — прямое/
   // обратное имя свойства-связи. Обратное имя даёт клаузу с противоположным
   // направлением рёбер; коллизия имён отвергается с пояснением внутри
-  // `resolveConditionPropertyRef`. Неразрешимая ссылка — клауза «нет
-  // совпадений» (`NO_MATCH_CLAUSE`), а не выпадение условия из отбора.
-  const refs = conds.map((c) => resolveConditionPropertyRef(ndb, c.property_id, requestId));
+  // `resolveConditionPropertyRef`, но явный `direction` условия снимает её и
+  // здесь (веер и AST-лист — тот же класс, что плоская форма). Неразрешимая
+  // ссылка — клауза «нет совпадений» (`NO_MATCH_CLAUSE`), а не выпадение
+  // условия из отбора.
+  const refs = conds.map((c) => resolveConditionPropertyRef(ndb, c.property_id, requestId, c.direction));
   const ids = [...new Set(refs.filter((r) => r !== null).map((r) => r.propertyId))];
   const rows =
     ids.length === 0

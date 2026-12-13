@@ -478,6 +478,84 @@ describe('query service (N1)', { skip: !nativeAvailable() }, () => {
     assert.deepEqual(byName.hits.map((h) => h.title), byId.hits.map((h) => h.title));
   });
 
+  it('AST/плоское условие по имени: direction снимает коллизию, симметричное имя без direction — обе стороны (39325cea)', () => {
+    // Проверка задачи нашла дыру класса: AST-лист (и веер) звали резолвер без
+    // `direction`, и коллизия имён РАЗНЫХ свойств давала VALIDATION_ERROR даже
+    // с явной стороной. Коллизию реестра сеет прямой SQL — валидация записи
+    // такую сеть не создаст (сценарий старой сети/слияния слоёв).
+    const ndb = createInMemoryNetworkDb();
+    // «общее имя» — обратное имя первого свойства и прямое имя второго.
+    const incomingType = seedLinkType(ndb, 'прямое', 'общее имя');
+    seedPropertyDefinition(ndb, 'прямое', 'link', { link_type_id: incomingType });
+    const outgoingType = seedLinkType(ndb, 'общее имя', 'другое');
+    seedPropertyDefinition(ndb, 'общее имя', 'link', { link_type_id: outgoingType });
+    // Симметричное свойство: одно имя, две стороны.
+    const symmetricType = seedLinkType(ndb, 'см. также', 'см. также');
+    seedPropertyDefinition(ndb, 'см. также', 'link', { link_type_id: symmetricType });
+
+    const source = seedThought(ndb, 'Источник');
+    const target = seedThought(ndb, 'Цель');
+    const outgoingOwner = seedThought(ndb, 'Исход');
+    const outgoingTarget = seedThought(ndb, 'Приёмник');
+    seedLink(ndb, source, target, incomingType);
+    seedLink(ndb, outgoingOwner, outgoingTarget, outgoingType);
+    const x = seedThought(ndb, 'Узел X');
+    const y = seedThought(ndb, 'Узел Y');
+    seedLink(ndb, x, y, symmetricType);
+
+    const astLeaf = (entity: Record<string, unknown>): CanonicalQueryRequest => ({
+      sort: 'alpha',
+      order: 'asc',
+      limit: 50,
+      offset: 0,
+      count: true,
+      ast: {
+        version: FILTER_AST_VERSION,
+        filter: { entity, operator: 'not_empty' } as FilterAstNode,
+      },
+    });
+    const runAst = (entity: Record<string, unknown>) =>
+      toMcpResponse(
+        queryThoughts(ndb, 'u', astLeaf(entity), { emptyFilterMode: 'all', maxLimit: 200 }),
+      );
+    const hasTwoCandidates = (error: unknown): boolean =>
+      error instanceof EtnError &&
+      error.code === 'VALIDATION_ERROR' &&
+      (error.details as { candidates?: unknown[] } | null)?.candidates?.length === 2;
+
+    // AST-лист: явная сторона снимает неоднозначность имени РАЗНЫХ свойств.
+    const astIn = runAst({ kind: 'property', property: 'общее имя', direction: 'in' });
+    assert.deepEqual(astIn.hits.map((h) => h.title), ['Цель']);
+    const astOut = runAst({ kind: 'property', property: 'общее имя', direction: 'out' });
+    assert.deepEqual(astOut.hits.map((h) => h.title), ['Исход']);
+    assert.throws(
+      () => runAst({ kind: 'property', property: 'общее имя' }),
+      hasTwoCandidates,
+      'AST без direction: коллизия имён разных свойств — VALIDATION_ERROR с candidates',
+    );
+
+    // AST-лист симметричного имени без direction — обе стороны (не ошибка,
+    // требование 4c9ed45a); с direction — названная сторона.
+    const symmetricBoth = runAst({ kind: 'property', property: 'см. также' });
+    assert.deepEqual(symmetricBoth.hits.map((h) => h.title).sort(), ['Узел X', 'Узел Y']);
+    const symmetricOut = runAst({ kind: 'property', property: 'см. также', direction: 'out' });
+    assert.deepEqual(symmetricOut.hits.map((h) => h.title), ['Узел X']);
+    const symmetricIn = runAst({ kind: 'property', property: 'см. также', direction: 'in' });
+    assert.deepEqual(symmetricIn.hits.map((h) => h.title), ['Узел Y']);
+
+    // Плоское условие движка (тот же `propertyClauses`, что зовёт веер):
+    // direction доезжает до резолвера и здесь.
+    const flatIn = run(ndb, { properties: [{ property_id: 'общее имя', operator: 'not_empty', direction: 'in' }] });
+    assert.deepEqual(flatIn.hits.map((h) => h.title), ['Цель']);
+    const flatOut = run(ndb, { properties: [{ property_id: 'общее имя', operator: 'not_empty', direction: 'out' }] });
+    assert.deepEqual(flatOut.hits.map((h) => h.title), ['Исход']);
+    assert.throws(
+      () => run(ndb, { properties: [{ property_id: 'общее имя', operator: 'not_empty' }] }),
+      hasTwoCandidates,
+      'плоское условие без direction: та же ошибка с candidates',
+    );
+  });
+
   it('property eq also matches ids inside multiple thought_ref arrays', () => {
     const ndb = createInMemoryNetworkDb();
     const projectDef = seedPropertyDefinition(ndb, 'team', 'thought_ref');

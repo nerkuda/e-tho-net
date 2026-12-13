@@ -521,18 +521,18 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
       // `not_empty` паритет с REST; пара наличия обходится без `value`.
       // Прирост прозы уложен сжатием тех же описаний (бюджет `tools/list`).
       description:
-        'Structural query (no text), AND: ' +
-        '`in_subtree_of`(+`max_depth`; descent over ALL active links by default — structural-only ' +
-        'via `link_filter { include_structural: true }`), `type_id[]` (or `type[]`), `active`/`trashed`, ' +
-        '`keywords` (mini-syntax over title/synonyms; a word without `*` also matches a ' +
-        '`*`-synonym: `design*` → "designing"), `properties[]` (canon ' +
+        'Structural query, AND: ' +
+        '`in_subtree_of`(+`max_depth`; ALL active links by default, structural-only via ' +
+        '`link_filter { include_structural: true }`), `type_id[]` (or `type[]`), `active`/`trashed`, ' +
+        '`keywords` (mini-syntax; a word without `*` matches a `*`-synonym: `design*` → "designing"), ' +
+        '`properties[]` (canon ' +
         'eq/ne/contains/gt/gte/lt/lte/in/not_in/is_empty/not_empty/any_of/all_of/none_of; ' +
         '`is_empty`/`not_empty` — without `value`; a link property takes `direction: out|in`; ' +
         'else name pair: forward — source, reverse — target; symmetric name reads both sides), ' +
         '`created_*`/`updated_*`, ' +
         '`author_id`/`editor_id`, `link_filter` (with `ast`: pre-narrowing over the tree). ' +
         'Or `ast` — a condition tree ' +
-        '(grammar — `etn.guide { topic: "thoughts.query" }`), XOR with flat criteria. ' +
+        '(grammar — `etn.guide { topic: "thoughts.query" }`), XOR flat. ' +
         'Response: `thought_types`, echo `resolved_types`/`resolved_properties` for names ' +
         '(`resolved_properties[]` = `{input, id, name, side, other_name}`); ' +
         'an unknown name in flat fields — `NOT_FOUND`; `ast` leaf values — ids only (names ' +
@@ -732,17 +732,17 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Thought (full)',
       description:
-        'One thought in full: synonyms, the embedded type (`name` + AI description, without visual fields) and ' +
-        'property values: out-of-type ones in the effective per-thought order, type ones in the order ' +
-        'of the query (the order is set by the type bindings, see ' +
+        'One thought in full: synonyms, the embedded type (`name` + AI description, no visual fields) and ' +
+        'property values: out-of-type in the effective per-thought order, type ones in the order ' +
+        'of the query (see ' +
         '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
         'chain, the card is not empty). The network\'s structural parent/child properties stay in ' +
-        '`properties` as counters only (`count`, no targets; their keys are the names visible on the ' +
-        'card, and a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
+        '`properties` as counters only (`count`, no targets; keys are the names visible on the ' +
+        'card; a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
         '`meta.deletion_blocks` — deletion blocks. ' +
         '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
         '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +
-        '`meta.views` — the effective views of the thought: type ones (`scope: "type"`), then out-of-type ' +
+        '`meta.views` — the effective views of the thought: type (`scope: "type"`), then out-of-type ' +
         '(`scope: "thought"`), `defined_on` — the owner; ' +
         'executed via `etn.views.run`. `view: "compact"` (default) — without visual fields. ' +
         '`include_task_meta: true` adds `meta.open_tasks` (open tasks where the thought is a subject) and ' +
@@ -917,11 +917,11 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         'Direct neighbours of a thought by direction (`parents`/`children`/`siblings`) or `both`; ' +
         '`dir` is the required technical read-direction selector (a reading form, not a linking choice). ' +
         '`depth > 1` does a bounded BFS walk (`siblings` walks the common-source relation — one hop per ' +
-        'sibling step); the addressed seed is always the first walk node (direct access, like ' +
+        'sibling step); the seed is the first walk node (direct access, like ' +
         '`etn.thoughts.get`). `dir: "both"` — both directions in one call, ' +
         'entries carry `direction: "in"|"out"`. Edges carry `has_properties`/`has_comment`/' +
-        '`comment_id` — aggregate queries for the whole edge set, not per edge; the record is ' +
-        'ONE representative of a collapsed group of parallel edges, so `has_comment` covers ANY ' +
+        '`comment_id` — aggregate over the whole edge set, not per edge; the record is ' +
+        'ONE representative of a parallel-edge group, so `has_comment` covers ANY ' +
         'comment of any group edge (permanent, chronological or via `comment_targets`), while ' +
         '`comment_id` is the id of a PERMANENT comment only: of the representative edge, else of ' +
         'the group edge with the smallest `link_id` that has one, else `null` (`has_comment` and ' +

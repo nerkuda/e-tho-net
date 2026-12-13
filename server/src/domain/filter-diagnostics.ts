@@ -170,7 +170,7 @@ function diagnoseLeaf(
     case 'property': {
       const ref = entity.property_id ?? entity.property;
       if (ref === undefined) return;
-      const resolved = resolveConditionPropertyRef(ndb, ref, requestId);
+      const resolved = resolveConditionPropertyRef(ndb, ref, requestId, entity.direction);
       const label = leaf.labels?.entity ?? entity.property ?? null;
       if (resolved === null) {
         errors.push({

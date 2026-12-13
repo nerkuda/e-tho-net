@@ -2287,9 +2287,12 @@ function conditionRefForSide(
  * Направление берётся из имени: `name_forward` ⇒ `out`, `name_reverse` ⇒ `in`
  * (единая точка интерпретации — {@link linkPropertyDirection}, без дублирования
  * логики зеркал из чтения свойств мысли). `requestedDirection` — явный
- * технический адрес стороны из плоского условия: при совпадении имени у
- * РАЗНЫХ свойств он снимает неоднозначность, а у единственного свойства
- * заменяет сторону, выведенную из имени.
+ * технический адрес стороны из условия (плоская форма или AST-лист): при
+ * совпадении имени у РАЗНЫХ свойств он снимает неоднозначность, а у
+ * единственного свойства заменяет сторону, выведенную из имени. `'both'` —
+ * внутренний маркер фасада («обе стороны», ставится для симметричного имени
+ * без `direction`): здесь он значит «сторона не задана» и не фильтрует
+ * кандидатов — наружу (в движок) сторона передаётся отдельно.
  *
  * Коллизия имени РАЗНЫХ свойств сети НЕ проглатывается: бросается
  * `VALIDATION_ERROR` со списком кандидатов — молчаливый выбор «первого»
@@ -2303,15 +2306,19 @@ export function resolveConditionPropertyRef(
   ndb: NetworkDb,
   ref: string,
   requestId?: string,
-  requestedDirection?: LinkPropertyDirection,
+  requestedDirection?: LinkPropertyDirection | 'both',
 ): ResolvedConditionPropertyRef | null {
+  // `'both'` — маркер фасада «обе стороны», не технический адрес стороны:
+  // для резолва имени он равен «сторона не задана».
+  const requested: LinkPropertyDirection | undefined =
+    requestedDirection === 'both' ? undefined : requestedDirection;
   // 1. Id реестра — прежний путь; направление остаётся за config/привязкой
   //    (обратная совместимость сохранённых отборов и фильтров).
   const byId = getNetworkProperty(ndb, ref);
   if (byId !== null) {
     return {
       propertyId: byId.id,
-      direction: requestedDirection ?? null,
+      direction: requested ?? null,
       name: byId.name,
       side: null,
       otherName: null,
@@ -2359,8 +2366,8 @@ export function resolveConditionPropertyRef(
         bothSides: false,
       };
     }
-    if (requestedDirection !== undefined) {
-      return conditionRefForSide(candidate.propertyId, requestedDirection, candidate.pair);
+    if (requested !== undefined) {
+      return conditionRefForSide(candidate.propertyId, requested, candidate.pair);
     }
     const directions =
       candidate.matched.length > 0
@@ -2388,11 +2395,11 @@ export function resolveConditionPropertyRef(
   //    неоднозначность, только если после фильтра по стороне осталось одно
   //    свойство; иначе — `VALIDATION_ERROR` с кандидатами (единственная
   //    ситуация, где `direction` обязателен).
-  if (requestedDirection !== undefined) {
+  if (requested !== undefined) {
     const matching = candidates.filter(
       (candidate) =>
         candidate.pair !== null &&
-        (candidate.pair.symmetric || candidate.matched.includes(requestedDirection)),
+        (candidate.pair.symmetric || candidate.matched.includes(requested)),
     );
     const distinct = new Set(matching.map((candidate) => candidate.propertyId));
     if (distinct.size === 1) return resolveOne(matching[0]!);

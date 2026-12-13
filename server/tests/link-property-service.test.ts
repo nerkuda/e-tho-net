@@ -933,6 +933,12 @@ describe(
         assert.equal(inSide?.direction, 'in');
         assert.equal(inSide?.side, 'target');
         assert.equal(inSide?.otherName, null);
+        // `'both'` — внутренний маркер фасада («обе стороны»): для резолва он
+        // равен «сторона не задана» и не выдумывает техническую сторону.
+        const both = resolveConditionPropertyRef(ndb, 'см. также', undefined, 'both');
+        assert.equal(both?.bothSides, true);
+        assert.equal(both?.direction, null);
+        assert.equal(both?.side, null);
 
         // Скаляр: стороны и второго имени нет.
         const scalar = createNetworkProperty(ndb, { name: 'статус', value_type: 'text' }, USER);
@@ -1011,6 +1017,17 @@ describe(
         assert.equal(outgoing?.direction, 'out');
         assert.equal(outgoing?.side, 'source');
         assert.equal(outgoing?.otherName, 'другое');
+
+        // Внутренний маркер фасада `'both'` не техническая сторона: коллизию
+        // РАЗНЫХ свойств он не снимает (это делает только out/in).
+        assert.throws(
+          () => resolveConditionPropertyRef(ndb, 'общее имя', undefined, 'both'),
+          (error: unknown) =>
+            error instanceof EtnError &&
+            error.code === 'VALIDATION_ERROR' &&
+            (error.details as { candidates: unknown[] }).candidates.length === 2,
+          "'both' — не сторона: неоднозначность имени РАЗНЫХ свойств остаётся",
+        );
       } finally {
         ndb.close();
       }

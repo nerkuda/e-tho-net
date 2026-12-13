@@ -20,6 +20,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import {
@@ -528,6 +529,121 @@ describe('MCP filter names (d5ab1630)', { skip: !nativeAvailable() }, () => {
         // подменяется.
         assert.equal(result.resolved_properties?.[0]?.input, 'запланировано в версию');
         assert.equal(result.resolved_properties?.[0]?.id, plannedId1);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      closeNetworkDb(net2.networkId);
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.thoughts.query веер: direction снимает коллизию имён РАЗНЫХ свойств (39325cea)', async () => {
+    // Проверка задачи нашла дыру класса: веер звал доменный резолвер без
+    // `direction`, и коллизия имён РАЗНЫХ свойств давала VALIDATION_ERROR даже
+    // с явной стороной. Коллизию реестра сеет прямой SQL — валидация записи
+    // такую сеть не создаст (сценарий старой сети/слияния слоёв).
+    const ctx = await buildMcpContext();
+    const net2 = await createSecondNetwork(ctx, 'Fanout collision');
+    try {
+      const seed = (networkId: string): { incomingPropertyId: string; outgoingPropertyId: string } => {
+        const ndb = openNetworkDb(ctx.dataDir, networkId);
+        const insertLinkType = (forward: string, reverse: string): string => {
+          const id = randomUUID();
+          ndb
+            .prepare(
+              `INSERT INTO link_types (id, name_forward, name_forward_key, name_reverse, name_reverse_key,
+                                       version, created_at, updated_at, created_by)
+               VALUES (?, ?, lower(?), ?, lower(?), 1, '2024', '2024', 'u')`,
+            )
+            .run(id, forward, forward, reverse, reverse);
+          return id;
+        };
+        const insertLinkProperty = (name: string, linkTypeId: string): string => {
+          const id = randomUUID();
+          ndb
+            .prepare(
+              `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
+               VALUES (?, ?, ?, lower(?), 'link', ?, NULL, '2024', '2024')`,
+            )
+            .run(id, ndb.layerId, name, name, JSON.stringify({ link_type_id: linkTypeId }));
+          return id;
+        };
+        // «общее имя» — обратное имя первого свойства и прямое имя второго.
+        const incomingType = insertLinkType('прямое', 'общее имя');
+        const incomingPropertyId = insertLinkProperty('прямое', incomingType);
+        const outgoingType = insertLinkType('общее имя', 'другое');
+        const outgoingPropertyId = insertLinkProperty('общее имя', outgoingType);
+        // Входящая сторона: Источник → Цель; исходящая: Исход → Приёмник.
+        const suffix = networkId.slice(0, 4);
+        const source = createThought(ndb, { title: `Источник ${suffix}` }, ctx.adminId);
+        const target = createThought(ndb, { title: `Цель ${suffix}` }, ctx.adminId);
+        const outgoingOwner = createThought(ndb, { title: `Исход ${suffix}` }, ctx.adminId);
+        const outgoingTarget = createThought(ndb, { title: `Приёмник ${suffix}` }, ctx.adminId);
+        createLink(ndb, { source_id: source.id, target_id: target.id, type_id: incomingType }, ctx.adminId);
+        createLink(ndb, { source_id: outgoingOwner.id, target_id: outgoingTarget.id, type_id: outgoingType }, ctx.adminId);
+        return { incomingPropertyId, outgoingPropertyId };
+      };
+      const first = seed(ctx.networkId);
+      seed(net2.networkId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        type FanoutResult = {
+          total: number | null;
+          hits: Array<{ title: string }>;
+          resolved_properties?: Array<{ input: string; id: string; name: string; side: string | null; other_name: string | null }>;
+        };
+        const fanout = async (args: Record<string, unknown>): Promise<FanoutResult> =>
+          toolJson<FanoutResult>(
+            await handle.client.callTool({
+              name: 'etn.thoughts.query',
+              arguments: {
+                network_ids: [ctx.networkId, net2.networkId],
+                count: true,
+                limit: 20,
+                ...args,
+              },
+            }),
+          );
+
+        // Направление in — сторона цели первого свойства в КАЖДОЙ сети.
+        const incoming = await fanout({
+          properties: [{ property: 'общее имя', operator: 'not_empty', direction: 'in' }],
+        });
+        assert.equal(incoming.total, 2, 'обе сети: по одной цели входящей стороны');
+        assert.deepEqual(
+          incoming.hits.map((h) => h.title).sort(),
+          ['Цель ' + ctx.networkId.slice(0, 4), 'Цель ' + net2.networkId.slice(0, 4)].sort(),
+        );
+        assert.deepEqual(incoming.resolved_properties, [
+          { input: 'общее имя', id: first.incomingPropertyId, name: 'общее имя', side: 'target', other_name: 'прямое' },
+        ]);
+
+        // Направление out — сторона источника второго свойства.
+        const outgoing = await fanout({
+          properties: [{ property: 'общее имя', operator: 'not_empty', direction: 'out' }],
+        });
+        assert.equal(outgoing.total, 2, 'обе сети: по одному источнику исходящей стороны');
+        assert.deepEqual(outgoing.resolved_properties, [
+          { input: 'общее имя', id: first.outgoingPropertyId, name: 'общее имя', side: 'source', other_name: 'другое' },
+        ]);
+
+        // Без direction коллизия не проглатывается — ошибка с кандидатами.
+        const ambiguous = await handle.client.callTool({
+          name: 'etn.thoughts.query',
+          arguments: {
+            network_ids: [ctx.networkId, net2.networkId],
+            count: true,
+            properties: [{ property: 'общее имя', operator: 'not_empty' }],
+          },
+        });
+        assert.equal(ambiguous.isError, true);
+        const text = toolText(ambiguous);
+        assert.match(text, /ETN error \[VALIDATION_ERROR\]: Property name "общее имя" is ambiguous/);
+        const detailsMatch = /\nDetails: ([\s\S]+)$/.exec(text);
+        const details = detailsMatch === null ? undefined : (JSON.parse(detailsMatch[1]!) as { candidates?: unknown[] });
+        assert.equal(details?.candidates?.length, 2, 'без direction — два кандидата разных свойств');
       } finally {
         await handle.close();
       }
