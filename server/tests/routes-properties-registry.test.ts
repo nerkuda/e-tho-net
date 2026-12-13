@@ -863,6 +863,142 @@ describe(
       }
     });
 
+    it('POST/PATCH свойства-связи: новое совпадение display-имён — 409 DUPLICATE, откат (e85464fc)', async () => {
+      const ctx = await buildRestContext();
+      try {
+        const h = authHeaders(ctx);
+        const nid = ctx.networkId;
+        const createLinkProperty = (payload: Record<string, unknown>) =>
+          ctx.app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${nid}/properties`,
+            headers: h,
+            payload,
+          });
+        const listLinkTypes = async (): Promise<
+          Array<{ id: string; name_forward: string; name_reverse: string }>
+        > => {
+          const res = await ctx.app.inject({
+            method: 'GET',
+            url: `/api/v1/networks/${nid}/link-types`,
+            headers: h,
+          });
+          assert.equal(res.statusCode, 200);
+          return res.json().data as Array<{
+            id: string;
+            name_forward: string;
+            name_reverse: string;
+          }>;
+        };
+
+        const first = await createLinkProperty({
+          name: 'работает в',
+          value_type: 'link',
+          name_forward: 'работает в',
+          name_reverse: 'сотрудники',
+        });
+        assert.equal(first.statusCode, 201, first.body?.toString());
+        const firstData = first.json().data as {
+          id: string;
+          config: { link_type_id: string } | null;
+        };
+        assert.ok(firstData.config?.link_type_id, 'config.link_type_id заполнен');
+
+        // 1) Прямое имя совпадает с ОБРАТНОЙ стороной живого свойства.
+        const clashForward = await createLinkProperty({
+          name: 'сотрудники',
+          value_type: 'link',
+          name_forward: 'сотрудники',
+          name_reverse: 'свободное-обратное',
+        });
+        assert.equal(clashForward.statusCode, 409, clashForward.body?.toString());
+        const clashForwardBody = clashForward.json() as {
+          error: { code: string; details?: { property_id?: string } };
+        };
+        assert.equal(clashForwardBody.error.code, 'DUPLICATE');
+        assert.equal(clashForwardBody.error.details?.property_id, firstData.id);
+
+        // 2) Обратное имя совпадает с ПРЯМЫМ именем живого свойства.
+        const clashReverse = await createLinkProperty({
+          name: 'свободное-прямое',
+          value_type: 'link',
+          name_forward: 'свободное-прямое',
+          name_reverse: 'работает в',
+        });
+        assert.equal(clashReverse.statusCode, 409, clashReverse.body?.toString());
+        const clashReverseBody = clashReverse.json() as {
+          error: { code: string; details?: { property_id?: string } };
+        };
+        assert.equal(clashReverseBody.error.code, 'DUPLICATE');
+        assert.equal(clashReverseBody.error.details?.property_id, firstData.id);
+
+        // Состояние сети не изменилось: отвергнутые пары не созданы.
+        const typesAfterClashes = await listLinkTypes();
+        assert.equal(
+          typesAfterClashes.filter(
+            (t) => t.name_forward === 'сотрудники' || t.name_forward === 'свободное-прямое',
+          ).length,
+          0,
+          'типы связи отвергнутых свойств не созданы',
+        );
+
+        // 3) Свободные имена проходят.
+        const second = await createLinkProperty({
+          name: 'ведёт',
+          value_type: 'link',
+          name_forward: 'ведёт',
+          name_reverse: 'ведомые',
+        });
+        assert.equal(second.statusCode, 201, second.body?.toString());
+        const secondData = second.json().data as {
+          id: string;
+          config: { link_type_id: string } | null;
+        };
+
+        // 4) Переименование в свободное имя проходит.
+        const renameFree = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${nid}/properties/${firstData.id}`,
+          headers: h,
+          payload: { name_reverse: 'новые-сотрудники' },
+        });
+        assert.equal(renameFree.statusCode, 200, renameFree.body?.toString());
+
+        // 5) Переименование в чужое display-имя — 409; откат: описание из того
+        //    же PATCH не сохранилось, имена типа не изменились.
+        const renameClash = await ctx.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${nid}/properties/${firstData.id}`,
+          headers: h,
+          payload: { name_forward: 'ведёт', description: 'не должно сохраниться' },
+        });
+        assert.equal(renameClash.statusCode, 409, renameClash.body?.toString());
+        const renameClashBody = renameClash.json() as {
+          error: { code: string; details?: { property_id?: string } };
+        };
+        assert.equal(renameClashBody.error.code, 'DUPLICATE');
+        assert.equal(renameClashBody.error.details?.property_id, secondData.id);
+
+        const after = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${nid}/properties/${firstData.id}`,
+          headers: h,
+        });
+        assert.equal(after.statusCode, 200);
+        const afterData = after.json().data as { name: string; description: string | null };
+        assert.equal(afterData.name, 'работает в', 'имя свойства не изменилось');
+        assert.equal(afterData.description, null, 'откат: описание не записалось');
+
+        const typesAfterRename = await listLinkTypes();
+        const firstType = typesAfterRename.find((t) => t.id === firstData.config!.link_type_id);
+        assert.ok(firstType, 'тип связи первого свойства существует');
+        assert.equal(firstType.name_forward, 'работает в', 'прямое имя не изменилось');
+        assert.equal(firstType.name_reverse, 'новые-сотрудники', 'свободное переименование сохранено');
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
     it('PATCH link-полей на скалярное свойство → 422 VALIDATION_ERROR', async () => {
       const ctx = await buildRestContext();
       try {

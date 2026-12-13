@@ -1938,7 +1938,7 @@ export interface GuideTopic {
 export const GUIDE_TOPICS: readonly GuideTopic[] = [
   {
     topic: 'ontology.write',
-    when: 'section details of the batch, value_type conversion, the link property ↔ link_type lifecycle (including the auto-created pair for link_types[]), parent change',
+    when: 'section details of the batch, value_type conversion, the link property ↔ link_type lifecycle (including the auto-created pair for link_types[]), display-name collision rules, parent change',
     body_md: [
       '# ontology.write — ontology batch write',
       '',
@@ -1970,7 +1970,13 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       'a link type in `link_types[]` creates its paired link property in the same transaction (the',
       'property name is `name_forward`; its id comes back as `property_id`). A clash with an',
       'existing property name (a tombstone of the layer counts), or a second link property for a',
-      'type that already has one, is `DUPLICATE`; the whole batch is rolled back. The auto-created',
+      'type that already has one, is `DUPLICATE`; the whole batch is rolled back. A NEW collision of a',
+      'link-property display name (`name_forward`/`name_reverse`, any side of the pair) with the display',
+      'name of another live link property is `DUPLICATE` too (`details.conflict_property_id` and',
+      '`details.field = "link_types[i]" | "properties[i]"`); the whole batch is rolled back. Existing',
+      '(historical) collisions are left as is: they do not block edits of other fields and do not prevent',
+      'renaming to a free name. The rule covers link properties only; scalar names keep their own',
+      '`name_key` uniqueness. The auto-created',
       'property carries no type bindings — attach it with `type_properties[]` (a `property` name',
       'resolves inside the same batch, since bindings are resolved after all sections are written).',
       'Renaming a link type here renames its paired property and sends a separate',

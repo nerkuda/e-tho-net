@@ -3367,4 +3367,274 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
     }
   });
 
+  it('новое совпадение display-имён свойств-связей — DUPLICATE с откатом батча (e85464fc)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        // Живое свойство-связь: пара «сигнал / сигналы».
+        const seed = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [
+                {
+                  ref: 'seed',
+                  name: 'сигнал',
+                  value_type: 'link',
+                  name_forward: 'сигнал',
+                  name_reverse: 'сигналы',
+                },
+              ],
+            },
+          }),
+        );
+        const seedPropertyId = seed.properties[0]!.id;
+
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const countOf = (table: 'link_types_v' | 'properties_v' | 'thought_types_v'): number =>
+          (ndb.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }).c;
+        const propertiesBefore = countOf('properties_v');
+        const typesBefore = countOf('link_types_v');
+        const thoughtTypesBefore = countOf('thought_types_v');
+
+        // 1) link_types[]: прямое имя совпадает с ОБРАТНОЙ стороной живого
+        //    свойства. В батче есть и тип мысли — он тоже обязан откатиться.
+        const viaLinkType = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_types: [{ name: 'не-должен-появиться-e85464fc' }],
+            link_types: [
+              { ref: 'new', name_forward: 'сигналы', name_reverse: 'свободное-обратное' },
+            ],
+          },
+        });
+        assert.equal(viaLinkType.isError, true, 'совпадение display-имени обязано отвергаться');
+        const viaLinkTypeText = toolText(viaLinkType);
+        assert.ok(viaLinkTypeText.includes('DUPLICATE'), viaLinkTypeText);
+        assert.ok(
+          viaLinkTypeText.includes('link_types[0]'),
+          `details.field: ${viaLinkTypeText}`,
+        );
+        assert.ok(
+          viaLinkTypeText.includes(seedPropertyId),
+          `details.conflict_property_id: ${viaLinkTypeText}`,
+        );
+        assert.equal(countOf('properties_v'), propertiesBefore, 'пара свойства не создана');
+        assert.equal(countOf('link_types_v'), typesBefore, 'тип связи не создан');
+        assert.equal(countOf('thought_types_v'), thoughtTypesBefore, 'весь батч откатился');
+
+        // 2) link_types[]: обратное имя совпадает с ПРЯМЫМ именем живого свойства.
+        const viaReverse = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            link_types: [
+              { ref: 'new2', name_forward: 'свободное-прямое', name_reverse: 'сигнал' },
+            ],
+          },
+        });
+        assert.equal(viaReverse.isError, true);
+        const viaReverseText = toolText(viaReverse);
+        assert.ok(viaReverseText.includes('DUPLICATE'), viaReverseText);
+        assert.ok(viaReverseText.includes('link_types[0]'), viaReverseText);
+        assert.ok(viaReverseText.includes(seedPropertyId), viaReverseText);
+        assert.equal(countOf('link_types_v'), typesBefore, 'тип не создан и во втором случае');
+
+        // 3) properties[]: совпадение любой стороны — свой details.field.
+        const viaProperty = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            properties: [
+              {
+                ref: 'p',
+                name: 'свободное-имя',
+                value_type: 'link',
+                name_forward: 'свободное-имя',
+                name_reverse: 'сигналы',
+              },
+            ],
+          },
+        });
+        assert.equal(viaProperty.isError, true);
+        const viaPropertyText = toolText(viaProperty);
+        assert.ok(viaPropertyText.includes('DUPLICATE'), viaPropertyText);
+        assert.ok(viaPropertyText.includes('properties[0]'), viaPropertyText);
+        assert.ok(viaPropertyText.includes(seedPropertyId), viaPropertyText);
+        assert.equal(countOf('properties_v'), propertiesBefore, 'свойство не создано');
+        assert.equal(countOf('link_types_v'), typesBefore, 'автосозданный тип не остался');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('переименование display-имени: совпадение — DUPLICATE, свободное проходит, историческое не мешает (e85464fc)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        // Два живых свойства-связи с разными парами имён.
+        const first = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [
+                { ref: 'a', name_forward: 'первое-прямое', name_reverse: 'первое-обратное' },
+              ],
+            },
+          }),
+        );
+        const firstTypeId = first.link_types[0]!.id;
+        const firstPropertyId = first.link_types[0]!.property_id!;
+        const second = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [
+                { ref: 'b', name_forward: 'второе-прямое', name_reverse: 'второе-обратное' },
+              ],
+            },
+          }),
+        );
+        const secondPropertyId = second.link_types[0]!.property_id!;
+
+        const linkTypeNames = (id: string): { name_forward: string; name_reverse: string } =>
+          ndb
+            .prepare('SELECT name_forward, name_reverse FROM link_types_v WHERE id = ?')
+            .get(id) as { name_forward: string; name_reverse: string };
+        const pairName = (propertyId: string): string =>
+          (ndb.prepare('SELECT name FROM properties_v WHERE id = ?').get(propertyId) as { name: string })
+            .name;
+
+        // Переименование прямой стороны в ОБРАТНОЕ имя другого свойства —
+        // DUPLICATE, тип и пара не меняются.
+        const clash = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            link_types: [{ id: firstTypeId, name_forward: 'второе-обратное' }],
+          },
+        });
+        assert.equal(clash.isError, true);
+        const clashText = toolText(clash);
+        assert.ok(clashText.includes('DUPLICATE'), clashText);
+        assert.ok(clashText.includes('link_types[0]'), `details.field: ${clashText}`);
+        assert.ok(clashText.includes(secondPropertyId), `details.conflict_property_id: ${clashText}`);
+        assert.deepEqual(
+          linkTypeNames(firstTypeId),
+          { name_forward: 'первое-прямое', name_reverse: 'первое-обратное' },
+          'откат: имена типа не изменились',
+        );
+        assert.equal(pairName(firstPropertyId), 'первое-прямое', 'откат: имя пары не изменилось');
+
+        // Переименование обратной стороны в ПРЯМОЕ имя другого свойства — тоже.
+        const clashReverse = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            link_types: [{ id: firstTypeId, name_reverse: 'второе-прямое' }],
+          },
+        });
+        assert.equal(clashReverse.isError, true);
+        assert.ok(toolText(clashReverse).includes('DUPLICATE'), toolText(clashReverse));
+
+        // Свободное имя проходит.
+        const renamed = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [{ id: firstTypeId, name_forward: 'свободное-новое' }],
+            },
+          }),
+        );
+        assert.equal(renamed.link_types[0]?.action, 'updated');
+        assert.deepEqual(linkTypeNames(firstTypeId), {
+          name_forward: 'свободное-новое',
+          name_reverse: 'первое-обратное',
+        });
+        assert.equal(pairName(firstPropertyId), 'свободное-новое');
+
+        // Историческое совпадение: третий тип с обратным именем, совпадающим с
+        // «первое-обратное» первого свойства. Создан импортной политикой
+        // (`suffix`) — прямой путь такое уже не пропускает.
+        const historicType = createLinkType(
+          ndb,
+          { name_forward: 'третье-прямое', name_reverse: 'первое-обратное' },
+          ctx.adminId,
+        );
+        const historicPair = ensureLinkPropertyForLinkType(ndb, historicType.id, ctx.adminId, {
+          on_name_conflict: 'suffix',
+        });
+
+        // Правка других полей исторического свойства проходит.
+        const otherField = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [
+                { id: historicPair.property.id, description: 'историческое совпадение не мешает' },
+              ],
+            },
+          }),
+        );
+        assert.equal(otherField.properties[0]?.action, 'updated');
+
+        // Правка других полей самого типа связи проходит.
+        const otherFieldType = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [{ id: historicType.id, description: 'правка без переименования' }],
+            },
+          }),
+        );
+        assert.equal(otherFieldType.link_types[0]?.action, 'updated');
+
+        // Переименование в свободное имя проходит, хотя обратная сторона
+        // исторически совпадает: неизменённые стороны не проверяются.
+        const historicRename = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [{ id: historicType.id, name_forward: 'четвёртое-прямое' }],
+            },
+          }),
+        );
+        assert.equal(historicRename.link_types[0]?.action, 'updated');
+        assert.deepEqual(linkTypeNames(historicType.id), {
+          name_forward: 'четвёртое-прямое',
+          name_reverse: 'первое-обратное',
+        });
+        assert.equal(pairName(historicPair.property.id), 'четвёртое-прямое');
+
+        // А переименование в занятое display-имя по-прежнему отвергается.
+        const historicClash = await handle.client.callTool({
+          name: 'etn.ontology.write',
+          arguments: {
+            network_id: ctx.networkId,
+            link_types: [{ id: historicType.id, name_forward: 'второе-прямое' }],
+          },
+        });
+        assert.equal(historicClash.isError, true);
+        assert.ok(toolText(historicClash).includes('DUPLICATE'), toolText(historicClash));
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
 });

@@ -50,9 +50,11 @@ export function registerOntologyTools(mcp: McpServer, rt: McpRuntime): void {
         'Idempotent upsert of the network ontology in one transaction across five sections: `thought_types[]` / ' +
         '`link_types[]` / `properties[]` / `type_properties[]` / `type_views[]`; upsert by `id` XOR ' +
         'name, local `ref`s work only inside the batch. Creating a link type in `link_types[]` also creates ' +
-        'its paired link property in the same transaction (otherwise such a type is not editable in the GUI); ' +
+        'its paired link property in the same transaction; ' +
         'the property id is returned as `property_id`. A name clash with an existing property, or a second ' +
-        'link property for the same type, is `DUPLICATE`. One write budget + one ' +
+        'link property for the same type, is `DUPLICATE`. New display-name clashes of link properties ' +
+        '(`name_forward`/`name_reverse`, either side) are also `DUPLICATE` (`details.conflict_property_id`, ' +
+        '`details.field`); existing ones do not block other edits. One write budget + one ' +
         '`audit_log` row per call; real-time events — one per changed entity. An unknown ' +
         'top-level key → `VALIDATION_ERROR` (`details.fields`). Section details, `value_type` ' +
         'conversion, the unified link property ↔ link_type lifecycle and parent-change rules — ' +

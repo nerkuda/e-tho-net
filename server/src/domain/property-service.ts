@@ -2284,6 +2284,85 @@ function assertRenameAvailable(
 }
 
 /**
+ * Запрет НОВОГО совпадения display-имени свойства-связи с display-именем
+ * другого живущего свойства-связи сети (требование e85464fc, 0.17.2).
+ *
+ * `displayNames` — только вводимые этой записью имена: при создании — обе
+ * стороны пары нового типа связи, при переименовании — изменённые стороны.
+ * Уже существующие (исторические) совпадения не проверяются: они не
+ * блокируют правку других полей и переименование в свободное имя.
+ * `exceptPropertyId` — само правимое свойство (его собственные имена
+ * коллизией не считаются). Сравнение — по `name_key` (case-insensitive), как
+ * у адресации свойства именем; структурные «Родители»/«Потомки» участвуют
+ * своим именем, потому что тоже адресуются по нему.
+ */
+export function assertLinkPropertyDisplayNamesFree(
+  ndb: NetworkDb,
+  displayNames: ReadonlyArray<string | undefined>,
+  exceptPropertyId: string | null,
+  field?: string,
+): void {
+  const introduced = new Map<string, string>();
+  for (const raw of displayNames) {
+    const name = raw?.trim() ?? '';
+    if (name === '') continue;
+    introduced.set(typeNameKey(name), name);
+  }
+  if (introduced.size === 0) return;
+  const rows = ndb
+    .prepare(
+      `SELECT p.id AS id, p.name AS name, p.config AS config,
+              lt.name_forward AS name_forward, lt.name_reverse AS name_reverse
+         FROM properties_v p
+         LEFT JOIN link_types_v lt ON lt.id = json_extract(p.config, '$.link_type_id')
+        WHERE p.value_type = 'link'`,
+    )
+    .all() as Array<{
+    id: string;
+    name: string;
+    config: string | null;
+    name_forward: string | null;
+    name_reverse: string | null;
+  }>;
+  for (const row of rows) {
+    if (row.id === exceptPropertyId) continue;
+    let structural = false;
+    try {
+      const cfg = row.config ? (JSON.parse(row.config) as PropertyConfig) : null;
+      structural = isStructuralLinkProperty(cfg);
+    } catch {
+      structural = false;
+    }
+    // Display-имена живущего свойства-связи: у пары с типом — обе стороны
+    // (каждая адресует свойство), у структурного — имя строки реестра.
+    const existingNames =
+      structural || row.name_forward === null || row.name_reverse === null
+        ? [row.name]
+        : [row.name_forward, row.name_reverse];
+    for (const existing of existingNames) {
+      const name = introduced.get(typeNameKey(existing));
+      if (name === undefined) continue;
+      throw new EtnError(
+        'DUPLICATE',
+        `link property display name "${name}" already belongs to another link property in this network`,
+        {
+          name,
+          ...(field === undefined ? {} : { field }),
+          conflict_property_id: row.id,
+        },
+      );
+    }
+  }
+}
+
+/** Опции записи свойства реестра из MCP-секции `properties[]` (0.17.2,
+ *  требование e85464fc): `field` попадает в `details.field` ошибки, чтобы
+ *  вызывающий агент видел адрес элемента батча. REST-пути опцию не передают. */
+export interface PropertyWriteOptions {
+  field?: string;
+}
+
+/**
  * Create a registry property (name must be free, case-insensitively). The row
  * lands in the connection's layer; a same-`name_key` tombstone of this layer
  * is woken by the upsert below.
@@ -2297,6 +2376,7 @@ export function createNetworkProperty(
   ndb: NetworkDb,
   input: NetworkPropertyInput,
   actorUserId: string,
+  opts: PropertyWriteOptions = {},
 ): NetworkProperty {
   const valueType = validateValueType(input.value_type);
   let config = input.config === undefined || input.config === null ? null : input.config;
@@ -2319,6 +2399,9 @@ export function createNetworkProperty(
           { field: 'config.link_type_id' },
         );
       }
+      // Новое совпадение display-имён разных свойств-связей запрещено
+      // (требование e85464fc): проверяем ДО создания типа связи.
+      assertLinkPropertyDisplayNamesFree(ndb, [forward, reverse], null, opts.field);
       const linkType = createLinkType(
         ndb,
         {
@@ -2349,6 +2432,18 @@ export function createNetworkProperty(
             property_id: existingPair.id,
             conflict_property_id: existingPair.id,
           },
+        );
+      }
+      // Пару берём из уже существующего типа связи (config.link_type_id):
+      // обе её стороны вводятся этим созданием и проверяются на совпадение
+      // с display-именами других живущих свойств-связей (e85464fc).
+      const pairType = getLinkType(ndb, config.link_type_id as string);
+      if (pairType !== null) {
+        assertLinkPropertyDisplayNamesFree(
+          ndb,
+          [pairType.name_forward, pairType.name_reverse],
+          null,
+          opts.field,
         );
       }
     }
@@ -2503,6 +2598,17 @@ export function ensureLinkPropertyForLinkType(
   const existing = getLinkPropertyByLinkTypeId(ndb, linkTypeId);
   if (existing !== null) return { property: existing, created: false };
 
+  // Новое совпадение display-имён разных свойств-связей запрещено
+  // (требование e85464fc). Импорт (`suffix`) восстанавливает сеть как есть —
+  // для него запрет вне границ.
+  if ((opts.on_name_conflict ?? 'error') === 'error') {
+    assertLinkPropertyDisplayNamesFree(
+      ndb,
+      [linkType.name_forward, linkType.name_reverse],
+      null,
+      opts.field,
+    );
+  }
   const name = pickLinkPropertyName(
     ndb,
     linkType.name_forward,
@@ -2607,6 +2713,7 @@ export function updateNetworkProperty(
   id: string,
   changes: NetworkPropertyUpdateInput,
   actorUserId: string,
+  opts: PropertyWriteOptions = {},
 ): NetworkProperty {
   const current = getNetworkProperty(ndb, id);
   if (!current) {
@@ -2700,6 +2807,23 @@ export function updateNetworkProperty(
           id: linkTypeIdForUpdate,
         });
       }
+      // Новое совпадение display-имён при переименовании (e85464fc): проверяем
+      // только ИЗМЕНЁННЫЕ стороны — исторические совпадения не блокируют
+      // правку других полей и переименование в свободное имя.
+      const introducedNames: string[] = [];
+      if (
+        linkUpdate.name_forward !== undefined &&
+        typeNameKey(linkUpdate.name_forward) !== typeNameKey(currentLink.name_forward)
+      ) {
+        introducedNames.push(linkUpdate.name_forward);
+      }
+      if (
+        linkUpdate.name_reverse !== undefined &&
+        typeNameKey(linkUpdate.name_reverse) !== typeNameKey(currentLink.name_reverse)
+      ) {
+        introducedNames.push(linkUpdate.name_reverse);
+      }
+      assertLinkPropertyDisplayNamesFree(ndb, introducedNames, id, opts.field);
       updateLinkType(ndb, linkTypeIdForUpdate, linkUpdate, currentLink.version, actorUserId);
       // После правки link_type перечитываем имя свойства через него.
       if (validatedConfig !== undefined) {
