@@ -50,6 +50,22 @@ function descriptionOf(all: Map<string, string>, name: string): string {
   return description;
 }
 
+/** Описания MCP-шаблонов ресурсов из `resources/templates/list` по имени. */
+async function resourceTemplateDescriptions(): Promise<Map<string, string>> {
+  const ctx = await buildMcpContext();
+  try {
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const { resourceTemplates } = await handle.client.listResourceTemplates();
+      return new Map(resourceTemplates.map((t) => [t.name, t.description ?? '']));
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await closeMcpContext(ctx);
+  }
+}
+
 /** Каждая фраза обязана присутствовать в описании. */
 function assertMentions(description: string, name: string, phrases: string[]): void {
   const missing = phrases.filter((phrase) => !description.includes(phrase));
@@ -198,6 +214,35 @@ describe('guard: MCP — описания несут контрактные фо
       '`removed[]`',
       '`reason: target-in-basket`',
       '`restored: true`',
+    ]);
+  });
+
+  it('etn.thoughts.neighbors/subgraph: направления данных и comment_id ребра (d1e9627a, efaa94f4)', async () => {
+    // 0.17.2: агент читает направления по данным (`parents` — входящие,
+    // `children` — исходящие) и адрес постоянного комментария ребра.
+    // Пропажа формулировки из описания возвращает класс «поведение
+    // расширено — описание молчит» (сценарий 248c526b).
+    const all = await toolDescriptions();
+    assertMentions(descriptionOf(all, 'etn.thoughts.neighbors'), 'etn.thoughts.neighbors', [
+      '`parents` — INCOMING edges',
+      'OUTGOING',
+      '`comment_id`',
+      'PERMANENT comment only',
+      '`comment_targets`',
+    ]);
+    assertMentions(descriptionOf(all, 'etn.thoughts.subgraph'), 'etn.thoughts.subgraph', [
+      '`comment_id`',
+      'PERMANENT comment only',
+      '`comment_targets`',
+    ]);
+    const resources = await resourceTemplateDescriptions();
+    const resourceDescription = resources.get('etn.thought.neighbors');
+    assert.ok(resourceDescription !== undefined, 'ресурс etn.thought.neighbors отсутствует');
+    assertMentions(resourceDescription, 'etn.thought.neighbors', [
+      'incoming edges',
+      'outgoing edges',
+      '`comment_id`',
+      'PERMANENT',
     ]);
   });
 

@@ -18,8 +18,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
+import { PREF_KEY } from '@etn/shared';
+
 import {
   buildMcpContext,
+  callOp,
   closeMcpContext,
   connectMcpClient,
   nativeAvailable,
@@ -27,7 +30,7 @@ import {
   toolText,
 } from './mcp-helpers.js';
 import { openNetworkDb } from '../src/db/network-db.js';
-import { createComment } from '../src/domain/comment-service.js';
+import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { updateLink } from '../src/domain/link-service.js';
 import {
@@ -261,7 +264,7 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
         const sg = toolJson<{
-          edges: Array<{ has_properties: boolean; has_comment: boolean }>;
+          edges: Array<{ has_properties: boolean; has_comment: boolean; comment_id: string | null }>;
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.subgraph',
@@ -275,9 +278,15 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
         assert.equal(sg.edges.length, 1);
         assert.equal(sg.edges[0]!.has_properties, false);
         assert.equal(sg.edges[0]!.has_comment, false);
+        assert.equal(sg.edges[0]!.comment_id, null, 'постоянного комментария нет');
 
         const nb = toolJson<{
-          neighbors: Array<{ has_properties: boolean; has_comment: boolean; link_id: string }>;
+          neighbors: Array<{
+            has_properties: boolean;
+            has_comment: boolean;
+            comment_id: string | null;
+            link_id: string;
+          }>;
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.neighbors',
@@ -291,6 +300,7 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
         assert.equal(nb.neighbors.length, 1);
         assert.equal(nb.neighbors[0]!.has_properties, false);
         assert.equal(nb.neighbors[0]!.has_comment, false);
+        assert.equal(nb.neighbors[0]!.comment_id, null);
       } finally {
         await handle.close();
       }
@@ -366,19 +376,24 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
     }
   });
 
-  it('ребро с постоянным комментарием: has_comment=true', async () => {
+  it('ребро с постоянным комментарием: has_comment=true, comment_id — его id', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
       const a = insertThought(ndb, 'A', null, ctx.adminId);
       const b = insertThought(ndb, 'B', null, ctx.adminId);
       const linkId = insertLink(ndb, a, b, null, ctx.adminId);
-      await handleUpsertComment(ctx, { owner_type: 'link', owner_id: linkId, kind: 'permanent', body_md: 'note' });
+      const permanentId = await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: linkId,
+        kind: 'permanent',
+        body_md: 'note',
+      });
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
         const sg = toolJson<{
-          edges: Array<{ id: string; has_properties: boolean; has_comment: boolean }>;
+          edges: Array<{ id: string; has_properties: boolean; has_comment: boolean; comment_id: string | null }>;
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.subgraph',
@@ -392,6 +407,7 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
         assert.equal(sg.edges.length, 1);
         assert.equal(sg.edges[0]!.has_properties, false);
         assert.equal(sg.edges[0]!.has_comment, true);
+        assert.equal(sg.edges[0]!.comment_id, permanentId, 'адрес для etn.comments.get');
       } finally {
         await handle.close();
       }
@@ -400,7 +416,7 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
     }
   });
 
-  it('ребро только с хронологическим комментарием: has_comment=true', async () => {
+  it('ребро только с хронологическим комментарием: has_comment=true, comment_id=null', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -419,7 +435,7 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
         const sg = toolJson<{
-          edges: Array<{ has_comment: boolean }>;
+          edges: Array<{ has_comment: boolean; comment_id: string | null }>;
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.subgraph',
@@ -432,6 +448,9 @@ describe('edge flags has_properties / has_comment (0.7.2, 8ab42ea8)', { skip: !n
         );
         assert.equal(sg.edges.length, 1);
         assert.equal(sg.edges[0]!.has_comment, true);
+        // `comment_id` — id ТОЛЬКО постоянного комментария; хронология даёт
+        // лишь признак (равенство has_comment == (comment_id != null) снято).
+        assert.equal(sg.edges[0]!.comment_id, null);
       } finally {
         await handle.close();
       }
@@ -451,12 +470,16 @@ describe('etn.thoughts.neighbors dir=both (0.7.2)', { skip: !nativeAvailable() }
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
       const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const parentIds: string[] = [];
       for (let i = 0; i < 2; i += 1) {
         const p = insertThought(ndb, `Родитель ${i}`, null, ctx.adminId);
+        parentIds.push(p);
         insertLink(ndb, p, focus, null, ctx.adminId);
       }
+      const childIds: string[] = [];
       for (let i = 0; i < 3; i += 1) {
         const c = insertThought(ndb, `Ребёнок ${i}`, null, ctx.adminId);
+        childIds.push(c);
         insertLink(ndb, focus, c, null, ctx.adminId);
       }
 
@@ -485,6 +508,14 @@ describe('etn.thoughts.neighbors dir=both (0.7.2)', { skip: !nativeAvailable() }
         const outs = got.neighbors.filter((n) => n.direction === 'out');
         assert.equal(ins.length, 2);
         assert.equal(outs.length, 3);
+        // Направление — по ДАННЫМ: `parents` (in) — источники рёбер, `children`
+        // (out) — цели. Сверяем именно состав id, а не только счётчики.
+        assert.deepEqual(
+          new Set(ins.map((n) => n.id)),
+          new Set(parentIds),
+          'in-записи — мысли, от которых идёт ребро к фокусу',
+        );
+        assert.deepEqual(new Set(outs.map((n) => n.id)), new Set(childIds));
         // link_id уникален у каждой записи (5 разных рёбер).
         const linkIds = new Set(got.neighbors.map((n) => n.link_id));
         assert.equal(linkIds.size, 5);
@@ -906,6 +937,8 @@ describe('etn.thoughts.neighbors — представительное ребро
 const GROUP_REP_LINK = '11111111-1111-4111-8111-111111111111';
 const GROUP_MID_LINK = '88888888-8888-4888-8888-888888888888';
 const GROUP_TAIL_LINK = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+/** Ещё одно невыбранное ребро второй группы (m2m-цель). */
+const GROUP_TAIL2_LINK = '99999999-9999-4999-8999-999999999999';
 
 describe('etn.thoughts.neighbors — группа параллельных рёбер: comment_id/has_comment/корзина', { skip: !nativeAvailable() }, () => {
   it('постоянный комментарий только на невыбранном ребре: has_comment=true, comment_id — его', async () => {
@@ -927,6 +960,7 @@ describe('etn.thoughts.neighbors — группа параллельных рё�
       try {
         const got = toolJson<{
           neighbors: Array<{ link_id: string; has_comment: boolean; comment_id: string | null }>;
+          total: number;
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.neighbors',
@@ -934,6 +968,7 @@ describe('etn.thoughts.neighbors — группа параллельных рё�
           }),
         );
         assert.equal(got.neighbors.length, 1, 'параллельные рёбра схлопываются в одну строку');
+        assert.equal(got.total, 1, 'единица total для children — мысль-сосед, не ребро');
         const row = got.neighbors[0]!;
         assert.equal(row.link_id, GROUP_REP_LINK, 'представитель — наименьший link_id');
         assert.equal(row.has_comment, true, 'комментарий невыбранного ребра виден группе');
@@ -1256,12 +1291,17 @@ describe('etn.thoughts.neighbors — группа параллельных рё�
             has_comment: boolean;
             comment_id: string | null;
           }>;
+          total: number;
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.neighbors',
             arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'both' },
           }),
         );
+        // Для `both` единица total — запись-направление: встречная пара даёт
+        // две записи (`in` и `out`) и total = 2 (спека 97c82a0e).
+        assert.equal(got.total, 2, 'встречная пара считается дважды — по записи на направление');
+        assert.equal(got.neighbors.length, 2);
         const incoming = got.neighbors.find((n) => n.direction === 'in');
         const outgoing = got.neighbors.find((n) => n.direction === 'out');
         assert.ok(incoming && outgoing, 'встречная пара даёт две записи');
@@ -1433,6 +1473,302 @@ describe('etn.thoughts.neighbors — группа параллельных рё�
           false,
           'неактивное ребро вошло в группу и не помечено — флаг снят',
         );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Требование efaa94f4 (0.17.2): группы считаются по паре (фокус, цель), ребро
+// дочернего слоя входит в видимую группу, а вторичная цель комментария
+// (`comment_targets`) даёт только признак.
+// ---------------------------------------------------------------------------
+
+describe('etn.thoughts.neighbors — группа по паре (фокус, цель) (efaa94f4)', { skip: !nativeAvailable() }, () => {
+  it('параллельные рёбра двух целей: comment_id каждой строки — из своей пары (m2m)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const first = insertThought(ndb, 'Цель A', null, ctx.adminId);
+      const second = insertThought(ndb, 'Цель B', null, ctx.adminId);
+      // A: представитель REP без комментария, невыбранное MID — с постоянным.
+      insertLink(ndb, focus, first, null, ctx.adminId, { id: GROUP_REP_LINK });
+      insertLink(ndb, focus, first, null, ctx.adminId, { id: GROUP_MID_LINK });
+      // B: представитель TAIL2 (9999… — меньший id), невыбранное TAIL — с постоянным.
+      insertLink(ndb, focus, second, null, ctx.adminId, { id: GROUP_TAIL_LINK });
+      insertLink(ndb, focus, second, null, ctx.adminId, { id: GROUP_TAIL2_LINK });
+      const firstComment = await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: GROUP_MID_LINK,
+        kind: 'permanent',
+        body_md: 'постоянный пары A',
+      });
+      const secondComment = await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: GROUP_TAIL_LINK,
+        kind: 'permanent',
+        body_md: 'постоянный пары B',
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          total: number;
+          neighbors: Array<{
+            id: string;
+            link_id: string;
+            has_comment: boolean;
+            comment_id: string | null;
+          }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(got.total, 2, 'две цели — две записи, несмотря на 4 ребра');
+        const byId = new Map(got.neighbors.map((n) => [n.id, n]));
+        assert.deepEqual(
+          {
+            link_id: byId.get(first)?.link_id,
+            has_comment: byId.get(first)?.has_comment,
+            comment_id: byId.get(first)?.comment_id,
+          },
+          { link_id: GROUP_REP_LINK, has_comment: true, comment_id: firstComment },
+        );
+        assert.deepEqual(
+          {
+            link_id: byId.get(second)?.link_id,
+            has_comment: byId.get(second)?.has_comment,
+            comment_id: byId.get(second)?.comment_id,
+          },
+          { link_id: GROUP_TAIL2_LINK, has_comment: true, comment_id: secondComment },
+          'fallback второй пары — её ребро; комментарий пары A не протекает',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('хронологический комментарий через comment_targets (efaa94f4)', { skip: !nativeAvailable() }, () => {
+  it('вторичная цель: has_comment=true, comment_id=null (subgraph и neighbors)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const a = insertThought(ndb, 'A', null, ctx.adminId);
+      const b = insertThought(ndb, 'B', null, ctx.adminId);
+      const c = insertThought(ndb, 'C', null, ctx.adminId);
+      const firstLink = insertLink(ndb, a, b, null, ctx.adminId);
+      const secondLink = insertLink(ndb, a, c, null, ctx.adminId);
+      // Одна хронологическая запись привязана к ДВУМ рёбрам (m2m-цели): у
+      // второго ребра постоянного комментария нет — только признак.
+      createCommentWithTargets(
+        ndb,
+        [
+          { owner_type: 'link', owner_id: firstLink },
+          { owner_type: 'link', owner_id: secondLink },
+        ],
+        {
+          kind: 'chronological',
+          body_md: 'общая запись',
+          valid_from: new Date().toISOString().slice(0, 10),
+        },
+        ctx.adminId,
+      );
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const sg = toolJson<{
+          edges: Array<{ id: string; has_comment: boolean; comment_id: string | null }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.subgraph',
+            arguments: { network_id: ctx.networkId, seed_ids: [a], radius: 1 },
+          }),
+        );
+        const edges = new Map(sg.edges.map((e) => [e.id, e]));
+        for (const linkId of [firstLink, secondLink]) {
+          assert.equal(edges.get(linkId)?.has_comment, true, 'привязка через comment_targets');
+          assert.equal(edges.get(linkId)?.comment_id, null, 'постоянного комментария нет');
+        }
+
+        const nb = toolJson<{
+          neighbors: Array<{ link_id: string; has_comment: boolean; comment_id: string | null }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: a, dir: 'children' },
+          }),
+        );
+        const rows = new Map(nb.neighbors.map((n) => [n.link_id, n]));
+        assert.equal(rows.get(firstLink)?.has_comment, true);
+        assert.equal(rows.get(firstLink)?.comment_id, null);
+        assert.equal(rows.get(secondLink)?.has_comment, true);
+        assert.equal(rows.get(secondLink)?.comment_id, null);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('etn.thoughts.neighbors — ребро дочернего слоя в видимой группе (efaa94f4)', { skip: !nativeAvailable() }, () => {
+  it('комментарий ребра слоя виден группе слоя; основа его не видит', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_REP_LINK });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const base = toolJson<{
+          total: number;
+          neighbors: Array<{ link_id: string; has_comment: boolean; comment_id: string | null }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(base.total, 1);
+        assert.equal(base.neighbors[0]!.has_comment, false);
+        assert.equal(base.neighbors[0]!.comment_id, null);
+
+        // Дочерний слой: новое параллельное ребро и его постоянный комментарий
+        // живут только в слое.
+        const layer = toolJson<{ id: string }>(
+          await callOp(handle.client, 'layers.create', {
+            network_id: ctx.networkId,
+            title: 'Слой комментария ребра',
+          }),
+        );
+        await handle.client.callTool({
+          name: 'etn.layers.select',
+          arguments: { network_id: ctx.networkId, layer_id: layer.id },
+        });
+        const childNdb = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, layer.id);
+        insertLink(childNdb, focus, child, null, ctx.adminId, { id: GROUP_TAIL_LINK });
+        const layerComment = createComment(
+          childNdb,
+          'link',
+          GROUP_TAIL_LINK,
+          { kind: 'permanent', body_md: 'постоянный ребра слоя' },
+          ctx.adminId,
+        ).id;
+
+        const inLayer = toolJson<{
+          total: number;
+          neighbors: Array<{ link_id: string; has_comment: boolean; comment_id: string | null }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(inLayer.total, 1, 'параллельные рёбра слоя схлопываются в одну строку');
+        assert.equal(inLayer.neighbors[0]!.link_id, GROUP_REP_LINK, 'представитель — REP');
+        assert.equal(inLayer.neighbors[0]!.has_comment, true, 'комментарий ребра слоя в группе');
+        assert.equal(
+          inLayer.neighbors[0]!.comment_id,
+          layerComment,
+          'comment_id — постоянный комментарий видимой группы слоя',
+        );
+        childNdb.close();
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+});
+
+describe('умолчания видимости MCP не читают клиентские настройки (сценарий 4360dce0)', { skip: !nativeAvailable() }, () => {
+  it('showInactiveFor/showTrashFor не меняют выдачу neighbors и subgraph', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const active = insertThought(ndb, 'Активный', null, ctx.adminId);
+      const inactive = insertThought(ndb, 'Неактивный', null, ctx.adminId);
+      const trashed = insertThought(ndb, 'Корзина', null, ctx.adminId);
+      insertLink(ndb, focus, active, null, ctx.adminId);
+      insertLink(ndb, focus, inactive, null, ctx.adminId);
+      const trashedLink = insertLink(ndb, focus, trashed, null, ctx.adminId);
+      ndb.prepare('UPDATE thoughts SET active = 0 WHERE id = ?').run(inactive);
+      updateLink(ndb, trashedLink, { marked_for_deletion: true }, undefined, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const readNeighbors = async () =>
+          toolJson<{
+            total: number;
+            neighbors: Array<{ id: string; link_marked_for_deletion: boolean }>;
+          }>(
+            await handle.client.callTool({
+              name: 'etn.thoughts.neighbors',
+              arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'both' },
+            }),
+          );
+        const readSubgraph = async () =>
+          toolJson<{ edges: Array<{ id: string; link_marked_for_deletion: boolean }> }>(
+            await handle.client.callTool({
+              name: 'etn.thoughts.subgraph',
+              arguments: { network_id: ctx.networkId, seed_ids: [focus], radius: 1 },
+            }),
+          );
+
+        const beforeNeighbors = await readNeighbors();
+        const beforeSubgraph = await readSubgraph();
+
+        // Клиентские умолчания выключены — MCP-путь их не читает: умолчания
+        // берутся из контракта инструмента (сценарий 4360dce0).
+        ctx.sys.setNetworkPreference(ctx.adminId, ctx.networkId, PREF_KEY.SHOW_INACTIVE, false);
+        ctx.sys.setNetworkPreference(ctx.adminId, ctx.networkId, PREF_KEY.SHOW_TRASH, false);
+
+        assert.deepEqual(
+          await readNeighbors(),
+          beforeNeighbors,
+          'neighbors не зависят от настроек клиента',
+        );
+        assert.deepEqual(
+          await readSubgraph(),
+          beforeSubgraph,
+          'subgraph не зависит от настроек клиента',
+        );
+
+        // Неактивный скрыт умолчанием; корзина видна с признаком; явный
+        // `show_inactive: true` по-прежнему включает неактивного.
+        assert.equal(beforeNeighbors.total, 2, 'активный + корзина, неактивный скрыт');
+        assert.equal(
+          beforeNeighbors.neighbors.find((n) => n.id === trashed)?.link_marked_for_deletion,
+          true,
+        );
+        const shown = toolJson<{ total: number }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              dir: 'both',
+              show_inactive: true,
+            },
+          }),
+        );
+        assert.equal(shown.total, 3, 'явный show_inactive не зависит от настройки');
       } finally {
         await handle.close();
       }
