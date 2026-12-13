@@ -939,6 +939,10 @@ const GROUP_MID_LINK = '88888888-8888-4888-8888-888888888888';
 const GROUP_TAIL_LINK = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 /** Ещё одно невыбранное ребро второй группы (m2m-цель). */
 const GROUP_TAIL2_LINK = '99999999-9999-4999-8999-999999999999';
+/** Меньшее ребро группы в корзине: видимо по умолчанию, но не представитель. */
+const GROUP_BASKET_LINK = '22222222-2222-4222-8222-222222222222';
+/** Живое ребро с БОЛЬШИМ link_id — представитель видимой группы. */
+const GROUP_LIVE_LARGE_LINK = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 
 describe('etn.thoughts.neighbors — группа параллельных рёбер: comment_id/has_comment/корзина', { skip: !nativeAvailable() }, () => {
   it('постоянный комментарий только на невыбранном ребре: has_comment=true, comment_id — его', async () => {
@@ -1056,6 +1060,71 @@ describe('etn.thoughts.neighbors — группа параллельных рё�
         assert.equal(row.link_id, GROUP_REP_LINK);
         assert.equal(row.has_comment, true);
         assert.equal(row.comment_id, repPermanent, 'постоянный представителя приоритетнее');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('представитель — живое ребро с большим link_id: comment_id представителя, не MIN по группе', async () => {
+    // Блокер приёмки: прежний кейс «постоянные на представителе и другом»
+    // проходил и при выборе MIN по группе — представитель там наименьший.
+    // Здесь меньшее ребро лежит в корзине (по умолчанию видима), поэтому
+    // представитель — живое ребро с БОЛЬШИМ link_id; MIN-выбор вернул бы
+    // комментарий корзинного ребра.
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const focus = insertThought(ndb, 'Фокус', null, ctx.adminId);
+      const child = insertThought(ndb, 'Потомок', null, ctx.adminId);
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_BASKET_LINK });
+      insertLink(ndb, focus, child, null, ctx.adminId, { id: GROUP_LIVE_LARGE_LINK });
+      updateLink(ndb, GROUP_BASKET_LINK, { marked_for_deletion: true }, undefined, ctx.adminId);
+      const basketPermanent = await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: GROUP_BASKET_LINK,
+        kind: 'permanent',
+        body_md: 'постоянный меньшего корзинного ребра',
+      });
+      const livePermanent = await handleUpsertComment(ctx, {
+        owner_type: 'link',
+        owner_id: GROUP_LIVE_LARGE_LINK,
+        kind: 'permanent',
+        body_md: 'постоянный живого представителя',
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const got = toolJson<{
+          neighbors: Array<{
+            link_id: string;
+            has_comment: boolean;
+            comment_id: string | null;
+            link_marked_for_deletion: boolean;
+          }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.neighbors',
+            arguments: { network_id: ctx.networkId, thought_id: focus, dir: 'children' },
+          }),
+        );
+        assert.equal(got.neighbors.length, 1, 'параллельные рёбра схлопнуты в одну строку');
+        const row = got.neighbors[0]!;
+        assert.equal(
+          row.link_id,
+          GROUP_LIVE_LARGE_LINK,
+          'представитель — живое ребро, а не меньшее корзинное',
+        );
+        assert.equal(row.has_comment, true);
+        assert.equal(
+          row.comment_id,
+          livePermanent,
+          'comment_id — постоянный представителя, а не MIN по группе',
+        );
+        assert.notEqual(row.comment_id, basketPermanent);
+        assert.equal(row.link_marked_for_deletion, false);
       } finally {
         await handle.close();
       }
