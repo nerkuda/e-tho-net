@@ -42,9 +42,9 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         'filling the suitable property of the thought; the mirror property on the other thought fills ' +
         'automatically). For a symmetric link property both sides express the same relation — one edge, ' +
         'readable from either side. Accepts an optional `comment` explaining «why this link» and an ' +
-        'optional `side` (`source` | `target`) — a technical address required only when different ' +
-        'properties share a display name and the thought has live edges on both sides of that ' +
-        'property; a symmetric property needs no side, and a live mirror edge is a no-op. ' +
+        'optional `side` (`source` | `target`) — a technical address for a display-name collision of ' +
+        'different properties: both sides share the name, so `side` is required there even without ' +
+        'live edges; a symmetric property needs no side, and a live mirror edge is a no-op. ' +
         'An edge restored from the basket keeps its comment and ' +
         'returns `restored: true`. Returns { link_id, created, restored }.',
       inputSchema: PropertiesAdd.schema,

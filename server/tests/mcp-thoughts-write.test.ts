@@ -39,7 +39,11 @@ import { closeWritePool, configureWritePool } from '../src/db/write-pool.js';
 import { getLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
-import { createTypeProperty } from '../src/domain/property-service.js';
+import {
+  createTypeProperty,
+  createNetworkProperty,
+  getLinkPropertyValues,
+} from '../src/domain/property-service.js';
 
 interface WriteItemResult {
   ref: string | null;
@@ -1895,6 +1899,83 @@ describe('etn.thoughts.write (0.7.2)', { skip: !nativeAvailable() }, () => {
           .prepare(`SELECT COUNT(*) AS c FROM activity_log WHERE network_id = ?`)
           .get(ctx.networkId) as { c: number };
         assert.ok(activity.c >= 3, `журнал заполнен (строк: ${activity.c})`);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeWritePool();
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('через write-пул: два параллельных ADD в одно свойство не теряют цели', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const prop = createNetworkProperty(
+        ndb,
+        {
+          name: 'параллельный add cd67777c',
+          value_type: 'link',
+          name_forward: 'параллельный add cd67777c',
+          name_reverse: 'параллельный add cd67777c обратно',
+        },
+        ctx.adminId,
+      );
+      const ltId = prop.config?.link_type_id as string;
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      const pool = configureWritePool({ size: 2, taskTimeoutMs: 30_000 });
+      assert.ok(pool !== null, 'процессный пул настроен');
+      try {
+        const seed = toolJson<WriteResult>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                { ref: 'o', thought: { title: 'Пул-владелец ADD' } },
+                { ref: 'a', thought: { title: 'Пул-цель ADD A' } },
+                { ref: 'b', thought: { title: 'Пул-цель ADD B' } },
+              ],
+            },
+          }),
+        );
+        const ownerId = seed.items[0]!.id;
+        const t1 = seed.items[1]!.id;
+        const t2 = seed.items[2]!.id;
+        const add = (targetId: string) =>
+          handle.client.callTool({
+            name: 'etn.thoughts.write',
+            arguments: {
+              network_id: ctx.networkId,
+              thoughts: [
+                {
+                  thought_id: ownerId,
+                  properties: { 'параллельный add cd67777c': targetId },
+                },
+              ],
+            },
+          });
+
+        const [first, second] = await Promise.all([add(t1), add(t2)]);
+        assert.equal(first.isError, undefined, toolText(first));
+        assert.equal(second.isError, undefined, toolText(second));
+        const key = 'параллельный add cd67777c';
+        const firstEcho = toolJson<WriteResult>(first).items[0]!.properties?.[key];
+        const secondEcho = toolJson<WriteResult>(second).items[0]!.properties?.[key];
+        assert.equal(firstEcho?.added?.length, 1);
+        assert.equal(secondEcho?.added?.length, 1);
+        assert.equal(firstEcho?.added?.[0]?.created, true);
+        assert.equal(secondEcho?.added?.[0]?.created, true);
+
+        // ADD соседней транзакции не теряется: в живом наборе обе цели.
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', ownerId, ltId, 'out')
+            .map((v) => v.target_id)
+            .sort(),
+          [t1, t2].sort(),
+        );
+        assert.ok(pool.stats().completed >= 2, 'обе задачи исполнены воркерами');
       } finally {
         await handle.close();
       }

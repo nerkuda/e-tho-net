@@ -22,8 +22,10 @@ import {
   getNetworkProperty,
   getPropertyValuesResolved,
   getPropertyValuesWithLinks,
+  linkWriteEchoOf,
   listEffectiveTypeProperties,
   setPropertyValue,
+  writePropertySet,
 } from '../src/domain/property-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createLink } from '../src/domain/link-service.js';
@@ -755,6 +757,49 @@ describe(
           (p) => p.value_type === 'link' && p.key === 'версия',
         );
         assert.deepEqual(effective?.allowed_opposite_type_ids, []);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('ADD через writePropertySet: проекция несёт обе цели, прежняя не снята (cd67777c)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const lt = createLinkType(
+          ndb,
+          { name_forward: 'add зависит', name_reverse: 'add используется' },
+          USER,
+        );
+        const tt = createThoughtType(ndb, { name: 'ADD-носитель' }, USER);
+        const key = 'add зависит';
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          tt.id,
+          { key, value_type: 'link', config: { link_type_id: lt.id, direction: 'out' } },
+          USER,
+        );
+        const owner = createThought(ndb, { title: 'ADD-владелец', type_id: tt.id }, USER);
+        const a = createThought(ndb, { title: 'ADD-цель A', type_id: tt.id }, USER);
+        const b = createThought(ndb, { title: 'ADD-цель B', type_id: tt.id }, USER);
+
+        writePropertySet(ndb, owner.id, { properties: { [key]: a.id } }, USER);
+        const second = writePropertySet(ndb, owner.id, { properties: { [key]: b.id } }, USER);
+        // Canon echo: ADD по умолчанию отдаёт итоговый набор.
+        const echo = linkWriteEchoOf(second.values[key]!);
+        assert.ok(echo !== null);
+        assert.deepEqual(echo.targets, [a.id, b.id].sort());
+
+        // Чтение карточки: проекция свойства-связи видит обе цели с рёбрами.
+        const projected = getPropertyValuesWithLinks(ndb, 'thought', owner.id).find(
+          (value) => 'link_type_id' in value && value.link_type_id === lt.id,
+        );
+        assert.ok(projected !== undefined && 'values' in projected);
+        assert.deepEqual(
+          projected.values.map((value) => value.target_id).sort(),
+          [a.id, b.id].sort(),
+        );
+        assert.ok(projected.values.every((value) => value.link_id !== null));
       } finally {
         ndb.close();
       }

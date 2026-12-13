@@ -385,7 +385,13 @@ function resolveBlocksRefs(
   refToId: Map<string, string>,
 ): PropertyWriteBlocks {
   const resolveValue = (key: string, value: PropertyValueValue): PropertyValueValue => {
-    const def = resolveDefinition(ndb, 'thought', ownerId, key);
+    // Резолв нужен только ради `value_type`: у симметричного свойства сторона
+    // не нужна и `side` в схеме батча нет, поэтому неоднозначное имя
+    // разрешаем (требование 876a59ac). Коллизия имён РАЗНЫХ свойств по-прежнему
+    // даёт VALIDATION_ERROR с `field: "side"` — `allowAmbiguousLink` её не снимает.
+    const def = resolveDefinition(ndb, 'thought', ownerId, key, null, {
+      allowAmbiguousLink: true,
+    });
     return def?.value_type === 'link' ? resolveRefValue(value, refToId) : value;
   };
   return {

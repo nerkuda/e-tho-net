@@ -24,6 +24,8 @@ import {
   listEffectiveTypeProperties,
 } from '../src/domain/property-service.js';
 import { createLinkType, updateLinkType } from '../src/domain/link-type-service.js';
+import { getLink, updateLink } from '../src/domain/link-service.js';
+import { getPermanentComment } from '../src/domain/comment-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { openNetworkDb } from '../src/db/network-db.js';
 
@@ -1224,6 +1226,88 @@ describe(
           const existingJson = toolJson<{ created: boolean; restored: boolean }>(existing);
           assert.equal(existingJson.created, false);
           assert.equal(existingJson.restored, false);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('etn.properties.add: восстановление из корзины — restored:true, комментарий и link.created', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        createNetworkProperty(
+          ndb,
+          {
+            name: 'восстановление add cd67777c',
+            value_type: 'link',
+            name_forward: 'восстановление add cd67777c',
+            name_reverse: 'восстановление add cd67777c обратно',
+          },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Владелец восстановления add',
+          });
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель восстановления add',
+          });
+          const add = () =>
+            handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: {
+                network_id: ctx.networkId,
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'восстановление add cd67777c',
+                value: target.id,
+                comment: 'почему эта связь',
+              },
+            });
+
+          const first = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            await add(),
+          );
+          assert.equal(first.created, true);
+          assert.equal(first.restored, false);
+          const comment = getPermanentComment(ndb, 'link', first.link_id);
+          assert.ok(comment !== null, 'постоянный комментарий ребра должен быть создан');
+          assert.equal(comment?.body_md, 'почему эта связь');
+
+          // Корзина — явной командой; add поднимает то же ребро.
+          updateLink(ndb, first.link_id, { marked_for_deletion: true }, undefined, ctx.adminId);
+          const second = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            await add(),
+          );
+          assert.equal(second.link_id, first.link_id);
+          assert.equal(second.created, false);
+          assert.equal(second.restored, true);
+          assert.equal(getLink(ndb, first.link_id)?.marked_for_deletion, false);
+          // Восстановление не пересоздаёт комментарий: тот же id и текст.
+          assert.equal(getPermanentComment(ndb, 'link', first.link_id)?.id, comment?.id);
+          assert.equal(
+            getPermanentComment(ndb, 'link', first.link_id)?.body_md,
+            'почему эта связь',
+          );
+
+          // `link.created` публикуется и на восстановлении (фасад: created || restored).
+          const body = toolJson<{ events: Array<{ type: string; data?: unknown }> }>(
+            await callOp(handle.client, 'changes.list', {
+              network_id: ctx.networkId,
+              since_seq: 0,
+            }),
+          );
+          const linkCreated = body.events.filter((event) => event.type === 'link.created');
+          assert.ok(
+            linkCreated.length >= 2,
+            `link.created: ${body.events.map((e) => e.type).join(',')}`,
+          );
+          const payload = linkCreated[linkCreated.length - 1]!.data as { link?: { id?: string } };
+          assert.equal(payload.link?.id, first.link_id);
         } finally {
           await handle.close();
         }

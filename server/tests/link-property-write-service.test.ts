@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { EtnError } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 import DatabaseConstructor from 'better-sqlite3';
 
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
@@ -30,12 +30,15 @@ import {
   updateNetworkProperty,
   writePropertySet,
 } from '../src/domain/property-service.js';
-import { createLinkType } from '../src/domain/link-type-service.js';
+import { createLinkType, updateLinkType } from '../src/domain/link-type-service.js';
 import { createLink, getLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createThought } from '../src/domain/thought-service.js';
+import { writeThoughts } from '../src/domain/thought-write-service.js';
+import { getComment } from '../src/domain/comment-service.js';
 
 const USER = 'user-1';
+const LAYER_A = '11111111-1111-4111-8111-111111111111';
 
 function nativeAvailable(): boolean {
   try {
@@ -1296,6 +1299,305 @@ describe(
             (err.details as { limit?: number }).limit === 500 &&
             (err.details as { actual?: number }).actual === 501,
         );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('properties_remove + properties_replace по одному ключу — VALIDATION_ERROR, состояние не меняется', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const s = seedWriteMatrix(ndb);
+        const [t1, t2] = s.targets.map((t) => t.id) as [string, string];
+        const before = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        const linkId = before.added[0]!.link_id;
+
+        // Взаимоисключающие намерения по одному ключу отвергаются до записи;
+        // `details.fields` называет поле-виновника (контракт батча).
+        assert.throws(
+          () =>
+            writePropertySet(
+              ndb,
+              s.owner.id,
+              {
+                properties_remove: { [s.key]: [t2] },
+                properties_replace: { [s.key]: [t2] },
+              },
+              USER,
+            ),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { fields?: string[] }).fields?.[0] === s.key,
+        );
+
+        // Состояние не изменилось: живое ребро t1 на месте, ребра к t2 нет.
+        assert.equal(getLink(ndb, linkId)?.marked_for_deletion, false);
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', s.owner.id, s.linkTypeId, 'out').map(
+            (v) => v.target_id,
+          ),
+          [t1],
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('added[].comment_id: постоянный комментарий ребра виден и переживает восстановление', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const s = seedWriteMatrix(ndb);
+        const [t1] = s.targets.map((t) => t.id) as [string];
+        const first = addLinkPropertyValue(
+          ndb,
+          'thought',
+          s.owner.id,
+          s.key,
+          t1,
+          'почему эта связь',
+          USER,
+        );
+        // Уже живое ребро: запись — no-op, но comment_id заполнен.
+        const noop = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        const commentId = noop.added[0]!.comment_id;
+        assert.notEqual(commentId, null);
+        assert.equal(getComment(ndb, commentId!)?.body_md, 'почему эта связь');
+
+        updateLink(ndb, first.link_id, { marked_for_deletion: true }, undefined, USER);
+        const restored = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        assert.equal(restored.added[0]!.created, false);
+        assert.equal(restored.added[0]!.restored, true);
+        assert.equal(restored.added[0]!.comment_id, commentId);
+        assert.equal(getComment(ndb, commentId!)?.body_md, 'почему эта связь');
+        assert.equal(getLink(ndb, first.link_id)?.marked_for_deletion, false);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('remove в слое: removed[].action = trashed, строка основы не тронута', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const now = new Date().toISOString();
+        ndb
+          .prepare(
+            `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at, last_activity_at)
+             VALUES (?, ?, 'Слой A', 0, 1, 'u', ?, ?)`,
+          )
+          .run(LAYER_A, BASE_LAYER_ID, now, now);
+        const s = seedWriteMatrix(ndb);
+        const [t1] = s.targets.map((t) => t.id) as [string];
+        const created = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties: { [s.key]: t1 } }, USER),
+          s.key,
+        );
+        const linkId = created.added[0]!.link_id;
+
+        // Рабочий слой: ребро основы не удаляется физически, а прячется в
+        // корзину слоя — фактическое действие `trashed` (ADR a967d865).
+        ndb.useLayer(LAYER_A);
+        const removed = echoOf(
+          writePropertySet(ndb, s.owner.id, { properties_remove: { [s.key]: [t1] } }, USER),
+          s.key,
+        );
+        assert.deepEqual(removed.targets, []);
+        assert.deepEqual(
+          removed.removed.map((r) => ({ target_id: r.target_id, action: r.action })),
+          [{ target_id: t1, action: 'trashed' }],
+        );
+        assert.equal(removed.removed[0]!.link_id, linkId);
+
+        const rowIn = (layerId: string) =>
+          ndb
+            .prepare(
+              'SELECT marked_for_deletion FROM links WHERE id = ? AND layer_id = ?',
+            )
+            .get(linkId, layerId) as { marked_for_deletion: number } | undefined;
+        assert.equal(rowIn(BASE_LAYER_ID)?.marked_for_deletion, 0, 'основа не тронута');
+        assert.equal(rowIn(LAYER_A)?.marked_for_deletion, 1, 'в слое — корзина');
+
+        // В основе ребро по-прежнему живое.
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', s.owner.id, s.linkTypeId, 'out').map(
+            (v) => v.target_id,
+          ),
+          [t1],
+        );
+        assert.equal(getLink(ndb, linkId)?.marked_for_deletion, false);
+      } finally {
+        ndb.close();
+      }
+    });
+  },
+);
+
+describe(
+  'отложенная фаза 2.5: ref в симметричное свойство (cd67777c)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('ref резолвится без side, когда у владельца живы обе стороны; коллизия имён не ослаблена', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        // Симметричное свойство: обе стороны выражают одно отношение, сторона
+        // значению не нужна (требование 876a59ac).
+        const symKey = 'см. также батч 2.5';
+        const sym = createNetworkProperty(
+          ndb,
+          { name: symKey, value_type: 'link', name_forward: symKey, name_reverse: symKey },
+          USER,
+        );
+        const symTypeId = sym.config?.link_type_id as string;
+        const owner = createThought(ndb, { title: 'Владелец симметрии 2.5' }, USER);
+        const a = createThought(ndb, { title: 'Симметрия 2.5 A' }, USER);
+        const b = createThought(ndb, { title: 'Симметрия 2.5 B' }, USER);
+        // Обе стороны владельца живые: out A и in B — до блокера именно это
+        // заставляло отложенный резолв требовать side.
+        addLinkPropertyValue(ndb, 'thought', owner.id, symKey, a.id, null, USER, 'source');
+        addLinkPropertyValue(ndb, 'thought', owner.id, symKey, b.id, null, USER, 'target');
+
+        // Отложенный путь: значение называет ref батча, значит весь блок
+        // владельца пишется в фазе 2.5, после создания новой мысли.
+        const result = writeThoughts(
+          ndb,
+          {
+            network_id: 'in-memory',
+            thoughts: [
+              { ref: 'n', thought: { title: 'Новая цель симметрии 2.5' } },
+              { thought_id: owner.id, properties: { [symKey]: 'n' } },
+            ],
+          },
+          USER,
+        );
+        const newId = result.items[0]!.id;
+        const echo = result.items[1]!.properties?.[symKey];
+        assert.ok(echo !== undefined, 'нет эха свойства владельца');
+        assert.deepEqual(echo.targets, [a.id, b.id, newId].sort());
+        assert.equal(echo.added?.length, 1);
+        const added = echo.added![0]!;
+        assert.equal(added.target_id, newId);
+        assert.equal(added.created, true);
+        assert.equal(added.restored, false);
+        assert.equal(added.comment_id, null);
+        assert.deepEqual(echo.removed, []);
+        const createdLink = getLink(ndb, added.link_id);
+        assert.notEqual(createdLink, null);
+        assert.equal(createdLink?.type_id, symTypeId);
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', owner.id, symTypeId, 'out')
+            .map((v) => v.target_id)
+            .sort(),
+          [a.id, newId].sort(),
+        );
+        assert.deepEqual(
+          getLinkPropertyValues(ndb, 'thought', owner.id, symTypeId, 'in').map((v) => v.target_id),
+          [b.id],
+        );
+
+        // Контроль: тот же владелец без ref идёт обычной фазой 2 — прежнее
+        // поведение ADD сохраняется.
+        const c = createThought(ndb, { title: 'Симметрия 2.5 C' }, USER);
+        const control = writeThoughts(
+          ndb,
+          {
+            network_id: 'in-memory',
+            thoughts: [{ thought_id: owner.id, properties: { [symKey]: c.id } }],
+          },
+          USER,
+        );
+        const controlAdded = control.items[0]!.properties?.[symKey]?.added?.[0];
+        assert.equal(controlAdded?.target_id, c.id);
+        assert.equal(controlAdded?.created, true);
+        assert.equal(controlAdded?.restored, false);
+
+        // Коллизия DISPLAY-имён РАЗНЫХ свойств — по-прежнему VALIDATION_ERROR
+        // с field=side: `allowAmbiguousLink` снимает только неоднозначность
+        // направления одного симметричного свойства.
+        const typeId = createThoughtType(ndb, { name: 'Тип-коллизия 2.5' }, USER).id;
+        const rp1 = createNetworkProperty(
+          ndb,
+          {
+            name: 'rel-prop-1-25',
+            value_type: 'link',
+            name_forward: 'rel-one-fwd-25',
+            name_reverse: 'rel-one-rev-25',
+          },
+          USER,
+        );
+        const rp2 = createNetworkProperty(
+          ndb,
+          {
+            name: 'rel-prop-2-25',
+            value_type: 'link',
+            name_forward: 'rel-two-fwd-25',
+            name_reverse: 'rel-two-rev-25',
+          },
+          USER,
+        );
+        const lt1Id = rp1.config?.link_type_id as string;
+        const lt2Id = rp2.config?.link_type_id as string;
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          typeId,
+          { key: 'rel-one-fwd-25', value_type: 'link', side: 'source' },
+          USER,
+        );
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          typeId,
+          { key: 'rel-two-fwd-25', value_type: 'link', side: 'target' },
+          USER,
+        );
+        updateLinkType(ndb, lt1Id, { name_forward: 'rel-25' }, undefined, USER);
+        updateLinkType(ndb, lt2Id, { name_reverse: 'rel-25' }, undefined, USER);
+        const collisionOwner = createThought(
+          ndb,
+          { title: 'Владелец коллизии 2.5', type_id: typeId },
+          USER,
+        );
+
+        assert.throws(
+          () =>
+            writeThoughts(
+              ndb,
+              {
+                network_id: 'in-memory',
+                thoughts: [
+                  {
+                    ref: 'n',
+                    thought: { title: 'Новая цель коллизии 2.5', type_id: typeId },
+                  },
+                  { thought_id: collisionOwner.id, properties: { 'rel-25': 'n' } },
+                ],
+              },
+              USER,
+            ),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { field?: string }).field === 'side',
+        );
+        // Транзакция батча откатилась: ни рёбер, ни новой мысли.
+        assert.equal(getLinkPropertyValues(ndb, 'thought', collisionOwner.id, lt1Id, 'out').length, 0);
+        assert.equal(getLinkPropertyValues(ndb, 'thought', collisionOwner.id, lt2Id, 'out').length, 0);
+        assert.equal(getLinkPropertyValues(ndb, 'thought', collisionOwner.id, lt1Id, 'in').length, 0);
+        assert.equal(getLinkPropertyValues(ndb, 'thought', collisionOwner.id, lt2Id, 'in').length, 0);
+        const ghost = ndb
+          .prepare('SELECT id FROM thoughts_v WHERE title = ?')
+          .get('Новая цель коллизии 2.5');
+        assert.equal(ghost, undefined);
       } finally {
         ndb.close();
       }
