@@ -2107,6 +2107,60 @@ export function getNetworkPropertyByName(ndb: NetworkDb, name: string): NetworkP
   return row ? rowToNetworkProperty(row) : null;
 }
 
+/** Имена обеих сторон свойства-связи (0.17.2, задача 1b8c9b7e). */
+export interface LinkPropertyPairNames {
+  name_forward: string;
+  name_reverse: string;
+  /** `name_forward == name_reverse` (регистр не важен) — свойство без стороны. */
+  symmetric: boolean;
+}
+
+/**
+ * Пара имён свойства-связи, вычисленная из типа связи (требование 38eaa15c:
+ * в реестре хранится ОДНО имя — каноническая сторона). Витрине свойств нужны
+ * оба имени и признак симметричности, хотя сторож уникальности имён пары
+ * живёт на `link_types`.
+ *
+ * `null` — у скалярного свойства, у структурного (`config.structural`, своего
+ * типа связи нет) и у свойства с пропавшим в слое типом связи: пары имён нет.
+ */
+export function linkPropertyPairNames(
+  ndb: NetworkDb,
+  config: PropertyConfig | null,
+): LinkPropertyPairNames | null {
+  if (isStructuralLinkProperty(config)) return null;
+  const linkTypeId = linkPropertyLinkTypeId(config);
+  if (linkTypeId === null) return null;
+  const lt = getLinkType(ndb, linkTypeId);
+  if (lt === null) return null;
+  return {
+    name_forward: lt.name_forward,
+    name_reverse: lt.name_reverse,
+    symmetric: typeNameKey(lt.name_forward) === typeNameKey(lt.name_reverse),
+  };
+}
+
+/**
+ * Все живые свойства реестра, адресуемые именем `name` (0.17.2, задача
+ * 1b8c9b7e): скалярное и структурное — хранимым именем, свойство-связь — ЛЮБЫМ
+ * именем пары (`name_forward`/`name_reverse`, требование 4c9ed45a). Регистр не
+ * важен (`name_key`); порядок — алфавитный, как у {@link listNetworkProperties}.
+ *
+ * Больше одного элемента — имя принадлежит РАЗНЫМ свойствам: вызывающий
+ * (`etn.types.get`) обязан ответить `VALIDATION_ERROR` с кандидатами, а не
+ * выбрать первое.
+ */
+export function findNetworkPropertiesByName(ndb: NetworkDb, name: string): NetworkProperty[] {
+  const key = typeNameKey(name);
+  if (key === '') return [];
+  return listNetworkProperties(ndb).filter((property) => {
+    const pair =
+      property.value_type === 'link' ? linkPropertyPairNames(ndb, property.config) : null;
+    const names = pair === null ? [property.name] : [pair.name_forward, pair.name_reverse];
+    return names.some((candidate) => typeNameKey(candidate) === key);
+  });
+}
+
 /**
  * Resolve a registry property id by its display name, case-insensitively
  * (задача d5ab1630 «Типы и свойства адресуются именами во всех фильтрах

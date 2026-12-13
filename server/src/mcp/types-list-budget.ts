@@ -49,6 +49,8 @@ import {
 export interface TypesListBudgetPayload {
   thought_types?: Array<McpThoughtTypeEntry> & Record<string, unknown>[];
   link_types?: Array<McpLinkTypeEntry> & Record<string, unknown>[];
+  /** Витрина свойств (`scope: "properties"`, 0.17.2, задача 1b8c9b7e). */
+  properties?: Array<Record<string, unknown>>;
   [k: string]: unknown;
 }
 
@@ -126,6 +128,7 @@ export function shrinkTypesListToBudget<T extends TypesListBudgetPayload>(
   if (previewChars > 0) {
     for (const t of payload.thought_types ?? []) shrinkEntryTexts(t, previewChars);
     for (const t of payload.link_types ?? []) shrinkEntryTexts(t, previewChars);
+    for (const p of payload.properties ?? []) shrinkEntryTexts(p, previewChars);
   }
   const afterPreviewChars = JSON.stringify(payload).length;
   if (afterPreviewChars <= maxChars) {
@@ -168,6 +171,19 @@ export function shrinkTypesListToBudget<T extends TypesListBudgetPayload>(
   }
   while ((payload.link_types?.length ?? 0) > 0) {
     if (dropTail(payload.link_types)) {
+      return {
+        payload,
+        truncated: true,
+        reason: 'max_chars_items',
+        original_chars: originalChars,
+        final_chars: lastChars,
+      };
+    }
+  }
+  // Витрина свойств (`scope: "properties"`, 0.17.2, задача 1b8c9b7e) — третий
+  // и последний список: в этом режиме каталогов типов в ответе нет.
+  while ((payload.properties?.length ?? 0) > 0) {
+    if (dropTail(payload.properties)) {
       return {
         payload,
         truncated: true,

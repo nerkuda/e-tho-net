@@ -12,9 +12,14 @@
 import type {
   AttachmentKind,
   LinkStyle,
+  PropertyValueType,
   RealtimeAudience,
 } from '../enums.js';
-import type { McpEffectiveTypeProperty, PropertyValueValue } from './thought-type.js';
+import type {
+  McpEffectiveTypeProperty,
+  PropertyConfig,
+  PropertyValueValue,
+} from './thought-type.js';
 import type { RealtimeEventType } from './realtime.js';
 import type {
   ThoughtBundleMatchKind,
@@ -352,9 +357,48 @@ export interface McpLinkTypeCompactEntry {
   usage_count?: number;
 }
 
-/** Which catalogue(s) `etn.types.list` returns (05-mcp-server.md §5.1b). */
-export const TYPES_LIST_SCOPES = ['thoughts', 'links', 'all'] as const;
+/**
+ * Which catalogue(s) `etn.types.list` / `etn.types.get` return
+ * (05-mcp-server.md §5.1b). `properties` (0.17.2, задача 1b8c9b7e) — витрина
+ * реестра свойств ВМЕСТО каталогов типов: `all` свойства не ищет.
+ */
+export const TYPES_LIST_SCOPES = ['thoughts', 'links', 'all', 'properties'] as const;
 export type TypesListScope = (typeof TYPES_LIST_SCOPES)[number];
+
+/**
+ * Компактная строка витрины свойств `etn.types.list { scope: "properties" }`
+ * (0.17.2, задача 1b8c9b7e): `{id, name, value_type}`; у свойства-связи
+ * добавляются имена обеих сторон пары и признак симметричности (`compact:
+ * false` добавляет `description`). `config`, служебные поля и `usage_count` в
+ * витрину не входят — `usage_count` остаётся выходным полем каталогов типов.
+ */
+export interface McpPropertyListEntry {
+  id: string;
+  /** Хранимое имя реестра: у свойства-связи — каноническая сторона пары. */
+  name: string;
+  value_type: PropertyValueType;
+  /** Пара имён свойства-связи; `null` — структурное свойство без типа связи. */
+  name_forward?: string | null;
+  name_reverse?: string | null;
+  /** `name_forward == name_reverse` (регистр не важен): свойство без стороны. */
+  symmetric?: boolean;
+  /** Полный текст описания реестра (`compact: false`), на привязках не подменяется. */
+  description?: string | null;
+}
+
+/**
+ * Одно свойство реестра целиком — `etn.types.get { scope: "properties" }`
+ * (0.17.2, задача 1b8c9b7e). У скалярного свойства `name_forward`/
+ * `name_reverse` — `null`, `symmetric` — `false`; `description` — полный текст
+ * по стандарту «одно описание на пару имён».
+ */
+export interface McpPropertyEntry extends McpPropertyListEntry {
+  name_forward: string | null;
+  name_reverse: string | null;
+  symmetric: boolean;
+  description: string | null;
+  config: PropertyConfig | null;
+}
 
 /**
  * Reason `etn.types.list` had to shrink its payload (task f9c7dbc5, 0.7.4).
@@ -412,6 +456,10 @@ export interface McpTypesListMeta {
   thought_types_returned?: number;
   /** Сколько записей каталога связей реально доставлено в этой странице. */
   link_types_returned?: number;
+  /** Сколько свойств реестра после `keywords` — только при `scope: "properties"`. */
+  properties_total?: number;
+  /** Сколько строк витрины свойств реально доставлено в этой странице. */
+  properties_returned?: number;
   /**
    * `true`, когда в каталоге остались недоставленные записи: страница
    * (`limit`/`offset`) или обрезка по `max_chars` срезала хвост. `false` —
@@ -444,6 +492,12 @@ export interface McpTypesListMeta {
 export interface McpTypesListResult {
   thought_types?: McpThoughtTypeEntry[] | McpThoughtTypeCompactEntry[];
   link_types?: McpLinkTypeEntry[] | McpLinkTypeCompactEntry[];
+  /**
+   * Витрина свойств (`scope: "properties"`, 0.17.2, задача 1b8c9b7e) — строки
+   * реестра ВМЕСТО каталогов типов. Присутствует только в этом режиме; `scope:
+   * "all"` свойства не ищет.
+   */
+  properties?: McpPropertyListEntry[];
   /**
    * Пояснение о структурных свойствах-связях каталога (0.8.3). Структурные
    * «Родители»/«Потомки» объявлены на корневом типе и наследуются всеми

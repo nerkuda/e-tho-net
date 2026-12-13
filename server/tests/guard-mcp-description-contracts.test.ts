@@ -186,4 +186,27 @@ describe('guard: MCP — описания несут контрактные фо
       '`restored: true`',
     ]);
   });
+
+  it('etn.types.list/get: витрина свойств — scope properties, обе стороны пары, описание (1b8c9b7e)', async () => {
+    // 0.17.2 (задача 1b8c9b7e, требования 8e9a7114/077ae79e): агент подбирает
+    // свойство по витрине ДО записи. Потеря описанием режима `properties`,
+    // пары имён или ошибки совпадения имени вернёт класс «поведение расширено —
+    // описание молчит» (ошибки d47e5ba3 и др.).
+    const all = await toolDescriptions();
+    assertMentions(descriptionOf(all, 'etn.types.list'), 'etn.types.list', [
+      '`scope: "properties"`',
+      '`{id, name, value_type}`',
+      '`name_forward`',
+      '`name_reverse`',
+      '`symmetric`',
+      '`compact: false`',
+      'rejected',
+    ]);
+    assertMentions(descriptionOf(all, 'etn.types.get'), 'etn.types.get', [
+      '`scope: "properties"`',
+      'either side',
+      '`NOT_FOUND`',
+      '`details.candidates`',
+    ]);
+  });
 });

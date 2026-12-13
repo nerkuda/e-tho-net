@@ -1092,6 +1092,67 @@ describe('guard: карточки, справочники и каталог ти
           0,
           'types.list: структурные «Родители»/«Потомки» не повторяются в каждом типе',
         );
+
+        // --- types.list { scope: "properties" }: строки витрины свойств -------
+        // 0.17.2 (задача 1b8c9b7e, требование 8e9a7114): витрина компактна по
+        // умолчанию — `{id, name, value_type}`; у свойства-связи добавляются
+        // имена обеих сторон и `symmetric`; описание — только `compact: false`.
+        const propertyShowcase = (await call(client, 'etn.types.list', {
+          network_id: ctx.networkId,
+          scope: 'properties',
+        })) as { properties?: Array<Record<string, unknown>>; meta?: unknown };
+        assert.ok(
+          Array.isArray(propertyShowcase.properties) && propertyShowcase.properties.length > 0,
+          'types.list.properties: витрина свойств непуста',
+        );
+        assertRowsShape(propertyShowcase.properties, 'types.list.properties');
+        for (const row of propertyShowcase.properties!) {
+          const isLink = row.value_type === 'link';
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            isLink
+              ? ['id', 'name', 'name_forward', 'name_reverse', 'symmetric', 'value_type']
+              : ['id', 'name', 'value_type'],
+            `types.list.properties.${String(row.id)}: форма компактной строки`,
+          );
+          assert.equal(typeof row.name, 'string', 'types.list.properties: name — строка');
+          assert.equal(
+            'description' in row,
+            false,
+            'types.list.properties: описание по умолчанию не отдаётся',
+          );
+          assert.equal('config' in row, false, 'types.list.properties: config не в витрине');
+          if (isLink) {
+            assert.equal(typeof row.symmetric, 'boolean', 'types.list.properties: symmetric');
+            assert.ok(
+              row.name_forward === null || typeof row.name_forward === 'string',
+              'types.list.properties: name_forward — строка или null',
+            );
+            assert.ok(
+              row.name_reverse === null || typeof row.name_reverse === 'string',
+              'types.list.properties: name_reverse — строка или null',
+            );
+          }
+        }
+
+        const propertyShowcaseFull = (await call(client, 'etn.types.list', {
+          network_id: ctx.networkId,
+          scope: 'properties',
+          compact: false,
+        })) as { properties?: Array<Record<string, unknown>> };
+        assertRowsShape(propertyShowcaseFull.properties, 'types.list.properties.compact:false');
+        for (const row of propertyShowcaseFull.properties ?? []) {
+          assert.equal(
+            'description' in row,
+            true,
+            'types.list.properties: compact:false добавляет описание',
+          );
+          assert.ok(
+            row.description === null || typeof row.description === 'string',
+            'types.list.properties: description — строка или null',
+          );
+          assert.equal('config' in row, false, 'types.list.properties: config не в витрине');
+        }
       } finally {
         await handle.close();
       }

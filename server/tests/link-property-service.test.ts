@@ -19,9 +19,12 @@ import {
   createNetworkProperty,
   createTypeProperty,
   deleteTypeProperty,
+  findNetworkPropertiesByName,
   getNetworkProperty,
+  getNetworkPropertyByName,
   getPropertyValuesResolved,
   getPropertyValuesWithLinks,
+  linkPropertyPairNames,
   linkWriteEchoOf,
   listEffectiveTypeProperties,
   setPropertyValue,
@@ -800,6 +803,101 @@ describe(
           [a.id, b.id].sort(),
         );
         assert.ok(projected.values.every((value) => value.link_id !== null));
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('linkPropertyPairNames: обе стороны пары и симметричность из типа связи (1b8c9b7e)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const link = createNetworkProperty(
+          ndb,
+          {
+            name: 'от',
+            value_type: 'link',
+            name_forward: 'от',
+            name_reverse: 'к',
+            description: 'A — от B.',
+          },
+          USER,
+        );
+        assert.deepEqual(linkPropertyPairNames(ndb, link.config), {
+          name_forward: 'от',
+          name_reverse: 'к',
+          symmetric: false,
+        });
+
+        const symmetric = createNetworkProperty(
+          ndb,
+          { name: 'рядом', value_type: 'link', name_forward: 'рядом', name_reverse: 'Рядом' },
+          USER,
+        );
+        assert.deepEqual(
+          linkPropertyPairNames(ndb, symmetric.config),
+          { name_forward: 'рядом', name_reverse: 'Рядом', symmetric: true },
+          'симметричность — по `name_key`, регистр не важен',
+        );
+
+        const scalar = createNetworkProperty(ndb, { name: 'Число', value_type: 'number' }, USER);
+        assert.equal(linkPropertyPairNames(ndb, scalar.config), null, 'скаляр пары не имеет');
+
+        const structural = getNetworkPropertyByName(ndb, 'Родители');
+        assert.ok(structural !== null, 'структурное свойство засеяно миграцией');
+        assert.equal(
+          linkPropertyPairNames(ndb, structural.config),
+          null,
+          'структурное свойство пары не имеет',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('findNetworkPropertiesByName: имя любой стороны пары адресует одно свойство (1b8c9b7e)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const link = createNetworkProperty(
+          ndb,
+          { name: 'Альфа', value_type: 'link', name_forward: 'Альфа', name_reverse: 'Бета' },
+          USER,
+        );
+        const scalar = createNetworkProperty(ndb, { name: 'Гамма', value_type: 'text' }, USER);
+
+        assert.deepEqual(
+          findNetworkPropertiesByName(ndb, 'Альфа').map((p) => p.id),
+          [link.id],
+          'прямое имя',
+        );
+        assert.deepEqual(
+          findNetworkPropertiesByName(ndb, 'бета').map((p) => p.id),
+          [link.id],
+          'обратное имя, регистр не важен',
+        );
+        assert.deepEqual(
+          findNetworkPropertiesByName(ndb, '  БЕТА  ').map((p) => p.id),
+          [link.id],
+          'имя триммится',
+        );
+        assert.deepEqual(
+          findNetworkPropertiesByName(ndb, 'Гамма').map((p) => p.id),
+          [scalar.id],
+          'скаляр — хранимым именем',
+        );
+        assert.deepEqual(
+          findNetworkPropertiesByName(ndb, 'Родители').map((p) => p.id).length,
+          1,
+          'структурное — хранимым именем',
+        );
+        assert.deepEqual(findNetworkPropertiesByName(ndb, 'нет такого'), []);
+
+        // Имя обратной стороны пары занято скаляром — два РАЗНЫХ свойства.
+        const clash = createNetworkProperty(ndb, { name: 'Бета', value_type: 'text' }, USER);
+        assert.deepEqual(
+          new Set(findNetworkPropertiesByName(ndb, 'Бета').map((p) => p.id)),
+          new Set([link.id, clash.id]),
+          'совпадение имени у разных свойств возвращается целиком',
+        );
       } finally {
         ndb.close();
       }

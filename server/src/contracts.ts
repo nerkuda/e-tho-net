@@ -2394,20 +2394,35 @@ export const ImportSubgraph = defineContract(
 
 export const TypesList = defineContract(
   'etn.types.list',
-  z.object({
-    network_id: NetworkId,
-    in_subtree_of: ThoughtId.optional(),
-    max_depth: z.number().int().min(1).max(TRAVERSAL_DEFAULTS.MAX_DEPTH).optional(),
-    scope: z.enum(TYPES_LIST_SCOPES).optional(),
-    limit: z.number().int().min(1).max(500).optional(),
-    offset: z.number().int().min(0).optional(),
-    max_chars: z.number().int().min(1000).optional(),
-    // Задача 17ff4619 (0.15.1): фильтр по именам типов до пагинации — агент
-    // не выкачивает каталог ради одного имени.
-    keywords: z.string().min(1).optional(),
-    // Задача 17ff4619 (0.15.1): только идентификационные поля записи.
-    compact: z.boolean().optional(),
-  }),
+  z
+    .object({
+      network_id: NetworkId,
+      in_subtree_of: ThoughtId.optional(),
+      max_depth: z.number().int().min(1).max(TRAVERSAL_DEFAULTS.MAX_DEPTH).optional(),
+      scope: z.enum(TYPES_LIST_SCOPES).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+      offset: z.number().int().min(0).optional(),
+      max_chars: z.number().int().min(1000).optional(),
+      // Задача 17ff4619 (0.15.1): фильтр по именам типов до пагинации — агент
+      // не выкачивает каталог ради одного имени.
+      keywords: z.string().min(1).optional(),
+      // Задача 17ff4619 (0.15.1): только идентификационные поля записи.
+      compact: z.boolean().optional(),
+    })
+    // `.strict()` до `.refine()` (сторож guard-mcp-contracts-strict).
+    .strict()
+    // 0.17.2 (задача 1b8c9b7e, требование 8e9a7114): витрина свойств —
+    // отдельный режим реестра, поддерево описывает ТИПЫ, не свойства.
+    // Передача `in_subtree_of`/`max_depth` вместе со `scope: "properties"` —
+    // ошибка валидации, а не молчаливое игнорирование.
+    .refine(
+      (v) => v.scope !== 'properties' || (v.in_subtree_of === undefined && v.max_depth === undefined),
+      {
+        message:
+          '`in_subtree_of`/`max_depth` apply to type catalogues only, not to `scope: "properties"`.',
+        params: { fields: ['in_subtree_of', 'max_depth'] },
+      },
+    ),
   {},
 );
 
