@@ -3637,4 +3637,195 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
       await closeMcpContext(ctx);
     }
   });
+
+  it('смена config.link_type_id и структурные свойства: display-имена проверяются (e85464fc, круг 2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const first = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [
+                { ref: 'a', name_forward: 'a-прямое', name_reverse: 'a-обратное' },
+              ],
+            },
+          }),
+        );
+        const firstTypeId = first.link_types[0]!.id;
+        const firstPropertyId = first.link_types[0]!.property_id!;
+        const second = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              link_types: [
+                { ref: 'b', name_forward: 'b-прямое', name_reverse: 'b-обратное' },
+              ],
+            },
+          }),
+        );
+        const secondTypeId = second.link_types[0]!.id;
+        const secondPropertyId = second.link_types[0]!.property_id!;
+
+        const propertyName = (id: string): string =>
+          (ndb.prepare('SELECT name FROM properties_v WHERE id = ?').get(id) as { name: string })
+            .name;
+        const propertyLinkTypeId = (id: string): string | null => {
+          const row = ndb.prepare('SELECT config FROM properties_v WHERE id = ?').get(id) as {
+            config: string | null;
+          };
+          if (row.config === null) return null;
+          return (JSON.parse(row.config) as { link_type_id?: string }).link_type_id ?? null;
+        };
+        const assertDuplicate = (
+          result: Awaited<ReturnType<typeof handle.client.callTool>>,
+          conflictId: string,
+        ): void => {
+          assert.equal(result.isError, true);
+          const text = toolText(result);
+          assert.ok(text.includes('DUPLICATE'), text);
+          assert.ok(text.includes('properties[0]'), `details.field: ${text}`);
+          assert.ok(text.includes(conflictId), `details.conflict_property_id: ${text}`);
+        };
+
+        // 1) MCP properties[]: переименование изменённой стороны в display-имя
+        //    другого живого свойства — DUPLICATE, состояние не меняется.
+        assertDuplicate(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [{ id: firstPropertyId, name_forward: 'b-обратное' }],
+            },
+          }),
+          secondPropertyId,
+        );
+        assert.equal(propertyName(firstPropertyId), 'a-прямое', 'откат переименования');
+
+        // 2) Смена config.link_type_id на тип, у которого уже есть пара:
+        //    инвариант «одно парное свойство на тип» — конфликт с id пары.
+        assertDuplicate(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [
+                { id: firstPropertyId, config: { link_type_id: secondTypeId, direction: 'in' } },
+              ],
+            },
+          }),
+          secondPropertyId,
+        );
+        assert.equal(propertyLinkTypeId(firstPropertyId), firstTypeId, 'откат смены типа');
+
+        // 3) Смена на свободный от пары тип, сторона которого совпадает с
+        //    display-именем живого свойства, — тоже DUPLICATE.
+        const collidingBare = createLinkType(
+          ndb,
+          { name_forward: 'гамма', name_reverse: 'b-обратное' },
+          ctx.adminId,
+        );
+        assertDuplicate(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [{ id: firstPropertyId, config: { link_type_id: collidingBare.id } }],
+            },
+          }),
+          secondPropertyId,
+        );
+        assert.equal(propertyLinkTypeId(firstPropertyId), firstTypeId, 'откат смены типа');
+
+        // 4) Смена на свободный тип со свободными сторонами проходит.
+        const freeBare = createLinkType(
+          ndb,
+          { name_forward: 'дельта', name_reverse: 'дельты' },
+          ctx.adminId,
+        );
+        const switched = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [{ id: firstPropertyId, config: { link_type_id: freeBare.id } }],
+            },
+          }),
+        );
+        assert.equal(switched.properties[0]?.action, 'updated');
+        assert.equal(propertyName(firstPropertyId), 'дельта');
+        assert.equal(propertyLinkTypeId(firstPropertyId), freeBare.id);
+
+        // 5) Структурное свойство нельзя создать под display-именем пары.
+        assertDuplicate(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [
+                {
+                  ref: 's',
+                  name: 'b-обратное',
+                  value_type: 'link',
+                  config: { structural: true, direction: 'out' },
+                },
+              ],
+            },
+          }),
+          secondPropertyId,
+        );
+        const structuralCreated = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [
+                {
+                  ref: 's',
+                  name: 'структурное-свободное',
+                  value_type: 'link',
+                  config: { structural: true, direction: 'out' },
+                },
+              ],
+            },
+          }),
+        );
+        assert.equal(structuralCreated.properties[0]?.action, 'created');
+        const structuralId = structuralCreated.properties[0]!.id;
+
+        // 6) Переименование структурного свойства в display-имя пары — DUPLICATE,
+        //    в свободное имя — updated.
+        assertDuplicate(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [{ id: structuralId, name: 'b-обратное' }],
+            },
+          }),
+          secondPropertyId,
+        );
+        assert.equal(propertyName(structuralId), 'структурное-свободное', 'откат переименования');
+        const structuralRenamed = toolJson<OntologyWriteResult>(
+          await handle.client.callTool({
+            name: 'etn.ontology.write',
+            arguments: {
+              network_id: ctx.networkId,
+              properties: [{ id: structuralId, name: 'структурное-архива' }],
+            },
+          }),
+        );
+        assert.equal(structuralRenamed.properties[0]?.action, 'updated');
+        assert.equal(propertyName(structuralId), 'структурное-архива');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
 });

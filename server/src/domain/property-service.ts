@@ -2284,17 +2284,18 @@ function assertRenameAvailable(
 }
 
 /**
- * Запрет НОВОГО совпадения display-имени свойства-связи с display-именем
- * другого живущего свойства-связи сети (требование e85464fc, 0.17.2).
+ * Reject a NEW display-name collision of a link property with the display
+ * name of another live link property of the network (requirement e85464fc,
+ * 0.17.2).
  *
- * `displayNames` — только вводимые этой записью имена: при создании — обе
- * стороны пары нового типа связи, при переименовании — изменённые стороны.
- * Уже существующие (исторические) совпадения не проверяются: они не
- * блокируют правку других полей и переименование в свободное имя.
- * `exceptPropertyId` — само правимое свойство (его собственные имена
- * коллизией не считаются). Сравнение — по `name_key` (case-insensitive), как
- * у адресации свойства именем; структурные «Родители»/«Потомки» участвуют
- * своим именем, потому что тоже адресуются по нему.
+ * `displayNames` — only the names introduced by this write: on creation both
+ * sides of the new pair, on rename the changed sides. Already existing
+ * (historical) collisions are not checked: they block neither other-field
+ * edits nor renaming to a free name. `exceptPropertyId` — the property being
+ * written itself (its own names are not a collision). Comparison is by
+ * `name_key` (case-insensitive), as in property addressing by name;
+ * structural "Родители"/"Потомки" participate with their stored name because
+ * they are addressed by it too.
  */
 export function assertLinkPropertyDisplayNamesFree(
   ndb: NetworkDb,
@@ -2333,8 +2334,8 @@ export function assertLinkPropertyDisplayNamesFree(
     } catch {
       structural = false;
     }
-    // Display-имена живущего свойства-связи: у пары с типом — обе стороны
-    // (каждая адресует свойство), у структурного — имя строки реестра.
+    // Display names of a live link property: a typed pair contributes both
+    // sides (each addresses the property), a structural one its stored name.
     const existingNames =
       structural || row.name_forward === null || row.name_reverse === null
         ? [row.name]
@@ -2355,9 +2356,9 @@ export function assertLinkPropertyDisplayNamesFree(
   }
 }
 
-/** Опции записи свойства реестра из MCP-секции `properties[]` (0.17.2,
- *  требование e85464fc): `field` попадает в `details.field` ошибки, чтобы
- *  вызывающий агент видел адрес элемента батча. REST-пути опцию не передают. */
+/** Registry-property write options from the MCP `properties[]` section
+ *  (0.17.2, requirement e85464fc): `field` lands in `details.field` so the
+ *  calling agent sees the batch item address. REST paths do not pass it. */
 export interface PropertyWriteOptions {
   field?: string;
 }
@@ -2399,8 +2400,8 @@ export function createNetworkProperty(
           { field: 'config.link_type_id' },
         );
       }
-      // Новое совпадение display-имён разных свойств-связей запрещено
-      // (требование e85464fc): проверяем ДО создания типа связи.
+      // A new display-name collision between different link properties is
+      // forbidden (requirement e85464fc): check BEFORE creating the link type.
       assertLinkPropertyDisplayNamesFree(ndb, [forward, reverse], null, opts.field);
       const linkType = createLinkType(
         ndb,
@@ -2434,9 +2435,10 @@ export function createNetworkProperty(
           },
         );
       }
-      // Пару берём из уже существующего типа связи (config.link_type_id):
-      // обе её стороны вводятся этим созданием и проверяются на совпадение
-      // с display-именами других живущих свойств-связей (e85464fc).
+      // The pair comes from an already existing link type
+      // (config.link_type_id): both of its sides are introduced by this
+      // creation and are checked against display names of other live link
+      // properties (e85464fc).
       const pairType = getLinkType(ndb, config.link_type_id as string);
       if (pairType !== null) {
         assertLinkPropertyDisplayNamesFree(
@@ -2454,6 +2456,11 @@ export function createNetworkProperty(
           config.link_type_id as string,
           linkPropertyDirection(config),
         );
+    // A new structural property is addressed by its stored name (e85464fc):
+    // reject it when another live pair already uses that display name.
+    if (isStructuralLinkProperty(config)) {
+      assertLinkPropertyDisplayNamesFree(ndb, [name], null, opts.field);
+    }
   } else {
     assertNoTargetDefaultForScalar(config);
     name = validateKey(input.name);
@@ -2598,9 +2605,9 @@ export function ensureLinkPropertyForLinkType(
   const existing = getLinkPropertyByLinkTypeId(ndb, linkTypeId);
   if (existing !== null) return { property: existing, created: false };
 
-  // Новое совпадение display-имён разных свойств-связей запрещено
-  // (требование e85464fc). Импорт (`suffix`) восстанавливает сеть как есть —
-  // для него запрет вне границ.
+  // A new display-name collision between different link properties is
+  // forbidden (requirement e85464fc). Import (`suffix`) restores the network
+  // as is — the rule is out of its scope.
   if ((opts.on_name_conflict ?? 'error') === 'error') {
     assertLinkPropertyDisplayNamesFree(
       ndb,
@@ -2791,7 +2798,45 @@ export function updateNetworkProperty(
 
   return ndb.transaction(() => {
     if (nextName !== undefined && nextName !== current.name) {
-      assertRenameAvailable(ndb, nextName, id);
+      assertRenameAvailable(ndb, nextName, id, opts.field);
+    }
+    // A structural property's stored name is its display name (e85464fc):
+    // renaming it must not take a side of another live pair.
+    if (
+      finalType === 'link' &&
+      isStructuralLinkProperty(validatedConfig ?? null) &&
+      nextName !== undefined &&
+      typeNameKey(nextName) !== typeNameKey(current.name)
+    ) {
+      assertLinkPropertyDisplayNamesFree(ndb, [nextName], id, opts.field);
+    }
+    // Moving a pair property onto another link type (e85464fc): the new pair
+    // introduces both of its sides, and the "one pair per link type"
+    // invariant (117a999a) must hold for the target type too.
+    const previousLinkTypeId = linkPropertyLinkTypeId(current.config);
+    if (linkTypeIdForUpdate !== null && linkTypeIdForUpdate !== previousLinkTypeId) {
+      const existingPair = getLinkPropertyByLinkTypeId(ndb, linkTypeIdForUpdate);
+      if (existingPair !== null && existingPair.id !== id) {
+        throw new EtnError(
+          'DUPLICATE',
+          'the link type already has a link property; edit that property instead of adding another one',
+          {
+            link_type_id: linkTypeIdForUpdate,
+            property_id: existingPair.id,
+            conflict_property_id: existingPair.id,
+            ...(opts.field === undefined ? {} : { field: opts.field }),
+          },
+        );
+      }
+      const targetLinkType = getLinkType(ndb, linkTypeIdForUpdate);
+      if (targetLinkType !== null) {
+        assertLinkPropertyDisplayNamesFree(
+          ndb,
+          [targetLinkType.name_forward, targetLinkType.name_reverse],
+          id,
+          opts.field,
+        );
+      }
     }
     if (nextType !== undefined && nextType !== current.value_type) {
       migratePropertyValues(ndb, id, current.value_type, nextType);
@@ -2807,9 +2852,9 @@ export function updateNetworkProperty(
           id: linkTypeIdForUpdate,
         });
       }
-      // Новое совпадение display-имён при переименовании (e85464fc): проверяем
-      // только ИЗМЕНЁННЫЕ стороны — исторические совпадения не блокируют
-      // правку других полей и переименование в свободное имя.
+      // A new display-name collision on rename (e85464fc): check only the
+      // CHANGED sides — historical collisions block neither other-field edits
+      // nor renaming to a free name.
       const introducedNames: string[] = [];
       if (
         linkUpdate.name_forward !== undefined &&

@@ -1290,10 +1290,10 @@ export function writeOntology(
           }
         }
         if (Object.keys(updateInput).length > 0) {
-          // Новое совпадение display-имён сторон пары с display-именем другого
-          // живущего свойства-связи запрещено (требование e85464fc, 0.17.2):
-          // проверяем только изменённые стороны до записи — исторические
-          // совпадения не мешают переименованию в свободное имя.
+          // A new display-name collision of either pair side with the display
+          // name of another live link property is forbidden (requirement
+          // e85464fc, 0.17.2): check only the changed sides before writing —
+          // historical collisions do not prevent renaming to a free name.
           if (
             updateInput.name_forward !== undefined ||
             updateInput.name_reverse !== undefined
