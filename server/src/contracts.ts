@@ -1459,7 +1459,7 @@ const SearchFields = z
 export const ThoughtsSearch = defineContract('etn.thoughts.search', SearchFields, {});
 
 /** Допустимые поля одного условия отбора по свойству (контракт `etn.thoughts.query`). */
-const QUERY_PROPERTY_CONDITION_KEYS = ['property_id', 'property', 'operator', 'value'] as const;
+const QUERY_PROPERTY_CONDITION_KEYS = ['property_id', 'property', 'direction', 'operator', 'value'] as const;
 
 /**
  * Строгая форма `value` для операторов, которым значение НУЖНО (всё, кроме
@@ -1488,6 +1488,13 @@ const QueryPropertyFields = z
   .object({
     property_id: z.string().min(1).optional(),
     property: z.string().min(1).optional(),
+    // Техническая сторона свойства-связи (требование 39e75e8f): `out` —
+    // владелец источник ребра, `in` — цель. Без неё имя разрешается по паре
+    // имён (прямое — источник, обратное — цель); симметричное имя — обе
+    // стороны. Нужен только при совпадении имён РАЗНЫХ свойств.
+    direction: z.enum(['out', 'in']).optional().describe(
+      'Link-property side: out — source, in — target. Omitted: name pair; symmetric — both sides.',
+    ),
     // Канон плоской формы — один источник `FLAT_PROPERTY_OPS` (задача
     // 40c76144, требование 00eb824b): состав операторов совпадает с REST
     // `STRUCTURE_PROPERTY_OPS`, паритет держит сторож

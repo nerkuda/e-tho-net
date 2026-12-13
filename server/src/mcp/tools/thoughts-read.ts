@@ -114,6 +114,7 @@ function buildCrossNetworkAccess(
 function toDomainPropertyCondition(cond: {
   property_id?: string;
   property?: string;
+  direction?: 'out' | 'in' | 'both';
   operator: FlatPropertyOp;
   value?: unknown;
 }): PropertyQueryCondition {
@@ -124,6 +125,113 @@ function toDomainPropertyCondition(cond: {
         ? ''
         : (cond.value as PropertyQueryCondition['value']),
   };
+}
+
+/**
+ * Эхо резолва имени свойства в плоском условии (требование 39e75e8f,
+ * 0.17.2): `input` — имя из запроса, `name` — имя использованной стороны,
+ * `side` — сторона (`source`/`target`; `null` — не определена), `other_name` —
+ * второе имя пары (`null` у скалярного и симметричного). Прежние поля `input`/
+ * `id`/`name` сохранены.
+ */
+interface ResolvedPropertyEcho {
+  input: string;
+  id: string;
+  name: string;
+  side: 'source' | 'target' | null;
+  other_name: string | null;
+}
+
+/**
+ * Резолв имён свойств плоских условий `properties[]` в реестр сети
+ * (требование 39e75e8f): прямое/обратное имя стороны свойства-связи и
+ * симметричное имя разрешаются одним доменным резолвером
+ * (`resolveConditionPropertyRef`), сторона доходит до движка в условии
+ * (K4 — плоское условие компилируется в AST-лист с `direction`).
+ *
+ * Неразрешимое имя — `NOT_FOUND` (ошибки 090d0242/f4580fff, 0.12.1): условие
+ * не выпадает из отбора молча. Адресация по `property_id` проверяется на
+ * существование в реестре (ошибки 4f17cb73/f4580fff).
+ *
+ * `fanOut`: имя проверяется и эхо строится по первой сети, но в домен едет
+ * ИМЯ — веер применяет критерии в каждой сети по её реестру (спека
+ * `etn.thoughts.query`, «Кросс-сетевой режим»); сторону и симметричное имя
+ * движок резолвит в реестре своей сети.
+ */
+function resolveFlatPropertyConditions(
+  ndb: NetworkDb,
+  conditions: ReadonlyArray<{
+    property_id?: string;
+    property?: string;
+    direction?: 'out' | 'in';
+    operator: FlatPropertyOp;
+    value?: unknown;
+  }>,
+  options: { fanOut?: boolean } = {},
+): {
+  domainProperties: PropertyQueryCondition[];
+  resolvedProperties: ResolvedPropertyEcho[] | undefined;
+} {
+  const out: PropertyQueryCondition[] = [];
+  const resolved: ResolvedPropertyEcho[] = [];
+  for (const cond of conditions) {
+    if (cond.property !== undefined) {
+      const ref = resolveConditionPropertyRef(ndb, cond.property, undefined, cond.direction);
+      if (ref === null) {
+        // Неразрешимое имя — `NOT_FOUND` (ошибки 090d0242/f4580fff, 0.12.1):
+        // код выровнен по конвенции резолва имён реестровых сущностей.
+        throw new EtnError('NOT_FOUND', `Property "${cond.property}" was not found in the network registry.`, {
+          field: 'property',
+          name: cond.property,
+        });
+      }
+      out.push(
+        toDomainPropertyCondition({
+          // Веер: имя применяется в КАЖДОЙ сети по её реестру (спека
+          // `etn.thoughts.query`, «Кросс-сетевой режим»), поэтому в домен едет
+          // имя, а не id первой сети; сторону и обе стороны симметричного имени
+          // движок резолвит в реестре своей сети. Одиночная сеть: id + сторона
+          // из резолва (K4).
+          property_id: options.fanOut === true ? cond.property : ref.propertyId,
+          operator: cond.operator,
+          value: cond.value,
+          // Симметричное имя без `direction` читает обе стороны (union
+          // целей); `property_id` адресует каноническую сторону.
+          direction:
+            options.fanOut === true
+              ? cond.direction
+              : ref.bothSides
+                ? 'both'
+                : (ref.direction ?? undefined),
+        }),
+      );
+      resolved.push({
+        input: cond.property,
+        id: ref.propertyId,
+        name: ref.name,
+        side: ref.side,
+        other_name: ref.otherName,
+      });
+      continue;
+    }
+    // Адресация по id: убеждаемся, что свойство есть в реестре сети
+    // (ошибки 4f17cb73/f4580fff, 0.12.1) — иначе отбор молча расширяется.
+    if (cond.property_id !== undefined && getNetworkProperty(ndb, cond.property_id) === null) {
+      throw new EtnError('NOT_FOUND', `Property "${cond.property_id}" was not found in the network registry.`, {
+        field: 'property_id',
+        property_id: cond.property_id,
+      });
+    }
+    out.push(
+      toDomainPropertyCondition({
+        property_id: cond.property_id,
+        operator: cond.operator,
+        value: cond.value,
+        direction: cond.direction,
+      }),
+    );
+  }
+  return { domainProperties: out, resolvedProperties: resolved.length > 0 ? resolved : undefined };
 }
 
 /**
@@ -419,11 +527,14 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '`keywords` (mini-syntax over title/synonyms; a word without `*` also matches a ' +
         '`*`-synonym: `design*` → "designing"), `properties[]` (canon ' +
         'eq/ne/contains/gt/gte/lt/lte/in/not_in/is_empty/not_empty/any_of/all_of/none_of; ' +
-        '`is_empty`/`not_empty` — without `value`), `created_*`/`updated_*`, ' +
+        '`is_empty`/`not_empty` — without `value`; a link property takes `direction: out|in`; ' +
+        'else name pair: forward — source, reverse — target; symmetric name reads both sides), ' +
+        '`created_*`/`updated_*`, ' +
         '`author_id`/`editor_id`, `link_filter` (with `ast`: pre-narrowing over the tree). ' +
         'Or `ast` — a condition tree ' +
         '(grammar — `etn.guide { topic: "thoughts.query" }`), XOR with flat criteria. ' +
-        'Response: `thought_types`, echo of `resolved_types`/`resolved_properties` for names; ' +
+        'Response: `thought_types`, echo `resolved_types`/`resolved_properties` for names ' +
+        '(`resolved_properties[]` = `{input, id, name, side, other_name}`); ' +
         'an unknown name in flat fields — `NOT_FOUND`; `ast` leaf values — ids only (names ' +
         'are not resolved and silently do not match); an unresolvable `ast` token → an empty page and ' +
         '`unresolved`; a deleted entity — `VALIDATION_ERROR` ' +
@@ -471,45 +582,15 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           }
           // Резолв имён свойств в первой сети (при наличии имён). Другие сети
           // сети будут фильтроваться по тому же `property_id` — если свойства
-          // нет, фильтр вернёт пусто, что корректно.
-          let resolvedProperties: Array<{ input: string; id: string; name: string }> | undefined;
+          // нет, фильтр вернёт пусто, что корректно. Сторона имени доходит до
+          // движка в условии (K4, требование 39e75e8f).
+          let resolvedProperties: ResolvedPropertyEcho[] | undefined;
           let domainProperties: PropertyQueryCondition[] | undefined;
           if (args.properties !== undefined) {
             const firstNdb = openMemberNetwork(rt, access.networks[0]!.id);
-            const out: PropertyQueryCondition[] = [];
-            let resolved: Array<{ input: string; id: string; name: string }> | null = null;
-            for (const cond of args.properties) {
-              if (cond.property !== undefined) {
-                const ref = resolveConditionPropertyRef(firstNdb, cond.property);
-                if (ref === null) {
-                  // Неразрешимое имя — `NOT_FOUND` (ошибки 090d0242/f4580fff,
-                  // 0.12.1): код выровнен по конвенции резолва имён реестровых
-                  // сущностей (как у типа — `resolveThoughtTypeIdByName`).
-                  throw new EtnError('NOT_FOUND', `Property "${cond.property}" was not found in the network registry.`, {
-                    field: 'property',
-                    name: cond.property,
-                  });
-                }
-                const propName = getNetworkProperty(firstNdb, ref.propertyId)?.name;
-                out.push(toDomainPropertyCondition({ ...cond, property_id: cond.property }));
-                if (resolved === null) resolved = [];
-                resolved.push({ input: cond.property, id: ref.propertyId, name: propName ?? cond.property });
-                continue;
-              }
-              // По id — проверяем существование в сети-контексте (сеть[0]); в
-              // остальных сетях отсутствующее свойство даёт пустой вклад
-              // (движок), а не расширение отбора (ошибки 4f17cb73/f4580fff,
-              // 0.12.1). Неразрешимая ссылка — `NOT_FOUND` (единое правило).
-              if (cond.property_id !== undefined && getNetworkProperty(firstNdb, cond.property_id) === null) {
-                throw new EtnError('NOT_FOUND', `Property "${cond.property_id}" was not found in the network registry.`, {
-                  field: 'property_id',
-                  property_id: cond.property_id,
-                });
-              }
-              out.push(toDomainPropertyCondition(cond));
-            }
-            domainProperties = out;
-            if (resolved !== null) resolvedProperties = resolved;
+            const resolved = resolveFlatPropertyConditions(firstNdb, args.properties, { fanOut: true });
+            domainProperties = resolved.domainProperties;
+            resolvedProperties = resolved.resolvedProperties;
           }
           const result = await fanOutQuery(access, {
             networkIds: access.accessibleIds,
@@ -573,49 +654,16 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         }
         // Резолв имён свойств в id. Сбор эха `resolved_properties` —
         // аналогично, только при наличии условий с `property`.
-        // Задача df992826: имя может быть и обратным именем свойства-связи —
-        // тогда условие адресует противоположную сторону, и `property_id`
-        // остаётся ИМЕНЕМ: направление рёбер разрешает движок отбора
-        // (`resolveConditionPropertyRef`) по имени стороны.
-        let resolvedProperties:
-          | Array<{ input: string; id: string; name: string }>
-          | undefined;
+        // Задача df992826 / требование 39e75e8f: имя разрешается по паре имён
+        // (прямое/обратное) и по симметричному имени; сторона доходит до
+        // движка в условии (K4), эхо несёт `{ input, id, name, side,
+        // other_name }`.
+        let resolvedProperties: ResolvedPropertyEcho[] | undefined;
         let domainProperties: PropertyQueryCondition[] | undefined;
         if (args.properties !== undefined) {
-          const out: PropertyQueryCondition[] = [];
-          let resolved: Array<{ input: string; id: string; name: string }> | null = null;
-          for (const cond of args.properties) {
-            if (cond.property !== undefined) {
-              const ref = resolveConditionPropertyRef(ndb, cond.property);
-              if (ref === null) {
-                // Ошибки 090d0242/f4580fff (0.12.1): неразрешимое имя — явная
-                // ошибка, а не молчаливое выпадение условия; код `NOT_FOUND`
-                // выровнен по конвенции резолва имён реестровых сущностей
-                // (как у типа — `resolveThoughtTypeIdByName`).
-                throw new EtnError('NOT_FOUND', `Property "${cond.property}" was not found in the network registry.`, {
-                  field: 'property',
-                  name: cond.property,
-                });
-              }
-              const propName = getNetworkProperty(ndb, ref.propertyId)?.name;
-              out.push(toDomainPropertyCondition({ ...cond, property_id: cond.property }));
-              if (resolved === null) resolved = [];
-              resolved.push({ input: cond.property, id: ref.propertyId, name: propName ?? cond.property });
-              continue;
-            }
-            // Адресация по id: убеждаемся, что свойство есть в реестре сети
-            // (ошибки 4f17cb73/f4580fff, 0.12.1) — иначе отбор молча
-            // расширяется. Неразрешимая ссылка — `NOT_FOUND` (единое правило).
-            if (cond.property_id !== undefined && getNetworkProperty(ndb, cond.property_id) === null) {
-              throw new EtnError('NOT_FOUND', `Property "${cond.property_id}" was not found in the network registry.`, {
-                field: 'property_id',
-                property_id: cond.property_id,
-              });
-            }
-            out.push(toDomainPropertyCondition(cond));
-          }
-          domainProperties = out;
-          if (resolved !== null) resolvedProperties = resolved;
+          const resolved = resolveFlatPropertyConditions(ndb, args.properties);
+          domainProperties = resolved.domainProperties;
+          resolvedProperties = resolved.resolvedProperties;
         }
         // Единый движок выборки (задача c5265deb): MCP-запрос переводится в
         // канонический адаптером (имена типов/свойств уже отрезолвнуты фасадом

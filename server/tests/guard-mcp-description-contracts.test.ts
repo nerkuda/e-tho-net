@@ -100,6 +100,20 @@ describe('guard: MCP — описания несут контрактные фо
     ]);
   });
 
+  it('etn.thoughts.query: direction стороны и эхо имени со стороной (39e75e8f)', async () => {
+    // 0.17.2 (требование 39e75e8f): агент подбирает сторону свойства-связи по
+    // описанию. Потеря описанием `direction`/эха вернёт класс «поведение
+    // расширено — описание молчит» (ловушка имени, ошибка d651d0a4).
+    const all = await toolDescriptions();
+    const description = descriptionOf(all, 'etn.thoughts.query');
+    assertMentions(description, 'etn.thoughts.query', [
+      '`direction: out|in`',
+      'forward — source, reverse — target',
+      'symmetric name reads both sides',
+      '`{input, id, name, side, other_name}`',
+    ]);
+  });
+
   it('etn.thoughts.query: NOT_FOUND для плоских имён, только id в ast-листьях, unresolved — только ast-токены (6ff9749f, 54573522)', async () => {
     const all = await toolDescriptions();
     const description = descriptionOf(all, 'etn.thoughts.query');

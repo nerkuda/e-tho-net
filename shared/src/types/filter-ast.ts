@@ -249,8 +249,12 @@ export type FilterAstEntity =
    * именем `property` (прямое/обратное имя свойства-связи разрешает домен).
    * `direction` переопределяет сторону свойства-связи, когда условие адресовано
    * обратным именем.
+   *
+   * `'both'` — ВНУТРЕННЕЕ значение: так плоский компилятор помечает условие по
+   * симметричному имени без `direction` (union обеих сторон). Wire-парсер
+   * принимает только `out`/`in`.
    */
-  | { kind: 'property'; property_id?: string; property?: string; direction?: 'out' | 'in' }
+  | { kind: 'property'; property_id?: string; property?: string; direction?: 'out' | 'in' | 'both' }
   /** Тип связи (формально; операнд ссылок). */
   | { kind: 'link_type' }
   /** Структурные «Родители». */

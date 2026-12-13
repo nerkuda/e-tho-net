@@ -26,15 +26,18 @@ import {
   buildMcpContext,
   closeMcpContext,
   connectMcpClient,
+  createSecondNetwork,
   createThoughtViaWrite,
   nativeAvailable,
   toolJson,
   toolText,
   upsertPermanentViaWrite,
 } from './mcp-helpers.js';
-import { openNetworkDb } from '../src/db/network-db.js';
+import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
-import { createTypeProperty, setPropertyValue } from '../src/domain/property-service.js';
+import { createNetworkProperty, createTypeProperty, setPropertyValue } from '../src/domain/property-service.js';
+import { createThought } from '../src/domain/thought-service.js';
+import { createLink } from '../src/domain/link-service.js';
 
 describe('MCP filter names (d5ab1630)', { skip: !nativeAvailable() }, () => {
   it('etn.thoughts.query: type[] resolves names without an explicit types.list call', async () => {
@@ -321,6 +324,248 @@ describe('MCP filter names (d5ab1630)', { skip: !nativeAvailable() }, () => {
         assert.equal(unknownFieldWithAddress.isError, true);
         assert.match(toolText(unknownFieldWithAddress), /VALIDATION_ERROR/);
         assert.match(toolText(unknownFieldWithAddress), /key/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.thoughts.query: имя пары, симметричное имя, direction и эхо resolved_properties (39e75e8f)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Пара имён одного свойства: Работа --запланировано в версию--> Версия.
+      const planned = createNetworkProperty(
+        ndb,
+        {
+          name: 'запланировано в версию',
+          value_type: 'link',
+          name_forward: 'запланировано в версию',
+          name_reverse: 'включает работы',
+        },
+        ctx.adminId,
+      );
+      const plannedTypeId = (planned.config as { link_type_id?: string } | null)?.link_type_id;
+      assert.ok(plannedTypeId !== undefined, 'у свойства-связи есть тип связи');
+      // Симметричное свойство: имя одно, стороны две.
+      const seeAlso = createNetworkProperty(
+        ndb,
+        {
+          name: 'см. также',
+          value_type: 'link',
+          name_forward: 'см. также',
+          name_reverse: 'см. также',
+        },
+        ctx.adminId,
+      );
+      const seeAlsoTypeId = (seeAlso.config as { link_type_id?: string } | null)?.link_type_id;
+      assert.ok(seeAlsoTypeId !== undefined, 'у симметричного свойства есть тип связи');
+
+      const version = createThought(ndb, { title: 'Версия 1' }, ctx.adminId);
+      const workA = createThought(ndb, { title: 'Работа A' }, ctx.adminId);
+      const workB = createThought(ndb, { title: 'Работа B' }, ctx.adminId);
+      createLink(ndb, { source_id: workA.id, target_id: version.id, type_id: plannedTypeId }, ctx.adminId);
+      createLink(ndb, { source_id: workB.id, target_id: version.id, type_id: plannedTypeId }, ctx.adminId);
+      // Узлы X ←см. также← Y: одно ребро X → Y.
+      const nodeType = createThoughtType(ndb, { name: 'узел' }, ctx.adminId);
+      const x = createThought(ndb, { title: 'Узел X', type_id: nodeType.id }, ctx.adminId);
+      const y = createThought(ndb, { title: 'Узел Y', type_id: nodeType.id }, ctx.adminId);
+      createLink(ndb, { source_id: x.id, target_id: y.id, type_id: seeAlsoTypeId }, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        type Echo = {
+          input: string;
+          id: string;
+          name: string;
+          side: 'source' | 'target' | null;
+          other_name: string | null;
+        };
+        type QueryResult = {
+          total: number | null;
+          hits: Array<{ title: string }>;
+          resolved_properties?: Echo[];
+        };
+        const query = async (args: Record<string, unknown>): Promise<QueryResult> =>
+          toolJson<QueryResult>(
+            await handle.client.callTool({
+              name: 'etn.thoughts.query',
+              arguments: { network_id: ctx.networkId, count: true, ...args },
+            }),
+          );
+
+        // 1. Обратное имя — сторона цели: версия «включает работы» (owner — target).
+        const reverse = await query({
+          properties: [{ property: 'включает работы', operator: 'eq', value: workA.id }],
+        });
+        assert.deepEqual(reverse.hits.map((h) => h.title), ['Версия 1']);
+        assert.deepEqual(reverse.resolved_properties, [
+          {
+            input: 'включает работы',
+            id: planned.id,
+            name: 'включает работы',
+            side: 'target',
+            other_name: 'запланировано в версию',
+          },
+        ]);
+
+        // 2. Прямое имя — сторона источника (owner — source).
+        const forward = await query({
+          properties: [{ property: 'запланировано в версию', operator: 'eq', value: version.id }],
+        });
+        assert.deepEqual(forward.hits.map((h) => h.title).sort(), ['Работа A', 'Работа B']);
+        assert.deepEqual(forward.resolved_properties, [
+          {
+            input: 'запланировано в версию',
+            id: planned.id,
+            name: 'запланировано в версию',
+            side: 'source',
+            other_name: 'включает работы',
+          },
+        ]);
+
+        // 3. Симметричное имя без direction — обе стороны (не ошибка).
+        const outSide = await query({
+          properties: [{ property: 'см. также', operator: 'eq', value: y.id }],
+        });
+        assert.deepEqual(outSide.hits.map((h) => h.title), ['Узел X']);
+        assert.deepEqual(outSide.resolved_properties, [
+          { input: 'см. также', id: seeAlso.id, name: 'см. также', side: null, other_name: null },
+        ]);
+        const inSide = await query({
+          properties: [{ property: 'см. также', operator: 'eq', value: x.id }],
+        });
+        assert.deepEqual(inSide.hits.map((h) => h.title), ['Узел Y'], 'обратная сторона того же имени');
+
+        // 4. С direction — названная сторона чтения; сторона доходит до движка
+        // (K4): при потере `direction` запрос 4c нашёл бы «Узел X».
+        const namedOut = await query({
+          properties: [{ property: 'см. также', operator: 'eq', value: y.id, direction: 'out' }],
+        });
+        assert.deepEqual(namedOut.hits.map((h) => h.title), ['Узел X']);
+        assert.equal(namedOut.resolved_properties?.[0]?.side, 'source');
+        const namedIn = await query({
+          properties: [{ property: 'см. также', operator: 'eq', value: x.id, direction: 'in' }],
+        });
+        assert.deepEqual(namedIn.hits.map((h) => h.title), ['Узел Y']);
+        assert.deepEqual(namedIn.resolved_properties, [
+          { input: 'см. также', id: seeAlso.id, name: 'см. также', side: 'target', other_name: null },
+        ]);
+        const wrongSide = await query({
+          properties: [{ property: 'см. также', operator: 'eq', value: y.id, direction: 'in' }],
+        });
+        assert.equal(wrongSide.total, 0, 'direction in читает входящую сторону — X не находится');
+
+        // 5. Отрицательный оператор на симметричном имени — union обеих
+        // сторон, а не OR независимых клауз: Y связан с X, поэтому `ne X` его
+        // исключает, а X (связан с Y, не с X) проходит. При OR-компиляции по
+        // сторонам Y ошибочно попал бы в выдачу.
+        const notRelated = await query({
+          type: ['узел'],
+          properties: [{ property: 'см. также', operator: 'ne', value: x.id }],
+        });
+        assert.deepEqual(notRelated.hits.map((h) => h.title), ['Узел X']);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.thoughts.query веер: имя свойства-связи применяется в реестре КАЖДОЙ сети', async () => {
+    // Спека `etn.thoughts.query`, «Кросс-сетевой режим»: критерии `properties`
+    // применяются в каждой сети по её реестру. Если фасад, резолвнув имя в
+    // первой сети, передаст в домен её `property_id`, вторая сеть — со своим
+    // id того же по имени свойства — не даст попаданий. Тест различает эти
+    // поведения: имя без id-переноса находит работы в обеих сетях.
+    const ctx = await buildMcpContext();
+    const net2 = await createSecondNetwork(ctx, 'Fanout names');
+    try {
+      const seed = (networkId: string): string => {
+        const ndb = openNetworkDb(ctx.dataDir, networkId);
+        const planned = createNetworkProperty(
+          ndb,
+          {
+            name: 'запланировано в версию',
+            value_type: 'link',
+            name_forward: 'запланировано в версию',
+            name_reverse: 'включает работы',
+          },
+          ctx.adminId,
+        );
+        const plannedTypeId = (planned.config as { link_type_id?: string } | null)?.link_type_id;
+        assert.ok(plannedTypeId !== undefined, 'у свойства-связи есть тип связи');
+        const version = createThought(ndb, { title: `Версия ${networkId.slice(0, 4)}` }, ctx.adminId);
+        const work = createThought(ndb, { title: `Работа ${networkId.slice(0, 4)}` }, ctx.adminId);
+        createLink(ndb, { source_id: work.id, target_id: version.id, type_id: plannedTypeId }, ctx.adminId);
+        return planned.id;
+      };
+      const plannedId1 = seed(ctx.networkId);
+      seed(net2.networkId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const result = toolJson<{
+          total: number | null;
+          hits: Array<{ title: string }>;
+          resolved_properties?: Array<{ input: string; id: string }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.query',
+            arguments: {
+              network_ids: [ctx.networkId, net2.networkId],
+              properties: [{ property: 'запланировано в версию', operator: 'not_empty' }],
+              count: true,
+              limit: 20,
+            },
+          }),
+        );
+        assert.equal(result.total, 2, 'обе сети дают по одной работе');
+        assert.equal(result.hits.filter((h) => h.title.startsWith('Работа ')).length, 2);
+        // Эхо — по первой сети (id реестра первой сети), имя в запросе не
+        // подменяется.
+        assert.equal(result.resolved_properties?.[0]?.input, 'запланировано в версию');
+        assert.equal(result.resolved_properties?.[0]?.id, plannedId1);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      closeNetworkDb(net2.networkId);
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.thoughts.query: умолчание active="true", явные any/false прежние (0b3e1570)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      createThought(ndb, { title: 'Маркер zvx активный' }, ctx.adminId);
+      createThought(ndb, { title: 'Маркер zvx неактивный', active: false }, ctx.adminId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        type QueryResult = { total: number | null; hits: Array<{ title: string }> };
+        const query = async (args: Record<string, unknown>): Promise<QueryResult> =>
+          toolJson<QueryResult>(
+            await handle.client.callTool({
+              name: 'etn.thoughts.query',
+              arguments: { network_id: ctx.networkId, count: true, keywords: 'zvx', ...args },
+            }),
+          );
+
+        // Без `active` — только актуальные; неактуальная не входит в total.
+        const plain = await query({});
+        assert.equal(plain.total, 1);
+        assert.deepEqual(plain.hits.map((h) => h.title), ['Маркер zvx активный']);
+
+        // Явный any — обе; false — только неактуальные (прежнее поведение).
+        const any = await query({ active: 'any', trashed: 'any' });
+        assert.equal(any.total, 2);
+        const inactive = await query({ active: 'false' });
+        assert.equal(inactive.total, 1);
+        assert.deepEqual(inactive.hits.map((h) => h.title), ['Маркер zvx неактивный']);
       } finally {
         await handle.close();
       }

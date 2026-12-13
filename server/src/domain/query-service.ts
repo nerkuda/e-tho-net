@@ -134,10 +134,20 @@ export type ThoughtQueryPropertyOperator =
 export interface ThoughtQueryPropertyCondition {
   property_id: string;
   operator: ThoughtQueryPropertyOperator;
+  /**
+   * Сторона свойства-связи (требование 39e75e8f): `out`/`in` — одна сторона,
+   * `both` — internal-маркер «симметричное имя без direction читает обе
+   * стороны» (union целей, а не OR клауз: отрицательные операторы обязаны
+   * проверять отсутствие цели на ОБЕИХ сторонах).
+   */
+  direction?: LinkPropertyDirection | 'both';
   /** Необязательно для `is_empty`/`not_empty` (задача 40c76144): наличие
    *  значения решает строка `property_values`, переданное игнорируется. */
   value?: string | number | boolean | Array<string | number | boolean>;
 }
+
+/** Сторона чтения условия-связи: одна (`out`/`in`) либо обе (`both`). */
+type LinkConditionDirection = LinkPropertyDirection | 'both';
 
 /**
  * Ограничение поддерева. Оба фасада включают корни (перечисленные мысли) в
@@ -469,6 +479,9 @@ export function mcpRequestToQuery(
       return {
         property_id: c.property_id,
         operator: c.operator,
+        // Сторона свойства-связи резолвится фасадом (имя → id + сторона) и
+        // доходит до движка в листе AST (требование 39e75e8f, K4).
+        ...(c.direction === undefined ? {} : { direction: c.direction }),
         // Пара наличия значение не читает (задача 40c76144): контракт
         // `etn.thoughts.query` разрешает `value` отсутствующим, в канон идёт
         // пустая строка — движок ветвится по оператору раньше.
@@ -1605,7 +1618,11 @@ function astSubqueryLeafClause(
       if (hierarchy) {
         ids = astHierarchySubtree(ndb, 'structural', ids, astOpts, `${path}.value`, requestId);
       }
-      const directionRef = entity.direction ?? ref.direction;
+      // `both` — internal-маркер плоской формы; под-выборка приходит только
+      // wire-AST, где допустимы out/in (парсер отвергает прочее) — маркер тут
+      // недостижим и трактуется как «сторона не задана».
+      const directionRef =
+        entity.direction === 'both' ? ref.direction : (entity.direction ?? ref.direction);
       return subqueryLinkPropertyClause(def, directionRef, ids, quant);
     }
     case 'parents':
@@ -2150,29 +2167,16 @@ function scalarCompareClause(
  */
 function linkPropertyCountClause(
   def: RegistryPropertyRow,
-  directionRef: LinkPropertyDirection | null,
+  directionRef: LinkConditionDirection | null,
   leaf: FilterAstLeaf,
   path: string,
   requestId?: string,
 ): Clause {
-  let config: PropertyConfig | null = null;
-  if (def.config !== null) {
-    try {
-      config = JSON.parse(def.config) as PropertyConfig;
-    } catch {
-      config = null;
-    }
-  }
-  const structural = isStructuralLinkProperty(config);
-  const linkTypeId = structural ? null : linkPropertyLinkTypeId(config);
-  if (!structural && linkTypeId === null) return AST_FALSE;
-  const direction = directionRef ?? linkPropertyDirection(config);
-  const ownerCol = direction === 'out' ? 'source_id' : 'target_id';
-  const typeSql = linkTypeId === null ? 'l.type_id IS NULL' : 'l.type_id = ?';
-  const typeParams = linkTypeId === null ? [] : [linkTypeId];
-  const countSql = `SELECT COUNT(*) FROM links_v l WHERE l.${ownerCol} = t.id AND ${typeSql}
+  const edges = linkPropertyEdges(def, directionRef);
+  if (edges === null) return AST_FALSE;
+  const countSql = `SELECT COUNT(*) FROM links_v l WHERE ${linkOwnerCondition('l', edges)} AND ${edges.typeSql}
     AND l.active = 1 AND l.marked_for_deletion = 0`;
-  return countLeafClause(countSql, [...typeParams], leaf, path, requestId);
+  return countLeafClause(countSql, [...edges.typeParams], leaf, path, requestId);
 }
 
 /**
@@ -2665,7 +2669,10 @@ function propertyLeafClause(
   if (ref === null) return NO_MATCH_CLAUSE;
   const def = lookupPropertyRow(ndb, ref.propertyId);
   if (def === null) return NO_MATCH_CLAUSE;
-  const directionRef = entity.direction ?? ref.direction;
+  // Сторона: явный `entity.direction` (в т.ч. internal-маркер `both` из плоской
+  // формы) → имя симметричного свойства адресует обе стороны → сторона из имени.
+  const directionRef: LinkConditionDirection | null =
+    entity.direction ?? (ref.bothSides ? 'both' : ref.direction);
   // Делегат передаёт ИСХОДНУЮ ссылку (id или имя): разрешение имени и сторону
   // свойства-связи по обратному имени выполняет {@link propertyClauses} — как в
   // T1, без потери направления (задача df992826).
@@ -3207,6 +3214,33 @@ interface LinkPropertyEdges {
   typeParams: unknown[];
   /** Разрешённое направление стороны (`out` — источник, `in` — цель). */
   direction: LinkPropertyDirection;
+  /**
+   * `true` — читаются ОБЕ стороны (union целей): симметричное имя свойства без
+   * `direction` (требование 39e75e8f). `ownerCol`/`targetCol` в этом режиме
+   * задают каноническую сторону и для построения клаузы не используются —
+   * см. {@link linkOwnerCondition}/{@link linkTargetExpression}.
+   */
+  both: boolean;
+}
+
+/**
+ * Предикат «владелец — конец ребра»: одна сторона или обе (union).
+ * Псевдоним `l` — строка `links_v` в EXISTS/COUNT-подзапросах клауз условия.
+ */
+function linkOwnerCondition(alias: string, edges: LinkPropertyEdges): string {
+  return edges.both
+    ? `(${alias}.source_id = t.id OR ${alias}.target_id = t.id)`
+    : `${alias}.${edges.ownerCol} = t.id`;
+}
+
+/**
+ * Выражение «другой конец ребра» — цель чтения свойства у владельца.
+ * Для `both` другой конец зависит от того, каким концом является мысль.
+ */
+function linkTargetExpression(alias: string, edges: LinkPropertyEdges): string {
+  return edges.both
+    ? `(CASE WHEN ${alias}.source_id = t.id THEN ${alias}.target_id ELSE ${alias}.source_id END)`
+    : `${alias}.${edges.targetCol}`;
 }
 
 /**
@@ -3215,7 +3249,7 @@ interface LinkPropertyEdges {
  */
 function linkPropertyEdges(
   def: RegistryPropertyRow,
-  directionRef: LinkPropertyDirection | null,
+  directionRef: LinkConditionDirection | null,
 ): LinkPropertyEdges | null {
   let config: PropertyConfig | null = null;
   if (def.config !== null) {
@@ -3228,13 +3262,17 @@ function linkPropertyEdges(
   const structural = isStructuralLinkProperty(config);
   const linkTypeId = structural ? null : linkPropertyLinkTypeId(config);
   if (!structural && linkTypeId === null) return null;
-  const direction = directionRef ?? linkPropertyDirection(config);
+  const both = directionRef === 'both';
+  const direction = both
+    ? linkPropertyDirection(config)
+    : directionRef ?? linkPropertyDirection(config);
   return {
     ownerCol: direction === 'out' ? 'source_id' : 'target_id',
     targetCol: direction === 'out' ? 'target_id' : 'source_id',
     typeSql: linkTypeId === null ? 'l.type_id IS NULL' : 'l.type_id = ?',
     typeParams: linkTypeId === null ? [] : [linkTypeId],
     direction,
+    both,
   };
 }
 
@@ -3247,7 +3285,7 @@ function linkPropertyEdges(
 function hierarchyLinkPropertyClause(
   ndb: NetworkDb,
   def: RegistryPropertyRow,
-  directionRef: LinkPropertyDirection | null,
+  directionRef: LinkConditionDirection | null,
   leaf: FilterAstLeaf,
   astOpts: AstExecOptions | undefined,
   path: string,
@@ -3258,11 +3296,11 @@ function hierarchyLinkPropertyClause(
   const edges = linkPropertyEdges(def, directionRef);
   if (edges === null) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
   const subtree = astHierarchySubtree(ndb, astHierarchyMode(leaf), roots, astOpts, path, requestId);
-  const membership = astIdInClause(`l.${edges.targetCol}`, subtree);
+  const membership = astIdInClause(linkTargetExpression('l', edges), subtree);
   const match: Clause = {
     sql: `EXISTS (
       SELECT 1 FROM links_v l
-      WHERE l.${edges.ownerCol} = t.id AND ${edges.typeSql}
+      WHERE ${linkOwnerCondition('l', edges)} AND ${edges.typeSql}
         AND l.active = 1 AND l.marked_for_deletion = 0 AND ${membership.sql})`,
     params: [...edges.typeParams, ...membership.params],
   };
@@ -3292,18 +3330,20 @@ function linkPropertyClause(
   def: RegistryPropertyRow,
   cond: ThoughtQueryPropertyCondition,
   requestId?: string,
-  directionRef: LinkPropertyDirection | null = null,
+  directionRef: LinkConditionDirection | null = null,
 ): Clause {
   const edges = linkPropertyEdges(def, directionRef);
   if (edges === null) {
     // Некорректный config (валидируется при правке онтологии) — не матчит ничего.
     return { sql: '0', params: [] };
   }
-  const { ownerCol, targetCol, typeSql, typeParams } = edges;
+  const { typeSql, typeParams } = edges;
+  const ownerCondition = linkOwnerCondition('l', edges);
+  const targetExpression = linkTargetExpression('l', edges);
   const existsSql = (extraSql: string, extraParams: unknown[]): Clause => ({
     sql: `EXISTS (
       SELECT 1 FROM links_v l
-      WHERE l.${ownerCol} = t.id AND ${typeSql} AND l.active = 1 AND l.marked_for_deletion = 0${extraSql})`,
+      WHERE ${ownerCondition} AND ${typeSql} AND l.active = 1 AND l.marked_for_deletion = 0${extraSql})`,
     params: [...typeParams, ...extraParams],
   });
 
@@ -3324,7 +3364,7 @@ function linkPropertyClause(
           requestId,
         );
       }
-      const specific = existsSql(` AND l.${targetCol} = ?`, [value]);
+      const specific = existsSql(` AND ${targetExpression} = ?`, [value]);
       return cond.operator === 'eq' ? specific : { sql: `NOT ${specific.sql}`, params: specific.params };
     }
     case 'in':
@@ -3339,7 +3379,7 @@ function linkPropertyClause(
       }
       const values = cond.value.map((v) => sqlScalar(def, v, requestId) as string);
       const placeholders = values.map(() => '?').join(',');
-      const match = existsSql(` AND l.${targetCol} IN (${placeholders})`, values);
+      const match = existsSql(` AND ${targetExpression} IN (${placeholders})`, values);
       return cond.operator === 'in' ? match : { sql: `NOT ${match.sql}`, params: match.params };
     }
     case 'is_empty':
@@ -3351,7 +3391,7 @@ function linkPropertyClause(
     case 'none_of': {
       const ids = coerceValueList(cond.value, cond.operator, requestId);
       const placeholders = ids.map(() => '?').join(',');
-      const any = existsSql(` AND l.${targetCol} IN (${placeholders})`, ids);
+      const any = existsSql(` AND ${targetExpression} IN (${placeholders})`, ids);
       return cond.operator === 'any_of' ? any : { sql: `NOT ${any.sql}`, params: any.params };
     }
     case 'all_of': {
@@ -3359,7 +3399,7 @@ function linkPropertyClause(
       const parts: string[] = [];
       const params: unknown[] = [];
       for (const id of ids) {
-        const one = existsSql(` AND l.${targetCol} = ?`, [id]);
+        const one = existsSql(` AND ${targetExpression} = ?`, [id]);
         parts.push(one.sql);
         params.push(...one.params);
       }
@@ -3446,7 +3486,7 @@ function propertyClauses(
     }
 
     if (def.value_type === 'link') {
-      out.push(linkPropertyClause(def, cond, requestId, ref.direction));
+      out.push(linkPropertyClause(def, cond, requestId, cond.direction ?? ref.direction));
       continue;
     }
 
@@ -3960,7 +4000,17 @@ export function compileThoughtQueryToAst(
   }
   for (const cond of req.properties ?? []) {
     children.push(
-      astLeaf({ kind: 'property', property_id: cond.property_id }, cond.operator as FilterAstOperator, cond.value),
+      astLeaf(
+        {
+          kind: 'property',
+          property_id: cond.property_id,
+          // Сторона, разрешённая фасадом (имя → id + сторона): движок не
+          // перерезолвляет имя и не теряет сторону (K4 требования 39e75e8f).
+          ...(cond.direction === undefined ? {} : { direction: cond.direction }),
+        },
+        cond.operator as FilterAstOperator,
+        cond.value,
+      ),
     );
   }
 

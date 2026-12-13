@@ -2222,68 +2222,195 @@ export interface ResolvedConditionPropertyRef {
    * вычисляется из `config`/стороны привязки в движке отбора.
    */
   direction: LinkPropertyDirection | null;
+  /**
+   * Имя использованной стороны (то, что видно на карточке): у свойства-связи —
+   * display-имя стороны (`name_forward`/`name_reverse`), у скалярного —
+   * хранимое имя реестра. Эхо `resolved_properties[]` показывает именно его.
+   */
+  name: string;
+  /** Сторона ребра у владельца: `source` для `out`, `target` для `in`;
+   *  `null` — сторона не определена (скалярное или симметричное свойство). */
+  side: LinkPropertySide | null;
+  /** Второе имя пары; `null` у скалярного и симметричного свойства. */
+  otherName: string | null;
+  /**
+   * Ссылка-ИМЯ симметричного свойства без `direction` адресует ОБЕ стороны
+   * (union целей), а не сторону `config` (требование 39e75e8f). По
+   * `property_id` адресуется каноническая сторона — флаг `false`.
+   */
+  bothSides: boolean;
 }
 
+/** Кандидат резолва имени свойства в реестре. */
+interface ConditionNameCandidate {
+  propertyId: string;
+  storedName: string;
+  valueType: PropertyValueType;
+  config: PropertyConfig | null;
+  /** Пара имён свойства-связи; `null` у скалярного и структурного. */
+  pair: LinkPropertyPairNames | null;
+  /** Стороны, чьё display-имя совпало с именем условия. */
+  matched: LinkPropertyDirection[];
+}
+
+/** Резолв адреса стороны: display-имя стороны и второе имя пары. */
+function conditionRefForSide(
+  propertyId: string,
+  direction: LinkPropertyDirection,
+  pair: LinkPropertyPairNames,
+): ResolvedConditionPropertyRef {
+  const inSide = direction === 'in';
+  return {
+    propertyId,
+    direction,
+    name: inSide ? pair.name_reverse : pair.name_forward,
+    side: inSide ? 'target' : 'source',
+    otherName: pair.symmetric ? null : inSide ? pair.name_forward : pair.name_reverse,
+    bothSides: false,
+  };
+}
+
+/**
+ * Резолвинг ссылки условия на свойство (задача df992826; требование 39e75e8f,
+ * 0.17.2): условие отбора адресует свойство либо registry id, либо ИМЕНЕМ.
+ * Имя может быть:
+ *
+ *   * каноническим именем строки реестра (скаляры; у свойства-связи это одна
+ *     из сторон — та, что соответствует `config.direction`/привязке);
+ *   * ПРЯМЫМ (`name_forward`, сторона источника) или ОБРАТНЫМ
+ *     (`name_reverse`, сторона цели) именем свойства-связи — тогда условие
+ *     матчит рёбра этой стороны;
+ *   * симметричным именем свойства-связи (`name_forward == name_reverse`) —
+ *     без `direction` адресует ОБЕ стороны (не ошибка неоднозначности), с
+ *     `direction` — названную сторону чтения.
+ *
+ * Направление берётся из имени: `name_forward` ⇒ `out`, `name_reverse` ⇒ `in`
+ * (единая точка интерпретации — {@link linkPropertyDirection}, без дублирования
+ * логики зеркал из чтения свойств мысли). `requestedDirection` — явный
+ * технический адрес стороны из плоского условия: при совпадении имени у
+ * РАЗНЫХ свойств он снимает неоднозначность, а у единственного свойства
+ * заменяет сторону, выведенную из имени.
+ *
+ * Коллизия имени РАЗНЫХ свойств сети НЕ проглатывается: бросается
+ * `VALIDATION_ERROR` со списком кандидатов — молчаливый выбор «первого»
+ * превратил бы условие в непредсказуемое. Стороны одного свойства коллизией
+ * не считаются.
+ *
+ * `null` — ссылка не распознана как свойство (условие отбрасывается движком,
+ * как и раньше для неизвестного `property_id`).
+ */
 export function resolveConditionPropertyRef(
   ndb: NetworkDb,
   ref: string,
   requestId?: string,
+  requestedDirection?: LinkPropertyDirection,
 ): ResolvedConditionPropertyRef | null {
   // 1. Id реестра — прежний путь; направление остаётся за config/привязкой
   //    (обратная совместимость сохранённых отборов и фильтров).
-  if (getNetworkProperty(ndb, ref) !== null) {
-    return { propertyId: ref, direction: null };
+  const byId = getNetworkProperty(ndb, ref);
+  if (byId !== null) {
+    return {
+      propertyId: byId.id,
+      direction: requestedDirection ?? null,
+      name: byId.name,
+      side: null,
+      otherName: null,
+      bothSides: false,
+    };
   }
   const key = typeNameKey(ref);
   if (key === '') return null;
 
-  const candidates = new Map<string, ResolvedConditionPropertyRef>();
-  const add = (propertyId: string, direction: LinkPropertyDirection | null): void => {
-    candidates.set(`${propertyId}|${direction ?? ''}`, { propertyId, direction });
+  // 2. Кандидаты по имени: хранимое имя строки реестра + обе стороны пары
+  //    имён каждого свойства-связи. Одна запись на свойство — стороны одного
+  //    свойства не коллизия (требование 4c9ed45a).
+  const candidates: ConditionNameCandidate[] = [];
+  for (const prop of listNetworkProperties(ndb)) {
+    const pair = prop.value_type === 'link' ? linkPropertyPairNames(ndb, prop.config) : null;
+    const matched: LinkPropertyDirection[] = [];
+    if (pair !== null) {
+      if (typeNameKey(pair.name_forward) === key) matched.push('out');
+      if (typeNameKey(pair.name_reverse) === key) matched.push('in');
+    }
+    const stored = typeNameKey(prop.name) === key;
+    if (!stored && matched.length === 0) continue;
+    candidates.push({
+      propertyId: prop.id,
+      storedName: prop.name,
+      valueType: prop.value_type,
+      config: prop.config,
+      pair,
+      matched,
+    });
+  }
+
+  if (candidates.length === 0) return null;
+
+  const resolveOne = (candidate: ConditionNameCandidate): ResolvedConditionPropertyRef => {
+    if (candidate.valueType !== 'link' || candidate.pair === null) {
+      // Скалярное/структурное: стороны нет, `direction` бессмыслен и не
+      // меняет адрес свойства.
+      return {
+        propertyId: candidate.propertyId,
+        direction: null,
+        name: candidate.storedName,
+        side: null,
+        otherName: null,
+        bothSides: false,
+      };
+    }
+    if (requestedDirection !== undefined) {
+      return conditionRefForSide(candidate.propertyId, requestedDirection, candidate.pair);
+    }
+    const directions =
+      candidate.matched.length > 0
+        ? [...new Set(candidate.matched)]
+        : // Хранимое имя канонической стороны (переименованный тип связи):
+          // сторона, как и раньше, из config.
+          [linkPropertyDirection(candidate.config ?? {})];
+    if (directions.length === 2) {
+      // Имя совпало с обеими сторонами — свойство без стороны: обе стороны.
+      return {
+        propertyId: candidate.propertyId,
+        direction: null,
+        name: candidate.pair.name_forward,
+        side: null,
+        otherName: candidate.pair.symmetric ? null : candidate.pair.name_reverse,
+        bothSides: true,
+      };
+    }
+    return conditionRefForSide(candidate.propertyId, directions[0]!, candidate.pair);
   };
 
-  // 2. Каноническое имя строки реестра (скаляры, каноническое имя связи).
-  const byStored = getNetworkPropertyByName(ndb, ref);
-  if (byStored !== null) {
-    const cfg = byStored.config ?? {};
-    add(
-      byStored.id,
-      byStored.value_type === 'link' && !isStructuralLinkProperty(cfg)
-        ? linkPropertyDirection(cfg)
-        : null,
-    );
-  }
+  if (candidates.length === 1) return resolveOne(candidates[0]!);
 
-  // 3. Обе стороны каждого свойства-связи: прямое имя — 'out', обратное — 'in'.
-  //    Структурные пропускаем — «Родители»/«Потомки» уже двусторонние.
-  for (const prop of listNetworkProperties(ndb)) {
-    if (prop.value_type !== 'link') continue;
-    const cfg = prop.config ?? {};
-    if (isStructuralLinkProperty(cfg)) continue;
-    const linkTypeId = linkPropertyLinkTypeId(cfg);
-    if (linkTypeId === null) continue;
-    if (typeNameKey(linkPropertyDisplayName(ndb, linkTypeId, 'out')) === key) {
-      add(prop.id, 'out');
-    }
-    if (typeNameKey(linkPropertyDisplayName(ndb, linkTypeId, 'in')) === key) {
-      add(prop.id, 'in');
-    }
-  }
-
-  if (candidates.size === 0) return null;
-  if (candidates.size > 1) {
-    throw new EtnError(
-      'VALIDATION_ERROR',
-      `Property name "${ref}" is ambiguous: it matches several link-property sides.`,
-      {
-        field: 'property_id',
-        name: ref,
-        candidates: [...candidates.values()],
-      },
-      requestId,
+  // 3. Имя принадлежит РАЗНЫМ свойствам. Явный `direction` снимает
+  //    неоднозначность, только если после фильтра по стороне осталось одно
+  //    свойство; иначе — `VALIDATION_ERROR` с кандидатами (единственная
+  //    ситуация, где `direction` обязателен).
+  if (requestedDirection !== undefined) {
+    const matching = candidates.filter(
+      (candidate) =>
+        candidate.pair !== null &&
+        (candidate.pair.symmetric || candidate.matched.includes(requestedDirection)),
     );
+    const distinct = new Set(matching.map((candidate) => candidate.propertyId));
+    if (distinct.size === 1) return resolveOne(matching[0]!);
   }
-  return [...candidates.values()][0]!;
+  throw new EtnError(
+    'VALIDATION_ERROR',
+    `Property name "${ref}" is ambiguous: it names several network properties — specify direction.`,
+    {
+      field: 'property_id',
+      name: ref,
+      candidates: candidates.map((candidate) => ({
+        propertyId: candidate.propertyId,
+        direction:
+          candidate.matched.length === 1 ? candidate.matched[0] : null,
+      })),
+    },
+    requestId,
+  );
 }
 
 /**

@@ -8,6 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import { EtnError, type ResolvedLinkProperty, type ResolvedPropertyValue } from '@etn/shared';
@@ -27,6 +28,7 @@ import {
   linkPropertyPairNames,
   linkWriteEchoOf,
   listEffectiveTypeProperties,
+  resolveConditionPropertyRef,
   setPropertyValue,
   writePropertySet,
 } from '../src/domain/property-service.js';
@@ -865,6 +867,150 @@ describe(
           null,
           'структурное свойство пары не имеет',
         );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('resolveConditionPropertyRef: прямое/обратное/симметричное имя и сторона (39e75e8f)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const planned = createNetworkProperty(
+          ndb,
+          {
+            name: 'запланировано в версию',
+            value_type: 'link',
+            name_forward: 'запланировано в версию',
+            name_reverse: 'включает работы',
+          },
+          USER,
+        );
+        // Прямое имя — сторона источника; эхо несёт второе имя пары.
+        assert.deepEqual(resolveConditionPropertyRef(ndb, 'запланировано в версию'), {
+          propertyId: planned.id,
+          direction: 'out',
+          name: 'запланировано в версию',
+          side: 'source',
+          otherName: 'включает работы',
+          bothSides: false,
+        });
+        // Обратное имя — сторона назначения; имя не подменяется каноническим.
+        assert.deepEqual(resolveConditionPropertyRef(ndb, 'ВКЛЮЧАЕТ РАБОТЫ'), {
+          propertyId: planned.id,
+          direction: 'in',
+          name: 'включает работы',
+          side: 'target',
+          otherName: 'запланировано в версию',
+          bothSides: false,
+        });
+
+        // Симметричное имя без direction — обе стороны, не ошибка неоднозначности.
+        const symmetric = createNetworkProperty(
+          ndb,
+          {
+            name: 'см. также',
+            value_type: 'link',
+            name_forward: 'см. также',
+            name_reverse: 'см. также',
+          },
+          USER,
+        );
+        assert.deepEqual(resolveConditionPropertyRef(ndb, 'см. также'), {
+          propertyId: symmetric.id,
+          direction: null,
+          name: 'см. также',
+          side: null,
+          otherName: null,
+          bothSides: true,
+        });
+        // С direction — названная сторона чтения (имя остаётся симметричным).
+        const outSide = resolveConditionPropertyRef(ndb, 'см. также', undefined, 'out');
+        assert.equal(outSide?.direction, 'out');
+        assert.equal(outSide?.side, 'source');
+        assert.equal(outSide?.otherName, null);
+        assert.equal(outSide?.bothSides, false);
+        const inSide = resolveConditionPropertyRef(ndb, 'см. также', undefined, 'in');
+        assert.equal(inSide?.direction, 'in');
+        assert.equal(inSide?.side, 'target');
+        assert.equal(inSide?.otherName, null);
+
+        // Скаляр: стороны и второго имени нет.
+        const scalar = createNetworkProperty(ndb, { name: 'статус', value_type: 'text' }, USER);
+        assert.deepEqual(resolveConditionPropertyRef(ndb, 'статус'), {
+          propertyId: scalar.id,
+          direction: null,
+          name: 'статус',
+          side: null,
+          otherName: null,
+          bothSides: false,
+        });
+
+        // property_id адресует каноническую сторону (обе стороны — только имя
+        // симметричного свойства без direction).
+        const byId = resolveConditionPropertyRef(ndb, symmetric.id);
+        assert.equal(byId?.propertyId, symmetric.id);
+        assert.equal(byId?.direction, null);
+        assert.equal(byId?.bothSides, false);
+
+        assert.equal(resolveConditionPropertyRef(ndb, 'нет такого свойства'), null);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('resolveConditionPropertyRef: совпадение имён РАЗНЫХ свойств — direction или candidates (39e75e8f, K4)', () => {
+      const ndb = createInMemoryNetworkDb();
+      // Коллизия display-имён РАЗНЫХ свойств запрещена валидацией записи
+      // (требование e85464fc), поэтому реестр сеется напрямую — это сценарий
+      // старой сети/слияния слоёв.
+      const insertLinkType = (forward: string, reverse: string): string => {
+        const id = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO link_types (id, name_forward, name_forward_key, name_reverse, name_reverse_key,
+                                     version, created_at, updated_at, created_by)
+             VALUES (?, ?, lower(?), ?, lower(?), 1, '2024', '2024', 'u')`,
+          )
+          .run(id, forward, forward, reverse, reverse);
+        return id;
+      };
+      const insertLinkProperty = (name: string, linkTypeId: string): string => {
+        const id = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
+             VALUES (?, ?, ?, lower(?), 'link', ?, NULL, '2024', '2024')`,
+          )
+          .run(id, ndb.layerId, name, name, JSON.stringify({ link_type_id: linkTypeId }));
+        return id;
+      };
+      try {
+        // «общее имя» — обратное имя первого свойства и прямое имя второго.
+        const first = insertLinkProperty('прямое', insertLinkType('прямое', 'общее имя'));
+        const second = insertLinkProperty('общее имя', insertLinkType('общее имя', 'другое'));
+
+        assert.throws(
+          () => resolveConditionPropertyRef(ndb, 'общее имя'),
+          (error: unknown) =>
+            error instanceof EtnError &&
+            error.code === 'VALIDATION_ERROR' &&
+            Array.isArray((error.details as { candidates?: unknown[] }).candidates) &&
+            (error.details as { candidates: unknown[] }).candidates.length === 2,
+          'без direction имя РАЗНЫХ свойств — VALIDATION_ERROR с details.candidates',
+        );
+
+        const incoming = resolveConditionPropertyRef(ndb, 'общее имя', undefined, 'in');
+        assert.equal(incoming?.propertyId, first, 'direction in — обратное имя первого свойства');
+        assert.equal(incoming?.direction, 'in');
+        assert.equal(incoming?.name, 'общее имя');
+        assert.equal(incoming?.side, 'target');
+        assert.equal(incoming?.otherName, 'прямое');
+
+        const outgoing = resolveConditionPropertyRef(ndb, 'общее имя', undefined, 'out');
+        assert.equal(outgoing?.propertyId, second, 'direction out — прямое имя второго свойства');
+        assert.equal(outgoing?.direction, 'out');
+        assert.equal(outgoing?.side, 'source');
+        assert.equal(outgoing?.otherName, 'другое');
       } finally {
         ndb.close();
       }
