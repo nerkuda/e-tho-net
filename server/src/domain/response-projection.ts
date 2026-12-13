@@ -13,10 +13,13 @@
  * новое поле приходилось вычищать в каждом месте отдельно. Здесь собрана
  * единственная точка, через которую проходят записи списочных ответов:
  * MCP — `etn.thoughts.search`, `views.run`, `resolve`, `neighbors`, `subgraph`,
- * `instructions`, `networks.structure`, `types.list`, `find_duplicates`,
- * `trash.list`; REST — перечень `GET /networks/:id/instructions` (через тот же
- * доменный `getNetworkInstructions`). Новый список обязан звать эти функции,
- * а не собирать проекцию руками.
+ * `instructions`, `types.list`, `find_duplicates`, `trash.list`; REST — перечень
+ * `GET /networks/:id/instructions` (через тот же доменный
+ * `getNetworkInstructions`). Новый список обязан звать эти функции,
+ * а не собирать проекцию руками. Строки разделов `etn.networks.structure` с
+ * 0.17.2 (задача 31d66cd6) — `{ id, title, purpose, children_count }`,
+ * собираются доменным `network-structure-service.ts` и в этой проекции не
+ * нуждаются: превью, свойства и справочники из ответа сняты.
  *
  * Что снимается в compact (по требованию 964aaae2, блок «Актуализация 0.8.3»):
  *   * визуальные поля — `fg_color`, `bg_color`, `font_*`, `icon_kind`,
@@ -31,10 +34,6 @@
  * Пустые массивы/объекты (`views`, `synonyms`, `link_types`, `chronological`)
  * не сериализуются вовсе: агент отличает «поля нет» от «поле пусто» по
  * контракту инструмента, а пустой контейнер — только зря жжёт токены.
- *
- * Отдельно {@link stripStructuralLinkProperties} — перечень разделов
- * `etn.networks.structure` не несёт структурные свойства-связи
- * («Родители»/«Потомки»): их числа уже есть в `counters`.
  *
  * Точечный `etn.thoughts.get` сохраняет полную проекцию: он НЕ использует
  * {@link projectThoughtRow}, у него собственная форма (`toCompactThought` в
@@ -151,10 +150,9 @@ export function projectThoughtRow<T>(row: T): T {
 }
 
 /**
- * Проекция записи-типа/справочной записи (тип мысли/связи, запись каталога,
- * `node_section_type`, строка раздела `networks.structure`): визуальные +
- * сервисные поля + пустые контейнеры. `is_root` сохраняется — это признак
- * иерархии типов.
+ * Проекция записи-типа/справочной записи (тип мысли/связи, запись каталога):
+ * визуальные + сервисные поля + пустые контейнеры. `is_root` сохраняется —
+ * это признак иерархии типов.
  */
 export function projectTypeRow<T>(row: T): T {
   return strip(row, TYPE_DROP);
@@ -172,11 +170,6 @@ export function projectLinkRow<T>(row: T): T {
 /** {@link projectThoughtRow} для массива записей. */
 export function projectThoughtRows<T>(rows: readonly T[]): T[] {
   return rows.map((row) => projectThoughtRow(row));
-}
-
-/** {@link projectTypeRow} для массива записей. */
-export function projectTypeRows<T>(rows: readonly T[]): T[] {
-  return rows.map((row) => projectTypeRow(row));
 }
 
 /**
@@ -297,37 +290,6 @@ export function firstSentence(
     return truncateToWordBoundary(sentence, maxChars);
   }
   return sentence;
-}
-
-// ---------------------------------------------------------------------------
-// Перечень разделов `etn.networks.structure`
-// ---------------------------------------------------------------------------
-
-/**
- * Снять со строки-раздела `etn.networks.structure` структурные свойства-связи
- * («Родители»/«Потомки») из блока `properties`. Требование «networks.structure
- * отдаёт худой перечень разделов»: разделу достаточно счётчиков `counters`
- * (в них те же числа), дубль в `properties` недопустим. Скалярные и
- * типизированные свойства-связи сохраняются — их агент не может получить
- * иначе.
- *
- * Карточки `etn.thoughts.get`/`resolve` с 0.17.1 (задача 2d48584f) этот
- * стриппер НЕ применяют: там структурные «Родители»/«Потомки» отдаются
- * счётчиками `count` (значения не перечисляются).
- */
-export function stripStructuralLinkProperties<T extends { properties?: unknown }>(row: T): T {
-  const props = row.properties;
-  if (!Array.isArray(props)) return row;
-  const filtered = props.filter(
-    (p) =>
-      !(
-        p !== null &&
-        typeof p === 'object' &&
-        (p as { structural?: unknown }).structural === true
-      ),
-  );
-  if (filtered.length === props.length) return row;
-  return { ...row, properties: filtered as T['properties'] };
 }
 
 // ---------------------------------------------------------------------------

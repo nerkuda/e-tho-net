@@ -5,39 +5,50 @@
  * 0.8.3 (задача 86ef2ff4): `networks.list`/`networks.write`/`networks.delete`
  * сняты из постоянного набора и упакованы в `etn.ops` (tools/ops.ts). Здесь
  * остаётся частый `etn.networks.structure`.
+ *
+ * 0.17.2 (задача 31d66cd6, требование cca482ba, спека операции f13c1f0f):
+ * ответ переработан под сценарий «войти в незнакомую сеть». В одном вызове:
+ * самоописание сети (`display_name`, полные `description`/`when_to_use`),
+ * `conventions` всегда, HOME по системному признаку `is_root = 1` с полным
+ * постоянным комментарием, строки разделов `{ id, title, purpose,
+ * children_count }`, `instructions_count`/`instructions_ref`, слой сессии
+ * (`layer`), `notice` о пустой сети. Сняты превью постоянных комментариев
+ * разделов (600 знаков), значения свойств разделов, справочник `thought_types`
+ * и `node_section_type` — они давали 54 КБ и обрезались клиентом; полнота
+ * раздела — `etn.thoughts.get`, справочник типов — `etn.types.list`.
+ *
+ * Регистрация прочтения (`recordReads`) — только для реально открытой HOME
+ * (полный `body_md`): строки `sections` несут только заголовок и назначение,
+ * прочтением раздела не считаются.
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { McpRuntime } from '../context.js';
 
 import { NetworksStructure } from '../../contracts.js';
-import { EtnError, MCP_TOOL_ANNOTATIONS, STRUCTURE_SECTION_PREVIEW_CHARS } from '@etn/shared';
-import { getPermanentPreview } from '../../domain/comment-service.js';
+import { EtnError, MCP_TOOL_ANNOTATIONS } from '@etn/shared';
+import { getPermanentFull } from '../../domain/comment-service.js';
+import { countNetworkInstructions } from '../../domain/instructions-service.js';
 import { createBodyExpander } from '../../domain/transclusion-service.js';
-import { getPropertyValuesResolved } from '../../domain/property-service.js';
+import {
+  FIRST_SENTENCE_MAX_CHARS,
+  firstSentence,
+} from '../../domain/response-projection.js';
+import {
+  buildStructureNotice,
+  getHomeThought,
+  listTocSections,
+} from '../../domain/network-structure-service.js';
 
-import { getThoughtMeta } from '../../domain/thought-meta.js';
 import { recordReads } from '../../domain/read-metrics-service.js';
-import { thoughtTypeCatalog, withSanitizedIcon } from '../catalogs.js';
-import { projectTypeRow, projectTypeRows, stripStructuralLinkProperties } from '../../domain/response-projection.js';
-import { getThoughtType } from '../../domain/thought-type-service.js';
-import { assertNetworkAccess, openMemberNetwork, runTool } from '../context.js';
-import { listTocSections } from '../../domain/network-structure-service.js';
+import { assertNetworkAccess, openMemberNetwork, resolveRuntimeLayer, runTool } from '../context.js';
 
 export function registerNetworksReadTools(mcp: McpServer, rt: McpRuntime): void {
   // `etn.networks.list` (0.8.3, задача 86ef2ff4) снят из постоянного набора —
   // упакован в `etn.ops { action: "networks.list" }`; `etn.networks.write` и
   // `etn.networks.delete` — там же. Здесь остаётся частый
-  // `etn.networks.structure`.
-  //
-  // etn.networks.structure — O5 read tool. Returns the active thoughts of the
-  // network's `table_of_contents` role (task ba024a45 / 0.7.2, ADR 46d17a91 —
-  // the legacy `node_section_type_id` column was replaced by `type_roles`).
-  // Each section is enriched with a permanent-comment preview, property
-  // values, neighbour counts and `deletion_blocks` (задача cfc55b01; прежний
-  // `usage_count`, N3) — the same shape agents
-  // already know from `etn.thoughts.get` / `etn.thoughts.usage`, so an agent
-  // can dive from a structure node straight into a full read.
+  // `etn.networks.structure` — входная точка агента в базу знаний сети
+  // (self-description, один вызов на вход).
   //
   // Bug fix (self-description reachability): §3/§4 of docs/05-mcp-server.md
   // describe FOUR markdown self-description fields (`description`,
@@ -54,28 +65,23 @@ export function registerNetworksReadTools(mcp: McpServer, rt: McpRuntime): void 
   // 0.8.3) — правила сети были невидимы агенту. `examples` остаётся
   // опциональным (`include_examples: true`): объёмное поле, в ориентировке
   // нужно редко.
-  //
-  // The response also carries the full `type_roles` dictionary and a
-  // conditional `instructions_ref` hint when the network has set the
-  // `instructions` role (ADR 717f04df «инструкции-витриной» — agents are
-  // told to call `etn.instructions` to read the network's prompt instructions).
   mcp.registerTool(
     'etn.networks.structure',
     {
       title: 'Network structure',
       description:
-        "Returns the network's `conventions` (write rules for this network) ALWAYS — " +
-        'a string, or `null` when not set — so an agent knows them before any create/update. ' +
-        'Structure comes from `type_roles.table_of_contents`: active thoughts of that type ' +
-        'with permanent-comment previews (600 chars, `truncated`+`comment_id` → `etn.comments.get`), ' +
-        'property values (the structural parent/child link properties are summarized by `counters` ' +
-        'and not repeated; their keys are the network names visible on the thought card), ' +
-        'neighbour counters (`deletion_blocks` too), `thought_types`. ' +
-        '`include_examples: true` adds `examples`. Carries `type_roles`, ' +
-        '`first_day_of_week` (ISO 1=Mon…7=Sun — the `$weekStart`/`$weekEnd` setting, parity ' +
-        'with `GET /networks/:id`) and ' +
-        '`instructions_ref` when the `instructions` role is set. ' +
-        '`has_structure: false` → empty `sections`, fall back to search/query.',
+        'Network self-description. `conventions` ALWAYS — string or `null`, also when ' +
+        '`has_structure: false`. `home` — `{id, title, body_md}`: HOME thought by `is_root = 1`; ' +
+        '`body_md` — full permanent comment (`null` if empty, `home: null` if absent). ' +
+        '`has_structure` — `table_of_contents` assigned; `sections[]` — rows ' +
+        '`{id, title, purpose, children_count}` (`purpose` — first sentence of its comment, ' +
+        '≤200 or `null`; `children_count` — live outgoing edges). ' +
+        '`instructions_count` — active instructions incl. sub-instructions; `instructions_ref` — ' +
+        '`etn.instructions { network_id }` hint, `null` when 0. `layer` — `{id, title}`. ' +
+        '`notice` — `string | null`: why the network looks empty, with ' +
+        '`etn.thoughts.search`/`etn.thoughts.query` fallback. Carries full ' +
+        '`description`/`when_to_use`, `type_roles`, `first_day_of_week` (ISO, = `GET /networks/:id`). ' +
+        '`include_examples: true` adds `examples`. No role → empty `sections`.',
       inputSchema: NetworksStructure.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.networks.structure'],
     },
@@ -85,133 +91,103 @@ export function registerNetworksReadTools(mcp: McpServer, rt: McpRuntime): void 
         if (network === null) {
           throw new EtnError('NOT_FOUND', `Network ${args.network_id} not found.`);
         }
-        // Access re-check mirrors `openMemberNetwork` (here we only need a
-        // single read, so we do not need the ndb unless the network has a
-        // structure marker); member or global admin (06-auth.md §4.1).
+        // Access re-check mirrors `openMemberNetwork` (member or global admin,
+        // 06-auth.md §4.1); the session layer is read once for `layer` and the
+        // same context feeds every read below (ошибка 3f535ae8: правки слоя
+        // видны в слое).
         assertNetworkAccess(rt, args.network_id);
+        const layer = resolveRuntimeLayer(rt, args.network_id);
+        const ndb = openMemberNetwork(rt, args.network_id);
         const examplesField =
           args.include_examples === true ? { examples: network.examples } : {};
         // `conventions` — всегда (спека f13c1f0f, ошибка bb862b8d): строка
         // правил или `null`, независимо от `has_structure`.
-        const sectionTypeId =
-          typeof network.type_roles.table_of_contents === 'string'
-            ? network.type_roles.table_of_contents
+        const hasStructure = typeof network.type_roles.table_of_contents === 'string';
+        const sectionTypeId = hasStructure
+          ? (network.type_roles.table_of_contents as string)
+          : null;
+
+        // HOME — системный признак `is_root = 1` (требование 7de2f3e0), не
+        // обход дерева и не название: пользователь может переименовать HOME.
+        // `body_md` — полный постоянный комментарий с развёрнутыми
+        // трансклюзиями, `null` для пустого текста (как в `etn.instructions`).
+        const homeRow = getHomeThought(ndb);
+        const home =
+          homeRow === null
+            ? null
+            : {
+                id: homeRow.id,
+                title: homeRow.title,
+                body_md: (() => {
+                  const permanent = getPermanentFull(
+                    ndb,
+                    'thought',
+                    homeRow.id,
+                    createBodyExpander(ndb),
+                  );
+                  const body = permanent === null ? '' : permanent.body_md;
+                  return body.trim() === '' ? null : body;
+                })(),
+              };
+
+        // Строки разделов: назначение — первое предложение постоянного
+        // комментария (без метки «Зачем», ≤ 200 знаков), счётчик детей — живые
+        // исходящие рёбра (тот же, что `counters.children_count` карточки).
+        const sections =
+          sectionTypeId === null
+            ? []
+            : listTocSections(ndb, sectionTypeId, (thoughtId) =>
+                firstSentence(
+                  getPermanentFull(ndb, 'thought', thoughtId)?.body_md ?? null,
+                  FIRST_SENTENCE_MAX_CHARS,
+                ),
+              );
+
+        // `instructions_count` — активные инструкции сети в текущем слое,
+        // включая подчинённые (роль `instructions` + подтипы); `0` без роли.
+        // `instructions_ref` — подсказка вызвать `etn.instructions` ровно при
+        // непустом счётчике, иначе `null` (требование a33204b4).
+        const instructionsCount = countNetworkInstructions(
+          ndb,
+          network.type_roles.instructions,
+        );
+        const instructionsRef =
+          instructionsCount > 0
+            ? `Read instructions: \`etn.instructions { network_id: ${args.network_id} }\`.`
             : null;
-        // Convention tail: tell the agent where to read the network's instructions.
-        // Only present when the network actually set the role — empty `type_roles`
-        // must NOT advertise `etn.instructions` (would just return an empty list).
-        const instructionsField =
-          typeof network.type_roles.instructions === 'string'
-            ? {
-                instructions_ref:
-                  "This network publishes instructions for agents. Read them via " +
-                  '`etn.instructions { network_id: ' +
-                  args.network_id +
-                  " }` before the first change.",
-              }
-            : {};
-        if (sectionTypeId === null) {
-          return {
-            network_id: args.network_id,
-            has_structure: false as const,
-            type_roles: network.type_roles,
-            // Настройка сети (задача 8eaeba9a): доступна и в «худом» ответе —
-            // управляет семантикой `$weekStart`/`$weekEnd` в отборах.
-            first_day_of_week: network.first_day_of_week,
-            conventions: network.conventions,
-            ...instructionsField,
-            ...examplesField,
-            sections: [],
-            thought_types: [],
-          };
+
+        const notice = buildStructureNotice({
+          hasStructure,
+          sectionsCount: sections.length,
+          hasHome: home !== null,
+          homeBodyEmpty: home !== null && home.body_md === null,
+        });
+
+        // O10: реально открытая мысль — только HOME с полным текстом; строки
+        // `sections` прочтением раздела не считаются (только заголовок и
+        // назначение, без комментария).
+        if (home !== null && home.body_md !== null) {
+          recordReads(ndb, [home.id], { now: new Date().toISOString() });
         }
-        // Слой сессии (ошибка 3f535ae8): разделы оглавления читаются тем же
-        // контекстом, что и остальные инструменты — правки слоя видны в слое.
-        const ndb = openMemberNetwork(rt, args.network_id);
-        const rows = listTocSections(ndb, sectionTypeId);
-
-        // Задача 7849008a, требование 6d4ad9ac: фильтр прав для
-        // `cross_network_ref` строится один раз для всего обхода `sections`.
-        const accessibleNetworkIds = new Set(
-          rt.deps.systemDb.listNetworksForUser(rt.deps.auth.userId).map((n) => n.id),
-        );
-
-        const sections = projectTypeRows(
-          rows.map((row) => {
-            const meta = getThoughtMeta(ndb, row.id);
-            const permanent = getPermanentPreview(
-              ndb,
-              'thought',
-              row.id,
-              STRUCTURE_SECTION_PREVIEW_CHARS,
-              // MCP-выдача структуры отдаёт превью с развёрнутыми трансклюзиями
-              // (ТП2, задача bcfc7eb7).
-              createBodyExpander(ndb),
-            );
-            const properties = getPropertyValuesResolved(ndb, 'thought', row.id, accessibleNetworkIds);
-            return {
-              id: row.id,
-              title: row.title,
-              type_id: row.type_id,
-              created_at: row.created_at,
-              updated_at: row.updated_at,
-              counters: {
-                parents_count: meta.parents_count,
-                children_count: meta.children_count,
-                attachments_count: meta.attachments_count,
-                // Блокировки удаления (задача cfc55b01): счётчик blocking-only,
-                // тот же источник, что и `meta.deletion_blocks` карточки. До
-                // правки здесь стояло `findThoughtUsage().total` — после
-                // c0a2a2e6 это все рёбра свойств-связей, то есть имя «usage» (и
-                // сама семантика) разошлись с карточкой; теперь единообразно.
-                deletion_blocks: meta.deletion_blocks,
-              },
-              permanent,
-              properties,
-            };
-          }),
-        ).map(stripStructuralLinkProperties);
-
-        // O10: count every section the agent looked at while reading the
-        // network's structure. `table_of_contents` rows are typically a
-        // handful, so this is a tiny batch — kept here for completeness so
-        // the owner can see "the agent loaded these sections N times".
-        recordReads(ndb, sections.map((s) => s.id), { now: new Date().toISOString() });
-
-        // Reference table: the network's section type plus every other type
-        // referenced by the section nodes (caller can dive further without an
-        // extra `etn.types.list` round trip).
-        // Bug fix (§5.1e): sanitize the section type's own icon — the
-        // `thought_types` catalogue below is already sanitized via
-        // `thoughtTypeCatalog`, but `node_section_type` is the raw type record.
-        const rawSectionType = getThoughtType(ndb, sectionTypeId);
-        // Единый сериализатор списочных записей (projection.ts): запись типа
-        // теряет визуальные/сервисные поля, но сохраняет `is_root`/`parent_id`
-        // (иерархия типов L21) и `icon`.
-        const sectionType = rawSectionType === null ? null : projectTypeRow(withSanitizedIcon(rawSectionType));
-        const referencedTypeIds = Array.from(
-          new Set(
-            sections
-              .map((s) => s.type_id)
-              .filter((tid): tid is string => typeof tid === 'string'),
-          ),
-        );
-        const thoughtTypes = thoughtTypeCatalog(ndb, [
-          sectionTypeId,
-          ...referencedTypeIds.filter((tid) => tid !== sectionTypeId),
-        ]);
 
         return {
           network_id: args.network_id,
-          has_structure: true as const,
-          type_roles: network.type_roles,
-          first_day_of_week: network.first_day_of_week,
-          node_section_type: sectionType,
+          display_name: network.display_name,
+          description: network.description,
+          when_to_use: network.when_to_use,
           conventions: network.conventions,
-          ...instructionsField,
-          ...examplesField,
+          home,
+          has_structure: hasStructure,
           sections,
-          thought_types: thoughtTypes,
+          instructions_count: instructionsCount,
+          instructions_ref: instructionsRef,
+          layer: { id: layer.id, title: layer.title },
+          notice,
+          type_roles: network.type_roles,
+          // Настройка сети (задача 8eaeba9a): управляет семантикой
+          // `$weekStart`/`$weekEnd` в отборах; паритет с `GET /networks/:id`.
+          first_day_of_week: network.first_day_of_week,
+          ...examplesField,
         };
       }),
   );

@@ -49,6 +49,7 @@ import { applySectionOps, type EditOp } from './markdown-sections.js';
 import { queryTargets } from './comment-targets.js';
 import { normaliseInstant } from './dates.js';
 import { enforceLock } from './lock-service.js';
+import { getHomeThoughtId } from './network-structure-service.js';
 import type { BodyExpander } from './transclusion-service.js';
 import { transclusionLossWarning } from './transclusion-service.js';
 import type { NetworkDb } from '../db/network-db.js';
@@ -1270,19 +1271,19 @@ export function removeCommentTarget(
     // HOME: у HOME хроно-запись появилась, её активность тоже надо сдвинуть.
     let reattachedToHome: CommentTarget | null = null;
     if (rest.length === 0) {
-      // Last target detached — fall back to the protected HOME thought.
-      const home = ndb.prepare('SELECT id FROM thoughts_v WHERE is_root = 1 LIMIT 1').get() as
-        | { id: string }
-        | undefined;
-      if (home === undefined) {
+      // Last target detached — fall back to the protected HOME thought
+      // (задача 31d66cd6: переиспользуем помощник, а не повторяем запрос —
+      // «в норме один `is_root`, при аномалии — детерминированный по id»).
+      const homeId = getHomeThoughtId(ndb);
+      if (homeId === null) {
         throw new EtnError('INTERNAL', 'network has no HOME thought', {});
       }
       ndb
         .prepare(
           'INSERT INTO comment_targets (comment_id, owner_type, owner_id, layer_id) VALUES (?, ?, ?, ?)',
         )
-        .run(commentId, 'thought', home.id, ndb.layerId);
-      rest = [{ owner_type: 'thought', owner_id: home.id }];
+        .run(commentId, 'thought', homeId, ndb.layerId);
+      rest = [{ owner_type: 'thought', owner_id: homeId }];
       reattachedToHome = rest[0]!;
     }
 

@@ -401,13 +401,15 @@ export function getThoughtOrThrow(ndb: NetworkDb, id: string): Thought {
  * Id защищённой HOME-мысли сети (`is_root = 1`), или `null`, когда её нет.
  * Вынесено из MCP-фасада (ADR 8c93f03a): импорт `.etnx` подвешивает корневые
  * мысли к HOME, когда `parent_thought_id` не задан.
+ *
+ * Определение переехало в `network-structure-service.ts` (задача 31d66cd6):
+ * HOME ищет и `etn.networks.structure`, и fallback открепления комментария
+ * (`comment-service.ts` переиспользует помощник вместо повторного запроса).
+ * Определение в том модуле разрывает цикл `thought-service ↔ comment-service`;
+ * путь импорта `getHomeThoughtId` из `thought-service` сохранён для прежних
+ * вызывающих (`.etnx`-импорт).
  */
-export function getHomeThoughtId(ndb: NetworkDb): string | null {
-  const row = ndb.prepare('SELECT id FROM thoughts_v WHERE is_root = 1 LIMIT 1').get() as
-    | { id: string }
-    | undefined;
-  return row?.id ?? null;
-}
+export { getHomeThoughtId } from './network-structure-service.js';
 
 /**
  * Resolve up to {@link THOUGHT_RESOLVE_MAX_IDS} thought ids into lightweight

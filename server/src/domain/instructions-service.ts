@@ -251,6 +251,38 @@ function buildListItems(
 }
 
 /**
+ * Число активных инструкций роли `instructions` в текущем слое — для
+ * `etn.networks.structure.instructions_count` (задача 31d66cd6, требование
+ * cca482ba). Ровно то же значение, что `meta.total` перечня
+ * `etn.instructions { scope: "all" }`: роль + подтипы (L21), `active = 1`,
+ * `marked_for_deletion = 0`.
+ *
+ * Явный счётчик, а не `meta.total` из {@link getNetworkInstructions}: ветка
+ * «роль не назначена» отдаёт `{ has_instructions: false, instructions: [] }`
+ * без `meta` (форма ответа `etn.instructions` этой задачей не меняется), а
+ * структуре нужен `0`. Тест `mcp-tools.test.ts` сверяет счётчик с перечнем.
+ */
+export function countNetworkInstructions(
+  ndb: NetworkDb,
+  roleTypeId: string | null | undefined,
+): number {
+  if (typeof roleTypeId !== 'string') return 0;
+  const instructionsTypeIds = expandTypeIdsToSubtree(ndb, 'thought_types', [roleTypeId]);
+  if (instructionsTypeIds.length === 0) return 0;
+  const placeholders = instructionsTypeIds.map(() => '?').join(',');
+  const row = ndb
+    .prepare(
+      `SELECT COUNT(*) AS c
+         FROM thoughts_v t
+        WHERE t.type_id IN (${placeholders})
+          AND t.active = 1
+          AND t.marked_for_deletion = 0`,
+    )
+    .get(...instructionsTypeIds) as { c: number };
+  return row.c;
+}
+
+/**
  * Прочитать инструкции сети. `roleTypeId` — значение
  * `network.type_roles.instructions`; `networkId` — для `details` ошибок.
  */
