@@ -805,6 +805,11 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // объявлены всегда возвращаемыми, `include_conventions` убран из
         // `inputSchema`. `tools/list` 47 016 → 47 063 Б, D+I 42 424 → 42 471 Б
         // (+47: проза длиннее убранного параметра). Планки НЕ менялись.
+        // 0.17.2 (задача 31d66cd6): описание `etn.networks.structure`
+        // переписано под новый состав ответа (HOME, строки разделов,
+        // `instructions_count`/`instructions_ref`, `layer`, `notice`; превью,
+        // свойства и `thought_types` сняты) — `tools/list` 51 716 Б,
+        // D+I 47 097 → 47 152 Б (+55). Планки НЕ менялись (запас 48 Б).
         assert.ok(
           descriptionsPlusInputSchema <= 47_200,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 47200`,

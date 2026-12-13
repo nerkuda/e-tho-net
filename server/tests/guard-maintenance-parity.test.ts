@@ -112,12 +112,15 @@ const READ_ONLY_MCP_TOOLS: Readonly<Record<string, ReadOnlyCoverage>> = {
       'MCP-витрина прогрессивного раскрытия (реестр редких операций и тем справки); ' +
       'REST-аналога нет — REST-клиент не экономит контекст агента, операции доступны своими эндпоинтами',
   },
-  // Структура знаний по роли `table_of_contents`: MCP-форма с превью разделов.
-  // REST получает те же разделы запросом мыслей по типу.
+  // Вход агента в сеть (0.17.2, задача 31d66cd6): self-description, HOME,
+  // строки разделов `{id, title, purpose, children_count}`, счётчик инструкций,
+  // слой и `notice`; превью разделов и справочники сняты. REST получает те же
+  // данные запросом мыслей по типу раздела.
   'etn.networks.structure': {
     exception:
-      'MCP-витрина структуры сети (TOC-разделы с превью постоянных комментариев); ' +
-      'отдельного REST-эндпоинта нет — данные достижимы POST /thoughts/query по типу раздела',
+      'MCP-витрина входа в сеть (self-description, HOME, строки разделов со счётчиками, ' +
+      'инструкции, слой); отдельного REST-эндпоинта нет — данные достижимы ' +
+      'GET /networks/{id} и POST /thoughts/query по типу раздела',
   },
   'etn.instructions': { rest: { method: 'GET', path: '/api/v1/networks/:networkId/instructions' } },
   'etn.thoughts.search': { rest: { method: 'GET', path: '/api/v1/networks/:networkId/search' } },

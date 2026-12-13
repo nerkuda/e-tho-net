@@ -34,7 +34,6 @@ import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import {
-  STRUCTURE_SECTION_PREVIEW_CHARS,
   SUBGRAPH_PERMANENT_PREVIEW_CHARS,
 } from '@etn/shared';
 
@@ -406,12 +405,41 @@ describe('guard: форма записей списочных ответов MCP
         }
 
         // --- networks.structure ---------------------------------------------
+        // 0.17.2 (задача 31d66cd6): ответ — self-description входа в сеть;
+        // строки разделов `{ id, title, purpose, children_count }`, без превью,
+        // свойств и справочников `thought_types`/`node_section_type`.
         const structure = (await call(client, 'etn.networks.structure', {
           network_id: ctx.networkId,
         })) as Record<string, unknown>;
-        assertRowsShape(structure.sections, 'structure.sections');
-        assertRowShape(structure.node_section_type, 'structure.node_section_type');
-        assertCatalogShape(structure.thought_types, 'structure.thought_types');
+        assert.ok(Array.isArray(structure.sections), 'structure.sections — массив');
+        for (const row of structure.sections as Array<Record<string, unknown>>) {
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            ['children_count', 'id', 'purpose', 'title'],
+            'structure.sections[]: строка — ровно { id, title, purpose, children_count }',
+          );
+          assert.equal(typeof row.children_count, 'number');
+          assert.ok(row.purpose === null || typeof row.purpose === 'string');
+          assert.equal('permanent' in row, false, 'structure: превью снято');
+          assert.equal('properties' in row, false, 'structure: значения свойств сняты');
+        }
+        const home = structure.home as Record<string, unknown> | null;
+        assert.ok(home !== null && typeof home === 'object', 'structure.home присутствует');
+        assert.deepEqual(
+          Object.keys(home).sort(),
+          ['body_md', 'id', 'title'],
+          'structure.home — { id, title, body_md }',
+        );
+        assert.equal(typeof structure.instructions_count, 'number');
+        assert.ok(
+          structure.instructions_ref === null || typeof structure.instructions_ref === 'string',
+        );
+        const layer = structure.layer as Record<string, unknown>;
+        assert.equal(typeof layer.id, 'string');
+        assert.equal(typeof layer.title, 'string');
+        assert.ok(structure.notice === null || typeof structure.notice === 'string');
+        assert.equal('node_section_type' in structure, false);
+        assert.equal('thought_types' in structure, false);
 
         // --- types.list -----------------------------------------------------
         const types = (await call(client, 'etn.types.list', {
@@ -493,6 +521,16 @@ function responseBytes(result: ClientCallToolResult): number {
  * «Родители»/«Потомки» счётчиками — на этой фикстуре resolve=5796 Б (2 карточки),
  * порог поднят с 5000 до 8200 (факт × ~1,4).
  *
+ * 0.17.2 (задача 31d66cd6): `networks.structure` — новый состав ответа
+ * (требование cca482ba, спека f13c1f0f): self-description, `home`, строки
+ * разделов `{id, title, purpose, children_count}`, `instructions_count`/
+ * `instructions_ref`, `layer`, `notice`. Превью разделов, значения свойств,
+ * `thought_types` и `node_section_type` сняты. Бюджет 2400 → 3200 Б:
+ * 790 Б скелет ответа (HOME без текста, один раздел) + 2396 Б на полные
+ * `description`/`when_to_use` в пределе 600 знаков Unicode кириллицей
+ * (2 Б/знак) — около 3186 Б. Фикстура бюджета поэтому выставляет оба поля
+ * выбором по 600 кириллических знаков (см. `longMarkdown` в тесте ниже).
+ *
  * Пороги — «факт × ~1,4», чтобы правка с ожидаемым ростом данных не краснила
  * зря, а утечка визуальных/сервисных полей или возврат пустых контейнеров
  * (рост на десятки процентов) роняла сторож. Ориентир критериев приёмки
@@ -505,7 +543,7 @@ const RESPONSE_BUDGET_BYTES = {
   neighbors: 1700,
   subgraph: 7500,
   instructions: 600,
-  structure: 2400,
+  structure: 3200,
   typesList: 5500,
 } as const;
 
@@ -520,6 +558,22 @@ describe('guard: бюджеты объёма типовых ответов MCP (
         await createThoughtViaWrite(client, ctx.networkId, {
           title: 'Обзорная мысль',
           comment: { body_md: 'тело комментария для обзора' },
+        });
+
+        // `networks.structure` несёт ПОЛНЫЕ `description`/`when_to_use`
+        // (требование 2da0e70e, предел 600 знаков). Бюджет 3200 Б задан на
+        // худшем допустимом случае: оба поля по 600 кириллических знаков
+        // (2 Б/знак UTF-8) + скелет ответа.
+        const longMarkdown = 'Описание сети в пределе. '.repeat(25).slice(0, 600);
+        assert.equal(longMarkdown.length, 600, 'фикстура: ровно 600 знаков Unicode');
+        const currentNetwork = ctx.sys.getNetworkById(ctx.networkId)!;
+        ctx.sys.updateNetwork(ctx.networkId, {
+          displayName: currentNetwork.display_name,
+          description: longMarkdown,
+          when_to_use: longMarkdown,
+          conventions: currentNetwork.conventions,
+          examples: currentNetwork.examples,
+          type_roles: currentNetwork.type_roles,
         });
 
         const cases: Array<{ name: string; budget: number; call: () => Promise<ClientCallToolResult> }> = [
@@ -690,11 +744,12 @@ describe('guard: худые перечни MCP — инструкции/structur
   }
   interface StructureRow {
     id: string;
-    permanent: { body_md: string; truncated: boolean } | null;
-    properties: Array<{ structural?: boolean }>;
+    title: string;
+    purpose: string | null;
+    children_count: number;
   }
 
-  it('instructions — только корневые + summary первого предложения; structure — ≤ 600, без structural-свойств, conventions всегда; subgraph — permanent ≤ 600', async () => {
+  it('instructions — только корневые + summary; structure — строки purpose/children_count без превью и свойств, conventions всегда; subgraph — permanent ≤ 600', async () => {
     const ctx = await buildMcpContext();
     try {
       const fixture = seedFixture(ctx);
@@ -731,7 +786,9 @@ describe('guard: худые перечни MCP — инструкции/structur
           name: 'etn.networks.structure',
           arguments: { network_id: ctx.networkId },
         });
-        const structure = toolJson<{ conventions: string | null; sections: StructureRow[] }>(structureRaw);
+        const structure = toolJson<{ conventions: string | null; sections: StructureRow[] }>(
+          structureRaw,
+        );
         const subgraphRaw = await client.callTool({
           name: 'etn.thoughts.subgraph',
           arguments: {
@@ -754,7 +811,7 @@ describe('guard: худые перечни MCP — инструкции/structur
         console.log(
           `[summary] instructions.summary=${
             longInstructionCard?.summary?.length ?? -1
-          } structure.preview=${longSectionRow?.permanent?.body_md.length ?? -1} subgraph.permanent=${
+          } structure.purpose=${longSectionRow?.purpose?.length ?? -1} subgraph.permanent=${
             longNodeComments?.permanent?.body_md.length ?? -1
           } | bytes: instructions=${bytesOf(instructionsRaw)} structure=${bytesOf(
             structureRaw,
@@ -791,18 +848,24 @@ describe('guard: худые перечни MCP — инструкции/structur
           'keywords должен находить под-инструкцию',
         );
 
-        // --- structure: превью ≤ 600, без structural, conventions всегда ----
+        // --- structure: строки с purpose, без превью и свойств, conventions всегда
         assert.equal(structure.conventions, fixture.conventionsMarker, 'conventions — всегда');
         assert.ok(longSectionRow !== undefined, 'длинный раздел в перечне');
+        // Назначение — первое предложение постоянного комментария (общий
+        // хелпер `firstSentence`), а не превью на 600 знаков: в строке раздела
+        // нет ни `permanent`, ни `properties` (0.17.2, задача 31d66cd6).
         assert.equal(
-          longSectionRow!.permanent!.body_md.length,
-          STRUCTURE_SECTION_PREVIEW_CHARS,
-          `превью раздела обязано быть ${STRUCTURE_SECTION_PREVIEW_CHARS} символов`,
+          longSectionRow!.purpose,
+          'Текст постоянного комментария для проверки предела превью',
+          'purpose — первое предложение своего комментария',
         );
+        assert.equal(longSectionRow!.children_count, 0);
         for (const row of structure.sections) {
-          for (const prop of row.properties) {
-            assert.equal(prop.structural, undefined, 'structural-свойство не должно возвращаться');
-          }
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            ['children_count', 'id', 'purpose', 'title'],
+            'structure.sections[]: строка — ровно { id, title, purpose, children_count }',
+          );
         }
 
         // --- subgraph: permanent ≤ 600 --------------------------------------

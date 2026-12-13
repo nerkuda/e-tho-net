@@ -1427,14 +1427,28 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         assert.equal(result.isError, undefined, toolText(result));
         const data = toolJson<{
           network_id: string;
-          has_structure: boolean;
+          display_name: string;
+          description: string | null;
+          when_to_use: string | null;
           type_roles: Record<string, string | null>;
           conventions: string | null;
-          examples?: unknown;
+          home: { id: string; title: string; body_md: string | null } | null;
+          has_structure: boolean;
           sections: unknown[];
-          thought_types: unknown[];
+          instructions_count: number;
+          instructions_ref: string | null;
+          layer: { id: string; title: string };
+          notice: string | null;
+          first_day_of_week: number;
+          examples?: unknown;
+          node_section_type?: unknown;
+          thought_types?: unknown;
         }>(result);
         assert.equal(data.network_id, ctx.networkId);
+        assert.equal(data.display_name, 'Test Net');
+        // Полные значения полей выбора — не сокращённые, как в списке сетей.
+        assert.equal(data.description, null);
+        assert.equal(data.when_to_use, null);
         assert.equal(data.has_structure, false);
         // The dictionary is present (defaulted to `{}`) — `table_of_contents`
         // is absent, so `has_structure` is false. The full dictionary is
@@ -1447,7 +1461,29 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         // `examples` is intentionally omitted unless `include_examples: true`.
         assert.equal(data.examples, undefined);
         assert.deepEqual(data.sections, []);
-        assert.deepEqual(data.thought_types, []);
+        // HOME — системный признак `is_root = 1` (требование 7de2f3e0):
+        // найден без роли структуры, без родительских рёбер и без поиска по
+        // названию. Сеть создаётся с HOME без постоянного комментария —
+        // `body_md: null`, не пустая строка.
+        assert.ok(data.home !== null, 'HOME обязан быть найден по is_root');
+        assert.equal(data.home!.id, ctx.homeId);
+        assert.equal(data.home!.title, 'HOME');
+        assert.equal(data.home!.body_md, null);
+        // Роль `instructions` не назначена: счётчик 0, подсказки нет.
+        assert.equal(data.instructions_count, 0);
+        assert.equal(data.instructions_ref, null);
+        // `layer` — слой сессии ключа (основа): видно, куда пойдёт запись.
+        assert.equal(typeof data.layer.id, 'string');
+        assert.equal(typeof data.layer.title, 'string');
+        assert.equal(data.layer.title, 'Основа');
+        // `notice` называет причину пустоты и путь поиска (скан П5).
+        assert.equal(typeof data.notice, 'string');
+        assert.match(data.notice!, /table_of_contents/);
+        assert.match(data.notice!, /etn\.thoughts\.search/);
+        // Снятые в 0.17.2 поля отсутствуют и в ветке без структуры.
+        assert.equal('node_section_type' in data, false);
+        assert.equal('thought_types' in data, false);
+        assert.equal(typeof data.first_day_of_week, 'number');
       } finally {
         await handle.close();
       }
@@ -1459,11 +1495,13 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
   it('etn.networks.structure surfaces `conventions` and, on request, `examples` (bug fix)', async () => {
     const ctx = await buildMcpContext();
     try {
+      const longDescription = 'Назначение сети первой строкой.\nВторая строка назначения.\nТретья строка.';
+      const longWhenToUse = 'Coding → conventions\nRegistry → rules\nNotes → diary';
       const current = ctx.sys.getNetworkById(ctx.networkId)!;
       ctx.sys.updateNetwork(ctx.networkId, {
         displayName: current.display_name,
-        description: current.description,
-        when_to_use: current.when_to_use,
+        description: longDescription,
+        when_to_use: longWhenToUse,
         conventions: 'Пиши хронологию с датой в ISO-8601.',
         examples: 'Хорошо: "2026-08-25 — релиз 0.4.2". Плохо: "вчера".',
         type_roles: {},
@@ -1477,12 +1515,18 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         });
         assert.equal(withoutExamples.isError, undefined, toolText(withoutExamples));
         const dataDefault = toolJson<{
+          description: string | null;
+          when_to_use: string | null;
           conventions?: string | null;
           examples?: unknown;
         }>(withoutExamples);
         // `conventions` — всегда (спека f13c1f0f, ошибка bb862b8d): правила
         // сети приходят без отдельного флага.
         assert.equal(dataDefault.conventions, 'Пиши хронологию с датой в ISO-8601.');
+        // Полные значения полей выбора (требование 2da0e70e): многострочные
+        // тексты не сокращаются до двух строк, как в `etn.networks.list`.
+        assert.equal(dataDefault.description, longDescription);
+        assert.equal(dataDefault.when_to_use, longWhenToUse);
         // Default call does not carry `examples` — it can be long and most
         // orientation flows do not need it.
         assert.equal(dataDefault.examples, undefined);
@@ -1509,55 +1553,102 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.networks.structure returns active section nodes with counters + permanent preview (O5)', async () => {
+  /** Прямая вставка мысли для сценариев `etn.networks.structure` (0.17.2). */
+  function insertStructureThought(
+    ndb: ReturnType<typeof openNetworkDb>,
+    title: string,
+    typeId: string | null,
+    userId: string,
+    opts: { active?: boolean; markedForDeletion?: boolean; createdAt?: string } = {},
+  ): string {
+    const id = randomUUID();
+    const now = opts.createdAt ?? new Date().toISOString();
+    const trashed = opts.markedForDeletion === true;
+    ndb
+      .prepare(
+        `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                               marked_for_deletion, marked_for_deletion_at, marked_for_deletion_by,
+                               version, created_at, created_by, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        title,
+        title.toLowerCase(),
+        typeId,
+        opts.active === false ? 0 : 1,
+        trashed ? 1 : 0,
+        trashed ? now : null,
+        trashed ? userId : null,
+        now,
+        userId,
+        now,
+        userId,
+      );
+    return id;
+  }
+
+  /** Прямая вставка нетипизированного ребра (дубль допускает UNIQUE по NULL type). */
+  function insertStructureLink(
+    ndb: ReturnType<typeof openNetworkDb>,
+    sourceId: string,
+    targetId: string,
+    userId: string,
+    opts: { active?: boolean; markedForDeletion?: boolean } = {},
+  ): void {
+    const now = new Date().toISOString();
+    const trashed = opts.markedForDeletion === true;
+    ndb
+      .prepare(
+        `INSERT INTO links (id, source_id, target_id, active, marked_for_deletion,
+                            marked_for_deletion_at, marked_for_deletion_by,
+                            version, created_at, updated_at, created_by, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        sourceId,
+        targetId,
+        opts.active === false ? 0 : 1,
+        trashed ? 1 : 0,
+        trashed ? now : null,
+        trashed ? userId : null,
+        now,
+        now,
+        userId,
+        userId,
+      );
+  }
+
+  it('etn.networks.structure отдаёт строки разделов: purpose, children_count и N15b (0.17.2)', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
       const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
       const noteType = createThoughtType(ndb, { name: 'Заметка' }, ctx.adminId);
 
-      // Two active section nodes + one inactive (must be skipped) + a child thought.
-      const sectionA = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Введение', 'введение', ?, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(sectionA, sectionType.id, ctx.adminId, ctx.adminId);
-      const sectionB = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Заключение', 'заключение', ?, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(sectionB, sectionType.id, ctx.adminId, ctx.adminId);
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Скрытый', 'скрытый', ?, 0, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(randomUUID(), sectionType.id, ctx.adminId, ctx.adminId);
-      // A child thought of sectionA (so counters.parents_count > 0 on the child
-      // is irrelevant; we just want a link from sectionA to a note to make
-      // deletion_blocks sensible).
-      const note = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                version, created_at, created_by, updated_at, updated_by)
-           VALUES (?, 'Подтема', 'подтема', ?, 1, 0, 0, 1, '2024', ?, '2024', ?)`,
-        )
-        .run(note, noteType.id, ctx.adminId, ctx.adminId);
-      ndb
-        .prepare(
-          `INSERT INTO links (id, source_id, target_id, active, version,
-                              created_at, updated_at, created_by, updated_by)
-           VALUES (?, ?, ?, 1, 1, '2024', '2024', ?, ?)`,
-        )
-        .run(randomUUID(), sectionA, note, ctx.adminId, ctx.adminId);
+      // Два живых раздела; неактивный и корзинный — вне перечня (N15b:
+      // маркировка в корзину НЕ сбрасывает `active`).
+      const sectionA = insertStructureThought(ndb, 'Введение', sectionType.id, ctx.adminId, {
+        createdAt: '2024-01-01T00:00:00.000Z',
+      });
+      const sectionB = insertStructureThought(ndb, 'Заключение', sectionType.id, ctx.adminId, {
+        createdAt: '2024-01-02T00:00:00.000Z',
+      });
+      insertStructureThought(ndb, 'Скрытый', sectionType.id, ctx.adminId, { active: false });
+      insertStructureThought(ndb, 'Корзинный раздел', sectionType.id, ctx.adminId, {
+        markedForDeletion: true,
+      });
+
+      // Дети раздела A: живое ребро, его дубль (children_count = 2, а мысль —
+      // одна), неактивное ребро и ребро в корзине (не считаются).
+      const note = insertStructureThought(ndb, 'Подтема', noteType.id, ctx.adminId);
+      const secondNote = insertStructureThought(ndb, 'Вторая подтема', noteType.id, ctx.adminId);
+      const trashedNote = insertStructureThought(ndb, 'Корзинная подтема', noteType.id, ctx.adminId);
+      insertStructureLink(ndb, sectionA, note, ctx.adminId);
+      insertStructureLink(ndb, sectionA, note, ctx.adminId);
+      insertStructureLink(ndb, sectionA, secondNote, ctx.adminId, { active: false });
+      insertStructureLink(ndb, sectionA, trashedNote, ctx.adminId, { markedForDeletion: true });
 
       // Set the network type_roles.table_of_contents via the system DB.
       const current = ctx.sys.getNetworkById(ctx.networkId)!;
@@ -1572,57 +1663,497 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
+        // Назначение — первое предложение постоянного комментария без метки
+        // «Зачем»; у «Заключения» комментария нет — `purpose: null`.
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          sectionA,
+          '## Зачем\n\nКлючевые материалы сети. Второе предложение.',
+        );
+
         const result = await handle.client.callTool({
           name: 'etn.networks.structure',
           arguments: { network_id: ctx.networkId },
         });
         assert.equal(result.isError, undefined, toolText(result));
         const data = toolJson<{
-          network_id: string;
           has_structure: boolean;
           type_roles: Record<string, string | null>;
-          node_section_type: { id: string; name: string };
           conventions: string | null;
-          examples?: unknown;
+          home: { id: string; title: string; body_md: string | null } | null;
           sections: Array<{
             id: string;
             title: string;
-            counters: {
-              parents_count: number;
-              children_count: number;
-              attachments_count: number;
-              deletion_blocks: number;
-            };
+            purpose: string | null;
+            children_count: number;
           }>;
-          thought_types: Record<string, { id: string; name: string }>;
+          instructions_count: number;
+          instructions_ref: string | null;
+          layer: { id: string; title: string };
+          notice: string | null;
+          examples?: unknown;
+          node_section_type?: unknown;
+          thought_types?: unknown;
         }>(result);
 
         assert.equal(data.has_structure, true);
         assert.equal(data.type_roles.table_of_contents, sectionType.id);
-        assert.equal(data.node_section_type.id, sectionType.id);
         // `conventions` — всегда (спека f13c1f0f, ошибка bb862b8d), в обеих
         // ветках. `examples` — только по явному `include_examples: true`.
         assert.equal(data.conventions, 'Именуй разделы существительными в единственном числе.');
         assert.equal(data.examples, undefined);
 
-        // Inactive "Скрытый" is excluded; only the two active section nodes remain.
+        // Перечень: только живые разделы (неактивный и корзинный — вне),
+        // порядок создания; строка — ровно четыре поля ответа.
         assert.equal(data.sections.length, 2);
-        const titles = data.sections.map((s) => s.title).sort();
-        assert.deepEqual(titles, ['Введение', 'Заключение']);
+        assert.deepEqual(
+          data.sections.map((s) => s.title),
+          ['Введение', 'Заключение'],
+        );
+        for (const row of data.sections) {
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            ['children_count', 'id', 'purpose', 'title'],
+            'строка раздела — { id, title, purpose, children_count }',
+          );
+          assert.equal('permanent' in row, false, 'превью постоянного комментария снято');
+          assert.equal('properties' in row, false, 'значения свойств раздела сняты');
+          assert.equal('counters' in row, false, 'блок counters заменён полями строки');
+        }
 
-        // sectionA has an outgoing link → parents_count stays 0 (no parents),
-        // but children_count is at least 1 because of the link to Подтема.
+        // `purpose` — первое предложение без метки «Зачем»; нет комментария — null.
         const intro = data.sections.find((s) => s.id === sectionA);
+        const conclusion = data.sections.find((s) => s.id === sectionB);
         assert.ok(intro, 'sectionA must be present');
-        assert.equal(intro!.counters.parents_count, 0);
-        assert.ok(intro!.counters.children_count >= 1);
+        assert.ok(conclusion, 'sectionB must be present');
+        assert.equal(intro!.purpose, 'Ключевые материалы сети');
+        assert.equal(conclusion!.purpose, null);
 
-        // The catalogue includes the section type itself (noteType is a child
-        // thought but not a section — it's not in the catalogue). N6-style
-        // object keyed by id.
-        assert.ok(data.thought_types[sectionType.id]);
-        assert.equal(data.thought_types[sectionType.id]?.name, 'Раздел');
-        assert.equal(data.thought_types[noteType.id], undefined);
+        // `children_count` — живые исходящие рёбра, не число мыслей: дубль
+        // ребра даёт 2, неактивное и корзинное не считаются. Паритет с
+        // `counters.children_count` карточки (`etn.thoughts.get`).
+        assert.equal(intro!.children_count, 2);
+        assert.equal(conclusion!.children_count, 0);
+        const card = toolJson<{
+          meta: { children_count: number };
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: sectionA },
+          }),
+        );
+        assert.equal(
+          card.meta.children_count,
+          intro!.children_count,
+          'children_count строки = counters.children_count карточки',
+        );
+
+        // Сняты справочники: `thought_types`, `node_section_type` (0.17.2).
+        assert.equal('node_section_type' in data, false);
+        assert.equal('thought_types' in data, false);
+        // HOME найден по `is_root = 1`; комментария у него нет — `null`.
+        assert.equal(data.home?.id, ctx.homeId);
+        assert.equal(data.home?.body_md, null);
+        // Роли `instructions` нет — счётчик 0, подсказки нет.
+        assert.equal(data.instructions_count, 0);
+        assert.equal(data.instructions_ref, null);
+        // Слой сессии отдаётся в ответе.
+        assert.equal(typeof data.layer.id, 'string');
+        // HOME без текста — `notice` называет и этот факт.
+        assert.match(data.notice ?? '', /no permanent comment/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: края purpose — метка, без метки, пустой блок, >200 знаков, без комментария (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
+      const withLabel = insertStructureThought(ndb, 'С меткой', sectionType.id, ctx.adminId);
+      const withoutLabel = insertStructureThought(ndb, 'Без метки', sectionType.id, ctx.adminId);
+      const emptyBlock = insertStructureThought(ndb, 'Пустой блок', sectionType.id, ctx.adminId);
+      const longSentence = insertStructureThought(ndb, 'Длинное', sectionType.id, ctx.adminId);
+      const noComment = insertStructureThought(ndb, 'Без комментария', sectionType.id, ctx.adminId);
+
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { table_of_contents: sectionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          withLabel,
+          '## Зачем\n\nНазначение раздела одной строкой. Второе предложение.',
+        );
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          withoutLabel,
+          'Первый абзац без метки и без заголовка. Второе предложение.',
+        );
+        // Только шаблонная метка, содержательного текста нет.
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, emptyBlock, '## Зачем\n\n');
+        // Первое предложение длиннее 200 знаков — обрезка по границе слова.
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          longSentence,
+          `${'длинный текст '.repeat(20)}конец.`,
+        );
+
+        const data = toolJson<{
+          sections: Array<{ id: string; purpose: string | null }>;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        const purposeOf = (id: string): string | null =>
+          data.sections.find((s) => s.id === id)?.purpose ?? null;
+
+        // Метка «Зачем» отброшена, предложение — без завершающей точки.
+        assert.equal(purposeOf(withLabel), 'Назначение раздела одной строкой');
+        // Абзац без метки — первое предложение как есть.
+        assert.equal(purposeOf(withoutLabel), 'Первый абзац без метки и без заголовка');
+        // Пустой блок после метки — `null`, не пустая строка.
+        assert.equal(purposeOf(emptyBlock), null);
+        // Длинное предложение обрезано до 200 знаков по границе слова с многоточием.
+        const long = purposeOf(longSentence);
+        assert.ok(long !== null, 'длинное назначение обязано присутствовать');
+        assert.ok(long!.length <= 200, `purpose длиной ${long!.length} превышает 200`);
+        assert.ok(long!.endsWith('…'), 'обрезка помечается многоточием');
+        assert.equal(
+          long!.slice(0, -1),
+          long!.slice(0, -1).trimEnd(),
+          'обрезка идёт по границе слова — без висячего пробела',
+        );
+        // Комментария нет — `purpose: null`.
+        assert.equal(purposeOf(noComment), null);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: instructions_count = meta.total перечня scope:all, instructions_ref только при >0 (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const instructionType = createThoughtType(ndb, { name: 'Инструкция' }, ctx.adminId);
+      const rootInstruction = insertStructureThought(ndb, 'Корневая инструкция', instructionType.id, ctx.adminId);
+      const nestedInstruction = insertStructureThought(ndb, 'Под-инструкция', instructionType.id, ctx.adminId);
+      insertStructureLink(ndb, rootInstruction, nestedInstruction, ctx.adminId);
+
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { instructions: instructionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const structure = () =>
+          handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          });
+        const allInstructions = () =>
+          handle.client.callTool({
+            name: 'etn.instructions',
+            arguments: { network_id: ctx.networkId, scope: 'all' },
+          });
+
+        // Роль назначена, обе инструкции активны (подчинённая входит в scope:all).
+        const activeData = toolJson<{
+          instructions_count: number;
+          instructions_ref: string | null;
+        }>(await structure());
+        const activeList = toolJson<{ meta: { total: number } }>(await allInstructions());
+        assert.equal(activeData.instructions_count, 2);
+        assert.equal(activeData.instructions_count, activeList.meta.total);
+        assert.equal(typeof activeData.instructions_ref, 'string');
+        assert.match(activeData.instructions_ref!, /etn\.instructions/);
+
+        // Роль назначена, но активных инструкций нет — 0 и `null`.
+        ndb
+          .prepare('UPDATE thoughts SET active = 0 WHERE id IN (?, ?)')
+          .run(rootInstruction, nestedInstruction);
+        const emptyData = toolJson<{
+          instructions_count: number;
+          instructions_ref: string | null;
+        }>(await structure());
+        const emptyList = toolJson<{ has_instructions: boolean; meta?: { total?: number } }>(
+          await allInstructions(),
+        );
+        assert.equal(emptyData.instructions_count, 0);
+        assert.equal(emptyList.has_instructions, true);
+        assert.equal(emptyList.meta?.total ?? 0, 0, 'перечень scope:all пуст');
+        assert.equal(emptyData.instructions_ref, null);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: HOME по is_root при переименованном заголовке и без родительских рёбер (7de2f3e0)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Пользователь переименовал HOME — поиск по названию невозможен.
+      ndb.prepare('UPDATE thoughts SET title = ?, title_norm = ? WHERE id = ?').run(
+        'Штаб сети',
+        'штаб сети',
+        ctx.homeId,
+      );
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{
+          home: { id: string; title: string; body_md: string | null } | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        // Родительских рёбер у HOME нет, название изменено — признак один:
+        // `thoughts_v.is_root = 1`.
+        assert.equal(data.home?.id, ctx.homeId);
+        assert.equal(data.home?.title, 'Штаб сети');
+        // Пустой постоянный комментарий — `null`, не пустая строка.
+        assert.equal(data.home?.body_md, null);
+        // Линия не вакуумная: у HOME действительно нет родительских рёбер,
+        // иначе тест не доказывал бы поиск по `is_root`, а не обход дерева.
+        const homeCard = toolJson<{ meta: { parents_count: number } }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: ctx.homeId },
+          }),
+        );
+        assert.equal(homeCard.meta.parents_count, 0, 'fixture: у HOME нет родительских рёбер');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: home.body_md — полный постоянный комментарий с развёрнутыми трансклюзиями (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const source = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Источник трансклюзии',
+          comment: { body_md: 'Текст источника.' },
+        });
+        await upsertPermanentViaWrite(
+          handle.client,
+          ctx.networkId,
+          ctx.homeId,
+          `Назначение сети.\n\n![[#${source.id}]]`,
+        );
+
+        const data = toolJson<{
+          home: { id: string; body_md: string | null } | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.home?.id, ctx.homeId);
+        assert.ok(data.home?.body_md !== null, 'HOME с текстом обязан отдать body_md');
+        // Трансклюзия развёрнута тем же движком, что и в `etn.instructions`:
+        // в теле видны маркеры развёртки и текст источника.
+        assert.ok(
+          data.home!.body_md!.includes(`<!-- etn:transclusion begin source=${source.id} depth=1 -->`),
+          'трансклюзия HOME не развёрнута',
+        );
+        assert.ok(data.home!.body_md!.includes('Текст источника.'), 'текст источника потерян');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: прочтение регистрируется только для HOME, строки разделов — нет (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
+      const sectionId = insertStructureThought(ndb, 'Раздел с текстом', sectionType.id, ctx.adminId);
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { table_of_contents: sectionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, ctx.homeId, 'Назначение сети.');
+        await upsertPermanentViaWrite(handle.client, ctx.networkId, sectionId, 'Глубокий текст раздела.');
+
+        const data = toolJson<{ home: { body_md: string | null } | null }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.ok(data.home?.body_md !== null);
+
+        const reads = ndb
+          .prepare('SELECT thought_id, reads_count FROM thought_read_metrics')
+          .all() as Array<{ thought_id: string; reads_count: number }>;
+        const byId = new Map(reads.map((row) => [row.thought_id, row.reads_count] as const));
+        // HOME открыт целиком (`body_md`) — прочтение записано.
+        assert.equal(byId.get(ctx.homeId), 1, 'прочтение HOME обязано попасть в метрику');
+        // Строка раздела прочтением мысли не считается.
+        assert.equal(byId.get(sectionId) ?? 0, 0, 'раздел не должен считаться прочитанным');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: аномалия двух is_root — HOME детерминирован по id (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Аномалия (в норме `is_root = 1` ровно у одной мысли): второй корень с
+      // заведомо меньшим id. Прежний `LIMIT 1` без сортировки давал
+      // недетерминированный ответ.
+      const secondRootId = '00000000-0000-4000-8000-0000000000ff';
+      ndb
+        .prepare(
+          `INSERT INTO thoughts (id, title, title_norm, is_protected, is_root, active,
+                                 version, created_at, created_by, updated_at, updated_by)
+           VALUES (?, 'Второй корень', 'второй корень', 0, 1, 1, 1, '2024', ?, '2024', ?)`,
+        )
+        .run(secondRootId, ctx.adminId, ctx.adminId);
+      assert.ok(ctx.homeId > secondRootId, 'fixture: случайный HOME должен быть лексикографически больше');
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{ home: { id: string } | null }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.home?.id, secondRootId, 'HOME при аномалии — минимальный id');
+      } finally {
+        await handle.close();
+      }
+      // Помощник (re-export из `thought-service`) отдаёт тот же id.
+      const { getHomeThoughtId } = await import('../src/domain/thought-service.js');
+      assert.equal(getHomeThoughtId(ndb), secondRootId);
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: нет HOME — home: null, notice называет факт (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Аномалия «сети без HOME»: корневой признак снят (удалять защищённую
+      // мысль не нужно — инструмент ищет только `is_root = 1`).
+      ndb.prepare('UPDATE thoughts SET is_root = 0 WHERE id = ?').run(ctx.homeId);
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{
+          home: unknown;
+          sections: unknown[];
+          notice: string | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.home, null, 'нет HOME — `home: null`, не ошибка');
+        assert.deepEqual(data.sections, []);
+        assert.match(data.notice ?? '', /no HOME thought/);
+        // Подсказка поиска — сеть пуста и без структуры.
+        assert.match(data.notice ?? '', /etn\.thoughts\.search/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('etn.networks.structure: роль table_of_contents назначена, разделов нет — has_structure: true, sections: [], notice (0.17.2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      // Тип роли есть, активных мыслей этого типа нет (и один корзинный раздел —
+      // он тоже не считается, N15b).
+      const sectionType = createThoughtType(ndb, { name: 'Раздел' }, ctx.adminId);
+      insertStructureThought(ndb, 'Корзинный раздел', sectionType.id, ctx.adminId, {
+        markedForDeletion: true,
+      });
+      const current = ctx.sys.getNetworkById(ctx.networkId)!;
+      ctx.sys.updateNetwork(ctx.networkId, {
+        displayName: current.display_name,
+        description: current.description,
+        when_to_use: current.when_to_use,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: { table_of_contents: sectionType.id },
+      });
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const data = toolJson<{
+          has_structure: boolean;
+          sections: unknown[];
+          notice: string | null;
+        }>(
+          await handle.client.callTool({
+            name: 'etn.networks.structure',
+            arguments: { network_id: ctx.networkId },
+          }),
+        );
+        assert.equal(data.has_structure, true, 'роль назначена — has_structure: true');
+        assert.deepEqual(data.sections, []);
+        assert.match(data.notice ?? '', /role is assigned, but no active sections/);
+        assert.match(data.notice ?? '', /etn\.thoughts\.search/);
       } finally {
         await handle.close();
       }

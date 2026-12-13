@@ -203,6 +203,32 @@ export function structuralKeyViolations({ source, text }: AgentText): string[] {
   return bad;
 }
 
+/**
+ * Обещания, снятые из ответа `etn.networks.structure` в 0.17.2 (задача
+ * 31d66cd6, требование cca482ba): превью постоянных комментариев разделов,
+ * значения свойств разделов, справочники `thought_types`/`node_section_type`.
+ * Новый ответ их не отдаёт; описание, которое их обещает, готовит агента к
+ * полям, которых нет. Проверка отрицательная — на весь текст описания.
+ */
+const STRUCTURE_REMOVED_CLAIMS: readonly RegExp[] = [
+  /preview/iu,
+  /property values/iu,
+  /thought_types/u,
+  /node_section_type/u,
+];
+
+/** Нарушения: описание `etn.networks.structure` обещает снятые поля. */
+export function structureDescriptionViolations({ source, text }: AgentText): string[] {
+  const bad: string[] = [];
+  for (const claim of STRUCTURE_REMOVED_CLAIMS) {
+    const match = claim.exec(text);
+    if (match !== null) {
+      bad.push(`${source}: описание обещает снятое поле — «${match[0]}»`);
+    }
+  }
+  return bad;
+}
+
 /** Нарушения правила на одной поверхности (экспортируется для мутационной пробы). */
 export function linkGuidanceViolations({ source, text }: AgentText): string[] {
   const bad: string[] = [];
@@ -357,16 +383,31 @@ describe('guard: MCP учит связи свойством, а не напра�
       }
 
       // Ключи структурных свойств — имена сети, как на карточке (DoD п.1).
-      const structure = toolSurface(surfaces, 'etn.networks.structure');
-      for (const phrase of [
-        'structural parent/child',
-        'network names visible on the thought card',
-      ]) {
+      // С 0.17.2 (задача 31d66cd6) строки `sections` не несут значения свойств:
+      // канон «структурный путь назван» проверяется там, где значения свойств
+      // реально отдаются, — в карточке `etn.thoughts.get`.
+      const thoughtCard = toolSurface(surfaces, 'etn.thoughts.get');
+      for (const phrase of ['structural parent/child', 'names visible on the card']) {
         assert.ok(
-          structure.includes(phrase),
-          `etn.networks.structure: нет правила «${phrase}»;\n${structure}`,
+          thoughtCard.includes(phrase),
+          `etn.thoughts.get: нет правила «${phrase}»;\n${thoughtCard}`,
         );
       }
+      // Описание структуры: HOME назван системным признаком и НЕ обещает
+      // снятых в 0.17.2 превью/свойств/справочников.
+      const structure = toolSurface(surfaces, 'etn.networks.structure');
+      assert.ok(
+        structure.includes('`is_root = 1`'),
+        `etn.networks.structure: HOME не назван системным признаком;\n${structure}`,
+      );
+      assert.deepEqual(
+        structureDescriptionViolations({
+          source: 'tools/list etn.networks.structure.description',
+          text: structure,
+        }),
+        [],
+        'etn.networks.structure: описание обещает снятые в 0.17.2 поля',
+      );
 
       // Шаблон how-to (промпт и тема гайда — один текст) не показывает связь
       // двух мыслей через `links[]` с `type`; технический адрес `target_ref`
@@ -573,6 +614,32 @@ describe('guard: MCP учит связи свойством, а не напра�
       networkKey,
       [],
       `правило о именах сети ложно покраснело: ${networkKey.join('; ')}`,
+    );
+
+    // Самопроверка нового правила `etn.networks.structure` (задача 31d66cd6):
+    // легаси-описание с превью, значениями свойств и справочником
+    // `thought_types` обязано краснеть, а новый ответ — зелёный. Без неё
+    // отрицательная проверка описания прошла бы на вакуумном списке.
+    const legacyStructure = structureDescriptionViolations({
+      source: 'mutation:structure-legacy',
+      text:
+        'Structure comes from `type_roles.table_of_contents`: active thoughts of that type ' +
+        'with permanent-comment previews (600 chars), property values, `thought_types`.',
+    });
+    assert.ok(
+      legacyStructure.length >= 3,
+      `сторож не поймал обещания снятых полей: ${legacyStructure.join('; ')}`,
+    );
+    const newNode = structureDescriptionViolations({
+      source: 'mutation:structure-new',
+      text:
+        '`home` — HOME thought by `is_root = 1`; `sections[]` — rows ' +
+        '`{id, title, purpose, children_count}`.',
+    });
+    assert.deepEqual(
+      newNode,
+      [],
+      `новое описание структуры ложно покраснело: ${newNode.join('; ')}`,
     );
   });
 
