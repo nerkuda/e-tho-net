@@ -479,18 +479,15 @@ export function registerTypesListTool(mcp: McpServer, rt: McpRuntime): void {
     {
       title: 'Type catalogue',
       description:
-        'Thought and link type catalogues: hierarchy (`parent_id`/`is_root`), AI description, ' +
-        'effective properties (`key`, `value_type`, `required`, `config`, `default_value`, `property_id`), ' +
-        '`views[]`; texts with expanded transclusions. For ONE type use `etn.types.get`. `keywords` — ' +
-        '§6.10 over type names (thoughts — `name`; links — both sides) BEFORE `limit`/`offset`. `compact` — ' +
-        'only `id`, names, `parent_id`, `is_root`, `usage_count` (with `in_subtree_of`). ' +
-        '`in_subtree_of`(+`max_depth`) — subtree types; `limit`/`offset` (1..500 / ≥0) paginate each ' +
-        'catalogue; `max_chars` (≥1000) — a soft ceiling. Those parameters enable `meta`: `truncated`, ' +
-        '`reason`, totals, `has_more`, `next_offset` (`null` — everything returned; `has_more` without ' +
-        'a shift of `next_offset` — the page did not fit `max_chars`). `scope: "properties"` — the network property ' +
-        'registry instead of catalogues: compact rows `{id, name, value_type}`; a link property adds ' +
-        '`name_forward`, `name_reverse`, `symmetric`; `compact: false` adds `description`; `keywords` ' +
-        'matches both names; `in_subtree_of`/`max_depth` are rejected.',
+        'Thought and link type catalogues: hierarchy, AI description, effective properties, `views[]`; ' +
+        'texts with expanded transclusions. `keywords` — §6.10 over type names; `compact` — `id`, names, ' +
+        '`parent_id`, `is_root`, `usage_count`; `in_subtree_of`(+`max_depth`) — subtree types; ' +
+        '`limit`/`offset` (1..500 / ≥0) paginate each catalogue; `max_chars` (≥1000) — a soft ceiling. ' +
+        'These enable `meta`: `truncated`, `reason`, totals, `has_more`, `next_offset` (details — ' +
+        '`etn.guide { topic: "types.list" }`). For ONE type use `etn.types.get`. `scope: "properties"` — ' +
+        'the network property registry instead of catalogues: compact rows `{id, name, value_type}`; a link ' +
+        'property adds `name_forward`, `name_reverse`, `symmetric`; `compact: false` adds `description`; ' +
+        '`keywords` matches both names; `in_subtree_of`/`max_depth` are rejected.',
       inputSchema: TypesList.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.types.list'],
     },
@@ -724,14 +721,12 @@ export function registerTypesGetTool(mcp: McpServer, rt: McpRuntime): void {
     {
       title: 'Type by name or id',
       description:
-        'One type by `id` XOR `name` — instead of the whole catalogue. `scope` — the search catalogue ' +
-        '(`thoughts`/`links`/`all`, default `all`); a thought name — by `name`, a link — by `name_forward` ' +
-        'OR `name_reverse` (case-insensitive). Several matches in one catalogue → ' +
-        '`VALIDATION_ERROR` with `details.candidates`; matches in different catalogues with `all` — not ' +
-        'an ambiguity, both are returned; none — `NOT_FOUND`. The record shape — as in ' +
-        '`etn.types.list` (transclusions, `comment_template_md`, `icon`, effective properties, ' +
-        '`views[]`, `structural_properties_note`), without `usage_count`. `scope: "properties"` — one ' +
-        'property by `id` XOR `name` (either side ' +
+        'One type by `id` XOR `name` — instead of the whole catalogue; record as in `etn.types.list`, ' +
+        'without `usage_count` (fields and `max_chars` — `etn.guide { topic: "types.list" }`). `scope` — ' +
+        'the search catalogue (`thoughts`/`links`/`all`, default `all`); a thought name — by `name`, a link — ' +
+        'by `name_forward` OR `name_reverse` (case-insensitive). Several matches in one catalogue → ' +
+        '`VALIDATION_ERROR` with `details.candidates`; matches in different catalogues with `all` are both ' +
+        'returned; none — `NOT_FOUND`. `scope: "properties"` — one property by `id` XOR `name` (either side ' +
         'of a link pair) with `description`, `config`, `symmetric`; unknown — `NOT_FOUND`; one name on ' +
         'different properties — `VALIDATION_ERROR` with `details.candidates`.',
       inputSchema: TypesGet.schema,
