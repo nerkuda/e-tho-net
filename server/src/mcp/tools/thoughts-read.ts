@@ -786,7 +786,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
         'chain, the card is not empty). The network\'s structural parent/child properties stay in ' +
         '`properties` as counters only (`count`, no targets; keys are the names visible on the ' +
-        'card; a parent is set by that property — see `etn.thoughts.write`). ' +
+        'card; a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
         '`meta.deletion_blocks` — deletion blocks. ' +
         '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
         '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +

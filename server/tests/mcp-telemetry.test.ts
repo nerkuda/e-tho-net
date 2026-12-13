@@ -811,11 +811,16 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // свойства и `thought_types` сняты) — `tools/list` 51 716 Б,
         // D+I 47 097 → 47 152 Б (+55). Планки НЕ менялись (запас 48 Б).
         // 0.17.2 (задача 31d66cd6, возврат до проверки): описание
-        // `etn.networks.structure` ужато (935 → 894 Б; JSON-поле 937 → 896), из описаний
-        // `etn.thoughts.get`/`neighbors`/`resolve` снята редакционная проза
-        // (кросс-ссылки и рационале без контракта; контрактные фразы сторожей
-        // сохранены) — D+I 47 152 → 46 965 Б, `tools/list` 51 557 Б. Планки
-        // НЕ менялись (запас 235 Б).
+        // `etn.networks.structure` ужато (935 → 894 Б; JSON-поле 937 → 896), из
+        // описаний `etn.thoughts.get`/`neighbors`/`resolve` снята редакционная
+        // проза (кросс-ссылки и рационале без контракта) — D+I 47 152 → 46 965 Б,
+        // `tools/list` 51 557 Б. Планки НЕ менялись (запас 235 Б).
+        // 0.17.2 (задача 31d66cd6, доработка круга 2): в `etn.thoughts.get`
+        // восстановлена смысловая фраза «the same numbers are in `meta`»
+        // (дублирование счётчиков структурных свойств); сторож
+        // `guard-mcp-link-property-law` удерживает все 4 записи
+        // `STRUCTURE_REMOVED_CLAIMS` (образец на каждую) — D+I 46 965 →
+        // 46 997 Б, `tools/list` 51 589 Б, запас 203 Б. Планки НЕ менялись.
         assert.ok(
           descriptionsPlusInputSchema <= 47_200,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 47200`,
