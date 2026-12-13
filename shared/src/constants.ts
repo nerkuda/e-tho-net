@@ -483,25 +483,12 @@ export const COMMENT_PREVIEW_CHARS = 2000;
  *  комментариев (task N5, `etn.thoughts.subgraph` с `include_comments`). */
 export const CHRONO_PREVIEW_MAX_ENTRIES = 10;
 
-/**
- * Пределы превью постоянного комментария для обзорных перечней (задача 2ea88bba,
- * требование «networks.structure отдаёт худой перечень разделов» / блок
- * «Актуализация 0.8.3» требования «Бюджет ответа subgraph: max_chars»).
- *
- * Общие точечные выборки (`etn.thoughts.search`/`get`/`resolve`, `meta.permanent`)
- * по-прежнему используют {@link COMMENT_PREVIEW_CHARS} (2000). Перечни, которые
- * агент читает при ориентировке целиком, ужимают превью сильнее: агенту хватает
- * шаблона «Зачем / Что лежит / Как искать», а полный текст он читает через
- * `etn.comments.get`. У перечня `etn.instructions` отдельного превью нет: с
- * 0.17.2 (задача dda232e6) он отдаёт `summary` первого предложения.
- */
-
-/** Превью постоянного комментария раздела `etn.networks.structure` — до 600
- *  символов. */
-export const STRUCTURE_SECTION_PREVIEW_CHARS = 600;
-
 /** Превью постоянного комментария узла `etn.thoughts.subgraph` — до 600 символов
- *  (хронология остаётся {@link COMMENT_PREVIEW_CHARS}). */
+ *  (хронология остаётся {@link COMMENT_PREVIEW_CHARS}). Ужимает превью сильнее
+ *  точечных выборок (`etn.thoughts.get`/`search`/`resolve`, 2000), потому что
+ *  узлов в ответе много; полный текст агент читает через `etn.comments.get`
+ *  (блок «Актуализация 0.8.3» требования «Бюджет ответа subgraph: max_chars»,
+ *  задача 2ea88bba). */
 export const SUBGRAPH_PERMANENT_PREVIEW_CHARS = 600;
 
 /**
