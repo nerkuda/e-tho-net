@@ -217,6 +217,20 @@ const STRUCTURE_REMOVED_CLAIMS: readonly RegExp[] = [
   /node_section_type/u,
 ];
 
+/**
+ * Легаси-фразы — по одной на запись {@link STRUCTURE_REMOVED_CLAIMS} (задача
+ * 31d66cd6). Самопроверка идёт по данным, без ручных счётчиков: каждая фраза
+ * обязана краснеть, а суммарное число нарушений на общем тексте — равняться
+ * числу записей реестра. Снятие ЛЮБОЙ записи оставляет её фразу не пойманной
+ * и краснит сторож; запись без образца ломает равенство.
+ */
+const STRUCTURE_LEGACY_SAMPLES: readonly string[] = [
+  'with permanent-comment previews (600 chars)',
+  'property values',
+  '`thought_types`',
+  '`node_section_type`',
+];
+
 /** Нарушения: описание `etn.networks.structure` обещает снятые поля. */
 export function structureDescriptionViolations({ source, text }: AgentText): string[] {
   const bad: string[] = [];
@@ -617,18 +631,28 @@ describe('guard: MCP учит связи свойством, а не напра�
     );
 
     // Самопроверка нового правила `etn.networks.structure` (задача 31d66cd6):
-    // легаси-описание с превью, значениями свойств и справочником
-    // `thought_types` обязано краснеть, а новый ответ — зелёный. Без неё
-    // отрицательная проверка описания прошла бы на вакуумном списке.
+    // легаси-описание с превью, значениями свойств и обоими справочниками
+    // (`thought_types`, `node_section_type`) обязано краснеть, а новый ответ —
+    // зелёный. Образец — на каждую запись реестра; проверка по данным без
+    // ручных счётчиков: снятие ЛЮБОЙ записи оставляет её фразу не пойманной.
+    const uncaughtStructureClaims = STRUCTURE_LEGACY_SAMPLES.filter(
+      (sample) =>
+        structureDescriptionViolations({ source: 'mutation:structure-legacy', text: sample })
+          .length === 0,
+    );
+    assert.deepEqual(
+      uncaughtStructureClaims,
+      [],
+      `сторож не поймал обещания снятых полей: ${uncaughtStructureClaims.join(' | ')}`,
+    );
     const legacyStructure = structureDescriptionViolations({
       source: 'mutation:structure-legacy',
-      text:
-        'Structure comes from `type_roles.table_of_contents`: active thoughts of that type ' +
-        'with permanent-comment previews (600 chars), property values, `thought_types`.',
+      text: STRUCTURE_LEGACY_SAMPLES.join('; '),
     });
-    assert.ok(
-      legacyStructure.length >= 3,
-      `сторож не поймал обещания снятых полей: ${legacyStructure.join('; ')}`,
+    assert.equal(
+      legacyStructure.length,
+      STRUCTURE_REMOVED_CLAIMS.length,
+      `нарушений и записей реестра должно быть поровну (образец на каждую): ${legacyStructure.join('; ')}`,
     );
     const newNode = structureDescriptionViolations({
       source: 'mutation:structure-new',
