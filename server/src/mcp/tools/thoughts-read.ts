@@ -786,7 +786,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
         'chain, the card is not empty). The network\'s structural parent/child properties stay in ' +
         '`properties` as counters only (`count`, no targets; keys are the names visible on the ' +
-        'card; a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
+        'card; a parent is set by that property — see `etn.thoughts.write`). ' +
         '`meta.deletion_blocks` — deletion blocks. ' +
         '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
         '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +
@@ -794,8 +794,8 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '(`scope: "thought"`), `defined_on` — the owner; ' +
         'executed via `etn.views.run`. `view: "compact"` (default) — without visual fields. ' +
         '`include_task_meta: true` adds `meta.open_tasks` (open tasks where the thought is a subject) and ' +
-        '`meta.reminders` (the caller\'s own reminders about the thought); OFF by default — a card does not pay ' +
-        'for tasks; the full lists are the `etn.ops` actions `tasks.list`/`reminders.list`.',
+        '`meta.reminders` (the caller\'s own reminders about the thought); OFF by default; ' +
+        'the full lists are the `etn.ops` actions `tasks.list`/`reminders.list`.',
       inputSchema: ThoughtsGet.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.get'],
     },
@@ -888,8 +888,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '`meta.permanent` is intentionally `null` (not a sign of absence; the full form — `etn.thoughts.get`). ' +
         'Limit — 100 ids per call. ' +
         '`include_task_meta: true` adds `meta.open_tasks` and `meta.reminders` ' +
-        'to every card (the same blocks as `etn.thoughts.get`); OFF by default — a 100-card batch does not ' +
-        'silently grow with tasks.',
+        'to every card (the same blocks as `etn.thoughts.get`); OFF by default.',
       inputSchema: ThoughtsResolve.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.resolve'],
     },
@@ -977,7 +976,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         'active incoming/outgoing link; `link_marked_for_deletion` — the group is in the basket only ' +
         'when ALL its parallel edges are marked; a marked edge stays visible but marked. INACTIVE ' +
         'neighbors (a thought or an edge with `active: false`) are hidden by default and not counted ' +
-        'in `total`; `show_inactive: true` shows them (as in `search`/`query`) — both at `depth: 1` ' +
+        'in `total`; `show_inactive: true` shows them — both at `depth: 1` ' +
         'and in the BFS walk. At `depth: 1` the page is 50 — `total`/`truncated` show the remainder; ' +
         'beyond that — `etn.thoughts.query { in_subtree_of, max_depth: 1 }`. `link_filter` — ' +
         '{ type_ids?, include_structural? } limits counted links. ' +

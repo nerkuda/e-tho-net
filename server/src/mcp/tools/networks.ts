@@ -70,16 +70,16 @@ export function registerNetworksReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Network structure',
       description:
-        'Network self-description. `conventions` ALWAYS — string or `null`, also when ' +
-        '`has_structure: false`. `home` — `{id, title, body_md}`: HOME thought by `is_root = 1`; ' +
+        'Network self-description. `conventions` ALWAYS — string/`null`, even if ' +
+        '`has_structure: false`. `home` `{id, title, body_md}`: HOME by `is_root = 1`; ' +
         '`body_md` — full permanent comment (`null` if empty, `home: null` if absent). ' +
-        '`has_structure` — `table_of_contents` assigned; `sections[]` — rows ' +
+        '`has_structure` — `table_of_contents` assigned; `sections[]` ' +
         '`{id, title, purpose, children_count}` (`purpose` — first sentence of its comment, ' +
-        '≤200 or `null`; `children_count` — live outgoing edges). ' +
+        '≤200/`null`; `children_count` — live outgoing edges). ' +
         '`instructions_count` — active instructions incl. sub-instructions; `instructions_ref` — ' +
-        '`etn.instructions { network_id }` hint, `null` when 0. `layer` — `{id, title}`. ' +
-        '`notice` — `string | null`: why the network looks empty, with ' +
-        '`etn.thoughts.search`/`etn.thoughts.query` fallback. Carries full ' +
+        '`etn.instructions { network_id }` hint, `null` when 0. `layer` `{id, title}`. ' +
+        '`notice` — `string | null`: why the network looks empty; fallback ' +
+        '`etn.thoughts.search`/`etn.thoughts.query`. Also full ' +
         '`description`/`when_to_use`, `type_roles`, `first_day_of_week` (ISO, = `GET /networks/:id`). ' +
         '`include_examples: true` adds `examples`. No role → empty `sections`.',
       inputSchema: NetworksStructure.schema,
