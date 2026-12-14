@@ -1977,15 +1977,21 @@ export function isMutatingOpCall(
 // ---------------------------------------------------------------------------
 
 /**
- * Дополнительная тема справочника `etn.guide`. Держит подробности ЧАСТОЙ
+ * Дополнительная тема справочника `etn.guide`. Держит либо подробности ЧАСТОЙ
  * операции, снятые из `description` инструмента (таблицы, семантику фильтров,
- * примеры, исторические экскурсы): витрина `tools/list` остаётся короткой, а
- * деталь читается по `topic` без бюджета префилла. В реестре гайда каждая тема
- * — одна строка, поэтому реестр обязан оставаться ≤ 16 КБ (0.11.1, задача
- * 094653b6: кап поднят с 10 КБ под перенос 25 публикационных/полочных действий).
+ * примеры, исторические экскурсы), либо устройство системы целиком — тема
+ * `model`: витрина `tools/list` остаётся короткой, а деталь читается по
+ * `topic` без бюджета префилла. В реестре гайда каждая тема — одна строка,
+ * поэтому реестр обязан оставаться ≤ 16 КБ (0.11.1, задача 094653b6: кап поднят
+ * с 10 КБ под перенос 25 публикационных/полочных действий).
  */
 export interface GuideTopic {
-  /** Имя темы (совпадает с именем инструмента, чьи детали она держит). */
+  /**
+   * Имя темы. У темы частой операции совпадает с именем инструмента, чьи детали
+   * она держит; исключение — тема `model`: это не инструмент, а устройство
+   * системы, поэтому совпадения с именем инструмента у неё нет и быть не должно
+   * (инвариант «тема = имя инструмента» действует только на темы операций).
+   */
   topic: string;
   /** Одна строка реестра: какие детали здесь лежат. */
   when: string;
@@ -1993,8 +1999,149 @@ export interface GuideTopic {
   body_md: string;
 }
 
-/** Темы справочника для частых операций. */
+/** Имя темы модели — единственной темы, не привязанной к инструменту. */
+export const MODEL_TOPIC = 'model';
+
+/** Темы справочника: устройство системы (`model`) и детали частых операций. */
 export const GUIDE_TOPICS: readonly GuideTopic[] = [
+  {
+    topic: MODEL_TOPIC,
+    when: 'the ETN model: server and networks, layers and session, thought and its parts, states, type, properties and links, views, ontology and type roles, comments, other entities, reading and writing',
+    body_md: [
+      '# model — the ETN model',
+      '',
+      '## Server and networks',
+      '',
+      'One server installation serves many networks; a network is an isolated knowledge base with its',
+      'own database, members and self-description. The system database keeps the network registry,',
+      'users, keys and server preferences; the data of a network lives in its own database. Every call',
+      'runs in one network and checks the membership of the API key.',
+      '',
+      '## Layers and session',
+      '',
+      'A row is copied into a layer on edit (copy-on-write): there is a base layer and a chain of',
+      'layers, and on read the nearest layer of the chain wins. All reads and writes run in the session',
+      'layer of the API key; the key has exactly one session layer. A write returns the layer echo;',
+      'switching the layer is a separate operation with a full resync.',
+      '',
+      'A new layer is created only on the instruction of the user or on the instruction of the',
+      'network; otherwise work happens in the session layer. Creation is only',
+      '`etn.ops { action: "layers.create" }`; `etn.layers.list` and `etn.layers.select` read and select',
+      'a layer. Merging and deleting a layer rebuild visibility; a row of the base layer is never',
+      'physically deleted inside a layer — a tombstone is written instead.',
+      '',
+      '## Thought and its parts',
+      '',
+      'A thought is a unit of knowledge: id, title, synonyms, type, property values, a permanent',
+      'comment, chronological comments, attachments and links. The permanent comment is the content of',
+      'the thought (markdown), one per thought; chronological comments are a dated journal.',
+      '',
+      'A thought is addressed by a full UUID or an unambiguous hex prefix of at least 4 characters;',
+      '`etn.thoughts.resolve` accepts a full UUID and an unambiguous hex prefix of 4–32 characters, and',
+      'an unresolvable or ambiguous value goes into `missing[]`.',
+      '',
+      'HOME is a system thought (the `is_root` flag); normally there is one. The `home` field of the',
+      '`etn.networks.structure` response is always present: no HOME — `home: null`; HOME without a',
+      'comment — `home.body_md: null`. A thought has an author and an editor.',
+      '',
+      'Structural edges are untyped: `parents` (incoming) are thoughts the edge comes from,',
+      '`children` (outgoing) are thoughts the edge goes to.',
+      '',
+      '## States',
+      '',
+      'Three different mechanisms: inactivity (`active = 0`), marked for deletion and a layer tombstone',
+      '(`deleted` inside a layer). There is no basket as a store: the trash list is a selection of',
+      'marked rows among the visible ones. Physical deletion is blocked by links through properties and',
+      'by shadow rows changed in other layers. The deletion cascade removes own links, comments,',
+      'values, synonyms, attachments and per-user state; children are not deleted. The basket is not a',
+      'mandatory stage: in the base layer deletion is physical (with blocking checks), in a layer it is',
+      'a tombstone.',
+      '',
+      'Default visibility: `etn.thoughts.query`, `etn.thoughts.search` and `etn.thoughts.neighbors`',
+      'hide inactive thoughts and links by default and show them on an explicit flag;',
+      '`etn.thoughts.subgraph` walks only active edges and nodes — the target behavior of 0.17.2 (as of',
+      '2026-12-15 the actual behavior still filters only inactive edges). Rows marked for deletion are',
+      'not taken by default selections, while graph reads show them with a flag. A link to an inactive',
+      'thought on write is allowed — the activity of the target is not checked. The usage showcase',
+      '(`etn.thoughts.usage`) has its own `active` and `trashed` selections set by the tool contract.',
+      '',
+      '## Type as the carrier of filling rules',
+      '',
+      'A type is a node of a hierarchy (up to four levels; a root thought type is not assigned). A type',
+      'defines the filling rules: a set of properties with required flags, a default value, order and',
+      'the binding side, inherited from its parents. A type defines named selections (type views) and a',
+      'visual style inherited by the thought. A type is a hint, not a restriction: any property of the',
+      'registry may be filled in any thought, and a value outside the type is visible as out-of-type',
+      '(`outside_type`). A type is addressed by id or name; the catalogue is `etn.types.list`, one type',
+      'is `etn.types.get`.',
+      '',
+      '## Properties and links',
+      '',
+      'A property is an entry of the network registry: a forward and a reverse name, a value kind and',
+      'settings (multiple values, allowed target types, order). A link property is a projection of an',
+      'edge: filling the property creates the edge, the direction comes from the definition, the mirror',
+      'property fills itself. A link is a property: direction and side are not specified on write, the',
+      'value is addressed in the thought where you stand.',
+      '',
+      'Any property of the registry may be filled in any thought; the set of allowed target types is a',
+      'hint of the picker and the server does not check it (0.17.2). Filtering of values on apply —',
+      'checking that the target exists and skipping inapplicable targets — remains. `side` is only a',
+      'technical address (an ontology design choice, not a per-thought linking address).',
+      '',
+      'An edge has an id and may carry a comment and properties. In MCP the values of a link property',
+      'are ADDED by default; removal is the explicit `properties_remove`, replacement of the set is the',
+      'explicit `properties_replace`; the `set`/`add` modes are not separate write modes. A live',
+      'duplicate of the triple source + target + type is not an error: add is idempotent, and a trashed',
+      'triple is restored by add. The `link.created` event fires for a created and for a restored edge',
+      '(`created || restored`). A symmetric property is read from both sides as one property.',
+      '',
+      '## Views',
+      '',
+      'A view is a named condition with a criterion tree; it is type (on a type) or out-of-type (on a',
+      'thought). The effective set is the type views plus the out-of-type ones; a name conflict is',
+      'resolved by the out-of-type view. Views fork by layers and close on their own thought or type.',
+      'Execution is relative to a thought; the result is a page with a total and a continuation flag,',
+      'and an unresolvable token gives an empty page with an explanation. The grammar of a view is in',
+      'the `thoughts.query` topic of the guide.',
+      '',
+      '## Ontology and type roles',
+      '',
+      'The ontology of a network is the thought and link types, the property registry, the property',
+      'bindings to types and the type views; it is edited by one batch, `etn.ontology.write`. Service',
+      'types are addressed by the roles of the `type_roles` dictionary: `table_of_contents` (the table',
+      'of contents of the network) and `instructions` (the instruction showcase). A missing role key',
+      'keeps the value, `null` clears it, an unknown role is rejected; the value is an existing type of',
+      'this network. HOME is a system thought (`is_root`), not a type role. With no role set the',
+      'network answers `has_structure: false` and an empty instruction showcase, without an error.',
+      '',
+      '## Comments',
+      '',
+      'A permanent comment is one per owner and is the content of the thought; chronological comments',
+      'are a journal with `valid_from` and `valid_to`. Comments exist on thoughts, edges and other',
+      'entities; the binding to the owner is invariant. The body is markdown; transclusions expand on',
+      'an MCP read with boundary markers. The full text is read by the separate tool',
+      '`etn.comments.get`.',
+      '',
+      '## Other entities',
+      '',
+      'Attachments are files and links bound to thoughts, edges and publications. Tasks are a',
+      'computable model on thoughts; reminders are user records. Publications and shelves are assembly',
+      'documents and library shelves. The activity log is the change history of a network; server',
+      'preferences are user settings in a network. The .etnx format is an archive for transferring',
+      'thoughts.',
+      '',
+      '## Reading and writing',
+      '',
+      'MCP tools are facades of the same domain operations as REST: parity by network data. Reading',
+      'runs in the session layer; a write is one transaction per batch, one write budget, one audit and',
+      'journal row. Responses are compact and full (`view`); lists are designed without service fields',
+      'and repetitions. Heavy texts are truncated conditionally with a flag; a subgraph is bounded by',
+      '`max_nodes` and `max_chars`. Destructive operations are not part of composite write tools — a',
+      'separate call with `confirm`. Types and properties in filters are addressed by names; an unknown',
+      'name gives `NOT_FOUND`, ambiguity gives `VALIDATION_ERROR` with candidates. An error carries a',
+      'code and `details`; `warnings` signal an incomplete card.',
+    ].join('\n'),
+  },
   {
     topic: 'ontology.write',
     when: 'section details of the batch, value_type conversion, the link property ↔ link_type lifecycle (including the auto-created pair for link_types[]), display-name collision rules, parent change',

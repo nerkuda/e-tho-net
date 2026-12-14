@@ -180,7 +180,7 @@ import { mcpTokenContext } from './token-context.js';
 import { PUBLICATION_OPS_HANDLERS } from './publications.js';
 import { REMINDER_OPS_HANDLERS } from './reminders.js';
 import { TASK_OPS_HANDLERS } from './tasks.js';
-import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type OpEntry } from './ops-catalog.js';
+import { GUIDE_TOPICS, GUIDE_TOPICS_BY_NAME, GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTIONS, OPS_ACTIONS_BY_NAME, OPS_ACTION_NAMES, isMutatingOpCall, type OpEntry } from './ops-catalog.js';
 
 /** Разложить `params` по схеме действия (уже провалидированы контрактом). */
 export type Params = Record<string, unknown>;
@@ -2500,12 +2500,18 @@ function renderRegistry(): string {
     else bucket.entries.push(entry);
   }
   const lines: string[] = [
-    '# Rare MCP operations (etn.ops)',
+    '# ETN model and rare operations (etn.ops)',
     '',
-    'Call: `etn.ops { action, params, confirm: true }` — `confirm` is required for destructive ones.',
+    'Model of ETN: `etn.guide { topic: "model" }`. Call: `etn.ops { action, params, confirm: true }` — `confirm` is required for destructive ones.',
     'Full instruction for an action: `etn.guide { topic: "<action>" }`.',
     '',
   ];
+  // Строка модели — до групп действий: реестр открывается устройством системы,
+  // а редкие операции идут после (порядок GUIDE_TOPICS позицию не задаёт).
+  const model = GUIDE_TOPICS_BY_NAME.get(MODEL_TOPIC);
+  if (model !== undefined) {
+    lines.push(`- **${model.topic}** — ${model.when}`, '');
+  }
   for (const { group, entries } of groups) {
     lines.push(`## ${group}`);
     for (const entry of entries) {
@@ -2514,9 +2520,10 @@ function renderRegistry(): string {
     }
     lines.push('');
   }
-  if (GUIDE_TOPICS.length > 0) {
+  const frequentTopics = GUIDE_TOPICS.filter((topic) => topic.topic !== MODEL_TOPIC);
+  if (frequentTopics.length > 0) {
     lines.push('## Frequent operations — details');
-    for (const topic of GUIDE_TOPICS) {
+    for (const topic of frequentTopics) {
       lines.push(`- **${topic.topic}** — ${topic.when}`);
     }
     lines.push('');
@@ -2578,18 +2585,43 @@ function renderTopic(entry: OpEntry): string {
   return lines.join('\n');
 }
 
+/**
+ * Описание `etn.guide`: костяк модели ETN (12 смысловых якорей, требование
+ * fa4170e0) плюс прежний механический текст. Костяк стоит первым — описания
+ * инструментов единственный канал, попадающий в контекст агента без вызова;
+ * полный текст модели отдаёт тема `model`. Термины направления — строчные
+ * `parents (incoming)`/`children (outgoing)`; формулировка `creates the link`
+ * дословная (сторож `guard-mcp-link-property-law`).
+ */
+const GUIDE_TOOL_DESCRIPTION = [
+  "ETN is a thought-network server: one installation serves many networks; a network is an isolated knowledge base with its own database, members and settings; every call runs in one network and in the API key's session layer. A layer is a copy-on-write branch: a base layer and a chain of layers, the nearest layer wins. A new layer is created only on the user's instruction or on the network's instruction; otherwise work happens in the session layer.",
+  '',
+  'A thought is a unit of knowledge: id, title, synonyms, type, property values, a permanent comment (its content), chronological comments, attachments and links. Links are structural (untyped parent-child) or typed. For a thought, parents (incoming) are thoughts the edge comes from; children (outgoing) are thoughts the edge goes to.',
+  '',
+  'A type defines filling rules: a set of properties with required flags, defaults and order, the type hierarchy and named views. A type is a hint, not a restriction: any property of the registry may be filled in any thought.',
+  '',
+  'A property is an entry of the network registry: forward and reverse names, value kind, settings. A link property is an edge: filling the property creates the link, the direction comes from the definition, the mirror property fills itself. Link = property: direction and side are not specified on write.',
+  '',
+  'States: inactivity (history, read on explicit request), marked for deletion (the basket is a selection, not a store), layer tombstone. Physical deletion is blocked by property references and rows changed in other layers; own links, comments, values and attachments are removed in cascade, children stay.',
+  '',
+  "Comments: one permanent comment is the thought's content; chronological comments are a dated journal. Views are named conditions, type and out-of-type, executed relative to a thought. Other entities: attachments, tasks, reminders, publications and shelves, activity log, settings, layers.",
+  '',
+  'Reading and writing: tools are facades of domain operations; reading runs in the session layer, writing is one transaction with a budget and a layer echo. Full model — `etn.guide { topic: "model" }`.',
+  '',
+  'MCP reference (progressive disclosure). Without parameters — the registry of ' +
+    '"action/topic → when it is needed". With `topic` — the full instruction: for rare operations — ' +
+    'the `params` shape, `confirm`, effects, error codes; for frequent ones — details from their `description`. ' +
+    'Rare operations include publications and shelves (`publications.*`/`shelves.*`). ' +
+    'The executor of rare operations is `etn.ops`.',
+].join('\n');
+
 /** Зарегистрировать `etn.guide` и `etn.ops`. */
 export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
   mcp.registerTool(
     'etn.guide',
     {
-      title: 'Rare operations reference',
-      description:
-        'MCP reference (progressive disclosure). Without parameters — the registry of ' +
-        '"action/topic → when it is needed". With `topic` — the full instruction: for rare operations — ' +
-        'the `params` shape, `confirm`, effects, error codes; for frequent ones — details from their `description`. ' +
-        'Rare operations include publications and shelves (`publications.*`/`shelves.*`). ' +
-        'The executor of rare operations is `etn.ops`.',
+      title: 'MCP reference: ETN model and tool guide',
+      description: GUIDE_TOOL_DESCRIPTION,
       inputSchema: Guide.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.guide'],
     },

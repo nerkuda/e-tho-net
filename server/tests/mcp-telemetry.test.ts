@@ -672,9 +672,18 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // D+I 45 759 → 47 037 Б (+1 278); инструментов 26 → 27. Планки подняты
         // ровно под прирост с малым запасом: 50 800 → 52 400 и 45 800 → 47 200
         // (осознанный пересмотр ADR b2eebf8b, дата 2026-10-30).
+        // 0.17.2 (задача 3c031f3d, «Костяк модели ETN и тема model»): костяк
+        // модели в `description` `etn.guide` (2 110 Б прозы, 12 смысловых
+        // якорей, требование fa4170e0) + заголовок инструмента
+        // `MCP reference: ETN model and tool guide` + строка темы `model` в
+        // реестре. Факт: `tools/list` 51 316 → 53 458 Б (+2 142: описание
+        // 2 128 Б JSON, заголовок 14 Б), D+I 46 718 → 48 846 Б (+2 128);
+        // реестр `etn.guide` 15 096 → 15 362 Б из 16 384 Б. Планки подняты
+        // 52 400 → 54 500 и 47 200 → 50 000 (осознанный пересмотр ADR
+        // b2eebf8b, дата 2026-12-15; факт + малый запас 1 042 / 1 154).
         assert.ok(
-          bytes <= 52_400,
-          `tools/list JSON is ${bytes} bytes — over the 0.15.1 budget of 52400`,
+          bytes <= 54_500,
+          `tools/list JSON is ${bytes} bytes — over the 0.17.2 budget of 54500`,
         );
         // Потолок числа инструментов: фактическое 27 + запас 3 = 30 (нижняя
         // граница ориентира техпроекта 22e34ba5). Превышение — только
@@ -824,9 +833,12 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // 0.17.2 (задача b6c867d4): снятие `links[]` и `link_*` из MCP-схемы
         // записей — факт D+I 45 248 Б, `tools/list` 49 840 Б (запас 1 952 Б).
         // Планки НЕ менялись.
+        // 0.17.2 (задача 3c031f3d): см. блок выше — костяк модели дал +2 128 Б
+        // JSON к D+I (46 718 → 48 846 Б). Планка поднята 47 200 → 50 000
+        // (осознанный пересмотр ADR b2eebf8b, дата 2026-12-15; запас 1 154 Б).
         assert.ok(
-          descriptionsPlusInputSchema <= 47_200,
-          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 47200`,
+          descriptionsPlusInputSchema <= 50_000,
+          `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,
         );
       } finally {
         await handle.close();
