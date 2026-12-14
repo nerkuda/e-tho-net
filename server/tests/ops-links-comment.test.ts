@@ -18,7 +18,10 @@
  *     ребро в корзине (`reason: "link_in_trash"`, ничего не пишется),
  *     `VERSION_CONFLICT` (устаревшая версия и отсутствие комментария —
  *     `current: null`, комментарий не создаётся), лимит тела
- *     (`details.field`/`limit`/`link_id`), `LOCKED` без `link_id`;
+ *     (`details.field`/`limit`/`link_id`), `LOCKED` без `link_id` (захват
+ *     проверяется раньше версии: устаревший `expected_version` на захваченном
+ *     ребре — `LOCKED`, как у `etn.comments.update`; решение проверки
+ *     14.12.2026);
  *   * пустое тело допустимо (требование 26f0aa52);
  *   * инверсия ребра в рабочем слое: комментарий ищется по `new_link_id` —
  *     `updated`, тот же `comment_id`, одна строка у владельца (`b2eefbfb`);
@@ -508,6 +511,72 @@ describe(
             'another-member',
           );
           assert.equal(permanentCount(ctx, seeded.linkId), 0);
+        } finally {
+          await agent.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('захват раньше версии: LOCKED, а не VERSION_CONFLICT — паритет с etn.comments.update', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const agent = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const seeded = seedBaseLink(ctx, 'Захват и версия');
+          const existing = await writeComment(agent.client, ctx, seeded.linkId, 'исходное тело');
+
+          const base = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, BASE_LAYER_ID);
+          acquireLock(base, {
+            entityType: 'link',
+            entityId: seeded.linkId,
+            userId: 'another-member',
+            clientId: 'another-client',
+          });
+
+          // Захват ребра + устаревший expected_version: порядок проверок —
+          // канон комментариев (`updateComment`: locks → version), поэтому
+          // ответ LOCKED, а не VERSION_CONFLICT (решение проверки 14.12.2026).
+          const cursor = eventCursor(ctx);
+          const res = await callOp(agent.client, 'links.comment', {
+            network_id: ctx.networkId,
+            link_id: seeded.linkId,
+            body_md: 'перезапись под захватом',
+            expected_version: existing.version + 3,
+          });
+          assert.equal(res.isError, true);
+          const error = errorOf(toolText(res));
+          assert.equal(error.code, 'LOCKED', 'захват проверяется раньше версии');
+          assert.equal(
+            (error.details.holder as { user_id: string }).user_id,
+            'another-member',
+          );
+
+          // Ничего не записано: тело и версия комментария прежние, событий
+          // комментария, строк журнала и аудита нет.
+          const stored = getPermanentComment(base, 'link', seeded.linkId);
+          assert.equal(stored?.body_md, 'исходное тело');
+          assert.equal(stored?.version, existing.version);
+          assert.deepEqual(eventsAfter(ctx, cursor, 'comment.'), []);
+          assert.deepEqual(commentJournal(ctx, existing.comment_id), [
+            { action: 'created', entity_type: 'comment' },
+          ]);
+          assert.equal(auditCount(ctx, 'etn.links.comment'), 1, 'только аудит создания');
+
+          // Паритет: тот же захват и та же устаревшая версия на пути
+          // `etn.comments.update` — тоже LOCKED.
+          const update = await agent.client.callTool({
+            name: 'etn.comments.update',
+            arguments: {
+              network_id: ctx.networkId,
+              comment_id: existing.comment_id,
+              changes: { body_md: 'правка под захватом' },
+              expected_version: existing.version + 3,
+            },
+          });
+          assert.equal(update.isError, true);
+          assert.equal(errorOf(toolText(update)).code, 'LOCKED');
         } finally {
           await agent.close();
         }

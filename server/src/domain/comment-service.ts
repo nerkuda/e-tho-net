@@ -904,6 +904,8 @@ export interface UpsertPermanentCommentOptions {
    * `details.comment_id`/`details.current` равны `null`, и комментарий НЕ
    * создаётся (необязательный `body_md` создавал бы пустой комментарий от
    * вызова с одним адресом). Метаданные адреса (`link_id`) добавляет фасад.
+   * Захват владельца проверяется РАНЬШЕ версии (паритет с `updateComment`):
+   * захваченный объект даёт `LOCKED` независимо от `expectedVersion`.
    */
   expectedVersion?: number;
 }
@@ -941,6 +943,15 @@ export function upsertPermanentComment(
 ): UpsertPermanentCommentResult {
   validateOwnerType(ownerType);
   const existing = getPermanentComment(ndb, ownerType, ownerId);
+  // Захват владельца — ДО проверки `expectedVersion` (решение независимой
+  // проверки 14.12.2026, паритет с `updateComment`: locks → version). Иначе
+  // ребро, захваченное другим участником, при несовпавшей версии отвечало
+  // `VERSION_CONFLICT`, тогда как `etn.comments.update` в тех же условиях —
+  // `LOCKED`; запрет записи в захваченный объект важнее устаревшей версии.
+  // Путь создания (`createComment`) и путь правки (`updateComment`) сверяют
+  // захват повторно внутри своих транзакций — здесь проверка нужна ровно ради
+  // порядка относительно версии.
+  enforceCommentLocks(ndb, [{ owner_type: ownerType, owner_id: ownerId }], actorUserId);
   if (options.expectedVersion !== undefined) {
     const current = existing === null ? null : existing.version;
     if (current !== options.expectedVersion) {
