@@ -27,20 +27,43 @@ import {
   nativeAvailable,
 } from './mcp-helpers.js';
 
-/** Описания инструментов из `tools/list` по имени. */
-async function toolDescriptions(): Promise<Map<string, string>> {
+/** Карточка инструмента из `tools/list`: описание и имена свойств схемы. */
+interface ToolCard {
+  description: string;
+  inputProperties: string[];
+}
+
+/** Инструменты из `tools/list` по имени. */
+async function toolCards(): Promise<Map<string, ToolCard>> {
   const ctx = await buildMcpContext();
   try {
     const handle = await connectMcpClient(ctx, ctx.adminKey);
     try {
       const { tools } = await handle.client.listTools();
-      return new Map(tools.map((t) => [t.name, t.description ?? '']));
+      return new Map(
+        tools.map((t) => {
+          const schema = t.inputSchema as { properties?: Record<string, unknown> };
+          return [
+            t.name,
+            {
+              description: t.description ?? '',
+              inputProperties: Object.keys(schema.properties ?? {}),
+            },
+          ];
+        }),
+      );
     } finally {
       await handle.close();
     }
   } finally {
     await closeMcpContext(ctx);
   }
+}
+
+/** Описания инструментов из `tools/list` по имени. */
+async function toolDescriptions(): Promise<Map<string, string>> {
+  const cards = await toolCards();
+  return new Map([...cards].map(([name, card]) => [name, card.description]));
 }
 
 /** Описание инструмента; отсутствие инструмента — провал сторожа. */
@@ -215,6 +238,48 @@ describe('guard: MCP — описания несут контрактные фо
       '`reason: target-in-basket`',
       '`restored: true`',
     ]);
+  });
+
+  it('etn.properties.add: ответ created/restored, живое ребро — no-op, side — адрес коллизии, без comment/warnings (74e94948)', async () => {
+    // Ревизия 14.12.2026 (требования ce82641f/f9155d35, ADR cebe580f): у
+    // инструмента нет параметра `comment` и нет `warnings`; ответ — ровно
+    // `{ link_id, created, restored }`, повтор по живому ребру ничего не
+    // меняет; `side` — технический адрес коллизии display-имён РАЗНЫХ
+    // свойств, а не выбор направления. Потеря формулировок вернёт класс
+    // «поведение расширено — описание молчит».
+    const cards = await toolCards();
+    const card = cards.get('etn.properties.add');
+    assert.ok(card !== undefined, 'инструмент etn.properties.add отсутствует в tools/list');
+    assertMentions(card.description, 'etn.properties.add', [
+      '`{ link_id, created, restored }`',
+      '`created: true`',
+      'restored from the basket',
+      'was already live, nothing was changed',
+      'The edge comment is not written by this tool',
+      'a separate step will appear later',
+      'technical address',
+      'a display-name collision of DIFFERENT properties',
+      'with an unambiguous name it is rejected',
+    ]);
+    assert.ok(
+      !card.description.includes('warnings'),
+      `etn.properties.add: описание снова обещает warnings — инструмент их не возвращает\n---\n${card.description}`,
+    );
+    assert.ok(
+      !card.description.includes('links.comment'),
+      `etn.properties.add: описание ссылается на несуществующий links.comment\n---\n${card.description}`,
+    );
+    assert.ok(
+      !card.inputProperties.includes('comment'),
+      `etn.properties.add: в inputSchema вернулся параметр comment — комментарий ребра ` +
+        `пишет отдельный шаг (задача 35f01958)\n---\n${card.inputProperties.join(', ')}`,
+    );
+    for (const required of ['network_id', 'owner_type', 'owner_id', 'key', 'value', 'side']) {
+      assert.ok(
+        card.inputProperties.includes(required),
+        `etn.properties.add: в inputSchema нет параметра ${required}\n---\n${card.inputProperties.join(', ')}`,
+      );
+    }
   });
 
   it('etn.thoughts.neighbors/subgraph: направления данных и comment_id ребра (d1e9627a, efaa94f4)', async () => {

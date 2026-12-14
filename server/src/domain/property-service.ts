@@ -59,7 +59,6 @@ import {
   type RegistryPropertyCounters,
   type ResolvedLinkProperty,
   type ResolvedPropertyValue,
-  type MutationWarning,
   type ThoughtCardWarning,
   type ThoughtUsage,
   type ThoughtUsageGroup,
@@ -87,7 +86,7 @@ import {
   type LinkRemoval,
   type LinkRemovalAction,
 } from './link-target-removal.js';
-import { createComment, getPermanentComment, updateComment } from './comment-service.js';
+import { getPermanentComment } from './comment-service.js';
 import {
   type CrossNetworkRefValue,
   parseCrossNetworkAddress,
@@ -1461,7 +1460,7 @@ export function writePropertySet(
       }
 
       const direction = resolveWriteDirection(ndb, ownerId, prop, prop.direction);
-      const directions = resolveLinkWriteDirections(ndb, prop, direction, true);
+      const directions = resolveLinkWriteDirections(ndb, prop, direction);
       const live = listLiveTargetEdges(ndb, ownerId, prop, directions);
 
       // Replace и корзина (ревизия 12.12.2026): цель, чьё ребро той же тройки
@@ -1498,11 +1497,8 @@ export function writePropertySet(
           ownerId,
           prop,
           targetId,
-          null,
           actorUserId,
-          [],
           prop.direction,
-          true,
         );
         added.push({
           target_id: targetId,
@@ -1524,7 +1520,6 @@ export function writePropertySet(
           targetId,
           actorUserId,
           prop.direction,
-          true,
         );
         if (outcome.removals.length === 0) continue;
         keyRemovals.push(...outcome.removals);
@@ -1550,7 +1545,6 @@ export function writePropertySet(
             targetId,
             actorUserId,
             prop.direction,
-            true,
           );
           if (outcome.removals.length === 0) continue;
           keyRemovals.push(...outcome.removals);
@@ -1584,11 +1578,8 @@ export function writePropertySet(
             ownerId,
             prop,
             targetId,
-            null,
             actorUserId,
-            [],
             prop.direction,
-            true,
           );
           added.push({
             target_id: targetId,
@@ -1834,28 +1825,6 @@ function setLinkPosition(
     .run(position, new Date().toISOString(), actorUserId, Date.now(), linkId, ndb.layerId);
 }
 
-/** Написать/обновить постоянный комментарий ребра («зачем именно эта ссылка»).
- *  `warnings` — коллектор предупреждений записи (требование 822a9149):
- *  перезапись комментария ребра может потерять живые трансклюзии.
- *
- *  Видимый постоянный комментарий читается единым помощником
- *  {@link getPermanentComment} (детерминированно — строка ближайшего слоя), а
- *  не перебором всех комментариев владельца (аудит 12.12.2026). */
-function upsertLinkComment(
-  ndb: NetworkDb,
-  linkId: string,
-  comment: string,
-  actorUserId: string,
-  warnings: MutationWarning[],
-): void {
-  const existing = getPermanentComment(ndb, 'link', linkId);
-  if (existing !== null) {
-    updateComment(ndb, existing.id, { body_md: comment }, undefined, actorUserId, { warnings });
-    return;
-  }
-  createComment(ndb, 'link', linkId, { kind: 'permanent', title: null, body_md: comment }, actorUserId);
-}
-
 /** Итог добавления одной цели: `created` — ребро физически создано,
  *  `restored` — поднято из корзины, оба `false` — живое ребро уже было. */
 interface LinkTargetWrite {
@@ -1874,19 +1843,18 @@ function isSymmetricLinkType(ndb: NetworkDb, linkTypeId: string | null): boolean
 
 /**
  * Направления, по которым живёт значение свойства-связи у владельца. Для
- * симметричного типа — обе стороны (одна связь читается с любой стороны);
- * иначе — единственное направление записи. `symmetric: false` оставляет одну
- * сторону даже у симметричного типа — так `etn.properties.add` с явным `side`
- * адресует сторону, пока `side` остаётся техническим адресом (его сужение —
- * задача 74e94948).
+ * симметричного типа — обе стороны (одна связь читается с любой стороны;
+ * требование 876a59ac), иначе — единственное направление записи. Выбор
+ * направления `side` не зависит: `side` — только технический адрес при
+ * совпадении display-имён разных свойств (требование ce82641f, задача
+ * 74e94948), поэтому запись и удаление идут по семантике самого свойства.
  */
 function resolveLinkWriteDirections(
   ndb: NetworkDb,
   prop: PropertyLike,
   direction: LinkPropertyDirection | null,
-  symmetric: boolean,
 ): LinkPropertyDirection[] {
-  if (symmetric && isSymmetricLinkType(ndb, linkPropertyLinkTypeId(prop.config ?? null))) {
+  if (isSymmetricLinkType(ndb, linkPropertyLinkTypeId(prop.config ?? null))) {
     return ['out', 'in'];
   }
   return [direction ?? 'out'];
@@ -1945,6 +1913,9 @@ function permanentLinkCommentId(ndb: NetworkDb, linkId: string): string | null {
  * Для симметричного свойства живое встречное ребро — тоже no-op с возвратом
  * существующего `link_id` (требование 876a59ac).
  *
+ * Комментарий ребра этим путём не пишется: параметр `comment` снят (задача
+ * 74e94948), запись комментария — отдельный шаг работы с рёбрами.
+ *
  * Единственное чтение живых рёбер и привязки владельца — здесь: вызывающий
  * ({@link addLinkPropertyValue}) берёт `created`/`restored` из результата и не
  * повторяет `listLiveLinkTargets`/`resolveOwnerBindingSide` (аудит 12.12.2026).
@@ -1954,11 +1925,8 @@ function addLinkPropertyTarget(
   ownerId: string,
   prop: PropertyLike,
   targetId: string,
-  comment: string | null,
   actorUserId: string,
-  warnings: MutationWarning[],
   nameDirection: LinkPropertyDirection | null = null,
-  symmetric = false,
 ): LinkTargetWrite {
   const cfg = prop.config ?? {};
   const structural = isStructuralLinkProperty(cfg);
@@ -1967,7 +1935,7 @@ function addLinkPropertyTarget(
   // проверяется (ревизия 11.12.2026, ошибка 55853d6e): набор привязок —
   // подсказка пикера GUI; проверяется только существование цели.
   const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
-  const directions = resolveLinkWriteDirections(ndb, prop, direction, symmetric);
+  const directions = resolveLinkWriteDirections(ndb, prop, direction);
 
   assertLinkTargetExists(ndb, prop, targetId);
   if (ownerId === targetId) {
@@ -1987,7 +1955,6 @@ function addLinkPropertyTarget(
   }
   const existing = listLiveTargetEdges(ndb, ownerId, prop, directions).get(targetId);
   if (existing !== undefined) {
-    if (comment !== null) upsertLinkComment(ndb, existing.link_id, comment, actorUserId, warnings);
     return { linkId: existing.link_id, created: false, restored: false };
   }
   const trashed = findTrashedTwin(ndb, ownerId, prop, targetId, directions);
@@ -1999,14 +1966,12 @@ function addLinkPropertyTarget(
       actorUserId,
       structural ? { position: nextStructuralPosition(ndb, direction === 'out' ? ownerId : targetId) } : {},
     );
-    if (comment !== null) upsertLinkComment(ndb, trashed, comment, actorUserId, warnings);
     return { linkId: trashed, created: false, restored: true };
   }
   // Структурное свойство: новое ребро — в конец списка детей источника.
   const [src, dst] = linkEndpoints(ownerId, direction, targetId);
   const position = structural ? nextStructuralPosition(ndb, src) : 0;
   const inserted = insertLinkRow(ndb, src, dst, linkTypeId, position, actorUserId);
-  if (comment !== null) upsertLinkComment(ndb, inserted.id, comment, actorUserId, warnings);
   return { linkId: inserted.id, created: inserted.created, restored: inserted.restored };
 }
 
@@ -2027,13 +1992,12 @@ function removeLinkPropertyTarget(
   targetId: string,
   actorUserId: string,
   nameDirection: LinkPropertyDirection | null = null,
-  symmetric = false,
 ): { removals: LinkRemoval[]; link_id: string | null; action: LinkRemovalAction | null } {
   const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
   // Направление — та же единая точка, что у `set`/`add` (`resolveWriteDirection`):
   // display-имя/`side` (748b80fd), иначе сторона привязки владельца (c67676f3).
   const direction = resolveWriteDirection(ndb, ownerId, prop, nameDirection);
-  const directions = resolveLinkWriteDirections(ndb, prop, direction, symmetric).sort((a, b) =>
+  const directions = resolveLinkWriteDirections(ndb, prop, direction).sort((a, b) =>
     a === 'out' ? -1 : b === 'out' ? 1 : 0,
   );
   const removals: LinkRemoval[] = [];
@@ -4940,6 +4904,22 @@ function ambiguousPropertyNameError(
 }
 
 /**
+ * `VALIDATION_ERROR` MCP-путей записи: `side` передан там, где имя адресует
+ * ОДНО свойство (требование ce82641f, задача 74e94948). `side` — технический
+ * адрес при совпадении display-имён РАЗНЫХ свойств, а не выбор направления: у
+ * однозначного имени адресовать нечего. `details.field = "side"` — общий
+ * контракт ошибок стороны (клиент/агент различает по `field`).
+ */
+function sideAddressOnlyError(key: string, propertyId: string): EtnError {
+  return new EtnError(
+    'VALIDATION_ERROR',
+    `property name "${key}" is unambiguous — side is a technical address used only for a ` +
+      'display-name collision of different properties; omit it',
+    { field: 'side', key, property_id: propertyId },
+  );
+}
+
+/**
  * Resolve a property by the key the READ side shows. Names are unique per
  * network since 0.6.5, so a scalar name alone addresses the property — but a
  * link property reads under its DISPLAY name computed from the link type and
@@ -4973,6 +4953,19 @@ function ambiguousPropertyNameError(
  * живых рёбер, а при обеих живых — 422. Для внетипового владельца с одной
  * живой стороной `side` позволяет создать ОТСУТСТВУЮЩУЮ сторону.
  *
+ * **Ревизия 14.12.2026 — `options.sideAddressOnly`** (требование ce82641f,
+ * задача 74e94948): на MCP-путях `side` — ТОЛЬКО технический адрес при
+ * совпадении display-имён РАЗНЫХ свойств; направление им не выбирается. С
+ * опцией:
+ *   * однозначное имя (включая симметричное) + `side` → `VALIDATION_ERROR`,
+ *     `details.field = "side"` — адрес при единственном свойстве не нужен;
+ *   * коллизия разных свойств без `side` → 422 с `allowed: ["source",
+ *     "target"]` — адрес обязателен (и у внетипового пути тоже);
+ *   * коллизия с `side`, после сужения больше одного свойства → 422
+ *     `property-ambiguous` (`field = "property"`).
+ * REST `PUT /thoughts/{id}/properties/{name}` опцию не включает — там `side`
+ * остаётся адресом записи стороны (граница требования ce82641f).
+ *
  * Connectivity to the owner's type is NOT checked here — callers decide
  * (запись свободна для любого свойства справочника; удаление — тем более).
  */
@@ -4986,13 +4979,19 @@ export function resolveDefinition(
     /**
      * Разрешить неоднозначное симметричное имя без `side`: вместо 422 вернуть
      * определение с `direction: null`. Нужно удалению по конкретной цели
-     * (`properties.remove`): ребро owner→target однозначно задаёт направление,
-     * и вызывающий решает сам (0.14.1, правка по верификации Z1).
+     * (`properties.remove`): симметричное значение стороны не имеет, и
+     * вызывающий сам снимает оба встречных ребра (876a59ac).
      */
     allowAmbiguousLink?: boolean;
+    /**
+     * `side` — только технический адрес коллизии display-имён РАЗНЫХ свойств
+     * (MCP-пути записи, требование ce82641f).
+     */
+    sideAddressOnly?: boolean;
   } = {},
 ): ResolvedDefinition | null {
   const allowAmbiguous = options.allowAmbiguousLink === true;
+  const sideAddressOnly = options.sideAddressOnly === true;
   if (ownerType === 'thought') {
     // 1) Эффективный набор типа владельца — ключи, которые отдаёт чтение.
     const row = ndb
@@ -5005,6 +5004,10 @@ export function resolveDefinition(
       );
       if (matches.length === 1) {
         const def = matches[0]!;
+        // MCP-пути: однозначное имя + side — адресовать нечего (ce82641f).
+        if (sideAddressOnly && side !== null) {
+          throw sideAddressOnlyError(key, def.property_id);
+        }
         // Типовой ключ: направление — за привязкой владельца (c67676f3), но с
         // учётом `side`/симметричного имени (0.14.1).
         const direction =
@@ -5072,6 +5075,10 @@ export function resolveDefinition(
             );
           }
           // Одно свойство: направление выводим по живым рёбрам/явной записи.
+          // MCP-пути: однозначное имя (одно свойство) + side — адресовать нечего.
+          if (sideAddressOnly && side !== null) {
+            throw sideAddressOnlyError(key, matches[0]!.property_id);
+          }
           const wanted =
             side !== null
               ? directionFromSide(side)
@@ -5126,6 +5133,10 @@ export function resolveDefinition(
   // 2) Канонический путь — имя строки реестра.
   const prop = getNetworkPropertyByName(ndb, key);
   if (prop) {
+    // MCP-пути: однозначное имя реестра + side — адресовать нечего (ce82641f).
+    if (sideAddressOnly && side !== null) {
+      throw sideAddressOnlyError(key, prop.id);
+    }
     const direction =
       prop.value_type === 'link'
         ? ownerType === 'thought'
@@ -5152,7 +5163,33 @@ export function resolveDefinition(
   //    стороны link-свойства реестра, не подключённого к типу владельца;
   //    направление — из имени стороны (748b80fd) или из `side`/живых рёбер.
   if (ownerType === 'thought') {
-    const byDisplay = new Map<string, { prop: NetworkProperty }>();
+    const byDisplay = new Map<string, { prop: NetworkProperty; directions: LinkPropertyDirection[] }>();
+    for (const p of listNetworkProperties(ndb)) {
+      if (p.value_type !== 'link') continue;
+      const directions = linkDirectionsByDisplayName(ndb, p.config, key);
+      if (directions.length === 0) continue;
+      byDisplay.set(p.id, { prop: p, directions });
+    }
+    // MCP-пути (требование ce82641f): `side` — адрес коллизии РАЗНЫХ свойств.
+    // Однозначное имя + `side` — адресовать нечего; коллизия без `side` —
+    // 422 со списком сторон (как у типового пути).
+    if (sideAddressOnly && side !== null && byDisplay.size === 1) {
+      const only = [...byDisplay.values()][0]!;
+      throw sideAddressOnlyError(key, only.prop.id);
+    }
+    if (sideAddressOnly && side === null && byDisplay.size > 1) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        `property name "${key}" belongs to several network properties — specify side`,
+        {
+          field: 'side',
+          reason: PROPERTY_SIDE_ERROR_REASON.required,
+          name: key,
+          allowed: LINK_PROPERTY_SIDES,
+          candidates: [...byDisplay.values()].map((h) => ({ id: h.prop.id, name: h.prop.name })),
+        },
+      );
+    }
     // Явный `side` — адрес стороны и для внетиповой строки: display-имя
     // адресует сторону ребра (name_forward ⇒ source, name_reverse ⇒ target),
     // поэтому кандидат, чьё имя называет только ПРОТИВОПОЛОЖНУЮ сторону,
@@ -5160,12 +5197,10 @@ export function resolveDefinition(
     // после сужения по стороне не осталось ровно одного свойства
     // (0.14.1, доработка d9bc6012; спека 906a29c9 v13, п.3).
     const wantedDirection = side === null ? null : directionFromSide(side);
-    for (const p of listNetworkProperties(ndb)) {
-      if (p.value_type !== 'link') continue;
-      const directions = linkDirectionsByDisplayName(ndb, p.config, key);
-      if (directions.length === 0) continue;
-      if (wantedDirection !== null && !directions.includes(wantedDirection)) continue;
-      byDisplay.set(p.id, { prop: p });
+    if (wantedDirection !== null) {
+      for (const [id, hit] of [...byDisplay]) {
+        if (!hit.directions.includes(wantedDirection)) byDisplay.delete(id);
+      }
     }
     if (byDisplay.size === 1) {
       const hit = [...byDisplay.values()][0]!;
@@ -6477,12 +6512,16 @@ function parseStoredCrossNetworkAddresses(raw: string): string[] {
 
 /**
  * Добавить одну цель в набор свойства-связи (операция `add`, 0.8.1): идемпотентно
- * (живое ребро уже есть — no-op), принимает необязательный комментарий «зачем
- * именно эта ссылка». Один вызов, без чтения текущего набора.
+ * (живое ребро уже есть — no-op). Один вызов, без чтения текущего набора.
  *
- * `warnings` в результате (требование 822a9149) — предупреждения записи
- * комментария ребра: перезапись теряет живые трансклюзии (в т.ч. при `add` на
- * ЖИВОМ ребре с новым `comment`).
+ * Комментарий ребра этим путём не пишется (задача 74e94948, решение предполёта
+ * 14.12.2026): параметр `comment` снят, запись комментария — отдельный шаг.
+ * Поэтому `warnings` у ответа нет: перезапись комментария происходит не здесь.
+ *
+ * `side` — только технический адрес при совпадении display-имён РАЗНЫХ свойств
+ * (требование ce82641f): направление им не выбирается, у однозначного имени он
+ * отвергается. Владелец адресуется идентификатором: его отсутствие — `NOT_FOUND`
+ * до резолва определения, без ребра, события и аудита (ошибка 4d522a2e).
  */
 export function addLinkPropertyValue(
   ndb: NetworkDb,
@@ -6490,10 +6529,9 @@ export function addLinkPropertyValue(
   ownerId: string,
   key: string,
   targetId: string,
-  comment: string | null,
   actorUserId: string,
   side: LinkPropertySide | null = null,
-): { link_id: string; created: boolean; restored: boolean; warnings: MutationWarning[] } {
+): { link_id: string; created: boolean; restored: boolean } {
   if (ownerType !== 'thought') {
     throw new EtnError('VALIDATION_ERROR', "link properties are filled on thoughts only", {
       owner_type: ownerType,
@@ -6501,10 +6539,22 @@ export function addLinkPropertyValue(
     });
   }
   return ndb.transaction(() => {
+    // Владелец — мысль (выше): без него ребро было бы сиротским, а событие и
+    // аудит описывали бы несуществующую карточку (ошибка 4d522a2e). Проверка —
+    // ДО резолва определения: иначе ненайденный владелец молча получает
+    // корневой тип (resolveDefinition) и запись проходит.
+    if (ndb.prepare('SELECT id FROM thoughts_v WHERE id = ?').get(ownerId) === undefined) {
+      throw new EtnError('NOT_FOUND', `thought ${ownerId} not found`, {
+        entity: 'thought',
+        id: ownerId,
+      });
+    }
     // Без `side` симметричное имя неоднозначно по стороне, но сторона значению
     // и не нужна: одна связь читается с любой стороны (требование 876a59ac).
+    // `side` — адрес свойства при коллизии имён, а не выбор направления.
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
       allowAmbiguousLink: side === null,
+      sideAddressOnly: true,
     });
     if (!prop || prop.value_type !== 'link') {
       if (prop === null) {
@@ -6523,38 +6573,40 @@ export function addLinkPropertyValue(
     // Короткий id цели → полный (ошибка 68802297): иначе `addLinkPropertyTarget`
     // ищет живое ребро по усечённому id и его не находит.
     targetId = resolveTargetThoughtId(ndb, targetId);
-    const warnings: MutationWarning[] = [];
     const written = addLinkPropertyTarget(
       ndb,
       ownerId,
       prop,
       targetId,
-      comment,
       actorUserId,
-      warnings,
       prop.direction,
-      side === null,
     );
-    touchOwner(ndb, ownerType, ownerId, actorUserId);
+    // Живое ребро — no-op: данные не менялись, `updated_at` владельца не двигаем
+    // (ревизия 14.12.2026). Аудит и журнал у такого вызова тоже не пишутся.
+    if (written.created || written.restored) {
+      touchOwner(ndb, ownerType, ownerId, actorUserId);
+    }
     return {
       link_id: written.linkId,
       created: written.created,
       restored: written.restored,
-      warnings,
     };
   });
 }
 
 /**
  * Убрать одну цель из набора свойства-связи (операция `remove`, 0.8.1): помечает
- * ребро в корзину (комментарий не теряется). Отсутствующее ребро — no-op
- * (`link_id: null`).
+ * ребро в корзину или удаляет физически (комментарий не теряется только у
+ * корзины). Отсутствующее ребро — no-op (`link_id: null`).
  *
- * `side` (0.14.1, правка по верификации Z1) — необязательный адрес стороны:
- * нужен только когда ОДНА И ТА ЖЕ цель соединена с владельцем рёбрами обеих
- * сторон симметричного типа. Без `side` направление ищется по живому ребру к
- * конкретной цели (owner→target однозначно задаёт направление) — до 0.14.1
- * `properties.remove` работал именно так.
+ * `side` — только технический адрес при совпадении display-имён РАЗНЫХ свойств
+ * (требование ce82641f): направление им не выбирается. У однозначного имени
+ * `side` отвергается; у симметричного свойства стороны нет и без коллизии он
+ * не нужен (ревизия 14.12.2026).
+ *
+ * Для симметричного свойства снимаются ОБА встречных ребра между парой
+ * (требование 876a59ac) — независимо от `side`; запись `removed[]` одна,
+ * `link_id` исходящего ребра владельца, если оно было, иначе входящего.
  *
  * `removals` — все снятые строки: живой дубль тройки в разных слоях снимается
  * целиком (ошибка 374c9776), и фасады публикуют событие по каждой строке;
@@ -6582,9 +6634,10 @@ export function removeLinkPropertyValue(
   }
   return ndb.transaction(() => {
     // Симметричное имя при обеих живых сторонах не должно отказывать `remove`:
-    // конкретную сторону задаёт ребро к цели (или явный `side`).
+    // стороны у значения нет, снимаются оба встречных ребра (876a59ac).
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
       allowAmbiguousLink: true,
+      sideAddressOnly: true,
     });
     if (!prop || prop.value_type !== 'link') {
       if (prop === null) {
@@ -6603,32 +6656,13 @@ export function removeLinkPropertyValue(
     // Короткий id цели → полный (ошибка 68802297): иначе живое ребро по
     // усечённому id не находится и `remove` молча ничего не делает.
     targetId = resolveTargetThoughtId(ndb, targetId);
-    const linkTypeId = linkPropertyLinkTypeId(prop.config ?? null);
-    let direction: LinkPropertyDirection | null = prop.direction;
-    if (direction === null) {
-      // Имя неоднозначно (обе стороны живы) и side не задан: направление
-      // задаёт ребро к КОНКРЕТНОЙ цели.
-      const outLive = listLiveLinkTargets(ndb, ownerId, linkTypeId, 'out').has(targetId);
-      const inLive = listLiveLinkTargets(ndb, ownerId, linkTypeId, 'in').has(targetId);
-      if (outLive && inLive) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `the target has edges on both sides of property "${key}" — specify side`,
-          { field: 'side', key, target: targetId, allowed: LINK_PROPERTY_SIDES },
-        );
-      }
-      if (!outLive && !inLive) {
-        return { link_id: null, action: null, link: null, removals: [] };
-      }
-      direction = outLive ? 'out' : 'in';
-    }
     const outcome = removeLinkPropertyTarget(
       ndb,
       ownerId,
       prop,
       targetId,
       actorUserId,
-      direction,
+      prop.direction,
     );
     if (outcome.removals.length > 0) touchOwner(ndb, ownerType, ownerId, actorUserId);
     return {
@@ -6736,6 +6770,13 @@ export function deletePropertyValue(
   key: string,
   actorUserId: string,
   side: LinkPropertySide | null = null,
+  /**
+   * MCP-путь `etn.ops properties.remove`: `side` — только технический адрес
+   * коллизии display-имён разных свойств (требование ce82641f). REST
+   * `DELETE …/properties/{key}` опцию не передаёт — там `side` остаётся
+   * адресом записи стороны.
+   */
+  options: { sideAddressOnly?: boolean } = {},
 ): {
   property_id: string;
   deleted: boolean;
@@ -6749,7 +6790,9 @@ export function deletePropertyValue(
     });
   }
   return ndb.transaction(() => {
-    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side);
+    const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
+      sideAddressOnly: options.sideAddressOnly === true,
+    });
     if (!prop) {
       // 0.14.1: у владельца-мысли отсутствие свойства в справочнике — 422;
       // у владельца-ребра контракт не меняется (404).

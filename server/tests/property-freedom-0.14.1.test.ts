@@ -24,8 +24,8 @@ import {
   listEffectiveTypeProperties,
 } from '../src/domain/property-service.js';
 import { createLinkType, updateLinkType } from '../src/domain/link-type-service.js';
-import { getLink, updateLink } from '../src/domain/link-service.js';
-import { getPermanentComment } from '../src/domain/comment-service.js';
+import { createLink, getLink, updateLink } from '../src/domain/link-service.js';
+import { createComment, getPermanentComment } from '../src/domain/comment-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { openNetworkDb } from '../src/db/network-db.js';
 
@@ -1130,7 +1130,7 @@ describe(
       }
     });
 
-    it('etn.properties.add: внетиповое свойство-связь создаёт ребро; side адресует сторону', async () => {
+    it('etn.properties.add: внетиповое свойство-связь создаёт ребро; симметричное имя однозначно', async () => {
       const ctx = await buildMcpContext();
       try {
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -1190,42 +1190,54 @@ describe(
             ),
             [hall.id],
           );
-          // Идемпотентность add.
+          // Идемпотентность add: живое ребро — оба флага false.
           const second = await add('читал в', hall.id);
-          assert.equal(toolJson<{ created: boolean }>(second).created, false);
+          const secondJson = toolJson<{ created: boolean; restored: boolean }>(second);
+          assert.equal(secondJson.created, false);
+          assert.equal(secondJson.restored, false);
 
-          // Симметричное имя: side адресует сторону.
-          const sourceSide = await add('см. также', sibling.id, 'source');
-          assert.notEqual(sourceSide.isError, true, toolText(sourceSide));
-          const targetSide = await add('см. также', sibling.id, 'target');
-          assert.notEqual(targetSide.isError, true, toolText(targetSide));
+          // `side` — технический адрес коллизии имён, а не выбор направления:
+          // у однозначного имени — VALIDATION_ERROR с field=side (ce82641f).
+          const sideRejected = await add('читал в', hall.id, 'source');
+          assert.equal(sideRejected.isError, true, toolText(sideRejected));
+          assert.match(toolText(sideRejected), /"field":"side"/);
 
+          // Симметричное имя однозначно: ребро идёт от владельца, side не нужен.
+          const symFirst = await add('см. также', sibling.id);
+          assert.notEqual(symFirst.isError, true, toolText(symFirst));
+          const symFirstJson = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            symFirst,
+          );
+          assert.equal(symFirstJson.created, true);
+          assert.equal(symFirstJson.restored, false);
           const symTypeId = sym.config?.link_type_id as string;
           assert.deepEqual(
             getLinkPropertyValues(ndb, 'thought', owner.id, symTypeId, 'out').map((v) => v.target_id),
             [sibling.id],
           );
-          assert.deepEqual(
-            getLinkPropertyValues(ndb, 'thought', owner.id, symTypeId, 'in').map((v) => v.target_id),
-            [sibling.id],
-          );
-
-          // Обе стороны живы — без side не ошибка: у симметричного свойства
-          // стороны нет (требование 876a59ac, ревизия 12.12.2026), а для новой
-          // цели ребро идёт от владельца.
-          const noSide = await add('см. также', hall.id);
-          assert.notEqual(noSide.isError, true, toolText(noSide));
-          const noSideJson = toolJson<{ created: boolean; restored: boolean }>(noSide);
-          assert.equal(noSideJson.created, true);
-          assert.equal(noSideJson.restored, false);
+          assert.deepEqual(getLinkPropertyValues(ndb, 'thought', owner.id, symTypeId, 'in'), []);
 
           // Живое встречное ребро между парой — no-op без side: новое ребро не
           // создаётся, ответ возвращает существующее (created/restored false).
           const existing = await add('см. также', sibling.id);
           assert.notEqual(existing.isError, true, toolText(existing));
-          const existingJson = toolJson<{ created: boolean; restored: boolean }>(existing);
+          const existingJson = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            existing,
+          );
           assert.equal(existingJson.created, false);
           assert.equal(existingJson.restored, false);
+          assert.equal(existingJson.link_id, symFirstJson.link_id);
+          // У симметричного имени side тоже отвергается.
+          const symSide = await add('см. также', sibling.id, 'source');
+          assert.equal(symSide.isError, true, toolText(symSide));
+          assert.match(toolText(symSide), /"field":"side"/);
+
+          // Новая цель того же симметричного свойства — ребро от владельца.
+          const noSide = await add('см. также', hall.id);
+          assert.notEqual(noSide.isError, true, toolText(noSide));
+          const noSideJson = toolJson<{ created: boolean; restored: boolean }>(noSide);
+          assert.equal(noSideJson.created, true);
+          assert.equal(noSideJson.restored, false);
         } finally {
           await handle.close();
         }
@@ -1234,7 +1246,7 @@ describe(
       }
     });
 
-    it('etn.properties.add: восстановление из корзины — restored:true, комментарий и link.created', async () => {
+    it('etn.properties.add: восстановление из корзины — restored:true, комментарий сохранён и link.created', async () => {
       const ctx = await buildMcpContext();
       try {
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -1265,7 +1277,6 @@ describe(
                 owner_id: owner.id,
                 key: 'восстановление add cd67777c',
                 value: target.id,
-                comment: 'почему эта связь',
               },
             });
 
@@ -1274,8 +1285,17 @@ describe(
           );
           assert.equal(first.created, true);
           assert.equal(first.restored, false);
+          // Комментарий ребра пишется отдельным шагом (параметр `comment` у add
+          // снят, задача 74e94948) — фикстура прямой записью.
+          createComment(
+            ndb,
+            'link',
+            first.link_id,
+            { kind: 'permanent', title: null, body_md: 'почему эта связь' },
+            ctx.adminId,
+          );
           const comment = getPermanentComment(ndb, 'link', first.link_id);
-          assert.ok(comment !== null, 'постоянный комментарий ребра должен быть создан');
+          assert.ok(comment !== null, 'постоянный комментарий ребра подготовлен фикстурой');
           assert.equal(comment?.body_md, 'почему эта связь');
 
           // Корзина — явной командой; add поднимает то же ребро.
@@ -1384,13 +1404,13 @@ describe(
       }
     });
 
-    it('etn.properties.add: реестровое имя + противоположный side (ошибка d9bc6012)', async () => {
+    it('etn.properties.add: однозначное имя + side — VALIDATION_ERROR field=side (ce82641f)', async () => {
       const ctx = await buildMcpContext();
       try {
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-        // Асимметричный тип связи: имя «читал в» адресует прямую сторону,
-        // «читальный зал» — обратную. MCP присылает РЕЕСТРОВОЕ имя и
-        // side=target — это запись обратной стороны, а не 422.
+        // Асимметричный тип связи: имя «читал в» адресует одно свойство — адрес
+        // стороны (даже «противоположной» реестровому имени) не нужен, и
+        // направление им не выбирается (требование ce82641f, задача 74e94948).
         const prop = createNetworkProperty(
           ndb,
           {
@@ -1420,21 +1440,22 @@ describe(
               side: 'target',
             },
           });
-          assert.notEqual(res.isError, true, toolText(res));
-          assert.equal(toolJson<{ created: boolean }>(res).created, true);
+          assert.equal(res.isError, true, toolText(res));
+          const text = toolText(res);
+          assert.match(text, /ETN error \[VALIDATION_ERROR\]/);
+          const marker = 'Details: ';
+          const at = text.indexOf(marker);
+          assert.notEqual(at, -1, text);
+          const details = JSON.parse(text.slice(at + marker.length)) as {
+            field?: string;
+            key?: string;
+          };
+          assert.equal(details.field, 'side');
+          assert.equal(details.key, 'читал в');
+          // Отказ не изменил состояние: ни прямой, ни обратной стороны.
           const linkTypeId = prop.config?.link_type_id as string;
-          assert.deepEqual(
-            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in').map(
-              (v) => v.target_id,
-            ),
-            [hall.id],
-            'реестровое имя + side=target создаёт рёбра обратной стороны',
-          );
-          assert.deepEqual(
-            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out'),
-            [],
-            'прямая сторона не тронута',
-          );
+          assert.deepEqual(getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out'), []);
+          assert.deepEqual(getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in'), []);
         } finally {
           await handle.close();
         }
@@ -1505,28 +1526,27 @@ describe(
               (v) => v.target_id,
             );
 
-          // Типовое имя + противоположный side=target: тип цели не проверяется
-          // (ревизия 11.12.2026, ошибка 55853d6e) — версия принимается.
-          const anyTarget = await add('версия mcp', version.id, 'target');
+          // Тип цели не проверяется (ревизия 11.12.2026, ошибка 55853d6e):
+          // версия — допустимая цель наравне с задачей, привязки не ограничивают.
+          const anyTarget = await add('версия mcp', version.id);
           assert.notEqual(anyTarget.isError, true, toolText(anyTarget));
-          assert.deepEqual(targets('in'), [version.id]);
+          assert.deepEqual(targets('out'), [version.id]);
 
-          // Любая существующая цель той же стороны (задача) — ADD добавляет
-          // ребро, уже стоящая версия сохраняется.
-          const ok = await add('версия mcp', peer.id, 'target');
+          // Любая существующая цель — ADD добавляет ребро, уже стоящая версия
+          // сохраняется (ADD, не SET).
+          const ok = await add('версия mcp', peer.id);
           assert.notEqual(ok.isError, true, toolText(ok));
           assert.deepEqual(
-            targets('in').slice().sort(),
+            targets('out').slice().sort(),
             [peer.id, version.id].sort(),
-            'ADD сохраняет обе цели стороны назначения',
+            'ADD сохраняет обе цели',
           );
 
-          // Прямая сторона: задача и версия одинаково допустимы.
-          const forwardAny = await add('версия mcp', peer.id);
-          assert.notEqual(forwardAny.isError, true, toolText(forwardAny));
-          const forward = await add('версия mcp', version.id);
-          assert.notEqual(forward.isError, true, toolText(forward));
-          assert.deepEqual(targets('out').slice().sort(), [peer.id, version.id].sort());
+          // `side` — адрес коллизии, а не выбор стороны: на однозначном имени
+          // (даже с привязкой source) — VALIDATION_ERROR field=side.
+          const sideRejected = await add('версия mcp', peer.id, 'target');
+          assert.equal(sideRejected.isError, true, toolText(sideRejected));
+          assert.match(toolText(sideRejected), /"field":"side"/);
         } finally {
           await handle.close();
         }
@@ -1627,6 +1647,21 @@ describe(
               (v) => v.target_id,
             );
 
+          // Без адреса коллизия не разрешается: 422 со списком сторон.
+          const noSide = await handle.client.callTool({
+            name: 'etn.properties.add',
+            arguments: {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: owner.id,
+              key: 'rel-wide d9j',
+              value: valueA.id,
+            },
+          });
+          assert.equal(noSide.isError, true, toolText(noSide));
+          assert.match(toolText(noSide), /"field":"side"/);
+          assert.match(toolText(noSide), /"allowed":\["source","target"\]/);
+
           // side=source оставляет только свойство с привязкой source —
           // ребро исходящее, второе свойство не тронуто.
           const sourceSide = await add(valueA.id, 'source');
@@ -1648,7 +1683,7 @@ describe(
       }
     });
 
-    it('etn.properties.remove: удаление цели симметричного свойства без side по живому ребру', async () => {
+    it('etn.properties.remove: симметричная пара снимает оба встречных ребра; side — только адрес коллизии', async () => {
       const ctx = await buildMcpContext();
       try {
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -1676,7 +1711,7 @@ describe(
             title: 'Цель in',
           });
 
-          const add = async (value: string, side: 'source' | 'target') =>
+          const add = async (value: string) =>
             handle.client.callTool({
               name: 'etn.properties.add',
               arguments: {
@@ -1685,22 +1720,27 @@ describe(
                 owner_id: owner.id,
                 key: 'см. также',
                 value,
-                side,
               },
             });
-          // Обе стороны живут, но к РАЗНЫМ целям: name адресует обе стороны.
-          assert.notEqual((await add(outTarget.id, 'source')).isError, true);
-          assert.notEqual((await add(inTarget.id, 'target')).isError, true);
+          // Прямое ребро — через add; встречное — прямая фикстура (add живого
+          // встречного ребра по симметричному значению — no-op, 876a59ac).
+          assert.notEqual((await add(outTarget.id)).isError, true);
+          createLink(
+            ndb,
+            { source_id: inTarget.id, target_id: owner.id, type_id: linkTypeId },
+            ctx.adminId,
+          );
 
-          // Удаление цели без side: направление задаёт живое ребро к цели.
-          const removed = await callOp(handle.client, 'properties.remove', {
+          // Снятие значения симметричного свойства снимает ОБА встречных ребра
+          // между парой (требование 876a59ac, ревизия 14.12.2026).
+          const removedOut = await callOp(handle.client, 'properties.remove', {
             network_id: ctx.networkId,
             owner_type: 'thought',
             owner_id: owner.id,
             key: 'см. также',
             value: outTarget.id,
           });
-          assert.notEqual(removed.isError, true, toolText(removed));
+          assert.notEqual(removedOut.isError, true, toolText(removedOut));
           assert.deepEqual(
             getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out'),
             [],
@@ -1711,49 +1751,40 @@ describe(
               (v) => v.target_id,
             ),
             [inTarget.id],
-            'входящее ребро другой стороны не тронуто',
+            'встречное ребро другой пары не тронуто',
           );
-
-          // Одна и та же цель соединена рёбрами ОБЕИХ сторон: без side — 422,
-          // с side удаляется выбранная сторона.
-          const both = await createThoughtViaWrite(handle.client, ctx.networkId, {
-            title: 'Цель обеих сторон',
-          });
-          assert.notEqual((await add(both.id, 'source')).isError, true);
-          assert.notEqual((await add(both.id, 'target')).isError, true);
-
-          const ambiguous = await callOp(handle.client, 'properties.remove', {
+          const removedIn = await callOp(handle.client, 'properties.remove', {
             network_id: ctx.networkId,
             owner_type: 'thought',
             owner_id: owner.id,
             key: 'см. также',
-            value: both.id,
+            value: inTarget.id,
           });
-          assert.equal(ambiguous.isError, true, 'обе стороны к одной цели — нужен side');
-          assert.match(toolText(ambiguous), /side/);
+          assert.notEqual(removedIn.isError, true, toolText(removedIn));
+          assert.deepEqual(getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in'), []);
 
-          const withSide = await callOp(handle.client, 'properties.remove', {
+          // `side` — только технический адрес коллизии имён: на однозначном
+          // симметричном имени отказ, ребро не тронуто (требование ce82641f).
+          const hall = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель side remove',
+          });
+          assert.notEqual((await add(hall.id)).isError, true);
+          const sideRejected = await callOp(handle.client, 'properties.remove', {
             network_id: ctx.networkId,
             owner_type: 'thought',
             owner_id: owner.id,
             key: 'см. также',
-            value: both.id,
+            value: hall.id,
             side: 'target',
           });
-          assert.notEqual(withSide.isError, true, toolText(withSide));
-          assert.deepEqual(
-            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in').map(
-              (v) => v.target_id,
-            ),
-            [inTarget.id],
-            'входящее ребро к выбранной цели снято',
-          );
+          assert.equal(sideRejected.isError, true, toolText(sideRejected));
+          assert.match(toolText(sideRejected), /"field":"side"/);
           assert.deepEqual(
             getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out').map(
               (v) => v.target_id,
             ),
-            [both.id],
-            'исходящее ребро к той же цели осталось',
+            [hall.id],
+            'отказ по side не снял ребро',
           );
         } finally {
           await handle.close();

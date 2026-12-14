@@ -31,7 +31,7 @@ export const PropertyValueSchema = z.union([
 ]);
 export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
   // 0.8.1 (b3ce5014): операции над набором свойства-связи — добавить/убрать одну
-  // цель, без чтения текущего набора. `add` принимает необязательный комментарий.
+  // цель, без чтения текущего набора.
   mcp.registerTool(
     'etn.properties.add',
     {
@@ -41,12 +41,14 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         'no-op. This is the way to add one target without reading the current set (a link is set by ' +
         'filling the suitable property of the thought; the mirror property on the other thought fills ' +
         'automatically). For a symmetric link property both sides express the same relation — one edge, ' +
-        'readable from either side. Accepts an optional `comment` explaining «why this link» and an ' +
-        'optional `side` (`source` | `target`) — a technical address for a display-name collision of ' +
-        'different properties: both sides share the name, so `side` is required there even without ' +
-        'live edges; a symmetric property needs no side, and a live mirror edge is a no-op. ' +
-        'An edge restored from the basket keeps its comment and ' +
-        'returns `restored: true`. Returns { link_id, created, restored }.',
+        'readable from either side; a live mirror edge is a no-op. `side` (`source` | `target`) is a ' +
+        'technical address for a display-name collision of DIFFERENT properties only — it never chooses ' +
+        'the edge direction, and with an unambiguous name it is rejected. Thoughts only. Returns ' +
+        '`{ link_id, created, restored }`: `created: true` — the edge was physically created; ' +
+        '`created: false, restored: true` — an edge of the same triple was restored from the basket ' +
+        'keeping its comment, attachments and properties; `created: false, restored: false` — the edge ' +
+        'was already live, nothing was changed. The edge comment is not written by this tool; a ' +
+        'separate step will appear later.',
       inputSchema: PropertiesAdd.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.properties.add'],
     },
@@ -63,13 +65,13 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
             args.owner_id,
             args.key,
             args.value,
-            args.comment ?? null,
             rt.deps.auth.userId,
             args.side ?? null,
           );
-          const createdLink = result.created || result.restored
-            ? getLink(ndb, result.link_id)
-            : null;
+          // Живое ребро — no-op: ни события, ни строки журнала, ни аудита
+          // (требование f9155d35; ревизия карточки 14.12.2026).
+          if (!result.created && !result.restored) return { result };
+          const createdLink = getLink(ndb, result.link_id);
           return {
             result,
             ...(createdLink === null
@@ -84,7 +86,7 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
               action: 'etn.properties.add',
               targetType: args.owner_type,
               targetId: args.owner_id,
-              details: { key: args.key, value: args.value, comment: args.comment },
+              details: { key: args.key, value: args.value },
             },
           };
         });
@@ -93,7 +95,6 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
           created: res.created,
           restored: res.restored,
           request_id: String(extra.requestId),
-          ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),
         };
       }),
   );

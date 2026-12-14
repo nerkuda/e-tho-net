@@ -2815,10 +2815,12 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.ops properties.remove без value: side на скаляре — 422, у связи с симметричным именем side адресует цель (микро-круг 82d13d13)', async () => {
-    // Блокер верификатора (хроно 410727be): без `value` параметр `side` молча
-    // игнорировался — контракт (ops-catalog.ts) и REST обещают 422 для скаляра,
-    // а у симметричного имени сторона не адресовалась (удалялись все цели).
+  it('etn.ops properties.remove без value: side — только адрес коллизии, на однозначном имени — 422 (микро-круг 82d13d13, 74e94948)', async () => {
+    // Микро-круг 82d13d13: без `value` параметр `side` не должен молча
+    // игнорироваться. С 0.17.2 (задача 74e94948, требование ce82641f) `side` —
+    // технический адрес коллизии display-имён РАЗНЫХ свойств и направление не
+    // выбирает: у однозначного имени отказ `details.field = "side"`, а
+    // значение снимается по имени без `side`.
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -2841,8 +2843,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         USER,
       );
       // Привязка source у родителя + материализованное target-зеркало у потомка
-      // дают ДВЕ записи эффективного набора с одним ключом: сторону различает
-      // только `side`, без него удаление по имени неоднозначно.
+      // дают ДВЕ записи эффективного набора с одним ключом — но обе принадлежат
+      // ОДНОМУ свойству: по норме 74e94948 `side` здесь адресовать нечего,
+      // значение снимается по имени без `side`.
       createTypeProperty(
         ndb,
         'thought_type',
@@ -2881,8 +2884,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           ).c;
         assert.equal(countRows(), 1, 'скалярное значение записано');
 
-        // side на скалярном свойстве — 422, как у REST `DELETE ?side=source`;
-        // до правки параметр отбрасывался и значение удалялось.
+        // side на скалярном свойстве — 422 адреса стороны, значение на месте
+        // (прежний текст «side is set only for link properties» по норме
+        // 74e94948 заменён отказом «сторона — только адрес коллизии»).
         const scalar = await callOp(handle.client, 'properties.remove', {
           network_id: ctx.networkId,
           owner_type: 'thought',
@@ -2892,7 +2896,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         });
         assert.equal(countRows(), 1, 'значение скаляра осталось на месте');
         assert.equal(scalar.isError, true, 'side на скаляре — отказ');
-        assert.match(toolText(scalar), /side is set only for link properties/);
+        assert.match(toolText(scalar), /side is a technical address/);
+        assert.match(toolText(scalar), /"field":"side"/);
 
         const outTargets = (): string[] =>
           getLinkPropertyValues(ndb, 'thought', owner.id, linkType.id, 'out').map(
@@ -2900,7 +2905,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           );
         assert.deepEqual(outTargets(), [peer.id], 'ребро owner→peer на месте');
 
-        // Известная сторона противоположна живому ребру — 422 сверки стороны.
+        // У свойства-связи с симметричным именем side тоже адресовать нечего:
+        // обе записи эффективного набора принадлежат ОДНОМУ свойству.
         const wrongSide = await callOp(handle.client, 'properties.remove', {
           network_id: ctx.networkId,
           owner_type: 'thought',
@@ -2908,17 +2914,17 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           key: 'TEST 82d13d13 связано',
           side: 'target',
         });
-        assert.equal(wrongSide.isError, true, 'несовпавшая сторона — отказ');
+        assert.equal(wrongSide.isError, true, 'side у однозначного имени — отказ');
+        assert.match(toolText(wrongSide), /side is a technical address/);
         assert.deepEqual(outTargets(), [peer.id], 'ребро не тронуто отказом');
 
-        // side "source" адресует цель ребра и удаляет значение целиком.
+        // Значение целиком снимается по имени без `side`.
         const removed = toolJson<{ property_id: string; deleted: boolean }>(
           await callOp(handle.client, 'properties.remove', {
             network_id: ctx.networkId,
             owner_type: 'thought',
             owner_id: owner.id,
             key: 'TEST 82d13d13 связано',
-            side: 'source',
           }),
         );
         assert.equal(removed.deleted, true, 'значение свойства-связи удалено');

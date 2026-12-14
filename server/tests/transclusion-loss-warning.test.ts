@@ -357,7 +357,7 @@ describe(
       }
     });
 
-    it('etn.properties.add на ЖИВОМ ребре с новым комментарием предупреждает', async () => {
+    it('etn.properties.add на ЖИВОМ ребре: путь без комментария — no-op, warnings не обещан', async () => {
       const ctx = await buildMcpContext();
       try {
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -386,12 +386,6 @@ describe(
 
         const handle = await connectMcpClient(ctx, ctx.adminKey);
         try {
-          const sourceId = await makeThoughtWithComment(
-            handle.client,
-            ctx.networkId,
-            'Источник',
-            'Тело источника.',
-          );
           const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
             title: 'Носитель',
             type_id: type.id,
@@ -400,7 +394,8 @@ describe(
             title: 'Цель',
           });
 
-          // Первый add создаёт живое ребро с комментарием-трансклюзией — потерь нет.
+          // Параметр `comment` снят (задача 74e94948): комментарий ребра этим
+          // инструментом не пишется, `warnings` в ответе не обещан.
           const firstArgs = {
             network_id: ctx.networkId,
             owner_type: 'thought',
@@ -408,31 +403,37 @@ describe(
             key,
             value: target.id,
           };
-          const first = toolJson<{ link_id: string; created: boolean; warnings?: unknown }>(
-            await handle.client.callTool({
-              name: 'etn.properties.add',
-              arguments: { ...firstArgs, comment: `![[#${sourceId}]]` },
-            }),
-          );
-          assert.equal(first.created, true, 'первый add должен создать ребро');
-          assert.equal(first.warnings, undefined, 'ложное предупреждение при создании');
-
-          // Повторный add на ЖИВОМ ребре перезаписывает комментарий без ссылки —
-          // потеря живой трансклюзии, ребро остаётся (created: false).
-          const second = toolJson<{
+          const first = toolJson<{
             link_id: string;
             created: boolean;
-            warnings?: TransclusionLostWarningDto[];
+            restored: boolean;
+            warnings?: unknown;
           }>(
             await handle.client.callTool({
               name: 'etn.properties.add',
-              arguments: { ...firstArgs, comment: 'статичный текст' },
+              arguments: firstArgs,
+            }),
+          );
+          assert.equal(first.created, true, 'первый add создаёт ребро');
+          assert.equal(first.restored, false);
+          assert.equal(first.warnings, undefined, 'add не обещает warnings');
+
+          // Повтор по живому ребру — no-op без предупреждений.
+          const second = toolJson<{
+            link_id: string;
+            created: boolean;
+            restored: boolean;
+            warnings?: unknown;
+          }>(
+            await handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: firstArgs,
             }),
           );
           assert.equal(second.created, false, 'повторный add не создаёт ребро');
-          assert.deepEqual(second.warnings, [
-            { code: 'TRANSCLUSION_LOST', sources: [sourceId] },
-          ]);
+          assert.equal(second.restored, false, 'живое ребро — no-op');
+          assert.equal(second.link_id, first.link_id);
+          assert.equal(second.warnings, undefined);
         } finally {
           await handle.close();
         }
@@ -441,17 +442,11 @@ describe(
       }
     });
 
-    it('восстановление ребра из корзины с теряющим комментарием предупреждает', async () => {
+    it('восстановление ребра из корзины без комментария — restored:true, warnings нет', async () => {
       const ctx = await buildMcpContext();
       try {
         const handle = await connectMcpClient(ctx, ctx.adminKey);
         try {
-          const sourceId = await makeThoughtWithComment(
-            handle.client,
-            ctx.networkId,
-            'Источник',
-            'Тело источника.',
-          );
           const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
             title: 'Владелец',
           });
@@ -459,9 +454,8 @@ describe(
             title: 'Цель',
           });
 
-          // Ребро с постоянным комментарием-трансклюзией. С 0.17.2 (задача
-          // b6c867d4) связь ставится значением свойства-связи, а постоянный
-          // комментарий ребра пишет `etn.properties.add`.
+          // Ребро без комментария: сторона не требуется, комментарий ребра этим
+          // инструментом не пишется (задача 74e94948).
           const created = toolJson<{
             link_id: string;
             created: boolean;
@@ -475,7 +469,6 @@ describe(
                 owner_id: owner.id,
                 key: 'Потомки',
                 value: target.id,
-                comment: `![[#${sourceId}]]`,
               },
             }),
           );
@@ -493,13 +486,12 @@ describe(
             )
             .run(new Date().toISOString(), ctx.adminId, linkId);
 
-          // Повторный add той же тройки восстанавливает ребро и перезаписывает
-          // комментарий без ссылки — потеря трансклюзии (требование 822a9149).
+          // Повторный add той же тройки восстанавливает ребро без предупреждений.
           const restored = toolJson<{
             link_id: string;
             created: boolean;
             restored: boolean;
-            warnings?: TransclusionLostWarningDto[];
+            warnings?: unknown;
           }>(
             await handle.client.callTool({
               name: 'etn.properties.add',
@@ -509,22 +501,28 @@ describe(
                 owner_id: owner.id,
                 key: 'Потомки',
                 value: target.id,
-                comment: 'статичный текст',
               },
             }),
           );
           assert.equal(restored.created, false, 'ребро не создаётся заново');
           assert.equal(restored.restored, true, 'ребро восстановлено из корзины');
           assert.equal(restored.link_id, linkId, 'восстановлено то же ребро');
-          assert.deepEqual(restored.warnings, [
-            { code: 'TRANSCLUSION_LOST', sources: [sourceId] },
-          ]);
+          assert.equal(restored.warnings, undefined);
         } finally {
           await handle.close();
         }
       } finally {
         await closeMcpContext(ctx);
       }
+    });
+
+    it.skip('TODO 35f01958: перезапись комментария ребра предупреждает о потере трансклюзии', () => {
+      // Покрытие перенесено в задачу 35f01958 (`etn.ops links.comment`):
+      // до неё MCP-пути записи комментария ребра нет, а `etn.properties.add`
+      // больше не принимает `comment` (задача 74e94948). Вернуться сюда
+      // сценарием «создание ребра без комментария → links.comment →
+      // предупреждение TRANSCLUSION_LOST при перезаписи» и сценарием
+      // «восстановление из корзины с комментарием → links.comment».
     });
   },
 );

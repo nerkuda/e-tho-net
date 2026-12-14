@@ -1886,6 +1886,9 @@ const HANDLERS: Record<string, OpHandler> = {
             a.key,
             rt.deps.auth.userId,
             a.side ?? null,
+            // MCP-путь: `side` — только технический адрес коллизии display-имён
+            // разных свойств (требование ce82641f). REST DELETE не меняется.
+            { sideAddressOnly: true },
           );
           // Идемпотентный DELETE (REST cefb4db0): нечего снимать — без события
           // и строки журнала, вызов не имел эффекта.

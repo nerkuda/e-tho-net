@@ -270,11 +270,13 @@ describe(
       }
     });
 
-    it('properties.remove с неоднозначной стороной: 422 без side, с side — физически', () => {
+    it('properties.remove симметричной пары снимает обе стороны; side у однозначного имени — 422 (876a59ac, 74e94948)', () => {
       const ndb = createInMemoryNetworkDb();
       try {
         // Симметричное имя (forward = reverse): при обеих живых сторонах
-        // направление неоднозначно.
+        // стороны у значения нет, и `remove` без `side` снимает оба встречных
+        // ребра (876a59ac). `side` — только адрес коллизии display-имён разных
+        // свойств, здесь адресовать нечего (74e94948).
         const prop = createNetworkProperty(
           ndb,
           {
@@ -296,30 +298,26 @@ describe(
         assert.equal(outLink.length, 1);
         assert.equal(inLink.length, 1);
 
+        // side у однозначного имени — отказ адреса стороны.
         assert.throws(
-          () => removeLinkPropertyValue(ndb, 'thought', owner.id, 'sym', t1.id, USER),
+          () => removeLinkPropertyValue(ndb, 'thought', owner.id, 'sym', t1.id, USER, 'source'),
           (err: unknown) =>
             err instanceof EtnError &&
             err.code === 'VALIDATION_ERROR' &&
             (err.details as { field?: string }).field === 'side',
         );
-
-        const removed = removeLinkPropertyValue(
-          ndb,
-          'thought',
-          owner.id,
-          'sym',
-          t1.id,
-          USER,
-          'source',
+        assert.equal(
+          getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out').length,
+          1,
+          'отказ не тронул исходящее ребро',
         );
+
+        const removed = removeLinkPropertyValue(ndb, 'thought', owner.id, 'sym', t1.id, USER);
         assert.equal(removed.action, 'deleted', 'основа: физическое удаление');
         assert.equal(getLink(ndb, outLink[0]!.link_id), null);
-        assert.equal(
-          getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in').length,
-          1,
-          'входящее ребро не задето',
-        );
+        assert.equal(getLink(ndb, inLink[0]!.link_id), null, 'входящее ребро снято той же процедурой');
+        assert.equal(getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out').length, 0);
+        assert.equal(getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in').length, 0);
       } finally {
         ndb.close();
       }
