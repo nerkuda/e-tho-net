@@ -47,7 +47,7 @@ import {
   tombstoneOwnerDependants,
 } from './owner-cleanup.js';
 import { assertLinkTypeAssignable } from './link-type-service.js';
-import { createComment, getPermanentComment, updateComment } from './comment-service.js';
+import { upsertPermanentComment } from './comment-service.js';
 import { setPropertyValues } from './property-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { linkTypeFilterClause } from './type-hierarchy.js';
@@ -203,7 +203,7 @@ export function getLink(ndb: NetworkDb, id: string): Link | null {
 }
 
 /** Return a link or throw `NOT_FOUND` (404). */
-function getLinkOrThrow(ndb: NetworkDb, id: string): Link {
+export function getLinkOrThrow(ndb: NetworkDb, id: string): Link {
   const link = getLink(ndb, id);
   if (!link) {
     // `link_id` в деталях — единое правило ошибок элемента пакета
@@ -491,35 +491,15 @@ export function createLink(
       setPropertyValues(ndb, 'link', id, input.properties, actorUserId);
     }
     if (input.comment !== undefined) {
-      // Видимый постоянный комментарий — единым помощником (аудит 12.12.2026):
-      // перебор всех комментариев владельца ради одной строки лишний и
-      // недетерминирован для легаси-данных с двумя логическими рядами.
-      const existing = getPermanentComment(ndb, 'link', id);
-      if (existing !== null) {
-        updateComment(
-          ndb,
-          existing.id,
-          {
-            ...(input.comment.title === undefined ? {} : { title: input.comment.title }),
-            body_md: input.comment.body_md,
-          },
-          undefined,
-          actorUserId,
-          options.warnings === undefined ? {} : { warnings: options.warnings },
-        );
-      } else {
-        createComment(
-          ndb,
-          'link',
-          id,
-          {
-            kind: 'permanent',
-            title: input.comment.title ?? null,
-            body_md: input.comment.body_md,
-          },
-          actorUserId,
-        );
-      }
+      // Видимый постоянный комментарий — единым доменным помощником (задача
+      // 35f01958): строка ищется ПО ВЛАДЕЛЬЦУ, а не по вычисленному
+      // `permanentCommentId`. У восстановленного из корзины ребра комментарий
+      // сохраняется, у перенесённого инверсией в слое (`b2eefbfb`) его `id`
+      // остался от старого владельца — расчётный id дал бы `DUPLICATE` или
+      // второй комментарий вместо обновления того же самого.
+      upsertPermanentComment(ndb, 'link', id, input.comment, actorUserId, {
+        ...(options.warnings === undefined ? {} : { warnings: options.warnings }),
+      });
     }
     return getLinkOrThrow(ndb, id);
   });

@@ -877,6 +877,113 @@ export function createCommentWithTargets(
   });
 }
 
+/** Вход общего upsert постоянного комментария владельца. */
+export interface PermanentCommentUpsertInput {
+  /** Тело в Markdown; пустое тело допустимо (требование 26f0aa52). */
+  body_md: string;
+  /**
+   * Заголовок: `undefined` — не менять (у правки) / `null` (у создания);
+   * GUI комментария ребра заголовок не показывает, но у мысли он есть.
+   */
+  title?: string | null;
+}
+
+/** Опции {@link upsertPermanentComment}. */
+export interface UpsertPermanentCommentOptions {
+  /**
+   * Коллектор предупреждений записи (требование 822a9149): перезапись тела,
+   * теряющая живые трансклюзии, добавляет сюда `TRANSCLUSION_LOST`; запись
+   * применяется.
+   */
+  warnings?: MutationWarning[];
+  /** Путь поля тела для `details.field` при превышении лимита рендера. */
+  bodyField?: string;
+  /**
+   * Оптимистичная блокировка комментария (задача 35f01958). Не совпало с
+   * текущей версией — `VERSION_CONFLICT`; при отсутствии комментария
+   * `details.comment_id`/`details.current` равны `null`, и комментарий НЕ
+   * создаётся (необязательный `body_md` создавал бы пустой комментарий от
+   * вызова с одним адресом). Метаданные адреса (`link_id`) добавляет фасад.
+   */
+  expectedVersion?: number;
+}
+
+/** Итог {@link upsertPermanentComment}: комментарий и факт записи. */
+export interface UpsertPermanentCommentResult {
+  comment: Comment;
+  action: 'created' | 'updated';
+}
+
+/**
+ * Создать или обновить ВИДИМЫЙ постоянный комментарий владельца — один
+ * доменный помощник для всех путей «пиши `body_md` ребра/мысли» (задача
+ * 35f01958: `etn.ops links.comment`, восстановление ребра с `comment` в
+ * `createLink`).
+ *
+ * Поиск идёт ПО ВЛАДЕЛЬЦУ ({@link getPermanentComment}), а не по
+ * вычисленному `permanentCommentId`: после `links.invert` в рабочем слое
+ * комментарий переехал на `new_link_id`, сохранив свой `id` от прежнего
+ * владельца (требование b2eefbfb, ревизия 14.12.2026). Расчётный UUIDv5 от
+ * нового владельца дал бы `DUPLICATE` либо второй логический ряд — вместо
+ * этого повторный вызов обновляет ТОТ ЖЕ комментарий.
+ *
+ * Одна транзакция вызывающего: поиск → `updateComment` (версия растёт,
+ * `body_html` перерендеривается, предупреждения собираются) либо
+ * `createComment` (`kind: 'permanent'`, пустое тело допустимо).
+ */
+export function upsertPermanentComment(
+  ndb: NetworkDb,
+  ownerType: CommentOwnerType,
+  ownerId: string,
+  input: PermanentCommentUpsertInput,
+  actorUserId: string,
+  options: UpsertPermanentCommentOptions = {},
+): UpsertPermanentCommentResult {
+  validateOwnerType(ownerType);
+  const existing = getPermanentComment(ndb, ownerType, ownerId);
+  if (options.expectedVersion !== undefined) {
+    const current = existing === null ? null : existing.version;
+    if (current !== options.expectedVersion) {
+      throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
+        entity: 'comment',
+        comment_id: existing === null ? null : existing.id,
+        expected: options.expectedVersion,
+        current,
+      });
+    }
+  }
+  if (existing !== null) {
+    const updated = updateComment(
+      ndb,
+      existing.id,
+      {
+        ...(input.title === undefined ? {} : { title: input.title }),
+        body_md: input.body_md,
+      },
+      undefined,
+      actorUserId,
+      {
+        ...(options.warnings === undefined ? {} : { warnings: options.warnings }),
+        ...(options.bodyField === undefined ? {} : { bodyField: options.bodyField }),
+      },
+    );
+    return { comment: updated, action: 'updated' };
+  }
+  const created = createComment(
+    ndb,
+    ownerType,
+    ownerId,
+    {
+      kind: 'permanent',
+      title: input.title ?? null,
+      body_md: input.body_md,
+    },
+    actorUserId,
+    options.bodyField === undefined ? {} : { bodyField: options.bodyField },
+  );
+  return { comment: created, action: 'created' };
+}
+
 /**
  * Options of {@link updateComment}.
  */

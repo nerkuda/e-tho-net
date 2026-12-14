@@ -48,7 +48,8 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         '`created: false, restored: true` — an edge of the same triple was restored from the basket ' +
         'keeping its comment, attachments and properties; `created: false, restored: false` — the edge ' +
         'was already live, nothing was changed, and `link_id` is the id of that existing edge. The edge ' +
-        'comment is not written by this tool; a separate step will appear later.',
+        'comment is not written by this tool: write the permanent comment of the edge by `link_id` ' +
+        'via `etn.ops { action: "links.comment" }` and read it back via `etn.comments.get { comment_id }`.',
       inputSchema: PropertiesAdd.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.properties.add'],
     },

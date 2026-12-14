@@ -24,7 +24,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { BASE_LAYER_ID, EtnError, MCP_TOOL_ANNOTATIONS, TRAVERSAL_DEFAULTS, parseLinkTypeFilterValue, validateTypeRoles } from '@etn/shared';
-import type { ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
+import type { ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, MutationWarning, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
 
 import { closeNetworkDb, openNetworkDb } from '../../db/network-db.js';
 import { BRANCHABLE_TABLES } from '../../db/layer-chain.js';
@@ -54,6 +54,7 @@ import {
   LayersMerge,
   LayersResetOverride,
   LayersUpdate,
+  LinksComment,
   LinksDelete,
   LinksInvert,
   LinksRestore,
@@ -111,14 +112,14 @@ import type { MergeSelection } from '../../domain/merge-service.js';
 import { findPath } from '../../domain/graph-traversal.js';
 import { subgraphAsync, resolveThoughtRefsAsync } from '../../domain/heavy-read.js';
 import { getHomeThoughtId, getThought, getThoughtOrThrow, checkThoughtDeletion, deleteThought, updateThought } from '../../domain/thought-service.js';
-import { getLink, updateLink } from '../../domain/link-service.js';
+import { getLink, getLinkOrThrow, updateLink } from '../../domain/link-service.js';
 import {
   removeLinkTargets,
   type LinkRemovalAction,
 } from '../../domain/link-target-removal.js';
 import { findMentions } from '../../domain/search-service.js';
 import { findBacklinks } from '../../domain/backlinks-service.js';
-import { deleteComment, getComment } from '../../domain/comment-service.js';
+import { deleteComment, getComment, upsertPermanentComment } from '../../domain/comment-service.js';
 import { copySubtree as copySubtreeFn } from '../../domain/thought-subtree-copy-service.js';
 import { importFromBuffer, planImportFromBuffer, readImportSource } from '../../domain/import-service-mcp.js';
 import { listTrash, purgeTrash } from '../../domain/trash-service.js';
@@ -1438,6 +1439,123 @@ const HANDLERS: Record<string, OpHandler> = {
     });
   },
 
+  'links.comment': (rt, p, extra) => {
+    const a = p as unknown as z.infer<typeof LinksComment.schema>;
+    return runWriteTool(rt, a.network_id, () => {
+      requireWritable(rt);
+      // Один write-бюджет и одна транзакция на вызов: запись тела и её аудит
+      // неразделимы (ревизия 14.12.2026).
+      requireWriteBudget(rt);
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      // Коллектор предупреждений записи (требование 822a9149): перезапись,
+      // теряющая живые трансклюзии, применяется, но сообщает `TRANSCLUSION_LOST`.
+      const warnings: MutationWarning[] = [];
+      const written = runWrite(ndb, fx, () => {
+        // NOT_FOUND — общий доменный контракт ребра, `details.link_id` уже несёт.
+        const link = getLinkOrThrow(ndb, a.link_id);
+        // Комментарий ребру в корзине не пишется: проверка ДО записи, без
+        // события/журнала/аудита (решение M аудита 11.12.2026).
+        if (link.marked_for_deletion) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `link ${a.link_id} is in the basket: a comment cannot be written`,
+            { reason: 'link_in_trash', link_id: a.link_id },
+          );
+        }
+        let upserted: ReturnType<typeof upsertPermanentComment>;
+        try {
+          // Upsert — ТОЛЬКО по владельцу (`getPermanentComment` внутри): после
+          // `links.invert` в слое id сохранён от прежнего владельца, и
+          // расчётный UUIDv5 завёл бы второй комментарий или дал DUPLICATE.
+          // Проверка `expected_version` — тоже доменная: читать комментарий
+          // синхронно из фасада запрещено сторожем reader-пула, а в транзакции
+          // записи чтение по владельцу видит ровно ту же строку.
+          upserted = upsertPermanentComment(
+            ndb,
+            'link',
+            a.link_id,
+            { body_md: a.body_md },
+            rt.deps.auth.userId,
+            {
+              warnings,
+              ...(a.expected_version === undefined
+                ? {}
+                : { expectedVersion: a.expected_version }),
+            },
+          );
+        } catch (err) {
+          // Семантические ошибки действия несут адрес ребра (`details.link_id`,
+          // ревизия 14.12.2026). У `LOCKED` адреса нет — это общий доменный
+          // контракт захвата, он идёт как есть.
+          if (err instanceof EtnError && err.code === 'VERSION_CONFLICT') {
+            throw new EtnError('VERSION_CONFLICT', err.message, {
+              ...(err.details as Record<string, unknown>),
+              link_id: a.link_id,
+            });
+          }
+          // Лимит рендера — доменная VALIDATION_ERROR.
+          if (
+            err instanceof EtnError &&
+            err.code === 'VALIDATION_ERROR' &&
+            (err.details as { field?: unknown } | undefined)?.field === 'body_md'
+          ) {
+            throw new EtnError('VALIDATION_ERROR', err.message, {
+              ...(err.details as Record<string, unknown>),
+              link_id: a.link_id,
+            });
+          }
+          throw err;
+        }
+        const { comment } = upserted;
+        return {
+          result: {
+            link_id: a.link_id,
+            comment_id: comment.id,
+            version: comment.version,
+            action: upserted.action,
+          },
+          // Событие — КОММЕНТАРИЯ, не ребра: открытый редактор связи слушает
+          // именно их и иначе не перерисовал бы пояснение (ревизия 14.12.2026).
+          events:
+            upserted.action === 'created'
+              ? [{ type: 'comment.created' as const, data: { comment } }]
+              : [
+                  {
+                    type: 'comment.updated' as const,
+                    data: {
+                      id: comment.id,
+                      owner_id: comment.owner_id,
+                      owner_type: comment.owner_type,
+                      kind: comment.kind,
+                      changes: { body_md: a.body_md },
+                      version: comment.version,
+                    },
+                  },
+                ],
+          activity: [{ kind: 'comment', action: upserted.action, comment }],
+          // Одна строка аудита на ВЫЗОВ; `details` — адреса обоих объектов.
+          audit: {
+            action: 'etn.links.comment',
+            targetType: 'link',
+            targetId: a.link_id,
+            details: { link_id: a.link_id, comment_id: comment.id, action: upserted.action },
+          },
+        };
+      });
+      return {
+        link_id: written.link_id,
+        comment_id: written.comment_id,
+        version: written.version,
+        action: written.action,
+        request_id: String(extra.requestId),
+        // Пустой список не печатается: поле присутствует только при потере
+        // живых трансклюзий (ревизия 14.12.2026).
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
+    });
+  },
+
   // ---- trash ---------------------------------------------------------------
   'trash.list': (rt, p) => {
     const a = p as unknown as z.infer<typeof TrashList.schema>;
@@ -2413,7 +2531,11 @@ function renderTopic(entry: OpEntry): string {
     '',
     entry.when,
     '',
-    `Group: ${entry.group}. Removed from the permanent set: \`${entry.tool}\`.`,
+    `Group: ${entry.group}. ${
+      entry.introducedInOps === true
+        ? 'Introduced as an `etn.ops` action; it was never a standalone tool.'
+        : `Removed from the permanent set: \`${entry.tool}\`.`
+    }`,
     `Call only via \`etn.ops { action: "${entry.action}" }\`.`,
     `Destructive: ${entry.destructive ? 'yes — `confirm: true` is required at the top level of `etn.ops`' : 'no'}.`,
     `Read-only: ${entry.readOnly ? 'yes' : 'no'}.`,

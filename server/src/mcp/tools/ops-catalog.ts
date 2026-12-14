@@ -49,6 +49,7 @@ import {
   LayersMerge,
   LayersResetOverride,
   LayersUpdate,
+  LinksComment,
   LinksDelete,
   LinksInvert,
   LinksRestore,
@@ -169,6 +170,13 @@ export interface OpEntry {
   errors: string;
   /** Схема `params` (та же, что была у снятого инструмента). */
   paramsContract: OperationContract;
+  /**
+   * Действие введено сразу как действие `etn.ops` и никогда не было отдельным
+   * инструментом (ревизия 14.12.2026): инструкция по `topic` не печатает для
+   * него строку «Removed from the permanent set» — она утверждала бы
+   * несуществующее прошлое (касается `links.invert` и `links.comment`).
+   */
+  introducedInOps?: boolean;
 }
 
 /**
@@ -840,6 +848,34 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     errors:
       '`VALIDATION_ERROR` — neither or both of `link_id`/`link_ids`, a duplicate id in `link_ids` (`details.duplicate_ids`), `expected_version` together with `link_ids`, a self-loop, or a basket row occupying the resulting triple slot of the current layer (`details.links`); a live shadow of the old edge in a child working layer rejects the re-point with `details.status: 409` and `details.holding_layers` (nothing changes). `DUPLICATE` (409) — a live visible duplicate of the resulting triple, `details.existing_link_id`. `NOT_FOUND` — the edge does not exist or is not visible in the current layer. `VERSION_CONFLICT` — `expected_version` does not match. Element errors carry `details.link_id`.',
     paramsContract: LinksInvert,
+    introducedInOps: true,
+  },
+  {
+    action: 'links.comment',
+    tool: 'etn.links.comment',
+    group: 'links',
+    when: 'write or replace the PERMANENT comment of ONE edge by `link_id` (why this link), one comment per edge — a repeat updates it; read back via `etn.comments.get { comment_id }`',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'link_id', required: true, desc: 'link id (from a property write response)' },
+      {
+        name: 'body_md',
+        required: true,
+        desc: 'markdown body; an empty body is allowed and clears the text',
+      },
+      {
+        name: 'expected_version',
+        desc: 'optimistic concurrency of the comment; without a comment — VERSION_CONFLICT with `details.current: null`',
+      },
+    ],
+    destructive: false,
+    readOnly: false,
+    effects:
+      'creates or updates the SINGLE permanent comment of the edge; the row is looked up by its owner, so after an inversion in a layer the comment is found by `new_link_id` and a repeat updates the SAME `comment_id`. Returns `{ link_id, comment_id, version, action: "created" | "updated", warnings?, request_id }` + the `layer` echo; `version` is post-increment; `warnings` is present only when non-empty (`TRANSCLUSION_LOST` with the lost sources — the write is still applied). One write-budget slot and one transaction: event `comment.created` (`{ comment }`) / `comment.updated` (id/owner/kind/changes/version), one journal row (`kind: "comment"`), one `audit_log` row (action `links.comment`, `targetType: "link"`, `targetId` = link_id). `body_html` is re-rendered, the task projection re-parses inside the update, FTS is updated by a trigger; `link.updated` is NOT published and the thought comments are untouched.',
+    errors:
+      '`NOT_FOUND` — no such edge (`details.link_id`). `VALIDATION_ERROR` — the edge is in the basket (`details.reason: "link_in_trash"`, `details.link_id`; nothing is written, no event/journal/audit), or `body_md` is over the render limit (`details.field`/`details.limit`, `details.link_id`). `VERSION_CONFLICT` — `expected_version` does not match (`details.link_id`, `details.comment_id`, `details.current`; `current: null` and no comment is created when there is none). `LOCKED` — the edge is locked by another member (`details.holder`; no `link_id`).',
+    paramsContract: LinksComment,
+    introducedInOps: true,
   },
   {
     action: 'properties.resolve',

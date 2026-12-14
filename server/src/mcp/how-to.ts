@@ -24,7 +24,7 @@ export function writeBatchHowToText(networkId: string): string {
     ``,
     '5. Links are set by link properties: fill the suitable property of the thought you are in (a thought id or a `ref` of this same batch) — the mirror property on the other thought fills automatically. A structural parent is set by the network parent property: its key is the name visible on the thought card (the example below uses the ETN network key); several parents — an array. An unknown `ref` in a property value → `VALIDATION_ERROR` BEFORE the write (visible in `details.known_refs`); an unresolvable ref is an explicit error, not silence (bug 2a3be0f3). Cycles `A → B → A` are valid: in phase 2 all thoughts are already created, link property values are resolved in phase 2.5.',
     ``,
-    "6. An edge's own comment and properties are not written by this batch. A failure anywhere inside the batch rolls back the whole transaction — no half-written graphs.",
+    "6. An edge's own comment and properties are not written by this batch. Write the PERMANENT comment of an edge separately: `etn.ops { action: \"links.comment\" }` with `link_id` from the property write response (one comment per edge — a repeat updates it), and read it back via `etn.comments.get { comment_id }`. A failure anywhere inside the batch rolls back the whole transaction — no half-written graphs.",
     ``,
     '7. Activity: for every actually changed entity the server emits its own `thought.created`/`thought.updated`/`comment.created`/`comment.updated`/`link.created`/`attachment.created` through the same `emitAgentActivityEvent` as before — other network members see them in real time. `warnings` are aggregated across the whole batch; each item carries `ref` or `thought_id`.',
     ``,
