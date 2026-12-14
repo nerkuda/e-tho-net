@@ -411,14 +411,14 @@ export function registerPrompts(mcp: McpServer, _rt: McpRuntime): void {
   );
 
   // `etn.how_to_write_batch` (задача 053751b5, 0.7.2) — пошаговая инструкция
-  // для батчевой записи `etn.thoughts.write`. Локальные `ref`/`target_ref`,
-  // циклы, лимиты, миграция с поглощённых инструментов (удалены в 0.8.2).
+  // для батчевой записи `etn.thoughts.write`. Локальные `ref` в значениях
+  // свойств-связей, циклы, лимиты, миграция с поглощённых инструментов.
   mcp.registerPrompt(
     'etn.how_to_write_batch',
     {
       title: 'How to do a thought batch write via etn.thoughts.write',
       description:
-        'Step-by-step for `etn.thoughts.write`: local `ref`, `target_ref`, cycles, limits, migration from the absorbed tools.',
+        'Step-by-step for `etn.thoughts.write`: local `ref` in link property values, cycles, limits, migration from the absorbed tools.',
       argsSchema: {
         network_id: z.string().min(1),
       },

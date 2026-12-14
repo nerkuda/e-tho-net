@@ -849,6 +849,13 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
            VALUES (?, 'блокирует', 'заблокирован', 'Блокировка: A не даёт завершить B', 1, '2024', '2024', 'u')`,
         )
         .run(linkTypeId);
+      // Свойство-связь того же типа: обратное имя адресует ребро HOME → мысль
+      // (прежний `links[]` с `direction: parent`, задача b6c867d4).
+      createNetworkProperty(
+        ndb,
+        { name: 'блокирует', value_type: 'link', config: { link_type_id: linkTypeId } },
+        ctx.adminId,
+      );
       // NB: do not close — openNetworkDb caches the connection shared with the MCP server.
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -856,7 +863,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const created = await createThoughtViaWrite(handle.client, ctx.networkId, {
           title: 'Баг: фокус',
           type_id: thoughtTypeId,
-          link: { direction: 'parent', target_thought_id: ctx.homeId, type_id: linkTypeId },
+          properties: { 'заблокирован': ctx.homeId },
         });
         const { id } = created;
 
@@ -910,9 +917,15 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         assert.ok(pr.thought_types[thoughtTypeId]);
 
         // usage: catalogue is always present, empty when nothing references.
+        // С 0.17.2 (задача b6c867d4) ребро HOME → мысль поставлено значением
+        // свойства-связи, поэтому созданная мысль теперь имеет обратную ссылку
+        // (usage = HOME); пустой случай проверяем на отдельной мысли без рёбер.
+        const lonely = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Без ссылок',
+        });
         const u = await handle.client.callTool({
           name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: id },
+          arguments: { network_id: ctx.networkId, thought_id: lonely.id },
         });
         const ur = toolJson<{ total: number; thought_types: Record<string, unknown> }>(u);
         assert.equal(ur.total, 0);
@@ -2372,27 +2385,35 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.thoughts.upsert_bundle resolves thought.type and links[].type by name (O4)', async () => {
+  it('etn.thoughts.write resolves thought.type by name and writes a typed link property (O4)', async () => {
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
       const thoughtType = createThoughtType(ndb, { name: 'Грабли' }, ctx.adminId);
-      const linkType = createLinkType(
+      // Свойство-связь создаётся вместе со своим типом связи; его обратная
+      // сторона (`name_reverse`) адресует ребро HOME → мысль.
+      const linkProp = createNetworkProperty(
         ndb,
-        { name_forward: 'иллюстрирует', name_reverse: 'иллюстрируется' },
+        {
+          name: 'иллюстрирует',
+          value_type: 'link',
+          name_forward: 'иллюстрирует',
+          name_reverse: 'иллюстрируется',
+        },
         ctx.adminId,
       );
+      const linkTypeId = (linkProp.config as { link_type_id: string }).link_type_id;
       // NB: do not close — shared connection with the MCP server.
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        // Бандл через `etn.thoughts.write` (замена удалённого
-        // `etn.thoughts.upsert_bundle`); имена типов резолвит тот же домен.
+        // Запись через `etn.thoughts.write` (замена удалённого
+        // `etn.thoughts.upsert_bundle`); имя типа резолвит тот же домен.
         const bundled = await callWrite(handle.client, ctx.networkId, [
           {
             ref: 'bundle',
             thought: { title: 'Забыли про часовой пояс', type: 'грабли' },
-            links: [{ direction: 'parent', target_id: ctx.homeId, type: 'иллюстрирует' }],
+            properties: { 'иллюстрируется': ctx.homeId },
           },
         ]);
         const { id } = bundled.items[0]!;
@@ -2412,7 +2433,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         }>(neighbors);
         const home = list.find((n) => n.id === ctx.homeId);
         assert.ok(home, 'HOME must be a parent neighbour');
-        assert.equal(home.link_type_id, linkType.id);
+        assert.equal(home.link_type_id, linkTypeId);
       } finally {
         await handle.close();
       }
@@ -2475,7 +2496,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
               ref: 'dune',
               thought: { title: 'Дюна' },
               comment: { body_md: 'Роман Фрэнка Герберта.' },
-              links: [{ direction: 'parent', target_id: ctx.homeId }],
+              properties: { 'Родители': ctx.homeId },
               attachments: [{ kind: 'url', url: 'https://example.com/dune' }],
             },
           ]);
@@ -2483,7 +2504,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           assert.equal(result.thought_action, 'created');
           assert.equal(result.matched_on, null);
           assert.ok(result.comment !== undefined);
-          assert.equal(result.links?.length, 1);
+          assert.equal(result.properties?.['Родители']?.added?.length, 1);
           assert.equal(result.attachments?.length, 1);
 
           const count = openNetworkDb(ctx.dataDir, ctx.networkId)
@@ -2571,7 +2592,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
             ref: 'b',
             thought: { title },
             comment: { body_md: 'x' },
-            links: [{ direction: 'parent', target_id: ctx.homeId }],
+            properties: { 'Родители': ctx.homeId },
             attachments: [{ kind: 'url', url: 'https://example.com/x' }],
           },
         ];
@@ -2843,7 +2864,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
           title: 'TEST 82d13d13 владелец',
           type_id: child.id,
-          link: { direction: 'child', target_thought_id: peer.id, type_id: linkType.id },
+          // Типизированное ребро owner→peer — значением свойства-связи
+          // (снятый `links[]` с `type_id`, задача b6c867d4).
+          properties: { 'TEST 82d13d13 связано': peer.id },
         });
         await callWrite(handle.client, ctx.networkId, [
           { thought_id: owner.id, properties: { 'Заметка side': 'черновик' } },
@@ -3698,7 +3721,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     // Симптом: создание мысли типа с непустым link-дефолтом материализовало
     // рёбра (обе стороны привязки), но не публиковало `link.created` — ни
     // подписчики, ни журнал `changes.list` их не видели. Теперь путь создания
-    // мысли выровнен с `links[]`, set-записью свойств и `etn.properties.add`.
+    // мысли выровнен со свойством-связью, set-записью свойств и
+    // `etn.properties.add`.
     const ctx = await buildMcpContext();
     try {
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
@@ -3714,6 +3738,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         },
         ctx.adminId,
       );
+      const defaultLinkTypeId = (prop.config as { link_type_id: string }).link_type_id;
       // Обе стороны привязки: сторона источника (значение — цели) и сторона
       // назначения (значение — источники) создают рёбра разными ветками
       // createThought.
@@ -3749,24 +3774,29 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         setTypePropertyDefaultOverride(ndb, 'thought_type', sourceType.id, prop.id, [target.id], ctx.adminId);
         setTypePropertyDefaultOverride(ndb, 'thought_type', targetType.id, prop.id, [source.id], ctx.adminId);
 
-        const written = toolJson<{
-          items: Array<{ id: string; default_link_ids?: string[] }>;
-        }>(
-          await handle.client.callTool({
-            name: 'etn.thoughts.write',
-            arguments: {
-              network_id: ctx.networkId,
-              thoughts: [
-                { ref: 's', thought: { title: 'TEST 8655842b новая-источник', type_id: sourceType.id } },
-                { ref: 't', thought: { title: 'TEST 8655842b новая-назначение', type_id: targetType.id } },
-              ],
-            },
-          }),
+        const written = await handle.client.callTool({
+          name: 'etn.thoughts.write',
+          arguments: {
+            network_id: ctx.networkId,
+            thoughts: [
+              { ref: 's', thought: { title: 'TEST 8655842b новая-источник', type_id: sourceType.id } },
+              { ref: 't', thought: { title: 'TEST 8655842b новая-назначение', type_id: targetType.id } },
+            ],
+          },
+        });
+        assert.equal(written.isError, undefined, toolText(written));
+        const sourceEdgeIds = ndb
+          .prepare(
+            `SELECT id FROM links WHERE type_id = ? AND marked_for_deletion = 0
+              ORDER BY source_id, target_id`,
+          )
+          .all(defaultLinkTypeId) as Array<{ id: string }>;
+        assert.equal(
+          sourceEdgeIds.length,
+          2,
+          `two default edges must be materialized: ${JSON.stringify(sourceEdgeIds)}`,
         );
-        const sourceEdgeIds = written.items[0]?.default_link_ids ?? [];
-        const targetEdgeIds = written.items[1]?.default_link_ids ?? [];
-        assert.equal(sourceEdgeIds.length, 1, `source-side default edge: ${JSON.stringify(written.items[0])}`);
-        assert.equal(targetEdgeIds.length, 1, `target-side default edge: ${JSON.stringify(written.items[1])}`);
+        const defaultEdgeIds = sourceEdgeIds.map((row) => row.id);
 
         const body = toolJson<McpChangesListResult>(
           await callOp(handle.client, 'changes.list', { network_id: ctx.networkId, since_seq: 0 }),
@@ -3774,7 +3804,7 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const publishedIds = body.events
           .filter((e) => e.type === 'link.created')
           .map((e) => (e.data as { link?: { id?: string } }).link?.id);
-        for (const linkId of [...sourceEdgeIds, ...targetEdgeIds]) {
+        for (const linkId of defaultEdgeIds) {
           assert.ok(
             publishedIds.includes(linkId),
             `link.created must be published for the default edge ${linkId}: ${publishedIds.join(',')}`,

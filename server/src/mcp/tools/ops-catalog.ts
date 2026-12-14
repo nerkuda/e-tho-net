@@ -789,7 +789,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'links.delete',
     tool: 'etn.links.delete',
     group: 'links',
-    when: 'delete one edge (or its whole live duplicate triple) by `link_id` with smart deletion by layers: the address names one edge, and if the same triple is alive in several layers, the duplicate is removed as a whole; the bulk ops `unlink_parents`/`unlink_children` remove edges of a named thought PAIR (structural ones included) and cannot address one specific edge',
+    when: 'delete one edge (or its whole live duplicate triple) by `link_id` with smart deletion by layers: the address names one edge, and if the same triple is alive in several layers, the duplicate is removed as a whole; this action addresses exactly ONE edge id — a thought-pair edge is removed by clearing the link property value (`properties_remove`)',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'link_id', required: true, desc: 'link id' },
@@ -2536,7 +2536,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
     // `etn.guide { topic: "how_to_write_batch" }` падал VALIDATION_ERROR. Текст
     // общий с одноимённым промптом (`how-to.ts`), чтобы не расходились.
     topic: 'how_to_write_batch',
-    when: 'step-by-step batch write instruction for `etn.thoughts.write`: sections, `ref`/`target_ref`, `on_duplicate`, limits, migration from the absorbed tools',
+    when: 'step-by-step batch write instruction for `etn.thoughts.write`: sections, `ref` in link property values, ADD/`properties_remove`/`properties_replace`, `on_duplicate`, limits, migration from the absorbed tools',
     body_md: writeBatchHowToText('<network_id>'),
   },
   {

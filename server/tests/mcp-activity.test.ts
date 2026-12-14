@@ -170,12 +170,12 @@ describe(
             ref: 'b',
             thought: { title, type_id: typeId },
             comment: { body_md: `Комментарий к ${title}.` },
-            links: [{ direction: 'parent', target_id: ctx.homeId }],
+            properties: { Родители: ctx.homeId },
             attachments: [{ kind: 'url', url: 'https://example.com/dune' }],
           });
 
           const created = await callWrite(handle.client, ctx.networkId, [
-            { ...bundleItem('Дюна'), properties: { статус: 'прочитано' } },
+            { ...bundleItem('Дюна'), properties: { Родители: ctx.homeId, статус: 'прочитано' } },
           ]);
           const result = created.items[0]!;
           assert.equal(result.thought_action, 'created');
@@ -193,7 +193,7 @@ describe(
           assert.ok(result.comment !== undefined);
           const commentRows = rowsOf(ctx, 'comment', result.comment.id);
           assert.deepEqual(commentRows.map((r) => r.action), ['created']);
-          const linkId = result.links?.[0]?.id;
+          const linkId = result.properties?.['Родители']?.added?.[0]?.link_id;
           assert.ok(linkId !== undefined);
           assert.deepEqual(
             rowsOf(ctx, 'link', linkId).map((r) => r.action),

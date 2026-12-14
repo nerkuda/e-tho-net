@@ -380,13 +380,6 @@ export interface WriteThoughtFixture {
     use_time?: boolean;
   }>;
   properties?: Record<string, unknown>;
-  links?: Array<{
-    direction: 'parent' | 'child';
-    target_id?: string;
-    target_ref?: string;
-    type_id?: string | null;
-    type?: string;
-  }>;
   attachments?: Array<{
     kind: string;
     url?: string | null;
@@ -408,7 +401,15 @@ export interface WriteItemResult {
   warnings: unknown[];
   comment?: { id: string; version: number; action: 'created' | 'updated' };
   chronicle?: Array<{ id: string; version: number }>;
-  properties?: Record<string, { id: string }>;
+  properties?: Record<
+    string,
+    {
+      id: string | null;
+      targets?: string[];
+      added?: Array<{ target_id: string; link_id: string; created: boolean; restored: boolean }>;
+      removed?: Array<{ target_id: string; link_id: string; action: string }>;
+    }
+  >;
   links?: Array<{ id: string; version: number }>;
   attachments?: Array<{ id: string }>;
 }
@@ -435,7 +436,12 @@ export async function callWrite(
   return toolJson<WriteToolResult>(result);
 }
 
-/** Замена удалённого `etn.thoughts.create`: одна мысль через батч. */
+/** Замена удалённого `etn.thoughts.create`: одна мысль через батч.
+ *
+ *  `link` ставит структурную связь значением свойства-связи (снятый в 0.17.2
+ *  параметр `links[]`, задача b6c867d4): `parent` — «Родители» (цель становится
+ *  родителем созданной мысли), `child` — «Потомки» (цель становится потомком).
+ */
 export async function createThoughtViaWrite(
   client: Client,
   networkId: string,
@@ -445,11 +451,22 @@ export async function createThoughtViaWrite(
     type_id?: string | null;
     type?: string;
     active?: boolean;
-    link?: { direction: 'parent' | 'child'; target_thought_id: string; type_id?: string | null; type?: string };
+    link?: { direction: 'parent' | 'child'; target_thought_id: string };
     properties?: Record<string, unknown>;
     comment?: { body_md: string };
   },
 ): Promise<{ id: string; version: number }> {
+  const linkProperties =
+    args.link === undefined
+      ? {}
+      : {
+          [args.link.direction === 'parent' ? 'Родители' : 'Потомки']:
+            args.link.target_thought_id,
+        };
+  const properties =
+    args.properties === undefined && args.link === undefined
+      ? undefined
+      : { ...(args.properties ?? {}), ...linkProperties };
   const result = await callWrite(client, networkId, [
     {
       ref: 'created',
@@ -461,19 +478,7 @@ export async function createThoughtViaWrite(
         ...(args.active === undefined ? {} : { active: args.active }),
       },
       ...(args.comment === undefined ? {} : { comment: { body_md: args.comment.body_md } }),
-      ...(args.properties === undefined ? {} : { properties: args.properties }),
-      ...(args.link === undefined
-        ? {}
-        : {
-            links: [
-              {
-                direction: args.link.direction,
-                target_id: args.link.target_thought_id,
-                ...(args.link.type_id === undefined ? {} : { type_id: args.link.type_id }),
-                ...(args.link.type === undefined ? {} : { type: args.link.type }),
-              },
-            ],
-          }),
+      ...(properties === undefined ? {} : { properties }),
     },
   ]);
   return { id: result.items[0]!.id, version: result.items[0]!.version };

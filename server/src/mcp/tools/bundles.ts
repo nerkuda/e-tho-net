@@ -25,7 +25,7 @@ import {
   resolveRuntimeLayer,
   runWriteTool,
 } from '../context.js';
-import { NetworkId, TYPE_ID_TYPE_CONFLICT, LinkDirection } from './shared.js';
+import { NetworkId, TYPE_ID_TYPE_CONFLICT } from './shared.js';
 
 export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
   // Все вложенные объекты батча — `.strict()` (ошибка 8b76e94e): неизвестный
@@ -77,30 +77,6 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
       use_time: z.boolean().optional(),
     })
     .strict();
-  const WriteLinkSpecSchema = z
-    .object({
-      direction: LinkDirection,
-      target_id: z.string().min(1).optional(),
-      target_ref: z.string().min(1).optional(),
-      type_id: z.string().min(1).nullable().optional(),
-      type: z.string().min(1).optional(),
-      properties: z.record(z.string(), PropertyValueSchema).optional(),
-      comment: z
-        .object({
-          title: z.string().nullable().optional(),
-          // Пустое тело допустимо — как у комментария мысли (ошибка 00f1d0e6).
-          body_md: z.string(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict()
-    .refine((v) => v.type_id === undefined || v.type === undefined, {
-      message: TYPE_ID_TYPE_CONFLICT,
-    })
-    .refine((v) => (v.target_id !== undefined) !== (v.target_ref !== undefined), {
-      message: 'each links[] entry must set exactly one of target_id or target_ref',
-    });
   const WriteAttachmentSpecSchema = z
     .object({
       kind: z.enum(ATTACHMENT_KINDS),
@@ -147,7 +123,6 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
       // остальной набор». Пустой массив remove — no-op, replace — очистка набора.
       properties_remove: z.record(z.string(), z.array(z.string().min(1))).optional(),
       properties_replace: z.record(z.string(), PropertyValueSchema).optional(),
-      links: z.array(WriteLinkSpecSchema).optional(),
       attachments: z.array(WriteAttachmentSpecSchema).optional(),
     })
     .strict()
@@ -195,7 +170,7 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
       }
     })
     // Если задано `thought` (новая мысль, XOR гарантирован выше), нужен
-    // `ref` для возможных `target_ref` в других элементах батча. Место `ref` —
+    // `ref` для значений свойств-связей в других элементах батча. Место `ref` —
     // УРОВЕНЬ ЭЛЕМЕНТА `thoughts[]`, рядом с `thought`: внутри блока `thought`
     // такого поля нет (`.strict()` выше отвергает его — ошибка f87ca85d:
     // описание читалось как «ref внутри thought», и вызовы падали). Подсказку
@@ -216,8 +191,10 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
   const LocalRefsSchema = z.record(z.string().min(1), z.string().uuid()).optional();
   // `.strict()` (ошибка ea4581c5): ключ верхнего уровня вне контракта обязан
   // отвергаться `VALIDATION_ERROR` с полем, а не молча отбрасываться. До этого
-  // `links: [...]` на верхнем уровне (вместо `thoughts[].links`) давал тихий
-  // успех без создания связи — агент терял запись без сигнала.
+  // параметр, положенный не на свой уровень (например, `title` в корне вызова
+  // вместо `thoughts[]`), давал тихий успех — агент терял запись без сигнала.
+  // Тот же отказ получает `links` (снят с инструмента в 0.17.2, задача
+  // b6c867d4): связь ставится значением свойства-связи.
   const WriteSchema = z
     .object({
       network_id: NetworkId,
@@ -233,7 +210,7 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'Writes 1–' +
         MCP_MAX_THOUGHTS_PER_WRITE +
         ' related units of knowledge in one transaction: thoughts, permanent and chronological ' +
-        'comments, properties, links, attachments. `thought_id` XOR `thought`: a new thought goes ' +
+        'comments, properties, attachments. `thought_id` XOR `thought`: a new thought goes ' +
         'in the `thought` block; the local `ref` lives at the `thoughts[]` item level, next to ' +
         '`thought`: `{ "ref": "a", "thought": { "title": "…" } }`; `ref` INSIDE `thought` — ' +
         '`VALIDATION_ERROR`; ' +
@@ -250,7 +227,7 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'set, use `etn.properties.add` (idempotent). Removal/replacement are explicit blocks: ' +
         '`properties_remove` (key → target ids) and `properties_replace` (key → value; `[]` clears). ' +
         'A target in both `properties` and `properties_remove` of one key is `VALIDATION_ERROR` ' +
-        '(`details.target_id`); the two SET blocks of one key are exclusive; `properties` with ' +
+        '(`details.target_id`); the two explicit blocks of one key are exclusive; `properties` with ' +
         '`properties_replace` adds those targets and replaces the rest. A `properties_replace` target ' +
         'whose edge is in the basket is rejected with `reason: target-in-basket` (replace does not ' +
         'restore; ADD does, reporting `restored: true`). The echo carries `targets`, `added[]` ' +
@@ -258,8 +235,7 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         '(`{ target_id, link_id, action }`); `link.created` on `created || restored`. ' +
         'The `config.options` list is a recommendation, not a restriction: a value outside the list ' +
         'is accepted. ' +
-        '`links[]` is a technical address for an edge\'s own comment/properties (`target_id` XOR ' +
-        '`target_ref`), not the way to link thoughts. For a link property the key is the property name ' +
+        'For a link property the key is the property name ' +
         'shown on the card. A symmetric property needs no side — a live mirror edge is a no-op; ' +
         'a name collision of different properties is a `VALIDATION_ERROR` with ' +
         '`details.field: "side"`. ' +
@@ -299,7 +275,6 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
             ...(item.properties_replace === undefined
               ? {}
               : { properties_replace: item.properties_replace }),
-            ...(item.links === undefined ? {} : { links: item.links }),
             ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
           })),
         };
@@ -312,13 +287,29 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
 
         // ONE audit row for the whole batch (per task spec) — половина WriteFx
         // главного потока: пишет фасад по факту коммита.
+        //
+        // `link_count` — рёбра, фактически созданные/поднятые батчем. С 0.17.2
+        // (задача b6c867d4) связи ставятся значениями свойств-связей, и
+        // доменный счётчик (внутренний `links[]`-путь, снятый с MCP) всегда 0;
+        // фасад считает по `properties[*].added[]` — иначе аудит терял бы
+        // созданные связи (канон `068a4bca`: `created || restored`).
+        const propertyLinkCount = result.items.reduce(
+          (total, item) =>
+            total +
+            Object.values(item.properties ?? {}).reduce(
+              (count, value) =>
+                count + (value.added ?? []).filter((edge) => edge.created || edge.restored).length,
+              0,
+            ),
+          0,
+        );
         fx.audit?.({
           action: 'etn.thoughts.write',
           targetType: 'network',
           targetId: args.network_id,
           details: {
             thought_count: result.thought_count,
-            link_count: result.link_count,
+            link_count: result.link_count + propertyLinkCount,
             item_count: result.items.length,
           },
         });

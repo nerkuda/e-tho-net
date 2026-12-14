@@ -24,7 +24,6 @@ import {
 import { MCP_TOOL_ANNOTATIONS } from '@etn/shared';
 import { runThoughtsBatch } from '../../domain/heavy-write.js';
 import { resolveThoughtTypeIdByName } from '../../domain/thought-type-service.js';
-import { resolveLinkTypeIdByName } from '../../domain/link-type-service.js';
 import {
   mcpWriteFx,
   openMemberNetwork,
@@ -39,8 +38,11 @@ export function registerThoughtsWriteTools(mcp: McpServer, rt: McpRuntime): void
    * объект подмножества `ThoughtBatchArgs`, пригодный для вызова
    * доменного/роутного кода. Используется в фасаде и тестах.
    *
-   * XOR-пары (`type`/`type_id`, `link_type`/`link_type_id`) уже отсечены
-   * схемой Zod — здесь только нормализация резолва имён в id.
+   * MCP-инструмент несёт только общие операции над мыслью (`set_type`,
+   * `clear_type`, `set_active`, `set_inactive`, `trash`): семейство `link_*`
+   * снято в 0.17.2 (задача b6c867d4) — направление связи агент не выбирает.
+   * XOR-пара `type`/`type_id` уже отсечена схемой Zod — здесь только
+   * нормализация резолва имени в id.
    */
   function normalizeBulkUpdateArgs(
     ndb: NetworkDb,
@@ -48,58 +50,33 @@ export function registerThoughtsWriteTools(mcp: McpServer, rt: McpRuntime): void
     args: {
       type?: string;
       type_id?: string | null;
-      parent_ids?: string[];
-      child_ids?: string[];
-      link_type?: string;
-      link_type_id?: string | null;
     },
   ): {
     type_id: string | null | undefined;
-    parent_ids: string[] | undefined;
-    child_ids: string[] | undefined;
-    link_type_id: string | null | undefined;
   } {
     const out: {
       type_id: string | null | undefined;
-      parent_ids: string[] | undefined;
-      child_ids: string[] | undefined;
-      link_type_id: string | null | undefined;
     } = {
       type_id: undefined,
-      parent_ids: undefined,
-      child_ids: undefined,
-      link_type_id: undefined,
     };
     if (op === 'set_type') {
       out.type_id =
         args.type === undefined ? args.type_id : resolveThoughtTypeIdByName(ndb, args.type);
     }
-    if (op === 'link_parents' || op === 'set_only_parents' || op === 'unlink_parents') {
-      out.parent_ids = args.parent_ids;
-    }
-    if (op === 'link_children' || op === 'unlink_children') {
-      out.child_ids = args.child_ids;
-    }
-    if (op === 'link_parents' || op === 'link_children' || op === 'set_only_parents') {
-      out.link_type_id =
-        args.link_type === undefined
-          ? args.link_type_id
-          : resolveLinkTypeIdByName(ndb, args.link_type);
-    }
     return out;
   }
 
   // Аргументы массовых операций: минимальный, жёсткий контракт.
-  // Запрещаем смешение `type`/`type_id`, `link_type`/`link_type_id` —
-  // схемой `.refine()` (задача 77351f03).
+  // Смешение `type`/`type_id` отвергается схемой `.refine()` (задача 77351f03);
+  // `link_*` и их параметры сняты с MCP в 0.17.2 (задача b6c867d4).
   mcp.registerTool(
     'etn.thoughts.bulk_update',
     {
       title: 'Bulk thought operations',
       description:
         'Bulk operations (one write budget for the WHOLE call): `op` ∈ {`set_type`,`clear_type`,' +
-        '`set_active`,`set_inactive`,`trash`,`link_parents`,`link_children`,`set_only_parents`,' +
-        '`unlink_parents`,`unlink_children`}. Returns `{ affected, failures[] }`. No `purge`/`delete`. ' +
+        '`set_active`,`set_inactive`,`trash`}. `args` carries only `type` XOR `type_id` (for ' +
+        '`set_type`). Returns `{ affected, failures[] }`. No `purge`/`delete`. ' +
         'Unknown keys (including op parameters placed at the root instead of in `args`) are rejected with ' +
         '`VALIDATION_ERROR` (`details.fields`) rather than ignored.',
       inputSchema: ThoughtsBulkUpdate.schema,

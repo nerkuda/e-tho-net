@@ -29,8 +29,11 @@
  *
  * Поверхности — ровно те, что видит агент: `tools/list` (описания и
  * `inputSchema`), промпты через wire-вызов `prompts/get`, реестр `etn.guide`
- * и каждая его тема. Сторож поднимает реальную MCP-сессию поверх
- * production-фабрики. Пропускается без нативного биндинга `better-sqlite3`.
+ * и каждая его тема, а также MCP-ресурсы: `resources/list` и
+ * `resources/templates/list` (имена и описания) плюс чтение ресурсов
+ * (`resources/read`, включая `etn://networks/{id}`). Сторож поднимает
+ * реальную MCP-сессию поверх production-фабрики. Пропускается без нативного
+ * биндинга `better-sqlite3`.
  */
 
 import assert from 'node:assert/strict';
@@ -338,6 +341,48 @@ async function agentSurfaces(ctx: McpTestContext): Promise<AgentText[]> {
     }
     texts.push(...(await promptTexts(handle.client, ctx.networkId, ctx.homeId)));
 
+    // Ресурсы — такие же агентские поверхности, как инструменты: имя и
+    // описание из `resources/list`, описания шаблонов и прочитанное
+    // содержимое (JSON/Markdown). Статический `etn://networks` и мета сети
+    // читаются всегда — их форма фиксирована; шаблонные ресурсы мыслей
+    // зависят от тестовых данных и в закон о текстах не входят.
+    const { resources } = await handle.client.listResources();
+    for (const resource of resources) {
+      texts.push({ source: `resources/list ${resource.uri}.name`, text: resource.name });
+      texts.push({
+        source: `resources/list ${resource.uri}.description`,
+        text: resource.description ?? '',
+      });
+      const read = await handle.client.readResource({ uri: resource.uri });
+      for (const content of read.contents) {
+        if ('text' in content && typeof content.text === 'string') {
+          texts.push({ source: `resources/read ${resource.uri}`, text: content.text });
+        }
+      }
+    }
+    const { resourceTemplates } = await handle.client.listResourceTemplates();
+    for (const template of resourceTemplates) {
+      texts.push({
+        source: `resources/templates/list ${template.uriTemplate}.name`,
+        text: template.name,
+      });
+      texts.push({
+        source: `resources/templates/list ${template.uriTemplate}.description`,
+        text: template.description ?? '',
+      });
+    }
+    const networkMeta = await handle.client.readResource({
+      uri: `etn://networks/${ctx.networkId}`,
+    });
+    for (const content of networkMeta.contents) {
+      if ('text' in content && typeof content.text === 'string') {
+        texts.push({
+          source: `resources/read etn://networks/{network_id}`,
+          text: content.text,
+        });
+      }
+    }
+
     const registry = await handle.client.callTool({ name: 'etn.guide', arguments: {} });
     texts.push({ source: 'etn.guide registry', text: toolText(registry) });
     // Линия включения по данным: пустой список тем сделал бы обход вакуумным
@@ -365,7 +410,7 @@ function toolSurface(surfaces: readonly AgentText[], name: string): string {
 }
 
 describe('guard: MCP учит связи свойством, а не направлением (16e012ef)', { skip: !nativeAvailable() }, () => {
-  it('tools/list, промпты и все темы etn.guide не подают технические поля как способ связи', async () => {
+  it('tools/list, промпты, ресурсы и все темы etn.guide не подают технические поля как способ связи', async () => {
     const ctx = await buildMcpContext();
     try {
       const surfaces = await agentSurfaces(ctx);
@@ -377,6 +422,21 @@ describe('guard: MCP учит связи свойством, а не напра�
         violations,
         [],
         `технические поля/переведённые имена поданы как способ связи:\n${violations.join('\n')}`,
+      );
+
+      // 0.17.2 (задача b6c867d4, требование 8cc693c7): `links[]` и `target_ref`
+      // сняты с `etn.thoughts.write` — на агентских поверхностях их нет ни в
+      // каком виде, даже «техническим адресом». Связь ставится значением
+      // свойства-связи; постоянный комментарий ребра — `etn.properties.add`.
+      const removedForms = surfaces.filter((surface) =>
+        /links\[\]|\btarget_ref\b/u.test(surface.text),
+      );
+      assert.deepEqual(
+        removedForms.map((surface) => surface.source),
+        [],
+        `снятые формы записи связи вернулись на агентские поверхности: ${removedForms
+          .map((surface) => surface.source)
+          .join(', ')}`,
       );
     } finally {
       await closeMcpContext(ctx);
@@ -394,6 +454,27 @@ describe('guard: MCP учит связи свойством, а не напра�
       const add = toolSurface(surfaces, 'etn.properties.add');
       for (const phrase of ['technical address', 'both sides', 'mirror property']) {
         assert.ok(add.includes(phrase), `etn.properties.add: нет канона «${phrase}»;\n${add}`);
+      }
+
+      // 0.17.2 (задача b6c867d4, требование b7372604): `etn.thoughts.bulk_update`
+      // несёт только общие операции над мыслью. Массовая перецепка (`link_*`,
+      // `parent_ids`/`child_ids`) — REST `POST /thoughts/batch` и панель
+      // «Структуры», не агентский путь через MCP: описание не должно её
+      // обещать.
+      const bulk = toolSurface(surfaces, 'etn.thoughts.bulk_update');
+      for (const removed of [
+        'link_parents',
+        'link_children',
+        'set_only_parents',
+        'unlink_parents',
+        'unlink_children',
+        'parent_ids',
+        'child_ids',
+      ]) {
+        assert.ok(
+          !bulk.includes(removed),
+          `etn.thoughts.bulk_update: снятая операция/параметр «${removed}» вернулись;\n${bulk}`,
+        );
       }
 
       // Ключи структурных свойств — имена сети, как на карточке (DoD п.1).
@@ -424,8 +505,10 @@ describe('guard: MCP учит связи свойством, а не напра�
       );
 
       // Шаблон how-to (промпт и тема гайда — один текст) не показывает связь
-      // двух мыслей через `links[]` с `type`; технический адрес `target_ref`
-      // как единственная оставшаяся роль поля назван.
+      // двух мыслей через `links[]` с `type` и не выдаёт снятый технический
+      // адрес `target_ref` за путь: связь ставится значением свойства, а
+      // набор целей правят явными блоками `properties_remove` /
+      // `properties_replace` (ADD-семантика, задача b6c867d4).
       const howToPrompt = surfaces.find((s) => s.source === 'prompt etn.how_to_write_batch');
       assert.ok(howToPrompt !== undefined, 'промпт etn.how_to_write_batch отсутствует');
       const howToTopic = surfaces.find((s) => s.source === 'etn.guide how_to_write_batch');
@@ -440,8 +523,21 @@ describe('guard: MCP учит связи свойством, а не напра�
           !/"links"\s*:/u.test(fenced[0]),
           `how-to ${label}: шаблон снова показывает связь через links[]:\n${fenced[0]}`,
         );
-        assert.ok(text.includes('target_ref'), `how-to ${label}: потерян технический адрес target_ref`);
-        assert.ok(text.includes('mirror property'), `how-to ${label}: потерян канон зеркала`);
+        assert.ok(
+          !text.includes('target_ref'),
+          `how-to ${label}: снятый технический адрес target_ref вернулся`,
+        );
+        assert.ok(
+          !text.includes('links[]'),
+          `how-to ${label}: снятое поле links[] вернулось`,
+        );
+        assert.ok(
+          text.includes('is ADD for a link property'),
+          `how-to ${label}: потеряна ADD-семантика свойства-связи`,
+        );
+        for (const phrase of ['properties_remove', 'properties_replace', 'mirror property']) {
+          assert.ok(text.includes(phrase), `how-to ${label}: потерян канон «${phrase}»`);
+        }
       }
     } finally {
       await closeMcpContext(ctx);

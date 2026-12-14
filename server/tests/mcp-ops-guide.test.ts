@@ -131,7 +131,13 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
           arguments: { topic: 'how_to_write_batch' },
         });
         assert.equal(writeTopic.isError, undefined, toolText(writeTopic));
-        assert.match(toolText(writeTopic), /target_ref/);
+        // 0.17.2 (задача b6c867d4): `links[]` и `target_ref` сняты — тема
+        // обязана учить записи связи значением свойства, а не техническим
+        // адресом ребра.
+        assert.doesNotMatch(toolText(writeTopic), /target_ref/);
+        assert.doesNotMatch(toolText(writeTopic), /links\[\]/);
+        assert.match(toolText(writeTopic), /properties_remove/);
+        assert.match(toolText(writeTopic), /properties_replace/);
         assert.match(toolText(writeTopic), /on_duplicate/);
         assert.match(toolText(writeTopic), /MCP_MAX_THOUGHTS_PER_WRITE/);
 

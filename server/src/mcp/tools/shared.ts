@@ -24,7 +24,6 @@ type MentionsScanArgs = z.infer<typeof ThoughtsMentionsScan.schema>;
 export {
   ExpectedVersion,
   LayerId,
-  LinkDirection,
   LinkFilter,
   LinkId,
   NetworkId,

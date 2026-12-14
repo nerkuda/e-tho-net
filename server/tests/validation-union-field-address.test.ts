@@ -182,10 +182,13 @@ describe('адрес отказа union-поля: полный путь в detai
     }
   });
 
-  it('etn.thoughts.write: properties ребра links[] — путь включает links.0', async () => {
+  it('etn.thoughts.write: снятый links[] отвергается, details.fields называет поле (0.17.2)', async () => {
     const ctx = await buildMcpContext();
     const handle = await connectMcpClient(ctx, ctx.adminKey);
     try {
+      // Задача b6c867d4: поле `links[]` снято с инструмента — связь ставится
+      // значением свойства-связи. Строгая схема обязана назвать его в
+      // машинном `details.fields` (не `field`: адреса у неизвестного ключа нет).
       const res = await handle.client.callTool({
         name: 'etn.thoughts.write',
         arguments: {
@@ -203,9 +206,8 @@ describe('адрес отказа union-поля: полный путь в detai
       });
       assert.equal(res.isError, true);
       const rejection = mcpRejection(toolText(res));
-      assert.deepEqual(rejection.details, {
-        field: 'thoughts.0.links.0.properties.Родство',
-      });
+      assert.deepEqual(rejection.details?.['fields'], ['links']);
+      assert.equal(rejection.details?.['field'], undefined);
     } finally {
       await handle.close();
       await closeMcpContext(ctx);

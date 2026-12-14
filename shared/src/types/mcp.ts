@@ -195,8 +195,8 @@ export const MCP_PROMPT_NAMES = [
   'etn.how_to_merge_partial',
   'etn.how_to_purge',
   // `etn.how_to_write_batch` (задача 053751b5 / 0.7.2) — пошаговая инструкция
-  // для `etn.thoughts.write`: локальные `ref`/`target_ref`, циклы, лимиты,
-  // миграция с поглощённых инструментов.
+  // для `etn.thoughts.write`: локальные `ref` в значениях свойств-связей,
+  // циклы, лимиты, миграция с поглощённых инструментов.
   'etn.how_to_write_batch',
 ] as const;
 export type McpPromptName = (typeof MCP_PROMPT_NAMES)[number];
@@ -576,15 +576,15 @@ export interface McpThoughtWriteChronicleItem {
   use_time?: boolean;
 }
 
-/** Одна вложенная единица знания на связи внутри батча:
- *  свойства и (опционально) постоянный комментарий. */
+/** Внутренний контракт домена: одна вложенная единица знания на связи внутри
+ *  батча — свойства и (опционально) постоянный комментарий. MCP-схема
+ *  `etn.thoughts.write` поле не принимает; агентский путь связи — значение
+ *  свойства-связи в `properties`. */
 export interface McpThoughtWriteLinkSpec {
   /**
    * Technical role of `target_*` for the item thought (created or existing):
    * "parent" — the target becomes its parent; "child" — the target becomes
-   * its child. `links[]` is a technical address for an edge's own
-   * comment/properties, not the way to link thoughts: a link is set by
-   * filling the suitable property of the thought.
+   * its child.
    */
   direction: 'parent' | 'child';
   /** Exactly one of `target_id` (existing thought) or `target_ref` (a ref
@@ -620,8 +620,8 @@ export interface McpThoughtWriteAttachmentSpec {
 /** Один элемент `thoughts[]` батча `etn.thoughts.write`. */
 export interface McpThoughtWriteItem {
   /** Local name within the batch — must be unique across `thoughts[]`.
-   *  Used by `links[].target_ref` to address this thought from another
-   *  batch item. Required iff `thought` is provided. */
+   *  Used by link property values of this batch (and `local_refs`) to
+   *  address this thought from another item. Required iff `thought` is provided. */
   ref?: string;
   /** Exactly one of `thought_id` (existing thought to patch in-place) or
    *  `thought` (new-or-matched thought resolved via `find_duplicates` +
@@ -690,9 +690,10 @@ export interface McpThoughtWriteItem {
    *  в корзине, отвергается `VALIDATION_ERROR` с `reason: target-in-basket`
    *  (replace корзину не восстанавливает и не удаляет). */
   properties_replace?: Record<string, PropertyValueValue>;
-  /** Links attached to this thought, addressed by `target_id` (existing) or
-   *  `target_ref` (a ref inside this batch). Cycles via `target_ref` are
-   *  allowed: the batch creates all thoughts first, then attaches links. */
+  /** Internal domain contract (the MCP schema does NOT accept this field):
+   *  links attached to this thought, addressed by `target_id` (existing) or
+   *  a ref inside this batch. The agent-facing way to link thoughts is a link
+   *  property value in `properties`. */
   links?: McpThoughtWriteLinkSpec[];
   /** Attachments added to the thought. */
   attachments?: McpThoughtWriteAttachmentSpec[];
@@ -701,8 +702,8 @@ export interface McpThoughtWriteItem {
 /** Parameters of `etn.thoughts.write`. */
 export interface McpThoughtWriteParams {
   network_id: string;
-  /** Additional locally-declared refs that may be used as `links[].target_ref`
-   *  in this batch but are not attached to any `thoughts[]` item — typically
+  /** Additional locally-declared refs that may be used in link property
+   *  values of this batch but are not attached to any `thoughts[]` item — typically
    *  an alias for an existing thought (e.g. `{ home_ref: "<HOME uuid>" }`).
    *  Keys must not collide with `thoughts[].ref`. Values must be valid UUIDs
    *  of existing thoughts in the network. */
@@ -775,7 +776,8 @@ export interface McpThoughtWriteItemResult {
       removed?: McpThoughtWriteLinkRemoved[];
     }
   >;
-  /** Link results: id + (if any) attached properties/comments. */
+  /** Link results of the internal domain `links` path (the MCP tool does not
+   *  accept `links`): id + (if any) attached properties/comments. */
   links?: Array<{
     id: string;
     version: number;
@@ -787,10 +789,10 @@ export interface McpThoughtWriteItemResult {
   attachments?: Array<{ id: string }>;
   /**
    * Id рёбер, материализованных применением link-дефолтов типа при создании
-   * мысли (ошибка 8655842b). Не путать с `links` (явные `links[]` запроса) и
-   * с `properties[*].added[]` (запись свойства-связи). По ним публикуется
-   * `link.created` — иначе создание мысли с непустым link-дефолтом ставило
-   * рёбра «молча». Пусто/не задано — дефолтов-связей не было.
+   * мысли (ошибка 8655842b). Не путать с `properties[*].added[]` (запись
+   * свойства-связи). По ним публикуется `link.created` — иначе создание мысли
+   * с непустым link-дефолтом ставило рёбра «молча». Пусто/не задано —
+   * дефолтов-связей не было.
    */
   default_link_ids?: string[];
   /**

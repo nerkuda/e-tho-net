@@ -3,15 +3,18 @@
  *
  * `POST /thoughts/batch` (03-server-api.md §6.6) и `etn.thoughts.bulk_update`
  * — фасады над одной доменной функцией `applyBulkThoughtOp`
- * (`thought-bulk-service.ts`, ADR 162d8e7a). Тест прогоняет каждую из десяти
- * общих операций через обе точки входа на одинаково устроенных «близнецах» в
- * одной сети и сверяет:
+ * (`thought-bulk-service.ts`, ADR 162d8e7a). С 0.17.2 (требование b7372604,
+ * задача b6c867d4) MCP несёт только общие операции над мыслью — `set_type`,
+ * `clear_type`, `set_active`, `set_inactive`, `trash`; семейство `link_*`
+ * осталось в REST и панели «Структуры». Тест прогоняет общие операции через
+ * обе точки входа на одинаково устроенных «близнецах» в одной сети и сверяет:
  *
  *   * результат — `affected` и `failures`;
  *   * журнал — добавленные операцией строки `activity_log`
  *     (`action`, `entity_type`, `entity_title` с нормализованными id);
+ *   * `link_*` выполняются в REST и отвергаются схемой MCP;
  *   * починку ошибки e8959ae7 — в журнале удаления связи `type_id` реальный
- *     (из снимка связи, а не `null`), независимо от точки входа.
+ *     (из снимка связи, а не `null`).
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -152,7 +155,7 @@ describe(
   'групповые операции: паритет REST /thoughts/batch и MCP etn.thoughts.bulk_update',
   nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
   () => {
-    it('все десять общих операций дают одинаковый результат и журнал; удаления несут реальный type_id (e8959ae7)', async () => {
+    it('пять общих операций дают одинаковый результат и журнал; link_* — только REST (b7372604)', async () => {
       const restCtx = await buildRestContext();
       const overrides = {
         dataDir: restCtx.dataDir,
@@ -225,12 +228,6 @@ describe(
           { op: 'set_active', restIds: [rB], mcpIds: [mB] },
           { op: 'set_inactive', restIds: [rB], mcpIds: [mB] },
           { op: 'trash', restIds: [rC], mcpIds: [mC] },
-          // Типизированная связь — для проверки type_id в журнале удаления.
-          { op: 'link_parents', restIds: [rA], mcpIds: [mA], restArgs: { parent_ids: [rP1], link_type_id: linkTypeId }, mcpArgs: { parent_ids: [mP1], link_type_id: linkTypeId } },
-          { op: 'link_children', restIds: [rP1], mcpIds: [mP1], restArgs: { child_ids: [rC2] }, mcpArgs: { child_ids: [mC2] } },
-          { op: 'set_only_parents', restIds: [rA], mcpIds: [mA], restArgs: { parent_ids: [rP2] }, mcpArgs: { parent_ids: [mP2] } },
-          { op: 'unlink_parents', restIds: [rA], mcpIds: [mA], restArgs: { parent_ids: [rP2] }, mcpArgs: { parent_ids: [mP2] } },
-          { op: 'unlink_children', restIds: [rP1], mcpIds: [mP1], restArgs: { child_ids: [rC2] }, mcpArgs: { child_ids: [mC2] } },
           // Паритет failures: один несуществующий id в батче.
           { op: 'set_inactive', restIds: [rB, ghost], mcpIds: [mB, ghost] },
         ];
@@ -257,18 +254,45 @@ describe(
           );
         }
 
+        // Массовая перецепка — только REST (требование b7372604): MCP-схема
+        // отвергает снятые `link_*`, доменная операция в REST работает.
+        for (const op of [
+          'link_parents',
+          'link_children',
+          'set_only_parents',
+          'unlink_parents',
+          'unlink_children',
+        ]) {
+          const rejected = await handle!.client.callTool({
+            name: 'etn.thoughts.bulk_update',
+            arguments: { network_id: restCtx.networkId, ids: [mA], op },
+          });
+          assert.equal(rejected.isError, true, `MCP ${op} must be rejected`);
+          assert.match(toolText(rejected), /VALIDATION_ERROR/, `MCP ${op}`);
+        }
+
+        const restLinks: Array<{ op: string; ids: string[]; args: Record<string, unknown> }> = [
+          { op: 'link_parents', ids: [rA], args: { parent_ids: [rP1], link_type_id: linkTypeId } },
+          { op: 'link_children', ids: [rP1], args: { child_ids: [rC2] } },
+          { op: 'set_only_parents', ids: [rA], args: { parent_ids: [rP2] } },
+          { op: 'unlink_parents', ids: [rA], args: { parent_ids: [rP2] } },
+          { op: 'unlink_children', ids: [rP1], args: { child_ids: [rC2] } },
+        ];
+        for (const step of restLinks) {
+          const result = await restBulk(restCtx, step.op, step.ids, step.args);
+          assert.equal(result.failures.length, 0, `REST ${step.op}: ${JSON.stringify(result.failures)}`);
+        }
+
         // Точечная проверка e8959ae7: удаление ТИПИЗИРОВАННОЙ связи пишет в
-        // журнал реальный type_id (REST-журнал выше уже содержит
-        // «link P1 → A of type LT», но продублируем явной проверкой, чтобы
-        // тест читался сам).
-        // Создаём ещё одну типизированную связь и удаляем её через MCP.
+        // журнал реальный type_id. Создаём ещё одну типизированную связь и
+        // удаляем её через REST (единственный путь после снятия `link_*` с MCP).
         const beforeTypeCheck = journalIds(ndb);
-        await mcpBulk(handle!, restCtx.networkId, 'link_parents', [mA], {
-          parent_ids: [mP1],
+        await restBulk(restCtx, 'link_parents', [rA], {
+          parent_ids: [rP1],
           link_type_id: linkTypeId,
         });
-        await mcpBulk(handle!, restCtx.networkId, 'unlink_parents', [mA], {
-          parent_ids: [mP1],
+        await restBulk(restCtx, 'unlink_parents', [rA], {
+          parent_ids: [rP1],
         });
         const rows = journalSince(ndb, beforeTypeCheck, idTokens);
         const deletedRows = rows.filter((r) => r.action === 'deleted');
@@ -276,7 +300,7 @@ describe(
         assert.equal(
           deletedRows[0]!.entity_title,
           'link P1 → A of type LT',
-          'журнал удаления через MCP должен нести реальный type_id (e8959ae7)',
+          'журнал удаления связи должен нести реальный type_id (e8959ae7)',
         );
       } finally {
         if (handle !== undefined) await handle.close();

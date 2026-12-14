@@ -10,6 +10,11 @@
  * вызовом через 6–9 с). Тест-сторож фиксирует поведение сервера: если
  * безтиповое ребро снова появится рядом с типизированным — регресс.
  *
+ * С 0.17.2 (задача b6c867d4) связи ставятся значением свойства-связи:
+ * прямое имя (`name_forward`) даёт ребро «мысль → цель», обратное
+ * (`name_reverse`) — «цель → мысль», структурное свойство «Родители» —
+ * нетипизированное ребро. Поле `links[]` MCP-схемой больше не принимается.
+ *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
 
@@ -19,7 +24,7 @@ import { describe, it } from 'node:test';
 import { BASE_LAYER_ID } from '@etn/shared';
 
 import { openNetworkDb } from '../src/db/network-db.js';
-import { createLinkType } from '../src/domain/link-type-service.js';
+import { createNetworkProperty } from '../src/domain/property-service.js';
 import {
   buildMcpContext,
   callWrite,
@@ -57,19 +62,27 @@ describe(
   'thoughts.write: карточка с типизированной связью даёт одно ребро (6b28226d)',
   nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
   () => {
-    it('links[{type}] — ровно одно ребро с type_id, direction child и parent', async () => {
+    it('свойство-связь — ровно одно ребро с type_id, прямое/обратное имя и structural', async () => {
       const ctx = await buildMcpContext();
       try {
         const agent = await connectMcpClient(ctx, ctx.adminKey);
         try {
           const base = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, BASE_LAYER_ID);
-          const linkTypeId = createLinkType(
+          // Свойство-связь создаётся вместе со своим типом связи: прямое имя
+          // «затрагивает» — сторона источника, обратное «затронуто в» — цель.
+          const linkProp = createNetworkProperty(
             base,
-            { name_forward: 'затрагивает', name_reverse: 'затронуто в' },
+            {
+              name: 'затрагивает',
+              value_type: 'link',
+              name_forward: 'затрагивает',
+              name_reverse: 'затронуто в',
+            },
             USER,
-          ).id;
+          );
+          const linkTypeId = (linkProp.config as { link_type_id: string }).link_type_id;
 
-          // Цель-существующая мысль для сценария «direction: child».
+          // Цель-существующая мысль для сценария с прямым именем свойства.
           const target = await callWrite(agent.client, ctx.networkId, [
             { ref: 't', thought: { title: 'Регресс: существующая цель' } },
           ]);
@@ -79,47 +92,59 @@ describe(
             {
               ref: 's',
               thought: { title: 'Регресс: карточка child' },
-              links: [{ direction: 'child', target_id: targetId, type: 'затрагивает' }],
+              properties: { затрагивает: targetId },
             },
           ]);
           const childSourceId = childCard.items[0]!.id;
-          assert.equal(childCard.items[0]!.links?.length, 1, 'батч вернул ровно одно ребро');
+          assert.equal(
+            childCard.items[0]!.properties?.['затрагивает']?.added?.length,
+            1,
+            'батч вернул ровно одно добавленное ребро',
+          );
           const childEdges = linksBetween(ctx, childSourceId, targetId);
           assert.equal(childEdges.length, 1, 'в графе ровно одно ребро, без безтипового дубля');
           assert.equal(childEdges[0]!.type_id, linkTypeId, 'ребро несёт тип «затрагивает»');
           assert.equal(childEdges[0]!.source_id, childSourceId);
           assert.equal(childEdges[0]!.target_id, targetId);
 
-          // Цель из того же батча (`target_ref`) для сценария «direction: parent».
+          // Обратное имя свойства (`name_reverse`) адресует ребро от цели
+          // батча к карточке — безтипового довеска рядом быть не должно.
           const parentCard = await callWrite(agent.client, ctx.networkId, [
             {
               ref: 'p',
               thought: { title: 'Регресс: карточка parent' },
-              links: [{ direction: 'parent', target_ref: 'c', type: 'затрагивает' }],
+              properties: { 'затронуто в': 'c' },
             },
             { ref: 'c', thought: { title: 'Регресс: родитель из батча' } },
           ]);
           const parentThoughtId = parentCard.items[0]!.id;
           const batchParentId = parentCard.items[1]!.id;
+          assert.equal(
+            parentCard.items[0]!.properties?.['затронуто в']?.added?.length,
+            1,
+            'обратное имя свойства дало одно ребро',
+          );
           const parentEdges = linksBetween(ctx, parentThoughtId, batchParentId);
-          assert.equal(parentEdges.length, 1, 'target_ref-связь тоже без дубля');
+          assert.equal(parentEdges.length, 1, 'ребро через обратное имя тоже без дубля');
           assert.equal(parentEdges[0]!.type_id, linkTypeId);
           assert.equal(parentEdges[0]!.source_id, batchParentId);
           assert.equal(parentEdges[0]!.target_id, parentThoughtId);
 
-          // Контроль: `direction: parent` БЕЗ типа — это structural-родитель
+          // Контроль: структурное свойство «Родители» — это structural-родитель
           // (одно ребро с `type_id: null`), а не дубль типизированного.
           const structural = await callWrite(agent.client, ctx.networkId, [
             {
               ref: 'n',
               thought: { title: 'Регресс: structural-потомок' },
-              links: [{ direction: 'parent', target_id: targetId }],
+              properties: { Родители: targetId },
             },
           ]);
           const structuralId = structural.items[0]!.id;
           const structuralEdges = linksBetween(ctx, structuralId, targetId);
           assert.equal(structuralEdges.length, 1, 'structural-связь ровно одна');
           assert.equal(structuralEdges[0]!.type_id, null, 'у structural-ребра типа нет');
+          assert.equal(structuralEdges[0]!.source_id, targetId);
+          assert.equal(structuralEdges[0]!.target_id, structuralId);
         } finally {
           await agent.close();
         }
@@ -128,24 +153,30 @@ describe(
       }
     });
 
-    it('target_ref из local_refs — тоже ровно одно ребро с type_id', async () => {
+    it('local_refs в значении свойства-связи — тоже ровно одно ребро с type_id', async () => {
       const ctx = await buildMcpContext();
       try {
         const agent = await connectMcpClient(ctx, ctx.adminKey);
         try {
           const base = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, BASE_LAYER_ID);
-          const linkTypeId = createLinkType(
+          const linkProp = createNetworkProperty(
             base,
-            { name_forward: 'затрагивает', name_reverse: 'затронуто в' },
+            {
+              name: 'затрагивает',
+              value_type: 'link',
+              name_forward: 'затрагивает',
+              name_reverse: 'затронуто в',
+            },
             USER,
-          ).id;
+          );
+          const linkTypeId = (linkProp.config as { link_type_id: string }).link_type_id;
           const anchor = await callWrite(agent.client, ctx.networkId, [
             { ref: 'anchor', thought: { title: 'Регресс: якорь local_refs' } },
           ]);
           const anchorId = anchor.items[0]!.id;
 
-          // `local_refs` называет СУЩЕСТВУЮЩУЮ мысль; `links[].target_ref`
-          // резолвится по этому имени наравне с `ref` мыслей батча.
+          // `local_refs` называет СУЩЕСТВУЮЩУЮ мысль; ссылка в значении
+          // свойства-связи резолвится по этому имени наравне с `ref` батча.
           const res = await agent.client.callTool({
             name: 'etn.thoughts.write',
             arguments: {
@@ -155,7 +186,7 @@ describe(
                 {
                   ref: 'card',
                   thought: { title: 'Регресс: карточка через local_refs' },
-                  links: [{ direction: 'child', target_ref: 'anchor', type: 'затрагивает' }],
+                  properties: { затрагивает: 'anchor' },
                 },
               ],
             },
@@ -163,7 +194,11 @@ describe(
           assert.equal(res.isError, undefined, toolText(res));
           const written = toolJson<WriteToolResult>(res);
           const cardId = written.items[0]!.id;
-          assert.equal(written.items[0]!.links?.length, 1, 'local_refs-связь дала одно ребро');
+          assert.equal(
+            written.items[0]!.properties?.['затрагивает']?.added?.length,
+            1,
+            'local_refs-связь дала одно ребро',
+          );
 
           const edges = linksBetween(ctx, cardId, anchorId);
           assert.equal(edges.length, 1, 'в графе ровно одно ребро, безтипового дубля нет');

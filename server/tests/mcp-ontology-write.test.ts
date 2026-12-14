@@ -1750,7 +1750,9 @@ describe('etn.ontology.write / delete (0.7.2)', { skip: !nativeAvailable() }, ()
         const a = await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'A-link' });
         await createThoughtViaWrite(handle.client, ctx.networkId, {
           title: 'B-link',
-          link: { direction: 'parent', target_thought_id: a.id, type: 'бьёт' },
+          // Связь типа «бьёт» — значением свойства-связи (пара создана
+          // `ontology.write` вместе с типом; `links[]` снят в 0.17.2).
+          properties: { 'бьёт': a.id },
         });
 
         const del = await callOp(

@@ -149,18 +149,6 @@ export const TYPE_ID_TYPE_CONFLICT = 'provide at most one of type_id or type';
 /** Error text shared by every `property_id`/`property` pair (задача d5ab1630). */
 export const PROPERTY_ID_PROPERTY_CONFLICT = 'provide at most one of property_id or property';
 
-/**
- * `direction` inline-ссылки (task O4, docs/03-server-api.md §6.3). */
-export const LinkDirection = z
-  .enum(['parent', 'child'])
-  .describe(
-    'Technical role of the target for the edge of this `links[]` element — the item thought may be ' +
-      'new or existing: "parent" — the target becomes the parent of the item thought; "child" — the ' +
-      'target becomes its child. `links[]` is a technical address for an edge\'s own comment/properties, ' +
-      'not the way to link thoughts: a link is set by filling the suitable property of the thought ' +
-      '(the mirror side fills automatically).',
-  );
-
 // ---------------------------------------------------------------------------
 // REST-источники и спецификация поля
 // ---------------------------------------------------------------------------
@@ -1813,30 +1801,20 @@ const BULK_UPDATE_OPS = [
   'set_active',
   'set_inactive',
   'trash',
-  'link_parents',
-  'link_children',
-  'set_only_parents',
-  'unlink_parents',
-  'unlink_children',
 ] as const;
 
 const BulkUpdateArgs = z
   .object({
     type: z.string().min(1).optional(),
     type_id: z.string().min(1).nullable().optional(),
-    parent_ids: z.array(ThoughtId).min(1).optional(),
-    child_ids: z.array(ThoughtId).min(1).optional(),
-    link_type: z.string().min(1).optional(),
-    link_type_id: z.string().min(1).nullable().optional(),
   })
   // `.strict()` (ошибка ea4581c5): ключ, положенный не в тот уровень
-  // (`parent_ids` в корне вызова вместо `args`), отвергается, а не молча теряется.
+  // (`type` в корне вызова вместо `args`), отвергается, а не молча теряется.
+  // Семейство `link_*` снято с MCP в 0.17.2 (задача b6c867d4): массовая
+  // перецепка остаётся в REST `POST /thoughts/batch` и панели «Структуры».
   .strict()
   .refine((v) => v.type === undefined || v.type_id === undefined, {
     message: TYPE_ID_TYPE_CONFLICT,
-  })
-  .refine((v) => v.link_type === undefined || v.link_type_id === undefined, {
-    message: 'provide at most one of link_type_id or link_type',
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'args must not be empty when provided' })
   .optional();

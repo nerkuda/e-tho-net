@@ -459,28 +459,28 @@ describe(
             title: 'Цель',
           });
 
-          // Ребро с постоянным комментарием-трансклюзией.
-          const created = toolJson<{ items: Array<{ links: Array<{ id: string }> }> }>(
+          // Ребро с постоянным комментарием-трансклюзией. С 0.17.2 (задача
+          // b6c867d4) связь ставится значением свойства-связи, а постоянный
+          // комментарий ребра пишет `etn.properties.add`.
+          const created = toolJson<{
+            link_id: string;
+            created: boolean;
+            restored: boolean;
+          }>(
             await handle.client.callTool({
-              name: 'etn.thoughts.write',
+              name: 'etn.properties.add',
               arguments: {
                 network_id: ctx.networkId,
-                thoughts: [
-                  {
-                    thought_id: owner.id,
-                    links: [
-                      {
-                        direction: 'child',
-                        target_id: target.id,
-                        comment: { body_md: `![[#${sourceId}]]` },
-                      },
-                    ],
-                  },
-                ],
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'Потомки',
+                value: target.id,
+                comment: `![[#${sourceId}]]`,
               },
             }),
           );
-          const linkId = created.items[0]!.links[0]!.id;
+          assert.equal(created.created, true, 'ребро создано');
+          const linkId = created.link_id;
 
           // Отправить ребро в корзину МЯГКО (постоянный комментарий сохраняется):
           // прямое помечивание `marked_for_deletion` в базовом слое, как это
@@ -493,39 +493,32 @@ describe(
             )
             .run(new Date().toISOString(), ctx.adminId, linkId);
 
-          // Повторная запись той же тройки восстанавливает ребро и перезаписывает
+          // Повторный add той же тройки восстанавливает ребро и перезаписывает
           // комментарий без ссылки — потеря трансклюзии (требование 822a9149).
           const restored = toolJson<{
-            items: Array<{ warnings: TransclusionLostWarningDto[] }>;
-            warnings: TransclusionLostWarningDto[];
+            link_id: string;
+            created: boolean;
+            restored: boolean;
+            warnings?: TransclusionLostWarningDto[];
           }>(
             await handle.client.callTool({
-              name: 'etn.thoughts.write',
+              name: 'etn.properties.add',
               arguments: {
                 network_id: ctx.networkId,
-                thoughts: [
-                  {
-                    thought_id: owner.id,
-                    links: [
-                      {
-                        direction: 'child',
-                        target_id: target.id,
-                        comment: { body_md: 'статичный текст' },
-                      },
-                    ],
-                  },
-                ],
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'Потомки',
+                value: target.id,
+                comment: 'статичный текст',
               },
             }),
           );
-          const itemLost = restored.items[0]!.warnings.find(
-            (w) => w.code === 'TRANSCLUSION_LOST',
-          );
-          assert.ok(itemLost, `нет предупреждения на элементе: ${JSON.stringify(restored.items[0])}`);
-          assert.deepEqual(itemLost.sources, [sourceId]);
-          const batchLost = restored.warnings.find((w) => w.code === 'TRANSCLUSION_LOST');
-          assert.ok(batchLost, `нет предупреждения в батче: ${JSON.stringify(restored.warnings)}`);
-          assert.deepEqual(batchLost.sources, [sourceId]);
+          assert.equal(restored.created, false, 'ребро не создаётся заново');
+          assert.equal(restored.restored, true, 'ребро восстановлено из корзины');
+          assert.equal(restored.link_id, linkId, 'восстановлено то же ребро');
+          assert.deepEqual(restored.warnings, [
+            { code: 'TRANSCLUSION_LOST', sources: [sourceId] },
+          ]);
         } finally {
           await handle.close();
         }
