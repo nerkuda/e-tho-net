@@ -626,6 +626,78 @@ describe(
       }
     });
 
+    it('§6.1 (b2eefbfb, 5628d7be): приоритет 409 живой тени старого ребра над DUPLICATE', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertSiblingLayers(ndb);
+        const childId = '66666666-6666-4666-8666-666666666666';
+        insertLayer(ndb, childId, LAYER_A, 'Слой-ребёнок', 2);
+        const a = createThought(ndb, { title: 'A' }, USER);
+        const b = createThought(ndb, { title: 'B' }, USER);
+        const ab = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+        const ba = createLink(ndb, { source_id: b.id, target_id: a.id }, USER);
+
+        // Живая тень старого ребра в рабочем дочернем слое (правка из ребёнка).
+        ndb.useLayer(childId);
+        updateLink(ndb, ab.id, { color: '#123456' }, undefined, USER);
+
+        // Обе причины отказа на месте: тень старого id в потомке и живой
+        // видимый дубль результирующей тройки (b→a) — ребро `ba`.
+        ndb.useLayer(LAYER_A);
+        const duplicate = getLink(ndb, ba.id);
+        assert.notEqual(duplicate, null, 'дубль результирующей тройки виден');
+        assert.equal(duplicate!.source_id, b.id);
+        assert.equal(duplicate!.target_id, a.id);
+
+        let thrown: unknown;
+        try {
+          updateLink(ndb, ab.id, { source_id: b.id, target_id: a.id }, undefined, USER);
+        } catch (err) {
+          thrown = err;
+        }
+        // Приоритет — 409 живой тени; `DUPLICATE` не выдаётся.
+        assert.ok(thrown instanceof EtnError, 'смена концов отвергнута');
+        assert.equal(thrown.code, 'VALIDATION_ERROR');
+        const details = thrown.details as {
+          status?: number;
+          link_id?: string;
+          holding_layers?: Array<{ id: string; title: string }>;
+          existing_link_id?: string;
+        };
+        assert.equal(details.status, 409);
+        assert.equal(details.link_id, ab.id);
+        assert.deepEqual(
+          (details.holding_layers ?? []).map((layer) => layer.id),
+          [childId],
+        );
+        assert.equal(details.existing_link_id, undefined, 'DUPLICATE не выдаётся');
+
+        // Состояние не изменилось: ни надгробия, ни новой строки в A; концы
+        // в слое, основе и тени потомка прежние.
+        assert.equal(rawLinkRowInLayer(ndb, ab.id, LAYER_A), undefined);
+        assert.equal(
+          (ndb
+            .prepare('SELECT COUNT(*) AS c FROM links WHERE layer_id = ? AND deleted = 0')
+            .get(LAYER_A) as { c: number }).c,
+          0,
+        );
+        const inLayer = getLink(ndb, ab.id);
+        assert.equal(inLayer!.source_id, a.id);
+        assert.equal(inLayer!.target_id, b.id);
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.equal(getLink(ndb, ab.id)!.source_id, a.id);
+        assert.equal(getLink(ndb, ab.id)!.target_id, b.id);
+        assert.equal(getLink(ndb, ba.id)!.source_id, b.id);
+        assert.equal(getLink(ndb, ba.id)!.target_id, a.id);
+        ndb.useLayer(childId);
+        assert.equal(getLink(ndb, ab.id)!.source_id, a.id);
+        assert.equal(getLink(ndb, ab.id)!.target_id, b.id);
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('§6.1 (5628d7be): живой дубль — DUPLICATE с existing_link_id; корзина на слоте — 422', () => {
       const ndb = createInMemoryNetworkDb();
       try {
