@@ -122,6 +122,47 @@ describe('lib/ui/field: контрол и строка поля', () => {
     assert.ok(row.children[3]!.classList.contains('error-text'), 'строка ошибки общим видом');
   });
 
+  it('fieldRow.limit: предел по кодовым точкам, счётчик и нативный maxLength независимы', async () => {
+    const f = await field();
+    const input = f.fieldInput({ maxLength: 2000 });
+    const row = shim(f.fieldRow({ control: input, limit: { max: 600 } }));
+    const counters = () => row.findAll((n) => n.classList.contains(f.FIELD_COUNTER_CLASS));
+    assert.equal(counters().length, 1, 'счётчик в строке поля');
+    assert.equal(counters()[0]!.textContent, '0/600', 'пустое поле');
+    assert.ok(counters()[0]!.classList.contains(f.FIELD_HINT_CLASS), 'счётчик читается как подсказка');
+
+    // 700 знаков (вставка длинного текста) — в поле остаётся 600 видимых.
+    input.value = 'я'.repeat(700);
+    shim(input).fire('input');
+    assert.equal(input.value.length, 600, 'вставка обрезана до предела');
+    assert.equal(counters()[0]!.textContent, '600/600', 'счётчик показывает предел');
+    assert.equal(input.maxLength, 2000, 'нативный maxLength опцией не задаётся');
+
+    // Суррогатная пара — один знак: предел не режется посередине пары.
+    input.value = `${'a'.repeat(599)}😀b`;
+    assert.equal([...input.value].length, 601, '601 кодовых точка, 602 UTF-16-единицы');
+    shim(input).fire('input');
+    assert.equal([...input.value].length, 600, 'по кодовым точкам ровно предел');
+    assert.equal(input.value, `${'a'.repeat(599)}😀`, 'эмодзи сохранилась целиком, лишний знак отрезан');
+    assert.equal(counters()[0]!.textContent, '600/600');
+
+    // Ввод в пределах предела обновляет счётчик без обрезки.
+    input.value = 'абв';
+    shim(input).fire('input');
+    assert.equal(input.value, 'абв');
+    assert.equal(counters()[0]!.textContent, '3/600');
+  });
+
+  it('fieldRow.limit: опция counter=false оставляет предел без счётчика', async () => {
+    const f = await field();
+    const input = f.fieldInput();
+    const row = shim(f.fieldRow({ control: input, limit: { max: 2, counter: false } }));
+    assert.equal(row.findAll((n) => n.classList.contains(f.FIELD_COUNTER_CLASS)).length, 0);
+    input.value = 'абвг';
+    shim(input).fire('input');
+    assert.equal(input.value, 'аб', 'предел действует и без счётчика');
+  });
+
   it('wrapClearable: кнопка скрыта у пустого и очищает значение', async () => {
     const f = await field();
     const input = f.fieldInput({ value: 'abc' });

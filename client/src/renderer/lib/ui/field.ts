@@ -29,7 +29,13 @@
  * Самодельные поля (`el('input', 'text-input')` и подобные) в рендерере
  * запрещены — сторож `guard-ui-fields.test.ts`. Базовые классы объявлены
  * только здесь: `ui-input`, `ui-textarea`, `ui-field`, `ui-field-label`,
- * `ui-field-hint`, `ui-clearable`.
+ * `ui-field-hint`, `ui-field-counter`, `ui-clearable`.
+ *
+ * **Предел со счётчиком** (`FieldRowOptions.limit`) — жёсткий лимит по знакам
+ * Unicode (кодовым точкам) с счётчиком `N/макс` в строке поля. Предел НЕ
+ * делегируется нативному `maxLength` (тот считает UTF-16-единицы и может
+ * разрезать суррогатную пару): ввод и вставка обрезаются до предела в
+ * обработчике `input`, обрезанный текст остаётся видимым в поле.
  */
 
 import { div, el, span } from '../dom.js';
@@ -44,6 +50,12 @@ export const FIELD_LABEL_CLASS = 'ui-field-label';
 
 /** Класс подсказки поля (серый текст под контролом). */
 export const FIELD_HINT_CLASS = 'ui-field-hint';
+
+/**
+ * Класс счётчика предела поля (`N/макс`). Объявлен только здесь: самодельный
+ * счётчик вне фасада запрещён сторожем `guard-ui-fields.test.ts`.
+ */
+export const FIELD_COUNTER_CLASS = 'ui-field-counter';
 
 /** Базовый класс однострочного/числового контрола. */
 export const FIELD_CONTROL_CLASS = 'ui-input';
@@ -196,6 +208,20 @@ export function fieldSelect(o: FieldSelectOptions): HTMLSelectElement {
   return node;
 }
 
+/**
+ * Предел значения поля по знакам Unicode (кодовым точкам) со счётчиком.
+ *
+ * `max` ограничивает ввод и вставку: значение длиннее предела обрезается до
+ * него в обработчике `input` и остаётся видимым в поле. Нативный `maxLength`
+ * опция не задаёт — он считает UTF-16-единицы и режет суррогатную пару.
+ */
+export interface FieldLimitOptions {
+  /** Максимум знаков: `[...value].length`, не UTF-16-единиц. */
+  max: number;
+  /** Показывать счётчик `N/макс` в строке поля; по умолчанию — да. */
+  counter?: boolean;
+}
+
 /** Опции строки поля. */
 export interface FieldRowOptions {
   /** Подпись; пусто — строки подписи нет. */
@@ -213,8 +239,48 @@ export interface FieldRowOptions {
    * обработчиком (значение → пусто).
    */
   clear?: () => void;
+  /** Предел ввода/вставки по кодовым точкам со счётчиком `N/макс`. */
+  limit?: FieldLimitOptions;
   /** Дополнительные классы строки. */
   class?: string;
+}
+
+/** Связка предела со строкой поля: счётчик и пересчёт после внешней правки. */
+interface FieldLimitBinding {
+  /** Элемент счётчика; `null` — счётчик не показывается. */
+  counter: HTMLElement | null;
+  /** Пересчитать счётчик (после программного изменения значения). */
+  sync: () => void;
+}
+
+/** Знаки Unicode строки: суррогатная пара — один знак. */
+function codePoints(value: string): string[] {
+  return [...value];
+}
+
+/**
+ * Подключает к контролу предел по кодовым точкам. Ввод и вставка длиннее
+ * предела обрезаются в самом контроле — обрезанный текст виден, нативный
+ * `maxLength` не трогается. Возвращает счётчик и пересчёт для программных
+ * изменений значения (например, кнопкой очистки).
+ */
+function bindFieldLimit(control: HTMLElement, limit: FieldLimitOptions): FieldLimitBinding {
+  const max = Math.max(0, Math.floor(limit.max));
+  const node = control as HTMLInputElement | HTMLTextAreaElement;
+  const counter = limit.counter === false ? null : span('', `${FIELD_HINT_CLASS} ${FIELD_COUNTER_CLASS}`);
+  const sync = (): void => {
+    if (counter !== null) {
+      const length = typeof node.value === 'string' ? codePoints(node.value).length : 0;
+      counter.textContent = `${length}/${max}`;
+    }
+  };
+  node.addEventListener('input', () => {
+    const points = typeof node.value === 'string' ? codePoints(node.value) : [];
+    if (points.length > max) node.value = points.slice(0, max).join('');
+    sync();
+  });
+  sync();
+  return { counter, sync };
 }
 
 /**
@@ -229,10 +295,20 @@ export function fieldRow(o: FieldRowOptions): HTMLDivElement {
     if (o.id !== undefined) label.htmlFor = o.id;
     row.append(label);
   }
-  row.append(o.clear !== undefined ? wrapClearable(o.control, o.clear) : o.control);
+  const limit = o.limit !== undefined ? bindFieldLimit(o.control, o.limit) : null;
+  const clear = o.clear;
+  row.append(
+    clear !== undefined
+      ? wrapClearable(o.control, () => {
+          clear();
+          limit?.sync();
+        })
+      : o.control,
+  );
   if (o.hint !== undefined && o.hint !== '') {
     row.append(span(o.hint, FIELD_HINT_CLASS));
   }
+  if (limit !== null && limit.counter !== null) row.append(limit.counter);
   if (o.error !== undefined) {
     row.append(typeof o.error === 'string' ? fieldError(o.error) : o.error);
   }

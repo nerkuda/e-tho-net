@@ -31,9 +31,15 @@ import { refreshTabAccessibility } from './tab-accessibility.js';
 import { beginWorkspaceTransition, endWorkspaceTransition } from '../workspace-transition.js';
 import { pushKeyOverlay, type KeyOverlayHandle } from '../../lib/keymap.js';
 import { uiButton } from '../../lib/ui/button.js';
-import { fieldInput } from '../../lib/ui/field.js';
+import { fieldInput, fieldRow } from '../../lib/ui/field.js';
 import { badge } from '../../lib/ui/badge.js';
 import { createListNav } from '../../lib/ui/list.js';
+
+/**
+ * Предел описания сети — 600 знаков Unicode (требование `2da0e70e`): тот же,
+ * что в диалоге экрана управления сетями. Счёт — кодовые точки.
+ */
+const NETWORK_DESCRIPTION_MAX = 600;
 
 /** Role badge text (owner/member). */
 function roleBadge(role: string): HTMLElement {
@@ -181,7 +187,10 @@ export function mountPicker(host: HTMLElement): () => void {
     descInput.placeholder = t('networks.label.descriptionOptional');
     const dialogError = footerErrorLine();
     const body = div('form-stack');
-    body.append(nameInput, descInput);
+    body.append(
+      fieldRow({ control: nameInput }),
+      fieldRow({ control: descInput, limit: { max: NETWORK_DESCRIPTION_MAX } }),
+    );
 
     const { showDialog } = await import('../../lib/dialog.js');
     let busy = false;

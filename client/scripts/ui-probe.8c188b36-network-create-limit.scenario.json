@@ -1,0 +1,190 @@
+{
+  "name": "8c188b36-network-create-limit",
+  "description": "Предел 600 со счётчиком в обоих диалогах создания сети: экран управления сетями и пикер. Вставка 700 знаков обрезается до 600 (600/600), суррогатная пара считается одним знаком, пустое описание сохраняется как null, созданная сеть сразу открывается. Шаги 1–3 сценария c7cae353.",
+  "timeout": 30000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-screen",
+      "timeout": 20000,
+      "waitFor": "document.querySelectorAll('.networks-list .network-item').length > 0"
+    },
+    {
+      "name": "open-create-a",
+      "click": ".networks-card .form-row button"
+    },
+    {
+      "name": "dialog-a-visible",
+      "waitFor": "document.querySelectorAll('.dialog-backdrop input').length >= 2 && document.querySelector('.dialog-backdrop .ui-field-counter') !== null"
+    },
+    {
+      "name": "focus-name-a",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[0].focus(); return 'ok'; })()"
+    },
+    {
+      "name": "type-name-a",
+      "text": "8c188b36-a-long"
+    },
+    {
+      "name": "focus-desc-a",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[1].focus(); return 'ok'; })()"
+    },
+    {
+      "name": "paste-700",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "dispatch-paste-a",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "a-limit",
+      "probe": "(() => { const input = [...document.querySelectorAll('.dialog-backdrop input')][1]; return { points: [...input.value].length, counter: document.querySelector('.dialog-backdrop .ui-field-counter')?.textContent ?? null, maxLength: input.maxLength }; })()",
+      "expect": {
+        "points": 600,
+        "counter": "600/600",
+        "maxLength": 2000
+      }
+    },
+    {
+      "name": "create-a",
+      "click": ".dialog-backdrop .dialog-footer button.ui-btn--primary"
+    },
+    {
+      "name": "a-opened",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.workspace') !== null && document.querySelector('.tab-active') !== null"
+    },
+    {
+      "name": "a-on-server",
+      "api": {
+        "name": "a-on-server",
+        "method": "GET",
+        "path": "/networks",
+        "expression": "(() => { const n = data.find((x) => x.display_name === '8c188b36-a-long'); return n === undefined ? 'missing' : [...(n.description ?? '')].length; })()"
+      },
+      "expect": 600
+    },
+    {
+      "name": "open-picker-b",
+      "click": ".tab-plus"
+    },
+    {
+      "name": "picker-b-visible",
+      "waitFor": "document.querySelector('.workspace-picker:not(.hidden) .picker-card') !== null"
+    },
+    {
+      "name": "picker-create-b",
+      "click": ".picker-actions button.ui-btn--primary"
+    },
+    {
+      "name": "dialog-b-visible",
+      "waitFor": "document.querySelectorAll('.dialog-backdrop input').length >= 2 && document.querySelector('.dialog-backdrop .ui-field-counter') !== null"
+    },
+    {
+      "name": "focus-name-b",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[0].focus(); return 'ok'; })()"
+    },
+    {
+      "name": "type-name-b",
+      "text": "8c188b36-b-emoji"
+    },
+    {
+      "name": "focus-desc-b",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[1].focus(); return 'ok'; })()"
+    },
+    {
+      "name": "paste-surrogate",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀b"
+    },
+    {
+      "name": "dispatch-paste-b",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return 'ok'; })()"
+    },
+    {
+      "name": "b-limit",
+      "probe": "(() => { const input = [...document.querySelectorAll('.dialog-backdrop input')][1]; return { points: [...input.value].length, counter: document.querySelector('.dialog-backdrop .ui-field-counter')?.textContent ?? null, maxLength: input.maxLength, endsWithEmoji: input.value.endsWith('😀') }; })()",
+      "expect": {
+        "points": 600,
+        "counter": "600/600",
+        "maxLength": 2000,
+        "endsWithEmoji": true
+      }
+    },
+    {
+      "name": "create-b",
+      "click": ".dialog-backdrop .dialog-footer button.ui-btn--primary"
+    },
+    {
+      "name": "b-opened",
+      "timeout": 20000,
+      "waitFor": "(() => { const title = document.querySelector('.tab-active .tab-title'); return document.querySelector('.workspace') !== null && title !== null && title.textContent === '8c188b36-b-emoji'; })()"
+    },
+    {
+      "name": "open-picker-c",
+      "click": ".tab-plus"
+    },
+    {
+      "name": "picker-c-visible",
+      "waitFor": "document.querySelector('.workspace-picker:not(.hidden) .picker-card') !== null"
+    },
+    {
+      "name": "picker-create-c",
+      "click": ".picker-actions button.ui-btn--primary"
+    },
+    {
+      "name": "dialog-c-visible",
+      "waitFor": "document.querySelectorAll('.dialog-backdrop input').length >= 2 && document.querySelector('.dialog-backdrop .ui-field-counter') !== null"
+    },
+    {
+      "name": "focus-name-c",
+      "eval": "(() => { const inputs = [...document.querySelectorAll('.dialog-backdrop input')]; if (inputs.length < 2) return 'no-inputs'; inputs[0].focus(); return 'ok'; })()"
+    },
+    {
+      "name": "type-name-c",
+      "text": "8c188b36-c-empty"
+    },
+    {
+      "name": "create-c",
+      "click": ".dialog-backdrop .dialog-footer button.ui-btn--primary"
+    },
+    {
+      "name": "c-opened",
+      "timeout": 20000,
+      "waitFor": "(() => { const title = document.querySelector('.tab-active .tab-title'); return document.querySelector('.workspace') !== null && title !== null && title.textContent === '8c188b36-c-empty'; })()"
+    },
+    {
+      "name": "c-description-null",
+      "api": {
+        "name": "c-description-null",
+        "method": "GET",
+        "path": "/networks",
+        "expression": "(() => { const n = data.find((x) => x.display_name === '8c188b36-c-empty'); return n === undefined ? 'missing' : n.description; })()"
+      },
+      "expect": null
+    }
+  ]
+}

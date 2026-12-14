@@ -24,6 +24,14 @@
  *      d1cd2095);
  *   9. `ui-chip*` — классы generic-чип-листа собирает только фасад
  *      `lib/ui/chip-list.ts`.
+ *  10. `ui-field-counter` — счётчик предела поля (`N/макс`) собирает только
+ *      фасад `lib/ui/field.ts` опцией `limit` (`FieldRowOptions.limit`).
+ *
+ * **Граница правила 10.** Сторож ловит только литерал класса
+ * `ui-field-counter`: счётчик, собранный под другим именем класса или инлайном,
+ * остаётся незамеченным — правило охраняет метку, а не поведение. Сторож
+ * сканирует `.ts`-исходники и (отдельным прогоном) CSS; сам класс объявлен в
+ * `lib/ui/field.ts` и там нарушением не считается.
  *
  * **Allow-края (этап 2).** Общие компоненты отбора и сущностей несут
  * собственную лексику контролов (`st-f-*`) и относятся к под-проекту «единый
@@ -35,14 +43,19 @@
  * допустимы).
  */
 
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
 import {
   assertGuardClean,
+  collectViolations,
   DEFAULT_GUARD_EXTENSIONS,
   type GuardRule,
+  type GuardViolation,
 } from './guard-helpers.js';
 
 const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -144,7 +157,159 @@ function rules(): GuardRule[] {
       include,
       allow: outsideFacades,
     },
+    {
+      name: 'no-own-field-counter',
+      description:
+        'Счётчик предела поля (класс ui-field-counter) собирает только фасад ' +
+        'lib/ui/field.ts — опцией FieldRowOptions.limit.',
+      pattern: /\bui-field-counter\b/,
+      include,
+      allow: outsideFacades,
+    },
   ];
+}
+
+/**
+ * Снимок реестра правил: каждое правило обязано присутствовать в {@link rules}.
+ * Линия только на включение — новое правило строки не требует; снятие любого
+ * правила краснит самопроверку ниже (стандарт f36a5207, «Самопроверка
+ * сторожа»).
+ */
+const GUARD_RULE_BASELINE = [
+  'no-field-base-classes',
+  'no-raw-input',
+  'no-legacy-choice-classes',
+  'no-raw-choice-types',
+  'no-legacy-field-container',
+  'no-legacy-font-toggle',
+  'no-legacy-badges',
+  'no-legacy-clearable-color',
+  'no-own-user-multi',
+  'no-own-chip-list',
+  'no-own-field-counter',
+];
+
+/** Пустые линии реестра и снятые с реестра правила — красный. */
+function missingRuleNames(expected: readonly string[], actual: readonly string[]): string[] {
+  if (expected.length === 0) return ['линия правил пуста — перечень не сокращается до нуля'];
+  const names = new Set(actual);
+  return expected.filter((name) => !names.has(name)).map((name) => `из реестра правил снят «${name}»`);
+}
+
+/** Фикстурный кейс правила счётчика: файлы, ожидание и набор расширений. */
+interface CounterFixtureCase {
+  name: string;
+  files: Record<string, string>;
+  expected: 'red' | 'clean';
+  /** Сканировать CSS (как второй прогон основного теста). */
+  css?: boolean;
+}
+
+/**
+ * Фикстуры правила 10: «должно краснить» и «должно быть чисто». Самодельный
+ * счётчик вне `lib/ui` обязан попасть в нарушения; объявление и комментарий в
+ * `lib/ui` — легальны.
+ */
+const COUNTER_FIXTURE_CASES: CounterFixtureCase[] = [
+  {
+    name: 'счётчик вне lib/ui',
+    files: { 'screens/fake-counter.ts': "span('0/600', 'ui-field-counter');" },
+    expected: 'red',
+  },
+  {
+    name: 'счётчик в lib/ui',
+    files: { 'lib/ui/fake-field.ts': "export const C = 'ui-field-counter';" },
+    expected: 'clean',
+  },
+  {
+    name: 'упоминание в комментарии',
+    files: { 'screens/fake-comment.ts': '// ui-field-counter собирает фасад field.ts' },
+    expected: 'clean',
+  },
+  {
+    name: 'счётчик в CSS вне lib/ui',
+    files: { 'screens/fake.css': '.ui-field-counter { color: red; }' },
+    expected: 'red',
+    css: true,
+  },
+];
+
+/** Снимок кейсов самопроверки: снятие любого кейса краснит линию. */
+const COUNTER_FIXTURE_BASELINE = [
+  'счётчик вне lib/ui',
+  'счётчик в lib/ui',
+  'упоминание в комментарии',
+  'счётчик в CSS вне lib/ui',
+];
+
+/** Расхождение линии кейсов с таблицей: пустая линия и обе стороны сверки. */
+function fixtureLineViolations(
+  baseline: readonly string[],
+  cases: readonly CounterFixtureCase[],
+): string[] {
+  if (baseline.length === 0) return ['линия фикстур пуста — перечень кейсов не сокращается до нуля'];
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline.filter((name) => !names.has(name)).map((name) => `${name}: кейс фикстуры снят`),
+    ...[...names].filter((name) => !baseline.includes(name)).map((name) => `${name}: кейса нет в линии`),
+  ];
+}
+
+/** Фикстурный кейс помощника линий: ожидание и проблемы линии. */
+interface LineHelperCase {
+  name: string;
+  expected: 'red' | 'clean';
+  problems: string[];
+}
+
+/**
+ * Кейсы помощников линий: пустота, снятая запись и согласованная линия — по
+ * каждой линии отдельно, чтобы стороны сверки не маскировали друг друга.
+ */
+const LINE_HELPER_CASES: LineHelperCase[] = [
+  { name: 'реестр правил: пустая линия', expected: 'red', problems: missingRuleNames([], ['x']) },
+  { name: 'реестр правил: правило снято', expected: 'red', problems: missingRuleNames(['x'], []) },
+  { name: 'реестр правил: линия согласована', expected: 'clean', problems: missingRuleNames(['x'], ['x']) },
+  { name: 'фикстуры: пустая линия', expected: 'red', problems: fixtureLineViolations([], COUNTER_FIXTURE_CASES) },
+  {
+    name: 'фикстуры: кейс снят',
+    expected: 'red',
+    problems: fixtureLineViolations(['нет такого кейса'], COUNTER_FIXTURE_CASES),
+  },
+  {
+    name: 'фикстуры: линия согласована',
+    expected: 'clean',
+    problems: fixtureLineViolations(COUNTER_FIXTURE_BASELINE, COUNTER_FIXTURE_CASES),
+  },
+];
+
+/** Снимок кейсов помощника линий: снятие строки краснит самопроверку. */
+const LINE_HELPER_BASELINE = [
+  'реестр правил: пустая линия',
+  'реестр правил: правило снято',
+  'реестр правил: линия согласована',
+  'фикстуры: пустая линия',
+  'фикстуры: кейс снят',
+  'фикстуры: линия согласована',
+];
+
+/** Прогнать правила по временному дереву из фикстурных файлов. */
+function collectInFixture(files: Record<string, string>, css: boolean): GuardViolation[] {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-ui-fields-'));
+  try {
+    for (const [rel, content] of Object.entries(files)) {
+      const abs = path.join(root, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, 'utf8');
+    }
+    return collectViolations(
+      root,
+      rules(),
+      css ? { extensions: [...DEFAULT_GUARD_EXTENSIONS, '.css'] } : {},
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 describe('guard: фасады полей и переключателей lib/ui', () => {
@@ -156,5 +321,54 @@ describe('guard: фасады полей и переключателей lib/ui'
     assertGuardClean(RENDERER_ROOT, rules(), {
       extensions: [...DEFAULT_GUARD_EXTENSIONS, '.css'],
     });
+  });
+
+  it('реестр правил не сокращается: правило счётчика предела на месте', () => {
+    const problems = missingRuleNames(
+      GUARD_RULE_BASELINE,
+      rules().map((rule) => rule.name),
+    );
+    assert.deepEqual(problems, [], `реестр правил разошёлся:\n${problems.join('\n')}`);
+  });
+
+  it('самопроверка: самодельный счётчик предела краснеет, объявление в lib/ui — чисто', () => {
+    // Каждый кейс — строка таблицы с именем; снятие любого кейса краснит линию.
+    const failures: string[] = [];
+    for (const testCase of COUNTER_FIXTURE_CASES) {
+      const violations = collectInFixture(testCase.files, testCase.css === true);
+      const found = violations.filter((violation) => violation.rule === 'no-own-field-counter');
+      if (testCase.expected === 'red' && found.length === 0) {
+        failures.push(`кейс «${testCase.name}»: ожидался красный, нарушений нет`);
+      }
+      if (testCase.expected === 'clean' && found.length > 0) {
+        failures.push(`кейс «${testCase.name}»: ожидалась чистота, получено ${JSON.stringify(found)}`);
+      }
+    }
+    assert.deepEqual(failures, [], `самопроверка правила счётчика разошлась:\n${failures.join('\n')}`);
+    assert.deepEqual(
+      fixtureLineViolations(COUNTER_FIXTURE_BASELINE, COUNTER_FIXTURE_CASES),
+      [],
+      'линия фикстурных кейсов разошлась с таблицей',
+    );
+    // Мутация «правило снято»: реестр правил выше краснеет на снятом правиле,
+    // а позитив таблицы — на отсутствии нарушения. Вакуумный гейт: таблица
+    // кейсов не может опустеть (линия фикстур пуста — красный).
+    assert.ok(COUNTER_FIXTURE_CASES.length > 0, 'таблица фикстурных кейсов не пуста');
+  });
+
+  it('самопроверка помощников линий: пустота и обе стороны сверки', () => {
+    const failures = LINE_HELPER_CASES.filter((testCase) => {
+      const red = testCase.problems.length > 0;
+      return testCase.expected === 'red' ? !red : red;
+    }).map((testCase) => `кейс «${testCase.name}»: ожидалось ${testCase.expected}`);
+    assert.deepEqual(failures, [], `самопроверка линий разошлась:\n${failures.join('\n')}`);
+
+    // Линия кейсов помощника только растёт: снятие строки и лишний кейс — красный.
+    const names = new Set(LINE_HELPER_CASES.map((testCase) => testCase.name));
+    const lineProblems = [
+      ...LINE_HELPER_BASELINE.filter((name) => !names.has(name)).map((name) => `${name}: кейс снят`),
+      ...[...names].filter((name) => !LINE_HELPER_BASELINE.includes(name)).map((name) => `${name}: кейса нет в линии`),
+    ];
+    assert.deepEqual(lineProblems, [], `линия кейсов помощника разошлась:\n${lineProblems.join('\n')}`);
   });
 });
