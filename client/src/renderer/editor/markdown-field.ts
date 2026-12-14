@@ -134,6 +134,25 @@ export interface AttachmentsOwner {
   ownerId: string;
 }
 
+/**
+ * Пункт контекстного меню «Вставить картинку…» для поля с владельцем вложений;
+ * `null` — владельца нет, пункта нет (вставлять некуда). Пункт обязан нести
+ * `actionId`: по нему общий словарь меню (`lib/menu.ts`) рисует колонку
+ * действующего сочетания, а исполнение идёт зарегистрированной командой
+ * `comment.insertImage` (ошибка eb49417c). Вынесено из сборки extras, чтобы
+ * контракт пункта проверялся юнит-тестом поведенчески.
+ */
+export function insertImageMenuItem(host: CommentCommandHost): MenuItem | null {
+  if ((host.getAttachmentsOwner?.() ?? null) === null) return null;
+  return menuAction(
+    t('comment.cmd.insertImage'),
+    () => {
+      runCommentCommand('comment.insertImage', host);
+    },
+    { actionId: 'comment.insertImage' },
+  );
+}
+
 /** Internal control surface of a built field (WeakMap keyed by root). */
 interface MarkdownFieldHandle {
   showEdit(md?: string): void;
@@ -2262,20 +2281,10 @@ export function createMarkdownField(opts: {
       // контекста комментария (нечего дать в родители новой мысли) недоступны.
       // «Вставить картинку…» (задача 87c455db) — диалог-адаптер resource-picker;
       // доступен полям с владельцем вложений (комментарий постоянный/дневниковый).
-      // Тело — зарегистрированная команда `comment.insertImage` (ошибка
-      // eb49417c): она же приходит из палитры, поэтому диалог открывается
-      // только через реестр, а не собственной копией кода в меню.
-      if (opts.attachmentsOwner !== undefined) {
-        extras.push(
-          menuAction(
-            t('comment.cmd.insertImage'),
-            () => {
-              runCommentCommand('comment.insertImage', commandHost);
-            },
-            { actionId: 'comment.insertImage' },
-          ),
-        );
-      }
+      // Сборка пункта — `insertImageMenuItem` (ошибка eb49417c): пункт несёт
+      // `actionId`, а команда открывается только через реестр, не своей копией.
+      const insertImageItem = insertImageMenuItem(commandHost);
+      if (insertImageItem !== null) extras.push(insertImageItem);
       extras.push(...commentThoughtInsertMenuItems(commandHost));
       items.push(MENU_SEPARATOR, ...extras);
       event.preventDefault();

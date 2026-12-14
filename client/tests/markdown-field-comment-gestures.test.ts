@@ -632,3 +632,47 @@ describe('markdown-field: Tab при открытом автодополнени
     }
   });
 });
+
+describe('markdown-field: маркер владельца вложений для палитры (ошибка eb49417c)', () => {
+  it('поле комментария с attachmentsOwner ставит маркер, без владельца и вне комментария — нет', async () => {
+    const { COMMENT_FIELD_ATTR, COMMENT_FIELD_ATTACHMENTS_ATTR } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const withOwner = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      commentContext: COMMENT_CONTEXT,
+      attachmentsOwner: { ownerType: 'thought', ownerId: 'owner-1' },
+    });
+    assert.equal(
+      withOwner.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      '1',
+      'поле комментария с владельцем вложений несёт маркер для палитры',
+    );
+
+    const withoutOwner = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      commentContext: COMMENT_CONTEXT,
+    });
+    assert.equal(
+      withoutOwner.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      null,
+      'без владельца вложений маркера нет',
+    );
+
+    const plain = createMarkdownField({
+      md: 'текст',
+      html: '<p>текст</p>',
+      // Владелец вложений у НЕ-комментария (например, тело публикации):
+      // область комментария не регистрируется, маркера тоже нет.
+      attachmentsOwner: { ownerType: 'publication', ownerId: 'pub-1' },
+    });
+    assert.equal(plain.getAttribute(COMMENT_FIELD_ATTR), null, 'не поле комментария');
+    assert.equal(
+      plain.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      null,
+      'маркер ставится только полю комментария',
+    );
+  });
+});

@@ -71,6 +71,8 @@ function shimDom(): void {
   >;
   win.setTimeout = setTimeout;
   win.clearTimeout = clearTimeout;
+  win.innerWidth = 1200;
+  win.innerHeight = 800;
   win.dispatchEvent = () => undefined;
   win.addEventListener = () => undefined;
   win.removeEventListener = () => undefined;
@@ -354,6 +356,49 @@ describe('команда «Вставить картинку» — диалог 
       assert.deepEqual(inserted, ['![x](https://e.com/a.png)'], 'выбор вставлен в каретку');
     } finally {
       markdownField.setCommentInsertImagePort(null);
+    }
+  });
+
+  it('пункт меню несёт actionId и колонку сочетания Ctrl+Shift+B (ошибка eb49417c)', async () => {
+    const { markdownField } = await load(freshCalls(), makeAttachment());
+    const { enterCommentEdit } = await import('../src/renderer/editor/comment-commands.js');
+    const { chordLabelInternals } = await import('../src/renderer/lib/chord-label.js');
+    const { closeMenu, showMenuAt } = await import('../src/renderer/lib/menu.js');
+    const host = {
+      getEditor: () => null,
+      root: new ShimElement('div') as unknown as HTMLElement,
+      getAttachmentsOwner: () => ({ ownerType: 'thought' as const, ownerId: 't1' }),
+    };
+    chordLabelInternals.setPlatform('win32');
+    const leave = enterCommentEdit(host);
+    try {
+      const item = markdownField.insertImageMenuItem(host);
+      assert.ok(item !== null, 'у поля с владельцем вложений пункт есть');
+      assert.equal(item.actionId, 'comment.insertImage', 'пункт адресует действие реестра');
+
+      showMenuAt(10, 10, [item]);
+      const body = (globalThis as any).document.body as ShimElement;
+      const root = body.children[body.children.length - 1] as ShimElement;
+      const row = root.children.find((child) => child.classList.contains('menu-item'));
+      assert.ok(row !== undefined, 'строка меню построена');
+      assert.equal(
+        row.dataset['actionId'],
+        'comment.insertImage',
+        'id действия — в разметке строки (по нему меню рисует колонку)',
+      );
+      const chord = row.children.find((child) => child.classList.contains('menu-item-chord'));
+      assert.equal(chord?.textContent, 'Ctrl+Shift+B', 'колонка показывает сочетание действия');
+
+      const withoutOwner = markdownField.insertImageMenuItem({
+        getEditor: () => null,
+        root: host.root,
+        getAttachmentsOwner: () => null,
+      });
+      assert.equal(withoutOwner, null, 'без владельца вложений пункта нет');
+    } finally {
+      closeMenu();
+      leave();
+      chordLabelInternals.setPlatform(null);
     }
   });
 

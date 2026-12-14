@@ -1508,6 +1508,52 @@ describe('command-palette: область комментария по повер
     assert.deepEqual(image.notes, [], 'пометок нет');
     assert.equal(image.chord, 'Ctrl+Shift+B', 'показано умолчание сочетания');
   });
+
+  it('маркер владельца вложений ставится и снимается registerCommentField, палитра это видит (ошибка eb49417c)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { COMMENT_FIELD_ATTACHMENTS_ATTR, registerCommentField } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const field = (globalThis as any).__commentField as ShimElement & HTMLElement;
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+
+    // Поле с владельцем вложений: registerCommentField — единственный писатель
+    // маркера, палитра читает его в снимке и делает команду доступной.
+    registerCommentField(field, { getCommentId: () => 'comment-1', hasAttachmentsOwner: true });
+    assert.equal(
+      field.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      '1',
+      'маркер владельца вложений поставлен',
+    );
+    const withOwner = capturePaletteState('editor');
+    assert.equal(withOwner.commentAttachments, true, 'снимок палитры видит владельца вложений');
+    const available = buildPaletteEntries('', withOwner).find(
+      (item) => item.id === 'comment.insertImage',
+    );
+    assert.equal(available?.available, true, 'с владельцем команда доступна');
+    assert.deepEqual(available?.notes, [], 'пометок нет');
+
+    // Поле без владельца: маркер снят, палитра помечает команду недоступной.
+    registerCommentField(field, { getCommentId: () => 'comment-1' });
+    assert.equal(
+      field.getAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR),
+      null,
+      'маркер владельца вложений снят',
+    );
+    const withoutOwner = capturePaletteState('editor');
+    assert.equal(withoutOwner.commentAttachments, false, 'снимок палитры владельца не видит');
+    const unavailable = buildPaletteEntries('', withoutOwner).find(
+      (item) => item.id === 'comment.insertImage',
+    );
+    assert.equal(unavailable?.available, false, 'без владельца команда недоступна');
+    assert.deepEqual(
+      unavailable?.notes,
+      [t('commandPalette.insertImageAttachmentsOnly')],
+      'позитивная причина про поддержку вложений',
+    );
+  });
 });
 
 describe('command-palette: поверхность команд редактора мысли (ревизия 2026-12-03, ошибка 908ab828)', () => {
