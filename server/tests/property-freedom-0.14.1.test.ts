@@ -1404,6 +1404,91 @@ describe(
       }
     });
 
+    it('etn.properties.add: живое ребро — no-op без события, журнала и аудита (f9155d35, 74e94948)', async () => {
+      // Матрица DoD: created/restored → link.created, журнал и аудит есть;
+      // живое ребро → нет ни одного следа записи.
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        createNetworkProperty(
+          ndb,
+          {
+            name: 'no-op add 74e94948',
+            value_type: 'link',
+            name_forward: 'no-op add 74e94948',
+            name_reverse: 'no-op add 74e94948 обратно',
+          },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Владелец no-op add',
+          });
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель no-op add',
+          });
+          const auditCount = (): number =>
+            (
+              ctx.rawDb
+                .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+                .get('etn.properties.add', ctx.networkId) as { c: number }
+            ).c;
+          const linkCreatedCount = async (): Promise<number> => {
+            const body = toolJson<{ events: Array<{ type: string }> }>(
+              await callOp(handle.client, 'changes.list', {
+                network_id: ctx.networkId,
+                since_seq: 0,
+              }),
+            );
+            return body.events.filter((event) => event.type === 'link.created').length;
+          };
+          const add = () =>
+            handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: {
+                network_id: ctx.networkId,
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'no-op add 74e94948',
+                value: target.id,
+              },
+            });
+
+          const auditBefore = auditCount();
+          const eventsBefore = await linkCreatedCount();
+          const first = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            await add(),
+          );
+          assert.equal(first.created, true);
+          assert.equal(auditCount(), auditBefore + 1, 'создание ребра пишет строку аудита');
+          assert.equal(await linkCreatedCount(), eventsBefore + 1, 'создание публикует link.created');
+
+          const auditAfterCreate = auditCount();
+          const eventsAfterCreate = await linkCreatedCount();
+          const second = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            await add(),
+          );
+          assert.equal(second.link_id, first.link_id);
+          assert.equal(second.created, false);
+          assert.equal(second.restored, false);
+          assert.equal(auditCount(), auditAfterCreate, 'живое ребро не пишет аудит');
+          assert.equal(await linkCreatedCount(), eventsAfterCreate, 'живое ребро не публикует link.created');
+          assert.deepEqual(
+            ndb
+              .prepare('SELECT action FROM activity_log WHERE entity_type = ? AND entity_id = ?')
+              .all('link', first.link_id),
+            [{ action: 'created' }],
+            'живое ребро не пишет строку журнала',
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('etn.properties.add: self-ссылка отдаёт field/reason для конкретного текста (9edcadc0)', async () => {
       // Замечание верификации 9edcadc0 к 884919f6: set-путь (REST PUT) уже
       // проверялся, add-путь (`addLinkPropertyTarget`) — нет. Отчёт массового
