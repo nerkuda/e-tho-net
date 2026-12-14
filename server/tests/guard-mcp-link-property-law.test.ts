@@ -36,13 +36,17 @@
  * биндинга `better-sqlite3`.
  *
  * Самопроверка (стандарт f36a5207). Линии включения по данным: список
- * {@link RESOURCE_SURFACE_SOURCES} — каждая ресурсная поверхность обязана
- * быть непустой (снятие блока `resources/*` краснит); реестры снятых форм
+ * {@link RESOURCE_SURFACE_SOURCES} — каждая запись линии обязана быть непустой
+ * (прямое покрытие), и каждый фактический `resources/*`-источник обязан быть
+ * покрыт записью линии (обратное покрытие): снятие одной записи при живых
+ * данных краснит, а не молча сужает проверку. Реестры снятых форм
  * {@link REMOVED_WRITE_FORMS} и {@link REMOVED_BULK_UPDATE_FORMS} — по
  * образцу-негативу на запись, счётчики сверяются по данным. Образцы снятой
  * записи связи проходят ТЕМ ЖЕ обходом, что и живые поверхности: снятие
- * правила из обхода оставляет их не пойманными. Граница: одновременное
- * удаление правила, его образцов и проверки неотличимо от «так и было».
+ * правила из обхода оставляет их не пойманными. Границы: удаление всего блока
+ * `resources/*` вместе с линией включения неотличимо от исходного состояния
+ * (M1b); одновременное удаление правила снятых форм, его образцов и проверки
+ * тоже неотличимо от «так и было».
  */
 
 import assert from 'node:assert/strict';
@@ -490,6 +494,25 @@ async function agentSurfaces(ctx: McpTestContext): Promise<AgentText[]> {
         `ресурсная поверхность «${prefix}» пуста — обход вакуумный`,
       );
     }
+    // Обратное покрытие: каждый фактический `resources/*`-источник обязан быть
+    // покрыт записью линии. Без него снятие одной записи линии молча сужало
+    // проверку — оставшиеся asserts проходили на уцелевших поверхностях
+    // (проверка круга 2).
+    const resourceSources = [
+      ...new Set(
+        texts
+          .map((surface) => surface.source)
+          .filter((source) => source.startsWith('resources/')),
+      ),
+    ];
+    const uncoveredResourceSources = resourceSources.filter(
+      (source) => !RESOURCE_SURFACE_SOURCES.some((prefix) => source.startsWith(prefix)),
+    );
+    assert.deepEqual(
+      uncoveredResourceSources,
+      [],
+      `ресурсные источники не покрыты линией включения: ${uncoveredResourceSources.join(', ')}`,
+    );
 
     const registry = await handle.client.callTool({ name: 'etn.guide', arguments: {} });
     texts.push({ source: 'etn.guide registry', text: toolText(registry) });
