@@ -11,16 +11,22 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
-import { EtnError, type ResolvedLinkProperty, type ResolvedPropertyValue } from '@etn/shared';
+import {
+  BASE_LAYER_ID,
+  EtnError,
+  type ResolvedLinkProperty,
+  type ResolvedPropertyValue,
+} from '@etn/shared';
 import DatabaseConstructor from 'better-sqlite3';
 
-import { createInMemoryNetworkDb } from '../src/db/network-db.js';
+import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import {
   computeThoughtCardWarnings,
   createNetworkProperty,
   createTypeProperty,
   deleteTypeProperty,
   findNetworkPropertiesByName,
+  findThoughtUsageValues,
   getNetworkProperty,
   getNetworkPropertyByName,
   getPropertyValuesResolved,
@@ -28,14 +34,18 @@ import {
   linkPropertyPairNames,
   linkWriteEchoOf,
   listEffectiveTypeProperties,
+  listThoughtLinkProperties,
   resolveConditionPropertyRef,
+  resolveUsageProperty,
   setPropertyValue,
   writePropertySet,
+  type ThoughtUsageValuesParams,
 } from '../src/domain/property-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
-import { createLink } from '../src/domain/link-service.js';
+import { createLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
-import { createThought } from '../src/domain/thought-service.js';
+import { createThought, deleteThought, updateThought } from '../src/domain/thought-service.js';
+import { addCommentTarget, createComment, getPermanentComment } from '../src/domain/comment-service.js';
 
 const USER = 'user-1';
 
@@ -1076,6 +1086,655 @@ describe(
           new Set(findNetworkPropertiesByName(ndb, 'Бета').map((p) => p.id)),
           new Set([link.id, clash.id]),
           'совпадение имени у разных свойств возвращается целиком',
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+  },
+);
+
+// ===========================================================================
+// Витрина значений одного свойства-связи (0.17.2, задача efb6feea)
+// ===========================================================================
+
+const VALUE_VIEW_LAYER = '33333333-3333-4333-8333-333333333333';
+
+/** Рабочий слой над основой — тени, корзина и инверсия ребра в слое. */
+function insertValueViewLayer(ndb: NetworkDb): void {
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at,
+                           last_activity_at, version)
+       VALUES (?, ?, 'value-view', 0, 1, ?, ?, ?, 1)`,
+    )
+    .run(VALUE_VIEW_LAYER, BASE_LAYER_ID, USER, now, now);
+}
+
+/**
+ * Прямая вставка ребра в названный слой: в рабочем слое пара троек может
+ * повторить видимое ребро основы (уникальность — в пределах слоя), это и даёт
+ * «параллельные рёбра» для проверки порядка по `link_id`.
+ */
+function insertRawLink(
+  ndb: NetworkDb,
+  id: string,
+  layerId: string,
+  sourceId: string,
+  targetId: string,
+  typeId: string,
+): void {
+  const now = new Date().toISOString();
+  ndb
+    .prepare(
+      `INSERT INTO links (id, layer_id, source_id, target_id, type_id, active,
+                          marked_for_deletion, version, created_at, updated_at, created_by, updated_by)
+       VALUES (?, ?, ?, ?, ?, 1, 0, 1, ?, ?, ?, ?)`,
+    )
+    .run(id, layerId, sourceId, targetId, typeId, now, now, USER, USER);
+}
+
+describe(
+  'value view of a link property (0.17.2, efb6feea)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    interface ValueViewSeed {
+      ndb: NetworkDb;
+      anchorId: string;
+      anchorTypeId: string;
+      targetTypeId: string;
+      linkTypeId: string;
+      propertyId: string;
+    }
+
+    /** Версия ↔ работы: несимметричное свойство «включает работы» (out). */
+    function seedValueView(): ValueViewSeed {
+      const ndb = createInMemoryNetworkDb();
+      const lt = createLinkType(
+        ndb,
+        { name_forward: 'включает работы', name_reverse: 'включено в версию' },
+        USER,
+      );
+      const anchorType = createThoughtType(ndb, { name: 'версия' }, USER);
+      const targetType = createThoughtType(ndb, { name: 'работа' }, USER);
+      const prop = createTypeProperty(
+        ndb,
+        'thought_type',
+        anchorType.id,
+        {
+          key: 'включает работы',
+          value_type: 'link',
+          config: { link_type_id: lt.id, direction: 'out' },
+        },
+        USER,
+      );
+      const anchor = createThought(ndb, { title: 'Версия 0.17.2', type_id: anchorType.id }, USER);
+      return {
+        ndb,
+        anchorId: anchor.id,
+        anchorTypeId: anchorType.id,
+        targetTypeId: targetType.id,
+        linkTypeId: lt.id,
+        propertyId: prop.property_id,
+      };
+    }
+
+    function addTarget(seed: ValueViewSeed, title: string, typeId?: string): string {
+      return createThought(
+        seed.ndb,
+        { title, ...(typeId === undefined ? {} : { type_id: typeId }) },
+        USER,
+      ).id;
+    }
+
+    function addEdge(
+      seed: ValueViewSeed,
+      targetId: string,
+      opts: { comment?: string; active?: boolean } = {},
+    ): string {
+      return createLink(
+        seed.ndb,
+        {
+          source_id: seed.anchorId,
+          target_id: targetId,
+          type_id: seed.linkTypeId,
+          ...(opts.active === undefined ? {} : { active: opts.active }),
+          ...(opts.comment === undefined ? {} : { comment: { body_md: opts.comment } }),
+        },
+        USER,
+      ).id;
+    }
+
+    function view(
+      seed: ValueViewSeed,
+      params: Partial<Omit<ThoughtUsageValuesParams, 'thoughtId' | 'property'>> = {},
+      property = 'включает работы',
+    ) {
+      return findThoughtUsageValues(seed.ndb, {
+        thoughtId: seed.anchorId,
+        property,
+        limit: 20,
+        offset: 0,
+        ...params,
+      });
+    }
+
+    it('страницы 1/2/3, граница одинаковых названий, пустая витрина и offset за пределами', () => {
+      const seed = seedValueView();
+      try {
+        const first = addTarget(seed, 'Одинаковое');
+        const second = addTarget(seed, 'Одинаковое');
+        const third = addTarget(seed, 'другое');
+        const links = new Map<string, string>([
+          [first, addEdge(seed, first)],
+          [second, addEdge(seed, second)],
+          [third, addEdge(seed, third)],
+        ]);
+
+        const full = view(seed);
+        assert.equal(full.total, 3);
+        assert.deepEqual(
+          Object.keys(full.values[0]!).sort(),
+          ['active', 'comment_id', 'link_id', 'marked_for_deletion', 'thought_id', 'title', 'type_id'],
+          'состав строки витрины (требование e12bc8ee)',
+        );
+        assert.deepEqual(
+          new Set(full.values.map((v) => v.thought_id)),
+          new Set([first, second, third]),
+        );
+
+        // Порядок: название без учёта регистра, thought_id, link_id.
+        const expected = [first, second, third].sort((a, b) => {
+          const ta = a === third ? 'другое' : 'одинаковое';
+          const tb = b === third ? 'другое' : 'одинаковое';
+          if (ta !== tb) return ta < tb ? -1 : 1;
+          if (a !== b) return a < b ? -1 : 1;
+          return links.get(a)! < links.get(b)! ? -1 : 1;
+        });
+        assert.deepEqual(full.values.map((v) => v.thought_id), expected);
+
+        // Страницы 1/2/3: без повторов и пропусков.
+        const walked = [
+          ...view(seed, { limit: 1, offset: 0 }).values,
+          ...view(seed, { limit: 1, offset: 1 }).values,
+          ...view(seed, { limit: 1, offset: 2 }).values,
+        ];
+        assert.deepEqual(walked.map((v) => v.thought_id), expected);
+
+        // offset за пределами — пустая страница, `total` прежний.
+        const beyond = view(seed, { offset: 3 });
+        assert.deepEqual(beyond.values, []);
+        assert.equal(beyond.total, 3);
+
+        // Пустая витрина — не ошибка.
+        const emptyAnchor = createThought(
+          seed.ndb,
+          { title: 'Версия без работ', type_id: seed.anchorTypeId },
+          USER,
+        );
+        const empty = findThoughtUsageValues(seed.ndb, {
+          thoughtId: emptyAnchor.id,
+          property: 'включает работы',
+          limit: 20,
+          offset: 0,
+        });
+        assert.deepEqual(empty, { values: [], total: 0 });
+
+        // Страница по умолчанию (20 строк) на замеренной форме данных ≤ 8 КБ.
+        const bulkAnchor = createThought(
+          seed.ndb,
+          { title: 'Версия с 20 работами', type_id: seed.anchorTypeId },
+          USER,
+        );
+        for (let i = 0; i < 20; i += 1) {
+          const target = createThought(
+            seed.ndb,
+            {
+              title: `Работа ${String(i).padStart(2, '0')} — страница витрины`,
+              type_id: seed.targetTypeId,
+            },
+            USER,
+          );
+          createLink(
+            seed.ndb,
+            { source_id: bulkAnchor.id, target_id: target.id, type_id: seed.linkTypeId },
+            USER,
+          );
+        }
+        const bulk = findThoughtUsageValues(seed.ndb, {
+          thoughtId: bulkAnchor.id,
+          property: 'включает работы',
+          limit: 20,
+          offset: 0,
+        });
+        assert.equal(bulk.values.length, 20);
+        assert.ok(
+          Buffer.byteLength(JSON.stringify(bulk.values), 'utf8') <= 8 * 1024,
+          'страница 20 значений не тяжелее 8 КБ',
+        );
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('параллельные рёбра одного направления: строки различаются link_id и упорядочены по нему', () => {
+      const seed = seedValueView();
+      try {
+        const target = addTarget(seed, 'Работа');
+        const baseLink = addEdge(seed, target);
+        insertValueViewLayer(seed.ndb);
+        seed.ndb.useLayer(VALUE_VIEW_LAYER);
+        const layerLink = '11111111-1111-4111-8111-111111111111';
+        insertRawLink(seed.ndb, layerLink, VALUE_VIEW_LAYER, seed.anchorId, target, seed.linkTypeId);
+
+        const page = view(seed);
+        assert.equal(page.total, 2, 'оба живых ребра видимы в слое');
+        assert.deepEqual(page.values.map((v) => v.thought_id), [target, target]);
+        assert.deepEqual(
+          page.values.map((v) => v.link_id),
+          [baseLink, layerLink].sort(),
+          'порядок при одинаковых названии и thought_id — по link_id',
+        );
+
+        // Равенство счётчику строки свойства в карточке при умолчаниях.
+        const cardRow = listThoughtLinkProperties(seed.ndb, seed.anchorId).find(
+          (p) => p.property_id === seed.propertyId && p.direction === 'out',
+        );
+        assert.ok(cardRow !== undefined);
+        assert.equal(page.total, cardRow.count, 'total = count строки свойства в карточке');
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('отборы value_ids, type_id с подчинёнными, keywords, active/trashed — по одному и вместе', () => {
+      const seed = seedValueView();
+      try {
+        const subtaskType = createThoughtType(
+          seed.ndb,
+          { name: 'подзадача', parent_id: seed.targetTypeId },
+          USER,
+        );
+        const alpha = addTarget(seed, 'Работа альфа', seed.targetTypeId);
+        const beta = addTarget(seed, 'Работа бета', subtaskType.id);
+        const report = addTarget(seed, 'Отчёт', seed.targetTypeId);
+        const gamma = addTarget(seed, 'Работа гамма', seed.targetTypeId);
+        const delta = addTarget(seed, 'Работа дельта', seed.targetTypeId);
+        const epsilon = addTarget(seed, 'Работа эпсилон', seed.targetTypeId);
+
+        addEdge(seed, alpha);
+        addEdge(seed, beta);
+        addEdge(seed, report, { active: false });
+        const trashedLink = addEdge(seed, gamma);
+        updateLink(seed.ndb, trashedLink, { marked_for_deletion: true }, undefined, USER);
+        addEdge(seed, delta);
+        // Состояние ЦЕЛИ не участвует в отборах ребра — только в полях строки.
+        updateThought(seed.ndb, delta, { active: false }, undefined, USER);
+        addEdge(seed, epsilon);
+        updateThought(seed.ndb, epsilon, { marked_for_deletion: true }, undefined, USER);
+
+        const defaults = view(seed);
+        assert.equal(defaults.total, 4, 'умолчания: живые рёбра к целям любого состояния');
+        const deltaRow = defaults.values.find((v) => v.thought_id === delta)!;
+        const epsilonRow = defaults.values.find((v) => v.thought_id === epsilon)!;
+        assert.equal(deltaRow.active, false, 'неактуальная цель видна и помечена');
+        assert.equal(epsilonRow.marked_for_deletion, true, 'корзинная цель видна и помечена');
+
+        const inactiveOnly = view(seed, { active: 'false' });
+        assert.deepEqual(inactiveOnly.values.map((v) => v.thought_id), [report]);
+        const activeAny = view(seed, { active: 'any' });
+        assert.equal(activeAny.total, 5, 'active: any — неактуальное ребро тоже');
+
+        const trashedOnly = view(seed, { trashed: 'true' });
+        assert.deepEqual(trashedOnly.values.map((v) => v.thought_id), [gamma]);
+        assert.equal(view(seed, { trashed: 'any' }).total, 5, 'trashed: any — корзинное ребро тоже');
+
+        const byIds = view(seed, { valueIds: [alpha, delta] });
+        assert.deepEqual(
+          new Set(byIds.values.map((v) => v.thought_id)),
+          new Set([alpha, delta]),
+        );
+
+        const byParentType = view(seed, { typeIds: [seed.targetTypeId] });
+        assert.deepEqual(
+          new Set(byParentType.values.map((v) => v.thought_id)),
+          new Set([alpha, beta, delta, epsilon]),
+          'type_id — тип вместе с подчинёнными',
+        );
+
+        const byKeywords = view(seed, { keywords: 'Работа -бета' });
+        assert.deepEqual(
+          new Set(byKeywords.values.map((v) => v.thought_id)),
+          new Set([alpha, delta, epsilon]),
+          'keywords — мини-синтаксис §6.10 по названию',
+        );
+        assert.equal(view(seed, { keywords: 'работ*' }).total, 4, 'wildcard по названию');
+
+        const combined = view(seed, {
+          valueIds: [alpha, delta],
+          typeIds: [seed.targetTypeId],
+          keywords: 'альфа',
+        });
+        assert.deepEqual(combined.values.map((v) => v.thought_id), [alpha]);
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('симметричное свойство: одна строка на цель, обратное имя, встречные рёбра, отбор по показанному', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const lt = createLinkType(ndb, { name_forward: 'см. также', name_reverse: 'см. также' }, USER);
+        const type = createThoughtType(ndb, { name: 'проект' }, USER);
+        const prop = createTypeProperty(
+          ndb,
+          'thought_type',
+          type.id,
+          { key: 'см. также', value_type: 'link', config: { link_type_id: lt.id, direction: 'out' } },
+          USER,
+        );
+        const anchor = createThought(ndb, { title: 'Проект A', type_id: type.id }, USER);
+        const b = createThought(ndb, { title: 'B', type_id: type.id }, USER);
+        const c = createThought(ndb, { title: 'C', type_id: type.id }, USER);
+        const d = createThought(ndb, { title: 'D', type_id: type.id }, USER);
+        const e = createThought(ndb, { title: 'E', type_id: type.id }, USER);
+        const f = createThought(ndb, { title: 'F', type_id: type.id }, USER);
+
+        const outB = createLink(ndb, { source_id: anchor.id, target_id: b.id, type_id: lt.id }, USER).id;
+        const inC = createLink(
+          ndb,
+          {
+            source_id: c.id,
+            target_id: anchor.id,
+            type_id: lt.id,
+            comment: { body_md: 'комментарий встречного ребра' },
+          },
+          USER,
+        ).id;
+        // D: встречные рёбра; показано исходящее, и оно неактивно.
+        const outD = createLink(
+          ndb,
+          { source_id: anchor.id, target_id: d.id, type_id: lt.id, active: false },
+          USER,
+        ).id;
+        createLink(ndb, { source_id: d.id, target_id: anchor.id, type_id: lt.id }, USER);
+        // E: два встречных ребра — показано с наименьшим link_id.
+        insertRawLink(ndb, '22222222-2222-4222-8222-222222222222', BASE_LAYER_ID, e.id, anchor.id, lt.id);
+        insertValueViewLayer(ndb);
+        ndb.useLayer(VALUE_VIEW_LAYER);
+        insertRawLink(
+          ndb,
+          '11111111-1111-4111-8111-111111111111',
+          VALUE_VIEW_LAYER,
+          e.id,
+          anchor.id,
+          lt.id,
+        );
+        // F: исходящее без комментария и встречное с комментарием — фолбэка нет.
+        createLink(ndb, { source_id: anchor.id, target_id: f.id, type_id: lt.id }, USER);
+        createLink(
+          ndb,
+          {
+            source_id: f.id,
+            target_id: anchor.id,
+            type_id: lt.id,
+            comment: { body_md: 'чужой комментарий' },
+          },
+          USER,
+        );
+
+        const page = findThoughtUsageValues(ndb, {
+          thoughtId: anchor.id,
+          property: 'см. также',
+          limit: 20,
+          offset: 0,
+        });
+        assert.equal(page.total, 4, 'уникальные цели; D скрыт неактивным показанным ребром');
+        assert.deepEqual(
+          new Set(page.values.map((v) => v.thought_id)),
+          new Set([b.id, c.id, e.id, f.id]),
+        );
+        assert.equal(
+          page.values.find((v) => v.thought_id === e.id)!.link_id,
+          '11111111-1111-4111-8111-111111111111',
+          'из встречных показано с наименьшим link_id',
+        );
+        assert.equal(
+          page.values.find((v) => v.thought_id === c.id)!.comment_id !== null,
+          true,
+          'у единственного встречного ребра комментарий — он и показан',
+        );
+        assert.equal(
+          page.values.find((v) => v.thought_id === f.id)!.comment_id,
+          null,
+          'comment_id — только показанного ребра: фолбэк на встречное отменён',
+        );
+
+        const anyActive = findThoughtUsageValues(ndb, {
+          thoughtId: anchor.id,
+          property: 'см. также',
+          active: 'any',
+          limit: 20,
+          offset: 0,
+        });
+        assert.equal(anyActive.total, 5);
+        assert.equal(
+          anyActive.values.find((v) => v.thought_id === d.id)!.link_id,
+          outD,
+          'при встречных рёбрах показано исходящее от якоря',
+        );
+
+        // `property_id` адресует каноническую сторону, у симметричного
+        // свойства витрина та же (одна строка на цель).
+        const byId = findThoughtUsageValues(ndb, {
+          thoughtId: anchor.id,
+          property: prop.property_id,
+          active: 'any',
+          limit: 20,
+          offset: 0,
+        });
+        assert.equal(byId.total, anyActive.total);
+
+        // Обратный вызов: у B показанным стало встречное ребро.
+        const fromB = findThoughtUsageValues(ndb, {
+          thoughtId: b.id,
+          property: 'см. также',
+          limit: 20,
+          offset: 0,
+        });
+        assert.deepEqual(fromB.values.map((v) => v.thought_id), [anchor.id]);
+        assert.equal(fromB.values[0]!.link_id, outB);
+        void inC;
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('comment_id — только постоянный комментарий показанного ребра; хронология и comment_targets не считаются', () => {
+      const seed = seedValueView();
+      try {
+        const withComment = addTarget(seed, 'С комментарием');
+        const chronoOnly = addTarget(seed, 'С хронологией');
+        const targetOnly = addTarget(seed, 'С привязкой');
+        const plain = addTarget(seed, 'Без комментария');
+        const commentedLink = addEdge(seed, withComment, { comment: 'постоянный' });
+        const chronoLink = addEdge(seed, chronoOnly);
+        createComment(
+          seed.ndb,
+          'link',
+          chronoLink,
+          { kind: 'chronological', body_md: 'хроно-запись ребра' },
+          USER,
+        );
+        const targetLink = addEdge(seed, targetOnly);
+        const attached = createComment(
+          seed.ndb,
+          'thought',
+          seed.anchorId,
+          { kind: 'chronological', body_md: 'привязана к ребру' },
+          USER,
+        );
+        addCommentTarget(seed.ndb, attached.id, 'link', targetLink, undefined, USER);
+        addEdge(seed, plain);
+
+        const page = view(seed);
+        const commentIdOf = (thoughtId: string): string | null =>
+          page.values.find((v) => v.thought_id === thoughtId)!.comment_id;
+        assert.equal(
+          commentIdOf(withComment),
+          getPermanentComment(seed.ndb, 'link', commentedLink)!.id,
+          'постоянный комментарий показанного ребра',
+        );
+        assert.equal(commentIdOf(chronoOnly), null, 'хронологическая запись ребра не даёт comment_id');
+        assert.equal(commentIdOf(targetOnly), null, 'привязка через comment_targets не даёт comment_id');
+        assert.equal(commentIdOf(plain), null, 'комментария нет — null');
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('links.invert в слое: новый link_id, тот же comment_id', () => {
+      const seed = seedValueView();
+      try {
+        const target = addTarget(seed, 'Работа');
+        const oldLink = addEdge(seed, target, { comment: 'комментарий ребра' });
+        const before = view(seed);
+        const beforeComment = before.values[0]!.comment_id;
+        assert.ok(beforeComment !== null);
+
+        insertValueViewLayer(seed.ndb);
+        seed.ndb.useLayer(VALUE_VIEW_LAYER);
+        const inverted = updateLink(
+          seed.ndb,
+          oldLink,
+          { source_id: target, target_id: seed.anchorId },
+          undefined,
+          USER,
+        );
+        assert.notEqual(inverted.id, oldLink, 'в слое инверсия — надгробие и новое ребро');
+
+        assert.deepEqual(view(seed).values, [], 'прямая сторона у якоря опустела');
+        const reverse = view(seed, {}, 'включено в версию');
+        assert.equal(reverse.values.length, 1);
+        assert.equal(reverse.values[0]!.thought_id, target);
+        assert.equal(reverse.values[0]!.link_id, inverted.id, 'строка несёт новый link_id');
+        assert.equal(reverse.values[0]!.comment_id, beforeComment, 'комментарий переехал с ребром');
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('слои: тень цели, корзина ребра и корзина/надгробие цели', () => {
+      const seed = seedValueView();
+      try {
+        const target = addTarget(seed, 'Работа');
+        const linkId = addEdge(seed, target, { comment: 'x' });
+        insertValueViewLayer(seed.ndb);
+        seed.ndb.useLayer(VALUE_VIEW_LAYER);
+
+        // Тень цели: правка в слое видна, логическая мысль и строка те же.
+        updateThought(seed.ndb, target, { title: 'Работа (слой)' }, undefined, USER);
+        let page = view(seed);
+        assert.equal(page.total, 1);
+        assert.equal(page.values[0]!.title, 'Работа (слой)');
+        assert.equal(page.values[0]!.link_id, linkId);
+
+        // Корзина ребра: умолчания скрывают, явный отбор показывает.
+        updateLink(seed.ndb, linkId, { marked_for_deletion: true }, undefined, USER);
+        assert.equal(view(seed).total, 0);
+        const basket = view(seed, { trashed: 'true' });
+        assert.deepEqual(basket.values.map((v) => v.thought_id), [target]);
+        assert.equal(basket.values[0]!.link_id, linkId);
+
+        // Корзина цели ребро не скрывает — состояние в строке.
+        const target2 = addTarget(seed, 'Работа 2');
+        addEdge(seed, target2);
+        updateThought(seed.ndb, target2, { marked_for_deletion: true }, undefined, USER);
+        page = view(seed);
+        assert.deepEqual(page.values.map((v) => v.thought_id), [target2]);
+        assert.equal(page.values[0]!.marked_for_deletion, true);
+
+        // Надгробие цели в слое: мысль и ребро исчезают из чтения слоя.
+        deleteThought(seed.ndb, target2, undefined, USER);
+        assert.equal(view(seed).total, 0);
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('адресация свойства: обратное имя, property_id, ошибки и легаси-свойство без типа связи', () => {
+      const seed = seedValueView();
+      try {
+        const target = addTarget(seed, 'Работа');
+        addEdge(seed, target);
+
+        assert.deepEqual(view(seed, {}, 'включено в версию').values, [], 'обратное имя — входящая сторона');
+        assert.equal(view(seed, {}, seed.propertyId).total, 1, 'property_id — каноническая сторона');
+
+        assert.throws(
+          () => view(seed, {}, 'нет такого свойства'),
+          (e: unknown) => e instanceof EtnError && e.code === 'NOT_FOUND',
+          'неизвестное имя — NOT_FOUND',
+        );
+        assert.throws(
+          () => view(seed, {}, 'Родители'),
+          (e: unknown) =>
+            e instanceof EtnError &&
+            e.code === 'VALIDATION_ERROR' &&
+            (e.details as { structural?: boolean }).structural === true,
+          'структурное свойство — VALIDATION_ERROR',
+        );
+        const scalar = createNetworkProperty(seed.ndb, { name: 'Гамма', value_type: 'text' }, USER);
+        assert.throws(
+          () => view(seed, {}, scalar.name),
+          (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
+          'скалярное свойство — VALIDATION_ERROR',
+        );
+
+        // Легаси-свойство-связь без `link_type_id` — пустая витрина, не ошибка.
+        seed.ndb
+          .prepare(
+            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config,
+                                     description, created_at, updated_at)
+             VALUES (?, ?, 'Легаси связь', 'легаси связь', 'link', NULL, NULL, '2024', '2024')`,
+          )
+          .run(randomUUID(), BASE_LAYER_ID);
+        assert.deepEqual(view(seed, {}, 'Легаси связь'), { values: [], total: 0 });
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('неоднозначное имя разных свойств — VALIDATION_ERROR с details.candidates', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        // Обратное имя свойства-связи занято скаляром — имя адресует ДВА
+        // разных свойства (единственная законная коллизия после гварда
+        // уникальности display-имён пар).
+        const link = createNetworkProperty(
+          ndb,
+          { name: 'Альфа', value_type: 'link', name_forward: 'Альфа', name_reverse: 'Бета' },
+          USER,
+        );
+        const scalar = createNetworkProperty(ndb, { name: 'Бета', value_type: 'text' }, USER);
+        const anchor = createThought(ndb, { title: 'Якорь' }, USER);
+        assert.throws(
+          () => resolveUsageProperty(ndb, { anchorId: anchor.id, property: 'Бета' }),
+          (error: unknown) => {
+            if (!(error instanceof EtnError) || error.code !== 'VALIDATION_ERROR') return false;
+            const candidates = (
+              error.details as {
+                candidates?: Array<{ property_id: string; side: string | null }>;
+              }
+            ).candidates;
+            return (
+              candidates?.length === 2 &&
+              candidates.some((c) => c.property_id === link.id && c.side === 'target') &&
+              candidates.some((c) => c.property_id === scalar.id && c.side === null)
+            );
+          },
+          'имя РАЗНЫХ свойств — VALIDATION_ERROR с кандидатами (property_id и сторона)',
         );
       } finally {
         ndb.close();

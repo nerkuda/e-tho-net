@@ -468,13 +468,51 @@ describe('guard: форма записей списочных ответов MCP
         assertRowsShape(trash.thoughts, 'trash.thoughts');
         assertRowsShape(trash.links, 'trash.links');
 
+        // Витрина значений (0.17.2, задача efb6feea): строки `values[]` вместо
+        // `groups[]`, одно свойство-связь. Фикстура — тип связи и
+        // типизированное ребро: у витрины только ребро свойства, а не
+        // `thought_ref`-значение.
+        const usageNdb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const usageLinkTypeId = randomUUID();
+        usageNdb
+          .prepare(
+            `INSERT INTO link_types (id, name_forward, name_reverse, description, color, style,
+                                     version, created_at, updated_at, created_by)
+             VALUES (?, 'сторожит значение', 'сторожится значением', 'тип связи сторожа витрины',
+                     '#ff0000', 'dashed', 1, '2024', '2024', ?)`,
+          )
+          .run(usageLinkTypeId, ctx.adminId);
+        usageNdb
+          .prepare(
+            `INSERT INTO properties (id, name, name_key, value_type, config, description,
+                                     created_at, updated_at)
+             VALUES (?, 'сторожит значение', 'сторожит значение', 'link', ?, NULL, '2024', '2024')`,
+          )
+          .run(
+            randomUUID(),
+            JSON.stringify({ link_type_id: usageLinkTypeId, direction: 'out' }),
+          );
+        insertLink(usageNdb, fixture.richId, fixture.grandId, usageLinkTypeId, {
+          userId: ctx.adminId,
+        });
+
         const usage = (await call(client, 'etn.thoughts.usage', {
           network_id: ctx.networkId,
           thought_id: fixture.grandId,
-        })) as { groups: Array<{ thoughts: unknown[] }> };
-        for (const group of usage.groups) {
-          assertRowsShape(group.thoughts, 'usage.groups[].thoughts');
-        }
+          property: 'сторожится значением',
+        })) as {
+          values: unknown[];
+          total: number;
+          returned: number;
+          has_more: boolean;
+          next_offset: number | null;
+        };
+        assertRowsShape(usage.values, 'usage.values');
+        assert.equal(usage.values.length, 1, 'usage: типизированное ребро — одна строка');
+        assert.equal(usage.total, 1, 'usage: total — число значений под отбор');
+        assert.equal(usage.returned, 1);
+        assert.equal(usage.has_more, false);
+        assert.equal(usage.next_offset, null);
       } finally {
         await handle.close();
       }

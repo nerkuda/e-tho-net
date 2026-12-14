@@ -480,85 +480,260 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.thoughts.usage lists referencing thoughts grouped by property (N3)', async () => {
+  it('etn.thoughts.usage — витрина значений одного свойства-связи (efb6feea)', async () => {
     const ctx = await buildMcpContext();
     try {
-      // Seed a thought type with a thought_ref property and two thoughts
-      // linked through it (direct inserts — no MCP tool creates types).
+      // Свойство-связь «включает работы» у типа «версия»: ребро — формальная
+      // связь, витрина читает ОДНО свойство страницей (карточка операции
+      // 8d542aba).
       const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-      const typeId = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO thought_types (id, name, version, created_at, updated_at, created_by)
-           VALUES (?, 'book', 1, '2024', '2024', 'u')`,
-        )
-        .run(typeId);
-      const propId = randomUUID();
-      ndb
-        .prepare(
-          `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
-           VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'author', 'author', 'thought_ref', NULL, NULL, '2024', '2024')`,
-        )
-        .run(propId);
-      const seed = (title: string): string => {
-        const id = randomUUID();
-        ndb
-          .prepare(
-            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                   version, created_at, created_by, updated_at, updated_by)
-             VALUES (?, ?, ?, ?, 1, 0, 0, 1, '2024', 'u', '2024', 'u')`,
-          )
-          .run(id, title, title.toLowerCase(), typeId);
-        return id;
-      };
-      const target = seed('Автор');
-      const book = seed('Книга');
-      ndb
-        .prepare(
-          `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
-           VALUES (?, 'thought', ?, ?, ?, '2024')`,
-        )
-        .run(randomUUID(), book, propId, target);
-      // NB: do not close — openNetworkDb caches the connection shared with the MCP server.
+      const versionType = createThoughtType(ndb, { name: 'версия' }, USER);
+      const workType = createThoughtType(ndb, { name: 'работа' }, USER);
+      const linkType = createLinkType(
+        ndb,
+        { name_forward: 'включает работы', name_reverse: 'включено в версию' },
+        USER,
+      );
+      createTypeProperty(
+        ndb,
+        'thought_type',
+        versionType.id,
+        {
+          key: 'включает работы',
+          value_type: 'link',
+          config: { link_type_id: linkType.id, direction: 'out' },
+        },
+        USER,
+      );
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const res = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: target },
+        const version = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Версия 0.17.2',
+          type_id: versionType.id,
         });
-        assert.equal(res.isError, undefined);
-        const usage = toolJson<{ total: number; groups: Array<{ key: string; thoughts: Array<{ id: string }> }> }>(res);
-        assert.equal(usage.total, 1);
-        assert.equal(usage.groups.length, 1);
-        assert.equal(usage.groups[0]?.key, 'author');
-        assert.equal(usage.groups[0]?.thoughts[0]?.id, book);
+        const workA = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Работа A',
+          type_id: workType.id,
+        });
+        const workB = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Работа B',
+          type_id: workType.id,
+        });
+        for (const target of [workA.id, workB.id]) {
+          await setPropertiesViaWrite(handle.client, ctx.networkId, version.id, {
+            'включает работы': target,
+          });
+        }
 
-        // The referencing thought itself has no usages.
-        const none = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: book },
+        interface UsagePage {
+          values: Array<{
+            thought_id: string;
+            title: string;
+            type_id: string | null;
+            active: boolean;
+            marked_for_deletion: boolean;
+            link_id: string;
+            comment_id: string | null;
+          }>;
+          total: number;
+          returned: number;
+          has_more: boolean;
+          next_offset: number | null;
+        }
+        const callUsage = async (args: Record<string, unknown>): Promise<UsagePage> => {
+          const result = await handle.client.callTool({
+            name: 'etn.thoughts.usage',
+            arguments: { network_id: ctx.networkId, thought_id: version.id, ...args },
+          });
+          assert.equal(result.isError, undefined, toolText(result));
+          return toolJson<UsagePage>(result);
+        };
+
+        // Конверт и состав строки; страница ведёт по всему списку.
+        const firstPage = await callUsage({ property: 'включает работы', limit: 1 });
+        assert.deepEqual(
+          Object.keys(firstPage).sort(),
+          ['has_more', 'next_offset', 'returned', 'total', 'values'],
+          'конверт без thought_types/groups/holding_layers и эха property',
+        );
+        assert.equal(firstPage.total, 2);
+        assert.equal(firstPage.returned, 1);
+        assert.equal(firstPage.has_more, true);
+        assert.equal(firstPage.next_offset, 1);
+        assert.deepEqual(
+          Object.keys(firstPage.values[0]!).sort(),
+          ['active', 'comment_id', 'link_id', 'marked_for_deletion', 'thought_id', 'title', 'type_id'],
+          'строка витрины (требование e12bc8ee)',
+        );
+        assert.equal(typeof firstPage.values[0]!.link_id, 'string');
+        assert.equal(firstPage.values[0]!.comment_id, null);
+
+        const secondPage = await callUsage({
+          property: 'включает работы',
+          limit: 1,
+          offset: firstPage.next_offset,
         });
-        const noneUsage = toolJson<{ total: number; groups: unknown[] }>(none);
-        assert.equal(noneUsage.total, 0);
-        assert.deepEqual(noneUsage.groups, []);
+        assert.equal(secondPage.returned, 1);
+        assert.equal(secondPage.has_more, false);
+        assert.equal(secondPage.next_offset, null);
+        assert.notEqual(
+          secondPage.values[0]!.thought_id,
+          firstPage.values[0]!.thought_id,
+          'страницы не повторяют строк',
+        );
+
+        // Отборы и адресация имени/типа.
+        assert.deepEqual(
+          (await callUsage({ property: 'включено в версию' })).values,
+          [],
+          'обратное имя — входящая сторона у якоря',
+        );
+        assert.equal((await callUsage({ property: 'включает работы', keywords: 'Работа A' })).total, 1);
+        assert.equal((await callUsage({ property: 'включает работы', type: ['работа'] })).total, 2);
+        assert.equal(
+          (await callUsage({ property: 'включает работы', type_id: [workType.id] })).total,
+          2,
+        );
+        assert.equal(
+          (await callUsage({ property: 'включает работы', value_ids: [workB.id] })).values[0]!.thought_id,
+          workB.id,
+        );
+        assert.equal((await callUsage({ property: 'включает работы', active: 'any' })).total, 2);
+
+        // Схема: `property` обязателен, `view` снят, `type_id` XOR `type`.
+        const noProperty = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: { network_id: ctx.networkId, thought_id: version.id },
+        });
+        assert.equal(noProperty.isError, true, 'property обязателен');
+        const viewParam = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'включает работы',
+            view: 'compact',
+          },
+        });
+        assert.equal(viewParam.isError, true, 'параметр view снят');
+        const typeConflict = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'включает работы',
+            type_id: [workType.id],
+            type: ['работа'],
+          },
+        });
+        assert.equal(typeConflict.isError, true, 'type_id XOR type');
+
+        // Доменные ошибки адресации.
+        const unknownProperty = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'нет такого свойства',
+          },
+        });
+        assert.equal(unknownProperty.isError, true);
+        assert.match(toolText(unknownProperty), /NOT_FOUND/);
+        const structural = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'Родители',
+          },
+        });
+        assert.equal(structural.isError, true);
+        assert.match(toolText(structural), /VALIDATION_ERROR/);
+        createNetworkProperty(ndb, { name: 'скаляр', value_type: 'text' }, USER);
+        const scalar = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: version.id,
+            property: 'скаляр',
+          },
+        });
+        assert.equal(scalar.isError, true);
+        assert.match(toolText(scalar), /VALIDATION_ERROR/);
+        const missingAnchor = await handle.client.callTool({
+          name: 'etn.thoughts.usage',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: randomUUID(),
+            property: 'включает работы',
+          },
+        });
+        assert.equal(missingAnchor.isError, true);
+        assert.match(toolText(missingAnchor), /NOT_FOUND/);
+
+        // Легаси-свойство-связь без `link_type_id` — пустая витрина, не ошибка.
+        ndb
+          .prepare(
+            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config,
+                                     description, created_at, updated_at)
+             VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'Легаси связь',
+                     'легаси связь', 'link', NULL, NULL, '2024', '2024')`,
+          )
+          .run(randomUUID());
+        const legacy = await callUsage({ property: 'Легаси связь' });
+        assert.deepEqual(legacy.values, []);
+        assert.equal(legacy.total, 0);
 
         // N4: etn.thoughts.get resolves thought_ref values to {id, title}.
-        const got = await handle.client.callTool({
-          name: 'etn.thoughts.get',
-          arguments: { network_id: ctx.networkId, thought_id: book },
-        });
-        const thought = toolJson<{ properties: Array<{ value: unknown }> }>(got);
-        assert.deepEqual(thought.properties[0]?.value, { id: target, title: 'Автор' });
-
-        // A dangling ref (no SQL FK) resolves to {id, title: null}.
-        const orphan = seed('Мысль без ссылки');
+        const refType = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO thought_types (id, name, version, created_at, updated_at, created_by)
+             VALUES (?, 'book', 1, '2024', '2024', 'u')`,
+          )
+          .run(refType);
+        const refProp = randomUUID();
+        ndb
+          .prepare(
+            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
+             VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'author', 'author', 'thought_ref', NULL, NULL, '2024', '2024')`,
+          )
+          .run(refProp);
+        const seedRef = (title: string): string => {
+          const id = randomUUID();
+          ndb
+            .prepare(
+              `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                                     version, created_at, created_by, updated_at, updated_by)
+               VALUES (?, ?, ?, ?, 1, 0, 0, 1, '2024', 'u', '2024', 'u')`,
+            )
+            .run(id, title, title.toLowerCase(), refType);
+          return id;
+        };
+        const author = seedRef('Автор');
+        const book = seedRef('Книга');
         ndb
           .prepare(
             `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
              VALUES (?, 'thought', ?, ?, ?, '2024')`,
           )
-          .run(randomUUID(), orphan, propId, randomUUID());
+          .run(randomUUID(), book, refProp, author);
+        const got = await handle.client.callTool({
+          name: 'etn.thoughts.get',
+          arguments: { network_id: ctx.networkId, thought_id: book },
+        });
+        const thought = toolJson<{ properties: Array<{ value: unknown }> }>(got);
+        assert.deepEqual(thought.properties[0]?.value, { id: author, title: 'Автор' });
+
+        // A dangling ref (no SQL FK) resolves to {id, title: null}.
+        const orphan = seedRef('Мысль без ссылки');
+        ndb
+          .prepare(
+            `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
+             VALUES (?, 'thought', ?, ?, ?, '2024')`,
+          )
+          .run(randomUUID(), orphan, refProp, randomUUID());
         const gotOrphan = await handle.client.callTool({
           name: 'etn.thoughts.get',
           arguments: { network_id: ctx.networkId, thought_id: orphan },
@@ -916,20 +1091,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         const pr = toolJson<{ path: string[] | null; thought_types: Record<string, unknown> }>(p);
         assert.ok(pr.thought_types[thoughtTypeId]);
 
-        // usage: catalogue is always present, empty when nothing references.
-        // С 0.17.2 (задача b6c867d4) ребро HOME → мысль поставлено значением
-        // свойства-связи, поэтому созданная мысль теперь имеет обратную ссылку
-        // (usage = HOME); пустой случай проверяем на отдельной мысли без рёбер.
-        const lonely = await createThoughtViaWrite(handle.client, ctx.networkId, {
-          title: 'Без ссылок',
-        });
-        const u = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: lonely.id },
-        });
-        const ur = toolJson<{ total: number; thought_types: Record<string, unknown> }>(u);
-        assert.equal(ur.total, 0);
-        assert.deepEqual(ur.thought_types, {});
+        // `etn.thoughts.usage` больше не отдаёт `thought_types`: с 0.17.2
+        // (задача efb6feea) это витрина значений одного свойства-связи, её
+        // строка — адреса и состояние цели; справочник типов у витрины снят.
       } finally {
         await handle.close();
       }
@@ -3318,76 +3482,6 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.thoughts.usage groups by registry property_id across types (f14cd5f1)', async () => {
-    const ctx = await buildMcpContext();
-    try {
-      // One registry property attached to TWO types — both thoughts reference
-      // the same target thought via that property. Usage must group them under
-      // a single registry property_id (not one per binding id), so an agent
-      // can pivot by registry.
-      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-      const typeA = createThoughtType(ndb, { name: 'UseA' }, ctx.adminId);
-      const typeB = createThoughtType(ndb, { name: 'UseB' }, ctx.adminId);
-      const defA = seedThoughtRefProperty(ndb, 'thought_type', typeA.id, 'refersto', {}, USER);
-      // Attach the SAME registry property to typeB by name — re-attaching an
-      // already-bound property to a sibling type shares the registry id and
-      // (after 0.6.5) is rejected as DUPLICATE (an ancestor owns it). So we
-      // create a sibling registry row under a sibling ancestor chain:
-      // both bindings point at the same registry row because the createTypeProperty
-      // helper first reuses by name (it skips DUPLICATE only when a parent type
-      // already owns it). For the simplest test we just attach to a single type
-      // and verify a single group with the registry property_id is exposed.
-      void typeB;
-      void defA;
-
-      const handle = await connectMcpClient(ctx, ctx.adminKey);
-      try {
-        // Target thought T.
-        const t = await createThoughtViaWrite(handle.client, ctx.networkId, { title: 'Цель' });
-        const targetId = t.id;
-
-        // Two thoughts of typeA, both reference T via `refersto`.
-        const a1 = await createThoughtViaWrite(handle.client, ctx.networkId, {
-          title: 'Ссылка 1',
-          type_id: typeA.id,
-        });
-        const a1Id = a1.id;
-        const a2 = await createThoughtViaWrite(handle.client, ctx.networkId, {
-          title: 'Ссылка 2',
-          type_id: typeA.id,
-        });
-        const a2Id = a2.id;
-
-        for (const id of [a1Id, a2Id]) {
-          await setPropertiesViaWrite(handle.client, ctx.networkId, id, {
-            refersto: targetId,
-          });
-        }
-
-        const usage = await handle.client.callTool({
-          name: 'etn.thoughts.usage',
-          arguments: { network_id: ctx.networkId, thought_id: targetId },
-        });
-        const result = toolJson<{
-          total: number;
-          groups: Array<{ property_id: string; key: string; thoughts: Array<{ id: string }> }>;
-        }>(usage);
-        // Both thoughts show up; exactly one group (the registry property).
-        assert.equal(result.total, 2);
-        assert.equal(result.groups.length, 1);
-        const group = result.groups[0]!;
-        assert.equal(group.property_id, defA.property_id, 'group key is the registry property_id');
-        assert.equal(group.key, 'refersto');
-        const ids = group.thoughts.map((th) => th.id).sort();
-        assert.deepEqual(ids, [a1Id, a2Id].sort());
-      } finally {
-        await handle.close();
-      }
-    } finally {
-      await closeMcpContext(ctx);
-    }
-  });
-
   it('etn.thoughts.create surfaces warnings when the assigned type has ' +
     'unfilled required properties (O6)', async () => {
     const ctx = await buildMcpContext();
@@ -4523,26 +4617,38 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
       }
     });
 
-    it('etn.thoughts.usage — compact drops ThoughtRef visual fields on referencing thoughts', async () => {
+    it('etn.thoughts.usage — строка витрины не несёт визуальных полей цели', async () => {
       const ctx = await buildMcpContext();
       try {
-        // Seed: a thought_ref property whose target is referenced by another
-        // thought that carries every visual field.
+        // Цель с полным набором визуальных полей: витрина значений отдаёт
+        // адреса (`thought_id`/`link_id`/`comment_id`), а не карточку значения
+        // (0.17.2, задача efb6feea; проекция `view` у витрины снята).
         const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
-        const typeId = randomUUID();
+        const versionType = createThoughtType(ndb, { name: 'витрина-версия' }, ctx.adminId);
+        const linkType = createLinkType(
+          ndb,
+          { name_forward: 'витрина-включает', name_reverse: 'витрина-включено' },
+          ctx.adminId,
+        );
+        createTypeProperty(
+          ndb,
+          'thought_type',
+          versionType.id,
+          {
+            key: 'витрина-включает',
+            value_type: 'link',
+            config: { link_type_id: linkType.id, direction: 'out' },
+          },
+          ctx.adminId,
+        );
+        const anchorId = randomUUID();
         ndb
           .prepare(
-            `INSERT INTO thought_types (id, name, version, created_at, updated_at, created_by)
-             VALUES (?, 'book', 1, '2024', '2024', 'u')`,
+            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
+                                   version, created_at, created_by, updated_at, updated_by)
+             VALUES (?, 'Версия витрины', 'версия витрины', ?, 1, 0, 0, 1, '2024', 'u', '2024', 'u')`,
           )
-          .run(typeId);
-        const propId = randomUUID();
-        ndb
-          .prepare(
-            `INSERT INTO properties (id, layer_id, name, name_key, value_type, config, description, created_at, updated_at)
-             VALUES (?, '00000000-0000-4000-8000-0000000000ba5e', 'author', 'author', 'thought_ref', NULL, NULL, '2024', '2024')`,
-          )
-          .run(propId);
+          .run(anchorId, versionType.id);
         const targetId = randomUUID();
         ndb
           .prepare(
@@ -4552,58 +4658,41 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
                                    font_bold, font_italic, font_underline, font_strike,
                                    font_manual,
                                    version, created_at, created_by, updated_at, updated_by)
-             VALUES (?, 'Автор', 'автор', NULL, 1, 0, 0,
-                     '👤', 'emoji', NULL,
-                     '#aabbcc', '#ddeeff',
-                     1, 1, 0, 0,
-                     3,  -- bit 0 (bold) + bit 1 (italic) set
-                     1, '2024', 'u', '2024', 'u')`,
-          )
-          .run(targetId);
-        const bookId = randomUUID();
-        ndb
-          .prepare(
-            `INSERT INTO thoughts (id, title, title_norm, type_id, active, is_protected, is_root,
-                                   icon, icon_kind, icon_attachment_id,
-                                   fg_color, bg_color,
-                                   font_bold, font_italic, font_underline, font_strike,
-                                   font_manual,
-                                   version, created_at, created_by, updated_at, updated_by)
-             VALUES (?, 'Книга', 'книга', ?, 1, 0, 0,
+             VALUES (?, 'Работа с цветом', 'работа с цветом', NULL, 1, 0, 0,
                      '📕', 'emoji', NULL,
                      '#112233', '#445566',
                      1, 0, 1, 0,
                      5,  -- bit 0 (bold) + bit 2 (underline) set
                      1, '2024', 'u', '2024', 'u')`,
           )
-          .run(bookId, typeId);
+          .run(targetId);
         ndb
           .prepare(
-            `INSERT INTO property_values (id, owner_type, owner_id, property_id, value_thought_ref, updated_at)
-             VALUES (?, 'thought', ?, ?, ?, '2024')`,
+            `INSERT INTO links (id, source_id, target_id, type_id, active, version,
+                                created_at, updated_at, created_by, updated_by)
+             VALUES (?, ?, ?, ?, 1, 1, '2024', '2024', 'u', 'u')`,
           )
-          .run(randomUUID(), bookId, propId, targetId);
+          .run(randomUUID(), anchorId, targetId, linkType.id);
 
         const handle = await connectMcpClient(ctx, ctx.adminKey);
         try {
-          // Default (compact) — the referencing thought (Книга) must not
-          // carry the dropped fields.
-          const compact = toolJson<{
-            total: number;
-            groups: Array<{
-              key: string;
-              thoughts: Array<Record<string, unknown>>;
-            }>;
-          }>(
+          const page = toolJson<{ values: Array<Record<string, unknown>> }>(
             await handle.client.callTool({
               name: 'etn.thoughts.usage',
-              arguments: { network_id: ctx.networkId, thought_id: targetId },
+              arguments: {
+                network_id: ctx.networkId,
+                thought_id: anchorId,
+                property: 'витрина-включает',
+              },
             }),
           );
-          assert.equal(compact.total, 1);
-          assert.equal(compact.groups[0]?.thoughts.length, 1);
-          const ref = compact.groups[0]?.thoughts[0];
-          assert.ok(ref);
+          assert.equal(page.values.length, 1);
+          const row = page.values[0]!;
+          assert.deepEqual(
+            Object.keys(row).sort(),
+            ['active', 'comment_id', 'link_id', 'marked_for_deletion', 'thought_id', 'title', 'type_id'],
+            'строка витрины — только адреса и состояние цели',
+          );
           for (const dropped of [
             'fg_color',
             'bg_color',
@@ -4611,32 +4700,14 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
             'font_italic',
             'font_underline',
             'font_strike',
+            'icon',
             'icon_kind',
             'icon_attachment_id',
           ]) {
-            assert.equal(dropped in ref!, false, `compact usage ref must not carry ${dropped}`);
+            assert.equal(dropped in row, false, `строка витрины не несёт ${dropped}`);
           }
-          assert.equal(ref!.id, bookId);
-          assert.equal(ref!.title, 'Книга');
-          assert.equal(ref!.icon, '📕');
-
-          // view: 'full' restores them.
-          const full = toolJson<{
-            groups: Array<{ thoughts: Array<Record<string, unknown>> }>;
-          }>(
-            await handle.client.callTool({
-              name: 'etn.thoughts.usage',
-              arguments: {
-                network_id: ctx.networkId,
-                thought_id: targetId,
-                view: 'full',
-              },
-            }),
-          );
-          const refFull = full.groups[0]?.thoughts[0];
-          assert.equal(refFull?.fg_color, '#112233');
-          assert.equal(refFull?.font_bold, true);
-          assert.equal(refFull?.icon_kind, 'emoji');
+          assert.equal(row.thought_id, targetId);
+          assert.equal(row.title, 'Работа с цветом');
         } finally {
           await handle.close();
         }
@@ -4876,10 +4947,6 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
                 view: 'plaid',
               },
             },
-            {
-              name: 'etn.thoughts.usage',
-              args: { network_id: ctx.networkId, thought_id: ctx.homeId, view: 'plaid' },
-            },
           ];
           for (const { name, args } of cases) {
             const bad = await handle.client.callTool({ name, arguments: args });
@@ -4948,6 +5015,25 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
            VALUES (?, ?, ?, NULL, 1, 1, '2024', '2024', 'u', 'u')`,
         )
         .run(randomUUID(), parentId, childId);
+
+      // Типизированное ребро с реестровым свойством-связью — для витрины
+      // значений (0.17.2): строка витрины адресует цель, несущую `data:`-иконку.
+      const linkTypeId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO link_types (id, name_forward, name_reverse, description, color, style,
+                                   version, created_at, updated_at, created_by)
+           VALUES (?, 'картинка-источник', 'картинка-цель', 'тип связи сторожа иконок',
+                   '#ff0000', 'dashed', 1, '2024', '2024', 'u')`,
+        )
+        .run(linkTypeId);
+      ndb
+        .prepare(
+          `INSERT INTO links (id, source_id, target_id, type_id, active, version,
+                              created_at, updated_at, created_by, updated_by)
+           VALUES (?, ?, ?, ?, 1, 1, '2024', '2024', 'u', 'u')`,
+        )
+        .run(randomUUID(), parentId, childId, linkTypeId);
 
       return { typeId, parentId, childId };
     }
@@ -5026,7 +5112,11 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
             },
             {
               name: 'etn.thoughts.usage',
-              args: { network_id: ctx.networkId, thought_id: parentId, view: 'full' },
+              args: {
+                network_id: ctx.networkId,
+                thought_id: parentId,
+                property: 'картинка-источник',
+              },
             },
             { name: 'etn.types.list', args: { network_id: ctx.networkId } },
             {
