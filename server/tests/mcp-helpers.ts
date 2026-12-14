@@ -411,6 +411,7 @@ export interface WriteItemResult {
     }
   >;
   links?: Array<{ id: string; version: number }>;
+  default_link_ids?: string[];
   attachments?: Array<{ id: string }>;
 }
 

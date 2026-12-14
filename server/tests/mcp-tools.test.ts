@@ -41,7 +41,7 @@ import {
   toolJson,
   upsertPermanentViaWrite,
 } from './mcp-helpers.js';
-import type { WriteThoughtFixture } from './mcp-helpers.js';
+import type { WriteThoughtFixture, WriteToolResult } from './mcp-helpers.js';
 import { authHeaders, buildRestContext, closeRestContext } from './rest-helpers.js';
 
 // Test user for authorship columns (task 5ef8b5bb)
@@ -3785,6 +3785,14 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           },
         });
         assert.equal(written.isError, undefined, toolText(written));
+        // Эхо `default_link_ids` — живой ответный контракт: каждая новая мысль
+        // называет своё дефолтное ребро (обе стороны привязки дают по одному).
+        const writtenItems = toolJson<WriteToolResult>(written).items;
+        assert.deepEqual(
+          writtenItems.map((item) => item.default_link_ids?.length),
+          [1, 1],
+          `echo default_link_ids: ${JSON.stringify(writtenItems.map((item) => item.default_link_ids))}`,
+        );
         const sourceEdgeIds = ndb
           .prepare(
             `SELECT id FROM links WHERE type_id = ? AND marked_for_deletion = 0

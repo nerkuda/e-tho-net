@@ -34,6 +34,15 @@
  * (`resources/read`, включая `etn://networks/{id}`). Сторож поднимает
  * реальную MCP-сессию поверх production-фабрики. Пропускается без нативного
  * биндинга `better-sqlite3`.
+ *
+ * Самопроверка (стандарт f36a5207). Линии включения по данным: список
+ * {@link RESOURCE_SURFACE_SOURCES} — каждая ресурсная поверхность обязана
+ * быть непустой (снятие блока `resources/*` краснит); реестры снятых форм
+ * {@link REMOVED_WRITE_FORMS} и {@link REMOVED_BULK_UPDATE_FORMS} — по
+ * образцу-негативу на запись, счётчики сверяются по данным. Образцы снятой
+ * записи связи проходят ТЕМ ЖЕ обходом, что и живые поверхности: снятие
+ * правила из обхода оставляет их не пойманными. Граница: одновременное
+ * удаление правила, его образцов и проверки неотличимо от «так и было».
  */
 
 import assert from 'node:assert/strict';
@@ -246,6 +255,79 @@ export function structureDescriptionViolations({ source, text }: AgentText): str
   return bad;
 }
 
+/**
+ * Снятые в 0.17.2 формы технической записи связи (задача b6c867d4, требование
+ * 8cc693c7): `links[]` на `etn.thoughts.write` и локальный адрес цели
+ * `target_ref`. Связь ставится значением свойства-связи; постоянный
+ * комментарий ребра — `etn.properties.add`. Правило отрицательное — на весь
+ * текст поверхности: даже «техническим адресом» эти формы агенту не нужны.
+ */
+const REMOVED_WRITE_FORMS: readonly RegExp[] = [/links\[\]/u, /\btarget_ref\b/u];
+
+/**
+ * Образец-негатив на каждую запись {@link REMOVED_WRITE_FORMS}: снятие записи
+ * оставляет её образец не пойманным и краснит самопроверку. Живые поверхности
+ * проходят тем же правилом, а образцы — тем же обходом в тесте 1: снятие
+ * правила из обхода оставляет образцы не пойманными.
+ */
+const REMOVED_WRITE_SAMPLES: readonly string[] = [
+  'Step 5: `links[]` — one item per edge.',
+  'A local `ref` resolves as `target_ref` inside the same batch.',
+];
+
+/** Нарушения: снятая форма записи связи вернулась на агентскую поверхность. */
+export function removedWriteFormViolations({ source, text }: AgentText): string[] {
+  const bad: string[] = [];
+  for (const form of REMOVED_WRITE_FORMS) {
+    const match = form.exec(text);
+    if (match !== null) {
+      bad.push(`${source}: снятая форма записи связи вернулась — «${match[0]}»`);
+    }
+  }
+  return bad;
+}
+
+/**
+ * Снятые в 0.17.2 операции и параметры `etn.thoughts.bulk_update` (задача
+ * b6c867d4, требование b7372604): массовая перецепка — REST
+ * `POST /thoughts/batch` и панель «Структуры», не агентский путь через MCP.
+ * Границы слова обязательны: `unlink_parents` содержит `link_parents`, а
+ * `unlink_children` — `link_children` подстрокой, и проверка без `\b` давала
+ * ложные совпадения.
+ */
+const REMOVED_BULK_UPDATE_FORMS: readonly RegExp[] = [
+  /\blink_parents\b/u,
+  /\blink_children\b/u,
+  /\bset_only_parents\b/u,
+  /\bunlink_parents\b/u,
+  /\bunlink_children\b/u,
+  /\bparent_ids\b/u,
+  /\bchild_ids\b/u,
+];
+
+/** Образец-негатив на каждую запись {@link REMOVED_BULK_UPDATE_FORMS}. */
+const REMOVED_BULK_UPDATE_SAMPLES: readonly string[] = [
+  '`link_parents` — attach parents to each thought.',
+  '`link_children` — attach children to each thought.',
+  '`set_only_parents` — replace the parent set.',
+  '`unlink_parents` — detach parents.',
+  '`unlink_children` — detach children.',
+  '`parent_ids` — parent ids for the op.',
+  '`child_ids` — child ids for the op.',
+];
+
+/** Нарушения: описание `etn.thoughts.bulk_update` обещает снятое. */
+export function removedBulkUpdateFormViolations({ source, text }: AgentText): string[] {
+  const bad: string[] = [];
+  for (const form of REMOVED_BULK_UPDATE_FORMS) {
+    const match = form.exec(text);
+    if (match !== null) {
+      bad.push(`${source}: снятая операция/параметр bulk_update вернулись — «${match[0]}»`);
+    }
+  }
+  return bad;
+}
+
 /** Нарушения правила на одной поверхности (экспортируется для мутационной пробы). */
 export function linkGuidanceViolations({ source, text }: AgentText): string[] {
   const bad: string[] = [];
@@ -326,6 +408,18 @@ async function promptTexts(
   return texts;
 }
 
+/**
+ * Ресурсные поверхности, которые обход обязан собрать (линия включения по
+ * данным, стандарт f36a5207): снятие блока `resources/*` из
+ * {@link agentSurfaces} оставляло сторож зелёным на пустом наборе. Префикс
+ * источника — `resources/list `, `resources/templates/list `, `resources/read `.
+ */
+const RESOURCE_SURFACE_SOURCES: readonly string[] = [
+  'resources/list ',
+  'resources/templates/list ',
+  'resources/read ',
+];
+
 /** Все агентские поверхности, которые обязаны держать закон «связь = свойство». */
 async function agentSurfaces(ctx: McpTestContext): Promise<AgentText[]> {
   const handle = await connectMcpClient(ctx, ctx.adminKey);
@@ -377,10 +471,24 @@ async function agentSurfaces(ctx: McpTestContext): Promise<AgentText[]> {
     for (const content of networkMeta.contents) {
       if ('text' in content && typeof content.text === 'string') {
         texts.push({
-          source: `resources/read etn://networks/{network_id}`,
+          source: 'resources/read etn://networks/{network_id}',
           text: content.text,
         });
       }
+    }
+
+    // Линия включения по данным: каждая ресурсная поверхность обязана быть
+    // непустой. Снятый блок `resources/*` оставляет набор без источников —
+    // сторож краснеет, а не проходит зелёным по пустоте (стандарт f36a5207).
+    assert.ok(
+      RESOURCE_SURFACE_SOURCES.length > 0,
+      'линия ресурсных поверхностей пуста — обход вакуумный',
+    );
+    for (const prefix of RESOURCE_SURFACE_SOURCES) {
+      assert.ok(
+        texts.some((surface) => surface.source.startsWith(prefix)),
+        `ресурсная поверхность «${prefix}» пуста — обход вакуумный`,
+      );
     }
 
     const registry = await handle.client.callTool({ name: 'etn.guide', arguments: {} });
@@ -428,15 +536,22 @@ describe('guard: MCP учит связи свойством, а не напра�
       // сняты с `etn.thoughts.write` — на агентских поверхностях их нет ни в
       // каком виде, даже «техническим адресом». Связь ставится значением
       // свойства-связи; постоянный комментарий ребра — `etn.properties.add`.
-      const removedForms = surfaces.filter((surface) =>
-        /links\[\]|\btarget_ref\b/u.test(surface.text),
+      // Образцы-негативы идут ТЕМ ЖЕ обходом, что и живые поверхности:
+      // ожидание — источники образцов, поэтому снятие правила из обхода
+      // оставляет образцы не пойманными и краснит сторож, а вернувшаяся форма
+      // на живой поверхности добавляет лишний источник.
+      const removedFormProbes: AgentText[] = REMOVED_WRITE_SAMPLES.map((text, index) => ({
+        source: `mutation:removed-write-form-${index}`,
+        text,
+      }));
+      const removedForms = [...surfaces, ...removedFormProbes].flatMap(
+        removedWriteFormViolations,
       );
+      const violationSource = (violation: string): string => violation.slice(0, violation.indexOf(': '));
       assert.deepEqual(
-        removedForms.map((surface) => surface.source),
-        [],
-        `снятые формы записи связи вернулись на агентские поверхности: ${removedForms
-          .map((surface) => surface.source)
-          .join(', ')}`,
+        removedForms.map(violationSource),
+        removedFormProbes.map((probe) => probe.source),
+        `снятые формы записи связи вернулись на агентские поверхности: ${removedForms.join('; ')}`,
       );
     } finally {
       await closeMcpContext(ctx);
@@ -460,22 +575,17 @@ describe('guard: MCP учит связи свойством, а не напра�
       // несёт только общие операции над мыслью. Массовая перецепка (`link_*`,
       // `parent_ids`/`child_ids`) — REST `POST /thoughts/batch` и панель
       // «Структуры», не агентский путь через MCP: описание не должно её
-      // обещать.
+      // обещать. Реестр снятых форм — с образцом на каждую запись (тест 3).
       const bulk = toolSurface(surfaces, 'etn.thoughts.bulk_update');
-      for (const removed of [
-        'link_parents',
-        'link_children',
-        'set_only_parents',
-        'unlink_parents',
-        'unlink_children',
-        'parent_ids',
-        'child_ids',
-      ]) {
-        assert.ok(
-          !bulk.includes(removed),
-          `etn.thoughts.bulk_update: снятая операция/параметр «${removed}» вернулись;\n${bulk}`,
-        );
-      }
+      const bulkViolations = removedBulkUpdateFormViolations({
+        source: 'tools/list etn.thoughts.bulk_update.description',
+        text: bulk,
+      });
+      assert.deepEqual(
+        bulkViolations,
+        [],
+        `etn.thoughts.bulk_update: снятая операция/параметр вернулись;\n${bulkViolations.join('; ')}`,
+      );
 
       // Ключи структурных свойств — имена сети, как на карточке (DoD п.1).
       // С 0.17.2 (задача 31d66cd6) строки `sections` не несут значения свойств:
@@ -760,6 +870,100 @@ describe('guard: MCP учит связи свойством, а не напра�
       newNode,
       [],
       `новое описание структуры ложно покраснело: ${newNode.join('; ')}`,
+    );
+
+    // Самопроверка правила снятых форм записи связи (0.17.2, задача b6c867d4):
+    // образец-негатив на каждую запись реестра, проверка по данным без ручных
+    // счётчиков. Снятие записи оставляет её образец не пойманным; возврат формы
+    // в живой текст ловится тем же правилом на поверхностях (тест 1).
+    assert.ok(
+      REMOVED_WRITE_FORMS.length > 0,
+      'реестр снятых форм записи связи пуст — сторож вакуумный',
+    );
+    assert.ok(
+      REMOVED_WRITE_SAMPLES.length > 0,
+      'линия образцов снятых форм записи связи пуста — сторож вакуумный',
+    );
+    assert.equal(
+      REMOVED_WRITE_SAMPLES.length,
+      REMOVED_WRITE_FORMS.length,
+      'образец-негатив обязан быть на каждую запись реестра снятых форм',
+    );
+    const uncaughtWriteForms = REMOVED_WRITE_SAMPLES.filter(
+      (sample) =>
+        removedWriteFormViolations({ source: 'mutation:removed-write-form', text: sample })
+          .length === 0,
+    );
+    assert.deepEqual(
+      uncaughtWriteForms,
+      [],
+      `сторож не поймал снятые формы записи связи: ${uncaughtWriteForms.join(' | ')}`,
+    );
+    const removedWriteForms = removedWriteFormViolations({
+      source: 'mutation:removed-write-form',
+      text: REMOVED_WRITE_SAMPLES.join('; '),
+    });
+    assert.equal(
+      removedWriteForms.length,
+      REMOVED_WRITE_FORMS.length,
+      `нарушений и записей реестра должно быть поровну (образец на каждую): ${removedWriteForms.join('; ')}`,
+    );
+    const propertyPath = removedWriteFormViolations({
+      source: 'mutation:property-path',
+      text: 'Fill the appropriate property — the mirror property fills itself.',
+    });
+    assert.deepEqual(
+      propertyPath,
+      [],
+      `путь через свойство ложно покраснел: ${propertyPath.join('; ')}`,
+    );
+
+    // Самопроверка реестра снятых операций/параметров `bulk_update` (0.17.2,
+    // задача b6c867d4, требование b7372604): образец на каждую запись, снятие
+    // записи оставляет её образец не пойманным. Живое описание проверяется тем
+    // же правилом в тесте 2.
+    assert.ok(
+      REMOVED_BULK_UPDATE_FORMS.length > 0,
+      'реестр снятых форм bulk_update пуст — сторож вакуумный',
+    );
+    assert.ok(
+      REMOVED_BULK_UPDATE_SAMPLES.length > 0,
+      'линия образцов снятых форм bulk_update пуста — сторож вакуумный',
+    );
+    assert.equal(
+      REMOVED_BULK_UPDATE_SAMPLES.length,
+      REMOVED_BULK_UPDATE_FORMS.length,
+      'образец-негатив обязан быть на каждую запись реестра bulk_update',
+    );
+    const uncaughtBulkForms = REMOVED_BULK_UPDATE_SAMPLES.filter(
+      (sample) =>
+        removedBulkUpdateFormViolations({ source: 'mutation:bulk-removed', text: sample })
+          .length === 0,
+    );
+    assert.deepEqual(
+      uncaughtBulkForms,
+      [],
+      `сторож не поймал снятые операции/параметры bulk_update: ${uncaughtBulkForms.join(' | ')}`,
+    );
+    const removedBulkForms = removedBulkUpdateFormViolations({
+      source: 'mutation:bulk-removed',
+      text: REMOVED_BULK_UPDATE_SAMPLES.join('; '),
+    });
+    assert.equal(
+      removedBulkForms.length,
+      REMOVED_BULK_UPDATE_FORMS.length,
+      `нарушений и записей реестра bulk_update должно быть поровну: ${removedBulkForms.join('; ')}`,
+    );
+    const bulkCanon = removedBulkUpdateFormViolations({
+      source: 'mutation:bulk-canon',
+      text:
+        '`op` ∈ {`set_type`, `clear_type`, `set_active`, `set_inactive`, `trash`}; ' +
+        '`args` carries only `type` XOR `type_id`.',
+    });
+    assert.deepEqual(
+      bulkCanon,
+      [],
+      `новое описание bulk_update ложно покраснело: ${bulkCanon.join('; ')}`,
     );
   });
 

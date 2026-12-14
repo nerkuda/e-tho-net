@@ -14,6 +14,10 @@
  * прямое имя (`name_forward`) даёт ребро «мысль → цель», обратное
  * (`name_reverse`) — «цель → мысль», структурное свойство «Родители» —
  * нетипизированное ребро. Поле `links[]` MCP-схемой больше не принимается.
+ * Доменный путь `McpThoughtWriteParams.links` (`thought-write-service.ts`,
+ * фаза 3) остаётся внутренним контрактом: направление ребра, `target_ref`,
+ * постоянный комментарий и свойства ребра покрыты прямым вызовом
+ * `writeThoughts` ниже.
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -23,8 +27,17 @@ import { describe, it } from 'node:test';
 
 import { BASE_LAYER_ID } from '@etn/shared';
 
-import { openNetworkDb } from '../src/db/network-db.js';
-import { createNetworkProperty } from '../src/domain/property-service.js';
+import { createInMemoryNetworkDb, openNetworkDb } from '../src/db/network-db.js';
+import { listComments } from '../src/domain/comment-service.js';
+import { getLink } from '../src/domain/link-service.js';
+import { createLinkType } from '../src/domain/link-type-service.js';
+import {
+  createNetworkProperty,
+  createTypeProperty,
+  getPropertyValues,
+} from '../src/domain/property-service.js';
+import { createThought } from '../src/domain/thought-service.js';
+import { writeThoughts } from '../src/domain/thought-write-service.js';
 import {
   buildMcpContext,
   callWrite,
@@ -210,6 +223,102 @@ describe(
         }
       } finally {
         await closeMcpContext(ctx);
+      }
+    });
+  },
+);
+
+/**
+ * Прямой доменный тест внутреннего контракта `links[]` (замечание проверки
+ * 0.17.2): MCP-схема поле больше не принимает, но `writeThoughts` продолжает
+ * его исполнять — направление, `target_ref`, постоянный комментарий ребра и
+ * свойства ребра обязаны оставаться покрытыми. Через MCP это не проверить:
+ * здесь только домен, без сессии и фасада.
+ */
+describe(
+  'thoughts.write (домен): links[] — направление и знание ребра (b6c867d4)',
+  nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
+  () => {
+    it('direction parent/child, target_ref, постоянный комментарий и свойства ребра', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const lt = createLinkType(
+          ndb,
+          { name_forward: 'затрагивает', name_reverse: 'затронуто в' },
+          USER,
+        );
+        createTypeProperty(ndb, 'link_type', lt.id, { key: 'вес', value_type: 'number' }, USER);
+        const existing = createThought(ndb, { title: 'Существующая цель' }, USER);
+
+        const result = writeThoughts(
+          ndb,
+          {
+            network_id: 'in-memory',
+            thoughts: [
+              {
+                ref: 'card',
+                thought: { title: 'Карточка с ребром' },
+                links: [
+                  {
+                    direction: 'child',
+                    target_id: existing.id,
+                    type_id: lt.id,
+                    properties: { вес: 7 },
+                    comment: { body_md: 'почему это ребро' },
+                  },
+                ],
+              },
+              {
+                ref: 'newTarget',
+                thought: { title: 'Новая цель' },
+                links: [{ direction: 'parent', target_ref: 'card' }],
+              },
+            ],
+          },
+          USER,
+        );
+
+        const cardId = result.items[0]!.id;
+        const newTargetId = result.items[1]!.id;
+
+        // direction: child — цель становится потомком карточки, эхо ребра
+        // несёт id постоянного комментария и id значения свойства.
+        const childEcho = result.items[0]!.links?.[0];
+        assert.ok(childEcho !== undefined, 'эхо ребра direction child отсутствует');
+        const childLink = getLink(ndb, childEcho.id);
+        assert.notEqual(childLink, null, 'ребро direction child не создано');
+        assert.equal(childLink?.source_id, cardId, 'direction child: источник — карточка');
+        assert.equal(childLink?.target_id, existing.id, 'direction child: цель — target_id');
+        assert.equal(childLink?.type_id, lt.id, 'ребро несёт переданный type_id');
+
+        const permanent = listComments(ndb, 'link', childLink!.id).find(
+          (comment) => comment.kind === 'permanent',
+        );
+        assert.ok(permanent !== undefined, 'постоянный комментарий ребра не записан');
+        assert.equal(permanent.body_md, 'почему это ребро');
+        assert.equal(childEcho.comment?.id, permanent.id, 'эхо называет id комментария ребра');
+
+        const edgeProps = getPropertyValues(ndb, 'link', childLink!.id);
+        const weight = edgeProps.find((value) => value.property_name === 'вес');
+        assert.ok(weight !== undefined, 'свойство ребра не записано');
+        assert.equal(weight.value, 7);
+        assert.equal(childEcho.properties?.['вес']?.id, weight.id, 'эхо называет id значения свойства');
+
+        // direction: parent — карточка становится потомком цели; `target_ref`
+        // разрешается в мысль того же батча, литерал не пишется.
+        const parentEcho = result.items[1]!.links?.[0];
+        assert.ok(parentEcho !== undefined, 'эхо ребра direction parent отсутствует');
+        const parentLink = getLink(ndb, parentEcho.id);
+        assert.notEqual(parentLink, null, 'ребро direction parent не создано');
+        assert.equal(parentLink?.source_id, cardId, 'direction parent: источник — цель');
+        assert.equal(
+          parentLink?.target_id,
+          newTargetId,
+          'direction parent: target_ref разрешён в новую мысль батча',
+        );
+        assert.equal(parentLink?.type_id, null, 'без type — нетипизированное ребро');
+      } finally {
+        ndb.close();
       }
     });
   },

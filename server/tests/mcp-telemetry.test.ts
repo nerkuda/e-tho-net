@@ -821,6 +821,9 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // `guard-mcp-link-property-law` удерживает все 4 записи
         // `STRUCTURE_REMOVED_CLAIMS` (образец на каждую) — D+I 46 965 →
         // 46 997 Б, `tools/list` 51 589 Б, запас 203 Б. Планки НЕ менялись.
+        // 0.17.2 (задача b6c867d4): снятие `links[]` и `link_*` из MCP-схемы
+        // записей — факт D+I 45 248 Б, `tools/list` 49 840 Б (запас 1 952 Б).
+        // Планки НЕ менялись.
         assert.ok(
           descriptionsPlusInputSchema <= 47_200,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 47200`,
