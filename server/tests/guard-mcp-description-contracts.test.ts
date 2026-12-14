@@ -240,13 +240,16 @@ describe('guard: MCP — описания несут контрактные фо
     ]);
   });
 
-  it('etn.properties.add: ответ created/restored, живое ребро — no-op, side — адрес коллизии, без comment/warnings (74e94948)', async () => {
+  it('etn.properties.add: ответ created/restored, живое ребро — no-op, side — адрес коллизии, комментарий — через links.comment (74e94948, 35f01958)', async () => {
     // Ревизия 14.12.2026 (требования ce82641f/f9155d35, ADR cebe580f): у
     // инструмента нет параметра `comment` и нет `warnings`; ответ — ровно
     // `{ link_id, created, restored }`, повтор по живому ребру ничего не
     // меняет; `side` — технический адрес коллизии display-имён РАЗНЫХ
     // свойств, а не выбор направления. Потеря формулировок вернёт класс
     // «поведение расширено — описание молчит».
+    // Задача 35f01958: комментарий ребра пишет отдельное действие
+    // `etn.ops links.comment` — описание обязано его называть, а возврат
+    // параметра `comment` в схему по-прежнему красный.
     const cards = await toolCards();
     const card = cards.get('etn.properties.add');
     assert.ok(card !== undefined, 'инструмент etn.properties.add отсутствует в tools/list');
@@ -256,7 +259,8 @@ describe('guard: MCP — описания несут контрактные фо
       'restored from the basket',
       'was already live, nothing was changed',
       'The edge comment is not written by this tool',
-      'a separate step will appear later',
+      '`etn.ops { action: "links.comment" }`',
+      '`etn.comments.get { comment_id }`',
       'technical address',
       'a display-name collision of DIFFERENT properties',
       'with an unambiguous name it is rejected',
@@ -266,13 +270,14 @@ describe('guard: MCP — описания несут контрактные фо
       `etn.properties.add: описание снова обещает warnings — инструмент их не возвращает\n---\n${card.description}`,
     );
     assert.ok(
-      !card.description.includes('links.comment'),
-      `etn.properties.add: описание ссылается на несуществующий links.comment\n---\n${card.description}`,
+      !card.description.includes('a separate step will appear later'),
+      `etn.properties.add: описание обещает «отдельный шаг потом» — шаг уже есть ` +
+        `(etn.ops links.comment, задача 35f01958)\n---\n${card.description}`,
     );
     assert.ok(
       !card.inputProperties.includes('comment'),
       `etn.properties.add: в inputSchema вернулся параметр comment — комментарий ребра ` +
-        `пишет отдельный шаг (задача 35f01958)\n---\n${card.inputProperties.join(', ')}`,
+        `пишет отдельное действие links.comment (задача 35f01958)\n---\n${card.inputProperties.join(', ')}`,
     );
     for (const required of ['network_id', 'owner_type', 'owner_id', 'key', 'value', 'side']) {
       assert.ok(

@@ -28,6 +28,7 @@ import { createThoughtType } from '../src/domain/thought-type-service.js';
 
 import {
   buildMcpContext,
+  callOp,
   callWrite,
   closeMcpContext,
   connectMcpClient,
@@ -77,15 +78,21 @@ async function makeThoughtWithComment(
   return created.id;
 }
 
-/** Прочитать СЫРОЕ (неразвёрнутое) тело постоянного комментария из хранилища. */
-function rawPermanentBody(dataDir: string, networkId: string, thoughtId: string): string {
+/** Прочитать СЫРОЕ (неразвёрнутое) тело постоянного комментария владельца из
+ *  хранилища: мысли (по умолчанию) или ребра. */
+function rawPermanentBody(
+  dataDir: string,
+  networkId: string,
+  ownerId: string,
+  ownerType: 'thought' | 'link' = 'thought',
+): string {
   const ndb = openNetworkDb(dataDir, networkId);
   const row = ndb
     .prepare(
       `SELECT body_md FROM comments_v
-        WHERE owner_type = 'thought' AND owner_id = ? AND kind = 'permanent' LIMIT 1`,
+        WHERE owner_type = ? AND owner_id = ? AND kind = 'permanent' LIMIT 1`,
     )
-    .get(thoughtId) as { body_md: string } | undefined;
+    .get(ownerType, ownerId) as { body_md: string } | undefined;
   return row?.body_md ?? '';
 }
 
@@ -516,13 +523,186 @@ describe(
       }
     });
 
-    it.skip('TODO 35f01958: перезапись комментария ребра предупреждает о потере трансклюзии', () => {
-      // Покрытие перенесено в задачу 35f01958 (`etn.ops links.comment`):
-      // до неё MCP-пути записи комментария ребра нет, а `etn.properties.add`
-      // больше не принимает `comment` (задача 74e94948). Вернуться сюда
-      // сценарием «создание ребра без комментария → links.comment →
-      // предупреждение TRANSCLUSION_LOST при перезаписи» и сценарием
-      // «восстановление из корзины с комментарием → links.comment».
+    // Перенос покрытия из задачи 74e94948 (`properties.add` больше не пишет
+    // комментарий ребра): MCP-путь комментария ребра — `etn.ops links.comment`
+    // (задача 35f01958, требование e6839620).
+    it('links.comment: перезапись комментария ребра предупреждает о потере трансклюзии', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const sourceId = await makeThoughtWithComment(
+            handle.client,
+            ctx.networkId,
+            'Источник',
+            'Тело источника.',
+          );
+          const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Владелец',
+          });
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель',
+          });
+
+          // Ребро без комментария: путь записи комментария — отдельное действие.
+          const edge = toolJson<{ link_id: string; created: boolean }>(
+            await handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: {
+                network_id: ctx.networkId,
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'Потомки',
+                value: target.id,
+              },
+            }),
+          );
+          assert.equal(edge.created, true, 'ребро создано');
+
+          // Первая запись — живая трансклюзия источника.
+          const first = toolJson<{
+            link_id: string;
+            comment_id: string;
+            version: number;
+            action: string;
+            warnings?: TransclusionLostWarningDto[];
+          }>(
+            await callOp(handle.client, 'links.comment', {
+              network_id: ctx.networkId,
+              link_id: edge.link_id,
+              body_md: `Начало.\n\n![[#${sourceId}]]\n\nКонец.`,
+            }),
+          );
+          assert.equal(first.action, 'created');
+          assert.equal(first.warnings, undefined, 'создание не теряет трансклюзий');
+
+          // Перезапись без ссылки теряет живую вставку — предупреждение, но
+          // запись применяется (требование 822a9149).
+          const rewrittenBody = 'Начало.\n\nТело источника.\n\nКонец.';
+          const second = toolJson<{
+            link_id: string;
+            comment_id: string;
+            version: number;
+            action: string;
+            warnings?: TransclusionLostWarningDto[];
+          }>(
+            await callOp(handle.client, 'links.comment', {
+              network_id: ctx.networkId,
+              link_id: edge.link_id,
+              body_md: rewrittenBody,
+            }),
+          );
+          assert.equal(second.action, 'updated');
+          assert.equal(second.comment_id, first.comment_id, 'обновлён тот же комментарий');
+          assert.equal(second.version, first.version + 1, 'версия пост-инкрементная');
+          assert.deepEqual(second.warnings, [
+            { code: 'TRANSCLUSION_LOST', sources: [sourceId] },
+          ]);
+
+          // Запись всё же применена: в хранилище — статичная копия без ссылки.
+          const stored = rawPermanentBody(ctx.dataDir, ctx.networkId, edge.link_id, 'link');
+          assert.equal(stored, rewrittenBody, 'запись не применилась');
+          assert.ok(!stored.includes('![['), 'живая вставка не была заменена копией');
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('links.comment после восстановления ребра из корзины: комментарий прежний, потеря предупреждается', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const sourceId = await makeThoughtWithComment(
+            handle.client,
+            ctx.networkId,
+            'Источник',
+            'Тело источника.',
+          );
+          const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Владелец',
+          });
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель',
+          });
+
+          const edge = toolJson<{ link_id: string; created: boolean }>(
+            await handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: {
+                network_id: ctx.networkId,
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'Потомки',
+                value: target.id,
+              },
+            }),
+          );
+          assert.equal(edge.created, true, 'ребро создано');
+
+          const created = toolJson<{ comment_id: string; action: string }>(
+            await callOp(handle.client, 'links.comment', {
+              network_id: ctx.networkId,
+              link_id: edge.link_id,
+              body_md: `![[#${sourceId}]]`,
+            }),
+          );
+          assert.equal(created.action, 'created');
+
+          // Отправить ребро в корзину МЯГКО (постоянный комментарий сохраняется):
+          // прямое помечивание `marked_for_deletion` в базовом слое, как это
+          // делает корзина/снятие цели свойства-связи.
+          const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+          ndb
+            .prepare(
+              `UPDATE links SET marked_for_deletion = 1, marked_for_deletion_at = ?, marked_for_deletion_by = ?
+                WHERE id = ?`,
+            )
+            .run(new Date().toISOString(), ctx.adminId, edge.link_id);
+
+          // Восстановление той же тройки сохраняет комментарий ребра.
+          const restored = toolJson<{ link_id: string; created: boolean; restored: boolean }>(
+            await handle.client.callTool({
+              name: 'etn.properties.add',
+              arguments: {
+                network_id: ctx.networkId,
+                owner_type: 'thought',
+                owner_id: owner.id,
+                key: 'Потомки',
+                value: target.id,
+              },
+            }),
+          );
+          assert.equal(restored.restored, true, 'ребро восстановлено из корзины');
+          assert.equal(restored.link_id, edge.link_id, 'восстановлено то же ребро');
+
+          // Перезапись после восстановления теряет живую вставку — предупреждение,
+          // комментарий тот же (id сохранён восстановлением).
+          const rewritten = toolJson<{
+            comment_id: string;
+            action: string;
+            warnings?: TransclusionLostWarningDto[];
+          }>(
+            await callOp(handle.client, 'links.comment', {
+              network_id: ctx.networkId,
+              link_id: restored.link_id,
+              body_md: 'Только текст, без вставки.',
+            }),
+          );
+          assert.equal(rewritten.action, 'updated');
+          assert.equal(rewritten.comment_id, created.comment_id, 'комментарий прежний');
+          assert.deepEqual(rewritten.warnings, [
+            { code: 'TRANSCLUSION_LOST', sources: [sourceId] },
+          ]);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
     });
   },
 );
