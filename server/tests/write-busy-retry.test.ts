@@ -16,8 +16,13 @@
  *     валидация и `VERSION_CONFLICT` уходят с первой попытки;
  *   * без частичной записи и дублей; исчерпание попыток отдаёт исходную ошибку;
  *   * повторяет только внешняя попытка (`depth === 1`), вложенная — нет;
- *   * копирование с вложениями пересоздаёт планировщик файлов на каждую попытку;
- *   * REST-путь получает тот же повтор: хелпер стоит в общей `runWrite`.
+ *   * sync-путь фасада (`poolable: false`) повторяет попытку так же, как воркер;
+ *   * копирование с вложениями пересоздаёт планировщик файлов на каждую попытку
+ *     (наблюдаемо по счётчику конструкций);
+ *   * неудавшаяся попытка не оставляет осиротевших файлов вложений: откат
+ *     записи удаляет созданный файл, повтор не копит их на диске;
+ *   * REST-путь получает тот же повтор: хелпер стоит в общей `runWrite`; при
+ *     исчерпании — прежний `INTERNAL` и никакой частичной записи.
  *
  * Блокировку держит ТРЕТЬЕ соединение в отдельном `worker_threads`-потоке:
  * главный поток во время записи занят (синхронная пауза повтора не пускает
@@ -48,7 +53,11 @@ import {
 import type { WriteTask, WriteTaskContext, WriteThoughtCopyPayload } from '../src/contracts.js';
 import { closeAll, openNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import { WritePool, writeContextFor } from '../src/db/write-pool.js';
-import { createAttachmentFile } from '../src/domain/attachment-service.js';
+import {
+  attachmentFileCopierConstructions,
+  createAttachmentFile,
+} from '../src/domain/attachment-service.js';
+import { runThoughtsWrite } from '../src/domain/heavy-write.js';
 import { createThought, getThought } from '../src/domain/thought-service.js';
 import { composeThoughtCopyOutcome } from '../src/domain/write-ops.js';
 import {
@@ -98,6 +107,25 @@ function countByTitle(ndb: NetworkDb, title: string): number {
   const row = ndb.prepare('SELECT COUNT(*) AS n FROM thoughts WHERE title = ?').get(title) as {
     n: number;
   };
+  return row.n;
+}
+
+/** Текущий `busy_timeout` соединения, мс. */
+function busyTimeoutMs(ndb: NetworkDb): number {
+  return (ndb.pragma('busy_timeout') as Array<{ timeout: number }>)[0]?.timeout ?? 0;
+}
+
+/** Файлы каталога вложений сети (каталога ещё нет — пусто). */
+function attachmentFiles(ndb: NetworkDb): string[] {
+  const dir = path.join(path.dirname(ndb.dbPath), 'attachments');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+}
+
+/** Сколько строк вложений у мысли-владельца. */
+function countAttachments(ndb: NetworkDb, ownerId: string): number {
+  const row = ndb
+    .prepare('SELECT COUNT(*) AS n FROM attachments WHERE owner_type = ? AND owner_id = ?')
+    .get('thought', ownerId) as { n: number };
   return row.n;
 }
 
@@ -335,6 +363,18 @@ describe(
         assert.equal(value, 'ok');
         assert.equal(attempts, 3, `${code} повторяется`);
       }
+      // Код может лежать на вложенной ошибке (обёртка без кода + `cause`):
+      // поводом для повтора служит вся цепочка причин, а не только сама ошибка.
+      let wrappedAttempts = 0;
+      const busyCause = Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' });
+      const wrapped = new Error('write failed', { cause: busyCause });
+      const wrappedValue = runWriteWithBusyRetry(ndb, () => {
+        wrappedAttempts += 1;
+        if (wrappedAttempts < 2) throw wrapped;
+        return 'ok';
+      });
+      assert.equal(wrappedValue, 'ok');
+      assert.equal(wrappedAttempts, 2, 'код на cause тоже повторяется');
     });
 
     it('вложенная запись не повторяется: повтор — только у внешней попытки', () => {
@@ -486,21 +526,148 @@ describe(
       // Первый шаг транзакции копии — INSERT (чтения до него нет), и в WAL он
       // ждал бы busy_timeout. Ноль делает конкуренцию видимой сразу: тест
       // проверяет повтор, а не пятисекундное ожидание блокировки.
-      const busyTimeout =
-        (ndb.pragma('busy_timeout') as Array<{ timeout: number }>)[0]?.timeout ?? 0;
+      const busyTimeout = busyTimeoutMs(ndb);
       ndb.pragma('busy_timeout = 0');
       try {
         const holder = holdWriteLock(ndb.dbPath, 200);
         try {
           await waitLocked(holder);
+          const constructionsBefore = attachmentFileCopierConstructions();
           const outcome = composeThoughtCopyOutcome(ndb, payload);
           assert.equal(outcome.result.created_thoughts.length, 1, 'мысль скопирована один раз');
-          assert.equal(outcome.files.length, 1, 'файл запланирован ровно один раз (копировальщик пересоздан)');
+          // Планировщик — часть попытки: каждая неудачная попытка создаёт свой,
+          // иначе вынос `copier`/`warnings` из замыкания повтора унаследовал бы
+          // состояние первой попытки (имена и план копий).
+          const constructions = attachmentFileCopierConstructions() - constructionsBefore;
+          assert.ok(
+            constructions > 1,
+            `планировщик пересоздаётся на каждую попытку (создано: ${constructions})`,
+          );
+          assert.equal(outcome.files.length, 1, 'файл запланирован ровно один раз');
           assert.equal(countByTitle(ndb, 'Копия'), 1, 'повтор не задвоил мысль');
-          const attachments = ndb
-            .prepare('SELECT COUNT(*) AS n FROM attachments WHERE owner_type = ? AND owner_id = ?')
-            .get('thought', outcome.result.created_thoughts[0]!.id) as { n: number };
-          assert.equal(attachments.n, 1, 'вложение записано один раз');
+          assert.equal(
+            countAttachments(ndb, outcome.result.created_thoughts[0]!.id),
+            1,
+            'вложение записано один раз',
+          );
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        ndb.pragma(`busy_timeout = ${busyTimeout}`);
+      }
+    });
+
+    it('sync-путь без пула (poolable: false): кратковременная блокировка — попытка повторяется', async () => {
+      const fx = spyFx(ndb);
+      const busyTimeout = busyTimeoutMs(ndb);
+      // Ноль делает конкуренцию видимой сразу: первая же запись под блокировкой
+      // отдаёт SQLITE_BUSY, и без повтора sync-путь упал бы с первой попытки.
+      ndb.pragma('busy_timeout = 0');
+      try {
+        const holder = holdWriteLock(ndb.dbPath, 200);
+        try {
+          await waitLocked(holder);
+          const input: McpThoughtWriteParams = {
+            network_id: ndb.networkId,
+            thoughts: [{ ref: 's0', thought: { title: 'busy-sync' } }],
+          };
+          // Пул в тесте не настроен, и задача явно непулябельна: исполняется
+          // синхронное `sync:`-замыкание фасада (heavy-write.ts) — его повтор
+          // при SQLITE_BUSY обязан дойти до коммита после снятия блокировки.
+          const result = await runThoughtsWrite(ndb, fx, input, { poolable: false });
+          assert.equal(result.thought_count, 1, 'sync-запись дошла до конца');
+          assert.equal(countByTitle(ndb, 'busy-sync'), 1, 'повтор не задвоил строку');
+          assert.equal(fx.emitted.length, 1, 'событие опубликовано ровно один раз');
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        ndb.pragma(`busy_timeout = ${busyTimeout}`);
+      }
+    });
+
+    it('вложение: исчерпание попыток не оставляет осиротевших файлов', async () => {
+      const owner = createThought(ndb, { title: 'busy-attach-exhausted' }, ACTOR);
+      const busyTimeout = busyTimeoutMs(ndb);
+      ndb.pragma('busy_timeout = 0');
+      try {
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
+        let attempts = 0;
+        try {
+          await waitLocked(holder);
+          assert.throws(
+            () =>
+              runWrite(ndb, spyFx(ndb), () => {
+                attempts += 1;
+                return {
+                  result: createAttachmentFile(
+                    ndb,
+                    'thought',
+                    owner.id,
+                    {
+                      title: 'Файл',
+                      mime_type: 'text/plain',
+                      data_base64: Buffer.from('busy retry attachment').toString('base64'),
+                    },
+                    ACTOR,
+                  ),
+                };
+              }),
+            /database is locked/,
+          );
+          assert.equal(attempts, WRITE_BUSY_MAX_ATTEMPTS, 'число попыток ограничено константой');
+          // Файл — нетранзакционный эффект: откат SQLite его не видит, убирать
+          // обязан ядро записи — иначе каждая попытка оставляла бы файл.
+          assert.deepEqual(attachmentFiles(ndb), [], 'файлов на диске нет');
+          assert.equal(countAttachments(ndb, owner.id), 0, 'строк вложений нет');
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        ndb.pragma(`busy_timeout = ${busyTimeout}`);
+      }
+    });
+
+    it('вложение: успех после кратковременной блокировки — ровно один файл на одну строку', async () => {
+      const owner = createThought(ndb, { title: 'busy-attach-success' }, ACTOR);
+      const fx = spyFx(ndb);
+      const busyTimeout = busyTimeoutMs(ndb);
+      ndb.pragma('busy_timeout = 0');
+      try {
+        const holder = holdWriteLock(ndb.dbPath, 200);
+        try {
+          await waitLocked(holder);
+          let attempts = 0;
+          const created = runWrite(ndb, fx, () => {
+            attempts += 1;
+            const attachment = createAttachmentFile(
+              ndb,
+              'thought',
+              owner.id,
+              {
+                title: 'Файл',
+                mime_type: 'text/plain',
+                data_base64: Buffer.from('busy retry attachment').toString('base64'),
+              },
+              ACTOR,
+            );
+            return {
+              result: attachment,
+              events: [{ type: 'attachment.created', data: { attachment } }],
+            };
+          });
+          assert.ok(attempts > 1, `попытка обязана повториться (попыток: ${attempts})`);
+          assert.ok(created.file_path !== null, 'файл сохранён');
+          // Неудачные попытки убрали свои файлы: на диске остаётся только файл
+          // успешной попытки — ровно один на одну строку.
+          assert.deepEqual(
+            attachmentFiles(ndb),
+            [path.basename(created.file_path)],
+            'на диске ровно один файл — от успешной попытки',
+          );
+          assert.equal(countAttachments(ndb, owner.id), 1, 'строка вложения ровно одна');
+          assert.equal(fx.emitted.length, 1, 'событие опубликовано ровно один раз');
         } finally {
           await releaseLock(holder);
         }
@@ -538,6 +705,45 @@ describe(
         } finally {
           await releaseLock(holder);
         }
+      } finally {
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('исчерпание попыток: прежний INTERNAL 500 и никакой частичной записи', async () => {
+      const ctx = await buildRestContext();
+      const focusUrl = `/api/v1/networks/${ctx.networkId}/thoughts/${ctx.homeId}/focus`;
+      try {
+        const holder = holdWriteLock(ctx.ndb.dbPath, 30_000);
+        try {
+          await waitLocked(holder);
+          const response = await ctx.app.inject({
+            method: 'POST',
+            url: focusUrl,
+            headers: authHeaders(ctx),
+            payload: {},
+          });
+          assert.equal(response.statusCode, 500, response.body);
+          const body = response.json() as { error?: { code?: string; message?: string } };
+          assert.equal(body.error?.code, 'INTERNAL', 'граница REST не меняет прежний код');
+          // Каноническая проводная ошибка: исходный текст SQLite уходит только
+          // в лог (http/errors.ts), клиенту — прежний INTERNAL.
+          assert.equal(body.error?.message, 'Internal server error');
+          const viewed = ctx.ndb
+            .prepare('SELECT COUNT(*) AS n FROM thought_views WHERE thought_id = ?')
+            .get(ctx.homeId) as { n: number };
+          assert.equal(viewed.n, 0, 'частичной записи нет');
+        } finally {
+          await releaseLock(holder);
+        }
+        // Соединение и маршрут рабочие: после снятия блокировки запрос проходит.
+        const retried = await ctx.app.inject({
+          method: 'POST',
+          url: focusUrl,
+          headers: authHeaders(ctx),
+          payload: {},
+        });
+        assert.equal(retried.statusCode, 200, retried.body);
       } finally {
         await closeRestContext(ctx);
       }

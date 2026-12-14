@@ -75,6 +75,7 @@ import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { buildThoughtIdSelect } from './query-service.js';
+import { registerWriteRollback } from './write-wrapper.js';
 
 /** Raw `attachments` row shape. */
 interface AttachmentRow {
@@ -1217,6 +1218,12 @@ export function createAttachmentFileResult(
   const name = `${base === '' ? 'file' : base}-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}-${randomUUID().slice(0, 4)}.${ext}`;
   const filePath = path.join(dir, name);
   writeFileSync(filePath, buffer);
+  // Файл — нетранзакционный эффект попытки записи: откат SQLite его не видит.
+  // Если транзакция не состоялась (в том числе попытка будет повторена при
+  // SQLITE_BUSY), ядро записи удалит файл — строка о нём не появится.
+  registerWriteRollback(ndb, () => {
+    rmSync(filePath, { force: true });
+  });
 
   return createAttachmentResult(
     ndb,
@@ -1383,6 +1390,19 @@ export function copyAttachmentFiles(
 }
 
 /**
+ * Диагностический счётчик созданных {@link AttachmentFileCopier}. Повтор записи
+ * создаёт планировщик заново на каждую попытку (`composeThoughtCopyOutcome`),
+ * поэтому тесты повтора сверяют прирост: вынос создания из замыкания повтора
+ * обязан краснить.
+ */
+let fileCopierConstructions = 0;
+
+/** Сколько планировщиков `AttachmentFileCopier` создано в этом процессе. */
+export function attachmentFileCopierConstructions(): number {
+  return fileCopierConstructions;
+}
+
+/**
  * Планировщик физического копирования файлов вложений при **межсетевом**
  * копировании (ошибка b83a7d89 «При копировании мысли между мыслесетями
  * теряются вложения»).
@@ -1426,7 +1446,9 @@ export class AttachmentFileCopier {
     private readonly sourceDir: string,
     /** Приёмник нефатальных замечаний (отсутствующий файл, сбой записи). */
     private readonly warn?: (message: string, details?: Record<string, unknown>) => void,
-  ) {}
+  ) {
+    fileCopierConstructions += 1;
+  }
 
   /** Каталог вложений целевой сети (рядом с её `data.db`). */
   private targetDir(): string {

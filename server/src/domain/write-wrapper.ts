@@ -292,6 +292,41 @@ function applyActivityEntry(
  */
 const writeDepth = new WeakMap<NetworkDb, number>();
 
+/**
+ * Откаты нетранзакционных эффектов текущей попытки записи (файлы вложений).
+ * Стек существует только на время транзакции: создаётся на `depth === 1` и
+ * удаляется после коммита/отката. Вложенные `runWriteCore` помнят свою метку в
+ * общем стеке — откат внутреннего savepoint убирает только свои эффекты.
+ */
+const writeRollbacks = new WeakMap<NetworkDb, Array<() => void>>();
+
+/**
+ * Зарегистрировать откат нетранзакционного эффекта попытки записи. Так
+ * `createAttachmentFileResult` убирает записанный файл, если транзакция
+ * откатилась или попытка будет повторена при `SQLITE_BUSY`: откат SQLite файл
+ * не видит, и без уборки повтор копил бы осиротевшие файлы без строк.
+ *
+ * Вне транзакции записи вызов ничего не делает: файл создан не попыткой, и
+ * откатывать его нечему.
+ */
+export function registerWriteRollback(ndb: NetworkDb, undo: () => void): void {
+  writeRollbacks.get(ndb)?.push(undo);
+}
+
+/** Исполнить откаты эффектов начиная с метки `fromIndex` (в обратном порядке). */
+function applyWriteRollbacks(ndb: NetworkDb, fromIndex: number): void {
+  const stack = writeRollbacks.get(ndb);
+  if (stack === undefined) return;
+  for (let i = stack.length - 1; i >= fromIndex; i -= 1) {
+    try {
+      stack[i]!();
+    } catch {
+      // Уборка эффекта не должна подменять исходную ошибку записи.
+    }
+  }
+  stack.length = fromIndex;
+}
+
 export function runWriteCore<T>(
   ndb: NetworkDb,
   ctx: WriteJournalContext,
@@ -306,18 +341,29 @@ export function runWriteCore<T>(
   const changesBefore = ndb.totalChanges();
   const depth = (writeDepth.get(ndb) ?? 0) + 1;
   writeDepth.set(ndb, depth);
+  if (depth === 1) writeRollbacks.set(ndb, []);
+  const rollbackMark = depth === 1 ? 0 : (writeRollbacks.get(ndb)?.length ?? 0);
   try {
     ndb.transaction(() => {
       outcome = fn();
     });
   } catch (err) {
-    // Транзакция откатилась: отложенный пере-парс проекции задач не нужен.
-    if (depth === 1) discardTaskProjectionQueue(ndb);
+    // Транзакция откатилась: её нетранзакционные эффекты (файлы вложений)
+    // снимаем сейчас — иначе повтор оставил бы их на диске. Внутренний
+    // savepoint откатывает только эффекты своей вложенной записи.
+    applyWriteRollbacks(ndb, rollbackMark);
+    if (depth === 1) {
+      writeRollbacks.delete(ndb);
+      // Отложенный пере-парс проекции задач тоже не нужен.
+      discardTaskProjectionQueue(ndb);
+    }
     throw err;
   } finally {
     if (depth === 1) writeDepth.delete(ndb);
     else writeDepth.set(ndb, depth - 1);
   }
+  // Коммит состоялся: физические эффекты попытки остаются, откаты больше не нужны.
+  if (depth === 1) writeRollbacks.delete(ndb);
   if (ndb.totalChanges() !== changesBefore) {
     bumpNetworkDataVersion(ctx.networkId);
   }
