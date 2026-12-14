@@ -8,9 +8,9 @@
  *   * несуществующее имя свойства → `422 VALIDATION_ERROR` (REST и MCP);
  *   * внетиповое свойство-связь создаёт ребро через REST PUT и MCP
  *     `etn.properties.add`/`etn.thoughts.write`;
- *   * `side`: симметричное имя — обе стороны живы → `side` обязателен, одна
- *     живая/ни одной — необязателен; создание отсутствующей стороны без сверки;
- *     сверка с фактическим направлением при удалении (422 при расхождении);
+ *   * `side`: только технический адрес при совпадении display-имён РАЗНЫХ
+ *     свойств сети (задача 74e94948); направление им не выбирается, у
+ *     однозначного имени (включая симметричное) — 422 `details.field="side"`;
  *   * set-запись работает по живым рёбрам (корзинная цель не восстанавливается).
  */
 
@@ -1328,6 +1328,74 @@ describe(
           );
           const payload = linkCreated[linkCreated.length - 1]!.data as { link?: { id?: string } };
           assert.equal(payload.link?.id, first.link_id);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('etn.properties.add: несуществующий владелец — NOT_FOUND без ребра, события и аудита (4d522a2e)', async () => {
+      // DoD ошибки 4d522a2e: проверка владельца — до resolveDefinition; при
+      // отсутствии — ни сиротского ребра, ни link.created, ни строки audit_log.
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        createNetworkProperty(
+          ndb,
+          {
+            name: 'владелец add 4d522a2e',
+            value_type: 'link',
+            name_forward: 'владелец add 4d522a2e',
+            name_reverse: 'владелец add 4d522a2e обратно',
+          },
+          ctx.adminId,
+        );
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель без владельца',
+          });
+          const auditCount = (): number =>
+            (
+              ctx.rawDb
+                .prepare('SELECT COUNT(*) AS c FROM audit_log WHERE action = ? AND network_id = ?')
+                .get('etn.properties.add', ctx.networkId) as { c: number }
+            ).c;
+          const auditBefore = auditCount();
+          const missingOwner = '00000000-0000-4000-8000-0000000000ab';
+          const response = await handle.client.callTool({
+            name: 'etn.properties.add',
+            arguments: {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: missingOwner,
+              key: 'владелец add 4d522a2e',
+              value: target.id,
+            },
+          });
+          assert.equal(response.isError, true, 'несуществующий владелец — отказ');
+          assert.match(toolText(response), /NOT_FOUND/);
+          assert.deepEqual(
+            ndb
+              .prepare('SELECT id FROM links WHERE source_id = ? OR target_id = ?')
+              .all(missingOwner, missingOwner),
+            [],
+            'сиротского ребра нет',
+          );
+          const body = toolJson<{ events: Array<{ type: string }> }>(
+            await callOp(handle.client, 'changes.list', {
+              network_id: ctx.networkId,
+              since_seq: 0,
+            }),
+          );
+          assert.equal(
+            body.events.filter((event) => event.type === 'link.created').length,
+            0,
+            `link.created не публикуется: ${body.events.map((e) => e.type).join(',')}`,
+          );
+          assert.equal(auditCount(), auditBefore, 'строки аудита нет');
         } finally {
           await handle.close();
         }
