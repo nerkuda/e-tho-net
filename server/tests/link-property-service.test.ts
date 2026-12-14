@@ -1380,39 +1380,90 @@ describe(
       }
     });
 
-    it('COUNT и страница витрины читаются внутри одной транзакции — общий снимок', () => {
+    it('COUNT и страница витрины — один вызов ndb.transaction на витрину, общий снимок', () => {
       const seed = seedValueView();
       try {
         addEdge(seed, addTarget(seed, 'Работа'));
 
-        // Замечание независимой проверки 15.12.2026: COUNT и SELECT страницы
-        // обязаны идти в одной транзакции, иначе конкурентная запись между
-        // ними разводит `total`/`has_more`/`next_offset` с содержимым
-        // страницы. Проба фиксирует `inTransaction` в момент ИСПОЛНЕНИЯ
-        // каждого из двух запросов витрины; маркеры — их SQL, при смене формы
-        // запросов пробу обновить.
+        // Замечание независимой проверки 15.12.2026: прежняя редакция пробы
+        // проверяла лишь `inTransaction` в момент каждого запроса и оставалась
+        // зелёной на мутации «COUNT в своей транзакции, страница — в своей» —
+        // это уже два read-снимка. Теперь перехватывается сам
+        // `ndb.transaction`: на один вызов витрины он обязан произойти РОВНО
+        // ОДИН раз, а оба запроса — исполниться внутри этого вызова.
         interface ProbeStmt {
           get: (...args: unknown[]) => unknown;
           all: (...args: unknown[]) => unknown;
         }
+        type QueryRole = 'count' | 'page' | 'other';
+        interface ExecutedQuery {
+          role: QueryRole;
+          /** Номер вызова `ndb.transaction`, во время которого исполнился запрос. */
+          transactionCall: number | null;
+          inTransaction: boolean;
+          sql: string;
+        }
         const raw = (seed.ndb as unknown as { db: { inTransaction: boolean } }).db;
+        const executed: ExecutedQuery[] = [];
+        let transactionCalls = 0;
+        let currentTransactionCall: number | null = null;
+
+        // Роль запроса — по устойчивому признаку: форме результата, которую
+        // читает `findThoughtUsageValues` (`countRow.total`, `row.thought_id`).
+        // Текст SQL — подсказка для пустых страниц и диагностика: при смене
+        // формы запросов падение остаётся информативным (см. `describe`).
+        const classify = (result: unknown, sql: string): QueryRole => {
+          if (Array.isArray(result)) {
+            const hasThoughtId = result.some(
+              (row) => typeof row === 'object' && row !== null && 'thought_id' in row,
+            );
+            return hasThoughtId || /\bAS\s+thought_id\b/i.test(sql) ? 'page' : 'other';
+          }
+          if (typeof result === 'object' && result !== null && 'total' in result) return 'count';
+          return /\bCOUNT\s*\(/i.test(sql) ? 'count' : 'other';
+        };
+        const describe = (entries: readonly ExecutedQuery[]): string =>
+          entries.length === 0
+            ? 'ни один запрос не исполнен'
+            : entries
+                .map(
+                  (entry) =>
+                    `${entry.role}: txn=${entry.transactionCall ?? 'нет'}, ` +
+                    `inTransaction=${entry.inTransaction}, sql=${entry.sql}`,
+                )
+                .join(' | ');
+
+        const originalTransaction = seed.ndb.transaction.bind(seed.ndb);
+        (seed.ndb as unknown as { transaction: <T>(fn: () => T) => T }).transaction = <T>(
+          fn: () => T,
+        ): T => {
+          transactionCalls += 1;
+          const call = transactionCalls;
+          const previous = currentTransactionCall;
+          currentTransactionCall = call;
+          try {
+            return originalTransaction(fn);
+          } finally {
+            currentTransactionCall = previous;
+          }
+        };
+
         const originalPrepare = seed.ndb.prepare.bind(seed.ndb);
-        const observed: Array<{ query: 'count' | 'page'; inTransaction: boolean }> = [];
         (seed.ndb as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
           const stmt = originalPrepare(sql) as unknown as ProbeStmt;
-          const query = sql.includes('SELECT COUNT(*) AS total')
-            ? 'count'
-            : sql.includes('SELECT t.id AS thought_id')
-              ? 'page'
-              : null;
-          if (query === null) return stmt;
           return new Proxy(stmt, {
             get: (target, prop) => {
               if (prop === 'get' || prop === 'all') {
-                const method = target[prop as 'get' | 'all'];
+                const method = target[prop];
                 return (...args: unknown[]) => {
-                  observed.push({ query, inTransaction: raw.inTransaction });
-                  return method.apply(target, args);
+                  const result = method.apply(target, args);
+                  executed.push({
+                    role: classify(result, sql),
+                    transactionCall: currentTransactionCall,
+                    inTransaction: raw.inTransaction,
+                    sql: sql.replace(/\s+/g, ' ').trim().slice(0, 160),
+                  });
+                  return result;
                 };
               }
               const value = Reflect.get(target, prop, target);
@@ -1421,19 +1472,39 @@ describe(
           });
         };
         try {
-          view(seed);
+          const page = view(seed);
+          assert.equal(page.total, 1, 'витрина находит единственное ребро');
         } finally {
-          (seed.ndb as unknown as { prepare: (sql: string) => unknown }).prepare = originalPrepare;
+          delete (seed.ndb as unknown as Record<string, unknown>).prepare;
+          delete (seed.ndb as unknown as Record<string, unknown>).transaction;
         }
+
+        assert.equal(
+          transactionCalls,
+          1,
+          'COUNT и страница витрины делят один read-снимок — findThoughtUsageValues ' +
+            `открывает РОВНО одну транзакцию, а открыл ${transactionCalls}; ` +
+            `наблюдено: ${describe(executed)}`,
+        );
+        const showcase = executed.filter((entry) => entry.role !== 'other');
         assert.deepEqual(
-          observed.map((entry) => entry.query),
+          showcase.map((entry) => entry.role),
           ['count', 'page'],
-          'порядок запросов витрины: COUNT, затем страница',
+          `порядок запросов витрины: COUNT, затем страница; наблюдено: ${describe(executed)}`,
         );
-        assert.ok(
-          observed.every((entry) => entry.inTransaction),
-          'COUNT и страница исполняются внутри транзакции соединения (один снимок)',
-        );
+        for (const entry of showcase) {
+          assert.equal(
+            entry.transactionCall,
+            1,
+            `запрос ${entry.role} исполнился вне единственного вызова ndb.transaction; ` +
+              `наблюдено: ${describe(executed)}`,
+          );
+          assert.ok(
+            entry.inTransaction,
+            `запрос ${entry.role} исполняется не в транзакции соединения; ` +
+              `наблюдено: ${describe(executed)}`,
+          );
+        }
       } finally {
         seed.ndb.close();
       }
