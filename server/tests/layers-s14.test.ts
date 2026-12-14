@@ -25,7 +25,10 @@
  * - two sibling layers can hold the same triple under different ids (п.2
  *   precondition — the merge, S8, collapses them by triple);
  * - a link to a thought marked for deletion (in the trash, S13) is still
- *   created (п.3 precondition of the merge semantics).
+ *   created (п.3 precondition of the merge semantics);
+ * - вложение к ребру ОСНОВЫ, созданное из дочернего слоя, материализует ребро
+ *   (как создание комментария): смена концов в родителе отвергается 409
+ *   (ошибка f9e2a5ec).
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -38,7 +41,7 @@ import DatabaseConstructor from 'better-sqlite3';
 import { BASE_LAYER_ID } from '@etn/shared';
 
 import { closeAll, createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
-import { createAttachment } from '../src/domain/attachment-service.js';
+import { addOwners, createAttachment } from '../src/domain/attachment-service.js';
 import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
 import { listLinkChildHoldingLayers } from '../src/domain/holding-layers.js';
 import { checkLayerIntegrity } from '../src/domain/layer-integrity.js';
@@ -621,6 +624,252 @@ describe(
         ndb.useLayer(BASE_LAYER_ID);
         assert.equal(getLink(ndb, link.id)!.source_id, a.id);
         assert.equal(getLink(ndb, link.id)!.target_id, b.id);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('§6.1 (f9e2a5ec): вложение к ребру основы из дочернего слоя материализует ребро — 409', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertSiblingLayers(ndb);
+        const childId = '77777777-7777-4777-8777-777777777777';
+        insertLayer(ndb, childId, LAYER_A, 'Слой-ребёнок', 2);
+        const a = createThought(ndb, { title: 'A' }, USER);
+        const b = createThought(ndb, { title: 'B' }, USER);
+        const link = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+
+        // Вложение к ребру ОСНОВЫ создано из дочернего слоя. Владение —
+        // зависимость, видимая из слоя, поэтому строка слоя обязана держать и
+        // самого владельца (образец — создание комментария): иначе родитель не
+        // увидит держателя и разорвёт id под живым вложением (f9e2a5ec).
+        ndb.useLayer(childId);
+        const attachment = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.test/child' },
+          USER,
+        );
+        assert.equal(
+          rawLinkRowInLayer(ndb, link.id, childId)?.deleted,
+          0,
+          'живая тень ребра материализована в дочернем слое',
+        );
+
+        // Инверсия в родителе отвергнута 409: держатель — дочерний слой.
+        ndb.useLayer(LAYER_A);
+        let thrown: unknown;
+        try {
+          updateLink(ndb, link.id, { source_id: b.id, target_id: a.id }, undefined, USER);
+        } catch (err) {
+          thrown = err;
+        }
+        assert.ok(thrown instanceof EtnError, 'инверсия обязана быть отвергнута');
+        assert.equal(thrown.code, 'VALIDATION_ERROR');
+        const details = thrown.details as {
+          status?: number;
+          link_id?: string;
+          holding_layers?: Array<{ id: string }>;
+        };
+        assert.equal(details.status, 409);
+        assert.equal(details.link_id, link.id);
+        assert.deepEqual(
+          (details.holding_layers ?? []).map((layer) => layer.id),
+          [childId],
+        );
+
+        // Ничего не изменилось: строк в родителе нет, основа не правилась,
+        // вложение живо на живом ребре, целостность слоёв чиста.
+        assert.equal(rawLinkRowInLayer(ndb, link.id, LAYER_A), undefined);
+        assert.equal(getLink(ndb, link.id)!.target_id, b.id);
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+        ndb.useLayer(childId);
+        assert.equal(getLink(ndb, link.id)!.target_id, b.id);
+        assert.equal(
+          (ndb
+            .prepare(
+              `SELECT COUNT(*) AS c FROM attachment_owners_v
+                WHERE attachment_id = ? AND owner_type = 'link' AND owner_id = ?`,
+            )
+            .get(attachment.id, link.id) as { c: number }).c,
+          1,
+          'владение осталось на живом ребре',
+        );
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.equal(getLink(ndb, link.id)!.source_id, a.id);
+        assert.equal(getLink(ndb, link.id)!.target_id, b.id);
+        assert.deepEqual(rawLinkRowInLayer(ndb, link.id, BASE_LAYER_ID), {
+          deleted: 0,
+          source_id: a.id,
+          target_id: b.id,
+          version: 1,
+        });
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('§6.1 (f9e2a5ec): addOwners из дочернего слоя материализует ребро и мысль', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertSiblingLayers(ndb);
+        const childId = '88888888-8888-4888-8888-888888888888';
+        insertLayer(ndb, childId, LAYER_A, 'Слой-ребёнок', 2);
+        const a = createThought(ndb, { title: 'A' }, USER);
+        const b = createThought(ndb, { title: 'B' }, USER);
+        const holder = createThought(ndb, { title: 'Носитель' }, USER);
+        const link = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+        const attachment = createAttachment(
+          ndb,
+          'thought',
+          holder.id,
+          { kind: 'url', url: 'https://example.test/owners' },
+          USER,
+        );
+
+        // Второй владелец — ребро и мысль ОСНОВЫ. Тот же класс зависимости:
+        // владение пишет `addOwners`, а не создание вложения.
+        ndb.useLayer(childId);
+        addOwners(ndb, attachment.id, 'link', [link.id], USER);
+        addOwners(ndb, attachment.id, 'thought', [b.id], USER);
+        assert.equal(rawLinkRowInLayer(ndb, link.id, childId)?.deleted, 0, 'тень ребра');
+        assert.equal(
+          (
+            ndb
+              .prepare('SELECT deleted FROM thoughts WHERE id = ? AND layer_id = ?')
+              .get(b.id, childId) as { deleted: number } | undefined
+          )?.deleted,
+          0,
+          'тень мысли',
+        );
+
+        // Родитель видит держателя: инверсия — 409 с дочерним слоем.
+        ndb.useLayer(LAYER_A);
+        let thrown: unknown;
+        try {
+          updateLink(ndb, link.id, { source_id: b.id, target_id: a.id }, undefined, USER);
+        } catch (err) {
+          thrown = err;
+        }
+        assert.ok(thrown instanceof EtnError, 'инверсия обязана быть отвергнута');
+        assert.deepEqual(
+          ((thrown.details as { holding_layers?: Array<{ id: string }> }).holding_layers ?? []).map(
+            (layer) => layer.id,
+          ),
+          [childId],
+        );
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('§6.1 (f9e2a5ec): после merge дочернего слоя вложение переезжает за новым id', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertSiblingLayers(ndb);
+        const childId = '99999999-9999-4999-8999-999999999999';
+        insertLayer(ndb, childId, LAYER_A, 'Слой-ребёнок', 2);
+        const a = createThought(ndb, { title: 'A' }, USER);
+        const b = createThought(ndb, { title: 'B' }, USER);
+        const link = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+
+        ndb.useLayer(childId);
+        const attachment = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.test/merged' },
+          USER,
+        );
+        // Правки ребёнка слиты в родителя — держателя у родителя больше нет,
+        // смена концов разрешена (правила слоёв соблюдены).
+        ndb.useLayer(LAYER_A);
+        mergeLayer(ndb, childId, undefined, USER);
+        const inverted = updateLink(
+          ndb,
+          link.id,
+          { source_id: b.id, target_id: a.id },
+          undefined,
+          USER,
+        );
+        assert.notEqual(inverted.id, link.id);
+
+        const ownershipsOf = (ownerId: string): number =>
+          (
+            ndb
+              .prepare(
+                `SELECT COUNT(*) AS c FROM attachment_owners_v
+                  WHERE attachment_id = ? AND owner_type = 'link' AND owner_id = ?`,
+              )
+              .get(attachment.id, ownerId) as { c: number }
+          ).c;
+        assert.equal(ownershipsOf(inverted.id), 1, 'владение переехало за новым id');
+        assert.equal(ownershipsOf(link.id), 0, 'за мёртвым id владения нет');
+
+        ndb.useLayer(BASE_LAYER_ID);
+        mergeLayer(ndb, LAYER_A, undefined, USER);
+        assert.equal(getLink(ndb, link.id), null);
+        assert.equal(getLink(ndb, inverted.id)!.source_id, b.id);
+        assert.equal(ownershipsOf(inverted.id), 1, 'вложение живо на актуальном id');
+        assert.equal(ownershipsOf(link.id), 0);
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+
+        // Из ребёнка вложение видно на новом id мёртвого не осталось.
+        ndb.useLayer(childId);
+        assert.equal(getLink(ndb, inverted.id)!.target_id, a.id);
+        assert.equal(ownershipsOf(inverted.id), 1);
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('§6.1 (f9e2a5ec): в основе вложение к ребру не создаёт теней — регресс', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertSiblingLayers(ndb);
+        const a = createThought(ndb, { title: 'A' }, USER);
+        const b = createThought(ndb, { title: 'B' }, USER);
+        const link = createLink(ndb, { source_id: a.id, target_id: b.id }, USER);
+        const attachment = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.test/base' },
+          USER,
+        );
+
+        // Поведение в основе не изменилось: одна физическая строка ребра, тени
+        // нет ни в одном слое, инверсия на месте сохраняет id и владение.
+        assert.equal(
+          (ndb.prepare('SELECT COUNT(*) AS c FROM links WHERE id = ?').get(link.id) as { c: number })
+            .c,
+          1,
+        );
+        const inverted = updateLink(
+          ndb,
+          link.id,
+          { source_id: b.id, target_id: a.id },
+          undefined,
+          USER,
+        );
+        assert.equal(inverted.id, link.id);
+        assert.equal(
+          (ndb
+            .prepare(
+              `SELECT COUNT(*) AS c FROM attachment_owners_v
+                WHERE attachment_id = ? AND owner_type = 'link' AND owner_id = ?`,
+            )
+            .get(attachment.id, link.id) as { c: number }).c,
+          1,
+        );
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
       } finally {
         ndb.close();
       }

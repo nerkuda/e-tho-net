@@ -517,6 +517,25 @@ function nextOwnerPosition(ndb: NetworkDb, ownerType: AttachmentOwnerType, owner
 }
 
 /**
+ * Материализовать тень владельца в текущем слое (§5.1) — приём тот же, что у
+ * создания комментария (`touchOwnerActivity` в `comment-service.ts`). Владение
+ * вложением — зависимость владельца, видимая из слоя, поэтому строка слоя
+ * обязана держать и сам объект: иначе родитель не видит держателя, смена
+ * концов ребра в родителе (`listLinkChildHoldingLayers`) проходит под живым
+ * вложением, а merge оставляет вложение на мёртвом id (ошибка f9e2a5ec). В
+ * основе — no-op: строка владельца уже лежит в текущем слое.
+ */
+function materializeOwnerShadow(
+  ndb: NetworkDb,
+  ownerType: AttachmentOwnerType,
+  ownerId: string,
+): void {
+  const table =
+    ownerType === 'thought' ? 'thoughts' : ownerType === 'link' ? 'links' : 'publications';
+  materializeShadow(ndb, table, ownerId);
+}
+
+/**
  * Вставить строку владения в текущем слое. Если в этом слое УЖЕ есть строка
  * владения той же пары `(вложение, тип, объект)` — она переиспользуется:
  * живая (idempotent-путь уже отсёк этот случай выше) либо НАДГРОБНАЯ
@@ -535,6 +554,9 @@ function insertOwnership(
   position: number,
   actorUserId: string,
 ): string {
+  // Живое владение в слое держит и тень владельца — единая точка всех записей
+  // владения (`createAttachmentResult`, `reuseAttachmentRow`, `addOwners`).
+  materializeOwnerShadow(ndb, ownerType, ownerId);
   // layers:physical-read — ищем и живую, и надгробную строку в целевом слое.
   const existing = ndb
     .prepare(
