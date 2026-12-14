@@ -73,6 +73,7 @@ import {
   enterCommentEdit,
   pushCommentCommandHost,
   registerCommentActions,
+  registerCommentCommand,
   runCommentCommand,
   type CommentCommandHost,
 } from './comment-commands.js';
@@ -1107,7 +1108,13 @@ export function createMarkdownField(opts: {
   // Регистрация источника комментария для меню date-чипа (0.16.1): поле знает
   // свой комментарий, а чип в просмотре — нет (см. `editor/comment-source.ts`).
   if (opts.commentContext !== undefined) {
-    registerCommentField(root, { getCommentId: opts.commentContext.getCommentId });
+    registerCommentField(root, {
+      getCommentId: opts.commentContext.getCommentId,
+      // Признак «полю есть к кому привязать вставленную картинку» — для
+      // доступности команды в палитре (ошибка eb49417c): без владельца
+      // вложений «Вставить картинку…» из палитры была бы обманом.
+      hasAttachmentsOwner: opts.attachmentsOwner !== undefined,
+    });
   }
   const view = div('md-field-view comment-view');
   // Просмотр фокусируем по клику; в Tab-обход входит только поле постоянного
@@ -1400,6 +1407,10 @@ export function createMarkdownField(opts: {
       const cc = opts.commentContext;
       return cc === undefined ? null : { ownerType: cc.ownerType, ownerId: cc.ownerId };
     },
+    // Владелец вложений поля — цель команды «Вставить картинку…» (ошибка
+    // eb49417c): палитра исполняет её через этот хост, а тело команды берёт
+    // получателя из контекста. `null` — вставлять некуда.
+    getAttachmentsOwner: () => opts.attachmentsOwner ?? null,
     // Мысли-владельцы (родители новых мыслей, ТЗ5): цели-чипсы записи либо
     // владелец. `null` — вложенного списка нет, родитель выводится из владельца.
     getCommentParents: () => opts.commentContext?.getParentThoughtIds?.() ?? null,
@@ -2251,18 +2262,18 @@ export function createMarkdownField(opts: {
       // контекста комментария (нечего дать в родители новой мысли) недоступны.
       // «Вставить картинку…» (задача 87c455db) — диалог-адаптер resource-picker;
       // доступен полям с владельцем вложений (комментарий постоянный/дневниковый).
-      const insertImageOwner = opts.attachmentsOwner;
-      if (insertImageOwner !== undefined) {
+      // Тело — зарегистрированная команда `comment.insertImage` (ошибка
+      // eb49417c): она же приходит из палитры, поэтому диалог открывается
+      // только через реестр, а не собственной копией кода в меню.
+      if (opts.attachmentsOwner !== undefined) {
         extras.push(
-          menuAction(t('comment.cmd.insertImage'), () => {
-            if (editor === null) return;
-            showInsertImageDialog({
-              onPick: (result) => {
-                if (editor === null) return;
-                void insertResourceAt(editor, insertImageOwner, result);
-              },
-            });
-          }),
+          menuAction(
+            t('comment.cmd.insertImage'),
+            () => {
+              runCommentCommand('comment.insertImage', commandHost);
+            },
+            { actionId: 'comment.insertImage' },
+          ),
         );
       }
       extras.push(...commentThoughtInsertMenuItems(commandHost));
@@ -2957,6 +2968,50 @@ async function insertResourceAt(
     }
   }
 }
+
+/**
+ * Шов команды «Вставить картинку…» (ошибка eb49417c): диалог выбора и вставка
+ * результата. Тесты подменяют его, чтобы проверить путь «реестр → диалог →
+ * каретка» без GUI; боевая реализация — `showInsertImageDialog` плюс
+ * {@link insertResourceAt} (меню поля больше не держит собственную копию).
+ */
+export interface CommentInsertImagePort {
+  /** Открывает диалог; выбор возвращается в `onPick`. */
+  show(onPick: (result: InsertResourceResult) => void): void;
+  /** Вставляет выбор в каретку редактора; владельца вложений передаёт команда. */
+  insert(
+    editor: MdEditor,
+    owner: AttachmentsOwner | undefined,
+    result: InsertResourceResult,
+  ): Promise<void>;
+}
+
+const defaultInsertImagePort: CommentInsertImagePort = {
+  show: (onPick) => showInsertImageDialog({ onPick }),
+  insert: (editor, owner, result) => insertResourceAt(editor, owner, result),
+};
+
+let insertImagePort: CommentInsertImagePort = defaultInsertImagePort;
+
+/** Подменяет шов команды вставки картинки; `null` — вернуть боевой путь. */
+export function setCommentInsertImagePort(port: CommentInsertImagePort | null): void {
+  insertImagePort = port ?? defaultInsertImagePort;
+}
+
+// Тело команды «Вставить картинку…» (ошибка eb49417c): раньше диалог
+// открывался только собственной веткой контекстного меню и в реестре действий
+// отсутствовал, поэтому палитра команд его не знала. Теперь меню и палитра
+// идут одним путём — реестром команд; владельца вложений команда берёт у поля
+// (структурный `getAttachmentsOwner` хоста), диалог/вставку даёт шов.
+registerCommentCommand('comment.insertImage', {
+  run: (ctx) => {
+    const owner = ctx.getAttachmentsOwner();
+    insertImagePort.show((result) => {
+      void insertImagePort.insert(ctx.editor, owner ?? undefined, result);
+    });
+    return true;
+  },
+});
 
 /** Rough MIME guess for files without a type (by extension). */
 export function guessMimeFromName(name: string): string | null {

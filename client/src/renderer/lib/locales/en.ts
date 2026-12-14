@@ -1144,6 +1144,8 @@ export const en = {
   'shortcutEditor.group.commentThoughts': 'Comment: thoughts from text',
   /** Группа «Комментарий: буфер как текст» (задача 70d8105d). */
   'shortcutEditor.group.commentTextClipboard': 'Comment: clipboard as text',
+  /** Group "Insert into comment" (error eb49417c). */
+  'shortcutEditor.group.commentInsert': 'Insert into comment',
   /** Группа «Переключение вкладок» (ревизия 2026-11-28, п. 8). */
   'shortcutEditor.group.tabs': 'Switch tabs',
   /** Группа «Экраны и настройки» (задача 70d8105d). */
@@ -1238,6 +1240,8 @@ export const en = {
    */
   'commandPalette.availableOnly': 'Available only in the “%1” area',
   'commandPalette.commentEditOnly': 'Available only while editing the comment',
+  /** Reason for unavailable image insert: the field has no attachments owner (error eb49417c). */
+  'commandPalette.insertImageAttachmentsOnly': 'Available in a comment that supports attachments',
   /** Positive note for thought commands: a thought must be selected. */
   'commandPalette.needsThought': 'Available with a selected thought',
   /** Positive note for a typed filter: the selected thought needs a type. */

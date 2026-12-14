@@ -108,6 +108,7 @@ import {
   type ActionPanel,
   type RegisteredAction,
 } from './action-registry.js';
+import { COMMENT_FIELD_ATTACHMENTS_ATTR } from '../editor/comment-source.js';
 import type { PaletteSurface } from './palette-surface.js';
 import { paletteSurfaceHost } from './palette-surface-host.js';
 import { uiButton } from './ui/button.js';
@@ -195,6 +196,12 @@ export interface PaletteState {
   /** Область комментария сейчас в режиме правки (`md-field--editing`). */
   readonly commentEditing: boolean;
   /**
+   * У поля комментария в правке задан владелец вложений (атрибут
+   * `data-etn-comment-attachments`, `editor/comment-source.ts`): «Вставить
+   * картинку…» есть куда привязать, команда доступна (ошибка eb49417c).
+   */
+  readonly commentAttachments: boolean;
+  /**
    * На поверхности редактора показан редактор МЫСЛИ (панель с шапкой и
    * владельцем `data-editor-owner="thought"`): команды `editor.*` осмысленны.
    * Видимость редактора на чужой панели (плекс/карта, списки, поиск) команд не
@@ -237,22 +244,28 @@ function activeNode(): Element | null {
  * считается. Поверхность проверяет вызывающий: на чужой панели смонтированное
  * поле команд не даёт (ошибка 908ab828).
  */
-function detectCommentSurface(): { area: boolean; editing: boolean } {
+function detectCommentSurface(): { area: boolean; editing: boolean; attachments: boolean } {
   const doc = (
     globalThis as {
       document?: { querySelectorAll?: (selector: string) => ArrayLike<Element> };
     }
   ).document;
   const nodes = doc?.querySelectorAll?.('[data-etn-comment-field]');
-  if (nodes === undefined) return { area: false, editing: false };
+  if (nodes === undefined) return { area: false, editing: false, attachments: false };
   for (let index = 0; index < nodes.length; index += 1) {
     const field = nodes[index] as HTMLElement | undefined;
     if (field === undefined) continue;
     const hidden = field.closest?.('.hidden, [hidden]');
     if (hidden !== null && hidden !== undefined) continue;
-    return { area: true, editing: field.classList?.contains('md-field--editing') === true };
+    return {
+      area: true,
+      editing: field.classList?.contains('md-field--editing') === true,
+      // Владелец вложений — маркер того же поля (`registerCommentField`): без
+      // него «Вставить картинку…» из палитры некуда привязывать (eb49417c).
+      attachments: field.getAttribute?.(COMMENT_FIELD_ATTACHMENTS_ATTR) !== null,
+    };
   }
-  return { area: false, editing: false };
+  return { area: false, editing: false, attachments: false };
 }
 
 /**
@@ -311,7 +324,9 @@ function detectMarkdownArea(): boolean {
 export function capturePaletteState(panel: PaletteSurface | null): PaletteState {
   const stack = [...keyContextStack()];
   const onEditor = panel === 'editor';
-  const comment = onEditor ? detectCommentSurface() : { area: false, editing: false };
+  const comment = onEditor
+    ? detectCommentSurface()
+    : { area: false, editing: false, attachments: false };
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
@@ -320,6 +335,7 @@ export function capturePaletteState(panel: PaletteSurface | null): PaletteState 
     panel,
     commentArea: comment.area,
     commentEditing: comment.editing,
+    commentAttachments: comment.attachments,
     editor: onEditor && detectThoughtEditor(),
     markdownArea: detectMarkdownArea(),
   };
@@ -385,7 +401,19 @@ function availabilityOf(
   // `comment.edit` доступен и в просмотре, это его штатное действие (F2/кнопка,
   // требование 2d32fa15, задача 155b521c).
   if (action.scope === COMMENT_ACTION_SCOPE) {
-    if (state.commentEditing) return { available: true, note: null };
+    if (state.commentEditing) {
+      // «Вставить картинку…» есть только у поля с владельцем вложений (ошибка
+      // eb49417c): в остальных полях правки команда видна, но недоступна — с
+      // положительной подписью, а не молчаливым отказом. Остальные команды
+      // области в правке доступны.
+      if (action.id === 'comment.insertImage' && !state.commentAttachments) {
+        return {
+          available: false,
+          note: t('commandPalette.insertImageAttachmentsOnly'),
+        };
+      }
+      return { available: true, note: null };
+    }
     if (action.id === 'comment.edit') return { available: true, note: null };
     return { available: false, note: t('commandPalette.commentEditOnly') };
   }
@@ -928,6 +956,7 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       panel: state.panel,
       commentArea: state.commentArea,
       commentEditing: state.commentEditing,
+      commentAttachments: state.commentAttachments,
       editor: state.editor,
       markdownArea: state.markdownArea,
     };

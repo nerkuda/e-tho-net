@@ -90,6 +90,14 @@ export interface CommentCommandHost {
    */
   getCommentOwner?(): CommentOwnerRef | null;
   /**
+   * Владелец вложений поля — сущность, к которой привязываются вставляемые
+   * картинки/файлы (`attachmentsOwner` поля markdown). `null` — владельца нет.
+   * Структурный тип: `comment-commands` не импортирует `markdown-field` (цикл),
+   * поле передаёт свой `AttachmentsOwner`. Нужен команде «Вставить картинку…»
+   * (ошибка eb49417c).
+   */
+  getAttachmentsOwner?(): CommentAttachmentsOwner | null;
+  /**
    * Мысли-владельцы комментария (родители новых мыслей): у дневниковой записи —
    * все её цели-чипсы, у обычного комментария — владелец. `null` — вложенного
    * списка нет, родитель выводится из {@link getCommentOwner}; пустой массив —
@@ -143,6 +151,16 @@ export interface CommentOwnerRef {
 }
 
 /**
+ * Владелец вложений поля в структурном виде (без импорта `markdown-field`):
+ * совпадает с `AttachmentsOwner` поля markdown. Команда вставки картинки
+ * передаёт его загрузке/привязке вложения (ошибка eb49417c).
+ */
+export interface CommentAttachmentsOwner {
+  ownerType: 'thought' | 'link' | 'publication';
+  ownerId: string;
+}
+
+/**
  * Цель вставки команды — активный редактор поля. Внешнее поле даёт `null`
  * (команда пишет через {@link CommentCommandContext.editor}); вложенный редактор
  * блока трансклюзии — этот интерфейс, и вставка идёт в ЕГО документ (ошибка
@@ -161,6 +179,12 @@ export interface CommentCommandContext {
   root: HTMLElement;
   /** Владелец комментария (родитель новых мыслей) либо `null`. */
   getCommentOwner(): CommentOwnerRef | null;
+  /**
+   * Владелец вложений поля либо `null` (см.
+   * {@link CommentCommandHost.getAttachmentsOwner}). Команда вставки картинки
+   * передаёт его диалогу/вставке (ошибка eb49417c).
+   */
+  getAttachmentsOwner(): CommentAttachmentsOwner | null;
   /**
    * Мысли-владельцы комментария (родители новых мыслей, ТЗ5): цели-чипсы
    * дневниковой записи либо владелец обычного комментария. `null` — списка нет,
@@ -247,6 +271,7 @@ function contextOf(host: CommentCommandHost, editor: MdEditor): CommentCommandCo
     editor,
     root: host.root,
     getCommentOwner: () => host.getCommentOwner?.() ?? null,
+    getAttachmentsOwner: () => host.getAttachmentsOwner?.() ?? null,
     getCommentParents: () => host.getCommentParents?.() ?? null,
     attachCreatedThought: (thoughtId) => host.attachCreatedThought?.(thoughtId),
     run: (nested) => runCommentCommand(nested, host),

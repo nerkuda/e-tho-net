@@ -130,6 +130,9 @@ function emptyState(panel: PaletteState['panel'] = 'map'): PaletteState {
     // (редактор открыт), но правка не идёт; точечные кейсы меняют это.
     commentArea: true,
     commentEditing: false,
+    // Владелец вложений у поля — по умолчанию нет; кейсы вставки картинки
+    // включают его точечно (ошибка eb49417c).
+    commentAttachments: false,
     // Поверхности команд редактора и markdown-зума: по умолчанию закрыты.
     editor: false,
     markdownArea: false,
@@ -1459,6 +1462,51 @@ describe('command-palette: область комментария по повер
     assert.deepEqual(edit.notes, [], 'без пометки «только при редактировании»');
     assert.equal(bold?.available, false, 'прочие команды области в просмотре недоступны');
     assert.deepEqual(bold?.notes, [t('commandPalette.commentEditOnly')], 'у них пометка правки');
+  });
+
+  it('в правке без владельца вложений «Вставить картинку…» недоступна (ошибка eb49417c)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { COMMENT_FIELD_ATTACHMENTS_ATTR } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const field = (globalThis as any).__commentField as ShimElement;
+    field.removeAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR);
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const entries = buildPaletteEntries('', capturePaletteState('editor'));
+    const image = entries.find((item) => item.id === 'comment.insertImage');
+    assert.ok(image !== undefined, 'команда видна в правке области комментария');
+    assert.equal(image.available, false, 'без владельца вложений команда недоступна');
+    assert.deepEqual(
+      image.notes,
+      [t('commandPalette.insertImageAttachmentsOnly')],
+      'позитивная подпись про вложения',
+    );
+    assert.equal(
+      entries.find((item) => item.id === 'comment.bold')?.available,
+      true,
+      'прочие команды области остаются доступными',
+    );
+  });
+
+  it('в правке с владельцем вложений «Вставить картинку…» доступна и показывает сочетание', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { COMMENT_FIELD_ATTACHMENTS_ATTR } = await import(
+      '../src/renderer/editor/comment-source.js'
+    );
+    const field = (globalThis as any).__commentField as ShimElement;
+    field.setAttribute(COMMENT_FIELD_ATTACHMENTS_ATTR, '1');
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const image = buildPaletteEntries('', capturePaletteState('editor')).find(
+      (item) => item.id === 'comment.insertImage',
+    );
+    assert.ok(image !== undefined, 'команда видна в правке');
+    assert.equal(image.available, true, 'с владельцем вложений команда доступна');
+    assert.deepEqual(image.notes, [], 'пометок нет');
+    assert.equal(image.chord, 'Ctrl+Shift+B', 'показано умолчание сочетания');
   });
 });
 

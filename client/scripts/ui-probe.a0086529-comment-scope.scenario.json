@@ -118,6 +118,15 @@
       }
     },
     {
+      "name": "view-insert-image-row-unavailable",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.insertImage\"]'); if (row === null) return { present: false }; return { present: true, available: row.dataset.available ?? null, note: row.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "expect": {
+        "present": true,
+        "available": "false",
+        "note": "{{text:commentEditOnly}}"
+      }
+    },
+    {
       "name": "view-no-mechanism-commands",
       "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
       "expect": []
@@ -203,6 +212,117 @@
       "name": "edit-no-mechanism-commands",
       "probe": "(() => { const ids = [...document.querySelectorAll('.command-palette-row')].map((row) => (row.getAttribute('data-key') ?? '').replace(/^action:/, '')); const mechanisms = ['panel.enter','panel.enterTab','panel.enterTabPrev','panel.escape','panel.toggle','panel.collapse','panel.expand','thought.title.cancel','synonyms.cancel','publication.title.cancel','task-row.cancel','comment.cancel']; return ids.filter((id) => mechanisms.includes(id)); })()",
       "expect": []
+    },
+    {
+      "name": "edit-insert-image-row-available",
+      "probe": "(() => { const row = document.querySelector('[data-key=\"action:comment.insertImage\"]'); if (row === null) return { present: false }; return { present: true, available: row.dataset.available ?? null, chord: row.querySelector('[data-chords]')?.textContent ?? null, notes: row.querySelector('.command-palette-notes')?.textContent ?? null }; })()",
+      "expect": {
+        "present": true,
+        "available": "true",
+        "chord": "Ctrl+Shift+B",
+        "notes": ""
+      }
+    },
+    {
+      "name": "close-edit-palette",
+      "key": {
+        "key": "Escape",
+        "code": "Escape",
+        "keyCode": 27
+      }
+    },
+    {
+      "name": "edit-palette-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.command-palette-search') === null"
+    },
+    {
+      "name": "focus-back-in-editor",
+      "timeout": 20000,
+      "waitFor": "document.activeElement?.closest?.('[data-etn-comment-field]') !== null || document.activeElement?.closest?.('.editor') !== null"
+    },
+    {
+      "name": "caret-to-document-start",
+      "key": "Home",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "open-palette-insert-image",
+      "key": "F1",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "palette-visible-insert-image",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .command-palette-search') !== null"
+    },
+    {
+      "name": "type-insert-image-chord",
+      "text": "Ctrl+Shift+B"
+    },
+    {
+      "name": "insert-image-row-current",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-key=\"action:comment.insertImage\"][aria-selected=\"true\"]') !== null"
+    },
+    {
+      "name": "run-insert-image-from-palette",
+      "key": "Enter"
+    },
+    {
+      "name": "insert-image-dialog-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .dialog-title') !== null && document.querySelectorAll('.dialog-backdrop .ui-tab').length === 4"
+    },
+    {
+      "name": "switch-to-url-tab",
+      "eval": "(() => { const tab = [...document.querySelectorAll('.dialog-backdrop .ui-tab')].find((node) => (node.textContent ?? '').trim() === 'URL'); if (tab === undefined) throw new Error('нет вкладки URL'); tab.click(); return true; })()"
+    },
+    {
+      "name": "image-url-input-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop .ui-tabpanel.active .icon-source input') !== null"
+    },
+    {
+      "name": "fill-image-url",
+      "eval": "(() => { const input = document.querySelector('.dialog-backdrop .ui-tabpanel.active .icon-source input'); if (input === null) throw new Error('нет поля URL'); input.value = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()"
+    },
+    {
+      "name": "insert-button-enabled",
+      "timeout": 20000,
+      "waitFor": "(() => { const button = [...document.querySelectorAll('.dialog-backdrop .ui-btn--primary')].pop(); return button !== undefined && button.disabled === false; })()"
+    },
+    {
+      "name": "apply-image",
+      "click": ".dialog-backdrop .ui-btn--primary"
+    },
+    {
+      "name": "insert-image-dialog-closed",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('.dialog-backdrop') === null"
+    },
+    {
+      "name": "save-comment",
+      "key": "Enter",
+      "modifiers": ["ctrl"]
+    },
+    {
+      "name": "comment-edit-left",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field].md-field--editing') === null"
+    },
+    {
+      "name": "saved-image-visible",
+      "timeout": 20000,
+      "waitFor": "document.querySelector('[data-etn-comment-field] .md-field-view img[src^=\"data:image/png\"]') !== null"
+    },
+    {
+      "name": "inserted-image-at-document-start",
+      "probe": "(() => { const view = document.querySelector('[data-etn-comment-field] .md-field-view'); const firstParagraph = view?.querySelector('p'); const img = firstParagraph?.firstElementChild; const src = img?.getAttribute?.('src') ?? ''; return { firstParagraphImg: img?.tagName === 'IMG', dataUrl: src.startsWith('data:image/png;base64,') }; })()",
+      "expect": {
+        "firstParagraphImg": true,
+        "dataUrl": true
+      }
     }
   ]
 }

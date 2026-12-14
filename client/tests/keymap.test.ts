@@ -427,6 +427,9 @@ describe('lib/keymap: умолчания команд комментария (р
       'comment.findNext': 'F3',
       'comment.findPrevious': 'Shift+F3',
       'comment.globalSearch': 'Ctrl+Shift+F',
+      // Ошибка eb49417c: «Вставить картинку…» — команда реестра, а не только
+      // пункт контекстного меню; сочетание свободно в области.
+      'comment.insertImage': 'Ctrl+Shift+B',
       // Пакет конвенций ad2229fd (задачи 631bf35d, c2a0a7c4): раньше жили в keymap CM6.
       'comment.edit': 'F2',
       'comment.save': 'Ctrl+Enter',
@@ -442,8 +445,8 @@ describe('lib/keymap: умолчания команд комментария (р
     );
     assert.equal(
       COMMENT_ACTION_DEFS.length,
-      33,
-      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d',
+      34,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…»',
     );
   });
 

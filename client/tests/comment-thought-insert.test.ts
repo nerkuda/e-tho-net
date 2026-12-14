@@ -69,6 +69,7 @@ function ctxFor(opts: {
     editor: fakeEditor(opts.text ?? '', opts.recorded),
     root: {} as HTMLElement,
     getCommentOwner: () => (ownerId === null ? null : { ownerType: 'thought', ownerId }),
+    getAttachmentsOwner: () => null,
     getCommentParents: () => opts.parents ?? null,
     run: () => false,
   };

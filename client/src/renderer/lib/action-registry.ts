@@ -835,6 +835,9 @@ const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.f
   ['comment.findNext', 'F3'],
   ['comment.findPrevious', 'Shift+F3'],
   ['comment.globalSearch', 'Ctrl+Shift+F'],
+  // «Вставить картинку…» (ошибка eb49417c): команда жила только пунктом
+  // контекстного меню, в реестре отсутствовала. Сочетание свободно в области.
+  ['comment.insertImage', 'Ctrl+Shift+B'],
   // Пакет конвенций `ad2229fd`: F2 — править текущий, Ctrl+Enter — сохранить,
   // Esc — отменить.
   ['comment.edit', 'F2'],

@@ -327,11 +327,34 @@ describe('команда «Вставить картинку» — диалог 
     assert.deepEqual(inserted, ['![pic.png](etnimg://attachment/att-new)']);
   });
 
-  it('пункт меню зовёт диалог вставки (якорь исходника)', () => {
-    const source = readText('editor/markdown-field.ts');
-    assert.match(source, /t\('comment\.cmd\.insertImage'\)/);
-    assert.match(source, /showInsertImageDialog\(/);
-    assert.match(source, /insertResourceAt\(/);
+  it('команда реестра открывает диалог вставки и вставляет выбор в каретку (порт)', async () => {
+    const { markdownField } = await load(freshCalls(), makeAttachment());
+    const { runCommentCommand } = await import('../src/renderer/editor/comment-commands.js');
+    const { editor, inserted } = fakeEditor();
+    const pickedRef: { current: ((result: unknown) => void) | null } = { current: null };
+    markdownField.setCommentInsertImagePort({
+      show: (onPick: (result: unknown) => void) => {
+        pickedRef.current = onPick;
+      },
+      insert: async (target: any, owner: any, result: any) => {
+        assert.equal(owner?.ownerId, 't1', 'команда передала владельца вложений диалога');
+        target.insertAtCaret(`![x](${String(result.url)})`);
+      },
+    });
+    try {
+      const handled = runCommentCommand('comment.insertImage', {
+        getEditor: () => editor,
+        root: new ShimElement('div') as unknown as HTMLElement,
+        getAttachmentsOwner: () => ({ ownerType: 'thought', ownerId: 't1' }),
+      });
+      assert.equal(handled, true, 'команда реестра обработана');
+      assert.ok(pickedRef.current !== null, 'диалог вставки открыт');
+      pickedRef.current({ kind: 'url', url: 'https://e.com/a.png' });
+      await Promise.resolve();
+      assert.deepEqual(inserted, ['![x](https://e.com/a.png)'], 'выбор вставлен в каретку');
+    } finally {
+      markdownField.setCommentInsertImagePort(null);
+    }
   });
 
   it('диалог собран каркасом без вкладки «Библиотека» (ADR 348c9f68)', () => {

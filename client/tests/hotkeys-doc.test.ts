@@ -171,14 +171,17 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +1 действие без сочетания `map.freeInput` — свободный ввод на карте
     // (задача 06c04fd7, требование b2ac6837, ADR eb39f13f): 323 действия,
     // 319 строк, 37 глобальных, сочетаний по-прежнему 317, missing = 2.
-    assert.equal(model.coverage.actions, 323);
-    assert.equal(model.coverage.rows, 319);
+    // +1 действие `comment.insertImage` — «Вставить картинку…» в реестре с
+    // сочетанием Ctrl+Shift+B (ошибка eb49417c): 324 действия, 320 строк,
+    // 287 локальных, сочетаний 318, missing по-прежнему 2.
+    assert.equal(model.coverage.actions, 324);
+    assert.equal(model.coverage.rows, 320);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 37);
-    assert.equal(model.coverage.local, 286);
+    assert.equal(model.coverage.local, 287);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 317);
+    assert.equal(model.coverage.withChords, 318);
 
     const rows = rowsById(model);
     for (const action of visible) {
