@@ -64,6 +64,7 @@ import { createThought, deleteThought, getThought, getThoughtOrThrow } from './t
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
   runWriteCore,
+  runWriteWithBusyRetry,
   type AnyWriteEvent,
   type WriteActivityEntry,
   type WriteOutcome,
@@ -501,29 +502,35 @@ export function composeThoughtCopy(
  * (`runWriteCore` — транзакция + журнал) и вернуть исход с планом файлов.
  * Одна и та же функция обслуживает воркер и синхронный путь фасада (требование
  * 3d9d017f: результат не зависит от места исполнения).
+ *
+ * Повтор при `SQLITE_BUSY` оборачивает попытку ЦЕЛИКОМ — включая планировщик:
+ * прерванная транзакция откачена, а имена копий и `warnings` следующей попытки
+ * не должны наследовать состояние неудавшейся (копировальщик создаётся заново).
  */
 export function composeThoughtCopyOutcome(
   ndb: NetworkDb,
   payload: WriteThoughtCopyPayload,
 ): ThoughtCopyOutcome {
-  const warnings: AttachmentCopyWarning[] = [];
-  const copier = makeCopyFileCopier(
-    ndb,
-    payload.input,
-    payload.sourceAttachmentsDir ?? undefined,
-    (message, details) => warnings.push({ message, details }),
-  );
-  const outcome = runWriteCore(
-    ndb,
-    { networkId: ndb.networkId, userId: payload.actorUserId, layerId: ndb.layerId },
-    () => composeThoughtCopy(ndb, payload, copier),
-  );
-  return {
-    result: outcome.result,
-    events: outcome.events ?? [],
-    files: copier?.pendingCopies() ?? [],
-    warnings,
-  };
+  return runWriteWithBusyRetry(ndb, () => {
+    const warnings: AttachmentCopyWarning[] = [];
+    const copier = makeCopyFileCopier(
+      ndb,
+      payload.input,
+      payload.sourceAttachmentsDir ?? undefined,
+      (message, details) => warnings.push({ message, details }),
+    );
+    const outcome = runWriteCore(
+      ndb,
+      { networkId: ndb.networkId, userId: payload.actorUserId, layerId: ndb.layerId },
+      () => composeThoughtCopy(ndb, payload, copier),
+    );
+    return {
+      result: outcome.result,
+      events: outcome.events ?? [],
+      files: copier?.pendingCopies() ?? [],
+      warnings,
+    };
+  });
 }
 
 /**

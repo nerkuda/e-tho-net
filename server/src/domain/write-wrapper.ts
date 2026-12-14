@@ -22,6 +22,16 @@
  *
  * Транспорт (`emit`/`audit`) обёртка получает из фасада: домен не зависит
  * от REST и MCP, каждый фасад поставляет свой `WriteFx`.
+ *
+ * **Конкуренция за блокировку записи.** В WAL отложенная транзакция
+ * (`better-sqlite3` начинает `BEGIN` без `IMMEDIATE`) под записью соседнего
+ * соединения отдаёт `SQLITE_BUSY` сразу, не дожидаясь `busy_timeout` (грабли
+ * bea23155). Чтобы параллельные изменяющие вызовы не выглядели сбоем сервера
+ * (`INTERNAL: database is locked`, грабли 0f672a14), внешняя попытка записи
+ * повторяется целиком ограниченное число раз — {@link runWriteWithBusyRetry}.
+ * Повтор стоит ВОКРУГ транзакции: откат делает SQLite, а события и аудит
+ * публикуются только по успешному коммиту, поэтому частичной записи и
+ * «события о неудавшейся попытке» не бывает.
  */
 
 import type {
@@ -330,9 +340,94 @@ export function runWriteCore<T>(
 }
 
 /**
+ * Сколько ВСЕГО попыток даёт {@link runWriteWithBusyRetry}: первая плюс
+ * повторы.
+ *
+ * Бюджет короткий: конкуренция за блокировку записи между главным потоком и
+ * воркером сети скоротечна, а `busy_timeout` (5 с, `db/pragmas.ts`) уже
+ * отсчитывается внутри каждой попытки. Длинный бюджет съел бы тайм-аут задачи
+ * write-пула: сценарий «сеть под чужой блокировкой записи»
+ * (`tests/write-pool.test.ts`) ждёт доменную ошибку, а не `timed out`.
+ */
+export const WRITE_BUSY_MAX_ATTEMPTS = 8;
+
+/**
+ * Пауза между попытками, мс: заметно меньше тайм-аута задачи записи (5 с в
+ * тесте «сеть под чужой блокировкой записи») и порога `busy_timeout`.
+ */
+export const WRITE_BUSY_RETRY_PAUSE_MS = 40;
+
+/** Коды SQLite, означающие преходящую конкуренцию за блокировку записи. */
+const BUSY_ERROR_CODES = new Set(['SQLITE_BUSY', 'SQLITE_BUSY_SNAPSHOT']);
+
+/**
+ * Синхронная пауза повтора: `Atomics.wait` не жжёт CPU и не зависит от цикла
+ * событий (на главном потоке таймер бы уже не сработал — поток занят записью).
+ */
+const BUSY_WAIT_CELL = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Признак преходящей ошибки блокировки: код SQLite на самой ошибке либо на
+ * её `cause` (обёртку разворачиваем на пару уровней — так же классифицирует
+ * гонку `bootstrap/data-dir.ts`). Текст ошибки поводом для повтора НЕ служит:
+ * иначе `VALIDATION_ERROR` с «database is locked» в сообщении записался бы
+ * дважды.
+ */
+function isBusyError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (current === null || typeof current !== 'object') return false;
+    const { code, cause } = current as { code?: unknown; cause?: unknown };
+    if (typeof code === 'string' && BUSY_ERROR_CODES.has(code)) return true;
+    current = cause;
+  }
+  return false;
+}
+
+/**
+ * Повторить вызов записи ЦЕЛИКОМ при `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT`.
+ *
+ * Повтор необходим там, где видна сырая ошибка SQLite: воркер сети и записи
+ * главного потока ({@link runWrite}, синхронные `sync:`-замыкания фасада
+ * write-пула) обращаются к одной `data.db` разными соединениями. В WAL
+ * отложенная транзакция под записью соседа отдаёт `SQLITE_BUSY` сразу (грабли
+ * bea23155), и без повтора параллельный изменяющий вызов получает
+ * `INTERNAL: database is locked` (грабли 0f672a14), хотя запись не применена и
+ * безопасна к повтору.
+ *
+ * Контракт повтора:
+ *
+ *   1. `attempt` исполняется заново целиком — транзакцию открывает он сам
+ *      (`runWriteCore`). SQLite к этому моменту уже откатил прерванную
+ *      транзакцию, поэтому частичной записи и дублей строк/рёбер не появляется.
+ *   2. Повторяются ТОЛЬКО коды `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT`; любая
+ *      другая ошибка (валидация, `VERSION_CONFLICT`, ограничение уникальности)
+ *      уходит вызывающему с первой попытки.
+ *   3. По исчерпании попыток наружу уходит ИСХОДНАЯ ошибка: прежняя обработка
+ *      (`INTERNAL` на границе пула MCP/REST) не меняется.
+ *   4. Вложенная запись не повторяется: она идёт savepoint'ом уже открытой
+ *      транзакции, и откат savepoint не выпускает внешний вызов из конкуренции —
+ *      повторяет только внешняя попытка (`depth === 1`).
+ */
+export function runWriteWithBusyRetry<T>(ndb: NetworkDb, attempt: () => T): T {
+  // Вложенный вызов: savepoint внешней транзакции, повторять нечего.
+  if ((writeDepth.get(ndb) ?? 0) > 0) return attempt();
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return attempt();
+    } catch (err) {
+      if (tries >= WRITE_BUSY_MAX_ATTEMPTS || !isBusyError(err)) throw err;
+      Atomics.wait(BUSY_WAIT_CELL, 0, 0, WRITE_BUSY_RETRY_PAUSE_MS);
+    }
+  }
+}
+
+/**
  * Единая обёртка записи домена: «транзакция → журнал → событие → аудит».
  *
- * 1. {@link runWriteCore} исполняет изменение и пишет журнал после коммита.
+ * 1. {@link runWriteWithBusyRetry} повторяет ВНЕШНЮЮ попытку целиком при
+ *    кратковременной конкуренции за блокировку записи; {@link runWriteCore}
+ *    исполняет изменение и пишет журнал после коммита.
  * 2. Публикуются события `outcome.events` (в порядке списка).
  * 3. Пишется `outcome.audit` (при наличии транспорта).
  * 4. Возвращается `outcome.result`.
@@ -343,7 +438,9 @@ export function runWriteCore<T>(
  * была не гарантия, а следствие того, что обёртка ходила в БД после фан-аута.
  */
 export function runWrite<T>(ndb: NetworkDb, fx: WriteFx, fn: () => WriteOutcome<T>): T {
-  const outcome = runWriteCore(ndb, fx, fn);
+  // События и аудит — строго ПОСЛЕ успешного повтора: неудавшаяся попытка
+  // ничего не публикует, потому что исход появляется только у успешной.
+  const outcome = runWriteWithBusyRetry(ndb, () => runWriteCore(ndb, fx, fn));
   for (const ev of outcome.events ?? []) {
     // `ev` — объединение пар (type, data); в цикле корреляция пары
     // теряется. `RealtimeEventMap[RealtimeEventType]` — объединение всех
