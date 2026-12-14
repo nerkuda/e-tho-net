@@ -33,7 +33,7 @@ import {
 import type { NetworkDb } from '../../db/network-db.js';
 import { ThoughtsFindDuplicates, ThoughtsGet, ThoughtsNeighbors, ThoughtsQuery, ThoughtsResolve, ThoughtsSearch, ThoughtsSubgraph, ThoughtsUsage } from '../../contracts.js';
 import { getLinkFillingFlags } from '../../domain/link-service.js';
-import { findThoughtUsage, getNetworkProperty, getPropertyValuesResolved, resolveConditionPropertyRef } from '../../domain/property-service.js';
+import { findThoughtUsageValues, getNetworkProperty, getPropertyValuesResolved, resolveConditionPropertyRef } from '../../domain/property-service.js';
 import { shrinkSubgraphToBudget } from '../subgraph-budget.js';
 import { mcpRequestToQuery } from '../../domain/query-service.js';
 import { parseFilterAst } from '../../domain/filter-ast.js';
@@ -248,6 +248,25 @@ export type McpNeighborRow = FocusNeighbor & { comment_id: string | null };
  * Как и у соседей, поле — только MCP-слой (требование efaa94f4).
  */
 type McpSubgraphEdge = SubgraphEdge & { comment_id: string | null };
+
+/**
+ * Строка витрины значений `etn.thoughts.usage` (требование e12bc8ee):
+ * адрес значения, состояние МЫСЛИ-ЦЕЛИ (`active`, `marked_for_deletion`) и
+ * адреса показанного ребра и его постоянного комментария. Локальный MCP-тип
+ * (прецедент {@link McpNeighborRow}): в shared-типы строка не выносится —
+ * границы владения ревизии 15.12.2026. Домен отдаёт ту же форму, но своим
+ * результатом; здесь она объявлена ещё раз как контракт MCP-выдачи, чтобы
+ * правка ответа инструмента не протекала в домен незаметно.
+ */
+type McpUsageValueRow = {
+  thought_id: string;
+  title: string;
+  type_id: string | null;
+  active: boolean;
+  marked_for_deletion: boolean;
+  link_id: string;
+  comment_id: string | null;
+};
 
 /**
  * Аннотация ребра MCP-выдачи: признаки наполнения связи плюс адрес
@@ -1305,48 +1324,56 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
   mcp.registerTool(
     'etn.thoughts.usage',
     {
-      title: 'Where the thought is used',
+      title: 'Value view of one link property',
+      // 0.17.2, задача efb6feea (витрина значений, карточка операции 8d542aba):
+      // прежний ответ «кто ссылается на мысль» заменён страницей значений
+      // ОДНОГО свойства-связи; REST-ответ использования мысли и MCP-ресурс
+      // `usage` не меняются.
       description:
-        'Thoughts referencing this thought through link-property edges (formal links), grouped by the ' +
-        'registry property: { total, groups: [{property_id, key, thoughts[]}], thought_types } — one group ' +
-        'per network property. `view: "compact"` (default) drops visual fields from each referencing thought.',
+        'Values of ONE link property of this thought, paged: { values: [{thought_id, title, type_id, ' +
+        'active, marked_for_deletion, link_id, comment_id}], total, returned, has_more, next_offset }. ' +
+        '`property` — any side name of the link property pair or `property_id` (canonical side: the ' +
+        'anchor type binding, else config.direction); a symmetric property gives one row per unique ' +
+        'target (shown edge: outgoing from the anchor, else incoming with the smallest link_id). ' +
+        'Filters (AND): `value_ids`, `type_id`/`type`, `keywords` over the title, `active`/`trashed` over ' +
+        'the EDGE (defaults "true"/"false"; the target state is in the row fields). Order: title ' +
+        'case-insensitive, thought_id, link_id. `comment_id` — permanent comment of the shown edge only.',
       inputSchema: ThoughtsUsage.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.usage'],
     },
     (args) =>
       runTool(async () => {
         const ndb = openMemberNetwork(rt, args.network_id);
-        const rawUsage = findThoughtUsage(ndb, args.thought_id);
-        const view: McpViewMode = args.view ?? 'compact';
-        // Bug fix (§5.1e): sanitize before the O12 branch so `view: 'full'`
-        // cannot leak an inline `data:` icon URL either.
-        const usage = {
-          total: rawUsage.total,
-          groups: rawUsage.groups.map((g) => ({
-            property_id: g.property_id,
-            key: g.key,
-            thoughts: g.thoughts.map((t) => withSanitizedIcon(t)),
-          })),
-        };
-        // `groups[].thoughts[]` is a ThoughtRef[] — project each entry through
-        // the single list serializer under the compact view. The `total` and
-        // `groups` skeleton are preserved.
-        const groups =
-          view === 'full'
-            ? usage.groups
-            : usage.groups.map((g) => ({
-                property_id: g.property_id,
-                key: g.key,
-                thoughts: projectThoughtRows(g.thoughts),
-              }));
+        // Якорь не найден или скрыт слоем — NOT_FOUND (ревизия 15.12.2026).
+        getThoughtOrThrow(ndb, args.thought_id);
+        // `type` — имена типов (с подчинёнными), `type_id` — id; XOR проверен
+        // схемой контракта.
+        const typeIds =
+          args.type !== undefined
+            ? [...new Set(args.type.map((name) => resolveThoughtTypeIdByName(ndb, name)))]
+            : args.type_id;
+        const limit = args.limit ?? 20;
+        const offset = args.offset ?? 0;
+        const page = findThoughtUsageValues(ndb, {
+          thoughtId: args.thought_id,
+          property: args.property,
+          ...(args.value_ids === undefined ? {} : { valueIds: args.value_ids }),
+          ...(typeIds === undefined ? {} : { typeIds }),
+          ...(args.keywords === undefined ? {} : { keywords: args.keywords }),
+          active: args.active ?? 'true',
+          trashed: args.trashed ?? 'false',
+          limit,
+          offset,
+        });
+        const returned = page.values.length;
+        const hasMore = offset + returned < page.total;
+        const values: McpUsageValueRow[] = page.values;
         return {
-          total: usage.total,
-          groups,
-          holding_layers: rawUsage.holding_layers,
-          thought_types: thoughtTypeCatalog(
-            ndb,
-            usage.groups.flatMap((g) => g.thoughts.map((t) => t.type_id)),
-          ),
+          values,
+          total: page.total,
+          returned,
+          has_more: hasMore,
+          next_offset: hasMore ? offset + returned : null,
         };
       }),
   );

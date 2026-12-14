@@ -35,6 +35,8 @@ import {
   PROPERTY_SIDE_ERROR_REASON,
   PROPERTY_VALUE_TYPES,
   TYPE_OWNER_TYPES,
+  buildLikePattern,
+  parseFilterKeywords,
   typeNameKey,
   type EffectiveTypeProperty,
   type Link,
@@ -101,7 +103,7 @@ import {
   type CrossRefSnapshotItem,
   upsertSnapshotPayload,
 } from './cross-network-ref-service.js';
-import { rowToThoughtRef } from './thought-service.js';
+import { getLinkPermanentCommentIds, rowToThoughtRef } from './thought-service.js';
 import {
   expandTypeIdsToSubtree,
   getRootTypeId,
@@ -5618,6 +5620,325 @@ export function findThoughtUsage(ndb: NetworkDb, thoughtId: string): ThoughtUsag
   // (с полем holding_layers)»). Функция слоёв уже есть и используется
   // deletion-check — панель использования получает их тем же вызовом.
   return { total, groups, holding_layers: listThoughtHoldingLayers(ndb, thoughtId) };
+}
+
+// ===========================================================================
+// Витрина значений одного свойства-связи (0.17.2, задача efb6feea)
+// ===========================================================================
+
+/** Тристоронний отбор ребра витрины значений: `true` / `false` / `any`. */
+export type UsageEdgeStateFilter = 'true' | 'false' | 'any';
+
+/**
+ * Параметры выборки витрины значений одного свойства-связи (карточка операции
+ * 8d542aba, требование 1f4190ca). Отборы комбинируются по AND; состояние
+ * ЦЕЛИ (`active`/`marked_for_deletion` строки) не фильтруется — отборы
+ * `active`/`trashed` относятся к РЕБРУ значения (K7, требование b8a86d52).
+ */
+export interface ThoughtUsageValuesParams {
+  /** Мысль-якорь, для которой раскрывается свойство. */
+  thoughtId: string;
+  /** Имя любой стороны пары или `property_id` (каноническая сторона). */
+  property: string;
+  /** Набор id значений (до 200 у фасада). */
+  valueIds?: readonly string[];
+  /** Типы значений вместе с подчинёнными (имена уже разрешены фасадом). */
+  typeIds?: readonly string[];
+  /** Мини-синтаксис §6.10 по НАЗВАНИЮ значения, не по синонимам. */
+  keywords?: string;
+  /** Актуальность ребра (`link_active`); умолчание витрины — `true`. */
+  active?: UsageEdgeStateFilter;
+  /** Корзина ребра (`link_marked_for_deletion`); умолчание — `false`. */
+  trashed?: UsageEdgeStateFilter;
+  /** Размер страницы (1..200; умолчание фасада — 20). */
+  limit: number;
+  /** Сдвиг страницы (0..). */
+  offset: number;
+}
+
+/**
+ * Строка витрины значений (требование e12bc8ee): `thought_id`/`title`/
+ * `type_id` — адрес и название значения; `active`/`marked_for_deletion` —
+ * состояние МЫСЛИ-ЦЕЛИ; `link_id` — показанное ребро; `comment_id` — id
+ * ТОЛЬКО постоянного комментария этого ребра (`null` — комментария нет;
+ * фолбэк на встречное ребро отменён ревизией 15.12.2026).
+ */
+export interface ThoughtUsageValueRow {
+  thought_id: string;
+  title: string;
+  type_id: string | null;
+  active: boolean;
+  marked_for_deletion: boolean;
+  link_id: string;
+  comment_id: string | null;
+}
+
+/** Страница витрины: строки и общее число значений под отбор. */
+export interface ThoughtUsageValuesPage {
+  values: ThoughtUsageValueRow[];
+  total: number;
+}
+
+/**
+ * Разрешённое свойство витрины: реестровая строка и сторона чтения у якоря.
+ * `link_type_id: null` — легаси-свойство-связь без типа связи: витрина пуста
+ * (ребра такой пары не адресуются, ревизия 15.12.2026).
+ */
+export interface ResolvedUsageProperty {
+  property_id: string;
+  link_type_id: string | null;
+  /** Сторона КАНОНИЧЕСКОЙ строки у якоря: `out` — якорь источник. */
+  direction: LinkPropertyDirection;
+  /** Симметричное свойство: обе стороны, одна строка на уникальную цель. */
+  symmetric: boolean;
+}
+
+/**
+ * Реестровая строка свойства по адресу витрины: `property_id` (точный id)
+ * либо имя ЛЮБОЙ стороны пары (требование 4c9ed45a). Несуществующее имя —
+ * `NOT_FOUND`; одно имя у РАЗНЫХ свойств — `VALIDATION_ERROR` с перечнем
+ * кандидатов (`property_id` и сторона) — по имени сторону не выбрать.
+ */
+function resolveUsagePropertyRow(ndb: NetworkDb, property: string): NetworkProperty {
+  const byId = getNetworkProperty(ndb, property);
+  if (byId !== null) return byId;
+  const candidates = findNetworkPropertiesByName(ndb, property);
+  if (candidates.length === 0) {
+    throw new EtnError('NOT_FOUND', `property "${property}" not found`, {
+      field: 'property',
+      name: property,
+    });
+  }
+  if (candidates.length === 1) return candidates[0]!;
+  const key = typeNameKey(property);
+  throw new EtnError(
+    'VALIDATION_ERROR',
+    `Property name "${property}" is ambiguous: it names several network properties — specify property_id.`,
+    {
+      field: 'property',
+      name: property,
+      candidates: candidates.map((candidate) => {
+        const pair =
+          candidate.value_type === 'link'
+            ? linkPropertyPairNames(ndb, candidate.config)
+            : null;
+        const side: LinkPropertySide | null =
+          pair === null || pair.symmetric
+            ? null
+            : typeNameKey(pair.name_forward) === key
+              ? 'source'
+              : 'target';
+        return { property_id: candidate.id, name: candidate.name, side };
+      }),
+    },
+  );
+}
+
+/**
+ * Разрешить адрес свойства витрины (имя любой стороны пары или
+ * `property_id`) и сторону чтения у конкретного якоря.
+ *
+ * Сторона: имя пары адресует свою сторону (`name_forward` → `out`,
+ * `name_reverse` → `in`); `property_id` — каноническую: привязка свойства в
+ * цепочке типа якоря, иначе `config.direction` (та же точка интерпретации,
+ * что у чтения карточки, — {@link resolveOwnerBindingSide}). Симметричное
+ * имя адресует обе стороны и неоднозначным не считается; `symmetric: true`
+ * говорит выборке схлопывать рёбра в одну строку на уникальную цель.
+ *
+ * Скалярное свойство и структурные «Родители»/«Потомки» — `VALIDATION_ERROR`
+ * (проверка ДО выборки: у них нет витрины значений).
+ */
+export function resolveUsageProperty(
+  ndb: NetworkDb,
+  input: { anchorId: string; property: string },
+): ResolvedUsageProperty {
+  const prop = resolveUsagePropertyRow(ndb, input.property);
+  if (prop.value_type !== 'link') {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `property "${prop.name}" is not a link property: the value view shows link properties only`,
+      {
+        field: 'property',
+        property_id: prop.id,
+        name: prop.name,
+        value_type: prop.value_type,
+      },
+    );
+  }
+  const config = prop.config ?? null;
+  if (isStructuralLinkProperty(config)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `structural property "${prop.name}" has no value view — read it via etn.thoughts.neighbors/query`,
+      { field: 'property', property_id: prop.id, name: prop.name, structural: true },
+    );
+  }
+  const key = typeNameKey(input.property);
+  const pair = linkPropertyPairNames(ndb, config);
+  let direction: LinkPropertyDirection | null = null;
+  if (pair !== null && !pair.symmetric) {
+    if (typeNameKey(pair.name_forward) === key) direction = 'out';
+    else if (typeNameKey(pair.name_reverse) === key) direction = 'in';
+  }
+  if (direction === null) {
+    direction = linkPropertyDirection(
+      config,
+      resolveOwnerBindingSide(ndb, input.anchorId, prop.id),
+    );
+  }
+  return {
+    property_id: prop.id,
+    link_type_id: linkPropertyLinkTypeId(config),
+    direction,
+    symmetric: pair?.symmetric ?? false,
+  };
+}
+
+/**
+ * Витрина значений одного свойства-связи мысли-якоря (MCP
+ * `etn.thoughts.usage`; карточка операции 8d542aba). Пришла на место прежнего
+ * ответа «кто ссылается на мысль» — REST-ответ использования мысли и
+ * MCP-ресурс `usage` продолжают читать {@link findThoughtUsage}, эта выборка
+ * живёт рядом (границы владения — ревизия 15.12.2026).
+ *
+ * Семантика:
+ *   * несимметричное свойство — одна строка на ребро названной стороны
+ *     (направление у якоря задаёт {@link resolveUsageProperty});
+ *   * симметричное — одна строка на УНИКАЛЬНУЮ цель: показанное ребро —
+ *     исходящее от якоря, при отсутствии — встречное с наименьшим `link_id`;
+ *     отборы `active`/`trashed` применяются к показанному ребру, встречное на
+ *     отбор не влияет;
+ *   * `total` — COUNT по тем же условиям, что выборка (равенство счётчику
+ *     строки карточки при умолчаниях — требование b8a86d52);
+ *   * порядок — название без учёта регистра, `thought_id`, `link_id`:
+ *     третий ключ обязателен, параллельные рёбра дают одинаковые название и
+ *     `thought_id`, и без него страница «плывёт»;
+ *   * `comment_id` — постоянный комментарий только показанного ребра.
+ */
+export function findThoughtUsageValues(
+  ndb: NetworkDb,
+  params: ThoughtUsageValuesParams,
+): ThoughtUsageValuesPage {
+  const resolved = resolveUsageProperty(ndb, {
+    anchorId: params.thoughtId,
+    property: params.property,
+  });
+  if (resolved.link_type_id === null) return { values: [], total: 0 };
+
+  const active = params.active ?? 'true';
+  const trashed = params.trashed ?? 'false';
+  const edgeActive = resolved.symmetric ? 's.link_active' : 'l.active';
+  const edgeTrashed = resolved.symmetric ? 's.link_trashed' : 'l.marked_for_deletion';
+  const linkIdColumn = resolved.symmetric ? 's.link_id' : 'l.id';
+
+  const filters: string[] = [];
+  const filterArgs: unknown[] = [];
+  if (params.valueIds !== undefined && params.valueIds.length > 0) {
+    filters.push(`t.id IN (${params.valueIds.map(() => '?').join(', ')})`);
+    filterArgs.push(...params.valueIds);
+  }
+  if (params.typeIds !== undefined && params.typeIds.length > 0) {
+    const expanded = expandTypeIdsToSubtree(ndb, 'thought_types', params.typeIds);
+    filters.push(`t.type_id IN (${expanded.map(() => '?').join(', ')})`);
+    filterArgs.push(...expanded);
+  }
+  // `keywords` — мини-синтаксис §6.10 по названию значения: слова AND,
+  // `-слово` — исключение, `*` — подстановка; синонимы не читаются.
+  const { include, exclude } = parseFilterKeywords(params.keywords ?? '');
+  for (const word of include) {
+    filters.push("t.title_norm LIKE ? ESCAPE '\\'");
+    filterArgs.push(buildLikePattern(word.normalize('NFC').toLowerCase()));
+  }
+  for (const word of exclude) {
+    filters.push("NOT (t.title_norm LIKE ? ESCAPE '\\')");
+    filterArgs.push(buildLikePattern(word.normalize('NFC').toLowerCase()));
+  }
+  if (active !== 'any') filters.push(`${edgeActive} = ${active === 'true' ? 1 : 0}`);
+  if (trashed !== 'any') filters.push(`${edgeTrashed} = ${trashed === 'true' ? 1 : 0}`);
+
+  // Схлопывание симметричного свойства: `rn = 1` — показанное ребро цели.
+  const symmetricCte = resolved.symmetric
+    ? `WITH edges AS (
+         SELECT l.id AS link_id, l.active AS link_active,
+                l.marked_for_deletion AS link_trashed,
+                CASE WHEN l.source_id = ? THEN l.target_id ELSE l.source_id END AS other_id,
+                CASE WHEN l.source_id = ? THEN 0 ELSE 1 END AS dir_rank
+           FROM links_v l
+          WHERE l.type_id = ? AND (l.source_id = ? OR l.target_id = ?)
+       ),
+       shown AS (
+         SELECT e.link_id, e.link_active, e.link_trashed, e.other_id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY e.other_id ORDER BY e.dir_rank ASC, e.link_id ASC
+                ) AS rn
+           FROM edges e
+       )`
+    : '';
+  const cteArgs = resolved.symmetric
+    ? [
+        params.thoughtId,
+        params.thoughtId,
+        resolved.link_type_id,
+        params.thoughtId,
+        params.thoughtId,
+      ]
+    : [];
+  const from = resolved.symmetric
+    ? 'FROM shown s JOIN thoughts_v t ON t.id = s.other_id'
+    : `FROM links_v l
+       JOIN thoughts_v t ON t.id = l.${resolved.direction === 'out' ? 'target_id' : 'source_id'}`;
+  // Ребро названной стороны: у несимметричного якорь — источник (`out`) или
+  // цель (`in`); у симметричного роль играет показанное ребро цели.
+  const anchorFilters = resolved.symmetric
+    ? ['s.rn = 1']
+    : [`l.${resolved.direction === 'out' ? 'source_id' : 'target_id'} = ?`, 'l.type_id = ?'];
+  const anchorArgs = resolved.symmetric ? [] : [params.thoughtId, resolved.link_type_id];
+  const where = [...anchorFilters, ...filters];
+  const whereArgs = [...anchorArgs, ...filterArgs];
+
+  const countRow = ndb
+    .prepare(`${symmetricCte} SELECT COUNT(*) AS total ${from} WHERE ${where.join(' AND ')}`)
+    .get(...cteArgs, ...whereArgs) as { total: number } | undefined;
+  const total = countRow?.total ?? 0;
+
+  const rows = ndb
+    .prepare(
+      `${symmetricCte}
+       SELECT t.id AS thought_id, t.title AS title, t.type_id AS type_id,
+              t.active AS active, t.marked_for_deletion AS marked_for_deletion,
+              ${linkIdColumn} AS link_id
+         ${from}
+        WHERE ${where.join(' AND ')}
+        ORDER BY t.title_norm, t.id, ${linkIdColumn}
+        LIMIT ? OFFSET ?`,
+    )
+    .all(...cteArgs, ...whereArgs, params.limit, params.offset) as Array<{
+    thought_id: string;
+    title: string;
+    type_id: string | null;
+    active: number;
+    marked_for_deletion: number;
+    link_id: string;
+  }>;
+
+  // Адреса комментариев — один агрегирующий запрос на страницу (общий
+  // помощник с `neighbors`/`subgraph`, требование efaa94f4).
+  const commentIds = getLinkPermanentCommentIds(
+    ndb,
+    rows.map((row) => row.link_id),
+  );
+  return {
+    total,
+    values: rows.map((row) => ({
+      thought_id: row.thought_id,
+      title: row.title,
+      type_id: row.type_id,
+      active: row.active === 1,
+      marked_for_deletion: row.marked_for_deletion === 1,
+      link_id: row.link_id,
+      comment_id: commentIds.get(row.link_id) ?? null,
+    })),
+  };
 }
 
 /**

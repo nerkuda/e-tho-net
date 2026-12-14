@@ -1748,9 +1748,43 @@ export const ThoughtsBacklinks = defineContract(
   {},
 );
 
+/**
+ * Витрина значений одного свойства-связи (0.17.2, задача efb6feea; карточка
+ * операции 8d542aba). `property` обязателен: одна витрина — одно свойство;
+ * имя любой стороны пары адресует свою сторону, `property_id` — каноническую
+ * (привязка у типа якоря, иначе `config.direction`). Отборы AND:
+ * `value_ids`, `type_id` XOR `type` (с подчинёнными), `keywords` по названию,
+ * `active`/`trashed` — по РЕБРУ (умолчания витрины `true`/`false`).
+ * Параметр `view` снят: строка витрины всегда одна и та же.
+ */
 export const ThoughtsUsage = defineContract(
   'etn.thoughts.usage',
-  z.object({ network_id: NetworkId, thought_id: ThoughtId, view: View }),
+  z
+    .object({
+      network_id: NetworkId,
+      thought_id: ThoughtId,
+      property: z
+        .string()
+        .min(1)
+        .describe(
+          'Link property: a name of either side of the pair or its `property_id` (canonical side: the ' +
+            'anchor type binding, else `config.direction`). Scalar and structural properties are ' +
+            'rejected; an unknown name is NOT_FOUND; a name of several different properties is ' +
+            'VALIDATION_ERROR with `details.candidates`.',
+        ),
+      value_ids: z.array(ThoughtId).min(1).max(200).optional(),
+      type_id: z.array(z.string().min(1)).optional(),
+      type: z.array(z.string().min(1)).optional(),
+      keywords: z.string().min(1).optional(),
+      active: z.enum(['true', 'false', 'any']).optional(),
+      trashed: z.enum(['true', 'false', 'any']).optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).optional(),
+    })
+    .strict()
+    .refine((v) => v.type_id === undefined || v.type === undefined, {
+      message: TYPE_ID_TYPE_CONFLICT,
+    }),
   {},
 );
 
