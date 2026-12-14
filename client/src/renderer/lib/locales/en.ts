@@ -4913,6 +4913,12 @@ export const en = {
   'trash.deletedOstalosZablokirovano': 'Deleted %1, still blocked %2.',
   'trash.clearTrash': 'Clear basket',
   'trash.thought': 'thought',
+
+  // -- self-description markdown length limits (task 3e106642) ------------
+  'fieldLength.overHard':
+    'limit exceeded — %1 characters (changes to this field will not be saved while the length is greater than %1)',
+  'fieldLength.overRecommended': 'above the recommended size — %1 characters',
+  'settings.networkFieldTooLong': '%1: no more than %2 characters',
 } as const;
 
 /** Ключи английского языка — основа типа `MessageKey`-паритета с `ru`. */

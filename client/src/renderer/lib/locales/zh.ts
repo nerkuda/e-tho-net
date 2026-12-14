@@ -3381,6 +3381,11 @@ export const zh = {
   'trash.deletedOstalosZablokirovano': '已删除 %1，仍锁定 %2。',
   'trash.clearTrash': '清空回收站',
   'trash.thought': '想法',
+
+  // -- 自我描述 Markdown 长度限制（任务 3e106642） ------------------------
+  'fieldLength.overHard': '超出限制 — %1 个字符（长度大于 %1 时，此字段的更改将不会保存）',
+  'fieldLength.overRecommended': '超过建议长度 — %1 个字符',
+  'settings.networkFieldTooLong': '%1：不超过 %2 个字符',
 } as const;
 
 /** Ключи китайского языка — основа проверки паритета с `ru`. */

@@ -61,6 +61,9 @@ export {
   FIELD_CLASS,
   FIELD_LABEL_CLASS,
   FIELD_HINT_CLASS,
+  FIELD_COUNTER_CLASS,
+  FIELD_LENGTH_CLASS,
+  FIELD_LENGTH_MARK_CLASS,
   FIELD_CONTROL_CLASS,
   FIELD_MULTILINE_CLASS,
   FIELD_DISABLED_CLASS,
@@ -70,6 +73,7 @@ export {
   fieldTextarea,
   fieldSelect,
   fieldRow,
+  fieldLengthHint,
   wrapClearable,
   setFieldDisabled,
 } from './field.js';
@@ -81,6 +85,8 @@ export type {
   FieldSelectOption,
   FieldSelectOptions,
   FieldRowOptions,
+  FieldLengthHintOptions,
+  FieldLengthHintHandle,
 } from './field.js';
 
 // Строка-переключатель (флажок / радиокнопка) — единый фасад.

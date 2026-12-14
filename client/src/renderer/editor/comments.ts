@@ -52,6 +52,7 @@ import {
 } from './markdown-field.js';
 import { registerChronoTab } from './chrono-tab.js';
 import { t } from '../lib/i18n.js';
+import { HOME_COMMENT_RECOMMENDED_MAX } from '../lib/network-field-limits.js';
 
 /** Reference to the currently mounted permanent-comment field, if any. */
 let mountedPermanent: {
@@ -430,6 +431,14 @@ function buildPermanentBody(ctx: EditorContext, lifecycle: TabPaneLifecycle): HT
       md: permanent?.body_md ?? '',
       html: permanent?.body_html ?? '',
       placeholder: t('comment.placeholder.enterKommentariy'),
+      // Текст HOME-мысли (is_root = 1) — первый, который читает агент при
+      // входе в сеть: у поля постоянного комментария HOME действует
+      // рекомендуемый объём 4000 знаков (требование a3bcc5a1, задача 3e106642).
+      // Пометка не блокирует набор и сохранение; признак HOME — `is_root`
+      // карточки, а не название. Прочие мысли ориентира не получают.
+      ...(ctx.thought?.is_root === true
+        ? { lengthLimit: { recommended: HOME_COMMENT_RECOMMENDED_MAX } }
+        : {}),
       // Только постоянному комментарию: переход «Перейти в комментарий» ставит
       // текущим элементом просмотр, и экранный диктор называет его (fd1ed139).
       viewAriaLabel: t('markdownField.textKommentariya'),

@@ -16,6 +16,7 @@
  */
 
 import { EditorView } from '@codemirror/view';
+import { EditorState, Transaction, type Extension } from '@codemirror/state';
 import type { Attachment, Comment, MentionsScanThought } from '@etn/shared';
 import {
   MD_SOURCE_START_ATTR,
@@ -61,6 +62,8 @@ import {
 } from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import { isInsidePopover, watchOutsideTap } from '../lib/ui/popover.js';
+import { fieldLengthHint, type FieldLengthHintOptions } from '../lib/ui/field.js';
+import { codePointLength } from '../lib/network-field-limits.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
 import { bindWikiCreateContext } from '../lib/wiki-create-context.js';
 import {
@@ -938,6 +941,32 @@ export function editorBlurCommits(root: Node, related: EventTarget | null): bool
   return !fieldOwnsNode(root, related);
 }
 
+/**
+ * Фильтр транзакций CodeMirror, удерживающий длину значения в пределах
+ * жёсткого предела (задача 3e106642, решение предполёта 14.12.2026).
+ *
+ * Правило границ: транзакция проходит, если её итоговая длина ≤ текущей
+ * (удаление и сокращение разрешены) или ≤ предела; иначе блокируется. Значение
+ * НЕ обрезается: сохранённое длинное значение остаётся видимым целиком, а
+ * «900 → выделить всё → вставить 700» проходит (700 ≤ 900) — пометка предела
+ * остаётся, сохранение изменённого поля отклоняет сервер. Пока длина больше
+ * предела, любой рост блокируется целиком.
+ *
+ * Программная замена документа (внешнее обновление снапшота, откат по Esc) не
+ * несёт аннотации `userEvent` — её не ограничиваем: предел адресован набору и
+ * вставке пользователя. Undo/redo история CM отправляет с `filter: false`,
+ * поэтому отмена удаления возвращает прежний текст даже выше предела.
+ */
+function markdownLengthLimitExtension(hard: number): Extension {
+  return EditorState.transactionFilter.of((tr) => {
+    if (!tr.docChanged) return tr;
+    if (tr.annotation(Transaction.userEvent) === undefined) return tr;
+    const currentLength = codePointLength(tr.startState.doc.toString());
+    const nextLength = codePointLength(tr.newDoc.toString());
+    return nextLength <= currentLength || nextLength <= hard ? tr : [];
+  });
+}
+
 /** Builds a markdown view/edit field. */
 export function createMarkdownField(opts: {
   md: string;
@@ -1080,6 +1109,15 @@ export function createMarkdownField(opts: {
   sourceMapView?: boolean;
   minRows?: number;
   /**
+   * Пределы длины значения и счётчик/пометка в подписи поля (задача 3e106642;
+   * требования 8dae3d86, 275f708e, a3bcc5a1). `hard` блокирует РОСТ значения
+   * через фильтр транзакций CM, не обрезая его; `recommended` только помечает
+   * превышение. Счётчик/пометка собираются фасадом `lib/ui/field.ts`
+   * (`fieldLengthHint`) и видны в просмотре и правке. Считается markdown
+   * (`md`), не HTML.
+   */
+  lengthLimit?: FieldLengthHintOptions;
+  /**
    * Жесты выхода из правки из реестра действий (задача cd8aac0d): id записей
    * «сохранить»/«отменить» и обработчики. Нажатие сверяется с ДЕЙСТВУЮЩИМ
    * сочетанием записи, поэтому пользовательское переопределение доходит до поля
@@ -1124,6 +1162,10 @@ export function createMarkdownField(opts: {
   externalChanges?: () => boolean;
 }): HTMLElement {
   const root = div('md-field');
+  // Счётчик/пометка предела значения (задача 3e106642): строка фасада
+  // `lib/ui/field.ts`, видна и в просмотре, и в правке — поэтому живёт в корне
+  // поля, а не в области редактора.
+  const lengthHint = opts.lengthLimit === undefined ? null : fieldLengthHint(opts.lengthLimit);
   // Регистрация источника комментария для меню date-чипа (0.16.1): поле знает
   // свой комментарий, а чип в просмотре — нет (см. `editor/comment-source.ts`).
   if (opts.commentContext !== undefined) {
@@ -1171,6 +1213,15 @@ export function createMarkdownField(opts: {
   let sourceLocks: TransclusionLockSet | null = null;
   /** Поле сейчас в режиме правки (для контекста сочетаний команд). */
   let editing = false;
+  /**
+   * Пересчитать счётчик/пометку предела по текущему markdown (задача
+   * 3e106642): в правке — текст редактора, иначе снапшот просмотра. `md`
+   * передаётся, когда текст уже известен (input, программная замена).
+   */
+  const refreshLengthHint = (md?: string): void => {
+    if (lengthHint === null) return;
+    lengthHint.update(codePointLength(md ?? (editing && editor !== null ? editor.getValue() : currentMd)));
+  };
   /**
    * Слой `Escape` режима правки (ошибка 9ff6b606, замечание приёмки): пока поле
    * правится, `Escape` отменяет правку — это штатное поведение CM6-редактора
@@ -1746,6 +1797,7 @@ export function createMarkdownField(opts: {
               // просмотр, сбрасывая прокрутку к первой строке.
               currentMd = md;
               currentHtml = html;
+              refreshLengthHint(md);
               opts.commentContext?.onTaskSaved?.(comment);
             },
           };
@@ -1889,6 +1941,7 @@ export function createMarkdownField(opts: {
     view.classList.remove('hidden');
     renderView();
     search.refresh();
+    refreshLengthHint();
     if (wasEditing) opts.onEditChange?.(false);
   };
 
@@ -2103,7 +2156,10 @@ export function createMarkdownField(opts: {
     editor = createMdEditor(currentMd, {
       // Контекст владельца строк — тихая подсказка задачи (ошибка f720cfff).
       ...(opts.taskHintContext !== undefined ? { taskHintContext: opts.taskHintContext } : {}),
-      onInput: (md) => opts.onInput?.(md),
+      onInput: (md) => {
+        opts.onInput?.(md);
+        refreshLengthHint(md);
+      },
       onEscape: () => {
         if (exitGestures?.onCancel === undefined) finishEdit(true);
         else exitGestures.onCancel();
@@ -2136,6 +2192,11 @@ export function createMarkdownField(opts: {
       // Точечное Prec.high-перекрытие сочетаний команд, которые иначе
       // «съедает» CM6 (Ctrl+I/U, Ctrl+Shift+K, Tab/Shift+Tab, Alt+↑/↓).
       extraExtensions: [
+        // Жёсткий предел длины значения (задача 3e106642): фильтр транзакций,
+        // а не обрезка — сохранённое длинное значение остаётся целиком.
+        ...(opts.lengthLimit?.hard !== undefined
+          ? [markdownLengthLimitExtension(Math.max(0, Math.floor(opts.lengthLimit.hard)))]
+          : []),
         commentFieldKeymapExtension(),
         commentCollapseExtension(collapseState),
         // Фабрика состояний свёрнутости блоков трансклюзий (ТП2, задача
@@ -2380,6 +2441,7 @@ export function createMarkdownField(opts: {
     attachOutsidePointer();
     attachFlushListener();
     search.refresh();
+    refreshLengthHint();
     opts.onEditChange?.(true);
   };
 
@@ -2588,6 +2650,7 @@ export function createMarkdownField(opts: {
         }
         search.refresh();
       }
+      refreshLengthHint();
     },
     replaceDraft: (md) => {
       // Текст пришёл построчным слиянием с серверной правкой: снапшот
@@ -2596,6 +2659,7 @@ export function createMarkdownField(opts: {
       if (editor === null || !editing) return;
       editor.setValue(md, true);
       search.refresh();
+      refreshLengthHint(md);
     },
     focusAt: (findText) => {
       showEdit();
@@ -2689,7 +2753,13 @@ export function createMarkdownField(opts: {
     });
   }
 
-  root.append(search.element, view, area, modeActions.root);
+  root.append(
+    search.element,
+    view,
+    area,
+    ...(lengthHint === null ? [] : [lengthHint.element]),
+    modeActions.root,
+  );
   showView();
   return root;
 }

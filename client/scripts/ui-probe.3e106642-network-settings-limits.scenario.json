@@ -1,0 +1,436 @@
+{
+  "name": "3e106642-network-settings-limits",
+  "description": "GUI-гейт задачи 3e106642 (шаги 4–9 сценария c7cae353 + ревизия «900 → удалить знак → Применить»): раздел «Мыслесеть» настроек — пометка длинных значений и рекомендуемые пределы. Фикстура --scenario-seed ui-probe.3e106642-network-limits-seed.mjs ставит сети description 900 знаков прямым UPDATE изолированной БД стенда (через GUI/REST такое значение не создать). Проверяется: 900 показано целиком, счётчик 900/600 и пометка-ошибка, «Применить» без правок выключена; рост блокируется, удаление и undo работают, «900 → выделить всё → 700» проходит с пометкой, Esc откатывает; правка названия при неизменном длинном описании сохраняется одним PATCH; «Правила» 7000 — предупреждение, рост сверх 20 000 блокируется, сохранение проходит; постоянный комментарий HOME 5000 — предупреждение 4000, сохранение проходит; переоткрытие показывает все длинные значения целиком; изменённое описание 899 сервер отклоняет конкретным «Описание: не длиннее 600 знаков», значение на сервере остаётся 900. Открытие настроек — через меню мыслесети (последняя кнопка полосы) и 5-й пункт меню (стабильные позиции, без подписей). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.3e106642-network-settings-limits.scenario.json --scenario-seed client/scripts/ui-probe.3e106642-network-limits-seed.mjs --server-language ru --out .tmp/etn-3e106642/out",
+  "timeout": 180000,
+  "texts": {
+    "markHard600": {
+      "ru": "превышен предел — 600 знаков (изменения этого поля не сохранятся, пока длина больше 600)",
+      "en": "limit exceeded — 600 characters (changes to this field will not be saved while the length is greater than 600)"
+    },
+    "markRecommended6000": {
+      "ru": "сверх рекомендуемого объёма — 6000 знаков",
+      "en": "above the recommended size — 6000 characters"
+    },
+    "markRecommended4000": {
+      "ru": "сверх рекомендуемого объёма — 4000 знаков",
+      "en": "above the recommended size — 4000 characters"
+    },
+    "errorDescription600": {
+      "ru": "Описание: не длиннее 600 знаков",
+      "en": "Description: no more than 600 characters"
+    }
+  },
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "focus-server-url", "click": "input[placeholder^='http']" },
+    { "name": "type-server-url", "text": "{{serverUrl}}" },
+    { "name": "focus-api-key", "click": "input[type=password]" },
+    { "name": "type-api-key", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    { "name": "networks-visible", "waitFor": "document.querySelectorAll('.network-item').length > 0", "timeout": 30000 },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "map-ready",
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]') !== null",
+      "timeout": 30000
+    },
+
+    { "name": "open-net-menu", "click": ".toolbar > button:nth-of-type(2)" },
+    { "name": "net-menu-visible", "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 5" },
+    { "name": "open-network-settings", "click": ".menu .menu-item:nth-of-type(5)" },
+    {
+      "name": "settings-description-ready",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '900/600'",
+      "timeout": 30000
+    },
+
+    {
+      "name": "description-not-truncated",
+      "probe": {
+        "name": "descriptionViewLength",
+        "expression": "(() => { const el = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return el === null ? -1 : el.textContent.trim().length; })()"
+      },
+      "expect": 900
+    },
+    {
+      "name": "description-mark-hard",
+      "probe": {
+        "name": "descriptionMark",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-length-mark')?.textContent ?? null"
+      },
+      "expect": "{{text:markHard600}}"
+    },
+    {
+      "name": "apply-disabled-without-changes",
+      "probe": {
+        "name": "applyDisabledWithoutChanges",
+        "expression": "document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === true"
+      },
+      "expect": true
+    },
+
+    {
+      "name": "enter-description-edit",
+      "click": { "selector": ".settings-content .ui-tabpanel.active .md-field-view", "at": [40, 16], "count": 2 }
+    },
+    {
+      "name": "description-editor-mounted",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    { "name": "focus-description-editor", "click": { "selector": ".settings-content .ui-tabpanel.active .cm-content", "at": [40, 16] } },
+    { "name": "growth-attempt", "text": "x" },
+    {
+      "name": "growth-blocked",
+      "probe": {
+        "name": "counterAfterGrowth",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "900/600"
+    },
+    { "name": "delete-one-char", "key": "Backspace" },
+    {
+      "name": "delete-allowed",
+      "probe": {
+        "name": "counterAfterDelete",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "899/600"
+    },
+    { "name": "undo-delete", "key": { "key": "z", "modifiers": ["ctrl"] } },
+    {
+      "name": "undo-allowed",
+      "probe": {
+        "name": "counterAfterUndo",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "900/600"
+    },
+    { "name": "select-all", "key": { "key": "a", "modifiers": ["ctrl"] } },
+    { "name": "replace-with-700", "text": "{{paste700}}", "timeout": 30000 },
+    {
+      "name": "shorter-replacement-passes",
+      "probe": {
+        "name": "counterAfterPaste",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "700/600"
+    },
+    {
+      "name": "mark-remains-after-paste",
+      "probe": {
+        "name": "markAfterPaste",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-length-mark')?.textContent ?? null"
+      },
+      "expect": "{{text:markHard600}}"
+    },
+    { "name": "undo-paste", "key": { "key": "z", "modifiers": ["ctrl"] } },
+    {
+      "name": "restored-after-undo-paste",
+      "probe": {
+        "name": "counterAfterUndoPaste",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "900/600"
+    },
+    { "name": "commit-restored-description", "key": { "key": "Enter", "modifiers": ["ctrl"] } },
+    {
+      "name": "description-view-restored",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing') === null"
+    },
+    {
+      "name": "description-restored",
+      "probe": {
+        "name": "descriptionRestored",
+        "expression": "(() => { const el = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return { length: el === null ? -1 : el.textContent.trim().length, counter: document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null, applyDisabled: document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === true, error: (document.querySelector('.settings-error')?.textContent ?? '').trim() }; })()"
+      },
+      "expect": { "length": 900, "counter": "900/600", "applyDisabled": true, "error": "" }
+    },
+
+    { "name": "focus-network-name", "click": ".settings-section input[maxlength=\"200\"]" },
+    { "name": "select-network-name", "key": { "key": "a", "modifiers": ["ctrl"] } },
+    { "name": "type-network-name", "text": "{{networkName}} 2" },
+    {
+      "name": "apply-enabled-by-name",
+      "probe": {
+        "name": "applyEnabledByDirtyName",
+        "expression": "document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === false"
+      },
+      "expect": true
+    },
+    {
+      "name": "mark-section-before-apply",
+      "probe": {
+        "name": "sectionMarked",
+        "expression": "(() => { window.__sectionBeforeApply = document.querySelector('.settings-section'); return window.__sectionBeforeApply !== null; })()"
+      },
+      "expect": true
+    },
+    { "name": "apply-name", "click": ".settings-footer-buttons .ui-btn:nth-child(1)" },
+    {
+      "name": "section-rebuilt-after-apply",
+      "waitFor": "document.querySelector('.settings-section') !== window.__sectionBeforeApply",
+      "timeout": 30000
+    },
+    {
+      "name": "server-name-and-description",
+      "api": {
+        "name": "networkAfterName",
+        "method": "GET",
+        "path": "/networks/{{networkId}}",
+        "expression": "({ name: data.display_name, descriptionLength: [...String(data.description ?? '')].length })"
+      },
+      "expect": { "name": "{{networkName}} 2", "descriptionLength": 900 }
+    },
+    {
+      "name": "description-after-apply",
+      "probe": {
+        "name": "descriptionAfterApply",
+        "expression": "(() => { const el = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return { length: el === null ? -1 : el.textContent.trim().length, counter: document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null, name: document.querySelector('.settings-section input[maxlength=\"200\"]')?.value ?? null, error: (document.querySelector('.settings-error')?.textContent ?? '').trim() }; })()"
+      },
+      "expect": { "length": 900, "counter": "900/600", "name": "{{networkName}} 2", "error": "" }
+    },
+
+    { "name": "open-conventions-tab", "click": ".settings-content .ui-tabs .ui-tab:nth-child(3)" },
+    {
+      "name": "conventions-ready",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '0/6000'",
+      "timeout": 20000
+    },
+    {
+      "name": "enter-conventions-edit",
+      "click": { "selector": ".settings-content .ui-tabpanel.active .md-field-view", "at": [40, 16], "count": 2 }
+    },
+    {
+      "name": "conventions-editor-mounted",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    { "name": "focus-conventions-editor", "click": { "selector": ".settings-content .ui-tabpanel.active .cm-content", "at": [40, 16] } },
+    { "name": "type-conventions-7000", "text": "{{conventions7000}}", "timeout": 60000 },
+    {
+      "name": "conventions-counter",
+      "probe": {
+        "name": "conventionsCounter",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "7000/6000"
+    },
+    {
+      "name": "conventions-warning",
+      "probe": {
+        "name": "conventionsTone",
+        "expression": "(() => { const line = document.querySelector('.settings-content .ui-tabpanel.active .ui-field-length'); return { warning: line?.classList.contains('ui-field-length--warning') === true, error: line?.classList.contains('ui-field-length--error') === true }; })()"
+      },
+      "expect": { "warning": true, "error": false }
+    },
+    {
+      "name": "conventions-mark",
+      "probe": {
+        "name": "conventionsMark",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-length-mark')?.textContent ?? null"
+      },
+      "expect": "{{text:markRecommended6000}}"
+    },
+    { "name": "paste-over-technical", "text": "{{overTechnical}}", "timeout": 60000 },
+    {
+      "name": "technical-growth-blocked",
+      "probe": {
+        "name": "counterAfterTechnicalPaste",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "7000/6000"
+    },
+    { "name": "commit-conventions", "key": { "key": "Enter", "modifiers": ["ctrl"] } },
+    {
+      "name": "conventions-view",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing') === null",
+      "timeout": 30000
+    },
+    {
+      "name": "conventions-counter-after-commit",
+      "probe": {
+        "name": "conventionsCounterAfterCommit",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "7000/6000"
+    },
+    { "name": "apply-conventions", "click": ".settings-footer-buttons .ui-btn:nth-child(1)" },
+    {
+      "name": "settings-rebuilt-after-conventions",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '900/600'",
+      "timeout": 30000
+    },
+    {
+      "name": "server-conventions-and-description",
+      "api": {
+        "name": "networkAfterConventions",
+        "method": "GET",
+        "path": "/networks/{{networkId}}",
+        "expression": "({ conventionsLength: [...String(data.conventions ?? '')].length, descriptionLength: [...String(data.description ?? '')].length })"
+      },
+      "expect": { "conventionsLength": 7000, "descriptionLength": 900 }
+    },
+    { "name": "close-settings", "click": ".settings-footer-buttons .ui-btn:nth-child(2)" },
+    {
+      "name": "settings-closed",
+      "waitFor": "document.querySelector('.settings-content') === null",
+      "timeout": 20000
+    },
+
+    {
+      "name": "home-cloud-visible",
+      "waitFor": "(() => { const el = document.querySelector('[data-id=\"{{homeId}}\"]'); return el !== null && el.getBoundingClientRect().width > 0; })()",
+      "timeout": 20000
+    },
+    { "name": "open-home-thought", "click": "[data-id=\"{{homeId}}\"]" },
+    {
+      "name": "home-comment-ready",
+      "waitFor": "document.querySelector('.ui-comment .ui-field-counter')?.textContent === '0/4000'",
+      "timeout": 30000
+    },
+    {
+      "name": "enter-home-comment-edit",
+      "click": { "selector": ".ui-comment .md-field-view", "at": [40, 16], "count": 2 }
+    },
+    {
+      "name": "home-comment-editor-mounted",
+      "waitFor": "document.querySelector('.ui-comment .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    { "name": "focus-home-comment-editor", "click": { "selector": ".ui-comment .cm-content", "at": [40, 16] } },
+    { "name": "type-home-comment-5000", "text": "{{home5000}}", "timeout": 60000 },
+    {
+      "name": "home-comment-counter",
+      "probe": {
+        "name": "homeCounter",
+        "expression": "document.querySelector('.ui-comment .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "5000/4000"
+    },
+    {
+      "name": "home-comment-warning",
+      "probe": {
+        "name": "homeTone",
+        "expression": "(() => { const line = document.querySelector('.ui-comment .ui-field-length'); return { warning: line?.classList.contains('ui-field-length--warning') === true, error: line?.classList.contains('ui-field-length--error') === true }; })()"
+      },
+      "expect": { "warning": true, "error": false }
+    },
+    {
+      "name": "home-comment-mark",
+      "probe": {
+        "name": "homeMark",
+        "expression": "document.querySelector('.ui-comment .ui-field-length-mark')?.textContent ?? null"
+      },
+      "expect": "{{text:markRecommended4000}}"
+    },
+    { "name": "save-home-comment", "click": ".ui-comment [data-action=\"save\"]" },
+    {
+      "name": "home-comment-saved",
+      "waitFor": "document.querySelector(\".ui-comment[data-mode='view']\") !== null && document.querySelector('.ui-comment .md-field-view')?.textContent?.trim().length === 5000",
+      "timeout": 30000
+    },
+    {
+      "name": "server-home-comment",
+      "api": {
+        "name": "homeCommentLength",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/thoughts/{{homeId}}/comments",
+        "expression": "(() => { const list = Array.isArray(data) ? data : data.items; const c = list.find((x) => x.kind === 'permanent'); return c ? [...String(c.body_md)].length : -1; })()"
+      },
+      "expect": 5000
+    },
+
+    { "name": "open-net-menu-again", "click": ".toolbar > button:nth-of-type(2)" },
+    { "name": "net-menu-visible-again", "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 5" },
+    { "name": "reopen-network-settings", "click": ".menu .menu-item:nth-of-type(5)" },
+    {
+      "name": "reopened-description",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '900/600'",
+      "timeout": 30000
+    },
+    {
+      "name": "reopened-description-length",
+      "probe": {
+        "name": "reopenedDescriptionLength",
+        "expression": "(() => { const el = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return el === null ? -1 : el.textContent.trim().length; })()"
+      },
+      "expect": 900
+    },
+    { "name": "reopened-conventions-tab", "click": ".settings-content .ui-tabs .ui-tab:nth-child(3)" },
+    {
+      "name": "reopened-conventions",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '7000/6000'",
+      "timeout": 20000
+    },
+    {
+      "name": "reopened-conventions-length",
+      "probe": {
+        "name": "reopenedConventionsLength",
+        "expression": "(() => { const el = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return el === null ? -1 : el.textContent.trim().length; })()"
+      },
+      "expect": 7000
+    },
+
+    { "name": "reopened-description-tab", "click": ".settings-content .ui-tabs .ui-tab:nth-child(1)" },
+    {
+      "name": "reopened-description-tab-ready",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '900/600'"
+    },
+    {
+      "name": "enter-description-edit-again",
+      "click": { "selector": ".settings-content .ui-tabpanel.active .md-field-view", "at": [40, 16], "count": 2 }
+    },
+    {
+      "name": "description-editor-again",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    { "name": "focus-description-editor-again", "click": { "selector": ".settings-content .ui-tabpanel.active .cm-content", "at": [40, 16] } },
+    { "name": "delete-char-for-revision", "key": "Backspace" },
+    {
+      "name": "counter-before-revision-apply",
+      "probe": {
+        "name": "counterBeforeRevisionApply",
+        "expression": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null"
+      },
+      "expect": "899/600"
+    },
+    { "name": "commit-changed-description", "key": { "key": "Enter", "modifiers": ["ctrl"] } },
+    {
+      "name": "changed-description-committed",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing') === null",
+      "timeout": 30000
+    },
+    { "name": "apply-changed-description", "click": ".settings-footer-buttons .ui-btn:nth-child(1)" },
+    {
+      "name": "field-limit-error-shown",
+      "waitFor": "(document.querySelector('.settings-error')?.textContent ?? '').trim() !== ''",
+      "timeout": 30000
+    },
+    {
+      "name": "field-limit-error-text",
+      "probe": {
+        "name": "fieldLimitErrorText",
+        "expression": "(document.querySelector('.settings-error')?.textContent ?? '').trim()"
+      },
+      "expect": "{{text:errorDescription600}}"
+    },
+    {
+      "name": "server-description-unchanged",
+      "api": {
+        "name": "networkAfterRejectedPatch",
+        "method": "GET",
+        "path": "/networks/{{networkId}}",
+        "expression": "({ descriptionLength: [...String(data.description ?? '')].length, name: data.display_name })"
+      },
+      "expect": { "descriptionLength": 900, "name": "{{networkName}} 2" }
+    },
+    { "name": "cancel-close-settings", "click": ".settings-footer-buttons .ui-btn:nth-child(2)" },
+    {
+      "name": "settings-closed-after-cancel",
+      "waitFor": "document.querySelector('.settings-content') === null",
+      "timeout": 20000
+    }
+  ]
+}
