@@ -333,6 +333,18 @@ describe('markdown-field: предел длины значения и помет
     assert.equal(hasTone(root, 'error'), true, 'превышение помечено');
   });
 
+  it('после программной синхронизации предел снова действует (docSyncDepth сброшен)', () => {
+    const root = mountField('а'.repeat(100), { hard: 600 });
+    const view = enterEdit(root);
+    // Продуктовый путь: setMarkdownField → handles.set → syncEditorValue.
+    setMarkdownField(root, 'в'.repeat(1000), '');
+    assert.equal(view.state.doc.length, 1000, 'синхронизация показала 1000');
+    // Счётчик вложенности обязан вернуться к нулю в finally: иначе
+    // пользовательский рост навсегда обходил бы предел.
+    userChange(view, { from: 1000, insert: 'г', userEvent: 'input.type' });
+    assert.equal(view.state.doc.length, 1000, 'после синхронизации рост сверх предела блокирован');
+  });
+
   it('без lengthLimit счётчика и пометки нет', () => {
     const root = mountField('обычный текст');
     assert.equal(hint(root), null, 'строки длины нет');
