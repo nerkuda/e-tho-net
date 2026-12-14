@@ -28,7 +28,7 @@
  *   created (п.3 precondition of the merge semantics);
  * - вложение к ребру ОСНОВЫ, созданное из дочернего слоя, материализует ребро
  *   (как создание комментария): смена концов в родителе отвергается 409
- *   (ошибка f9e2a5ec).
+ *   (ошибка f9e2a5ec); вложение к публикации материализует тень публикации.
  *
  * Skipped when the `better-sqlite3` native binding is unavailable.
  */
@@ -48,6 +48,7 @@ import { checkLayerIntegrity } from '../src/domain/layer-integrity.js';
 import { createLink, deleteLink, getLink, updateLink } from '../src/domain/link-service.js';
 import { mergeLayer } from '../src/domain/merge-service.js';
 import { createNetworkProperty } from '../src/domain/property-service.js';
+import { createPublication } from '../src/domain/publication-service.js';
 import { createThought, updateThought } from '../src/domain/thought-service.js';
 import { EtnError } from '@etn/shared';
 
@@ -867,6 +868,61 @@ describe(
                 WHERE attachment_id = ? AND owner_type = 'link' AND owner_id = ?`,
             )
             .get(attachment.id, link.id) as { c: number }).c,
+          1,
+        );
+        assert.deepEqual(checkLayerIntegrity(ndb), []);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('§6.1 (f9e2a5ec): вложение к публикации из дочернего слоя материализует тень публикации', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        insertSiblingLayers(ndb);
+        const childId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        insertLayer(ndb, childId, LAYER_A, 'Слой-ребёнок', 2);
+        const publication = createPublication(ndb, { title: 'Публикация' }, USER);
+
+        // Вложение к публикации ОСНОВЫ создано из дочернего слоя: публикация —
+        // третий вид владельца, её строка-тень материализуется так же, как у
+        // ребра и мысли (ветка `publications` помощника).
+        ndb.useLayer(childId);
+        const attachment = createAttachment(
+          ndb,
+          'publication',
+          publication.id,
+          { kind: 'url', url: 'https://example.test/cover' },
+          USER,
+        );
+        assert.equal(
+          (
+            ndb
+              .prepare('SELECT deleted FROM publications WHERE id = ? AND layer_id = ?')
+              .get(publication.id, childId) as { deleted: number } | undefined
+          )?.deleted,
+          0,
+          'живая тень публикации материализована в дочернем слое',
+        );
+        assert.equal(
+          (ndb
+            .prepare(
+              `SELECT COUNT(*) AS c FROM attachment_owners_v
+                WHERE attachment_id = ? AND owner_type = 'publication' AND owner_id = ?`,
+            )
+            .get(attachment.id, publication.id) as { c: number }).c,
+          1,
+          'владение вложением живо на публикации',
+        );
+
+        // Основа не тронута: в основе ровно одна строка публикации, тень — в ребёнке.
+        ndb.useLayer(BASE_LAYER_ID);
+        assert.equal(
+          (
+            ndb
+              .prepare('SELECT COUNT(*) AS c FROM publications WHERE id = ? AND layer_id = ?')
+              .get(publication.id, BASE_LAYER_ID) as { c: number }
+          ).c,
           1,
         );
         assert.deepEqual(checkLayerIntegrity(ndb), []);
