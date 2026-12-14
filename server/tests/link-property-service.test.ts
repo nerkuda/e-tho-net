@@ -1318,6 +1318,127 @@ describe(
       }
     });
 
+    it('обход страницами: total и returned согласованы с числом строк, next_offset без пропусков и повторов', () => {
+      const seed = seedValueView();
+      try {
+        // Число строк, не кратное размеру страницы: последняя страница короче.
+        const VALUES = 23;
+        for (let i = 0; i < VALUES; i += 1) {
+          addEdge(seed, addTarget(seed, `Работа ${String(i).padStart(2, '0')}`));
+        }
+
+        // Арифметика конверта MCP-фасада `etn.thoughts.usage`
+        // (`mcp/tools/thoughts-read.ts`): `returned` — длина страницы,
+        // `has_more`/`next_offset` выводятся из того же `total`. COUNT и
+        // страница читаются в одной транзакции (`findThoughtUsageValues`),
+        // поэтому на неподвижных данных конверт обязан сходиться на каждой
+        // странице, а сумма `returned` — давать ровно `total`.
+        const page = (offset: number, limit: number) => {
+          const result = findThoughtUsageValues(seed.ndb, {
+            thoughtId: seed.anchorId,
+            property: 'включает работы',
+            limit,
+            offset,
+          });
+          const returned = result.values.length;
+          const hasMore = offset + returned < result.total;
+          return {
+            ...result,
+            returned,
+            has_more: hasMore,
+            next_offset: hasMore ? offset + returned : null,
+          };
+        };
+
+        const limit = 7;
+        const seen: string[] = [];
+        let offset = 0;
+        let pages = 0;
+        for (;;) {
+          const current = page(offset, limit);
+          pages += 1;
+          assert.equal(current.total, VALUES, `total стабилен на странице offset=${offset}`);
+          assert.equal(
+            current.returned,
+            Math.min(limit, VALUES - offset),
+            `страница offset=${offset} несёт ровно свои строки`,
+          );
+          seen.push(...current.values.map((value) => value.thought_id));
+          if (current.next_offset === null) {
+            assert.equal(current.has_more, false);
+            break;
+          }
+          assert.equal(current.has_more, true);
+          assert.equal(current.next_offset, offset + current.returned);
+          offset = current.next_offset;
+        }
+        assert.equal(pages, Math.ceil(VALUES / limit), 'обход дошёл до последней страницы');
+        assert.equal(seen.length, VALUES, 'сумма returned равна total');
+        assert.equal(new Set(seen).size, VALUES, 'без повторов и пропусков');
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
+    it('COUNT и страница витрины читаются внутри одной транзакции — общий снимок', () => {
+      const seed = seedValueView();
+      try {
+        addEdge(seed, addTarget(seed, 'Работа'));
+
+        // Замечание независимой проверки 15.12.2026: COUNT и SELECT страницы
+        // обязаны идти в одной транзакции, иначе конкурентная запись между
+        // ними разводит `total`/`has_more`/`next_offset` с содержимым
+        // страницы. Проба фиксирует `inTransaction` в момент ИСПОЛНЕНИЯ
+        // каждого из двух запросов витрины; маркеры — их SQL, при смене формы
+        // запросов пробу обновить.
+        interface ProbeStmt {
+          get: (...args: unknown[]) => unknown;
+          all: (...args: unknown[]) => unknown;
+        }
+        const raw = (seed.ndb as unknown as { db: { inTransaction: boolean } }).db;
+        const originalPrepare = seed.ndb.prepare.bind(seed.ndb);
+        const observed: Array<{ query: 'count' | 'page'; inTransaction: boolean }> = [];
+        (seed.ndb as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+          const stmt = originalPrepare(sql) as unknown as ProbeStmt;
+          const query = sql.includes('SELECT COUNT(*) AS total')
+            ? 'count'
+            : sql.includes('SELECT t.id AS thought_id')
+              ? 'page'
+              : null;
+          if (query === null) return stmt;
+          return new Proxy(stmt, {
+            get: (target, prop) => {
+              if (prop === 'get' || prop === 'all') {
+                const method = target[prop as 'get' | 'all'];
+                return (...args: unknown[]) => {
+                  observed.push({ query, inTransaction: raw.inTransaction });
+                  return method.apply(target, args);
+                };
+              }
+              const value = Reflect.get(target, prop, target);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        };
+        try {
+          view(seed);
+        } finally {
+          (seed.ndb as unknown as { prepare: (sql: string) => unknown }).prepare = originalPrepare;
+        }
+        assert.deepEqual(
+          observed.map((entry) => entry.query),
+          ['count', 'page'],
+          'порядок запросов витрины: COUNT, затем страница',
+        );
+        assert.ok(
+          observed.every((entry) => entry.inTransaction),
+          'COUNT и страница исполняются внутри транзакции соединения (один снимок)',
+        );
+      } finally {
+        seed.ndb.close();
+      }
+    });
+
     it('параллельные рёбра одного направления: строки различаются link_id и упорядочены по нему', () => {
       const seed = seedValueView();
       try {

@@ -5808,7 +5808,8 @@ export function resolveUsageProperty(
  *     исходящее от якоря, при отсутствии — встречное с наименьшим `link_id`;
  *     отборы `active`/`trashed` применяются к показанному ребру, встречное на
  *     отбор не влияет;
- *   * `total` — COUNT по тем же условиям, что выборка (равенство счётчику
+ *   * `total` — COUNT по тем же условиям, что выборка, и в одной транзакции
+ *     с ней: число и страница считаются по одному снимку (равенство счётчику
  *     строки карточки при умолчаниях — требование b8a86d52);
  *   * порядок — название без учёта регистра, `thought_id`, `link_id`:
  *     третий ключ обязателен, параллельные рёбра дают одинаковые название и
@@ -5896,30 +5897,39 @@ export function findThoughtUsageValues(
   const where = [...anchorFilters, ...filters];
   const whereArgs = [...anchorArgs, ...filterArgs];
 
-  const countRow = ndb
-    .prepare(`${symmetricCte} SELECT COUNT(*) AS total ${from} WHERE ${where.join(' AND ')}`)
-    .get(...cteArgs, ...whereArgs) as { total: number } | undefined;
-  const total = countRow?.total ?? 0;
+  // COUNT и страница — по одному снимку (замечание независимой проверки
+  // 15.12.2026): без общей транзакции конкурентная запись между запросами
+  // развела бы `total`/`has_more`/`next_offset` с содержимым страницы.
+  // `ndb.transaction` — deferred-транзакция: первый SELECT фиксирует
+  // read-снимок WAL, второй читает то же состояние; конверт, поведение и
+  // порядок не меняются.
+  const { total, rows } = ndb.transaction(() => {
+    const countRow = ndb
+      .prepare(`${symmetricCte} SELECT COUNT(*) AS total ${from} WHERE ${where.join(' AND ')}`)
+      .get(...cteArgs, ...whereArgs) as { total: number } | undefined;
 
-  const rows = ndb
-    .prepare(
-      `${symmetricCte}
-       SELECT t.id AS thought_id, t.title AS title, t.type_id AS type_id,
-              t.active AS active, t.marked_for_deletion AS marked_for_deletion,
-              ${linkIdColumn} AS link_id
-         ${from}
-        WHERE ${where.join(' AND ')}
-        ORDER BY t.title_norm, t.id, ${linkIdColumn}
-        LIMIT ? OFFSET ?`,
-    )
-    .all(...cteArgs, ...whereArgs, params.limit, params.offset) as Array<{
-    thought_id: string;
-    title: string;
-    type_id: string | null;
-    active: number;
-    marked_for_deletion: number;
-    link_id: string;
-  }>;
+    const pageRows = ndb
+      .prepare(
+        `${symmetricCte}
+         SELECT t.id AS thought_id, t.title AS title, t.type_id AS type_id,
+                t.active AS active, t.marked_for_deletion AS marked_for_deletion,
+                ${linkIdColumn} AS link_id
+           ${from}
+          WHERE ${where.join(' AND ')}
+          ORDER BY t.title_norm, t.id, ${linkIdColumn}
+          LIMIT ? OFFSET ?`,
+      )
+      .all(...cteArgs, ...whereArgs, params.limit, params.offset) as Array<{
+      thought_id: string;
+      title: string;
+      type_id: string | null;
+      active: number;
+      marked_for_deletion: number;
+      link_id: string;
+    }>;
+
+    return { total: countRow?.total ?? 0, rows: pageRows };
+  });
 
   // Адреса комментариев — один агрегирующий запрос на страницу (общий
   // помощник с `neighbors`/`subgraph`, требование efaa94f4).
