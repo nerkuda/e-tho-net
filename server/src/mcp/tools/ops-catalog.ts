@@ -50,6 +50,7 @@ import {
   LayersResetOverride,
   LayersUpdate,
   LinksDelete,
+  LinksInvert,
   LinksRestore,
   LocksAcquire,
   LocksClear,
@@ -817,6 +818,28 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     errors:
       '`VALIDATION_ERROR` — restoring a base/ancestor row while the triple slot in the current layer is already taken by a live row of this layer (a live duplicate triple, bug a9615f9b; the rows are in `details.links`) — settle the duplicate first (`links.delete` removes it as a whole) or restore from another layer; `NOT_FOUND`.',
     paramsContract: LinksRestore,
+  },
+  {
+    action: 'links.invert',
+    tool: 'etn.links.invert',
+    group: 'links',
+    when: 'swap the ends of one edge or of a list (`link_id` XOR `link_ids`, up to 200) — a role filled from the wrong side',
+    params: [
+      { name: 'network_id', required: true, desc: 'network' },
+      { name: 'link_id', required: true, desc: 'link id — XOR with `link_ids`' },
+      { name: 'link_ids', desc: 'up to 200 link ids — XOR with `link_id`' },
+      {
+        name: 'expected_version',
+        desc: 'optimistic concurrency; only together with a single `link_id`',
+      },
+    ],
+    destructive: false,
+    readOnly: false,
+    effects:
+      'swaps `source_id`/`target_id`, returning `items[]` in request order: `link_id` (requested), `new_link_id` (factual), `source_id`/`target_id` (after the call), `version`, `action: "repointed"`. In the base the event is `link.updated` and the id stays; in a working layer the row is re-pointed per S14 (`1f1200a1`) — a NEW id, events `link.deleted` (old) + `link.created` (new), and the dependants move with it (`b2eefbfb`): the permanent and chronological comments keep their ids, `comment_targets`, attachments (with the legacy owner mirror) and property values change only their owner; the old id is dead. One transaction per call: an error of any item rolls the whole batch back; one write-budget slot and one `audit_log` row per call (the action name above; `targetId` is the first item). `new_link_id === link_id` means the base. Repeating the call in the base inverts the edge back; in a layer the old id is already dead. Mutual A→B and B→A edges in one batch are checked per item — the second may be rejected as a duplicate.',
+    errors:
+      '`VALIDATION_ERROR` — neither or both of `link_id`/`link_ids`, a duplicate id in `link_ids` (`details.duplicate_ids`), `expected_version` together with `link_ids`, a self-loop, or a basket row occupying the resulting triple slot of the current layer (`details.links`); a live shadow of the old edge in a child working layer rejects the re-point with `details.status: 409` and `details.holding_layers` (nothing changes). `DUPLICATE` (409) — a live visible duplicate of the resulting triple, `details.existing_link_id`. `NOT_FOUND` — the edge does not exist or is not visible in the current layer. `VERSION_CONFLICT` — `expected_version` does not match. Element errors carry `details.link_id`.',
+    paramsContract: LinksInvert,
   },
   {
     action: 'properties.resolve',

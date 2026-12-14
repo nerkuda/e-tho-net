@@ -33,13 +33,19 @@ import {
 
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeTombstone } from '../db/layer-write.js';
-import { listLinkHoldingLayers } from './holding-layers.js';
+import { listLinkChildHoldingLayers, listLinkHoldingLayers } from './holding-layers.js';
 import {
   findLinkTripleRow,
+  findTripleSlotRow,
   materializeLiveLinkShadow,
   restoreLinkRow,
+  throwTripleSlotTaken,
 } from './link-live-triple.js';
-import { purgeOwnerDependants, tombstoneOwnerDependants } from './owner-cleanup.js';
+import {
+  purgeOwnerDependants,
+  repointOwnerDependantsInLayer,
+  tombstoneOwnerDependants,
+} from './owner-cleanup.js';
 import { assertLinkTypeAssignable } from './link-type-service.js';
 import { createComment, getPermanentComment, updateComment } from './comment-service.js';
 import { setPropertyValues } from './property-service.js';
@@ -200,7 +206,9 @@ export function getLink(ndb: NetworkDb, id: string): Link | null {
 function getLinkOrThrow(ndb: NetworkDb, id: string): Link {
   const link = getLink(ndb, id);
   if (!link) {
-    throw new EtnError('NOT_FOUND', `link ${id} not found`, { entity: 'link', id });
+    // `link_id` в деталях — единое правило ошибок элемента пакета
+    // (`links.invert`): по нему агент понимает, какое ребро отвергнуто.
+    throw new EtnError('NOT_FOUND', `link ${id} not found`, { entity: 'link', id, link_id: id });
   }
   return link;
 }
@@ -529,11 +537,20 @@ export function createLink(
  * S14 (13-layers.md §6.1): in a working layer an endpoint change is NOT an
  * `UPDATE` — the link's identity is its `id`, but its meaning is the triple
  * `(source_id, target_id, type_id)`, so re-pointing it tombstones the old row
- * (with the same dependent-row cascade as a deletion) and inserts a new link
- * under a new `id` (version 1, no ancestor — `base_version` 0). The returned
- * link carries the new `id`; callers that emit events must treat the change as
+ * and inserts a new link under a new `id` (version 1, no ancestor —
+ * `base_version` 0). Since requirement 1f1200a1 (revision 14.12.2026) the
+ * dependants of the old identity do NOT follow it into the grave: they move to
+ * the new id (same logical rows, owner changed — `b2eefbfb`). The returned link
+ * carries the new `id`; callers that emit events must treat the change as
  * delete + create. In the base layer and for no-op endpoint values the plain
  * in-place `UPDATE` semantics stay.
+ *
+ * Resolution order of the resulting triple (revision 14.12.2026): a live shadow
+ * of the old link in a child working layer is a 409 (`details.status: 409`,
+ * `details.holding_layers`); a live visible duplicate of the resulting triple is
+ * `DUPLICATE` 409 (`details.existing_link_id`); a basket row occupying the
+ * triple slot of the current layer is 422 `VALIDATION_ERROR` (`duplicate
+ * edges`). All of them fire before any write.
  *
  * Throws:
  *   * `NOT_FOUND` (404) if the link does not exist;
@@ -555,6 +572,7 @@ export function updateLink(
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
         entity: 'link',
         id,
+        link_id: id,
         expected: expectedVersion,
         current: current.version,
       });
@@ -572,6 +590,7 @@ export function updateLink(
       }
       if (changes.source_id === changes.target_id) {
         throw new EtnError('VALIDATION_ERROR', 'a link cannot connect a thought to itself', {
+          link_id: id,
           source_id: changes.source_id,
         });
       }
@@ -605,20 +624,65 @@ export function updateLink(
     if (changes.type_id !== undefined && newTypeId !== null) {
       assertLinkTypeAssignable(ndb, newTypeId);
     }
-    // Duplicate guard for the resulting pair: direction or type may have changed.
-    if (changes.type_id !== undefined || endpointsChanging) {
+    // Инварианты РЕЗУЛЬТИРУЮЩЕЙ тройки — до любой мутации (пакет `links.invert`
+    // обязан откатиться целиком, а состояние — остаться прежним).
+    const tripleChanging =
+      (changes.type_id !== undefined || endpointsChanging) &&
+      (newSourceId !== current.source_id ||
+        newTargetId !== current.target_id ||
+        newTypeId !== current.type_id);
+    if (tripleChanging) {
+      // 409 живая тень старого ребра в дочерних слоях (требование b2eefbfb,
+      // ревизия 14.12.2026). Смена концов в слое — надгробие старой строки;
+      // живая строка потомка адресовала бы удалённый предок и воскресла бы
+      // следующим merge. Список — только собственные рабочие потомки текущего
+      // слоя: `listLinkHoldingLayers` не годится (подмешивает основу и дал бы
+      // ложный 409). Приоритет — выше DUPLICATE.
+      if (endpointsRepointed && !isBaseContext(ndb)) {
+        const holding = listLinkChildHoldingLayers(ndb, id);
+        if (holding.length > 0) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            'link is held by a live shadow in a child layer and cannot be re-pointed',
+            { status: 409, link_id: id, holding_layers: holding },
+          );
+        }
+      }
+      // Живой видимый дубль результирующей тройки — 409 DUPLICATE с
+      // детерминированным `existing_link_id` (ORDER BY id). Корзинная строка
+      // живой не считается: занятый ею слот ловит проверка ниже (422).
       const dup = ndb
         .prepare(
-          `SELECT 1 FROM links_v WHERE source_id = ? AND target_id = ? AND ifnull(type_id, ?) = ?
-           AND id <> ? LIMIT 1`,
+          `SELECT id FROM links_v WHERE source_id = ? AND target_id = ? AND ifnull(type_id, ?) = ?
+             AND id <> ? AND marked_for_deletion = 0 ORDER BY id LIMIT 1`,
         )
-        .get(newSourceId, newTargetId, NULL_TYPE_SENTINEL, typeIdOrSentinel(newTypeId), id);
-      if (dup) {
+        .get(newSourceId, newTargetId, NULL_TYPE_SENTINEL, typeIdOrSentinel(newTypeId), id) as
+        | { id: string }
+        | undefined;
+      if (dup !== undefined) {
         throw new EtnError('DUPLICATE', 'an equivalent link already exists', {
+          link_id: id,
           source_id: newSourceId,
           target_id: newTargetId,
           type_id: newTypeId,
+          existing_link_id: dup.id,
         });
+      }
+      // Слот тройки в ТЕКУЩЕМ слое держит корзинная строка (уникальный индекс
+      // 029): вставка новой строки (слой) или UPDATE на месте (основа) упали бы
+      // сырым SQLite — отвечаем внятной 422 через общий помощник.
+      const slot = findTripleSlotRow(ndb, newSourceId, newTargetId, newTypeId, ndb.layerId);
+      if (slot !== null && slot.id !== id) {
+        throwTripleSlotTaken(
+          {
+            id,
+            layer_id: ndb.layerId,
+            source_id: newSourceId,
+            target_id: newTargetId,
+            type_id: newTypeId,
+          },
+          slot,
+        );
       }
     }
 
@@ -700,10 +764,10 @@ export function updateLink(
 /**
  * Поставить постоянные комментарии связи в очередь пере-парса проекции задач
  * (ошибка da805de1): их строки адресуются обоим концам связи
- * (`task_row_subjects`), а смена концов меняет этот состав. Хроно-записи не
- * трогаем — их субъекты берутся только из ID-ссылок строки. В слое вызов не
- * нужен: перепривязка там — надгробие + вставка, комментарии старой связи
- * надгробит `tombstoneOwnerDependants` вместе со строками проекции.
+ * (`task_row_subjects`), а смена концов меняет этот состав. В основе вызывается
+ * после UPDATE на месте; в слое — после переноса зависимостей за новым id
+ * (комментарии переехали туда вместе с владельцем, `repointLinkInLayer`).
+ * Хроно-записи не трогаем — их субъекты берутся только из ID-ссылок строки.
  */
 function queueLinkPermanentCommentReparse(ndb: NetworkDb, linkId: string): void {
   const rows = ndb
@@ -716,13 +780,20 @@ function queueLinkPermanentCommentReparse(ndb: NetworkDb, linkId: string): void 
 }
 
 /**
- * S14 (13-layers.md §6.1): re-point a link inside a working layer — tombstone
- * the old row together with its visible dependants (same cascade as a layer
- * deletion, §5.2), then insert a new link under a new `id`. The new row is a
- * layer insert: `version = 1`, `base_version = 0` (no ancestor). The triple of
- * the tombstone is freed by the partial unique index (migration 029), so the
+ * S14 (13-layers.md §6.1): re-point a link inside a working layer — insert a new
+ * link under a new `id` (version 1, `base_version` 0 — no ancestor), then move
+ * the visible dependants of the old identity onto it (same logical rows, only
+ * `owner_id` changes: comments incl. their `comment_targets`, attachments with
+ * the legacy mirror and property values — requirement `b2eefbfb`, revision
+ * 14.12.2026), and finally tombstone the old row. The old triple is freed by the
+ * partial unique index (migration 029) once the tombstone is in place, so the
  * insert cannot collide with the row it replaces. `position` moves with the
  * link — the manual order is a field of the row itself (T1).
+ *
+ * The order matters: dependants are read through the layer views, so the old
+ * owner must still be visible when they are moved; the leftover sweep
+ * (`tombstoneOwnerDependants`) runs AFTER the transfer and therefore does not
+ * see the moved rows — it is a safety net against orphans only.
  */
 function repointLinkInLayer(
   ndb: NetworkDb,
@@ -739,11 +810,6 @@ function repointLinkInLayer(
     .prepare('SELECT position FROM links_v WHERE id = ? LIMIT 1')
     .get(current.id) as { position: number } | undefined;
   const position = winner?.position ?? 0;
-  // Dependants follow the old identity: comments, attachments and property
-  // values of the old link get tombstoned in this layer, exactly as if the
-  // user had deleted the link and created a new one.
-  tombstoneOwnerDependants(ndb, 'link', [current.id]);
-  materializeTombstone(ndb, 'links', current.id);
 
   const marked = changes.marked_for_deletion !== undefined
     ? changes.marked_for_deletion
@@ -781,6 +847,19 @@ function repointLinkInLayer(
       nowMs,
       nowMs,
     );
+  // Dependants move with the knowledge, not with the dead identity: the same
+  // rows (ids/`comment_id` preserved) change only their `owner_id`. Ancestor
+  // rows are materialised into this layer first — no row copying.
+  repointOwnerDependantsInLayer(ndb, 'link', current.id, newId, actorUserId);
+  // The old identity dies in this layer: the base row stays untouched, the
+  // merge replays "old link deleted, new link created".
+  materializeTombstone(ndb, 'links', current.id);
+  // Safety net: whatever stayed visible behind the old id (the moved rows are
+  // no longer seen by it) must not become an orphan.
+  tombstoneOwnerDependants(ndb, 'link', [current.id]);
+  // Auto-subjects of task rows address both ends of the edge; the permanent
+  // comment now lives on `newId` — re-parse it there (bug da805de1).
+  queueLinkPermanentCommentReparse(ndb, newId);
   return getLinkOrThrow(ndb, newId);
 }
 
@@ -829,6 +908,7 @@ export function deleteLink(ndb: NetworkDb, id: string, expectedVersion: number |
       throw new EtnError('VERSION_CONFLICT', 'link version mismatch', {
         entity: 'link',
         id,
+        link_id: id,
         expected: expectedVersion,
         current: current.version,
       });

@@ -184,6 +184,9 @@ export function throwTripleSlotTaken(request: LinkTripleRequest, slot: LinkTripl
     {
       entity: 'link',
       id: request.id,
+      // Единое правило ошибок элемента (пакет `links.invert`): какое ребро
+      // отвергнуто, видно и по `link_id`, а не только по `links[0]`.
+      link_id: request.id,
       source_id: request.source_id,
       target_id: request.target_id,
       type_id: request.type_id,

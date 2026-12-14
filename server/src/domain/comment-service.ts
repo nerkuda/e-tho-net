@@ -1346,3 +1346,60 @@ function bumpVersion(ndb: NetworkDb, commentId: string, currentVersion: number, 
   queueTaskReparse(ndb, commentId);
 }
 
+
+/**
+ * Перенести ВИДИМЫЕ привязки владельца на другой логический id в текущем слое
+ * (S14, требование `b2eefbfb`, ревизия 14.12.2026: смена концов ребра —
+ * надгробие старой строки и вставка под новым `id`, зависимости переезжают за
+ * новым `id`).
+ *
+ * Переносится ТОТ ЖЕ логический ряд: `id` комментария и `comment_id` привязок
+ * сохраняются, у строки слоя меняется только `owner_id`; копирования строк нет.
+ * Строка предка сначала материализуется в текущий слой ({@link materializeShadow}),
+ * затем правится только строка слоя. Переносятся все привязки владельца —
+ * первичные (`comments.owner_id`) и вторичные (`comment_targets`), поэтому
+ * хронологическая запись, привязанная к нескольким владельцам, не теряет ребро.
+ *
+ * `version` растёт (правка владельца — правка записи), `body_html` не
+ * перерендеривается (тело не менялось), FTS обновляет триггер по `rowid`.
+ * Проекция задач ставится в очередь пере-парса: строки адресуют владельца
+ * (оба конца ребра), и их надо пересобрать по новому адресу.
+ *
+ * Возвращает id перенесённых комментариев (для пере-парса/диагностики).
+ */
+export function repointOwnerCommentsInLayer(
+  ndb: NetworkDb,
+  ownerType: CommentOwnerType,
+  fromOwnerId: string,
+  toOwnerId: string,
+  actorUserId: string,
+): string[] {
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const moved: string[] = [];
+  const comments = ndb
+    .prepare('SELECT id FROM comments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  for (const comment of comments) {
+    materializeShadow(ndb, 'comments', comment.id);
+    ndb
+      .prepare(
+        `UPDATE comments SET owner_id = ?, version = version + 1, updated_at = ?, updated_by = ?, updated_at_ms = ?
+          WHERE id = ? AND layer_id = ?`,
+      )
+      .run(toOwnerId, now, actorUserId, nowMs, comment.id, ndb.layerId);
+    queueTaskReparse(ndb, comment.id);
+    moved.push(comment.id);
+  }
+  // Вторичные привязки чужих комментариев (L20) — тот же владелец в m2m.
+  const targets = ndb
+    .prepare('SELECT id FROM comment_targets_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  for (const target of targets) {
+    materializeShadow(ndb, 'comment_targets', target.id);
+    ndb
+      .prepare('UPDATE comment_targets SET owner_id = ? WHERE id = ? AND layer_id = ?')
+      .run(toOwnerId, target.id, ndb.layerId);
+  }
+  return moved;
+}

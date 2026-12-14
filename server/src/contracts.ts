@@ -1856,6 +1856,28 @@ export const LinksRestore = defineContract(
   {},
 );
 
+/** Потолок пачки `links.invert` (контракт действия, ревизия 14.12.2026). */
+const LINKS_INVERT_MAX = 200;
+
+/**
+ * `etn.ops { action: "links.invert" }` — инверсия одного ребра или списка
+ * (требование 67259981, ревизия 14.12.2026): `link_id` XOR `link_ids[]`,
+ * `expected_version` — только с одиночным `link_id`; повтор id в списке и
+ * пустой список отвергаются. XOR-правила проверяет обработчик: схема — плоский
+ * объект без union (грабля 5498e16c), а XOR-ошибка — уровня контракта, без
+ * `details.link_id`.
+ */
+export const LinksInvert = defineContract(
+  'etn.links.invert',
+  z.object({
+    network_id: NetworkId,
+    link_id: LinkId.optional(),
+    link_ids: z.array(LinkId).min(1).max(LINKS_INVERT_MAX).optional(),
+    expected_version: ExpectedVersion,
+  }),
+  {},
+);
+
 // ===========================================================================
 // Область: свойства (tools/properties.ts)
 // ================================================================

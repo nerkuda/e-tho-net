@@ -49,9 +49,15 @@ import { type AttachmentKind } from '@etn/shared';
 import path from 'node:path';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { materializeTombstone } from '../db/layer-write.js';
+import { materializeShadow, materializeTombstone } from '../db/layer-write.js';
 import { deleteTaskProjectionOfComments, queueTaskReparse } from './task-projection.js';
-import { hasLiveOwnershipAnywhere, removeStoredFile, storedFileInUse } from './attachment-service.js';
+import {
+  hasLiveOwnershipAnywhere,
+  removeStoredFile,
+  repointAttachmentOwnersInLayer,
+  storedFileInUse,
+} from './attachment-service.js';
+import { repointOwnerCommentsInLayer } from './comment-service.js';
 
 /** Polymorphic owner of comments/attachments/property values. */
 type OwnerType = 'thought' | 'link';
@@ -237,6 +243,54 @@ function tombstoneChunk(ndb: NetworkDb, ownerType: OwnerType, ownerIds: string[]
         .all(...ownerIds) as { id: string }[]
     ).map((r) => r.id);
     for (const viewId of customViewIds) materializeTombstone(ndb, 'thought_custom_views', viewId);
+  }
+}
+
+/**
+ * Перенос зависимостей владельца на другой логический id в ТЕКУЩЕМ слое —
+ * операция-сестра {@link tombstoneOwnerDependants} (S14: смена концов ребра в
+ * рабочем слое — надгробие старой строки и вставка под новым `id`, требование
+ * `1f1200a1`; зависимости переезжают за новым `id`, требование `b2eefbfb`,
+ * ревизия 14.12.2026).
+ *
+ * Переносятся ВСЕ видимые зависимости: комментарии (постоянный и
+ * хронологические) вместе с их привязками `comment_targets`, владения
+ * вложениями (`attachment_owners` + legacy-зеркало `attachments`) и значения
+ * свойств (`property_values`). Копирования строк нет: строка предка
+ * материализуется в текущий слой, затем у неё меняется только `owner_id` —
+ * `id` зависимостей сохраняются (исключение детерминированного id постоянного
+ * комментария — `db/comment-permanent-id.ts`).
+ *
+ * Вызывать ДО надгробия владельца: чтения идут представлениями слоя, где
+ * владелец ещё видим. Остаток после переноса надгробится вызывающим
+ * ({@link tombstoneOwnerDependants}) — страховка от сирот, перенесённое он уже
+ * не видит.
+ */
+export function repointOwnerDependantsInLayer(
+  ndb: NetworkDb,
+  ownerType: OwnerType,
+  fromOwnerId: string,
+  toOwnerId: string,
+  actorUserId: string,
+): void {
+  repointOwnerCommentsInLayer(ndb, ownerType, fromOwnerId, toOwnerId, actorUserId);
+  repointAttachmentOwnersInLayer(ndb, ownerType, fromOwnerId, toOwnerId);
+  // Значения свойств: id строки переезжает вместе с владельцем (то же
+  // соглашение, что у детерминированного id — миграция 036); `updated_at`
+  // отражает правку владельца.
+  const now = new Date().toISOString();
+  const valueIds = (
+    ndb
+      .prepare('SELECT id FROM property_values_v WHERE owner_type = ? AND owner_id = ?')
+      .all(ownerType, fromOwnerId) as { id: string }[]
+  ).map((row) => row.id);
+  for (const valueId of valueIds) {
+    materializeShadow(ndb, 'property_values', valueId);
+    ndb
+      .prepare(
+        'UPDATE property_values SET owner_id = ?, updated_at = ? WHERE id = ? AND layer_id = ?',
+      )
+      .run(toOwnerId, now, valueId, ndb.layerId);
   }
 }
 

@@ -55,6 +55,7 @@ import {
   LayersResetOverride,
   LayersUpdate,
   LinksDelete,
+  LinksInvert,
   LinksRestore,
   LocksAcquire,
   LocksClear,
@@ -198,6 +199,21 @@ export type OpHandler = (
 interface LinkDeleteOutcome {
   link_id: string;
   action: LinkRemovalAction | 'noop';
+}
+
+/**
+ * Элемент ответа `links.invert` (требование 67259981, ревизия 14.12.2026):
+ * `link_id` — запрошенный id, `new_link_id` — фактический (в основе совпадает;
+ * в слое — новый), концы — ПОСЛЕ операции, `version` — версия фактического
+ * ребра (в слое 1), иначе `expected_version` для `new_link_id` недоступен.
+ */
+interface LinkInvertItem {
+  link_id: string;
+  new_link_id: string;
+  source_id: string;
+  target_id: string;
+  version: number;
+  action: 'repointed';
 }
 
 const HANDLERS: Record<string, OpHandler> = {
@@ -1321,6 +1337,104 @@ const HANDLERS: Record<string, OpHandler> = {
         action: removal.action,
         request_id: String(extra.requestId),
       };
+    });
+  },
+
+  'links.invert': (rt, p, extra) => {
+    const a = p as unknown as z.infer<typeof LinksInvert.schema>;
+    // XOR адресов и запрет `expected_version` со списком — правила уровня
+    // контракта: они не адресуют ребро, поэтому `details.link_id` здесь нет
+    // (единственное исключение из общего правила, ревизия 14.12.2026).
+    if ((a.link_id === undefined) === (a.link_ids === undefined)) {
+      throw new EtnError('VALIDATION_ERROR', 'provide exactly one of link_id or link_ids', {
+        field: a.link_id === undefined ? 'link_id' : 'link_ids',
+      });
+    }
+    if (a.link_ids !== undefined && a.expected_version !== undefined) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        'expected_version is allowed only with a single link_id',
+        { field: 'expected_version' },
+      );
+    }
+    const ids = a.link_ids ?? [a.link_id!];
+    const duplicates = [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+    if (duplicates.length > 0) {
+      throw new EtnError('VALIDATION_ERROR', 'link_ids contains duplicate ids', {
+        duplicate_ids: duplicates,
+      });
+    }
+    return runWriteTool(rt, a.network_id, () => {
+      requireWritable(rt);
+      // Один write-бюджет на весь пакет и одна транзакция: ошибка любого
+      // элемента откатывает все (требование 5628d7be).
+      requireWriteBudget(rt);
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
+      const items = runWrite<LinkInvertItem[]>(ndb, fx, () => {
+        const events: AnyWriteEvent[] = [];
+        const activity: WriteActivityEntry[] = [];
+        const results: LinkInvertItem[] = [];
+        for (const linkId of ids) {
+          // Концы ДО операции: инверсия — обмен местами, а «другая сторона» —
+          // сам смысл ребра (направление задаёт свойство-связь).
+          const current = getLink(ndb, linkId);
+          if (current === null) {
+            throw new EtnError('NOT_FOUND', `link ${linkId} not found`, {
+              entity: 'link',
+              id: linkId,
+              link_id: linkId,
+            });
+          }
+          const updated = updateLink(
+            ndb,
+            linkId,
+            { source_id: current.target_id, target_id: current.source_id },
+            a.expected_version,
+            rt.deps.auth.userId,
+          );
+          if (updated.id !== linkId) {
+            // S14: в слое смена концов — надгробие + вставка, поэтому
+            // подписчики видят delete + create, а не update строки, которую
+            // уже не разрешат (паритет с REST `PATCH /links/{id}`).
+            events.push({ type: 'link.deleted', data: { id: linkId } });
+            events.push({ type: 'link.created', data: { link: updated } });
+          } else {
+            events.push({
+              type: 'link.updated',
+              data: {
+                id: linkId,
+                changes: { source_id: updated.source_id, target_id: updated.target_id },
+                version: updated.version,
+              },
+            });
+          }
+          // Журнал — по строкам, как у REST-инверсии: новое состояние ребра
+          // показано обновлением (старая строка уже мертва в этом слое).
+          activity.push({ kind: 'link', action: 'updated', link: updated });
+          results.push({
+            link_id: linkId,
+            new_link_id: updated.id,
+            source_id: updated.source_id,
+            target_id: updated.target_id,
+            version: updated.version,
+            action: 'repointed',
+          });
+        }
+        return {
+          result: results,
+          events,
+          activity,
+          // Один аудит на ВЫЗОВ; targetId — первый элемент пакета.
+          audit: {
+            action: 'etn.links.invert',
+            targetType: 'link',
+            targetId: ids[0]!,
+            details: { link_ids: ids },
+          },
+        };
+      });
+      return { items, request_id: String(extra.requestId) };
     });
   },
 

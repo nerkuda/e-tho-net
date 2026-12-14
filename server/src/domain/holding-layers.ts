@@ -106,6 +106,45 @@ export function listLinkHoldingLayers(ndb: NetworkDb, linkId: string): HoldingLa
 }
 
 /**
+ * Рабочие слои-потомки ТЕКУЩЕГО слоя, держащие живую тень ребра — запись,
+ * меняющую его концы в текущем слое (S14: надгробие старого id + вставка под
+ * новым), при таком состоянии обязана быть отвергнута 409 с этим списком
+ * (требование `b2eefbfb`, ревизия 14.12.2026): надгробие в текущем слое
+ * оставило бы потомка с живой строкой, ссылающейся на удалённый предок, и
+ * следующий merge воскресил бы старую связь.
+ *
+ * Отличие от {@link listLinkHoldingLayers} сознательное: там вопрос «можно ли
+ * физически удалить строку», и основа/иные слои — часть ответа; здесь вопрос
+ * «кто увидит надгробие предка», поэтому в списке ТОЛЬКО собственные потомки
+ * текущего слоя (`layers.parent_id` рекурсивно), без основы, самого текущего
+ * слоя и соседних веток — иначе в рабочем слое выходил бы ложный 409.
+ *
+ * Служебные (резервные) слои слияния (`is_service = 1`) не считаются — у них
+ * нет собственных живых правок (ошибка 1d0620a8, §8.2). Корзинная строка
+ * потомка (`marked_for_deletion = 1`, `deleted = 0`) держит так же, как живая:
+ * после merge она вернулась бы в основу как ребро в корзине, но всё равно
+ * адресовала бы удалённую строку. В контексте основы стражи нет — возвращается
+ * пустой список (в основе смена концов — обычный UPDATE с тем же id).
+ */
+export function listLinkChildHoldingLayers(ndb: NetworkDb, linkId: string): HoldingLayerRef[] {
+  if (isBaseContext(ndb)) return [];
+  return ndb
+    .prepare(
+      `WITH RECURSIVE subtree(id) AS (
+         SELECT id FROM layers WHERE parent_id = ?
+         UNION
+         SELECT l.id FROM layers l JOIN subtree s ON l.parent_id = s.id
+       )
+       SELECT l.id, l.title
+         FROM layers l JOIN subtree s ON s.id = l.id
+        WHERE l.is_service = 0
+          AND EXISTS (SELECT 1 FROM links WHERE id = ? AND layer_id = l.id AND deleted = 0) -- layers:physical-read
+        ORDER BY l.created_at, l.id`,
+    )
+    .all(ndb.layerId, linkId) as HoldingLayerRef[];
+}
+
+/**
  * Layers holding a **publication** back from physical deletion (0.11.1,
  * задача 8178e007; требование жизненного цикла 200b87be): удерживает живая
  * теневая строка самой публикации в ином слое; в рабочем слое — и живая

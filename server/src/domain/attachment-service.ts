@@ -568,6 +568,54 @@ function insertOwnership(
   return id;
 }
 
+/**
+ * Перенести ВИДИМЫЕ владения объекта на другой логический id в текущем слое
+ * (S14, требование `b2eefbfb`, ревизия 14.12.2026: смена концов ребра —
+ * надгробие старой строки и вставка под новым `id`, зависимости переезжают за
+ * новым `id`).
+ *
+ * Источник истины о владении — `attachment_owners` (ADR 9f90b010), поэтому
+ * меняется `owner_id` ТОЙ ЖЕ строки слоя: строка предка сначала
+ * материализуется, новых логических строк и новых `id` нет. Legacy-зеркало
+ * `attachments.owner_type/owner_id` (переходный период — его читают merge,
+ * owner-cleanup, импорт/экспорт и клиентский DTO) обновляется для вложений,
+ * чьё зеркало указывает на прежнего владельца: материализуется строка
+ * вложения, `owner_id` зеркала переводится на новый. Файлы не трогаются —
+ * вложение общее для слоёв (§5.3).
+ *
+ * Возвращает id вложений, чьи владения переехали (для диагностики).
+ */
+export function repointAttachmentOwnersInLayer(
+  ndb: NetworkDb,
+  ownerType: AttachmentOwnerType,
+  fromOwnerId: string,
+  toOwnerId: string,
+): string[] {
+  const moved: string[] = [];
+  const ownerships = ndb
+    .prepare(
+      'SELECT id, attachment_id FROM attachment_owners_v WHERE owner_type = ? AND owner_id = ?',
+    )
+    .all(ownerType, fromOwnerId) as Array<{ id: string; attachment_id: string }>;
+  for (const ownership of ownerships) {
+    materializeShadow(ndb, 'attachment_owners', ownership.id);
+    ndb
+      .prepare('UPDATE attachment_owners SET owner_id = ? WHERE id = ? AND layer_id = ?')
+      .run(toOwnerId, ownership.id, ndb.layerId);
+    moved.push(ownership.attachment_id);
+  }
+  const mirrored = ndb
+    .prepare('SELECT id FROM attachments_v WHERE owner_type = ? AND owner_id = ?')
+    .all(ownerType, fromOwnerId) as { id: string }[];
+  for (const attachment of mirrored) {
+    materializeShadow(ndb, 'attachments', attachment.id);
+    ndb
+      .prepare('UPDATE attachments SET owner_id = ? WHERE id = ? AND layer_id = ?')
+      .run(toOwnerId, attachment.id, ndb.layerId);
+  }
+  return moved;
+}
+
 /** Проверить существование нескольких владельцев одного типа (422 — первый отсутствующий). */
 function ensureOwnersExist(
   ndb: NetworkDb,
