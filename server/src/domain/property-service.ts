@@ -1905,8 +1905,7 @@ function permanentLinkCommentId(ndb: NetworkDb, linkId: string): string | null {
 
 /**
  * Добавить одну цель в набор свойства-связи (операция `add`): идемпотентно
- * (живое ребро уже есть — no-op), принимает необязательный комментарий.
- * Один вызов, без чтения текущего набора.
+ * (живое ребро уже есть — no-op). Один вызов, без чтения текущего набора.
  *
  * Корзинное ребро той же тройки восстанавливается с сохранением комментария,
  * вложений и свойств (требование f9155d35) и помечается фактом `restored`.
@@ -6790,8 +6789,15 @@ export function deletePropertyValue(
     });
   }
   return ndb.transaction(() => {
+    // MCP-путь `properties.remove` (sideAddressOnly): `side` — только адрес
+    // коллизии display-имён РАЗНЫХ свойств (ce82641f), направление им не
+    // выбирается. Поэтому неоднозначность симметричного имени здесь
+    // разрешается вызывающим: значение снимается целиком (876a59ac). REST
+    // DELETE сохраняет прежнее поведение.
+    const mcpSideAddressOnly = options.sideAddressOnly === true;
     const prop = resolveDefinition(ndb, ownerType, ownerId, key, side, {
-      sideAddressOnly: options.sideAddressOnly === true,
+      sideAddressOnly: mcpSideAddressOnly,
+      allowAmbiguousLink: mcpSideAddressOnly,
     });
     if (!prop) {
       // 0.14.1: у владельца-мысли отсутствие свойства в справочнике — 422;
@@ -6828,51 +6834,56 @@ export function deletePropertyValue(
         });
       }
       const cfg = prop.config ?? {};
-      // Направление — та же единая точка, что у `set`/`add`/`remove` —
-      // `resolveWriteDirection` (аудит 12.12.2026: четвёртая копия цепочки
-      // «явное направление определения → сторона привязки → config.direction»).
-      const direction = resolveWriteDirection(ndb, ownerId, prop, prop.direction);
-      const existing = listLiveLinkTargets(
-        ndb,
-        ownerId,
-        linkPropertyLinkTypeId(cfg),
-        direction,
+      const linkTypeId = linkPropertyLinkTypeId(cfg);
+      // Направления снятия. MCP-путь снимает значение ЦЕЛИКОМ — обе встречные
+      // стороны: у симметричного свойства стороны нет (876a59ac), а `side`
+      // лишь выбрал свойство при коллизии имён (ce82641f). REST DELETE
+      // сохраняет прежнюю одностороннюю семантику `side`/привязки.
+      const directions: LinkPropertyDirection[] = mcpSideAddressOnly
+        ? ['out', 'in']
+        : [resolveWriteDirection(ndb, ownerId, prop, prop.direction)];
+      const liveCount = directions.reduce(
+        (count, direction) =>
+          count + listLiveLinkTargets(ndb, ownerId, linkTypeId, direction).size,
+        0,
       );
-      // Сверка с фактическим направлением (0.14.1): удаление/очистка указанной
-      // стороны при пустой указанной и живой противоположной — 422. Запись
-      // такой сверки не делает — она вправе создать отсутствующую сторону.
-      const oppositeDirection: LinkPropertyDirection = direction === 'out' ? 'in' : 'out';
-      const opposite = listLiveLinkTargets(
-        ndb,
-        ownerId,
-        linkPropertyLinkTypeId(cfg),
-        oppositeDirection,
-      );
-      if (side !== null && existing.size === 0 && opposite.size > 0) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          `side "${side}" does not match the actual edge direction of property "${key}"`,
-          {
-            field: 'side',
-            reason: PROPERTY_SIDE_ERROR_REASON.mismatch,
-            key,
-            side,
-            actual_side: sideFromDirection(oppositeDirection),
-          },
-        );
+      // Сверка с фактическим направлением (0.14.1, только REST): удаление/очистка
+      // указанной стороны при пустой указанной и живой противоположной — 422.
+      // На MCP `side` — адрес свойства, а не направление, поэтому сверки нет.
+      if (!mcpSideAddressOnly && side !== null && liveCount === 0) {
+        const oppositeDirection: LinkPropertyDirection =
+          directions[0] === 'out' ? 'in' : 'out';
+        const opposite = listLiveLinkTargets(ndb, ownerId, linkTypeId, oppositeDirection);
+        if (opposite.size > 0) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            `side "${side}" does not match the actual edge direction of property "${key}"`,
+            {
+              field: 'side',
+              reason: PROPERTY_SIDE_ERROR_REASON.mismatch,
+              key,
+              side,
+              actual_side: sideFromDirection(oppositeDirection),
+            },
+          );
+        }
       }
-      if (existing.size === 0) {
+      if (liveCount === 0) {
         // Ничего не снято — идемпотентный no-op (ошибка cefb4db0).
         return { property_id: prop.id, deleted: false };
       }
-      const { removals } = setLinkPropertyTargets(
-        ndb,
-        ownerId,
-        prop,
-        [],
-        actorUserId,
-        prop.direction,
-      );
+      const removals: LinkRemoval[] = [];
+      for (const direction of directions) {
+        const removed = setLinkPropertyTargets(
+          ndb,
+          ownerId,
+          prop,
+          [],
+          actorUserId,
+          direction,
+        );
+        removals.push(...removed.removals);
+      }
       touchOwner(ndb, ownerType, ownerId, actorUserId);
       return {
         property_id: prop.id,

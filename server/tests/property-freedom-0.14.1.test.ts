@@ -1246,6 +1246,59 @@ describe(
       }
     });
 
+    it('etn.properties.add: переданный comment — VALIDATION_ERROR details.fields, состояние не изменилось', async () => {
+      // DoD-6 (задача 74e94948): параметр `comment` снят — строгая схема
+      // обязана назвать его в `details.fields`, а ребро не создаётся.
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const prop = createNetworkProperty(
+          ndb,
+          {
+            name: 'comment reject 74e94948',
+            value_type: 'link',
+            name_forward: 'comment reject 74e94948',
+            name_reverse: 'comment reject 74e94948 обратно',
+          },
+          ctx.adminId,
+        );
+        const linkTypeId = prop.config?.link_type_id as string;
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Владелец comment reject',
+          });
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель comment reject',
+          });
+          const res = await handle.client.callTool({
+            name: 'etn.properties.add',
+            arguments: {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: owner.id,
+              key: 'comment reject 74e94948',
+              value: target.id,
+              comment: 'почему эта связь',
+            },
+          });
+          assert.equal(res.isError, true, 'comment снят — отказ');
+          const text = toolText(res);
+          assert.match(text, /ETN error \[VALIDATION_ERROR\]/);
+          assert.match(text, /"fields":\["comment"\]/);
+          assert.deepEqual(
+            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out'),
+            [],
+            'отказ не создал ребро',
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('etn.properties.add: восстановление из корзины — restored:true, комментарий сохранён и link.created', async () => {
       const ctx = await buildMcpContext();
       try {
@@ -1938,6 +1991,90 @@ describe(
             ),
             [hall.id],
             'отказ по side не снял ребро',
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('etn.properties.remove без value: симметричная пара с двумя встречными рёбрами — снимает оба', async () => {
+      // Блокер приёмки DoD-4: whole-value путь звал resolveDefinition без
+      // allowAmbiguousLink и падал 422 «both sides are live — specify side»,
+      // хотя `side` на MCP-пути запрещён (задача 74e94948, требование 876a59ac).
+      const ctx = await buildMcpContext();
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+        const sym = createNetworkProperty(
+          ndb,
+          {
+            name: 'см. также whole',
+            value_type: 'link',
+            name_forward: 'см. также whole',
+            name_reverse: 'см. также whole',
+          },
+          ctx.adminId,
+        );
+        const linkTypeId = sym.config?.link_type_id as string;
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const owner = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Владелец remove whole',
+          });
+          const target = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Цель remove whole',
+          });
+          // Обе встречные стороны между ОДНОЙ парой: прямое ребро — add,
+          // обратное — прямая фикстура (add встречного — no-op, 876a59ac).
+          const added = await handle.client.callTool({
+            name: 'etn.properties.add',
+            arguments: {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: owner.id,
+              key: 'см. также whole',
+              value: target.id,
+            },
+          });
+          assert.notEqual(added.isError, true, toolText(added));
+          createLink(
+            ndb,
+            { source_id: target.id, target_id: owner.id, type_id: linkTypeId },
+            ctx.adminId,
+          );
+          assert.equal(
+            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out').length,
+            1,
+            'прямое ребро живо',
+          );
+          assert.equal(
+            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in').length,
+            1,
+            'встречное ребро живо',
+          );
+
+          // Без `value` и без `side`: имя неоднозначно по стороне, но сторона
+          // значению не нужна — значение снимается целиком.
+          const removed = toolJson<{ deleted: boolean }>(
+            await callOp(handle.client, 'properties.remove', {
+              network_id: ctx.networkId,
+              owner_type: 'thought',
+              owner_id: owner.id,
+              key: 'см. также whole',
+            }),
+          );
+          assert.equal(removed.deleted, true, 'значение снято целиком');
+          assert.deepEqual(
+            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'out'),
+            [],
+            'прямое ребро снято',
+          );
+          assert.deepEqual(
+            getLinkPropertyValues(ndb, 'thought', owner.id, linkTypeId, 'in'),
+            [],
+            'встречное ребро снято',
           );
         } finally {
           await handle.close();

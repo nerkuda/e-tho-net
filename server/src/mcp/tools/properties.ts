@@ -47,8 +47,8 @@ export function registerPropertiesTools(mcp: McpServer, rt: McpRuntime): void {
         '`{ link_id, created, restored }`: `created: true` — the edge was physically created; ' +
         '`created: false, restored: true` — an edge of the same triple was restored from the basket ' +
         'keeping its comment, attachments and properties; `created: false, restored: false` — the edge ' +
-        'was already live, nothing was changed. The edge comment is not written by this tool; a ' +
-        'separate step will appear later.',
+        'was already live, nothing was changed, and `link_id` is the id of that existing edge. The edge ' +
+        'comment is not written by this tool; a separate step will appear later.',
       inputSchema: PropertiesAdd.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.properties.add'],
     },
