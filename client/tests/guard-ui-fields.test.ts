@@ -160,8 +160,9 @@ function rules(): GuardRule[] {
     {
       name: 'no-own-field-counter',
       description:
-        'Счётчик предела поля (класс ui-field-counter) собирает только фасад ' +
-        'lib/ui/field.ts — опцией FieldRowOptions.limit.',
+        'Счётчик предела поля (класс ui-field-counter) собирают только фасады ' +
+        'lib/ui/field.ts — опция FieldRowOptions.limit (жёсткий предел с ' +
+        'обрезкой) и fieldLengthHint (счётчик фактической длины с пометкой).',
       pattern: /\bui-field-counter\b/,
       include,
       allow: outsideFacades,
@@ -170,10 +171,9 @@ function rules(): GuardRule[] {
 }
 
 /**
- * Снимок реестра правил: каждое правило обязано присутствовать в {@link rules}.
- * Линия только на включение — новое правило строки не требует; снятие любого
- * правила краснит самопроверку ниже (стандарт f36a5207, «Самопроверка
- * сторожа»).
+ * Снимок реестра правил: реестр и линия сверяются в обе стороны. Снятие
+ * правила и правило, добавленное без строки, одинаково краснят самопроверку
+ * ниже (стандарт f36a5207, «Самопроверка сторожа»).
  */
 const GUARD_RULE_BASELINE = [
   'no-field-base-classes',
@@ -189,11 +189,16 @@ const GUARD_RULE_BASELINE = [
   'no-own-field-counter',
 ];
 
-/** Пустые линии реестра и снятые с реестра правила — красный. */
-function missingRuleNames(expected: readonly string[], actual: readonly string[]): string[] {
+/** Пустые линии реестра и расхождения в обе стороны — красный. */
+function ruleLineViolations(expected: readonly string[], actual: readonly string[]): string[] {
   if (expected.length === 0) return ['линия правил пуста — перечень не сокращается до нуля'];
   const names = new Set(actual);
-  return expected.filter((name) => !names.has(name)).map((name) => `из реестра правил снят «${name}»`);
+  return [
+    ...expected.filter((name) => !names.has(name)).map((name) => `из реестра правил снят «${name}»`),
+    ...actual
+      .filter((name) => !expected.includes(name))
+      .map((name) => `правило «${name}» добавлено без линии самопроверки`),
+  ];
 }
 
 /** Фикстурный кейс правила счётчика: файлы, ожидание и набор расширений. */
@@ -267,9 +272,14 @@ interface LineHelperCase {
  * каждой линии отдельно, чтобы стороны сверки не маскировали друг друга.
  */
 const LINE_HELPER_CASES: LineHelperCase[] = [
-  { name: 'реестр правил: пустая линия', expected: 'red', problems: missingRuleNames([], ['x']) },
-  { name: 'реестр правил: правило снято', expected: 'red', problems: missingRuleNames(['x'], []) },
-  { name: 'реестр правил: линия согласована', expected: 'clean', problems: missingRuleNames(['x'], ['x']) },
+  { name: 'реестр правил: пустая линия', expected: 'red', problems: ruleLineViolations([], ['x']) },
+  { name: 'реестр правил: правило снято', expected: 'red', problems: ruleLineViolations(['x'], []) },
+  {
+    name: 'реестр правил: правило без линии',
+    expected: 'red',
+    problems: ruleLineViolations(['x'], ['x', 'y']),
+  },
+  { name: 'реестр правил: линия согласована', expected: 'clean', problems: ruleLineViolations(['x'], ['x']) },
   { name: 'фикстуры: пустая линия', expected: 'red', problems: fixtureLineViolations([], COUNTER_FIXTURE_CASES) },
   {
     name: 'фикстуры: кейс снят',
@@ -287,6 +297,7 @@ const LINE_HELPER_CASES: LineHelperCase[] = [
 const LINE_HELPER_BASELINE = [
   'реестр правил: пустая линия',
   'реестр правил: правило снято',
+  'реестр правил: правило без линии',
   'реестр правил: линия согласована',
   'фикстуры: пустая линия',
   'фикстуры: кейс снят',
@@ -324,7 +335,7 @@ describe('guard: фасады полей и переключателей lib/ui'
   });
 
   it('реестр правил не сокращается: правило счётчика предела на месте', () => {
-    const problems = missingRuleNames(
+    const problems = ruleLineViolations(
       GUARD_RULE_BASELINE,
       rules().map((rule) => rule.name),
     );

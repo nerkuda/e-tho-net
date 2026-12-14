@@ -16,7 +16,7 @@
  */
 
 import { EditorView } from '@codemirror/view';
-import { EditorState, Transaction, type Extension } from '@codemirror/state';
+import { EditorState, type Extension } from '@codemirror/state';
 import type { Attachment, Comment, MentionsScanThought } from '@etn/shared';
 import {
   MD_SOURCE_START_ATTR,
@@ -63,7 +63,7 @@ import {
 import { notice } from '../lib/notice.js';
 import { isInsidePopover, watchOutsideTap } from '../lib/ui/popover.js';
 import { fieldLengthHint, type FieldLengthHintOptions } from '../lib/ui/field.js';
-import { codePointLength } from '../lib/network-field-limits.js';
+import { codePointLength } from '../lib/text.js';
 import { isInsideSuggestDropdown } from '../lib/suggest-dropdown.js';
 import { bindWikiCreateContext } from '../lib/wiki-create-context.js';
 import {
@@ -942,6 +942,27 @@ export function editorBlurCommits(root: Node, related: EventTarget | null): bool
 }
 
 /**
+ * Глубина программной синхронизации документа полем: внешнее (серверное)
+ * обновление текста, построчное слияние с чужой правкой, откат по Esc. Такие
+ * замены приходят снаружи, а не от пользователя, и пределом длины не
+ * ограничиваются — иначе сохранённое длинное значение нельзя было бы показать
+ * или вернуть (задача 3e106642). Счётчик, а не флаг: вложенный вызов не
+ * «отпустит» синхронизацию раньше времени. Диспатч CodeMirror синхронный,
+ * поэтому окно видимости совпадает с вызовом `setValue`.
+ */
+let docSyncDepth = 0;
+
+/** Заменяет текст поля вне пользовательской правки (снапшот, слияние, откат). */
+function syncEditorValue(editor: MdEditor, md: string): void {
+  docSyncDepth += 1;
+  try {
+    editor.setValue(md, true);
+  } finally {
+    docSyncDepth -= 1;
+  }
+}
+
+/**
  * Фильтр транзакций CodeMirror, удерживающий длину значения в пределах
  * жёсткого предела (задача 3e106642, решение предполёта 14.12.2026).
  *
@@ -952,15 +973,18 @@ export function editorBlurCommits(root: Node, related: EventTarget | null): bool
  * остаётся, сохранение изменённого поля отклоняет сервер. Пока длина больше
  * предела, любой рост блокируется целиком.
  *
- * Программная замена документа (внешнее обновление снапшота, откат по Esc) не
- * несёт аннотации `userEvent` — её не ограничиваем: предел адресован набору и
- * вставке пользователя. Undo/redo история CM отправляет с `filter: false`,
- * поэтому отмена удаления возвращает прежний текст даже выше предела.
+ * Правило действует и на пользовательские команды панели: `applyEdit`
+ * (`editor/md-editor.ts`) и `insertAtCaret` (картинки/ссылки) шлют транзакции
+ * БЕЗ аннотации `userEvent`, поэтому прежняя проверка «нет `userEvent` —
+ * пропустить» обходила предел (замечание верификатора). Программная
+ * синхронизация отделена счётчиком {@link docSyncDepth}. Undo/redo история CM
+ * отправляет с `filter: false` — отмена удаления возвращает прежний текст даже
+ * выше предела.
  */
 function markdownLengthLimitExtension(hard: number): Extension {
   return EditorState.transactionFilter.of((tr) => {
     if (!tr.docChanged) return tr;
-    if (tr.annotation(Transaction.userEvent) === undefined) return tr;
+    if (docSyncDepth > 0) return tr;
     const currentLength = codePointLength(tr.startState.doc.toString());
     const nextLength = codePointLength(tr.newDoc.toString());
     return nextLength <= currentLength || nextLength <= hard ? tr : [];
@@ -2041,8 +2065,9 @@ export function createMarkdownField(opts: {
       // Откат к сохранённому тексту — не набор пользователя: `silent`, иначе
       // `onInput` запускает debounce и пишет «мёртвый» черновик уже
       // сохранённого текста (ошибка 5726744b — источник вечного
-      // `comment version mismatch` после Esc).
-      editor.setValue(currentMd, true);
+      // `comment version mismatch` после Esc). Синхронизация вне правки —
+      // пределом длины не ограничивается (`syncEditorValue`).
+      syncEditorValue(editor, currentMd);
       // Отменённая правка не должна воскреснуть из черновиков источников
       // (задачи `6a085e01`, ошибка `1b5446af`): debounce гасится поколением,
       // строки владельца удаляются, опоздавшая запись удалит себя сама.
@@ -2078,7 +2103,7 @@ export function createMarkdownField(opts: {
     const onSave = opts.onSave;
     if (envChanged && onSave === undefined) {
       // No autosave: without a client renderer we cannot preview unsaved md.
-      editor.setValue(currentMd, true);
+      syncEditorValue(editor, currentMd);
       showView();
       return;
     }
@@ -2646,7 +2671,7 @@ export function createMarkdownField(opts: {
         renderView();
         if (editor !== null && !area.classList.contains('hidden')) {
           // Внешнее (серверное) обновление текста — не правка пользователя.
-          editor.setValue(md, true);
+          syncEditorValue(editor, md);
         }
         search.refresh();
       }
@@ -2657,7 +2682,7 @@ export function createMarkdownField(opts: {
       // (`currentMd`) остаётся последним сохранённым, поэтому поле «грязное» и
       // `Ctrl+Enter` сохранит содержимое (0.16.1, задача `b36a3d49`).
       if (editor === null || !editing) return;
-      editor.setValue(md, true);
+      syncEditorValue(editor, md);
       search.refresh();
       refreshLengthHint(md);
     },

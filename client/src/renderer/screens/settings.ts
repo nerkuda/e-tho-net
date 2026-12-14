@@ -84,8 +84,8 @@ import {
   NETWORK_CONVENTIONS_RECOMMENDED_MAX,
   NETWORK_DESCRIPTION_MAX,
   NETWORK_MARKDOWN_TECHNICAL_MAX,
-  codePointLength,
 } from '../lib/network-field-limits.js';
+import { codePointLength } from '../lib/text.js';
 import { chooseImageFile } from '../lib/image-source.js';
 import {
   imagePickErrorText,

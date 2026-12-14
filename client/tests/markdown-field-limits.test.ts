@@ -119,7 +119,7 @@ store.update({ networkId: 'net-1' });
 
 const { createMarkdownField, editMarkdownField, disposeMarkdownField, setMarkdownField, markdownFieldValue } =
   await import('../src/renderer/editor/markdown-field.js');
-const { codePointLength } = await import('../src/renderer/lib/network-field-limits.js');
+const { codePointLength } = await import('../src/renderer/lib/text.js');
 const { HOME_COMMENT_RECOMMENDED_MAX, NETWORK_CONVENTIONS_RECOMMENDED_MAX } = await import(
   '../src/renderer/lib/network-field-limits.js'
 );
@@ -309,17 +309,28 @@ describe('markdown-field: предел длины значения и помет
     assert.equal(counterText(root), '599/600', 'удаление эмодзи снимает ровно один знак');
   });
 
-  it('setMarkdownField обновляет счётчик; программная замена не ограничена пределом', () => {
-    const root = mountField('а'.repeat(900), { hard: 600 });
+  it('команда панели ограничена пределом: транзакция без userEvent не растит длину', () => {
+    const root = mountField('о'.repeat(900), { hard: 600 });
     const view = enterEdit(root);
-    // Внешнее обновление снапшота не несёт `userEvent` — ограничение только на ввод.
+    // `applyEdit` (кнопки форматирования) и `insertAtCaret` (картинки, ссылки)
+    // шлют транзакции без `userEvent` — правило границ действует и на них.
     view.dispatch({ changes: { from: 900, insert: 'б'.repeat(100) } });
-    assert.equal(view.state.doc.length, 1000);
-    setMarkdownField(root, 'в'.repeat(100), '');
-    assert.equal(markdownFieldValue(root), 'в'.repeat(100));
-    assert.equal(view.state.doc.length, 100, 'программный setValue вернул текст');
-    assert.equal(counterText(root), '100/600');
-    assert.equal(markText(root), '');
+    assert.equal(view.state.doc.length, 900, 'рост командой панели блокирован');
+    view.dispatch({ changes: { from: 0, to: 900, insert: 'я'.repeat(700) } });
+    assert.equal(view.state.doc.length, 700, 'сокращение командой проходит');
+    assert.equal(counterText(root), '700/600');
+  });
+
+  it('setMarkdownField — программная синхронизация: предел к ней не применяется', () => {
+    const root = mountField('а'.repeat(100), { hard: 600 });
+    const view = enterEdit(root);
+    assert.equal(view.state.doc.length, 100);
+    // Внешний снапшот/слияние приходят снаружи — показываются целиком.
+    setMarkdownField(root, 'в'.repeat(1000), '');
+    assert.equal(markdownFieldValue(root), 'в'.repeat(1000));
+    assert.equal(view.state.doc.length, 1000, 'синхронизация заменила текст выше предела');
+    assert.equal(counterText(root), '1000/600');
+    assert.equal(hasTone(root, 'error'), true, 'превышение помечено');
   });
 
   it('без lengthLimit счётчика и пометки нет', () => {

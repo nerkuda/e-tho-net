@@ -101,8 +101,14 @@
 .ui-field-length {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: var(--space-1) var(--space-4);
   align-items: baseline;
+}
+
+/* Атрибут `hidden` (строка прячется, когда показывать нечего) должен
+   перебивать `display: flex` — иначе пустая строка с отступом остаётся. */
+.ui-field-length[hidden] {
+  display: none;
 }
 
 .ui-field-counter {

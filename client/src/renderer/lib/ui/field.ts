@@ -40,7 +40,7 @@
 
 import { div, el, span } from '../dom.js';
 import { t } from '../i18n.js';
-import { codePointLength } from '../network-field-limits.js';
+import { codePointLength } from '../text.js';
 import { fieldError } from './messages.js';
 
 /** Класс строки поля (подпись + контрол + подсказка + ошибка). */
