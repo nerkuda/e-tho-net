@@ -19,9 +19,10 @@
  *     `VERSION_CONFLICT` (устаревшая версия и отсутствие комментария —
  *     `current: null`, комментарий не создаётся), лимит тела
  *     (`details.field`/`limit`/`link_id`), `LOCKED` без `link_id` (захват
- *     проверяется раньше версии: устаревший `expected_version` на захваченном
- *     ребре — `LOCKED`, как у `etn.comments.update`; решение проверки
- *     14.12.2026);
+ *     проверяется раньше версии и лимита: устаревший `expected_version` или
+ *     сверхлимитное тело на захваченном ребре — `LOCKED`, как у
+ *     `etn.comments.update`; на пути создания комментарий не создан, событий,
+ *     журнала и аудита нет; решение проверки 14.12.2026);
  *   * пустое тело допустимо (требование 26f0aa52);
  *   * инверсия ребра в рабочем слое: комментарий ищется по `new_link_id` —
  *     `updated`, тот же `comment_id`, одна строка у владельца (`b2eefbfb`);
@@ -142,6 +143,29 @@ function commentJournal(
         ORDER BY occurred_at_ms ASC, id ASC`,
     )
     .all(ctx.networkId, commentId) as Array<{ action: string; entity_type: string }>;
+}
+
+/** Номер последней строки журнала активности сети — точка отсчёта для новых. */
+function activityCursor(ctx: McpTestContext): number {
+  const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+  return (
+    ndb
+      .prepare('SELECT COALESCE(MAX(rowid), 0) AS r FROM activity_log WHERE network_id = ?')
+      .get(ctx.networkId) as { r: number }
+  ).r;
+}
+
+/** Число новых строк журнала с `entity_type = 'comment'` после точки отсчёта. */
+function commentActivityAfter(ctx: McpTestContext, cursor: number): number {
+  const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+  return (
+    ndb
+      .prepare(
+        `SELECT COUNT(*) AS c FROM activity_log
+          WHERE network_id = ? AND rowid > ? AND entity_type = 'comment'`,
+      )
+      .get(ctx.networkId, cursor) as { c: number }
+  ).c;
 }
 
 /** Число видимых постоянных комментариев ребра-владельца. */
@@ -577,6 +601,83 @@ describe(
           });
           assert.equal(update.isError, true);
           assert.equal(errorOf(toolText(update)).code, 'LOCKED');
+        } finally {
+          await agent.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
+    it('путь создания: захват раньше версии и лимита; без захвата сверхлимитное тело — VALIDATION_ERROR', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const agent = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          // (а) Ребро БЕЗ комментария захвачено другим участником + устаревший
+          // expected_version: LOCKED (захват важнее версии), комментарий не
+          // создан, событий/журнала/аудита нет.
+          const locked = seedBaseLink(ctx, 'Создание под захватом');
+          const base = openNetworkDb(ctx.dataDir, ctx.networkId, undefined, BASE_LAYER_ID);
+          acquireLock(base, {
+            entityType: 'link',
+            entityId: locked.linkId,
+            userId: 'another-member',
+            clientId: 'another-client',
+          });
+
+          const cursor = eventCursor(ctx);
+          const journal = activityCursor(ctx);
+          const stale = await callOp(agent.client, 'links.comment', {
+            network_id: ctx.networkId,
+            link_id: locked.linkId,
+            body_md: 'текст',
+            expected_version: 1,
+          });
+          assert.equal(stale.isError, true);
+          const staleError = errorOf(toolText(stale));
+          assert.equal(staleError.code, 'LOCKED', 'захват проверяется раньше версии');
+          assert.equal(
+            (staleError.details.holder as { user_id: string }).user_id,
+            'another-member',
+          );
+          assert.equal(permanentCount(ctx, locked.linkId), 0, 'комментарий не создан');
+          assert.deepEqual(eventsAfter(ctx, cursor, 'comment.'), []);
+          assert.equal(commentActivityAfter(ctx, journal), 0, 'журнал не пополнен');
+          assert.equal(auditCount(ctx, 'etn.links.comment'), 0, 'аудита нет');
+
+          // (б) То же захваченное ребро + тело сверх лимита: LOCKED, а не
+          // VALIDATION_ERROR — захват проверяется раньше доменной проверки тела.
+          const overLocked = await callOp(agent.client, 'links.comment', {
+            network_id: ctx.networkId,
+            link_id: locked.linkId,
+            body_md: 'x'.repeat(DEFAULT_MAX_LENGTH + 1),
+          });
+          assert.equal(overLocked.isError, true);
+          assert.equal(errorOf(toolText(overLocked)).code, 'LOCKED');
+          assert.equal(permanentCount(ctx, locked.linkId), 0, 'комментарий не создан');
+
+          // (в) Без захвата + тело сверх лимита на ребре БЕЗ комментария —
+          // путь создания: VALIDATION_ERROR с адресом поля, лимитом и ребром;
+          // комментарий не создан, эффектов нет.
+          const free = seedBaseLink(ctx, 'Создание сверх лимита');
+          const freeCursor = eventCursor(ctx);
+          const freeJournal = activityCursor(ctx);
+          const overFree = await callOp(agent.client, 'links.comment', {
+            network_id: ctx.networkId,
+            link_id: free.linkId,
+            body_md: 'x'.repeat(DEFAULT_MAX_LENGTH + 1),
+          });
+          assert.equal(overFree.isError, true);
+          const overError = errorOf(toolText(overFree));
+          assert.equal(overError.code, 'VALIDATION_ERROR');
+          assert.equal(overError.details.field, 'body_md');
+          assert.equal(overError.details.limit, DEFAULT_MAX_LENGTH);
+          assert.equal(overError.details.link_id, free.linkId);
+          assert.equal(permanentCount(ctx, free.linkId), 0, 'комментарий не создан');
+          assert.deepEqual(eventsAfter(ctx, freeCursor, 'comment.'), []);
+          assert.equal(commentActivityAfter(ctx, freeJournal), 0, 'журнал не пополнен');
+          assert.equal(auditCount(ctx, 'etn.links.comment'), 0, 'аудита нет');
         } finally {
           await agent.close();
         }

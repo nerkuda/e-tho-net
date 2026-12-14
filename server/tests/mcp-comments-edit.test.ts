@@ -27,6 +27,7 @@ import {
 } from './mcp-helpers.js';
 import { renderMarkdown } from '@etn/markdown';
 import { openNetworkDb } from '../src/db/network-db.js';
+import { acquireLock } from '../src/domain/lock-service.js';
 
 interface EditResult {
   id: string;
@@ -73,6 +74,18 @@ function readBody(
     .get(commentId) as { body_md: string; version: number } | undefined;
   assert.ok(row, `comment ${commentId} must exist`);
   return row;
+}
+
+/** Каноническая ошибка MCP: код и `Details`-объект (как в ops-links-comment). */
+function errorOf(text: string): { code: string; details: Record<string, unknown> } {
+  const match = /^ETN error \[([A-Z_]+)\]:/.exec(text);
+  assert.notEqual(match, null, `не канонический текст ошибки: ${text}`);
+  const marker = text.indexOf('Details: ');
+  const details =
+    marker === -1
+      ? {}
+      : (JSON.parse(text.slice(marker + 'Details: '.length)) as Record<string, unknown>);
+  return { code: match![1]!, details };
 }
 
 describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
@@ -587,6 +600,98 @@ describe('etn.comments.edit (0.7.2)', { skip: !nativeAvailable() }, () => {
         const after = readBody(ndb, upserted.id);
         assert.equal(after.version, 2);
         assert.ok(!after.body_md.endsWith('ещё хвост'), 'тело не изменилось');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('захват владельца проверяется раньше версии: LOCKED, паритет с etn.comments.update', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+      const thoughtId = makeThought(ndb, 'edit-lock-order', ctx.adminId);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const initial = '## Раздел\nисходное тело';
+        const upserted = await upsertPermanentViaWrite(handle.client, ctx.networkId, thoughtId, initial);
+
+        // Владелец-мысль захвачен другим участником (ошибка 68be6829).
+        acquireLock(ndb, {
+          entityType: 'thought',
+          entityId: thoughtId,
+          userId: 'another-member',
+          clientId: 'another-client',
+        });
+
+        // (а) Устаревшая версия + захват: канон `updateComment` — locks → version,
+        // поэтому LOCKED, а не VERSION_CONFLICT.
+        const stale = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: upserted.id,
+            expected_version: upserted.version + 5,
+            ops: [{ op: 'append', text: 'под захватом' }],
+          },
+        });
+        assert.equal(stale.isError, true);
+        const staleError = errorOf(toolText(stale));
+        assert.equal(staleError.code, 'LOCKED', 'захват проверяется раньше версии');
+        assert.equal(
+          (staleError.details.holder as { user_id: string }).user_id,
+          'another-member',
+        );
+
+        // (б) Совпавшая версия + захват — тоже LOCKED.
+        const fresh = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: upserted.id,
+            expected_version: upserted.version,
+            ops: [{ op: 'append', text: 'под захватом' }],
+          },
+        });
+        assert.equal(fresh.isError, true);
+        assert.equal(errorOf(toolText(fresh)).code, 'LOCKED');
+
+        // Тело и версия прежние — правка не применилась.
+        const after = readBody(ndb, upserted.id);
+        assert.equal(after.body_md, initial);
+        assert.equal(after.version, upserted.version);
+
+        // Паритет: `etn.comments.update` в тех же условиях (захват + устаревшая
+        // версия) отвечает так же — LOCKED.
+        const update = await handle.client.callTool({
+          name: 'etn.comments.update',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: upserted.id,
+            changes: { body_md: 'другое тело' },
+            expected_version: upserted.version + 5,
+          },
+        });
+        assert.equal(update.isError, true);
+        assert.equal(errorOf(toolText(update)).code, 'LOCKED');
+
+        // Без захвата устаревшая версия — прежний VERSION_CONFLICT (не сломан).
+        const freeThought = makeThought(ndb, 'edit-lock-order-free', ctx.adminId);
+        const free = await upsertPermanentViaWrite(handle.client, ctx.networkId, freeThought, '## Y\nраз');
+        const conflict = await handle.client.callTool({
+          name: 'etn.comments.edit',
+          arguments: {
+            network_id: ctx.networkId,
+            comment_id: free.id,
+            expected_version: free.version + 5,
+            ops: [{ op: 'append', text: 'без захвата' }],
+          },
+        });
+        assert.equal(conflict.isError, true);
+        assert.equal(errorOf(toolText(conflict)).code, 'VERSION_CONFLICT');
+        assert.equal(readBody(ndb, free.id).version, free.version);
       } finally {
         await handle.close();
       }

@@ -1162,7 +1162,8 @@ export interface EditCommentResult {
  * Контракт:
  *   * `ops` применяются последовательно в порядке массива; ошибка любой op
  *     откатывает весь вызов (предыдущие op не применяются — общая транзакция);
- *   * `expected_version` проверяется ДО применения любой op, а не после каждой;
+ *   * `expected_version` проверяется ДО применения любой op, а не после каждой,
+ *     но ПОСЛЕ захвата владельца (паритет с `updateComment`: locks → version);
  *   * итоговое тело нормализуется по `\n` (не более двух подряд);
  *   * повторяющиеся заголовки одного уровня дают `VALIDATION_ERROR`;
  *   * неизвестный заголовок даёт `NOT_FOUND` со списком доступных в `details.sections`.
@@ -1181,6 +1182,12 @@ export function editComment(
   }
   return ndb.transaction(() => {
     const current = getCommentOrThrow(ndb, id);
+    // Захват владельца — ДО проверки `expectedVersion` (канон `updateComment`:
+    // locks → version). Иначе `etn.comments.edit` на захваченном объекте с
+    // устаревшей версией отвечал бы `VERSION_CONFLICT`, тогда как
+    // `etn.comments.update` в тех же условиях — `LOCKED` (решение проверки
+    // 14.12.2026). `updateComment` ниже сверит захват повторно.
+    enforceCommentLocks(ndb, current.targets, actorUserId);
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
       throw new EtnError('VERSION_CONFLICT', 'comment version mismatch', {
         entity: 'comment',
