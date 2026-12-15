@@ -252,6 +252,11 @@ describe('guard: MCP — описания несут контрактные фо
       '`properties_replace`',
       '`added[]`',
       '`removed[]`',
+      // Ревизия 15.12.2026 (замечание верификатора): сжатие прозы съело
+      // «is rejected with» и оставило голое «— `reason: target-in-basket`» —
+      // предложение перестало говорить, что replace ОТКЛОНЯЕТСЯ. Якорь
+      // держит именно эту формулировку, а не слово рядом с `VALIDATION_ERROR`.
+      'in the basket is rejected with',
       '`reason: target-in-basket`',
       '`restored: true`',
     ]);

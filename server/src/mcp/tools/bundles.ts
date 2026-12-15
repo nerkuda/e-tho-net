@@ -214,7 +214,7 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'in the `thought` block; `ref` lives at the `thoughts[]` item level, next to ' +
         '`thought`: `{ "ref": "a", "thought": { "title": "…" } }`; `ref` INSIDE `thought` — ' +
         '`VALIDATION_ERROR`; ' +
-        '`title`/`synonyms`/`type`/`type_id` — INSIDE `thought`; on an existing thought they are item-level ' +
+        '`title`/`synonyms`/`type`/`type_id` — INSIDE `thought`; on an existing thought — item-level ' +
         '(with `thought` — `VALIDATION_ERROR`; `synonyms` REPLACE the set, ' +
         'item-level `active` — in both cases). Links are set by properties: the mirror property ' +
         'fills automatically; a structural parent is the network parent property ' +
@@ -225,13 +225,13 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'and comments stay; an empty array is a no-op; one target — ' +
         '`etn.properties.add` (idempotent). Removal/replacement are explicit blocks: ' +
         '`properties_remove` (key → target ids) and `properties_replace` (key → value; `[]` clears); ' +
-        'the blocks of one key are exclusive; `properties` with ' +
-        '`properties_replace` adds those targets and replaces the rest. A `properties_replace` target ' +
-        'in the basket — `reason: target-in-basket` (replace never ' +
+        "one key's blocks are exclusive; `properties` with " +
+        '`properties_replace` adds those and replaces the rest. A `properties_replace` target ' +
+        'in the basket is rejected with `reason: target-in-basket` (replace never ' +
         'restores; ADD does — `restored: true`). The echo carries `targets`, `added[]` ' +
         '(`target_id`, `link_id`, `comment_id`, `created`, `restored`) and `removed[]` ' +
         '(`target_id`, `link_id`, `action`); `link.created` on `created || restored`. ' +
-        '`config.options` is a recommendation: an out-of-list value is accepted. ' +
+        '`config.options` is a recommendation: out-of-list values are accepted. ' +
         'The card name is the link property key; a symmetric property needs no side — a live mirror ' +
         'edge is a no-op; a name collision — `VALIDATION_ERROR` (`details.field: "side"`). ' +
         'Attachments: a server copy (`mime_type`+`data_base64`, inline cap 512 KiB, or a file ' +

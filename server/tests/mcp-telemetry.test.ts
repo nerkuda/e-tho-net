@@ -855,7 +855,11 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // на процедуру формой `etn.guide { topic: … }` в `etn.thoughts.write`;
         // рост прозы сжат в тех же описаниях. Факт `tools/list` 54 228 Б,
         // D+I 49 457 Б (+8 к 54 220 / 49 449 после 69bd15a9; запас 272 / 543 Б).
-        // Планки НЕ менялись (54 500 / 50 000).
+        // 0.17.2 (задача 8cba2135, доработка по вердикту верификатора): возврат
+        // «is rejected with» в описании `etn.thoughts.write` с компенсацией
+        // сжатием соседних фраз — факт `tools/list` 54 222 Б, D+I 49 451 Б
+        // (запас 278 / 549 Б; бюджет не вырос). Планки НЕ менялись
+        // (54 500 / 50 000).
         assert.ok(
           descriptionsPlusInputSchema <= 50_000,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,
