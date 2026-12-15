@@ -499,9 +499,10 @@ function resolveThoughtRefsInternal(
  *    мысли — через `etn.thoughts.get`.
  *
  * В отличие от `etn.thoughts.get`, эта функция НЕ применяет проекцию `view`:
- * MCP-фасад сам сериализует мысль через `toCompactThought`/`toCompactThoughtRef`,
- * сохраняя единый формат ответа. Поэтому возвращаются «сырые» поля мысли в
- * полной форме, а view-проекция остаётся на стороне фасада (как в
+ * MCP-фасад сам сериализует карточку (`projectCardThought`, а в `compact` —
+ * `toCompactCardProperties`/`toCompactThoughtMeta`), сохраняя
+ * единый формат ответа. Поэтому возвращаются «сырые» поля мысли в полной
+ * форме, а view-проекция остаётся на стороне фасада (как в
  * `subgraph`/`neighbors`).
  *
  * Лимит на размер пачки: `THOUGHT_RESOLVE_MAX_IDS` (100) — совпадает с лёгкой

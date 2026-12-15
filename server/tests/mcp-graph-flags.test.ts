@@ -129,6 +129,25 @@ describe('etn.thoughts.get.meta.link_stats (0.7.2)', { skip: !nativeAvailable() 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
         const compact = toolJson<{
+          meta: { incoming_count: number; outgoing_count: number };
+        }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: {
+              network_id: ctx.networkId,
+              thought_id: focus,
+              view: 'compact',
+            },
+          }),
+        );
+        // 0.17.2 (задача 68e7d0ed): компактная карточка заменяет профиль
+        // влияния двумя счётчиками направлений — живые рёбра всех типов.
+        assert.equal('link_stats' in compact.meta, false, 'compact: link_stats снят');
+        assert.equal(compact.meta.incoming_count, 3, 'compact: входящие рёбра');
+        assert.equal(compact.meta.outgoing_count, 2, 'compact: исходящие рёбра');
+
+        // `view: "full"` — прежний профиль влияния с именами типов связи.
+        const full = toolJson<{
           meta: {
             link_stats: {
               stats: Array<{
@@ -146,17 +165,17 @@ describe('etn.thoughts.get.meta.link_stats (0.7.2)', { skip: !nativeAvailable() 
             arguments: {
               network_id: ctx.networkId,
               thought_id: focus,
-              view: 'compact',
+              view: 'full',
             },
           }),
         );
         // Два направления × 2 типа = до 4 групп; здесь ровно 2 (по одному типу
         // на каждое направление).
-        assert.equal(compact.meta.link_stats.stats.length, 2);
-        const depEntry = compact.meta.link_stats.stats.find(
+        assert.equal(full.meta.link_stats.stats.length, 2);
+        const depEntry = full.meta.link_stats.stats.find(
           (s) => s.link_type_id === depends.id && s.direction === 'in',
         );
-        const appEntry = compact.meta.link_stats.stats.find(
+        const appEntry = full.meta.link_stats.stats.find(
           (s) => s.link_type_id === applies.id && s.direction === 'out',
         );
         assert.ok(depEntry, 'нет группы «зависит от / in»');
@@ -170,20 +189,7 @@ describe('etn.thoughts.get.meta.link_stats (0.7.2)', { skip: !nativeAvailable() 
         assert.equal(depEntry!.name_reverse, 'используется в');
         assert.equal(appEntry!.name_forward, 'применяется к');
         assert.equal(appEntry!.name_reverse, 'применяется от');
-        assert.equal('link_types' in compact.meta.link_stats, false);
-
-        // `view: "full"` — поле тоже присутствует.
-        const full = toolJson<{ meta: { link_stats: unknown } }>(
-          await handle.client.callTool({
-            name: 'etn.thoughts.get',
-            arguments: {
-              network_id: ctx.networkId,
-              thought_id: focus,
-              view: 'full',
-            },
-          }),
-        );
-        assert.ok(full.meta.link_stats, 'meta.link_stats есть в view=full');
+        assert.equal('link_types' in full.meta.link_stats, false);
       } finally {
         await handle.close();
       }
@@ -205,6 +211,18 @@ describe('etn.thoughts.get.meta.link_stats (0.7.2)', { skip: !nativeAvailable() 
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
+        // 0.17.2 (задача 68e7d0ed): нетипизированные рёбра в компактной
+        // карточке видны только счётчиками направлений; профиль влияния —
+        // в `view: "full"`.
+        const compact = toolJson<{ meta: { incoming_count: number; outgoing_count: number } }>(
+          await handle.client.callTool({
+            name: 'etn.thoughts.get',
+            arguments: { network_id: ctx.networkId, thought_id: focus },
+          }),
+        );
+        assert.equal(compact.meta.incoming_count, 1, 'compact: входящее ребро');
+        assert.equal(compact.meta.outgoing_count, 1, 'compact: исходящее ребро');
+
         const got = toolJson<{
           meta: {
             link_stats: {
@@ -220,7 +238,7 @@ describe('etn.thoughts.get.meta.link_stats (0.7.2)', { skip: !nativeAvailable() 
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.get',
-            arguments: { network_id: ctx.networkId, thought_id: focus },
+            arguments: { network_id: ctx.networkId, thought_id: focus, view: 'full' },
           }),
         );
         assert.equal(got.meta.link_stats.stats.length, 2);

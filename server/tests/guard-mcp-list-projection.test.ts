@@ -39,7 +39,11 @@ import {
 
 import { openNetworkDb } from '../src/db/network-db.js';
 import {
+  CARD_ENVELOPE_BLOCK_KEYS,
+  CARD_PROPERTY_ROW_SERVICE_FIELD_KEYS,
+  COMPACT_CARD_THOUGHT_KEYS,
   COMPACT_EMPTY_CONTAINER_KEYS,
+  COMPACT_PROPERTY_ROW_KEYS,
   COMPACT_SERVICE_FIELD_KEYS,
   COMPACT_VISUAL_FIELD_KEYS,
   FIRST_SENTENCE_MAX_CHARS,
@@ -738,28 +742,56 @@ describe('guard: бюджеты объёма типовых ответов MCP (
   });
 });
 
-  it('точечный thoughts.get сохраняет полную проекцию (сервисные поля на месте)', async () => {
+  it('точечный thoughts.get: compact по умолчанию, view full — прежняя форма', async () => {
     const ctx = await buildMcpContext();
     try {
       const fixture = seedFixture(ctx);
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const card = (await call(handle.client, 'etn.thoughts.get', {
+        const compact = (await call(handle.client, 'etn.thoughts.get', {
           network_id: ctx.networkId,
           thought_id: fixture.richId,
         })) as Record<string, unknown>;
-        // Контрольная точка границы: get НЕ использует списочный сериализатор —
-        // сервисные поля (ревизия, авторство) остаются полными.
-        assert.equal(card.version, 7);
-        assert.equal(card.created_by, ctx.adminId);
-        assert.equal(card.synonyms !== undefined, true, 'get: synonyms сохраняется даже пустым');
-        // Признаки защиты/HOME снимаются и в компактной проекции get.
-        assert.equal(card.is_protected, undefined);
-        assert.equal(card.is_root, undefined);
-        // Визуальные поля снимаются и в компактной проекции get.
-        for (const key of COMPACT_VISUAL_FIELD_KEYS) {
-          assert.equal(key in card, false, `get: визуальное поле «${key}» должно быть снято`);
+        // 0.17.2 (задача 68e7d0ed): компактная карточка get — набор
+        // `COMPACT_CARD_THOUGHT_KEYS` плюс конверт `CARD_ENVELOPE_BLOCK_KEYS`;
+        // сервисные и визуальные поля сняты, пустые контейнеры не пишутся.
+        for (const key of [...COMPACT_SERVICE_FIELD_KEYS, ...COMPACT_VISUAL_FIELD_KEYS]) {
+          assert.equal(key in compact, false, `get.compact: поле «${key}» снято`);
         }
+        for (const key of Object.keys(compact)) {
+          assert.ok(
+            COMPACT_CARD_THOUGHT_KEYS.includes(key as never) ||
+              CARD_ENVELOPE_BLOCK_KEYS.includes(key),
+            `get.compact: лишнее поле «${key}»`,
+          );
+        }
+        // Пустой контейнер не пишется — как у списочных записей (O12).
+        assert.equal('synonyms' in compact, false, 'get.compact: пустые synonyms не пишутся');
+        // `meta` компактной карточки: без `link_stats` и прежних счётчиков
+        // направлений, с `incoming_count`/`outgoing_count` (77ad0f43, 17ae1e97).
+        const compactMeta = compact.meta as Record<string, unknown>;
+        assert.equal('link_stats' in compactMeta, false, 'get.compact: meta.link_stats снят');
+        assert.equal('parents_count' in compactMeta, false, 'get.compact: parents_count снят');
+        assert.equal('children_count' in compactMeta, false, 'get.compact: children_count снят');
+        assert.equal(typeof compactMeta.incoming_count, 'number', 'get.compact: incoming_count');
+        assert.equal(typeof compactMeta.outgoing_count, 'number', 'get.compact: outgoing_count');
+
+        // `view: "full"` — прежняя форма карточки (K5): сервисные и
+        // визуальные поля, `meta.link_stats`, `parents_count`/`children_count`.
+        const full = (await call(handle.client, 'etn.thoughts.get', {
+          network_id: ctx.networkId,
+          thought_id: fixture.richId,
+          view: 'full',
+        })) as Record<string, unknown>;
+        assert.equal(full.version, 7);
+        assert.equal(full.created_by, ctx.adminId);
+        assert.equal(full.fg_color, '#112233');
+        assert.equal(full.font_bold, true);
+        const fullMeta = full.meta as Record<string, unknown>;
+        assert.ok('link_stats' in fullMeta, 'get.full: meta.link_stats на месте');
+        assert.equal(typeof fullMeta.parents_count, 'number');
+        assert.equal(typeof fullMeta.children_count, 'number');
+        assert.equal('incoming_count' in fullMeta, false, 'get.full: компактных счётчиков нет');
       } finally {
         await handle.close();
       }
@@ -1013,7 +1045,47 @@ describe('guard: справочник link_types ответа соседей (о
 });
 
 describe('guard: карточки, справочники и каталог типов (задача 8b8f8123)', { skip: !nativeAvailable() }, () => {
-  it('карточка со счётчиками structural, link_stats с именами, справочники id+name(+icon), types.list без повторов', async () => {
+  /**
+   * Нарушения формы компактной карточки (0.17.2, задача 68e7d0ed). Общий
+   * валидатор для живого ответа и самопроверки: карточка старой формы
+   * (сервисные поля, `meta.link_stats`, две строки одного имени, полное
+   * описание вместо первого предложения) обязана давать непустой список.
+   */
+  function compactCardViolations(card: Record<string, unknown>): string[] {
+    const violations: string[] = [];
+    for (const key of Object.keys(card)) {
+      if (
+        !COMPACT_CARD_THOUGHT_KEYS.includes(key as never) &&
+        !CARD_ENVELOPE_BLOCK_KEYS.includes(key)
+      ) {
+        violations.push(`лишнее поле «${key}»`);
+      }
+    }
+    const meta = (card.meta ?? {}) as Record<string, unknown>;
+    if ('link_stats' in meta) violations.push('meta.link_stats');
+    if ('parents_count' in meta || 'children_count' in meta) {
+      violations.push('прежние счётчики направлений');
+    }
+    if (typeof meta.incoming_count !== 'number' || typeof meta.outgoing_count !== 'number') {
+      violations.push('нет incoming_count/outgoing_count');
+    }
+    const rows = Array.isArray(card.properties)
+      ? (card.properties as Array<Record<string, unknown>>)
+      : [];
+    const names = rows.filter((row) => row.value_type === 'link').map((row) => String(row.property_name));
+    if (new Set(names).size !== names.length) violations.push('дубли имён свойств-связей');
+    for (const row of rows) {
+      for (const key of CARD_PROPERTY_ROW_SERVICE_FIELD_KEYS) {
+        if (key in row) violations.push(`служебное поле строки «${key}»`);
+      }
+      if (typeof row.description === 'string' && row.description.includes('. ')) {
+        violations.push('описание строки — не первое предложение');
+      }
+    }
+    return violations;
+  }
+
+  it('карточка: одна строка на имя свойства-связи, описания из реестра, meta-счётчики направлений, справочники id+name(+icon), types.list без повторов', async () => {
     const ctx = await buildMcpContext();
     try {
       const fixture = seedFixture(ctx);
@@ -1023,13 +1095,73 @@ describe('guard: карточки, справочники и каталог ти
       const linkTypeId = randomUUID();
       ndb
         .prepare(
-          `INSERT INTO link_types (id, name_forward, name_reverse, description, color, style,
+          `INSERT INTO link_types (id, name_forward, name_forward_key, name_reverse,
+                                   name_reverse_key, description, color, style,
                                    version, created_at, updated_at, created_by)
-           VALUES (?, 'сторожит', 'охраняется', 'описание сторожа связи', '#ff0000', 'dashed',
+           VALUES (?, 'сторожит', type_name_key('сторожит'), 'охраняется',
+                   type_name_key('охраняется'), 'описание сторожа связи', '#ff0000', 'dashed',
                    1, '2024', '2024', ?)`,
         )
         .run(linkTypeId, ctx.adminId);
       insertLink(ndb, fixture.richId, fixture.grandId, linkTypeId, { userId: ctx.adminId });
+      // Реестровое свойство-связь БЕЗ привязки к типу: в карточке даёт
+      // внетиповую строку (`outside_type: true`), описание — из реестра
+      // (0.17.2, требование 75a47975). Пара к типу связи создаётся здесь
+      // напрямую, чтобы не гонять полный `etn.ontology.write`.
+      const propertyId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO properties (id, layer_id, deleted, base_version, name, name_key,
+                                   value_type, config, description,
+                                   created_at, updated_at, created_by, updated_by,
+                                   created_at_ms, updated_at_ms)
+           VALUES (?, ?, 0, 0, 'сторожит', type_name_key('сторожит'), 'link', ?,
+                   'Внетиповое свойство сторожа. Хвост описания.', '2024', '2024', ?, ?, 0, 0)`,
+        )
+        .run(propertyId, ndb.layerId, JSON.stringify({ link_type_id: linkTypeId }), ctx.adminId, ctx.adminId);
+
+      // Симметричное свойство-связь (одно имя пары на оба направления): одна
+      // строка карточки, счётчик — УНИКАЛЬНЫЕ цели, а не рёбра.
+      const symmetricLinkTypeId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO link_types (id, name_forward, name_forward_key, name_reverse,
+                                   name_reverse_key, description, color, style,
+                                   version, created_at, updated_at, created_by)
+           VALUES (?, 'корешится', type_name_key('корешится'), 'корешится',
+                   type_name_key('корешится'), 'симметрия сторожа', '#00ff00', 'solid',
+                   1, '2024', '2024', ?)`,
+        )
+        .run(symmetricLinkTypeId, ctx.adminId);
+      const symmetricPropertyId = randomUUID();
+      ndb
+        .prepare(
+          `INSERT INTO properties (id, layer_id, deleted, base_version, name, name_key,
+                                   value_type, config, description,
+                                   created_at, updated_at, created_by, updated_by,
+                                   created_at_ms, updated_at_ms)
+           VALUES (?, ?, 0, 0, 'корешится', type_name_key('корешится'), 'link', ?,
+                   'Симметричное свойство сторожа. Хвост описания.', '2024', '2024', ?, ?, 0, 0)`,
+        )
+        .run(
+          symmetricPropertyId,
+          ndb.layerId,
+          JSON.stringify({ link_type_id: symmetricLinkTypeId }),
+          ctx.adminId,
+          ctx.adminId,
+        );
+      insertLink(ndb, fixture.richId, fixture.grandId, symmetricLinkTypeId, { userId: ctx.adminId });
+      insertLink(ndb, fixture.grandId, fixture.richId, symmetricLinkTypeId, { userId: ctx.adminId });
+      const trashedTargetId = insertRichThought(ndb, 'Корзинная цель симметрии', {
+        typeId: null,
+        userId: ctx.adminId,
+        trashed: true,
+        markedAt: new Date().toISOString(),
+      });
+      insertLink(ndb, fixture.richId, trashedTargetId, symmetricLinkTypeId, {
+        userId: ctx.adminId,
+        trashed: true,
+      });
 
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
@@ -1042,43 +1174,94 @@ describe('guard: карточки, справочники и каталог ти
         })) as {
           items: Array<Record<string, unknown>>;
           thought_types: Record<string, Record<string, unknown>>;
+          property_descriptions: Record<string, string>;
         };
         const card = resolve.items[0]!;
-        // 1. Структурные «Родители»/«Потомки» — счётчики без значений (2d48584f).
-        const cardProps = card.properties as Array<{
-          structural?: boolean;
-          count?: number;
-          value?: unknown;
-          targets?: unknown;
-        }>;
+        assert.deepEqual(compactCardViolations(card), [], 'resolve: карточка компактная');
+        // 1. Компактная карточка resolve: одна строка на ИМЯ свойства-связи,
+        //    набор полей строки — `COMPACT_PROPERTY_ROW_KEYS`, служебные поля
+        //    строк сняты, описаний в строках нет (они в словаре ответа).
+        const cardProps = card.properties as Array<Record<string, unknown>>;
         assert.ok(Array.isArray(cardProps), 'resolve: properties — массив');
         assert.ok(cardProps.length > 0, 'resolve: непустой набор свойств');
-        const cardStructural = cardProps.filter((p) => p.structural === true);
-        assert.ok(cardStructural.length >= 2, 'resolve: структурные счётчики присутствуют');
-        for (const p of cardStructural) {
-          assert.equal(typeof p.count, 'number', 'resolve: у структурного свойства есть count');
-          assert.equal('value' in p, false, 'resolve: структурное свойство без значений');
-          assert.equal('targets' in p, false, 'resolve: структурное свойство без целей');
-        }
-        // 2. `meta.link_stats` — единственный формат, у каждой записи имена.
-        const stats = (
-          card.meta as { link_stats: { stats: Array<Record<string, unknown>> } }
-        ).link_stats.stats;
-        assert.ok(stats.length >= 1, 'resolve: link_stats непуст');
-        for (const entry of stats) {
-          assert.ok('name_forward' in entry, 'link_stats: имя прямого типа связи');
-          assert.ok('name_reverse' in entry, 'link_stats: имя обратного типа связи');
-        }
-        const typedStat = stats.find((s) => s.link_type_id === linkTypeId);
-        assert.ok(typedStat, 'resolve: типизированное ребро присутствует в link_stats');
-        assert.equal(typedStat!.name_forward, 'сторожит');
-        assert.equal(typedStat!.name_reverse, 'охраняется');
-        assert.equal(
-          'link_types' in (card.meta as { link_stats: Record<string, unknown> }).link_stats,
-          false,
-          'link_stats: отдельного справочника link_types больше нет',
+        const linkNames = cardProps
+          .filter((p) => p.value_type === 'link')
+          .map((p) => String(p.property_name));
+        assert.deepEqual(
+          [...new Set(linkNames)].sort(),
+          [...linkNames].sort(),
+          'resolve: имя свойства-связи встречается одной строкой',
         );
-        // 3. Вложенный тип карточки — без визуальных полей и иерархии.
+        for (const row of cardProps) {
+          for (const key of Object.keys(row)) {
+            assert.ok(
+              COMPACT_PROPERTY_ROW_KEYS.includes(key),
+              `resolve.property «${String(row.property_name)}»: лишнее поле «${key}»`,
+            );
+          }
+          for (const key of CARD_PROPERTY_ROW_SERVICE_FIELD_KEYS) {
+            assert.equal(key in row, false, `resolve: служебное поле строки «${key}» снято`);
+          }
+          assert.equal('description' in row, false, 'resolve: описание в строке не дублируется');
+        }
+        // 2. Структурные «Родители»/«Потомки» — счётчики без значений.
+        const structuralRows = cardProps.filter(
+          (p) => p.property_name === 'Родители' || p.property_name === 'Потомки',
+        );
+        assert.equal(structuralRows.length, 2, 'resolve: обе структурные строки');
+        for (const row of structuralRows) {
+          assert.equal(row.value_type, 'link', 'resolve: структурная строка — свойство-связь');
+          assert.equal(typeof row.count, 'number', 'resolve: у структурного свойства есть count');
+          assert.equal('value' in row, false, 'resolve: структурное свойство без значений');
+          assert.equal('targets' in row, false, 'resolve: структурное свойство без целей');
+        }
+        // 3. `meta` компактной карточки: без `link_stats`, счётчики направлений
+        //    считают живые рёбра всех типов (17ae1e97).
+        const cardMeta = card.meta as Record<string, unknown>;
+        assert.equal('link_stats' in cardMeta, false, 'resolve: meta.link_stats снят');
+        assert.equal('parents_count' in cardMeta, false, 'resolve: parents_count снят');
+        assert.equal('children_count' in cardMeta, false, 'resolve: children_count снят');
+        const liveEdgeCount = (column: 'source_id' | 'target_id'): number =>
+          (
+            ndb
+              .prepare(
+                `SELECT COUNT(*) AS c FROM links_v
+                  WHERE ${column} = ? AND active = 1 AND marked_for_deletion = 0`,
+              )
+              .get(fixture.richId) as { c: number }
+          ).c;
+        assert.equal(
+          cardMeta.incoming_count,
+          liveEdgeCount('target_id'),
+          'resolve: incoming_count — живые входящие рёбра всех типов',
+        );
+        assert.equal(
+          cardMeta.outgoing_count,
+          liveEdgeCount('source_id'),
+          'resolve: outgoing_count — живые исходящие рёбра всех типов',
+        );
+        // 4. Симметричное свойство: одна строка, `symmetric: true`, счётчик —
+        //    УНИКАЛЬНЫЕ цели (как `total` витрины значений), а не рёбра.
+        const symmetricRow = cardProps.find((p) => p.property_name === 'корешится');
+        assert.ok(symmetricRow, 'resolve: строка симметричного свойства');
+        assert.equal(symmetricRow!.symmetric, true, 'resolve: признак симметричности');
+        assert.equal(
+          symmetricRow!.count,
+          1,
+          'resolve: симметричное свойство считает цели, а не рёбра',
+        );
+        // 5. Описания свойств — один раз на ответ, первым предложением реестра.
+        assert.equal(
+          resolve.property_descriptions[propertyId],
+          'Внетиповое свойство сторожа',
+          'resolve: property_descriptions — первое предложение описания реестра',
+        );
+        assert.equal(
+          resolve.property_descriptions[symmetricPropertyId],
+          'Симметричное свойство сторожа',
+          'resolve: словарь покрывает симметричное свойство',
+        );
+        // 6. Вложенный тип карточки — без визуальных полей и иерархии.
         const cardType = card.type as Record<string, unknown>;
         for (const key of COMPACT_VISUAL_FIELD_KEYS) {
           assert.equal(key in cardType, false, `resolve: card.type не должен нести «${key}»`);
@@ -1087,7 +1270,7 @@ describe('guard: карточки, справочники и каталог ти
         assert.equal('is_root' in cardType, false, 'resolve: card.type без is_root');
         assert.equal(typeof cardType.name, 'string', 'resolve: card.type.name');
         assert.ok('description' in cardType, 'resolve: card.type.description');
-        // 4. Справочник thought_types списка — только id+name+icon.
+        // 7. Справочник thought_types списка — только id+name+icon.
         for (const [id, entry] of Object.entries(resolve.thought_types)) {
           assert.deepEqual(
             Object.keys(entry).sort(),
@@ -1096,23 +1279,38 @@ describe('guard: карточки, справочники и каталог ти
           );
         }
 
-        // --- get: та же карточка, полная проекция, но без дублей ------------
+        // --- get: та же компактная карточка, описание — в строке -------------
         const got = (await call(client, 'etn.thoughts.get', {
           network_id: ctx.networkId,
           thought_id: fixture.richId,
         })) as Record<string, unknown>;
-        const gotStructural = (got.properties as Array<{ structural?: boolean; count?: number }>)
-          .filter((p) => p.structural === true);
-        assert.ok(gotStructural.length >= 2, 'get: структурные счётчики присутствуют');
+        assert.deepEqual(compactCardViolations(got), [], 'get: карточка компактная');
+        const gotProps = got.properties as Array<Record<string, unknown>>;
+        const gotStructural = gotProps.filter(
+          (p) => p.property_name === 'Родители' || p.property_name === 'Потомки',
+        );
+        assert.equal(gotStructural.length, 2, 'get: обе структурные строки');
         for (const p of gotStructural) {
           assert.equal(typeof p.count, 'number', 'get: у структурного свойства есть count');
         }
-        const gotStats = (got.meta as { link_stats: { stats: Array<Record<string, unknown>> } })
-          .link_stats.stats;
-        assert.ok(
-          gotStats.every((s) => 'name_forward' in s && 'name_reverse' in s),
-          'get: link_stats несёт имена типов связей',
+        const gotSymmetric = gotProps.find((p) => p.property_name === 'корешится');
+        assert.ok(gotSymmetric, 'get: строка симметричного свойства');
+        assert.equal(gotSymmetric!.symmetric, true, 'get: признак симметричности');
+        assert.equal(gotSymmetric!.count, 1, 'get: счётчик симметричного — цели, не рёбра');
+        const gotOutside = gotProps.find((p) => p.property_id === propertyId);
+        assert.ok(gotOutside, 'get: внетиповая строка с реестровым id');
+        assert.equal(gotOutside!.outside_type, true, 'get: внетиповая строка помечена');
+        assert.equal(
+          gotOutside!.description,
+          'Внетиповое свойство сторожа',
+          'get: описание реестра — первое предложение, в том числе у внетиповой строки',
         );
+        assert.equal(
+          'link_stats' in (got.meta as Record<string, unknown>),
+          false,
+          'get.compact: meta.link_stats снят',
+        );
+        assert.equal('property_descriptions' in got, false, 'get: словаря описаний нет');
         const gotType = got.type as Record<string, unknown>;
         for (const key of COMPACT_VISUAL_FIELD_KEYS) {
           assert.equal(key in gotType, false, `get: type не должен нести «${key}»`);
@@ -1284,6 +1482,74 @@ describe('guard: карточки, справочники и каталог ти
     } finally {
       await closeMcpContext(ctx);
     }
+  });
+
+  it('самопроверка: карточка старой формы краснеет, компактная — зелёная', () => {
+    // Подсунутая карточка прежней формы: сервисные поля и `version`,
+    // `meta.link_stats` с прежними счётчиками, две строки одного имени
+    // свойства-связи, полное описание вместо первого предложения.
+    const legacy = {
+      id: 'legacy',
+      title: 'Старая карточка',
+      type_id: null,
+      icon: null,
+      active: true,
+      marked_for_deletion: false,
+      created_at: '2024',
+      updated_at: '2024',
+      version: 7,
+      created_by: 'u',
+      properties: [
+        {
+          property_id: 'p1',
+          property_name: 'Родители',
+          value_type: 'link',
+          count: 1,
+          outside_type: false,
+          direction: 'in',
+          structural: true,
+          description: 'Первое предложение. Второе предложение.',
+        },
+        { property_id: 'p2', property_name: 'Родители', value_type: 'link', count: 2, outside_type: false },
+      ],
+      meta: { link_stats: { stats: [] }, parents_count: 0, children_count: 0 },
+    };
+    const violations = compactCardViolations(legacy);
+    assert.notDeepEqual(violations, [], 'старая форма обязана краснеть');
+    for (const expected of [
+      'лишнее поле «version»',
+      'лишнее поле «created_by»',
+      'meta.link_stats',
+      'прежние счётчики направлений',
+      'нет incoming_count/outgoing_count',
+      'дубли имён свойств-связей',
+      'служебное поле строки «structural»',
+      'описание строки — не первое предложение',
+    ]) {
+      assert.ok(violations.includes(expected), `самопроверка: «${expected}» найдено`);
+    }
+    const compact = {
+      id: 'compact',
+      title: 'Компактная карточка',
+      type_id: null,
+      icon: null,
+      active: true,
+      marked_for_deletion: false,
+      created_at: '2024',
+      updated_at: '2024',
+      properties: [
+        {
+          property_id: 'p1',
+          property_name: 'Родители',
+          value_type: 'link',
+          count: 1,
+          outside_type: false,
+          description: 'Первое предложение',
+        },
+      ],
+      meta: { incoming_count: 0, outgoing_count: 0 },
+    };
+    assert.deepEqual(compactCardViolations(compact), [], 'компактная форма зелёная');
   });
 });// ===========================================================================
 // Сторож 0.16.1 (задача f34066e1, операция 22f1ea95): блоки «Открытые дела» и

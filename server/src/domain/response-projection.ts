@@ -35,12 +35,21 @@
  * не сериализуются вовсе: агент отличает «поля нет» от «поле пусто» по
  * контракту инструмента, а пустой контейнер — только зря жжёт токены.
  *
- * Точечный `etn.thoughts.get` сохраняет полную проекцию: он НЕ использует
- * {@link projectThoughtRow}, у него собственная форма (`toCompactThought` в
- * `catalogs.ts`), где сервисные поля и `synonyms` остаются.
+ * Точечный `etn.thoughts.get` с 0.17.2 — тоже компактная проекция по умолчанию
+ * (требование 533ab1d9): поля мысли и строки свойств собирает
+ * {@link projectCardThought} по общим наборам ключей
+ * ({@link COMPACT_CARD_THOUGHT_KEYS}, {@link COMPACT_PROPERTY_ROW_KEYS}),
+ * `view: "full"` возвращает прежнюю форму (сервисные поля, `meta.link_stats`,
+ * `meta.parents_count`/`children_count`, описания в строках). Тот же набор
+ * ключей обслуживает карточки `etn.thoughts.resolve` — отдельного списка в
+ * инструменте нет (предложение 2 аудита проработки, 11.12.2026).
  */
 
-import type { CompactVisualFieldKeys } from '@etn/shared';
+import type {
+  CompactVisualFieldKeys,
+  PropertyDescriptionMap,
+  Thought,
+} from '@etn/shared';
 
 // ---------------------------------------------------------------------------
 // Наборы ключей
@@ -186,6 +195,121 @@ export function omitEmptyContainers<T>(payload: T): T {
     if (EMPTY_CONTAINERS.has(key) && isEmptyContainer(key, out[key])) delete out[key];
   }
   return out as T;
+}
+
+// ---------------------------------------------------------------------------
+// Компактная карточка мысли `etn.thoughts.get` / `etn.thoughts.resolve`
+// ---------------------------------------------------------------------------
+
+/**
+ * Поля карточки мысли в компактной проекции (0.17.2, требования 533ab1d9 и
+ * 964aaae2): идентичность и жизненный цикл. Сервисные и визуальные поля не
+ * входят — они остаются в `view: "full"`. Набор — единственный: его читают
+ * точечный `get` и карточки `resolve`, поэтому наборы ключей обеих проекций
+ * совпадают (сторож `guard-mcp-list-projection` импортирует его отсюда).
+ */
+export const COMPACT_CARD_THOUGHT_KEYS: readonly (keyof Thought)[] = [
+  'id',
+  'title',
+  'type_id',
+  'icon',
+  'active',
+  'marked_for_deletion',
+  'created_at',
+  'updated_at',
+  'synonyms',
+];
+
+/**
+ * Блоки конверта карточки, которые не являются полями мысли: вложенный тип,
+ * строки свойств, `meta` и полный постоянный комментарий `resolve`. Переносятся
+ * в обеих проекциях как есть — набор ключей конверта одинаков (K1, C2).
+ */
+export const CARD_ENVELOPE_BLOCK_KEYS: readonly string[] = [
+  'type',
+  'properties',
+  'meta',
+  'comment_preview',
+];
+
+/**
+ * Поля строки свойства в компактной карточке (0.17.2, требование c0f922a7):
+ * адрес свойства, имя, вид значения, значение (скаляр) или число рёбер
+ * (связь), признак «вне типа», `symmetric` и описание первым предложением.
+ * Служебные поля строк (`version`, владелец, направление, авторство и т.п.) —
+ * {@link CARD_PROPERTY_ROW_SERVICE_FIELD_KEYS} — в компактную карточку не
+ * входят.
+ */
+export const COMPACT_PROPERTY_ROW_KEYS: readonly string[] = [
+  'property_id',
+  'property_name',
+  'value_type',
+  'value',
+  'count',
+  'outside_type',
+  'symmetric',
+  'description',
+];
+
+/**
+ * Служебные поля строки свойства, снимаемые компактной проекцией (0.17.2,
+ * требование 533ab1d9): адрес записи значения, владелец, направление и сторона
+ * ребра, служебные флаги, отметки времени и тип связи. Направление и сторону
+ * агент получает именем свойства; тип связи — витриной значений.
+ */
+export const CARD_PROPERTY_ROW_SERVICE_FIELD_KEYS: readonly string[] = [
+  'id',
+  'owner_type',
+  'owner_id',
+  'direction',
+  'side',
+  'structural',
+  'required',
+  'updated_at',
+  'created_by',
+  'updated_by',
+  'created_at_ms',
+  'updated_at_ms',
+  'link_type_id',
+];
+
+const CARD_THOUGHT_KEEP = new Set<string>(COMPACT_CARD_THOUGHT_KEYS);
+const CARD_ENVELOPE = new Set<string>(CARD_ENVELOPE_BLOCK_KEYS);
+
+/**
+ * Компактная проекция карточки мысли: только поля из
+ * {@link COMPACT_CARD_THOUGHT_KEYS} плюс блоки конверта
+ * ({@link CARD_ENVELOPE_BLOCK_KEYS}); пустые контейнеры не пишутся. Одна
+ * функция на `etn.thoughts.get` и `etn.thoughts.resolve` — наборы ключей
+ * обеих карточек гарантированно совпадают (требование 964aaae2, K1).
+ */
+export function projectCardThought<T extends object>(card: T): T {
+  const source = card as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(source)) {
+    if (!CARD_THOUGHT_KEEP.has(key) && !CARD_ENVELOPE.has(key)) continue;
+    const value = source[key];
+    if (EMPTY_CONTAINERS.has(key) && isEmptyContainer(key, value)) continue;
+    out[key] = value;
+  }
+  return out as T;
+}
+
+/**
+ * Справочник описаний свойств конверта `etn.thoughts.resolve` (0.17.2,
+ * требование 17ae1e97): `{[property_id]: "<первое предложение>"}`. Описание
+ * берётся только из реестра свойств; нет описания — нет записи (не пустая
+ * строка и не `null`).
+ */
+export function toPropertyDescriptions(
+  properties: Iterable<{ id: string; description: string | null }>,
+): PropertyDescriptionMap {
+  const out: PropertyDescriptionMap = {};
+  for (const property of properties) {
+    const sentence = firstSentence(property.description);
+    if (sentence !== null) out[property.id] = sentence;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

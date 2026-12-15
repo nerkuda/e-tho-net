@@ -19,6 +19,7 @@ import type {
   McpEffectiveTypeProperty,
   PropertyConfig,
   PropertyValueValue,
+  ResolvedThoughtRefValue,
 } from './thought-type.js';
 import type { RealtimeEventType } from './realtime.js';
 import type {
@@ -983,28 +984,82 @@ export interface McpMetricsToolsResult {
 // ---------------------------------------------------------------------------
 
 /**
- * Drop-in replacement of {@link Thought} for MCP read tools called with
- * `view: 'compact'`. Drops purely visual and service fields the agent never
- * consumes (text/background colours, font-style flags, icon attachment id,
- * `is_protected`/`is_root`); `icon` (the emoji / image reference itself) is
- * kept because it carries semantic information the agent uses to recognise a
- * node. Everything else — id, title, type, synonyms, lifecycle timestamps —
- * is identical to the full projection.
+ * Компактная карточка мысли MCP (0.17.2, требование 533ab1d9): только поля
+ * идентичности и жизненного цикла. Сервисные поля (`version`, авторство,
+ * отметки удаления, `manual_position`) и визуальные поля в компактную карточку
+ * не входят — они остаются в `view: "full"`. Один набор ключей обслуживает и
+ * точечный `etn.thoughts.get`, и карточки `etn.thoughts.resolve`: его держит
+ * `COMPACT_CARD_THOUGHT_KEYS` в `server/src/domain/response-projection.ts`.
+ *
+ * `icon` (значение emoji/ссылки) остаётся — оно семантично; пустой список
+ * синонимов не сериализуется.
  */
-export type CompactThought = Omit<
+export type CompactThought = Pick<
   Thought,
-  | 'fg_color'
-  | 'bg_color'
-  | 'icon_color'
-  | 'font_bold'
-  | 'font_italic'
-  | 'font_underline'
-  | 'font_strike'
-  | 'icon_kind'
-  | 'icon_attachment_id'
-  | 'is_protected'
-  | 'is_root'
->;
+  | 'id'
+  | 'title'
+  | 'type_id'
+  | 'icon'
+  | 'active'
+  | 'marked_for_deletion'
+  | 'created_at'
+  | 'updated_at'
+> & {
+  /** Синонимы — только когда они есть (пустой контейнер не пишется). */
+  synonyms?: string[];
+};
+
+/**
+ * Скалярная строка компактной карточки мысли (0.17.2, требование c0f922a7):
+ * `property_id`, имя, вид значения, само значение и признак «вне типа». Прочие
+ * поля строки (`id` значения, владелец, авторство, отметки) — служебные и
+ * в компактную карточку не входят.
+ */
+export interface CompactScalarPropertyRow {
+  property_id: string;
+  property_name: string;
+  value_type: Exclude<PropertyValueType, 'link'>;
+  value: PropertyValueValue | ResolvedThoughtRefValue;
+  outside_type: boolean;
+  /**
+   * Первое предложение описания свойства из реестра — только в точечном
+   * `etn.thoughts.get`; карточки `resolve` описывают свойства один раз на
+   * ответ в {@link PropertyDescriptionMap}.
+   */
+  description?: string;
+}
+
+/**
+ * Строка свойства-связи компактной карточки мысли (0.17.2, требования
+ * c0f922a7 и 75a47975): ОДНА строка на имя свойства. `count` — живые рёбра
+ * этого свойства; у симметричного свойства — уникальные цели (мысли на другом
+ * конце), поэтому рядом стоит `symmetric: true`. Прямое и обратное имена пары —
+ * разные строки (как их видит пользователь).
+ */
+export interface CompactLinkPropertyRow {
+  property_id: string;
+  property_name: string;
+  value_type: 'link';
+  count: number;
+  outside_type: boolean;
+  /** `true` — свойство симметричное (одно имя у обеих сторон). */
+  symmetric?: true;
+  /** Первое предложение описания свойства из реестра (только `get`). */
+  description?: string;
+}
+
+/** Строка `properties[]` компактной карточки мысли `get`/`resolve`. */
+export type CompactCardPropertyRow =
+  | CompactScalarPropertyRow
+  | CompactLinkPropertyRow;
+
+/**
+ * Справочник описаний свойств конверта `etn.thoughts.resolve` (0.17.2,
+ * требование 17ae1e97): `{[property_id]: "<первое предложение>"}` по всем
+ * свойствам, встретившимся в карточках ответа. Нет описания в реестре — нет
+ * записи.
+ */
+export type PropertyDescriptionMap = Record<string, string>;
 
 /**
  * Drop-in replacement of {@link ThoughtRef} for the neighbours catalogue and

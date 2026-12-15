@@ -14,7 +14,7 @@ import { COMMENT_PREVIEW_CHARS } from '@etn/shared';
 
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
 import type { NetworkDb } from '../src/db/network-db.js';
-import { getThoughtMeta } from '../src/domain/thought-meta.js';
+import { getThoughtMeta, toCompactThoughtMeta } from '../src/domain/thought-meta.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -105,6 +105,50 @@ describe('thought meta (N2)', { skip: !nativeAvailable() }, () => {
       // типа (или без отборов у её типа) — пустой массив.
       views: [],
     });
+  });
+
+  it('toCompactThoughtMeta — счётчики направлений, без link_stats и служебных полей views (0.17.2)', () => {
+    const ndb = createInMemoryNetworkDb();
+    const t = seedThought(ndb);
+    const p = seedThought(ndb);
+    const c = seedThought(ndb);
+    seedLink(ndb, p, t);
+    seedLink(ndb, t, c);
+    const base = getThoughtMeta(ndb, t);
+    const compact = toCompactThoughtMeta({
+      ...base,
+      views: [
+        {
+          id: 'v1',
+          name: 'Отбор',
+          name_key: 'отбор',
+          description: 'описание отбора',
+          defined_on: 'type',
+          scope: 'type',
+          inherited: false,
+          is_default: false,
+          own_default: false,
+        },
+      ],
+    });
+    // Счётчики направлений — живые рёбра; прежние имена и profile сняты.
+    assert.equal(compact.incoming_count, 1);
+    assert.equal(compact.outgoing_count, 1);
+    assert.equal('parents_count' in compact, false);
+    assert.equal('children_count' in compact, false);
+    assert.equal('link_stats' in compact, false);
+    // Записи views — без служебных `name_key`/`description`.
+    assert.deepEqual(compact.views, [
+      {
+        id: 'v1',
+        name: 'Отбор',
+        defined_on: 'type',
+        scope: 'type',
+        inherited: false,
+        is_default: false,
+        own_default: false,
+      },
+    ]);
   });
 
   it('counts only active links for parents and children', () => {

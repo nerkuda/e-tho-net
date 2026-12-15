@@ -195,6 +195,23 @@ describe('guard: MCP — описания несут контрактные фо
     ]);
   });
 
+  it('etn.thoughts.get/resolve: компактная карточка и словарь описаний свойств (68e7d0ed)', async () => {
+    const all = await toolDescriptions();
+    // 0.17.2: описание — единственный носитель контракта карточки для агента,
+    // поэтому сжатие прозы не должно потерять ни одной новой опоры.
+    assertMentions(descriptionOf(all, 'etn.thoughts.get'), 'etn.thoughts.get', [
+      'one row per link-property name',
+      '`meta.incoming_count`/`outgoing_count`',
+      'first sentence of the registry description',
+      '`view: "full"` — legacy shape',
+    ]);
+    assertMentions(descriptionOf(all, 'etn.thoughts.resolve'), 'etn.thoughts.resolve', [
+      'one row per link-property name',
+      '`property_descriptions` — property descriptions once per response',
+      '`view: "full"` restores the legacy shape',
+    ]);
+  });
+
   it('etn.views.run: якорная мысль исключается из выдачи и total (8a87586d)', async () => {
     const all = await toolDescriptions();
     const description = descriptionOf(all, 'etn.views.run');

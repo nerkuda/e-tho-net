@@ -33,7 +33,7 @@ import {
 import type { NetworkDb } from '../../db/network-db.js';
 import { ThoughtsFindDuplicates, ThoughtsGet, ThoughtsNeighbors, ThoughtsQuery, ThoughtsResolve, ThoughtsSearch, ThoughtsSubgraph, ThoughtsUsage } from '../../contracts.js';
 import { getLinkFillingFlags } from '../../domain/link-service.js';
-import { findThoughtUsageValues, getNetworkProperty, getPropertyValuesResolved, resolveConditionPropertyRef } from '../../domain/property-service.js';
+import { findThoughtUsageValues, getNetworkProperty, getPropertyValuesResolved, getRegistryPropertiesById, resolveConditionPropertyRef, toCompactCardProperties } from '../../domain/property-service.js';
 import { shrinkSubgraphToBudget } from '../subgraph-budget.js';
 import { mcpRequestToQuery } from '../../domain/query-service.js';
 import { parseFilterAst } from '../../domain/filter-ast.js';
@@ -48,14 +48,16 @@ import {
   subgraphAsync,
   traverseAsync,
 } from '../../domain/heavy-read.js';
-import { getThoughtMeta } from '../../domain/thought-meta.js';
+import { getThoughtMeta, toCompactThoughtMeta } from '../../domain/thought-meta.js';
 import { getThoughtDealsMeta } from '../../domain/thought-task-meta.js';
 import { recordReads } from '../../domain/read-metrics-service.js';
-import { linkTypeCatalog, thoughtTypeCatalog, toCardThoughtType, toCompactThought, withSanitizedIcon } from '../catalogs.js';
+import { linkTypeCatalog, thoughtTypeCatalog, toCardThoughtType, withSanitizedIcon } from '../catalogs.js';
 import {
   omitEmptyContainers,
+  projectCardThought,
   projectLinkRow,
   projectThoughtRows,
+  toPropertyDescriptions,
 } from '../../domain/response-projection.js';
 import { getThoughtType, resolveThoughtTypeIdByName } from '../../domain/thought-type-service.js';
 import { getEffectiveViewsForThought } from '../../domain/thought-type-views-service.js';
@@ -804,22 +806,20 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Thought (full)',
       description:
-        'One thought in full: synonyms, the embedded type (`name` + AI description, no visual fields) and ' +
-        'property values: out-of-type in the effective per-thought order, type ones in the order ' +
-        'of the query (see ' +
-        '`GET …/types/{id}/properties`); `outside_type: true` — the property is not on the owner type ' +
-        'chain, the card is not empty). The network\'s structural parent/child properties stay in ' +
-        '`properties` as counters only (`count`, no targets; keys are the names visible on the ' +
-        'card; a parent is set by that property — see `etn.thoughts.write`); the same numbers are in `meta`. ' +
-        '`meta.deletion_blocks` — deletion blocks. ' +
-        '`meta.permanent` — the full text of the permanent comment (in full — `etn.comments.get`). ' +
-        '`meta.link_stats` — active link counters by `(link_type_id, direction)` with type names. ' +
-        '`meta.views` — the effective views of the thought: type (`scope: "type"`), then out-of-type ' +
-        '(`scope: "thought"`), `defined_on` — the owner; ' +
-        'executed via `etn.views.run`. `view: "compact"` (default) — without visual fields. ' +
-        '`include_task_meta: true` adds `meta.open_tasks` (open tasks where the thought is a subject) and ' +
-        '`meta.reminders` (the caller\'s own reminders about the thought); OFF by default; ' +
-        'the full lists are the `etn.ops` actions `tasks.list`/`reminders.list`.',
+        'One thought: thought fields, embedded type (`name` + AI description) and property values ' +
+        '(out-of-type first, then type ones in the type\'s order; `outside_type: true` — property ' +
+        'not on the owner type chain). `properties` — one row per link-property name with a ' +
+        'live-edge `count` (symmetric — unique targets, `symmetric: true`); network structural ' +
+        'parent/child rows are counters only (names visible on the card; the key sets a parent — ' +
+        'see `etn.thoughts.write`). ' +
+        '`meta.incoming_count`/`outgoing_count` — live edges per direction; ' +
+        '`meta.deletion_blocks`; `meta.permanent` — full permanent comment (in full — ' +
+        '`etn.comments.get`); `meta.views` — type then out-of-type views (`scope`, `defined_on`), ' +
+        'run via `etn.views.run`. `view: "compact"` (default) — no visual/service fields; row ' +
+        '`description` — first sentence of the registry description. `view: "full"` — legacy ' +
+        'shape: service fields, `meta.link_stats`, `parents_count`/`children_count`, row ' +
+        'descriptions. `include_task_meta: true` adds `meta.open_tasks`/`meta.reminders` (full ' +
+        'lists — `etn.ops` `tasks.list`/`reminders.list`); OFF by default.',
       inputSchema: ThoughtsGet.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.get'],
     },
@@ -865,26 +865,33 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const view: McpViewMode = args.view ?? 'compact';
         // Bug fix (docs/05-mcp-server.md §5.1e): a `data:` icon URL is dropped
         // in every view — see `sanitizeIcon`/`withSanitizedIcon` in
-        // ./catalogs.ts for the rationale. Applied before the O12 branch so
-        // both `full` and `compact` get the same treatment.
+        // ./catalogs.ts for the rationale. Applied before the projection
+        // branch so both `full` and `compact` get the same treatment.
         const thought = withSanitizedIcon(rawThought);
         // 0.8.3 (требование «Каталоги типов в ответах read-инструментов»):
         // вложенный тип карточки — `name` + `description`, без визуальных
         // полей. Полное определение — в `etn.types.list`.
         const type = toCardThoughtType(rawType);
-        // 0.17.1 (задача 2d48584f, ошибка 3e4acdc4): структурные «Родители»/
-        // «Потомки» остаются в `properties` счётчиками (`count`, без целей);
-        // агент видит их как обычные свойства. Числа дублируются в
-        // `meta.parents_count`/`children_count` и `meta.link_stats`.
-        // Keep the response envelope identical between views — only the
-        // thought-level fields differ. `type`, `properties` and `meta` were
-        // never affected by the O12 projection change.
-        const projected = view === 'full' ? thought : toCompactThought(thought);
+        const cardMeta = deals === null ? meta : { ...meta, ...deals };
+        if (view === 'full') {
+          // 0.17.2 (задача 68e7d0ed): `full` — прежняя форма карточки (K5):
+          // сервисные поля, `meta.link_stats` и `parents_count`/`children_count`,
+          // описания свойств в строках.
+          return { ...thought, type, properties, meta: cardMeta };
+        }
+        // 0.17.2: компактная карточка. `properties` — одна строка на имя
+        // свойства-связи со счётчиком (структурные «Родители»/«Потомки» —
+        // счётчиками, 0.17.1/3e4acdc4), `description` — первое предложение
+        // описания реестра; `meta` — без `link_stats`, счётчики направлений —
+        // `incoming_count`/`outgoing_count`; наборы ключей общие с карточками
+        // `resolve` (`response-projection.ts`, `thought-meta.ts`).
         return {
-          ...projected,
+          ...projectCardThought(thought),
           type,
-          properties,
-          meta: deals === null ? meta : { ...meta, ...deals },
+          properties: toCompactCardProperties(ndb, args.thought_id, properties, {
+            rowDescriptions: true,
+          }),
+          meta: toCompactThoughtMeta(cardMeta),
         };
       }),
   );
@@ -899,20 +906,17 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
     {
       title: 'Batch thought read',
       description:
-        'Batch read by id list: `items[]` (cards in first-appearance order, duplicates ' +
-        'collapsed) + `missing[]`. An unresolvable id (including a short prefix — ' +
-        'not found or ambiguous) goes to `missing[]` instead of rejecting the whole batch. ' +
-        'The card carries the thought, the embedded type (`name` + `description`), ' +
-        'properties (the network\'s structural parent/child properties — counters only: `count`, no ' +
-        'targets; their keys are the names visible on the card), `meta.link_stats` ' +
-        '(counters with link type names), ' +
-        'the full-text `comment_preview` and `meta.views` — ' +
-        'the effective view set for each thought (type + out-of-type with `scope`). ' +
-        'The permanent comment — once, in full in `comment_preview`; ' +
-        '`meta.permanent` is intentionally `null` (not a sign of absence; the full form — `etn.thoughts.get`). ' +
-        'Limit — 100 ids per call. ' +
-        '`include_task_meta: true` adds `meta.open_tasks` and `meta.reminders` ' +
-        'to every card (the same blocks as `etn.thoughts.get`); OFF by default.',
+        'Batch read by ids: `items[]` (first-appearance order, duplicates collapsed) + `missing[]` ' +
+        '(an unresolvable or ambiguous id goes there instead of failing the batch). The card: ' +
+        'thought (compact by default — no visual/service fields), embedded type, `properties` (one ' +
+        'row per link-property name with a live-edge `count`; structural parent/child — counters ' +
+        'only), `meta.incoming_count`/`outgoing_count`, full-text `comment_preview`, `meta.views` ' +
+        '(`scope`, `defined_on`). `property_descriptions` — property descriptions once per ' +
+        'response, keyed by property id (both views). No `meta.link_stats`; `view: "full"` ' +
+        'restores the legacy shape (service fields, `link_stats`, row descriptions). The permanent ' +
+        'comment — once, in `comment_preview`; `meta.permanent` is intentionally `null` (the full ' +
+        'form — `etn.thoughts.get`). Limit — 100 ids. `include_task_meta: true` adds ' +
+        '`meta.open_tasks`/`meta.reminders` to every card (as in `etn.thoughts.get`); OFF by default.',
       inputSchema: ThoughtsResolve.schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.resolve'],
     },
@@ -945,16 +949,31 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         // которую зовёт `getThoughtsByIdsResolved` (домен, требование eaca1253).
         // Дополнительной обвязки здесь не требуется — `card.meta.views` уже
         // заполнен.
-        const itemsWithViews = sanitizedItems;
-        // Compact-проекция карточки — единый сериализатор (projection.ts):
-        // визуальные поля (цвета, флаги шрифта, вложение иконки) и сервисные
-        // (version, авторство) снимаются, пустые synonyms/views не пишутся;
-        // `icon`, `type`, `properties`, `meta` и `comment_preview` остаются в
-        // полной форме — тот же контракт, что и у `etn.thoughts.get`.
+        // 0.17.2 (задача 68e7d0ed, требование 75a47975): описания свойств —
+        // один раз на ответ словарём `property_descriptions` (обе проекции).
+        // Источник — реестр, а не строки: реестр читается одним запросом на
+        // пачку карточек.
+        const propertyRegistry = getRegistryPropertiesById(
+          ndb,
+          sanitizedItems.flatMap((card) => card.properties.map((row) => row.property_id)),
+        );
+        const propertyDescriptions = toPropertyDescriptions(propertyRegistry.values());
+        // Компакт-проекция карточки — та же, что у `etn.thoughts.get` (общие
+        // наборы ключей в `response-projection.ts`/`thought-meta.ts`): одна
+        // строка на имя свойства-связи, `meta` без `link_stats` и со
+        // счётчиками направлений `incoming_count`/`outgoing_count`; `full` —
+        // прежняя форма (K5): сервисные поля, `link_stats`, описания в строках.
         const items =
           view === 'full'
-            ? itemsWithViews
-            : projectThoughtRows(itemsWithViews);
+            ? sanitizedItems
+            : sanitizedItems.map((card) => ({
+                ...projectCardThought(card),
+                properties: toCompactCardProperties(ndb, card.id, card.properties, {
+                  rowDescriptions: false,
+                  registry: propertyRegistry,
+                }),
+                meta: toCompactThoughtMeta(card.meta),
+              }));
         // 0.16.1 (задача f34066e1, операция 22f1ea95): блоки «Открытые дела» и
         // напоминания — на каждую карточку и только по флагу; по умолчанию
         // пакет не раздувается задачами (бюджет держит guard-mcp-list-projection).
@@ -977,7 +996,13 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           ndb,
           sanitizedItems.map((c) => c.type_id),
         );
-        return { items: withDeals, missing: result.missing, thought_types: thoughtTypes };
+        return {
+          items: withDeals,
+          missing: result.missing,
+          thought_types: thoughtTypes,
+          // 0.17.2 (задача 68e7d0ed): описания свойств — один раз на ответ.
+          property_descriptions: propertyDescriptions,
+        };
       }),
   );
   mcp.registerTool(

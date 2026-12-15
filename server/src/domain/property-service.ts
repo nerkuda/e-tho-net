@@ -38,6 +38,8 @@ import {
   buildLikePattern,
   parseFilterKeywords,
   typeNameKey,
+  type CompactCardPropertyRow,
+  type CompactScalarPropertyRow,
   type EffectiveTypeProperty,
   type Link,
   type LinkPropertyDirection,
@@ -112,6 +114,7 @@ import {
   type TypeTable,
 } from './type-hierarchy.js';
 import { resolveThoughtId } from './thought-id.js';
+import { firstSentence } from './response-projection.js';
 
 // ===========================================================================
 // Shared helpers
@@ -5519,6 +5522,174 @@ export function getPropertyValuesResolved(
     // 0.14.1 (контракт 27ed2b39): карточка MCP отдаёт внетиповые свойства в
     // эффективном порядке.
     reorderOutsideTypeProperties(ndb, ownerId, out);
+  }
+  return out;
+}
+
+/**
+ * Реестровые строки свойств по id одним запросом (0.17.2): нужны компактной
+ * карточке MCP для описаний и признака симметричности. Неизвестный id
+ * пропускается; пустой id (легаси-ребро без реестрового свойства) не
+ * запрашивается.
+ */
+export function getRegistryPropertiesById(
+  ndb: NetworkDb,
+  propertyIds: readonly string[],
+): Map<string, NetworkProperty> {
+  const ids = [...new Set(propertyIds.filter((id) => id !== ''))];
+  const out = new Map<string, NetworkProperty>();
+  if (ids.length === 0) return out;
+  const rows = ndb
+    .prepare(`SELECT * FROM properties_v WHERE id IN (${ids.map(() => '?').join(', ')})`)
+    .all(...ids) as PropertyRow[];
+  for (const row of rows) out.set(row.id, rowToNetworkProperty(row));
+  return out;
+}
+
+/** `true` — ребро строки является проекцией свойства-связи с счётчиком. */
+function isResolvedLinkProperty(
+  row: ResolvedPropertyValue | ResolvedLinkProperty,
+): row is ResolvedLinkProperty {
+  return row.value_type === 'link' && 'count' in row;
+}
+
+/**
+ * Уникальные цели симметричного свойства у мысли (0.17.2, требование c0f922a7):
+ * одна строка свойства считает МЫСЛИ на другом конце, а не рёбра. Схлопывание —
+ * то же, что у витрины значений (`findThoughtUsageValues`): на цель показывается
+ * исходящее от мысли ребро, при его отсутствии — встречное с наименьшим
+ * `link_id`; считается только живое показанное ребро. Поэтому число строки
+ * совпадает с `total` витрины при умолчаниях (шаг 1 сценария С2).
+ */
+function countSymmetricTargets(
+  ndb: NetworkDb,
+  thoughtId: string,
+  linkTypeId: string | null,
+): number {
+  if (linkTypeId === null) return 0;
+  const row = ndb
+    .prepare(
+      `WITH edges AS (
+         SELECT l.id AS link_id, l.active AS link_active,
+                l.marked_for_deletion AS link_trashed,
+                CASE WHEN l.source_id = ? THEN l.target_id ELSE l.source_id END AS other_id,
+                CASE WHEN l.source_id = ? THEN 0 ELSE 1 END AS dir_rank
+           FROM links_v l
+          WHERE l.type_id = ? AND (l.source_id = ? OR l.target_id = ?)
+       ),
+       shown AS (
+         SELECT e.link_active, e.link_trashed,
+                ROW_NUMBER() OVER (
+                  PARTITION BY e.other_id ORDER BY e.dir_rank ASC, e.link_id ASC
+                ) AS rn
+           FROM edges e
+       )
+       SELECT COUNT(*) AS c FROM shown s
+        WHERE s.rn = 1 AND s.link_active = 1 AND s.link_trashed = 0`,
+    )
+    .get(thoughtId, thoughtId, linkTypeId, thoughtId, thoughtId) as { c: number };
+  return row.c;
+}
+
+/** Options for {@link toCompactCardProperties}. */
+export interface CompactCardPropertiesOptions {
+  /**
+   * `true` — точечный `etn.thoughts.get`: описание свойства едет в строке
+   * первым предложением реестра. `false` — карточки `etn.thoughts.resolve`:
+   * описания собираются один раз на ответ в `property_descriptions`.
+   */
+  rowDescriptions: boolean;
+  /**
+   * Готовый реестровый справочник (resolve читает его один раз на пачку
+   * карточек). Не передан — функция дочитывает нужные id сама.
+   */
+  registry?: ReadonlyMap<string, NetworkProperty>;
+}
+
+/**
+ * Строки свойств компактной карточки MCP (0.17.2, требования c0f922a7 и
+ * 75a47975). Отдельный MCP-строитель: REST-проекции и карточка GUI остаются
+ * прежними (K5) — {@link getPropertyValuesResolved} не меняется, функция лишь
+ * проектирует его строки.
+ *
+ * Правила:
+ *   * одна строка на ИМЯ свойства-связи: прямое и обратное имена пары —
+ *     разные строки, а строки одного имени (симметричные направления,
+ *     типовая и внетиповая проекции) схлопываются;
+ *   * `count` — живые рёбра своего свойства; у симметричного — уникальные цели
+ *     (мысли на другом конце), рядом `symmetric: true`;
+ *   * `outside_type` строки-схлопывания — `false`, если свойство привязано
+ *     к типу мысли хотя бы одной из строк;
+ *   * `description` (только `get`) — первое предложение описания РЕЕСТРА;
+ *     описания нет — поля нет;
+ *   * служебные поля строк не пишутся (набор — `COMPACT_PROPERTY_ROW_KEYS`
+ *     в `response-projection.ts`);
+ *   * порядок — как у полной карточки: строка схлопывания встаёт на место
+ *     первого вхождения.
+ */
+export function toCompactCardProperties(
+  ndb: NetworkDb,
+  thoughtId: string,
+  rows: ReadonlyArray<ResolvedPropertyValue | ResolvedLinkProperty>,
+  options: CompactCardPropertiesOptions,
+): CompactCardPropertyRow[] {
+  const registry =
+    options.registry ??
+    getRegistryPropertiesById(
+      ndb,
+      rows.map((row) => row.property_id),
+    );
+  const descriptionOf = (propertyId: string): string | null =>
+    options.rowDescriptions
+      ? firstSentence(registry.get(propertyId)?.description)
+      : null;
+
+  // Группы строк-связей по имени: одна строка на имя.
+  const linkGroups = new Map<string, ResolvedLinkProperty[]>();
+  for (const row of rows) {
+    if (!isResolvedLinkProperty(row)) continue;
+    const group = linkGroups.get(row.property_name);
+    if (group === undefined) linkGroups.set(row.property_name, [row]);
+    else group.push(row);
+  }
+
+  const out: CompactCardPropertyRow[] = [];
+  const emitted = new Set<string>();
+  for (const row of rows) {
+    if (!isResolvedLinkProperty(row)) {
+      const description = descriptionOf(row.property_id);
+      out.push({
+        property_id: row.property_id,
+        property_name: row.property_name,
+        value_type: row.value_type as CompactScalarPropertyRow['value_type'],
+        value: row.value,
+        outside_type: row.outside_type,
+        ...(description !== null ? { description } : {}),
+      });
+      continue;
+    }
+    if (emitted.has(row.property_name)) continue;
+    emitted.add(row.property_name);
+    const group = linkGroups.get(row.property_name)!;
+    const first = group[0]!;
+    // Симметричность — по именам типа связи (как у витрины значений,
+    // `resolveUsageProperty`): прямое и обратное имена совпадают. У
+    // структурного свойства типа связи нет — симметрии нет.
+    const linkType = first.link_type_id === null ? null : getLinkType(ndb, first.link_type_id);
+    const symmetric = linkType !== null && linkType.name_forward === linkType.name_reverse;
+    const count = symmetric
+      ? countSymmetricTargets(ndb, thoughtId, first.link_type_id)
+      : group.reduce((sum, item) => sum + item.count, 0);
+    const description = descriptionOf(first.property_id);
+    out.push({
+      property_id: first.property_id,
+      property_name: first.property_name,
+      value_type: 'link',
+      count,
+      outside_type: group.every((item) => item.outside_type),
+      ...(symmetric ? { symmetric: true as const } : {}),
+      ...(description !== null ? { description } : {}),
+    });
   }
   return out;
 }

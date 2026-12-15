@@ -2060,11 +2060,11 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
 
         // `children_count` — живые исходящие рёбра, не число мыслей: дубль
         // ребра даёт 2, неактивное и корзинное не считаются. Паритет с
-        // `counters.children_count` карточки (`etn.thoughts.get`).
+        // `meta.outgoing_count` карточки (`etn.thoughts.get`, 0.17.2).
         assert.equal(intro!.children_count, 2);
         assert.equal(conclusion!.children_count, 0);
         const card = toolJson<{
-          meta: { children_count: number };
+          meta: { outgoing_count: number };
         }>(
           await handle.client.callTool({
             name: 'etn.thoughts.get',
@@ -2072,9 +2072,9 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           }),
         );
         assert.equal(
-          card.meta.children_count,
+          card.meta.outgoing_count,
           intro!.children_count,
-          'children_count строки = counters.children_count карточки',
+          'children_count строки = meta.outgoing_count карточки',
         );
 
         // Сняты справочники: `thought_types`, `node_section_type` (0.17.2).
@@ -2275,13 +2275,13 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         assert.equal(data.home?.body_md, null);
         // Линия не вакуумная: у HOME действительно нет родительских рёбер,
         // иначе тест не доказывал бы поиск по `is_root`, а не обход дерева.
-        const homeCard = toolJson<{ meta: { parents_count: number } }>(
+        const homeCard = toolJson<{ meta: { incoming_count: number } }>(
           await handle.client.callTool({
             name: 'etn.thoughts.get',
             arguments: { network_id: ctx.networkId, thought_id: ctx.homeId },
           }),
         );
-        assert.equal(homeCard.meta.parents_count, 0, 'fixture: у HOME нет родительских рёбер');
+        assert.equal(homeCard.meta.incoming_count, 0, 'fixture: у HOME нет родительских рёбер');
       } finally {
         await handle.close();
       }
@@ -4513,7 +4513,8 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
           assert.equal(c.id, childId);
           assert.equal(c.title, 'Цветная мысль');
           assert.equal(c.icon, '🎨');
-          assert.deepEqual(c.synonyms, []);
+          // Пустой контейнер не пишется: synonyms сняты (0.17.2).
+          assert.equal('synonyms' in c, false, 'compact get: пустые synonyms сняты');
           assert.equal(c.active, true);
           // Envelope keys preserved across views.
           assert.ok('type' in c);

@@ -12,10 +12,8 @@
 
 import type {
   CardThoughtTypeRef,
-  CompactThought,
   ListLinkTypeRef,
   ListThoughtTypeRef,
-  Thought,
   ThoughtTypeRef,
 } from '@etn/shared';
 
@@ -109,39 +107,4 @@ export function linkTypeCatalog(
  */
 export function toCardThoughtType(type: ThoughtTypeRef | null): CardThoughtTypeRef | null {
   return type === null ? null : { id: type.id, name: type.name, description: type.description };
-}
-
-// ---------------------------------------------------------------------------
-// Compact projection (task O12, docs/05-mcp-server.md §4.1)
-// ---------------------------------------------------------------------------
-
-/**
- * Project a {@link Thought} into the compact shape used by the point read
- * `etn.thoughts.get` under `view: 'compact'` (task O12). Drops the visual/
- * service fields the agent never consumes (colours, font-style flags, icon
- * attachment id, `is_protected`/`is_root`); keeps `icon` (the emoji / image
- * reference itself) because it carries semantic information the agent uses to
- * recognise a node, and keeps the service fields (`version`, authorship) —
- * the point read preserves the full projection.
- *
- * Списочные ответы идут через `response-projection.ts` (`projectThoughtRow`),
- * где сервисные поля снимаются; точечный `get` остаётся полным.
- */
-export function toCompactThought(thought: Thought): CompactThought {
-  return {
-    id: thought.id,
-    title: thought.title,
-    type_id: thought.type_id,
-    icon: sanitizeIcon(thought.icon),
-    active: thought.active,
-    marked_for_deletion: thought.marked_for_deletion,
-    marked_for_deletion_at: thought.marked_for_deletion_at,
-    marked_for_deletion_by: thought.marked_for_deletion_by,
-    synonyms: thought.synonyms,
-    version: thought.version,
-    created_at: thought.created_at,
-    updated_at: thought.updated_at,
-    ...(thought.created_by !== undefined ? { created_by: thought.created_by } : {}),
-    ...(thought.updated_by !== undefined ? { updated_by: thought.updated_by } : {}),
-  };
 }

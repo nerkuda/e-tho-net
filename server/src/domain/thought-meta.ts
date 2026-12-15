@@ -25,7 +25,13 @@
  *     текст её постоянного комментария возвращаётся без обрезки.
  */
 
-import type { LinkStatEntry, LinkStats, ThoughtMeta, ThoughtMetaFull } from '@etn/shared';
+import type {
+  LinkStatEntry,
+  LinkStats,
+  ThoughtMeta,
+  ThoughtMetaCompact,
+  ThoughtMetaFull,
+} from '@etn/shared';
 
 import { getPermanentFull, getPermanentPreview } from './comment-service.js';
 import { createBodyExpander } from './transclusion-service.js';
@@ -197,6 +203,40 @@ export function getThoughtMeta(
         own_default: v.own_default,
       }));
   return { ...counters, permanent, link_stats, views };
+}
+
+/**
+ * Компактная форма `meta` карточки MCP (0.17.2, требования 533ab1d9 и
+ * 17ae1e97): `parents_count`/`children_count` переименованы в
+ * `incoming_count`/`outgoing_count` (числа — живые рёбра направления, все типы),
+ * `link_stats` снят — профиль влияния остаётся в `view: "full"`, у записей
+ * `views` нет служебных `name_key`/`description`. Остальные сигналы полноты и
+ * блоки `include_task_meta` переносятся без изменений. Проекция — одна на
+ * `etn.thoughts.get` и `etn.thoughts.resolve`: набор ключей `meta` в обеих
+ * проекциях одинаков (требование 964aaae2).
+ */
+export function toCompactThoughtMeta(
+  meta: ThoughtMeta | ThoughtMetaFull,
+): ThoughtMetaCompact {
+  return {
+    incoming_count: meta.parents_count,
+    outgoing_count: meta.children_count,
+    attachments_count: meta.attachments_count,
+    chrono_count: meta.chrono_count,
+    deletion_blocks: meta.deletion_blocks,
+    permanent: meta.permanent,
+    views: meta.views.map((view) => ({
+      id: view.id,
+      name: view.name,
+      defined_on: view.defined_on,
+      scope: view.scope,
+      inherited: view.inherited,
+      is_default: view.is_default,
+      own_default: view.own_default,
+    })),
+    ...(meta.open_tasks !== undefined ? { open_tasks: meta.open_tasks } : {}),
+    ...(meta.reminders !== undefined ? { reminders: meta.reminders } : {}),
+  };
 }
 
 /**
