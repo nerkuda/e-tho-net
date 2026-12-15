@@ -17,8 +17,10 @@
  *     ничего;
  *   * владение на УДАЛЁННОМ владельце не ремонтируется (и нарушение
  *     целостности не прячется);
+ *   * служебный (резервный) слой слияния не осматривается и не ремонтируется;
  *   * стартовый свип (`sweepAttachmentOwnerShadows`) отрабатывает на файловой
- *     сети и фиксирует версию в `_system.db`.
+ *     сети и фиксирует версию в `_system.db`; после этого гейт не пропускает
+ *     повторный проход — владение, записанное без тени ПОЗЖЕ, не ремонтируется.
  *
  * Требует нативного `better-sqlite3`; иначе пропускается.
  */
@@ -72,16 +74,21 @@ function nativeAvailable(): boolean {
 const USER = 'u';
 const LAYER_A = '11111111-1111-4111-8111-111111111111';
 const CHILD = '77777777-7777-4777-8777-777777777777';
+const SERVICE_LAYER = '99999999-9999-4999-8999-999999999999';
 
-/** Слои: рабочий родитель A (ребёнок основы) и его ребёнок CHILD. */
+/**
+ * Слои: рабочий родитель A (ребёнок основы), его ребёнок CHILD и служебный
+ * (резервный) слой слияния — техническая копия для отката.
+ */
 function seedLayers(ndb: NetworkDb): void {
   const now = new Date().toISOString();
   const ins = ndb.prepare(
-    `INSERT INTO layers (id, parent_id, title, is_base, depth, created_by, created_at, last_activity_at)
-     VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+    `INSERT INTO layers (id, parent_id, title, is_base, is_service, depth, created_by, created_at, last_activity_at)
+     VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)`,
   );
-  ins.run(LAYER_A, BASE_LAYER_ID, 'Слой A', 1, USER, now, now);
-  ins.run(CHILD, LAYER_A, 'Ребёнок', 2, USER, now, now);
+  ins.run(LAYER_A, BASE_LAYER_ID, 'Слой A', 0, 1, USER, now, now);
+  ins.run(CHILD, LAYER_A, 'Ребёнок', 0, 2, USER, now, now);
+  ins.run(SERVICE_LAYER, LAYER_A, 'Резерв', 1, 2, USER, now, now);
 }
 
 /** Физическое число строк ветвимой таблицы (все слои). */
@@ -176,12 +183,38 @@ describe(
         assert.equal(rawRow(ndb, 'links', link.id, CHILD), undefined, 'тени ребра нет');
         assert.equal(ownershipRow(ndb, attachment.id, CHILD)?.deleted, 0, 'владение живое');
 
+        // Служебный (резервный) слой слияния: живое владение без тени — ремонт
+        // его не трогает, это техническая копия для отката, а не рабочий слой.
+        ndb.useLayer(SERVICE_LAYER);
+        const serviceAttachment = createAttachment(
+          ndb,
+          'link',
+          link.id,
+          { kind: 'url', url: 'https://example.test/service' },
+          USER,
+        );
+        dropShadow(ndb, 'links', link.id, SERVICE_LAYER);
+        assert.equal(
+          rawRow(ndb, 'links', link.id, SERVICE_LAYER),
+          undefined,
+          'в резерве тени нет',
+        );
+
         // Ремонт запускается из контекста основы — как стартовый свип.
         ndb.useLayer(BASE_LAYER_ID);
         const result = repairAttachmentOwnerShadows(ndb);
         assert.equal(ndb.layerId, BASE_LAYER_ID, 'контекст слоя восстановлен');
         assert.equal(result.layers, 2, 'осмотрены только рабочие неосновные слои (A и ребёнок)');
         assert.equal(result.materialized, 1, 'тень ребра материализована');
+
+        // Служебный слой не осмотрен: тень в нём не появилась.
+        ndb.useLayer(SERVICE_LAYER);
+        assert.equal(
+          rawRow(ndb, 'links', link.id, SERVICE_LAYER),
+          undefined,
+          'служебный слой не ремонтируется',
+        );
+        assert.equal(ownershipRow(ndb, serviceAttachment.id, SERVICE_LAYER)?.deleted, 0);
 
         ndb.useLayer(CHILD);
         assert.equal(rawRow(ndb, 'links', link.id, CHILD)?.deleted, 0, 'живая тень ребра');
@@ -412,7 +445,7 @@ describe(
         const log = createLogger('silent');
         const ndb = openNetworkDb(dataDir, networkId, log);
         seedLayers(ndb);
-        const { link } = seedOwners(ndb);
+        const { a, b, link } = seedOwners(ndb);
         ndb.useLayer(CHILD);
         const attachment = createAttachment(
           ndb,
@@ -442,6 +475,30 @@ describe(
         const before = Object.fromEntries(tables.map((t) => [t, countRows(ndb, t)]));
         sweepAttachmentOwnerShadows(dataDir, sys, log);
         assert.deepEqual(Object.fromEntries(tables.map((t) => [t, countRows(ndb, t)])), before);
+
+        // Гейт держит проход: дофиксовое владение, записанное ПОСЛЕ успешного
+        // свипа (версия уже стоит), повторным запуском не ремонтируется.
+        ndb.useLayer(BASE_LAYER_ID);
+        const lateLink = createLink(ndb, { source_id: b.id, target_id: a.id }, USER);
+        ndb.useLayer(CHILD);
+        const lateAttachment = createAttachment(
+          ndb,
+          'link',
+          lateLink.id,
+          { kind: 'url', url: 'https://example.test/late' },
+          USER,
+        );
+        dropShadow(ndb, 'links', lateLink.id, CHILD);
+        ndb.useLayer(BASE_LAYER_ID);
+
+        sweepAttachmentOwnerShadows(dataDir, sys, log);
+        ndb.useLayer(CHILD);
+        assert.equal(
+          rawRow(ndb, 'links', lateLink.id, CHILD),
+          undefined,
+          'гейт: позднее владение не ремонтируется',
+        );
+        assert.equal(ownershipRow(ndb, lateAttachment.id, CHILD)?.owner_id, lateLink.id);
       } finally {
         closeNetworkDb(networkId);
         sysHandle.close();
