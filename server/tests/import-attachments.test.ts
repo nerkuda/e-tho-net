@@ -6,21 +6,34 @@
  * агент видел как сырое «Unexpected error». Тест собирает .etnx-архив с
  * URL-вложением и прогоняет реальный `importFromEtnx`, проверяя, что запись
  * доехала до целевой сети, а сбой импорта оформлен ETN-ошибкой с кодом.
+ *
+ * Ошибка 2371b07d (0.17.2): сбой применения манифеста ПОСЛЕ `writeFileSync`
+ * откатывал строки SQLite, но оставлял распакованный файл вложения сиротой.
+ * Кейс «сбой после записи файла» ловит уборку файлов неудавшейся попытки и
+ * неприкосновенность чужого файла; тот же архив затем импортируется успешно.
  */
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createWriteStream, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 
-import { EtnError, ETNX_VERSION } from '@etn/shared';
+import { EtnError, ETNX_VERSION, type EtnxManifest } from '@etn/shared';
 import archiver from 'archiver';
 
 import { logger } from '../src/logger.js';
-import { importFromEtnx } from '../src/domain/import-service.js';
+import { applyManifest, importFromEtnx } from '../src/domain/import-service.js';
 import { listAttachments } from '../src/domain/attachment-service.js';
 import {
   authHeaders,
@@ -284,6 +297,74 @@ describe(
         );
       } finally {
         rmSync(outPath, { force: true });
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('сбой после записи файла не оставляет сироту и не трогает чужие файлы (2371b07d)', async () => {
+      const ctx = await buildRestContext();
+      const attachDir = path.join(path.dirname(ctx.ndb.dbPath), 'attachments');
+      try {
+        const { manifest, attId } = buildFileManifest(ctx.networkId);
+        // «Чужой» файл каталога: уборка неудавшегося импорта не имеет права
+        // его трогать — удаляются только файлы этой попытки.
+        mkdirSync(attachDir, { recursive: true });
+        writeFileSync(path.join(attachDir, 'foreign-keep.txt'), 'foreign');
+
+        // Поздний шаг применения манифеста (фаза 10 — привязка корня к
+        // родителю) валится триггером: к этому моменту файл вложения уже
+        // записан на диск, а транзакция SQLite откатится целиком. Проверка
+        // сообщения держит инъекцию невакуумной: без её срабатывания импорт
+        // прошёл бы успешно.
+        ctx.ndb.exec(
+          `CREATE TRIGGER inject_late_import_failure
+             BEFORE INSERT ON links
+             BEGIN SELECT RAISE(ABORT, 'injected-late-import-failure'); END`,
+        );
+        assert.throws(
+          () =>
+            applyManifest(
+              ctx.ndb,
+              manifest as unknown as EtnxManifest,
+              new Map([['cover.txt', Buffer.from('hello')]]),
+              { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
+              logger,
+            ),
+          /injected-late-import-failure/,
+          'сбой обязан случиться после записи файла, а не раньше неё',
+        );
+        assert.equal(
+          ctx.ndb.prepare('SELECT 1 FROM attachments WHERE id = ?').get(attId),
+          undefined,
+          'строка вложения откатилась вместе с транзакцией',
+        );
+        assert.deepEqual(
+          readdirSync(attachDir).sort(),
+          ['foreign-keep.txt'],
+          'файл-сирота неудавшегося импорта убран, чужой файл не тронут',
+        );
+
+        // Тот же архив без инъекции: успешный импорт файл оставляет на диске.
+        ctx.ndb.exec('DROP TRIGGER inject_late_import_failure');
+        const result = applyManifest(
+          ctx.ndb,
+          manifest as unknown as EtnxManifest,
+          new Map([['cover.txt', Buffer.from('hello')]]),
+          { actorUserId: ctx.adminId, parentThoughtId: ctx.homeId },
+          logger,
+        );
+        assert.equal(result.attachments_imported, 1, 'успешный импорт пишет вложение');
+        const row = ctx.ndb
+          .prepare('SELECT file_path FROM attachments WHERE id = ?')
+          .get(attId) as { file_path: string } | undefined;
+        assert.ok(row !== undefined, 'строка вложения создана');
+        assert.ok(existsSync(row.file_path), 'файл вложения на месте');
+        assert.deepEqual(
+          readdirSync(attachDir).sort(),
+          ['foreign-keep.txt', path.basename(row.file_path)].sort(),
+          'на диске чужой файл и ровно один файл импорта',
+        );
+      } finally {
         await closeRestContext(ctx);
       }
     });

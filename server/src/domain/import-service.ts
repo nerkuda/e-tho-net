@@ -33,7 +33,7 @@
 
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import yauzl from 'yauzl';
@@ -1417,6 +1417,27 @@ function attachmentRowExists(ndb: NetworkDb, id: string): boolean {
 }
 
 /**
+ * Убрать файлы вложений, записанные неудавшейся попыткой импорта (ошибка
+ * 2371b07d). Транзакция SQLite откатила строки, но файловые эффекты не видит;
+ * `registerWriteRollback` здесь был бы no-op — импорт не идёт через
+ * `runWriteCore`, и стек откатов попытки на соединении не создан. Удаляются
+ * РОВНО пути этой попытки (собранные до `writeFileSync`): файлы прежних
+ * успешных импортов и чужие файлы каталога вложений не затрагиваются.
+ *
+ * Сбой уборки не подменяет исходную ошибку импорта — так же ведёт себя
+ * `applyWriteRollbacks` в ядре записи.
+ */
+function discardWrittenAttachmentFiles(paths: readonly string[]): void {
+  for (const filePath of paths) {
+    try {
+      rmSync(filePath, { force: true });
+    } catch {
+      // Уборка — best-effort: смысл ошибки импорта важнее уборки файла.
+    }
+  }
+}
+
+/**
  * Живое ребро приёмника с этим id — для сверки с манифестом (ошибка 9be614c4).
  * Вложения связей (889f43a8) адресуются id ребра: `insertLink` пишет `id`
  * манифеста (`INSERT OR IGNORE`), ремапа нет — но привязка допустима, только
@@ -1925,7 +1946,15 @@ export function applyManifest(
   const includeTypes = opts.slices?.include_types ?? true;
   const includeAttachments = opts.slices?.include_attachments ?? true;
   const includeChronology = opts.slices?.include_chronology ?? true;
-  return ndb.transaction((): ImportResult => {
+  /**
+   * Пути файлов вложений, записанных ЭТОЙ попыткой импорта (блок 9): откат
+   * SQLite файловые эффекты не видит, а `registerWriteRollback` здесь пуст —
+   * импорт не идёт через `runWriteCore`, и стек откатов попытки на этом
+   * соединении не создан (ошибка 2371b07d). Поэтому список собирается
+   * локально и убирается в `catch`.
+   */
+  const writtenAttachmentFiles: string[] = [];
+  const applyInsideTransaction = (): ImportResult => {
     const summary: ImportSummary = {
       thought_types_created: 0,
       thought_types_reused: 0,
@@ -2600,6 +2629,13 @@ export function applyManifest(
     }
 
     // 9. Attachments --------------------------------------------------------
+    // Файлы вложений — нетранзакционный эффект импорта: откат SQLite их не
+    // видит. Путь попадает в `writtenAttachmentFiles` ДО `writeFileSync`
+    // (поэтому убирается и частично записанный файл), а `applyManifest`
+    // удаляет эти пути, если транзакция не состоялась (ошибка 2371b07d).
+    // Успешный импорт список не трогает; повторный импорт того же архива
+    // файл не распаковывает вовсе (дедупликация по id строки), поэтому
+    // прежние и чужие файлы уборке недоступны.
     const attachDir = path.join(path.dirname(ndb.dbPath), 'attachments');
     mkdirSync(attachDir, { recursive: true });
     if (!includeAttachments) {
@@ -2644,6 +2680,9 @@ export function applyManifest(
           }
           const safeRel = a.file_path.replace(/[^a-zA-Z0-9._-]/g, '_');
           const localPath = path.join(attachDir, `${randomUUID().slice(0, 8)}-${safeRel}`);
+          // Список — до записи: неудавшаяся запись тоже не должна оставлять
+          // файл (ошибка 2371b07d).
+          writtenAttachmentFiles.push(localPath);
           writeFileSync(localPath, buf);
           insertAttachment(
             ndb,
@@ -2707,7 +2746,18 @@ export function applyManifest(
 
     logger.info({ ...summary }, 'etnx import finished');
     return { ...summary, thoughtIdRemap, createdThoughtIds, createdLinkIds, updatedCommentIds };
-  });
+  };
+  try {
+    return ndb.transaction(applyInsideTransaction);
+  } catch (err) {
+    // Транзакция откатилась — убираем файлы вложений, которые успела
+    // записать эта попытка: откат SQLite файловые эффекты не видит, а
+    // `registerWriteRollback` здесь пуст — импорт не идёт через
+    // `runWriteCore`, и стек откатов попытки не создан (ошибка 2371b07d).
+    // Успешный импорт возвращается выше, его файлы остаются на диске.
+    discardWrittenAttachmentFiles(writtenAttachmentFiles);
+    throw err;
+  }
 }
 
 // ---------------------------------------------------------------------------
