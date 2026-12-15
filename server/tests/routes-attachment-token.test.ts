@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -30,6 +30,7 @@ import {
   type AttachmentTokenServiceDeps,
 } from '../src/domain/attachment-token-service.js';
 import { createLayer, deleteLayer, setSessionLayer } from '../src/domain/layer-service.js';
+import { networkDir } from '../src/paths.js';
 import {
   authHeaders,
   buildRestContext,
@@ -484,6 +485,107 @@ describe(
       // Сеть сверяется с токеном до открытия БД и до членства.
       assert.equal(wrongNetwork.statusCode, 401);
       assert.equal(wrongNetwork.json().error.details.reason, 'network_mismatch');
+    });
+
+    it('сеть удалена после выпуска токена: 404 not_found, каталог и БД не создаются', async () => {
+      // Своя сеть: удаление общей сломало бы остальные кейсы файла.
+      const created = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v1/networks',
+        headers: authHeaders(ctx),
+        payload: { display_name: 'Deleted Net' },
+      });
+      assert.equal(created.statusCode, 201);
+      const networkId = (created.json().data as { id: string }).id;
+      const dir = networkDir(ctx.dataDir, networkId);
+      let attachmentId: string;
+      let ownerId: string;
+      let downloadToken: string;
+      let uploadToken: string;
+      try {
+        const ndb = openNetworkDb(ctx.dataDir, networkId);
+        const home = ndb.prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1').get() as {
+          id: string;
+        };
+        ownerId = home.id;
+        attachmentId = createAttachmentFileResult(
+          ndb,
+          'thought',
+          ownerId,
+          {
+            title: 'gone.txt',
+            mime_type: 'text/plain',
+            data_base64: Buffer.from('gone').toString('base64'),
+          },
+          ctx.adminId,
+        ).attachment.id;
+        downloadToken = issueAttachmentToken(deps(), {
+          action: 'download',
+          networkId,
+          userId: ctx.adminId,
+          keyId,
+          layerId: BASE_LAYER_ID,
+          attachmentId,
+        }).token;
+        uploadToken = issueAttachmentToken(deps(), {
+          action: 'upload',
+          networkId,
+          userId: ctx.adminId,
+          keyId,
+          layerId: BASE_LAYER_ID,
+          ownerType: 'thought',
+          ownerId,
+        }).token;
+      } finally {
+        closeNetworkDb(networkId);
+      }
+
+      const deleted = await ctx.app.inject({
+        method: 'DELETE',
+        url: `/api/v1/admin/networks/${networkId}`,
+        headers: authHeaders(ctx),
+      });
+      assert.equal(deleted.statusCode, 204, deleted.body);
+      assert.equal(existsSync(dir), false, 'каталог удалённой сети должен быть удалён');
+
+      const download = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/networks/${networkId}/attachments/${attachmentId}/raw`,
+        headers: { authorization: `Bearer ${downloadToken}` },
+      });
+      assert.equal(download.statusCode, 404);
+      assert.equal(download.json().error.details.reason, 'not_found');
+      assert.equal(
+        existsSync(dir),
+        false,
+        'проверка токена пересоздала каталог и БД удалённой сети (ошибка 2c3a42cd)',
+      );
+
+      // Отказ случился до атомарного расхода: токен ещё жив и снова упирается
+      // в отсутствие сети, а не в `token_exhausted`.
+      const again = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/networks/${networkId}/attachments/${attachmentId}/raw`,
+        headers: { authorization: `Bearer ${downloadToken}` },
+      });
+      assert.equal(again.statusCode, 404);
+      assert.equal(again.json().error.details.reason, 'not_found');
+
+      // Ветка загрузки — тот же класс: сеть проверяется до открытия БД.
+      const body = multipartBody({
+        filename: 'x.txt',
+        content: Buffer.from('x'),
+        mime: 'text/plain',
+      });
+      const upload = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/networks/${networkId}/thoughts/${ownerId}/attachments`,
+        headers: { authorization: `Bearer ${uploadToken}`, 'content-type': body.contentType },
+        payload: body.payload,
+      });
+      assert.equal(upload.statusCode, 404);
+      assert.equal(upload.json().error.details.reason, 'not_found');
+      assert.equal(existsSync(dir), false, 'проверка upload-токена пересоздала каталог сети');
     });
 
     it('слой: токен читает и пишет в своём слое, Client-Id другого слоя не влияет', async () => {

@@ -451,12 +451,15 @@ function rowToRecord(row: AttachmentActionTokenRow, usesLeft: number, layerTitle
  *   3. uses left — `token_exhausted`;
  *   4. action/object match — `wrong_action` / `wrong_object`;
  *   5. network match — `network_mismatch`;
- *   6. key/user still valid — `key_missing` / `key_disabled` / `user_inactive`;
- *   7. membership — `FORBIDDEN` (no reason);
- *   8. token layer exists — `layer_missing`;
- *   9. object visible in the token layer — `NOT_FOUND` (`not_found`);
- *  10. atomic spend — `token_exhausted` when the race is lost;
- *  11. audit `attachment_token.used` (no token value).
+ *   6. network still exists — `NOT_FOUND` (`not_found`) BEFORE the first
+ *      `openNetworkDb`: a deleted network is a missing object, and opening its
+ *      database would recreate the directory tree (ошибка 2c3a42cd);
+ *   7. key/user still valid — `key_missing` / `key_disabled` / `user_inactive`;
+ *   8. membership — `FORBIDDEN` (no reason);
+ *   9. token layer exists — `layer_missing`;
+ *  10. object visible in the token layer — `NOT_FOUND` (`not_found`);
+ *  11. atomic spend — `token_exhausted` when the race is lost;
+ *  12. audit `attachment_token.used` (no token value).
  *
  * The returned record carries the layer title for `req.layerEcho`; the caller
  * installs `req.auth` from the key/user and the request runs IN THE TOKEN
@@ -499,6 +502,25 @@ export function verifyAndConsumeAttachmentToken(
   // --- Network ---------------------------------------------------------------
   if (row.network_id !== expected.networkId) {
     rejectToken(deps, 'network_mismatch', { action: expected.action, networkId: expected.networkId, tokenId });
+  }
+
+  // --- Network still exists, BEFORE any openNetworkDb ------------------------
+  // A token outlives its network: `DELETE /admin/networks/:id` removes the
+  // registry row, but a previously issued token still points at that id.
+  // Without this check the verification path reaches `findTokenLayer`, whose
+  // `openNetworkDb` recreates `networks/<id>/`, `data.db` and the migrations
+  // (ошибка 2c3a42cd — «unknown network must be 404, not an empty network»).
+  if (deps.systemDb.getNetworkById(row.network_id) === null) {
+    auditRejection(deps, 'not_found', {
+      action: expected.action,
+      networkId: expected.networkId,
+      tokenId,
+    });
+    throw new EtnError('NOT_FOUND', 'the network was not found', {
+      entity: 'network',
+      id: row.network_id,
+      reason: 'not_found',
+    });
   }
 
   // --- Key and user, re-checked after issue ---------------------------------
