@@ -84,8 +84,8 @@ export function registerCommentsGetTool(mcp: McpServer, rt: McpRuntime): void {
     {
       title: 'Comment (full text)',
       description:
-        'Fetch one comment in full: by `comment_id` — any comment (permanent or chronological) with its ' +
-        "complete `body_md`; by `thought_id` — the thought's permanent comment, or `{thought_id, permanent: " +
+        'Fetch one comment in full: by `comment_id` — any comment (permanent/chronological) with `body_md` only ' +
+        '(no `body_html`); by `thought_id` — its permanent comment, or `{thought_id, permanent: ' +
         'null}` when absent. Use when a preview (`meta.permanent`, `subgraph` comments) reports `truncated: ' +
         'true`.',
       inputSchema: CommentsGet.schema,

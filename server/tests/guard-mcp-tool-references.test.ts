@@ -32,6 +32,12 @@
  * Сторож поднимает реальную MCP-сессию (`buildMcpContext` +
  * `connectMcpClient`) поверх production-фабрики, поэтому видит ровно то, что
  * увидят агенты. Пропускается без нативного биндинга `better-sqlite3`.
+ *
+ * 0.17.2 (задача 8cba2135): отдельное правило — голая ссылка `etn.<тема>`
+ * (тема справочника или имя промпта, не входящее в `tools/list`) красная.
+ * Такая ссылка выглядит как инструмент, но им не является (рецидив —
+ * «Step-by-step — `etn.how_to_write_batch`» в описании `etn.thoughts.write`).
+ * Допустима единственная форма — `etn.guide { topic: "…" }`.
  */
 
 import assert from 'node:assert/strict';
@@ -79,6 +85,24 @@ interface AgentText {
   text: string;
 }
 
+/** Имена инструментов `tools/list` — единственная живая голая форма `etn.<имя>`. */
+const TOOL_REFS: ReadonlySet<string> = new Set(MCP_TOOL_NAMES);
+
+/**
+ * Голые `etn.<имя>`, которые НЕ инструмент `tools/list`, но тема справочника
+ * или имя промпта: адрес справки, а не вызов инструмента. Ссылаться на них
+ * агентским текстом можно только формой `etn.guide { topic: "…" }` (0.17.2,
+ * задача 8cba2135).
+ */
+const GUIDE_ONLY_REFS: ReadonlySet<string> = new Set(
+  [...GUIDE_TOPIC_NAMES.map((topic) => `etn.${topic}`), ...MCP_PROMPT_NAMES].filter(
+    (ref) => !TOOL_REFS.has(ref),
+  ),
+);
+
+/** Голая ссылка `etn.<сегмент>`: ровно один сегмент после `etn.`. */
+const BARE_REF = /etn\.[a-z_]+(?![a-z_.])/g;
+
 /**
  * Ссылки на несуществующие инструменты. Строка-ссылка легальна, если несёт
  * маркер снятия сама либо идёт внутри абзаца, начатого таким маркером
@@ -103,6 +127,36 @@ function danglingRefs({ source, text }: AgentText, live: ReadonlySet<string> = L
     }
   }
   return bad;
+}
+
+/**
+ * Голые ссылки на темы справочника и имена промптов (0.17.2, задача
+ * 8cba2135). `etn.how_to_write_batch` — имя промпта и тема `etn.guide`, но не
+ * инструмент `tools/list`: агент, прочитавший его как инструмент, строит
+ * вызов и получает неизвестное имя. Допустима только форма
+ * `etn.guide { topic: "…" }`; живая голая форма — лишь имя инструмента.
+ */
+function bareGuideRefs({ source, text }: AgentText): string[] {
+  const bad: string[] = [];
+  for (const line of text.split('\n')) {
+    for (const match of line.matchAll(BARE_REF)) {
+      const ref = match[0];
+      if (GUIDE_ONLY_REFS.has(ref)) {
+        bad.push(`${source}: ${ref} — голая ссылка на тему/промпт «${line.trim()}»`);
+      }
+    }
+  }
+  return bad;
+}
+
+/** Сторожевая проверка одного текста: голых ссылок на темы/промпты нет. */
+function assertNoBareGuideRefs(text: AgentText): void {
+  const bad = bareGuideRefs(text);
+  assert.deepEqual(
+    bad,
+    [],
+    `голые ссылки на темы справочника/промпты в агентском тексте (${bad.length}):\n${bad.join('\n')}`,
+  );
 }
 
 /**
@@ -206,6 +260,9 @@ describe('guard: агентские тексты MCP не ссылаются н�
           [],
           `агентские тексты MCP ссылаются на снятые инструменты (${bad.length}):\n${bad.join('\n')}`,
         );
+        // Голая ссылка на тему справочника/промпт выглядит как инструмент —
+        // ни на одной поверхности её быть не должно (0.17.2, задача 8cba2135).
+        for (const text of texts) assertNoBareGuideRefs(text);
       } finally {
         await handle.close();
       }
@@ -268,6 +325,43 @@ describe('guard: агентские тексты MCP не ссылаются н�
         text: 'These operations are replaced by the batch: `etn.thoughts.create`, `etn.links.create`.',
       }),
       [],
+    );
+  });
+
+  it('мутационная самопроверка: голая ссылка на тему/промпт краснеет, guide-форма — нет (8cba2135)', () => {
+    // Рецидив задачи: «(`details.fields`). Step-by-step —
+    // `etn.how_to_write_batch`.» в описании `etn.thoughts.write` — имя
+    // промпта/темы, но не инструмент `tools/list`. Вставка такой строки в
+    // описание обязана краснить сторож (assert.throws — образец самопроверок
+    // проекта), а форма `etn.guide { topic: "…" }` — проходить.
+    assert.throws(
+      () =>
+        assertNoBareGuideRefs({
+          source: 'tools/list etn.thoughts.write.description',
+          text: '(`details.fields`). Step-by-step — `etn.how_to_write_batch`.',
+        }),
+      /etn\.how_to_write_batch/,
+    );
+    assert.doesNotThrow(() =>
+      assertNoBareGuideRefs({
+        source: 'tools/list etn.thoughts.write.description',
+        text: '(`details.fields`). Step-by-step — `etn.guide { topic: "how_to_write_batch" }`.',
+      }),
+    );
+    // Живой инструмент в голой форме (`etn.ops`, `etn.guide`) — не красное:
+    // правило фильтрует только темы/промпты, которых нет в `tools/list`.
+    assert.doesNotThrow(() =>
+      assertNoBareGuideRefs({ source: 'probe', text: 'Use `etn.ops` or `etn.guide`.' }),
+    );
+    // Тема `publications` — только справочник: голая ссылка красная, даже
+    // несмотря на то, что `LIVE_REFS` считает её живой для полной формы.
+    assert.throws(
+      () => assertNoBareGuideRefs({ source: 'probe', text: 'See `etn.publications`.' }),
+      /etn\.publications/,
+    );
+    // Полная форма живого инструмента (`etn.thoughts.write`) — не тема.
+    assert.doesNotThrow(() =>
+      assertNoBareGuideRefs({ source: 'probe', text: 'Call `etn.thoughts.write`.' }),
     );
   });
 

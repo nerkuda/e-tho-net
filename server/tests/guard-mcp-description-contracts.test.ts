@@ -339,6 +339,65 @@ describe('guard: MCP — описания несут контрактные фо
     ]);
   });
 
+  it('etn.thoughts.usage: витрина значений по property, умолчания рёбер и comment_id показанного ребра (efb6feea)', async () => {
+    // 0.17.2 (задача efb6feea, требование e12bc8ee): прежнее «использование»
+    // заменено страницей значений ОДНОГО свойства-связи. Агент обязан из
+    // описания знать форму конверта и строки, отборы по РЕБРУ с умолчаниями,
+    // порядок и адрес постоянного комментария показанного ребра — потеря
+    // формулировки вернёт класс «поведение расширено — описание молчит».
+    const all = await toolDescriptions();
+    assertMentions(descriptionOf(all, 'etn.thoughts.usage'), 'etn.thoughts.usage', [
+      // Envelope: values[] by ONE link property, paged.
+      '{ values: [',
+      'Values of ONE link property',
+      // `property` — any side name of the pair or `property_id`.
+      '`property` — any side name of the link property pair or `property_id`',
+      '`value_ids`',
+      // `active`/`trashed` filter the EDGE, not the target; defaults.
+      '`active`/`trashed` over the EDGE',
+      'defaults "true"/"false"',
+      // Page order.
+      'Order: title case-insensitive, thought_id, link_id',
+      // comment_id — permanent comment of the SHOWN edge only.
+      '`comment_id` — permanent comment of the shown edge only',
+    ]);
+  });
+
+  it('etn.comments.get: проекция только body_md, HTML-дубля нет (c1bc3522, требование 24183478)', async () => {
+    // 0.17.2: MCP-ответ сужен белым списком — `body_html` в нём не отдаётся.
+    // Описание обязано говорить это прямо: иначе агент планирует чтение по
+    // полю, которого нет (класс «поведение расширено — описание молчит»).
+    const all = await toolDescriptions();
+    assertMentions(descriptionOf(all, 'etn.comments.get'), 'etn.comments.get', [
+      '`body_md` only',
+      'no `body_html`',
+    ]);
+  });
+
+  it('etn.thoughts.write: chronicle[] добавляет записи и не заменяет журнал (append-only)', async () => {
+    // 0.17.2: `chronicle[]` — append к журналу мысли, а не замена набора
+    // записей (в отличие от `synonyms`, которые REPLACE). Агент, читающий
+    // описание как SET, боится потерять историю или, наоборот, ждёт замены.
+    const all = await toolDescriptions();
+    assertMentions(descriptionOf(all, 'etn.thoughts.write'), 'etn.thoughts.write', [
+      '`chronicle[]` appends entries',
+      'never replaces the journal',
+    ]);
+  });
+
+  it('etn.thoughts.get: meta.permanent — полный постоянный комментарий, не превью (3ea09a54)', async () => {
+    // 0.17.2 (M1 итерации 2 аудита): точечная карточка отдаёт постоянный
+    // комментарий ПОЛНЫМ текстом; превью с `truncated` — у списков и
+    // subgraph. Описание не должно звать `meta.permanent` превью.
+    const all = await toolDescriptions();
+    const description = descriptionOf(all, 'etn.thoughts.get');
+    assertMentions(description, 'etn.thoughts.get', ['`meta.permanent` — full permanent comment']);
+    assert.ok(
+      !description.includes('`meta.permanent` — preview'),
+      `etn.thoughts.get: meta.permanent снова назван превью\n---\n${description}`,
+    );
+  });
+
   it('etn.types.list/get: витрина свойств — scope properties, обе стороны пары, описание (1b8c9b7e)', async () => {
     // 0.17.2 (задача 1b8c9b7e, требования 8e9a7114/077ae79e): агент подбирает
     // свойство по витрине ДО записи. Потеря описанием режима `properties`,

@@ -211,23 +211,23 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         MCP_MAX_THOUGHTS_PER_WRITE +
         ' related units in one transaction: thoughts, comments (permanent/chronological), ' +
         'properties, attachments. `thought_id` XOR `thought`: a new thought goes ' +
-        'in the `thought` block; the local `ref` lives at the `thoughts[]` item level, next to ' +
+        'in the `thought` block; `ref` lives at the `thoughts[]` item level, next to ' +
         '`thought`: `{ "ref": "a", "thought": { "title": "…" } }`; `ref` INSIDE `thought` — ' +
         '`VALIDATION_ERROR`; ' +
         '`title`/`synonyms`/`type`/`type_id` — INSIDE `thought`; on an existing thought they are item-level ' +
         '(with `thought` — `VALIDATION_ERROR`; `synonyms` REPLACE the set, ' +
-        'item-level `active` — in both cases). Links are set by properties: the mirror property on ' +
-        'the other thought fills automatically; a structural parent is the network parent property ' +
+        'item-level `active` — in both cases). Links are set by properties: the mirror property ' +
+        'fills automatically; a structural parent is the network parent property ' +
         '(its key is the card name; several — an array). `on_duplicate`: ' +
         '`fail`/`reuse`/`update`. `properties` takes ANY registry property, bound or not ' +
         '(`outside_type: true` on read). ' +
         'For a link property `properties` is ADD: targets are added, standing edges ' +
-        'and their comments stay; an empty array is a no-op; for one target use ' +
+        'and comments stay; an empty array is a no-op; one target — ' +
         '`etn.properties.add` (idempotent). Removal/replacement are explicit blocks: ' +
         '`properties_remove` (key → target ids) and `properties_replace` (key → value; `[]` clears); ' +
-        'the two blocks of one key are exclusive; `properties` with ' +
+        'the blocks of one key are exclusive; `properties` with ' +
         '`properties_replace` adds those targets and replaces the rest. A `properties_replace` target ' +
-        'in the basket is rejected with `reason: target-in-basket` (replace never ' +
+        'in the basket — `reason: target-in-basket` (replace never ' +
         'restores; ADD does — `restored: true`). The echo carries `targets`, `added[]` ' +
         '(`target_id`, `link_id`, `comment_id`, `created`, `restored`) and `removed[]` ' +
         '(`target_id`, `link_id`, `action`); `link.created` on `created || restored`. ' +
@@ -235,17 +235,17 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'The card name is the link property key; a symmetric property needs no side — a live mirror ' +
         'edge is a no-op; a name collision — `VALIDATION_ERROR` (`details.field: "side"`). ' +
         'Attachments: a server copy (`mime_type`+`data_base64`, inline cap 512 KiB, or a file ' +
-        'inside the network attachment directory) is hashed and deduped; a `file_path` outside ' +
-        'that directory is a server-machine path — not copied, hashed or deduped; larger files go by the ready ' +
+        'in the network attachment directory) is hashed and deduped; a `file_path` outside ' +
+        'that directory is a server-machine path — not copied, hashed or deduped; larger files use the ready ' +
         'command of `etn.ops { action: "attachments.upload" }`; such a path needs ' +
         '`ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` for its CONTENT (off by default; only a local desktop install ' +
-        'enables it): the add is accepted, the content routes answer ' +
+        'enables it): the add is accepted; content routes answer ' +
         '`not_server_stored`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
-        'an entry title is `chronicle[].title`. ' +
+        'an entry title is `chronicle[].title`; `chronicle[]` appends entries, never replaces the journal. ' +
         'One write budget and one `audit_log` row per call; ' +
         '`warnings` are per batch. Unknown keys are rejected with `VALIDATION_ERROR` ' +
-        '(`details.fields`). Step-by-step — `etn.how_to_write_batch`.',
+        '(`details.fields`). Step-by-step — `etn.guide { topic: "how_to_write_batch" }`.',
       inputSchema: defineContract('etn.thoughts.write', WriteSchema, {}).schema,
       annotations: MCP_TOOL_ANNOTATIONS['etn.thoughts.write'],
     },

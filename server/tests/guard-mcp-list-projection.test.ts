@@ -512,6 +512,14 @@ describe('guard: форма записей списочных ответов MCP
           next_offset: number | null;
         };
         assertRowsShape(usage.values, 'usage.values');
+        // Точный состав строки витрины — адрес и состояние ЦЕЛИ плюс адреса
+        // ребра и его постоянного комментария (требование e12bc8ee). Тот же
+        // набор закреплён в `mcp-tools.test.ts`; лишнее поле — красное.
+        assert.deepEqual(
+          Object.keys(usage.values[0]!).sort(),
+          ['active', 'comment_id', 'link_id', 'marked_for_deletion', 'thought_id', 'title', 'type_id'],
+          'usage.values[0]: точный состав строки витрины',
+        );
         assert.equal(usage.values.length, 1, 'usage: типизированное ребро — одна строка');
         assert.equal(usage.total, 1, 'usage: total — число значений под отбор');
         assert.equal(usage.returned, 1);
@@ -572,6 +580,13 @@ function responseBytes(result: ClientCallToolResult): number {
  * `description`/`when_to_use` в пределе 600 знаков Unicode кириллицей
  * (2 Б/знак) — около 3186 Б. Фикстура бюджета поэтому выставляет оба поля
  * выбором по 600 кириллических знаков (см. `longMarkdown` в тесте ниже).
+ *
+ * 0.17.2 (задача 8ab48ff3, приёмка; замер 2026-12-15, HEAD e08ba032): после
+ * `comment_id`/`has_comment` в записях рёбер neighbors=1190 Б, subgraph=5053 Б
+ * (было 1140/4864 по замеру 2026-09-23) — потолки 1700/7500 НЕ менялись
+ * (факт × ~1,43/~1,48 по принципу «факт × ~1,4» ниже). Тот же прогон:
+ * search=526, views.run=987, resolve=3623, instructions=334,
+ * networks.structure=3146, types.list=2701.
  *
  * Пороги — «факт × ~1,4», чтобы правка с ожидаемым ростом данных не краснила
  * зря, а утечка визуальных/сервисных полей или возврат пустых контейнеров
