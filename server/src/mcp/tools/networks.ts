@@ -61,11 +61,13 @@ import { assertNetworkAccess, openMemberNetwork, resolveRuntimeLayer, runTool } 
  * `description`/`when_to_use` MCP-списка — первые две непустые строки
  * (требование 771464c7): пустые и состоящие только из пробелов строки не
  * считаются; первые две непустые склеиваются `\n`; одна — она; нет или
- * `null` — `null`. Это представление списка, данные сети не меняются.
+ * `null` — `null`. Переводы строк понимаются так же, как в
+ * `response-projection` (`\r\n`, одиночный `\r` и `\n` — границы строк).
+ * Это представление списка, данные сети не меняются.
  */
 export function firstTwoNonEmptyLines(text: string | null): string | null {
   if (text === null) return null;
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '');
+  const lines = text.split(/\r\n?|\n/).filter((line) => line.trim() !== '');
   if (lines.length === 0) return null;
   return lines.slice(0, 2).join('\n');
 }

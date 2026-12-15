@@ -196,11 +196,11 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
       ctx.rawDb.exec('DROP TABLE mcp_tool_call_metrics');
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-      const result = await handle.client.callTool({
-        name: 'etn.networks.list',
-        arguments: {},
-      });
-      assert.equal(result.isError, undefined);
+        const result = await handle.client.callTool({
+          name: 'etn.networks.list',
+          arguments: {},
+        });
+        assert.equal(result.isError, undefined);
       } finally {
         await handle.close();
       }
