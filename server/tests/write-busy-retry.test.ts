@@ -16,7 +16,9 @@
  *     валидация и `VERSION_CONFLICT` уходят с первой попытки;
  *   * без частичной записи и дублей; исчерпание попыток отдаёт исходную ошибку;
  *   * повторяет только внешняя попытка (`depth === 1`), вложенная — нет;
- *   * sync-путь фасада (`poolable: false`) повторяет попытку так же, как воркер;
+ *   * sync-путь фасада (`poolable: false`) повторяет попытку так же, как воркер:
+ *     батч `runThoughtsWrite`, создание `runThoughtCreate` и батчевая операция
+ *     `runThoughtsBatch` (снятие обёртки повтора на любом из них краснит);
  *   * копирование с вложениями пересоздаёт планировщик файлов на каждую попытку
  *     (наблюдаемо по счётчику конструкций);
  *   * неудавшаяся попытка не оставляет осиротевших файлов вложений: откат
@@ -48,6 +50,7 @@ import {
   type McpThoughtWriteParams,
   type ThoughtCopyInput,
   type ThoughtCopyItem,
+  type ThoughtCreateInput,
 } from '@etn/shared';
 
 import type { WriteTask, WriteTaskContext, WriteThoughtCopyPayload } from '../src/contracts.js';
@@ -62,7 +65,7 @@ import {
   attachmentFileCopierConstructions,
   createAttachmentFile,
 } from '../src/domain/attachment-service.js';
-import { runThoughtsBatch, runThoughtsWrite } from '../src/domain/heavy-write.js';
+import { runThoughtCreate, runThoughtsBatch, runThoughtsWrite } from '../src/domain/heavy-write.js';
 import { createThought, getThought, updateThought } from '../src/domain/thought-service.js';
 import { composeThoughtCopyOutcome } from '../src/domain/write-ops.js';
 import {
@@ -709,6 +712,82 @@ describe(
       } finally {
         ndb.pragma(`busy_timeout = ${busyTimeout}`);
       }
+    });
+
+    it('sync-путь создания мысли (poolable: false): блокировка — повтор, а не ошибка', async () => {
+      const fx = spyFx(ndb);
+      const busyTimeout = busyTimeoutMs(ndb);
+      // Ноль делает конкуренцию видимой сразу: первая же запись под блокировкой
+      // отдаёт SQLITE_BUSY, и без повтора sync-путь упал бы с первой попытки.
+      ndb.pragma('busy_timeout = 0');
+      try {
+        const holder = holdWriteLock(ndb.dbPath, 200);
+        try {
+          await waitLocked(holder);
+          // `poolable: false` — синхронное `sync:`-замыкание `runThoughtCreate`
+          // (heavy-write.ts): REST `POST /thoughts` на непереводимой задаче идёт
+          // тем же кодом, что воркер. Повтор при SQLITE_BUSY обязан довести
+          // создание до коммита после снятия блокировки.
+          const input = { title: 'busy-sync-create' } as ThoughtCreateInput;
+          const created = await runThoughtCreate(ndb, fx, input, { poolable: false });
+          assert.equal(created.title, 'busy-sync-create', 'sync-создание дошло до конца');
+          assert.equal(countByTitle(ndb, 'busy-sync-create'), 1, 'повтор не задвоил строку');
+          assert.equal(fx.emitted.length, 1, 'событие создания опубликовано ровно один раз');
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        ndb.pragma(`busy_timeout = ${busyTimeout}`);
+      }
+    });
+
+    it('sync-путь батча (poolable: false): блокировка прерывает батч и повторяет его целиком', async () => {
+      const first = createThought(ndb, { title: 'busy-sync-batch-1' }, ACTOR);
+      const second = createThought(ndb, { title: 'busy-sync-batch-2' }, ACTOR);
+      // Батч обязан именно включить мысли: выключенные дают наблюдаемое
+      // изменение, а не перезапись тем же значением.
+      runWrite(ndb, spyFx(ndb), () => ({
+        result: [
+          updateThought(ndb, first.id, { active: false }, undefined, ACTOR),
+          updateThought(ndb, second.id, { active: false }, undefined, ACTOR),
+        ],
+      }));
+      const baseline = [getThought(ndb, first.id)!, getThought(ndb, second.id)!];
+      const fx = spyFx(ndb);
+      const busyTimeout = busyTimeoutMs(ndb);
+      ndb.pragma('busy_timeout = 0');
+      try {
+        const holder = holdWriteLock(ndb.dbPath, 200);
+        try {
+          await waitLocked(holder);
+          // `poolable: false` — синхронное `sync:`-замыкание `runThoughtsBatch`:
+          // без обёртки повтора `SQLITE_BUSY` не прерывает батч, а молча
+          // деградирует в INTERNAL по каждому id (ошибка 9e7bab27) — тест это
+          // и краснит: после снятия блокировки батч обязан примениться целиком.
+          const result = await runThoughtsBatch(
+            ndb,
+            fx,
+            { ids: [first.id, second.id], op: 'set_active' },
+            { poolable: false },
+          );
+          assert.equal(result.affected, 2, 'после снятия блокировки батч применён целиком');
+          assert.deepEqual(result.failures, [], 'INTERNAL-отказов по id нет');
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        ndb.pragma(`busy_timeout = ${busyTimeout}`);
+      }
+      for (const [index, stored] of [first, second].entries()) {
+        const current = getThought(ndb, stored.id);
+        assert.equal(current?.active, true, 'мысль включена');
+        assert.equal(
+          current?.version,
+          baseline[index]!.version + 1,
+          'эффект применён ровно один раз: повтор не задвоил запись',
+        );
+      }
+      assert.equal(fx.emitted.length, 2, 'по событию на мысль, без дублей от повтора');
     });
 
     it('вложение: исчерпание попыток не оставляет осиротевших файлов', async () => {
