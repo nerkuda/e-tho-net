@@ -28,11 +28,21 @@
  * склейкой массива) построчному сканеру не видна — её закрывает ревью.
  * Правило 3 ищет точное имя `codeRanges`: обёртки `maskCodeRanges`/
  * `renderedCodeRanges` в потребителях легальны — они делегируют разбор
- * пакету, а не повторяют грамматику.
+ * пакету, а не повторяют грамматику. Так же невидима пара тиков, завёрнутых
+ * в одночленные символьные классы: тик-член класса не считается делимитером,
+ * а такая запись грамматики — уже маскировка, её закрывает ревью.
  *
  * Проза в строках (документация MCP с `…` и `/` внутри текста) нарушением не
  * считается: регэксп ищется только после `= ( , : return replace( match(` и
  * т.п. Строки-комментарии вырезаются (`stripComments`).
+ *
+ * Тик-член символьного класса. В `` /[!#$%&'*+\-.^_`|~0-9A-Za-z]+/…/ `` обратная
+ * кавычка — законный `tchar` RFC 9110 (строгий MIME-токен `MIME_TOKEN` в
+ * `server/src/mcp/tools/ops.ts`), а не делимитер код-спана: сигнатуру дают
+ * только тики ВНЕ классов. Поэтому класс-тики маскируются (`maskClassTicks`)
+ * перед решением правила — ошибка 9f1c493b, ложное срабатывание на MIME-класс.
+ * Ограда (три и более тика/тильды, `` `{3,} ``) маскировке не подлежит и
+ * краснит в любой строке с код-контекстом, даже если рядом стоит MIME-класс.
  *
  * Белый список — фактический долг на момент круга, только эти два места и
  * ровно по одному совпадению; он обязан сокращаться: редакторские хелперы
@@ -83,22 +93,134 @@ function commentOnly(line: string): boolean {
   return trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*');
 }
 
+/**
+ * Слова, после которых `/` открывает регэксп-литерал, а не деление, — та же
+ * эвристика, что в {@link REGEX_CONTEXT} (там же `= ( , :` и начало строки).
+ */
+const REGEX_START_WORDS = new Set(['return', 'replace', 'replaceAll', 'match', 'test', 'exec']);
+
+/** `/` в позиции `slash` открывает регэксп-литерал (контекст кода). */
+function startsRegexLiteral(line: string, slash: number): boolean {
+  let k = slash - 1;
+  while (k >= 0 && /\s/.test(line[k]!)) k -= 1;
+  if (k < 0) return true;
+  if ('=(,:'.includes(line[k]!)) return true;
+  let word = '';
+  while (k >= 0 && /[A-Za-z]/.test(line[k]!)) {
+    word = line[k]! + word;
+    k -= 1;
+  }
+  return REGEX_START_WORDS.has(word);
+}
+
+/** Индекс закрывающего `/` литерала (учтены `\x` и `[...]`) или -1. */
+function regexLiteralEnd(line: string, slash: number): number {
+  let inClass = false;
+  for (let j = slash + 1; j < line.length; j += 1) {
+    const ch = line[j]!;
+    if (ch === '\\') {
+      j += 1;
+      continue;
+    }
+    if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) return j;
+  }
+  return -1;
+}
+
+/** Гасит тики-члены символьных классов в теле регэксп-источника `[start, end)`. */
+function maskClassTicksInBody(chars: string[], line: string, start: number, end: number): void {
+  let inClass = false;
+  for (let j = start; j < end; j += 1) {
+    const ch = line[j]!;
+    if (ch === '\\') {
+      j += 1;
+      continue;
+    }
+    if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === TICK && inClass) chars[j] = ' ';
+  }
+}
+
+/** Начало строкового аргумента `new RegExp('…'` / `new RegExp("…"`. */
+const REGEXP_STRING_OPEN = /\bnew\s+RegExp\(\s*(['"])/g;
+
+/**
+ * Строка, в которой тики-члены символьных классов заменены пробелами: тик в
+ * классе — обычный литерал (`tchar` MIME-токена RFC 9110), а не делимитер
+ * код-спана. Длина строки сохраняется, поэтому повторный прогон сигнатуры по
+ * маске отвечает на вопрос «это настоящая код-разметка?». Регэксп-источники —
+ * литералы `/…/` в контексте кода и строки `new RegExp('…')`; вне их (строки,
+ * проза) тик остаётся тиком.
+ */
+function maskClassTicks(line: string): string {
+  const chars = line.split('');
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === '/' && startsRegexLiteral(line, i)) {
+      const end = regexLiteralEnd(line, i);
+      if (end !== -1) {
+        maskClassTicksInBody(chars, line, i + 1, end);
+        i = end + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  for (const match of line.matchAll(REGEXP_STRING_OPEN)) {
+    const quote = match.index + match[0].length - 1;
+    let end = line.length;
+    for (let j = quote + 1; j < line.length; j += 1) {
+      if (line[j] === '\\') {
+        j += 1;
+        continue;
+      }
+      if (line[j] === line[quote]) {
+        end = j;
+        break;
+      }
+    }
+    maskClassTicksInBody(chars, line, quote + 1, end);
+  }
+  return chars.join('');
+}
+
+/**
+ * Исключение правила: чужой пакет и проза не в счёт; совпадение сигнатуры
+ * признаётся нарушением, только если оно переживает маскировку класс-тиков
+ * (ошибка 9f1c493b).
+ */
+function allowCodeMarkup(pattern: RegExp) {
+  return (relPath: string, line: string): boolean =>
+    inMarkdownPackage(relPath) || commentOnly(line) || !pattern.test(maskClassTicks(line));
+}
+
+/** Регэксп-литерал код-разметки: предфильтр правила и повтор по маске классов. */
+const CODE_MARKUP_LITERAL =
+  new RegExp(`${REGEX_CONTEXT}\\/${REGEX_BODY}${SIGNATURE}${REGEX_BODY}\\/[a-z]*`);
+
+/** `new RegExp('…')` с сигнатурой код-разметки. */
+const CODE_MARKUP_REGEXP_STRING =
+  new RegExp(`\\bnew\\s+RegExp\\(\\s*['"][^'"\\n]*${SIGNATURE}`);
+
 const RULE_CODE_MARKUP_REGEX: GuardRule = {
   name: 'code-markup-regex-outside-package',
   description:
     'свой регэксп код-разметки (```/~~~, `{3,}, парный бэктик) вне @etn/markdown: диапазоны кода даёт codeRanges',
-  pattern: new RegExp(`${REGEX_CONTEXT}\\/${REGEX_BODY}${SIGNATURE}${REGEX_BODY}\\/[a-z]*`),
+  pattern: CODE_MARKUP_LITERAL,
   include: inSrc,
-  allow: (rel, line) => inMarkdownPackage(rel) || commentOnly(line),
+  allow: allowCodeMarkup(CODE_MARKUP_LITERAL),
 };
 
 const RULE_CODE_MARKUP_REGEXP_STRING: GuardRule = {
   name: 'code-markup-regexp-string-outside-package',
   description:
     "свой new RegExp('…') с сигнатурой код-разметки вне @etn/markdown: диапазоны кода даёт codeRanges",
-  pattern: new RegExp(`\\bnew\\s+RegExp\\(\\s*['"][^'"\\n]*${SIGNATURE}`),
+  pattern: CODE_MARKUP_REGEXP_STRING,
   include: inSrc,
-  allow: (rel, line) => inMarkdownPackage(rel) || commentOnly(line),
+  allow: allowCodeMarkup(CODE_MARKUP_REGEXP_STRING),
 };
 
 const RULE_OWN_CODE_RANGES: GuardRule = {
@@ -190,6 +312,18 @@ describe('сторож: грамматика код-разметки — тол�
           'const TILDE_RUN = TILDE.repeat(2);',
           `const TICK_LITERAL_RUN = '${TICK}'.repeat(3);`,
           'const CHAR_RUN = String.fromCharCode(96).repeat(3);',
+          // Маскировка класс-тиков не гасит остальные сигнатуры: MIME-подобный
+          // класс в одной строке с настоящей оградой — по-прежнему нарушение.
+          `const MIME_LIKE = /[a-z${TICK}|~]+/; const FENCE_AFTER_MIME = /${TICK.repeat(3)}/;`,
+        ].join('\n'),
+      );
+      fs.writeFileSync(
+        path.join(consumerDir, 'benign.ts'),
+        [
+          // Обратная кавычка — законный `tchar` RFC 9110: член символьного
+          // класса, а не делимитер код-спана (MIME_TOKEN, ошибка 9f1c493b).
+          `const MIME_TOKEN = /^[!#$%&'*+\\-.^_${TICK}|~0-9A-Za-z]+\\/[!#$%&'*+\\-.^_${TICK}|~0-9A-Za-z]+$/;`,
+          `const MIME_ALT = new RegExp('^[a-z${TICK}|~]+/[a-z${TICK}|~]+$');`,
           // Одиночный бэктик в символьном классе — не код-разметка.
           `const strip = line.replace(/[#*_>${TICK}[\\]]/g, '');`,
           // Проза в комментарии — не грамматика кода.
@@ -197,10 +331,18 @@ describe('сторож: грамматика код-разметки — тол�
         ].join('\n'),
       );
       const found = collectViolations(root, RULES, { extensions: ['.ts'] });
+      // Кейс-негатив: MIME-подобный регекс не краснит ни литералом, ни строкой
+      // `new RegExp('…')` — иначе сторож запрещал бы строгий MIME-токен.
+      assert.deepEqual(
+        found.filter((v) => v.file.endsWith('benign.ts')),
+        [],
+        'диапазон «тик-член символьного класса» принят за код-разметку (9f1c493b)',
+      );
       assert.deepEqual(
         found.map((v) => v.rule).sort(),
         [
-          // Ограда и парный бэктик — две разные строки одного правила.
+          // Ограда, парный бэктик и ограда рядом с MIME-классом — строки одного правила.
+          'code-markup-regex-outside-package',
           'code-markup-regex-outside-package',
           'code-markup-regex-outside-package',
           'code-markup-regexp-string-outside-package',
