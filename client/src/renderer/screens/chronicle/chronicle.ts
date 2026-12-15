@@ -2095,6 +2095,16 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
   let bodyLoaded = false;
   let bodyDraft = '';
   /**
+   * Markdown последнего успешного коммита (или построения) поля — к нему
+   * возвращает черновик `Esc` (ошибка `1d696c75`, тот же класс, что `7e669fe4`).
+   * Поле по `Esc` откатывается только визуально: `commitOrRevert` делает
+   * `editor.setValue(currentMd, true)` (`silent` — `onInput` не приходит) и
+   * зовёт `onCancel`, поэтому без явного восстановления `bodyDraft` оставался с
+   * отменённым текстом — а он уходит в `md:` при ПЕРЕсборке поля (образец —
+   * `committedMd` в `screens/settings.ts`).
+   */
+  let committedMd = '';
+  /**
    * Последний известный СЕРВЕРНЫЙ `body_md` — база сравнения «пользователь
    * ничего не набрал поверх» при синхронизации открытой правки.
    */
@@ -2178,6 +2188,9 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
         row.snippet = recordTitleFromBody(md);
         bodyDraft = md;
         serverMd = md;
+        // Запись чекбокса задачи — коммит тела: `Esc` следующей правки
+        // возвращает к нему (ошибка `1d696c75`).
+        committedMd = md;
         bodyLoaded = true;
       },
     }));
@@ -2227,6 +2240,8 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
         const comment = await etn.comments.get(requireNetworkId(), row.id);
         bodyDraft = comment.body_md;
         serverMd = comment.body_md;
+        // Построение поля: `Esc` первой правки возвращает к этому тексту.
+        committedMd = comment.body_md;
         knownVersion = comment.version;
         row.body_html = comment.body_html;
         row.version = comment.version;
@@ -2286,6 +2301,12 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
               // только `body_md` с актуальной версией; строку ленты и
               // заголовок обновляет тот же `applySaved`, что у коммита правки.
               saveBodyMd: (md) => saveRecordBody(md),
+              // Чекбокс задачи В ПРОСМОТРЕ — ещё один путь коммита `body_md`
+              // (остаток ошибки `1d696c75`): поле обновляет свой снапшот само,
+              // а строка ленты, черновик и точка отката `Esc` обязаны догнать
+              // сохранённый текст. Тот же `applySaved`, что у коммита правки:
+              // снапшот ленты обновляется в одном месте, заголовок — тоже.
+              onTaskSaved: (updated) => applySaved(updated),
             },
           }
         : {}),
@@ -2295,6 +2316,12 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
       beforeEdit: () => !foreignCommentLockBlocks(recordLockTargets()),
       onInput: (md) => {
         bodyDraft = md;
+      },
+      // `Esc` отменяет правку ЦЕЛИКОМ (ошибка `1d696c75`, тот же класс, что
+      // `7e669fe4`): поле уже вернулось к сохранённому тексту, черновик обязан
+      // вернуться туда же — он уходит в `md:` при пересборке поля.
+      onCancel: () => {
+        bodyDraft = committedMd;
       },
       onSave: (md) => saveBoth(md),
       onEditChange: (isEdit) => {
@@ -2490,6 +2517,9 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
     row.snippet = recordTitleFromBody(updated.body_md);
     bodyDraft = updated.body_md;
     serverMd = updated.body_md;
+    // Коммит фиксирует текст для отката следующей правки (`Esc`, ошибка
+    // `1d696c75`).
+    committedMd = updated.body_md;
     bodyLoaded = true;
     if (title !== null) {
       title.setContent(updated.title ?? '', derivedTitleLabel(updated.title, updated.body_md));
@@ -2637,6 +2667,8 @@ function fillRecordCard(card: HTMLElement, row: ChronicleRow, day: string): void
         if (merged === comment.body_md) {
           // В слитом тексте только серверные редакции — поле получает снапшот.
           setMarkdownField(field, comment.body_md, comment.body_html);
+          // Снапшот поля обновился — к нему вернёт `Esc` следующей правки.
+          committedMd = comment.body_md;
           return;
         }
         // В слитом тексте остались набранные строки — это ЧЕРНОВИК: `Ctrl+Enter`

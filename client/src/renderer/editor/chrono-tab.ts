@@ -375,6 +375,17 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
     const commentId = existing.id;
     let titleValue = existing.title ?? '';
     let bodyDraft = existing.body_md;
+    /**
+     * Markdown последнего успешного коммита (или построения) поля — к нему
+     * возвращает черновик `Esc` (ошибка `1d696c75`). Само поле по `Esc`
+     * откатывается только визуально: `commitOrRevert` делает
+     * `editor.setValue(currentMd, true)` (`silent` — `onInput` не приходит) и
+     * зовёт `onCancel`. Без явного восстановления `bodyDraft` оставался с
+     * отменённым текстом, а от него зависит производный заголовок записи без
+     * своего `title` (`titleLabel`) — он показывал первую строку ОТМЕНЁННОГО
+     * текста.
+     */
+    let committedMd = existing.body_md;
     let editing = false;
     let widget: HTMLElement | null = null;
 
@@ -530,12 +541,31 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
           // только `body_md`, без заголовка/дат и без пересборки таблицы —
           // просмотр перерисует поле по возвращённому HTML.
           saveBodyMd: (md) => saveRecordBody(md),
+          // Чекбокс задачи В ПРОСМОТРЕ — ещё один путь коммита `body_md`
+          // (остаток ошибки `1d696c75`): снапшот поля обновляется само, а
+          // черновик владельца обязан догнать сохранённый текст — иначе
+          // производный заголовок записи без `title` и `md:` при пересборке
+          // поля покажут состояние «до» переключения.
+          onTaskSaved: (updated) => {
+            bodyDraft = updated.body_md;
+            committedMd = updated.body_md;
+            // Надпись заголовка уже построена по прежнему телу: в просмотре
+            // обновляем её тем же путём, что выход из правки (в правке надписи
+            // нет — там поле ввода).
+            if (!editing) showTitleView();
+          },
         },
         // Чужой захват цели записи — правка не начинается и пункт «Создать
         // мысль» недоступен: тот же тост, что у комментария мысли (132c80bd).
         beforeEdit: canEditRecord,
         onInput: (md) => {
           bodyDraft = md;
+        },
+        // `Esc` отменяет правку ЦЕЛИКОМ (ошибка `1d696c75`): поле уже вернулось
+        // к сохранённому тексту, черновик обязан вернуться туда же — иначе
+        // производный заголовок записи без `title` показывает отменённую строку.
+        onCancel: () => {
+          bodyDraft = committedMd;
         },
         onSave: (md) => saveBoth(md),
         onEditChange: (isEdit) => {
@@ -568,6 +598,8 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
       );
       titleValue = updated.title ?? '';
       bodyDraft = updated.body_md;
+      // Коммит фиксирует текст и для отката следующей правки (`Esc`).
+      committedMd = updated.body_md;
       if (titleBox.contains(titleInput)) showTitleEdit(false);
       invalidateQueries(queryKeys.indicators(ctx.ownerId));
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
@@ -593,6 +625,9 @@ function buildChronoTab(ctx: EditorContext, lifecycle: TabPaneLifecycle): HTMLEl
         fresh.version,
       );
       bodyDraft = updated.body_md;
+      // Запись из действий ПРОСМОТРА — тоже коммит: `Esc` следующей правки
+      // возвращает к нему, а не к построенному тексту.
+      committedMd = updated.body_md;
       invalidateQueries(queryKeys.indicators(ctx.ownerId));
       // Активность записи двигает updated_at владельца (ошибка 228df7a4): гасим
       // ключи владельца тем же набором, что роутер на событиях comment.* (04344707).
