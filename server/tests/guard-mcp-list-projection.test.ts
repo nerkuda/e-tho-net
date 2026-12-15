@@ -767,6 +767,26 @@ describe('guard: бюджеты объёма типовых ответов MCP (
         }
         // Пустой контейнер не пишется — как у списочных записей (O12).
         assert.equal('synonyms' in compact, false, 'get.compact: пустые synonyms не пишутся');
+        // Позитивная проба непустых `synonyms` (доработка 68e7d0ed по
+        // замечанию верификатора): `synonyms` входит в
+        // `COMPACT_CARD_THOUGHT_KEYS`, поэтому непустой массив доходит до
+        // компактной карточки как есть. Удаление ключа из набора обязано
+        // краснить эту проверку. Порядок фикстуры — как `ORDER BY synonym`
+        // чтения синонимов.
+        const synonyms = ['Альфа-синоним', 'Бета-синоним'];
+        const withSynonyms = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'Мысль с синонимами',
+          synonyms,
+        });
+        const withSynonymsCard = (await call(handle.client, 'etn.thoughts.get', {
+          network_id: ctx.networkId,
+          thought_id: withSynonyms.id,
+        })) as Record<string, unknown>;
+        assert.deepEqual(
+          withSynonymsCard.synonyms,
+          synonyms,
+          'get.compact: непустые synonyms присутствуют и равны исходному массиву',
+        );
         // `meta` компактной карточки: без `link_stats` и прежних счётчиков
         // направлений, с `incoming_count`/`outgoing_count` (77ad0f43, 17ae1e97).
         const compactMeta = compact.meta as Record<string, unknown>;
