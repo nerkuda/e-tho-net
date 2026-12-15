@@ -548,13 +548,36 @@ describe(
       assert.equal(deleted.statusCode, 204, deleted.body);
       assert.equal(existsSync(dir), false, 'каталог удалённой сети должен быть удалён');
 
+      // Аудит отказа по удалённой сети: записи `attachment_token.rejected`
+      // (категория `auth`) этой сети ищутся по `details.network_id` — строковой
+      // колонки сети у записи нет. Ожидание — ровно одна запись на отказ.
+      type RejectionDetails = { reason?: string; action?: string; network_id?: string };
+      const rejectionsForNetwork = () =>
+        ctx.sys.queryAudit({ category: 'auth', limit: 500 }).filter((entry) => {
+          if (entry.action !== 'attachment_token.rejected') return false;
+          const details = entry.details as RejectionDetails | null;
+          return details?.network_id === networkId;
+        });
+
       const download = await ctx.app.inject({
         method: 'GET',
         url: `/api/v1/networks/${networkId}/attachments/${attachmentId}/raw`,
         headers: { authorization: `Bearer ${downloadToken}` },
       });
       assert.equal(download.statusCode, 404);
-      assert.equal(download.json().error.details.reason, 'not_found');
+      const downloadError = download.json().error as {
+        details: { reason: string; entity: string };
+      };
+      assert.equal(downloadError.details.reason, 'not_found');
+      assert.equal(downloadError.details.entity, 'network');
+      const afterDownload = rejectionsForNetwork();
+      assert.equal(afterDownload.length, 1, 'на отказ download — ровно одна запись аудита');
+      assert.equal(afterDownload[0]!.category, 'auth');
+      assert.equal(
+        (afterDownload[0]!.details as RejectionDetails).reason,
+        'not_found',
+        'причина отказа по удалённой сети — not_found',
+      );
       assert.equal(
         existsSync(dir),
         false,
@@ -569,7 +592,14 @@ describe(
         headers: { authorization: `Bearer ${downloadToken}` },
       });
       assert.equal(again.statusCode, 404);
-      assert.equal(again.json().error.details.reason, 'not_found');
+      const againError = again.json().error as { details: { reason: string; entity: string } };
+      assert.equal(againError.details.reason, 'not_found');
+      assert.equal(againError.details.entity, 'network');
+      assert.equal(
+        rejectionsForNetwork().length,
+        2,
+        'на повторный отказ download — ещё ровно одна запись аудита',
+      );
 
       // Ветка загрузки — тот же класс: сеть проверяется до открытия БД.
       const body = multipartBody({
@@ -584,8 +614,21 @@ describe(
         payload: body.payload,
       });
       assert.equal(upload.statusCode, 404);
-      assert.equal(upload.json().error.details.reason, 'not_found');
+      const uploadError = upload.json().error as { details: { reason: string; entity: string } };
+      assert.equal(uploadError.details.reason, 'not_found');
+      assert.equal(uploadError.details.entity, 'network');
       assert.equal(existsSync(dir), false, 'проверка upload-токена пересоздала каталог сети');
+
+      const rejections = rejectionsForNetwork();
+      assert.equal(rejections.length, 3, 'по одной записи аудита на каждый из трёх отказов');
+      // Действие в записи различает ветки: две неудачи download и одна upload.
+      assert.deepEqual(
+        rejections.map((entry) => (entry.details as RejectionDetails).action).sort(),
+        ['download', 'download', 'upload'],
+      );
+      const auditText = JSON.stringify(rejections);
+      assert.ok(!auditText.includes(downloadToken), 'значение download-токена попало в audit_log');
+      assert.ok(!auditText.includes(uploadToken), 'значение upload-токена попало в audit_log');
     });
 
     it('слой: токен читает и пишет в своём слое, Client-Id другого слоя не влияет', async () => {
