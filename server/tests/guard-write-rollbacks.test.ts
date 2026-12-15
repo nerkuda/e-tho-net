@@ -23,7 +23,8 @@
  * Что считается эффектом. Создание файлов: запись байтов (`writeFileSync`,
  * `appendFileSync`, `writeFile`, `appendFile`), копия (`copyFileSync`,
  * `copyFile`), поток (`createWriteStream`) и появление нового имени
- * (`renameSync`) — прямым именем и через пространство/дефолт `node:fs`
+ * (`renameSync`) — прямым именем, именованным импортом из `node:fs` (в том
+ * числе под алиасом `as`) и через пространство/дефолт `node:fs`
  * (`import * as fs`, `import fs`). Каталоги не покрываются: `mkdirSync` в
  * список не входит — пустой каталог после отката безвреден; `symlinkSync`
  * тоже не покрыт (в пути записи не используется). Удаление
@@ -152,6 +153,8 @@ interface ModuleFacts {
   imports: Map<string, ImportBinding>;
   /** Локальные имена, за которыми стоит `node:fs` (default/namespace). */
   fsNamespaces: Set<string>;
+  /** Имена `node:fs` из именованного импорта: локальное имя → имя эффекта. */
+  fsAliases: Map<string, string>;
   /** Верхнеуровневые функции модуля: объявления и константы-функции. */
   functions: Map<string, ts.Node>;
   source: ts.SourceFile;
@@ -198,6 +201,7 @@ function parseModule(module: string, sourceText: string): ModuleFacts {
   );
   const imports = new Map<string, ImportBinding>();
   const fsNamespaces = new Set<string>();
+  const fsAliases = new Map<string, string>();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
     const specifier = statement.moduleSpecifier;
@@ -220,6 +224,11 @@ function parseModule(module: string, sourceText: string): ModuleFacts {
       if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
         fsNamespaces.add(bindings.name.text);
       }
+      if (bindings !== undefined && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          fsAliases.set(element.name.text, (element.propertyName ?? element.name).text);
+        }
+      }
     }
   }
   const functions = new Map<string, ts.Node>();
@@ -235,7 +244,7 @@ function parseModule(module: string, sourceText: string): ModuleFacts {
       }
     }
   }
-  return { imports, fsNamespaces, functions, source };
+  return { imports, fsNamespaces, fsAliases, functions, source };
 }
 
 /**
@@ -261,8 +270,16 @@ function effectCallName(
   effectCalls: readonly string[],
 ): string | null {
   const expression = call.expression;
-  if (ts.isIdentifier(expression) && effectCalls.includes(expression.text)) {
-    return expression.text;
+  if (ts.isIdentifier(expression)) {
+    if (effectCalls.includes(expression.text)) {
+      return expression.text;
+    }
+    // Именованный импорт `node:fs`, в том числе под алиасом: локальное имя
+    // узнаётся по имени эффекта, объявленному в импорте.
+    const importedFromFs = facts.fsAliases.get(expression.text);
+    if (importedFromFs !== undefined && effectCalls.includes(importedFromFs)) {
+      return importedFromFs;
+    }
   }
   if (
     ts.isPropertyAccessExpression(expression) &&
@@ -790,6 +807,28 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
     ]),
   },
   {
+    name: 'эффект через именованный алиас node:fs без отката',
+    expected: 'red',
+    expectIncludes: ['writeFileSync'],
+    input: fixtureInput([
+      'import { writeFileSync as saveBytes } from "node:fs";',
+      'export function composeThoughtsWrite(ndb: NetworkDb) {',
+      '  saveBytes("/tmp/a", "a");',
+      '}',
+    ]),
+  },
+  {
+    name: 'эффект через именованный алиас node:fs с откатом',
+    expected: 'clean',
+    input: fixtureInput([
+      'import { writeFileSync as saveBytes } from "node:fs";',
+      'export function composeThoughtsWrite(ndb: NetworkDb) {',
+      '  saveBytes("/tmp/a", "a");',
+      '  registerWriteRollback(ndb, () => rmSync("/tmp/a"));',
+      '}',
+    ]),
+  },
+  {
     name: 'эффект вне верхнеуровневой функции в модуле пути записи',
     expected: 'red',
     expectIncludes: ['вне верхнеуровневой функции'],
@@ -936,6 +975,8 @@ const FIXTURE_CASE_BASELINE: readonly string[] = [
   'эффект за относительным импортом с алиасом и откатом',
   'эффект через пространство fs без отката',
   'эффект через default-импорт fs без отката',
+  'эффект через именованный алиас node:fs без отката',
+  'эффект через именованный алиас node:fs с откатом',
   'эффект вне верхнеуровневой функции в модуле пути записи',
   'эффект в модуле вне пути записи',
   'откат в соседней функции не покрывает эффект достижимой',
