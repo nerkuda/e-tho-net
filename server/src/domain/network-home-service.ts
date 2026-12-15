@@ -90,12 +90,32 @@ function clearOtherHomes(ndb: NetworkDb, keepThoughtId: string): void {
 }
 
 /**
+ * Есть ли живой корень, кроме указанной мысли. Норма — ровно одна HOME, но
+ * аномалия «два корня» устраняется ЛЮБОЙ операцией назначения, включая
+ * повторную: иначе повтор текущей HOME оставлял бы в сети два входа.
+ */
+function hasOtherHomes(ndb: NetworkDb, keepThoughtId: string): boolean {
+  // layers:physical-read — лишний корень ищется во всех слоях: признаки HOME
+  // снимаются физически во всех строках мысли.
+  return (
+    ndb
+      .prepare(
+        `SELECT 1 AS found FROM thoughts -- layers:physical-read — аномалия «два корня»
+          WHERE is_root = 1 AND deleted = 0 AND id <> ?
+          LIMIT 1`,
+      )
+      .get(keepThoughtId) !== undefined
+  );
+}
+
+/**
  * Назначить HOME существующей сети (требование `7de2f3e0`).
  *
  * Проверки: мысль существует в основе этой сети (`NOT_FOUND`), активна и не
  * помечена на удаление (`VALIDATION_ERROR`, `details.reason` — `inactive` /
  * `trashed`). Повторное назначение той же мысли — no-op (`unchanged: true`,
- * ни одной записи).
+ * ни одной записи), но инвариант «ровно одна HOME» проверяется и здесь:
+ * лишний корень (аномалия) вычищается даже при повторе.
  *
  * Вызывающий передаёт соединение в контексте ОСНОВЫ: транзакция должна видеть
  * строку основы, а не тень слоя.
@@ -135,6 +155,12 @@ export function assignHomeThought(ndb: NetworkDb, thoughtId: string): AssignHome
     const previous = getHomeThoughtId(ndb);
     const unchanged = previous === thoughtId && target.is_root === 1 && target.is_protected === 1;
     if (unchanged) {
+      // Повтор сам по себе — no-op (ни записи, ни события), но заявленный
+      // инвариант обязан выполняться: лишний корень вычищается и здесь.
+      if (hasOtherHomes(ndb, thoughtId)) {
+        clearOtherHomes(ndb, thoughtId);
+        writeHomeFlags(ndb, thoughtId, true);
+      }
       return { previous_home_thought_id: previous, home_thought_id: thoughtId, unchanged: true };
     }
     clearOtherHomes(ndb, thoughtId);

@@ -135,6 +135,10 @@ export interface UpdateNetworkResult {
 /**
  * Применить патч к сети (общая ветка PATCH-операции).
  *
+ * Патч, не меняющий ни одного поля, — no-op: карточка сети не перезаписывается,
+ * `audit_log` и `network.updated` не появляются, `networks.updated_at` не
+ * двигается (для повтора HOME это прямо требует спека `7de2f3e0`).
+ *
  * @param systemDb   — открытая `_system.db` (репозиторий сетей/аудита).
  * @param networkService — для `validateTypeRoles` (проверка id типов по data.db).
  * @param existing   — карточка сети ДО обновления (фасад уже прочитал её,
@@ -225,6 +229,38 @@ export function updateNetwork(
     homeResult = networkService.setHomeThought(existing.id, patch.home_thought_id.trim());
   }
 
+  // Real-time (E3, 04-realtime.md §4.6): только изменённые поля — подписчики
+  // мержат на месте. Список считается ДО записи: пустой список — no-op патч.
+  const changes: Record<string, unknown> = {};
+  if (displayName !== existing.display_name) changes['display_name'] = displayName;
+  if (description !== existing.description) changes['description'] = description;
+  if (whenToUse !== existing.when_to_use) changes['when_to_use'] = whenToUse;
+  if (conventions !== existing.conventions) changes['conventions'] = conventions;
+  if (examples !== existing.examples) changes['examples'] = examples;
+  if (JSON.stringify(validatedRoles) !== JSON.stringify(existing.type_roles)) {
+    changes['type_roles'] = validatedRoles;
+  }
+  if (firstDayOfWeek !== existing.first_day_of_week) {
+    changes['first_day_of_week'] = firstDayOfWeek;
+  }
+  if (language !== existing.language) {
+    changes['language'] = language;
+  }
+  // Смена мысли-входа (задача 1013b281): повторное назначение той же HOME —
+  // no-op, события нет.
+  const appliedHome = homeResult !== null && !homeResult.unchanged ? homeResult : null;
+  if (appliedHome !== null) {
+    changes['home_thought_id'] = appliedHome.home_thought_id;
+  }
+
+  // Ни одного изменённого поля — no-op: карточка сети не перезаписывается,
+  // `audit_log` не растёт, `networks.updated_at` не двигается. Спека
+  // (`7de2f3e0`, `4a2ed9dc`) требует для повтора HOME «ни записи, ни события»;
+  // общее правило честнее частного: патч без изменений следа не оставляет.
+  if (Object.keys(changes).length === 0) {
+    return { network: existing, changes };
+  }
+
   systemDb.updateNetwork(existing.id, {
     displayName,
     description,
@@ -251,33 +287,11 @@ export function updateNetwork(
       type_roles: validatedRoles,
       first_day_of_week: firstDayOfWeek,
       language,
-      ...(homeResult === null ? {} : { home_thought_id: homeResult.home_thought_id }),
+      // Только реальная смена входа: повтор HOME не оставляет в details следа.
+      ...(appliedHome === null ? {} : { home_thought_id: appliedHome.home_thought_id }),
       ...(actor.via !== undefined ? { via: actor.via } : {}),
     },
   });
-
-  // Real-time (E3, 04-realtime.md §4.6): только изменённые поля — подписчики
-  // мержат на месте.
-  const changes: Record<string, unknown> = {};
-  if (displayName !== existing.display_name) changes['display_name'] = displayName;
-  if (description !== existing.description) changes['description'] = description;
-  if (whenToUse !== existing.when_to_use) changes['when_to_use'] = whenToUse;
-  if (conventions !== existing.conventions) changes['conventions'] = conventions;
-  if (examples !== existing.examples) changes['examples'] = examples;
-  if (JSON.stringify(validatedRoles) !== JSON.stringify(existing.type_roles)) {
-    changes['type_roles'] = validatedRoles;
-  }
-  if (firstDayOfWeek !== existing.first_day_of_week) {
-    changes['first_day_of_week'] = firstDayOfWeek;
-  }
-  if (language !== existing.language) {
-    changes['language'] = language;
-  }
-  // Смена мысли-входа (задача 1013b281): повторное назначение той же HOME —
-  // no-op, события нет.
-  if (homeResult !== null && !homeResult.unchanged) {
-    changes['home_thought_id'] = homeResult.home_thought_id;
-  }
 
   const network = systemDb.getNetworkById(existing.id);
   if (network === null) {

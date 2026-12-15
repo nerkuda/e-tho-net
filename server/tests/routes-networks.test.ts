@@ -365,14 +365,20 @@ describe(
         assert.deepEqual(flags(two), { is_root: 1, is_protected: 1 });
         assert.deepEqual(homeIds(), [two]);
 
-        // Повтор того же значения — no-op: входа не меняет, события не плодит.
+        // Повтор того же значения — no-op: входа не меняет и следа не оставляет.
         const eventCount = (): number =>
           (
             db.prepare('SELECT COUNT(*) AS c FROM event_log WHERE network_id = ?').get(networkId) as {
               c: number;
             }
           ).c;
+        const auditCount = (): number => sys.queryAudit({ category: 'network' }).length;
         const eventsBefore = eventCount();
+        const auditsBefore = auditCount();
+        const networkUpdatedBefore = sys.getNetworkById(networkId)?.updated_at;
+        // Пауза: разрешение `updated_at` — миллисекунды, иначе ложная запись
+        // могла бы дать ту же строку и тест не поймал бы её.
+        await new Promise((resolve) => setTimeout(resolve, 5));
         const repeat = await app.inject({
           method: 'PATCH',
           url: `/api/v1/networks/${networkId}`,
@@ -381,6 +387,12 @@ describe(
         });
         assert.equal(repeat.statusCode, 200, repeat.body);
         assert.equal(eventCount(), eventsBefore, 'повтор HOME события не порождает');
+        assert.equal(auditCount(), auditsBefore, 'повтор HOME audit_log не пишет');
+        assert.equal(
+          sys.getNetworkById(networkId)?.updated_at,
+          networkUpdatedBefore,
+          'повтор HOME не двигает updated_at сети',
+        );
 
         // Отказы: несуществующая, неактивная, помеченная, из другой сети.
         const missing = await app.inject({
@@ -471,6 +483,30 @@ describe(
         );
         // Вход не сдвинулся ни одним отказом.
         assert.deepEqual(homeIds(), [two]);
+
+        // Аномалия «два корня» чистится даже назначением уже текущей HOME:
+        // до доработки ветка no-op отвечала 200 и оставляла оба корня.
+        ndb
+          .prepare('UPDATE thoughts SET is_root = 1, is_protected = 1 WHERE id = ? AND layer_id = ?')
+          .run(one, BASE_LAYER_ID);
+        assert.equal(homeIds().length, 2, 'аномалия воспроизведена');
+        // Запрашиваем первый по id корень: именно его возвращает
+        // `getHomeThoughtId` (ORDER BY id), поэтому путь — ветка no-op.
+        const currentHome = homeIds().sort()[0]!;
+        const repair = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: currentHome },
+        });
+        assert.equal(repair.statusCode, 200, repair.body);
+        assert.deepEqual(homeIds(), [currentHome], 'лишний корень вычищен');
+        assert.deepEqual(flags(currentHome), { is_root: 1, is_protected: 1 });
+        assert.deepEqual(
+          flags(currentHome === one ? two : one),
+          { is_root: 0, is_protected: 0 },
+          'у лишнего корня признаки сняты',
+        );
       } finally {
         await app.close();
         sys.close();

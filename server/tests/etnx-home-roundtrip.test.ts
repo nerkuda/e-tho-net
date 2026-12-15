@@ -15,12 +15,13 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createWriteStream, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { BASE_LAYER_ID } from '@etn/shared';
+import archiver from 'archiver';
 
 import { exportToEtnx } from '../src/domain/export-service.js';
 import { readManifestFromBuffer } from '../src/domain/import-service.js';
@@ -104,6 +105,21 @@ async function exportSlice(
   return { archive, manifest };
 }
 
+/** Пересобрать архив с заданным manifest.json (архив «до 0.17.2»). */
+async function writeManifestArchive(manifest: unknown, outPath: string): Promise<void> {
+  const zip = archiver('zip', { zlib: { level: 9 } });
+  const out = createWriteStream(outPath);
+  const done = new Promise<void>((resolve, reject) => {
+    out.on('close', () => resolve());
+    out.on('error', reject);
+    zip.on('error', reject);
+  });
+  zip.pipe(out);
+  zip.append(JSON.stringify(manifest, null, 2), { name: 'manifest.json' });
+  await zip.finalize();
+  await done;
+}
+
 /** Свежая сеть через продуктовый REST и импорт архива в неё; id HOME цели. */
 async function importIntoFreshNetwork(
   ctx: RestTestContext,
@@ -185,13 +201,25 @@ describe(
 
     it('старый архив без поля HOME (вход не в срезе) HOME целевой сети не сбрасывает', async () => {
       const ctx = await buildRestContext();
-      const outPath = path.join(tmpdir(), `etnx-home-old-${randomUUID()}.etnx`);
+      const exportedPath = path.join(tmpdir(), `etnx-home-old-src-${randomUUID()}.etnx`);
+      const legacyPath = path.join(tmpdir(), `etnx-home-old-${randomUUID()}.etnx`);
       try {
         const stamp = `HOMEOLD ${randomUUID().slice(0, 6)}`;
         const childId = await createThought(ctx, `${stamp} ребёнок`);
-        // Срез без HOME: манифест не заявляет вход (как архив до 0.17.2).
-        const { archive, manifest } = await exportSlice(ctx, [childId], outPath);
+        // Срез без HOME: экспорт 0.17.2 пишет home_thought_id: null.
+        const { manifest } = await exportSlice(ctx, [childId], exportedPath);
         assert.equal(manifest.home_thought_id, null);
+
+        // Архив «до 0.17.2» поля не несёт вовсе: пересобираем манифест без
+        // ключа и проверяем именно отсутствие поля, а не null.
+        const legacyManifest: Record<string, unknown> = { ...manifest };
+        delete legacyManifest['home_thought_id'];
+        assert.equal('home_thought_id' in legacyManifest, false, 'в манифесте поля нет');
+        await writeManifestArchive(legacyManifest, legacyPath);
+        const archive = readFileSync(legacyPath);
+        // Читатель нормализует отсутствие в null — HOME приёмника не трогаем.
+        const reread = await readManifestFromBuffer(archive, logger);
+        assert.equal(reread.home_thought_id, null);
 
         const imported = await importIntoFreshNetwork(ctx, archive, stamp);
         const ndbB = openNetworkDb(ctx.dataDir, imported.netId);

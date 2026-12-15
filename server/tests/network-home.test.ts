@@ -22,6 +22,7 @@ import DatabaseConstructor from 'better-sqlite3';
 import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
 import { createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
+import { mergeLayer } from '../src/domain/merge-service.js';
 import { assignHomeThought, restoreHomeThought } from '../src/domain/network-home-service.js';
 import { getHomeThought, getHomeThoughtId } from '../src/domain/network-structure-service.js';
 import { createThought, deleteThought, updateThought } from '../src/domain/thought-service.js';
@@ -71,6 +72,8 @@ function insertLayer(ndb: NetworkDb): void {
 /**
  * Тень мысли в слое: копия версии основы с признаками HOME, как их оставила
  * материализация ДО назначения входом (`is_root = 0`, `is_protected = 0`).
+ * `base_version` фиксируется на версии основы (§5.1) — иначе слияние увидит
+ * расхождение с предком.
  */
 function insertShadow(ndb: NetworkDb, baseId: string, layerTitle: string): void {
   const now = new Date().toISOString();
@@ -80,10 +83,21 @@ function insertShadow(ndb: NetworkDb, baseId: string, layerTitle: string): void 
   ndb
     .prepare(
       `INSERT INTO thoughts (id, layer_id, title, title_norm, is_root, is_protected,
-                             version, created_at, created_by, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+                             base_version, version, created_at, created_by, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(baseId, LAYER_A, layerTitle, base.title_norm, base.version, now, ACTOR, now, ACTOR);
+    .run(
+      baseId,
+      LAYER_A,
+      layerTitle,
+      base.title_norm,
+      base.version,
+      base.version,
+      now,
+      ACTOR,
+      now,
+      ACTOR,
+    );
 }
 
 /** Ошибка `EtnError` ожидаемого кода (и, если задан, `details.reason`). */
@@ -171,6 +185,35 @@ describe('assignHomeThought — назначение HOME существующе
     }
   });
 
+  it('аномалия «два корня» чистится и повторным назначением текущей HOME', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const one = createThought(ndb, { title: 'One' }, ACTOR);
+      const two = createThought(ndb, { title: 'Two' }, ACTOR);
+      const three = createThought(ndb, { title: 'Three' }, ACTOR);
+      // Ветка no-op требует, чтобы запрошенная мысль была первой по id среди
+      // корней (`getHomeThoughtId` — ORDER BY id ASC): берём минимальный id.
+      const ids = [one.id, two.id, three.id].sort();
+      const home = ids[0]!;
+      const extra = ids[1]!;
+      assignHomeThought(ndb, home);
+      // Портим данные вручную: у сети появился второй корень.
+      ndb
+        .prepare('UPDATE thoughts SET is_root = 1, is_protected = 1 WHERE id = ? AND layer_id = ?')
+        .run(extra, BASE_LAYER_ID);
+      assert.equal(homeCount(ndb), 2);
+
+      const repeat = assignHomeThought(ndb, home);
+      assert.equal(repeat.unchanged, true, 'повтор текущей HOME остаётся no-op');
+      assert.equal(repeat.home_thought_id, home);
+      assert.equal(homeCount(ndb), 1, 'аномалия вычищена даже при повторе');
+      assert.deepEqual(baseFlags(ndb, home), { is_root: 1, is_protected: 1 });
+      assert.deepEqual(baseFlags(ndb, extra), { is_root: 0, is_protected: 0 });
+    } finally {
+      ndb.close();
+    }
+  });
+
   it('отказывает несуществующей, неактивной и помеченной на удаление мысли', () => {
     const ndb = createInMemoryNetworkDb();
     try {
@@ -241,6 +284,46 @@ describe('assignHomeThought — назначение HOME существующе
         etnError('PROTECTED_ENTITY'),
       );
       assert.throws(() => deleteThought(ndb, two.id, undefined, ACTOR), etnError('PROTECTED_ENTITY'));
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('слияние слоя не затирает HOME устаревшей тенью (копируются все колонки)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const one = createThought(ndb, { title: 'One' }, ACTOR);
+      const two = createThought(ndb, { title: 'Two' }, ACTOR);
+      insertLayer(ndb);
+      // Тени материализованы ДО назначения: обе несут прежние 0/0.
+      insertShadow(ndb, one.id, 'One в слое');
+      insertShadow(ndb, two.id, 'Two в слое');
+      const shadowFlags = (id: string): { is_root: number; is_protected: number } =>
+        ndb
+          .prepare('SELECT is_root, is_protected FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(id, LAYER_A) as { is_root: number; is_protected: number };
+
+      assignHomeThought(ndb, two.id);
+      // Назначение синхронизировало и строки слоя: тень не несёт устаревших 0/0.
+      assert.deepEqual(shadowFlags(two.id), { is_root: 1, is_protected: 1 });
+      assert.deepEqual(shadowFlags(one.id), { is_root: 0, is_protected: 0 });
+
+      const report = mergeLayer(ndb, LAYER_A, undefined, ACTOR);
+      assert.deepEqual(report.skipped, []);
+      // Слияние переносит все колонки тени в основу — HOME остаётся HOME.
+      assert.deepEqual(baseFlags(ndb, two.id), { is_root: 1, is_protected: 1 });
+      assert.deepEqual(baseFlags(ndb, one.id), { is_root: 0, is_protected: 0 });
+      assert.equal(getHomeThoughtId(ndb), two.id);
+      assert.equal(homeCount(ndb), 1);
+      // Строк слоя у мыслей не осталось: слияние действительно состоялось.
+      assert.equal(
+        (
+          ndb.prepare('SELECT COUNT(*) AS c FROM thoughts WHERE layer_id = ?').get(LAYER_A) as {
+            c: number;
+          }
+        ).c,
+        0,
+      );
     } finally {
       ndb.close();
     }
