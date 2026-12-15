@@ -12,7 +12,7 @@
  * strictly, which rules out path traversal by construction.
  */
 
-import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { createReadStream } from 'node:fs';
 
 import { EtnError, type SystemLoggingStatus } from '@etn/shared';
@@ -71,32 +71,38 @@ export const systemLoggingRoutes: FastifyPluginAsync = async (app: FastifyInstan
     },
   );
 
+  // Потоковая отдача журнала (ошибка 24d75c96): не читаем файл целиком в
+  // память; `content-length` — из `stat`. Обработчик именован: сторож
+  // `guard-file-streaming` привязан к обработчику маршрута, а не к файлу
+  // (0.17.2, задача 0ba37e4d).
+  const streamLogFile = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<FastifyReply> => {
+    const { filename } = req.params as { filename: string };
+    if (!FileLog.isValidLogFilename(filename)) {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        "The log file name must have the form server-YYYY-MM-DD.log.",
+        { field: 'filename' },
+        req.id,
+      );
+    }
+    const file = fileLog.fileStat(filename);
+    if (file === null) {
+      throw new EtnError('NOT_FOUND', `Log file ${filename} not found.`, undefined, req.id);
+    }
+    return reply
+      .header('content-type', 'text/plain; charset=utf-8')
+      .header('content-length', String(file.size))
+      .header('content-disposition', buildContentDisposition('attachment', filename))
+      .send(createReadStream(file.filePath));
+  };
+
   app.get(
     '/system/logs/:filename',
     { preHandler: [app.authPreHandler, requireAdmin] },
-    async (req: FastifyRequest, reply) => {
-      const { filename } = req.params as { filename: string };
-      if (!FileLog.isValidLogFilename(filename)) {
-        throw new EtnError(
-          'VALIDATION_ERROR',
-          "The log file name must have the form server-YYYY-MM-DD.log.",
-          { field: 'filename' },
-          req.id,
-        );
-      }
-      // Потоковая отдача журнала (ошибка 24d75c96): не читаем файл целиком в
-      // память; `content-length` — из `stat`.
-      const file = fileLog.fileStat(filename);
-      if (file === null) {
-        throw new EtnError('NOT_FOUND', `Log file ${filename} not found.`, undefined, req.id);
-      }
-      reply
-        .header('content-type', 'text/plain; charset=utf-8')
-        .header('content-length', String(file.size))
-        .header('content-disposition', buildContentDisposition('attachment', filename))
-        .send(createReadStream(file.filePath));
-      return reply;
-    },
+    streamLogFile,
   );
 
   app.delete(
