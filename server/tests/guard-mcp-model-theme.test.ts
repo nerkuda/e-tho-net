@@ -49,8 +49,9 @@
  * `TOOL_TITLE_FIXTURES`, `REGISTRY_FIXTURES`, `HEADING_FIXTURES`,
  * `THEME_SIZE_FIXTURES`, `THEME_ANCHOR_FIXTURES`, `THEME_DENY_FIXTURES`.
  * Композиция `directionTermGaps` проверяется своей таблицей, а не только
- * частями; `networkNameGaps` — одной таблицей на все три линии (имена, UUID,
- * явное имя ETN). `isCodeLikeSpan` удерживается `CODE_SPAN_FIXTURES`.
+ * частями; `networkNameGaps` проверяется тремя таблицами (имена, UUID, явное
+ * имя ETN), которые цикл конкатенирует. `isCodeLikeSpan` удерживается
+ * `CODE_SPAN_FIXTURES`.
  * Вспомогательные функции без фикстурных таблиц — `escapeRegExp`, `allHits`,
  * `phrasePattern`, `phraseHits`, `stripCodeSpans`, `sentences`; хелперы
  * `assertDenyLine`/`assertGapLine` имеют прямой самотест (`assert.throws` на
@@ -556,9 +557,9 @@ interface GapFixture {
 }
 
 /**
- * Одна таблица на все три линии `networkNameGaps`: имена, UUID, явное имя ETN.
- * Обрамление обратными кавычками не оправдывает ни одну из них (ревизия
- * 15.12.2026): линия читает сырой текст.
+ * Три таблицы линий `networkNameGaps` — имена, UUID, явное имя ETN; цикл
+ * фикстур конкатенирует их. Обрамление обратными кавычками не оправдывает ни
+ * одну из них (ревизия 15.12.2026): линия читает сырой текст.
  */
 const NETWORK_NAME_FIXTURES: readonly GapFixture[] = [
   { text: 'The VZ-2 network stores personal notes.', expected: ['имя сети: «VZ-2»'] },
@@ -578,6 +579,16 @@ const NETWORK_ID_FIXTURES: readonly GapFixture[] = [
   {
     text: 'Network 253431e2-780d-466b-879e-6373f73fbad5 is named directly.',
     expected: ['UUID сети: 253431e2-780d-466b-879e-6373f73fbad5'],
+  },
+  // Обрамление не оправдывает UUID: линия читает сырой текст.
+  {
+    text: 'See `253431e2-780d-466b-879e-6373f73fbad5`.',
+    expected: ['UUID сети: 253431e2-780d-466b-879e-6373f73fbad5'],
+  },
+  // UUID в верхнем регистре ловится тем же шаблоном `/iu`.
+  {
+    text: 'Network 253431E2-780D-466B-879E-6373F73FBAD5 is named directly.',
+    expected: ['UUID сети: 253431E2-780D-466B-879E-6373F73FBAD5'],
   },
   { text: 'A full UUID is required for this call.', expected: [] },
 ];
