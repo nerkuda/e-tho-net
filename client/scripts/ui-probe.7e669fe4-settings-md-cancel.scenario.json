@@ -1,0 +1,127 @@
+{
+  "name": "7e669fe4-network-settings-md-cancel",
+  "description": "GUI-гейт ошибки 7e669fe4: Esc в markdown-поле раздела «Мыслесеть» отменяет правку ЦЕЛИКОМ, а не только визуально. Симптом до фикса: поле возвращается к сохранённым 900 знакам, но черновик раздела остаётся с набранными 700 — «Применить» активна, и сохранение другого поля уносит отменённый текст в PATCH /networks/{id}. Проверяется: вход в правку «Описания», замена 900 на 700 (счётчик 700/600, «Применить» активна), Esc — просмотр и счётчик 900/600, «Применить» без других правок ВЫКЛЮЧЕНА; затем изменение «Названия сети» и «Применить» — на сервере name новый, description по-прежнему 900 знаков. Клик «refocus-editor-before-escape» — обход граблей стенда: после шага text (Input.insertText) первое Esc поглощается транзитным состоянием ввода, клик по редактору его снимает (факт зафиксирован в ETN). Фикстура --scenario-seed ui-probe.3e106642-network-limits-seed.mjs ставит сети description 900 знаков (прямым UPDATE изолированной БД стенда: серверный предел 600). Запуск: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.7e669fe4-settings-md-cancel.scenario.json --scenario-seed client/scripts/ui-probe.3e106642-network-limits-seed.mjs --server-language ru --out .tmp/7e669fe4/gui",
+  "timeout": 180000,
+  "steps": [
+    { "name": "onboarding-visible", "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null" },
+    { "name": "focus-server-url", "click": "input[placeholder^='http']" },
+    { "name": "type-server-url", "text": "{{serverUrl}}" },
+    { "name": "focus-api-key", "click": "input[type=password]" },
+    { "name": "type-api-key", "text": "{{apiKey}}" },
+    { "name": "connect", "click": ".onboarding-card .ui-btn--primary" },
+    { "name": "networks-visible", "waitFor": "document.querySelectorAll('.network-item').length > 0", "timeout": 30000 },
+    { "name": "open-network", "click": ".networks-list .network-item" },
+    {
+      "name": "map-ready",
+      "waitFor": "document.querySelector('.cloud[data-id=\"{{thoughtId}}\"]') !== null",
+      "timeout": 30000
+    },
+
+    { "name": "open-net-menu", "click": ".toolbar > button:nth-of-type(2)" },
+    { "name": "net-menu-visible", "waitFor": "document.querySelectorAll('.menu .menu-item').length >= 5" },
+    { "name": "open-network-settings", "click": ".menu .menu-item:nth-of-type(5)" },
+    {
+      "name": "settings-description-ready",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent === '900/600'",
+      "timeout": 30000
+    },
+    {
+      "name": "apply-disabled-before-edit",
+      "probe": {
+        "name": "applyDisabledBeforeEdit",
+        "expression": "document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === true"
+      },
+      "expect": true
+    },
+
+    {
+      "name": "enter-description-edit",
+      "click": { "selector": ".settings-content .ui-tabpanel.active .md-field-view", "at": [40, 16], "count": 2 }
+    },
+    {
+      "name": "description-editor-mounted",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing .cm-content') !== null",
+      "timeout": 20000
+    },
+    { "name": "focus-description-editor", "click": { "selector": ".settings-content .ui-tabpanel.active .cm-content", "at": [40, 16] } },
+    { "name": "select-all", "key": { "key": "a", "modifiers": ["ctrl"] } },
+    { "name": "replace-with-700", "text": "{{paste700}}", "timeout": 30000 },
+    {
+      "name": "draft-typed",
+      "probe": {
+        "name": "draftTyped",
+        "expression": "({ counter: document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null, applyDisabled: document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === true })"
+      },
+      "expect": { "counter": "700/600", "applyDisabled": false }
+    },
+    {
+      "name": "refocus-editor-before-escape",
+      "click": { "selector": ".settings-content .ui-tabpanel.active .cm-content", "at": [40, 16] }
+    },
+
+    { "name": "escape-cancels", "key": "Escape" },
+    {
+      "name": "edit-cancelled",
+      "waitFor": "document.querySelector('.settings-content .ui-tabpanel.active .md-field--editing') === null",
+      "timeout": 20000
+    },
+    {
+      "name": "draft-reverted-whole",
+      "probe": {
+        "name": "draftRevertedWhole",
+        "expression": "(() => { const view = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return { length: view === null ? -1 : [...view.textContent.trim()].length, counter: document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null, applyDisabled: document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === true, error: (document.querySelector('.settings-error')?.textContent ?? '').trim() }; })()"
+      },
+      "expect": { "length": 900, "counter": "900/600", "applyDisabled": true, "error": "" }
+    },
+
+    { "name": "focus-network-name", "click": ".settings-section input[maxlength=\"200\"]" },
+    { "name": "select-network-name", "key": { "key": "a", "modifiers": ["ctrl"] } },
+    { "name": "type-network-name", "text": "{{networkName}} 2" },
+    {
+      "name": "apply-enabled-by-name",
+      "probe": {
+        "name": "applyEnabledByDirtyName",
+        "expression": "document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === false"
+      },
+      "expect": true
+    },
+    {
+      "name": "mark-section-before-apply",
+      "probe": {
+        "name": "sectionMarked",
+        "expression": "(() => { window.__sectionBeforeApply = document.querySelector('.settings-section'); return window.__sectionBeforeApply !== null; })()"
+      },
+      "expect": true
+    },
+    { "name": "apply-name", "click": ".settings-footer-buttons .ui-btn:nth-child(1)" },
+    {
+      "name": "section-rebuilt-after-apply",
+      "waitFor": "document.querySelector('.settings-section') !== window.__sectionBeforeApply",
+      "timeout": 30000
+    },
+    {
+      "name": "server-kept-cancelled-value",
+      "api": {
+        "name": "networkAfterName",
+        "method": "GET",
+        "path": "/networks/{{networkId}}",
+        "expression": "({ name: data.display_name, descriptionLength: [...String(data.description ?? '')].length })"
+      },
+      "expect": { "name": "{{networkName}} 2", "descriptionLength": 900 }
+    },
+    {
+      "name": "settings-view-after-apply",
+      "probe": {
+        "name": "settingsAfterApply",
+        "expression": "(() => { const view = document.querySelector('.settings-content .ui-tabpanel.active .md-field-view'); return { length: view === null ? -1 : [...view.textContent.trim()].length, counter: document.querySelector('.settings-content .ui-tabpanel.active .ui-field-counter')?.textContent ?? null, name: document.querySelector('.settings-section input[maxlength=\"200\"]')?.value ?? null, applyDisabled: document.querySelector('.settings-footer-buttons .ui-btn:nth-child(1)')?.disabled === true, error: (document.querySelector('.settings-error')?.textContent ?? '').trim() }; })()"
+      },
+      "expect": { "length": 900, "counter": "900/600", "name": "{{networkName}} 2", "applyDisabled": true, "error": "" }
+    },
+    { "name": "close-settings", "click": ".settings-footer-buttons .ui-btn:nth-child(2)" },
+    {
+      "name": "settings-closed",
+      "waitFor": "document.querySelector('.settings-content') === null",
+      "timeout": 20000
+    }
+  ]
+}

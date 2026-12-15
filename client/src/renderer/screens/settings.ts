@@ -692,6 +692,16 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
   }): HTMLElement {
     const initialMd = opts.getValue();
     const initialHtml = renderInitialHtml(initialMd);
+    /**
+     * Markdown последнего успешного коммита (или построения) поля — туда
+     * возвращает черновик раздела `Esc` (ошибка 7e669fe4). Само поле по `Esc`
+     * откатывается только визуально: `commitOrRevert` делает
+     * `editor.setValue(currentMd, true)` (`silent` — `onInput` не приходит) и
+     * зовёт `onCancel`, поэтому без явного восстановления черновик оставался с
+     * отменённым текстом, «Применить» — активной, а следующее сохранение
+     * другого поля уносило отменённое значение в `PATCH /networks/{id}`.
+     */
+    let committedMd = initialMd;
     const widget = createMarkdownField({
       md: initialMd,
       html: initialHtml,
@@ -707,8 +717,19 @@ export function showSettingsDialog(initialSection: Section = 'user'): void {
       },
       onSave: (md) => {
         opts.setValue(md);
+        // Коммит поля (blur, Ctrl+Enter) фиксирует текст в черновике — к нему
+        // вернёт `Esc` следующей правки.
+        committedMd = md;
         markDirty();
         return Promise.resolve(renderMarkdown(md));
+      },
+      // `Esc` отменяет правку ЦЕЛИКОМ (ошибка 7e669fe4): поле уже вернулось к
+      // сохранённому тексту, черновик раздела обязан вернуться туда же —
+      // иначе «Применить» остаётся активной, и отменённый текст уходит на
+      // сервер при сохранении любого другого поля.
+      onCancel: () => {
+        opts.setValue(committedMd);
+        markDirty();
       },
       minRows: 8,
     });
