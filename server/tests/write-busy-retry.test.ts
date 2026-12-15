@@ -52,13 +52,18 @@ import {
 
 import type { WriteTask, WriteTaskContext, WriteThoughtCopyPayload } from '../src/contracts.js';
 import { closeAll, openNetworkDb, type NetworkDb } from '../src/db/network-db.js';
-import { WritePool, writeContextFor } from '../src/db/write-pool.js';
+import {
+  WritePool,
+  closeWritePool,
+  configureWritePool,
+  writeContextFor,
+} from '../src/db/write-pool.js';
 import {
   attachmentFileCopierConstructions,
   createAttachmentFile,
 } from '../src/domain/attachment-service.js';
-import { runThoughtsWrite } from '../src/domain/heavy-write.js';
-import { createThought, getThought } from '../src/domain/thought-service.js';
+import { runThoughtsBatch, runThoughtsWrite } from '../src/domain/heavy-write.js';
+import { createThought, getThought, updateThought } from '../src/domain/thought-service.js';
 import { composeThoughtCopyOutcome } from '../src/domain/write-ops.js';
 import {
   WRITE_BUSY_MAX_ATTEMPTS,
@@ -467,6 +472,125 @@ describe(
       } finally {
         await pool.close();
       }
+    });
+
+    it('батч мыслей: чужая блокировка прерывает батч и повторяет его целиком, а не INTERNAL по id', async () => {
+      const first = createThought(ndb, { title: 'busy-batch-1' }, ACTOR);
+      const second = createThought(ndb, { title: 'busy-batch-2' }, ACTOR);
+      // Батч обязан именно включить мысли: выключенные дают наблюдаемое
+      // изменение, а не перезапись тем же значением.
+      runWrite(ndb, spyFx(ndb), () => ({
+        result: [
+          updateThought(ndb, first.id, { active: false }, undefined, ACTOR),
+          updateThought(ndb, second.id, { active: false }, undefined, ACTOR),
+        ],
+      }));
+      const baseline = [getThought(ndb, first.id)!, getThought(ndb, second.id)!];
+      const fx = spyFx(ndb);
+      // Задача `write.thought.batch` уходит в write-пул — как REST
+      // `POST /thoughts/batch` и MCP `etn.thoughts.bulk_update` в работе.
+      const pool = configureWritePool({ size: 1, taskTimeoutMs: 30_000 });
+      assert.ok(pool !== null, 'пул настроен');
+      try {
+        // Прогрев: воркер поднят и его модуль загружен — иначе первые 120 мс
+        // под блокировкой уйдут на старт воркера, и «задача не завершилась»
+        // ничего не докажет (вакуумный гейт).
+        await pool.run(batchTask(context, ['warmup-batch']));
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
+        try {
+          await waitLocked(holder);
+          const batch = runThoughtsBatch(ndb, fx, {
+            ids: [first.id, second.id],
+            op: 'set_active',
+          });
+          let settled = false;
+          let observed: unknown = null;
+          batch.then(
+            (value) => {
+              settled = true;
+              observed = value;
+            },
+            (error: unknown) => {
+              settled = true;
+              observed = error;
+            },
+          );
+          // Дольше одной неудачной попытки: без исправления батч уже отдал бы
+          // `affected: 0` и INTERNAL по каждому id, не дойдя до повтора.
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          assert.equal(
+            settled,
+            false,
+            `под блокировкой батч повторяет, а не деградирует в INTERNAL по id: ${JSON.stringify(observed)}`,
+          );
+
+          Atomics.store(holder.flags, 1, 1);
+          Atomics.notify(holder.flags, 1);
+          const result = await batch;
+          assert.equal(result.affected, 2, 'после снятия блокировки батч применён целиком');
+          assert.deepEqual(result.failures, [], 'INTERNAL-отказов по id нет');
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        await closeWritePool();
+      }
+      for (const [index, stored] of [first, second].entries()) {
+        const current = getThought(ndb, stored.id);
+        assert.equal(current?.active, true, 'мысль включена');
+        assert.equal(
+          current?.version,
+          baseline[index]!.version + 1,
+          'эффект применён ровно один раз: повтор не задвоил запись',
+        );
+      }
+      assert.equal(fx.emitted.length, 2, 'по событию на мысль, без дублей от повтора');
+    });
+
+    it('локальная операция батча: чужая блокировка прерывает батч и повторяет его целиком', async () => {
+      const doomed = createThought(ndb, { title: 'busy-batch-delete' }, ACTOR);
+      const fx = spyFx(ndb);
+      const pool = configureWritePool({ size: 1, taskTimeoutMs: 30_000 });
+      assert.ok(pool !== null, 'пул настроен');
+      try {
+        // Прогрев: см. тест выше — без него «задача не завершилась» вакуумно.
+        await pool.run(batchTask(context, ['warmup-batch-delete']));
+        const holder = holdWriteLock(ndb.dbPath, 30_000);
+        try {
+          await waitLocked(holder);
+          const batch = runThoughtsBatch(ndb, fx, { ids: [doomed.id], op: 'delete' });
+          let settled = false;
+          let observed: unknown = null;
+          batch.then(
+            (value) => {
+              settled = true;
+              observed = value;
+            },
+            (error: unknown) => {
+              settled = true;
+              observed = error;
+            },
+          );
+          await new Promise((resolve) => setTimeout(resolve, 120));
+          assert.equal(
+            settled,
+            false,
+            `под блокировкой локальная операция батча повторяет, а не отдаёт INTERNAL: ${JSON.stringify(observed)}`,
+          );
+
+          Atomics.store(holder.flags, 1, 1);
+          Atomics.notify(holder.flags, 1);
+          const result = await batch;
+          assert.equal(result.affected, 1, 'мысль удалена после снятия блокировки');
+          assert.deepEqual(result.failures, [], 'INTERNAL-отказов по id нет');
+        } finally {
+          await releaseLock(holder);
+        }
+      } finally {
+        await closeWritePool();
+      }
+      assert.equal(getThought(ndb, doomed.id), null, 'удаление применено ровно один раз');
+      assert.equal(fx.emitted.length, 1, 'событие удаления одно');
     });
 
     it('копирование с вложением: повтор целиком — планировщик файлов создаётся заново', async () => {

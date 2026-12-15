@@ -431,6 +431,20 @@ function isBusyError(err: unknown): boolean {
 }
 
 /**
+ * Прервать текущую попытку записи, если ошибка — преходящая конкуренция за
+ * блокировку записи (`SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT`).
+ *
+ * Нужен путям, которые собирают отказы отдельных сущностей в `failures`
+ * (групповые операции мыслей): busy — не отказ отдельного id, а причина
+ * прервать батч целиком, чтобы внешняя попытка повторила его
+ * ({@link runWriteWithBusyRetry}, ошибка 9e7bab27). Остальные ошибки
+ * классифицирует вызывающий — как раньше.
+ */
+export function rethrowIfWriteBusy(err: unknown): void {
+  if (isBusyError(err)) throw err;
+}
+
+/**
  * Повторить вызов записи ЦЕЛИКОМ при `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT`.
  *
  * Повтор необходим там, где видна сырая ошибка SQLite: воркер сети и записи

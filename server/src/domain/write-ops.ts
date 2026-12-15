@@ -63,6 +63,7 @@ import { copyThoughtsBatch, makeCopyFileCopier } from './thought-copy-service.js
 import { createThought, deleteThought, getThought, getThoughtOrThrow } from './thought-service.js';
 import { writeThoughts, type ThoughtWriteResult } from './thought-write-service.js';
 import {
+  rethrowIfWriteBusy,
   runWriteCore,
   runWriteWithBusyRetry,
   type AnyWriteEvent,
@@ -366,6 +367,9 @@ export interface ThoughtBatchOutcome {
  *
  * Порядок и состав событий/журнала сохранён, чтобы ответ и real-time-эффекты не
  * изменились; всё исполняется в одной транзакции вызывающего (`runWriteCore`).
+ * `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` от любого элемента — инфраструктурная
+ * ошибка, а не отказ id: батч прерывается целиком и повторяется внешней
+ * попыткой (`runWriteWithBusyRetry`, ошибка 9e7bab27).
  */
 export function composeThoughtBatch(
   ndb: NetworkDb,
@@ -435,6 +439,13 @@ export function composeThoughtBatch(
       }
       affected += 1;
     } catch (err) {
+      // `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` — преходящая конкуренция за
+      // блокировку записи, а не отказ отдельного id (ошибка 9e7bab27): батч
+      // прерывается целиком, чтобы внешняя попытка повторила его
+      // (`runWriteWithBusyRetry`, задача f620a296). Иначе первая же запись под
+      // чужим писателем молча деградировала бы в `INTERNAL` по каждому id
+      // (грабли bea23155).
+      rethrowIfWriteBusy(err);
       if (err instanceof EtnError) {
         failures.push({ id, code: err.code, message: err.message, details: err.details });
       } else {

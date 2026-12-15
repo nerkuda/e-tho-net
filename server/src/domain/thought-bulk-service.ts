@@ -20,6 +20,13 @@
  * (задача 3f35d354, требование 4591f837), в соответствие с миграцией 029 и
  * `createLink`.
  *
+ * **Конкуренция за блокировку записи.** `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` —
+ * инфраструктурная ошибка, а не отказ отдельного id: батч прерывается целиком
+ * и повторяется внешней попыткой обёртки (`runWriteWithBusyRetry`, задача
+ * f620a296, ошибка 9e7bab27). Иначе первая же запись под чужим писателем
+ * молча деградировала бы в `INTERNAL` по каждому id без повтора (грабли
+ * bea23155).
+ *
  * Валидация входов (непустые `ids`, наличие `args.type_id` у `set_type`,
  * резолв имён типов) остаётся в фасадах — это веха 8.
  */
@@ -27,7 +34,12 @@
 import { EtnError, type Link, type ThoughtBatchFailure } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import type { AnyWriteEvent, WriteActivityEntry, WriteOutcome } from './write-wrapper.js';
+import {
+  rethrowIfWriteBusy,
+  type AnyWriteEvent,
+  type WriteActivityEntry,
+  type WriteOutcome,
+} from './write-wrapper.js';
 import { createLink, deleteLink, findLinksBetween, incomingLinksOf } from './link-service.js';
 import { updateThought } from './thought-service.js';
 
@@ -200,6 +212,13 @@ export function applyBulkThoughtOp(
       }
       affected += 1;
     } catch (err) {
+      // `SQLITE_BUSY`/`SQLITE_BUSY_SNAPSHOT` — преходящая конкуренция за
+      // блокировку записи, а не отказ отдельного id (ошибка 9e7bab27): батч
+      // прерывается целиком, чтобы внешняя попытка повторила его
+      // (`runWriteWithBusyRetry`, задача f620a296). Иначе первая же запись под
+      // чужим писателем молча деградировала бы в `INTERNAL` по каждому id
+      // (грабли bea23155).
+      rethrowIfWriteBusy(err);
       if (err instanceof EtnError) {
         failures.push({ id, code: err.code, message: err.message, details: err.details });
       } else {
