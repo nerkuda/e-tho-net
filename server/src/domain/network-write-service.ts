@@ -16,6 +16,7 @@ import { EtnError, normalizeLanguageTag, validateTypeRoles, type Network, type U
 
 import type { SystemDb } from '../db/system-db.js';
 import type { NetworkService } from './network-service.js';
+import type { AssignHomeThoughtResult } from './network-home-service.js';
 
 /**
  * Привести поле markdown-самоописания PATCH-тела к значению для записи
@@ -143,7 +144,7 @@ export interface UpdateNetworkResult {
  */
 export function updateNetwork(
   systemDb: SystemDb,
-  networkService: Pick<NetworkService, 'validateTypeRoles'>,
+  networkService: Pick<NetworkService, 'validateTypeRoles' | 'setHomeThought'>,
   existing: Network,
   patch: UpdateNetworkInput,
   actor: UpdateNetworkActor,
@@ -206,6 +207,24 @@ export function updateNetwork(
     }
   }
 
+  // HOME сети (требование 7de2f3e0, задача 1013b281): `undefined` — не
+  // трогать; id — назначить. Операция идёт ПЕРВОЙ доменной записью: её
+  // отказы (чужая/неактивная/помеченная/несуществующая мысль) не должны
+  // оставлять частично записанную карточку сети. `null` не принимается —
+  // сеть без HOME аномальна (REST тело не валидируется схемой, поэтому
+  // проверка типа здесь, а не только в MCP-контракте).
+  let homeResult: AssignHomeThoughtResult | null = null;
+  if (patch.home_thought_id !== undefined) {
+    if (typeof patch.home_thought_id !== 'string' || patch.home_thought_id.trim() === '') {
+      throw new EtnError(
+        'VALIDATION_ERROR',
+        'home_thought_id must be a non-empty thought id.',
+        { field: 'home_thought_id', value: patch.home_thought_id },
+      );
+    }
+    homeResult = networkService.setHomeThought(existing.id, patch.home_thought_id.trim());
+  }
+
   systemDb.updateNetwork(existing.id, {
     displayName,
     description,
@@ -232,6 +251,7 @@ export function updateNetwork(
       type_roles: validatedRoles,
       first_day_of_week: firstDayOfWeek,
       language,
+      ...(homeResult === null ? {} : { home_thought_id: homeResult.home_thought_id }),
       ...(actor.via !== undefined ? { via: actor.via } : {}),
     },
   });
@@ -252,6 +272,11 @@ export function updateNetwork(
   }
   if (language !== existing.language) {
     changes['language'] = language;
+  }
+  // Смена мысли-входа (задача 1013b281): повторное назначение той же HOME —
+  // no-op, события нет.
+  if (homeResult !== null && !homeResult.unchanged) {
+    changes['home_thought_id'] = homeResult.home_thought_id;
   }
 
   const network = systemDb.getNetworkById(existing.id);

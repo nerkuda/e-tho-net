@@ -18,7 +18,7 @@ import DatabaseConstructor from 'better-sqlite3';
 import type Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 
-import { EtnError } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
 import {
   DEFAULT_MCP_SESSION_IDLE_TTL_MS,
@@ -27,7 +27,7 @@ import {
 import type { ServerConfig } from '../src/config.js';
 import { resolveClientChannel } from '../src/version.js';
 import { SystemDb } from '../src/db/system-db.js';
-import { closeAll as closeAllNetworkDbs, closeNetworkDb } from '../src/db/network-db.js';
+import { closeAll as closeAllNetworkDbs, closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { systemMigrationsDir } from '../src/paths.js';
 import { createServer } from '../src/http/server.js';
@@ -249,6 +249,232 @@ describe(
       } finally {
         await app.close();
         sys.close();
+        fs.rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
+    it('PATCH /networks/{id}: home_thought_id назначает HOME, переназначает и отказывает (1013b281)', async () => {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-home-patch-'));
+      const db: Database.Database = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, systemMigrationsDir());
+      const sys = new SystemDb(db);
+      const adminId = randomUUID();
+      sys.createUser({
+        id: adminId,
+        username: 'admin',
+        displayName: 'Admin',
+        isAdmin: true,
+        isFirstUser: true,
+      });
+      const gen = generateApiKey();
+      sys.createApiKey({
+        id: randomUUID(),
+        userId: adminId,
+        label: 'primary',
+        keyHash: hashApiKey(gen.key),
+        keyPrefix: gen.keyPrefix,
+      });
+      const app = await createServer({
+        config: { ...TEST_CONFIG, dataDir },
+        systemDb: sys,
+        logger: createLogger('silent'),
+      });
+      const headers = { authorization: `Bearer ${gen.key}` };
+      try {
+        const created = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers,
+          payload: { display_name: 'Home net' },
+        });
+        assert.equal(created.statusCode, 201);
+        const networkId = (created.json().data as { id: string }).id;
+
+        const ndb = openNetworkDb(dataDir, networkId);
+        const seededHome = ndb
+          .prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1')
+          .get() as { id: string };
+        const flags = (id: string): { is_root: number; is_protected: number } =>
+          ndb
+            .prepare('SELECT is_root, is_protected FROM thoughts WHERE id = ? AND layer_id = ?')
+            .get(id, BASE_LAYER_ID) as {
+            is_root: number;
+            is_protected: number;
+          };
+        const homeIds = (): string[] =>
+          (
+            ndb.prepare('SELECT id FROM thoughts_v WHERE is_root = 1').all() as Array<{ id: string }>
+          ).map((row) => row.id);
+
+        const makeThought = async (title: string): Promise<string> => {
+          const res = await app.inject({
+            method: 'POST',
+            url: `/api/v1/networks/${networkId}/thoughts`,
+            headers,
+            payload: { title },
+          });
+          assert.equal(res.statusCode, 201, res.body);
+          return (res.json().data as { id: string }).id;
+        };
+        const one = await makeThought('One');
+        const two = await makeThought('Two');
+        const three = await makeThought('Three');
+
+        // Назначение: прежняя HOME теряет признаки, новая получает, вход один.
+        const assignOne = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: one },
+        });
+        assert.equal(assignOne.statusCode, 200, assignOne.body);
+        assert.deepEqual(flags(one), { is_root: 1, is_protected: 1 });
+        assert.deepEqual(flags(seededHome.id), { is_root: 0, is_protected: 0 });
+        assert.deepEqual(homeIds(), [one]);
+
+        // Изменение зафиксировано в журнале и событием network.updated.
+        const audit = sys.queryAudit({ category: 'network' });
+        assert.equal(audit.length, 2, 'network.create + network.update');
+        const updateRow = audit.find((row) => row.action === 'network.update');
+        assert.ok(updateRow !== undefined);
+        assert.equal(
+          (updateRow.details as { home_thought_id?: string }).home_thought_id,
+          one,
+        );
+        const events = db
+          .prepare('SELECT type, data FROM event_log WHERE network_id = ? ORDER BY seq')
+          .all(networkId) as Array<{ type: string; data: string }>;
+        const homeEvent = events.filter((row) => row.type === 'network.updated').at(-1);
+        assert.ok(homeEvent !== undefined, 'network.updated отправлен');
+        // `event_log.data` — конверт события целиком: полезная нагрузка в `.data`.
+        const homePayload = (JSON.parse(homeEvent.data) as {
+          data?: { home_thought_id?: string };
+        }).data;
+        assert.equal(homePayload?.home_thought_id, one);
+
+        // Переназначение на другую мысль: та же инвариантность.
+        const assignTwo = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: two },
+        });
+        assert.equal(assignTwo.statusCode, 200, assignTwo.body);
+        assert.deepEqual(flags(one), { is_root: 0, is_protected: 0 });
+        assert.deepEqual(flags(two), { is_root: 1, is_protected: 1 });
+        assert.deepEqual(homeIds(), [two]);
+
+        // Повтор того же значения — no-op: входа не меняет, события не плодит.
+        const eventCount = (): number =>
+          (
+            db.prepare('SELECT COUNT(*) AS c FROM event_log WHERE network_id = ?').get(networkId) as {
+              c: number;
+            }
+          ).c;
+        const eventsBefore = eventCount();
+        const repeat = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: two },
+        });
+        assert.equal(repeat.statusCode, 200, repeat.body);
+        assert.equal(eventCount(), eventsBefore, 'повтор HOME события не порождает');
+
+        // Отказы: несуществующая, неактивная, помеченная, из другой сети.
+        const missing = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: randomUUID() },
+        });
+        assert.equal(missing.statusCode, 404);
+        assert.equal((missing.json() as { error: { code: string } }).error.code, 'NOT_FOUND');
+
+        const deactivate = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}/thoughts/${three}`,
+          headers,
+          payload: { active: false },
+        });
+        assert.equal(deactivate.statusCode, 200, deactivate.body);
+        const inactive = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: three },
+        });
+        assert.equal(inactive.statusCode, 422);
+        assert.deepEqual(
+          (inactive.json() as { error: { code: string; details: unknown } }).error.details,
+          { field: 'home_thought_id', value: three, reason: 'inactive' },
+        );
+
+        await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}/thoughts/${three}`,
+          headers,
+          payload: { active: true, marked_for_deletion: true },
+        });
+        const trashed = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: three },
+        });
+        assert.equal(trashed.statusCode, 422);
+        assert.equal(
+          (trashed.json() as { error: { details: { reason: string } } }).error.details.reason,
+          'trashed',
+        );
+
+        const otherNet = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers,
+          payload: { display_name: 'Other net' },
+        });
+        const otherId = (otherNet.json().data as { id: string }).id;
+        const otherHome = openNetworkDb(dataDir, otherId)
+          .prepare('SELECT id FROM thoughts WHERE is_root = 1 LIMIT 1')
+          .get() as { id: string };
+        const foreign = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}`,
+          headers,
+          payload: { home_thought_id: otherHome.id },
+        });
+        assert.equal(foreign.statusCode, 404, 'мысль другой сети — NOT_FOUND');
+
+        // HOME защищена: деактивация и удаление — PROTECTED_ENTITY.
+        const deactivateHome = await app.inject({
+          method: 'PATCH',
+          url: `/api/v1/networks/${networkId}/thoughts/${two}`,
+          headers,
+          payload: { active: false },
+        });
+        assert.equal(deactivateHome.statusCode, 422);
+        assert.equal(
+          (deactivateHome.json() as { error: { code: string } }).error.code,
+          'PROTECTED_ENTITY',
+        );
+        const deleteHome = await app.inject({
+          method: 'DELETE',
+          url: `/api/v1/networks/${networkId}/thoughts/${two}`,
+          headers,
+        });
+        assert.equal(deleteHome.statusCode, 422);
+        assert.equal(
+          (deleteHome.json() as { error: { code: string } }).error.code,
+          'PROTECTED_ENTITY',
+        );
+        // Вход не сдвинулся ни одним отказом.
+        assert.deepEqual(homeIds(), [two]);
+      } finally {
+        await app.close();
+        sys.close();
+        closeAllNetworkDbs();
         fs.rmSync(dataDir, { recursive: true, force: true });
       }
     });

@@ -60,6 +60,7 @@ import {
   listPublicationOrder,
 } from './publication-service.js';
 import { traverse } from './graph-traversal.js';
+import { getHomeThoughtId } from './network-structure-service.js';
 
 /**
  * Maximum number of nodes an export may pull in. Bounded so that a runaway
@@ -109,6 +110,12 @@ export function buildManifest(
 
   // 1+2. Closed thought set
   const allIds = collectThoughtIds(ndb, rootIds, options);
+
+  // 1a. HOME сети (требование 7de2f3e0, задача 1013b281): id едет только если
+  // мысль вошла в срез — манифест не имеет права назначать входом мысль,
+  // которой в архиве нет. Импорт снимет признаки с прежней HOME приёмника.
+  const homeId = getHomeThoughtId(ndb);
+  const homeThoughtId = homeId !== null && allIds.includes(homeId) ? homeId : null;
 
   // 3. Thoughts + synonyms
   const thoughts: Thought[] = [];
@@ -172,6 +179,8 @@ export function buildManifest(
     version: ETNX_VERSION,
     exported_at: new Date().toISOString(),
     source,
+    // HOME исходной сети (0.17.2): `null`, если она не вошла в срез.
+    home_thought_id: homeThoughtId,
     thought_types: thoughtTypes,
     link_types: linkTypes,
     properties,
@@ -320,6 +329,16 @@ export function parseManifest(json: unknown): EtnxManifest {
     if (!Array.isArray(obj[key])) {
       throw new EtnError('VALIDATION_ERROR', `${key} must be an array.`, { field: key });
     }
+  }
+  // HOME сети (задача 1013b281, 0.17.2) — поле ОПЦИОНАЛЬНО: манифест до
+  // 0.17.2 его не несёт и не должен трогать HOME целевой сети — отсутствие
+  // нормализуется в `null`. Присутствующее поле обязано быть строкой или null.
+  if (obj.home_thought_id === undefined) {
+    obj.home_thought_id = null;
+  } else if (obj.home_thought_id !== null && typeof obj.home_thought_id !== 'string') {
+    throw new EtnError('VALIDATION_ERROR', 'home_thought_id must be a string or null.', {
+      field: 'home_thought_id',
+    });
   }
   validateManifestEntries(obj);
   return obj as unknown as EtnxManifest;
@@ -764,6 +783,10 @@ function stripInternalFields(t: Thought): Thought {
   // round-trippable for `02-data-model.md` §9.3 «На экспорте» (kept as-is).
   // `synonyms` is a JOIN of `thought_synonyms` and lives in its own array —
   // remove it from the per-thought record to avoid duplication.
+  //
+  // 0.17.2 (задача 1013b281): признаки HOME в строке мысли не едут — вход
+  // сети передаётся отдельным полем `manifest.home_thought_id` (см.
+  // `buildManifest`), поэтому строка несёт только данные самой мысли.
   const { synonyms: _synonyms, ...rest } = t;
   void _synonyms;
   return { ...rest, synonyms: [], is_root: false, is_protected: false };

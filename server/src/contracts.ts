@@ -2328,6 +2328,10 @@ export const NetworksWrite = defineContract(
       examples: z.string().nullable().optional(),
       type_roles: z.record(z.string(), z.string().nullable()).optional(),
       first_day_of_week: z.number().int().min(1).max(7).optional(),
+      // HOME сети (требование 7de2f3e0, задача 1013b281, 0.17.2): только
+      // правка существующей сети; `null` не принимается — сеть без HOME
+      // аномальна (доменная проверка → `VALIDATION_ERROR`).
+      home_thought_id: NetworkId.optional(),
     })
     .strict(),
   {},

@@ -15,7 +15,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 
-import { EtnError, type Network, type TypeRoles } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError, type Network, type TypeRoles } from '@etn/shared';
 
 import type { SystemDb } from '../db/system-db.js';
 import { closeNetworkDb, openNetworkDb } from '../db/network-db.js';
@@ -24,6 +24,7 @@ import { closeReaderPoolNetwork } from '../db/reader-pool.js';
 import { networkDir } from '../paths.js';
 import { ensureDefaultShelf } from './publication-service.js';
 import { assertNetworkSelfDescriptionLimit } from './network-write-service.js';
+import { assignHomeThought, type AssignHomeThoughtResult } from './network-home-service.js';
 import { removeNetworkUserFiles } from './user-file-service.js';
 import type { Logger } from '../logger.js';
 
@@ -63,6 +64,17 @@ export interface NetworkService {
    * @returns the value to persist (`null` entries preserved, verified ids echoed).
    */
   validateTypeRoles(networkId: string, typeRoles: TypeRoles): TypeRoles;
+
+  /**
+   * Назначить HOME-мысль сети (задача 1013b281, требование 7de2f3e0):
+   * прежняя HOME теряет `is_root`/`is_protected`, назначенная получает их —
+   * одна транзакция в БАЗОВОМ контексте `data.db`. Валидация и семантика —
+   * `domain/network-home-service.ts`; соединение сети остаётся в пуле.
+   *
+   * @throws EtnError `NOT_FOUND` — мысли нет в основе сети;
+   *   `VALIDATION_ERROR` — мысль неактивна или помечена на удаление.
+   */
+  setHomeThought(networkId: string, thoughtId: string): AssignHomeThoughtResult;
 }
 
 /**
@@ -205,5 +217,13 @@ export class NetworkServiceImpl implements NetworkService {
       (out as Record<string, string | null>)[role] = row.id;
     }
     return out;
+  }
+
+  setHomeThought(networkId: string, thoughtId: string): AssignHomeThoughtResult {
+    // Контекст ОСНОВЫ (задача 1013b281): признак HOME — свойство сети, а не
+    // слоя; сессия может работать в рабочем слое, но назначение адресует
+    // строку основы. Соединение кэшируется процессом — не закрываем.
+    const baseNdb = openNetworkDb(this.dataDir, networkId, this.log, BASE_LAYER_ID);
+    return assignHomeThought(baseNdb, thoughtId);
   }
 }

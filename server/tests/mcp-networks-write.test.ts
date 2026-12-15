@@ -19,6 +19,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
+import { BASE_LAYER_ID } from '@etn/shared';
+
 import {
   callOp,
   buildMcpContext,
@@ -393,6 +395,83 @@ describe('etn.networks.write (0.7.2)', { skip: !nativeAvailable() }, () => {
         const data = toolJson<NetworkCard>(r2);
         assert.equal(data.type_roles.table_of_contents, typeIdB);
         assert.equal(data.type_roles.instructions, typeIdB);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('home_thought_id: назначает и переназначает HOME, отказывает неактивной и чужой мысли (1013b281)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const ndbModule = await import('../src/db/network-db.js');
+      const ndb = ndbModule.openNetworkDb(ctx.dataDir, ctx.networkId);
+      const { createThought, updateThought } = await import('../src/domain/thought-service.js');
+      const one = createThought(ndb, { title: 'One' }, ctx.adminId);
+      const two = createThought(ndb, { title: 'Two' }, ctx.adminId);
+      const flags = (id: string): { is_root: number; is_protected: number } =>
+        ndb
+          .prepare('SELECT is_root, is_protected FROM thoughts WHERE id = ? AND layer_id = ?')
+          .get(id, BASE_LAYER_ID) as { is_root: number; is_protected: number };
+
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        // Назначение: прежняя HOME теряет признаки, новая получает.
+        const assign = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          home_thought_id: one.id,
+        });
+        assert.equal(assign.isError, undefined, toolText(assign));
+        assert.deepEqual(flags(one.id), { is_root: 1, is_protected: 1 });
+        assert.deepEqual(flags(ctx.homeId), { is_root: 0, is_protected: 0 });
+
+        // `etn.networks.structure` видит новый вход.
+        const structure = await handle.client.callTool({
+          name: 'etn.networks.structure',
+          arguments: { network_id: ctx.networkId },
+        });
+        const structureData = toolJson<{ home: { id: string; title: string } | null }>(structure);
+        assert.equal(structureData.home?.id, one.id);
+        assert.equal(structureData.home?.title, 'One');
+
+        // Переназначение: вход всегда один.
+        const reassign = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          home_thought_id: two.id,
+        });
+        assert.equal(reassign.isError, undefined, toolText(reassign));
+        assert.deepEqual(flags(one.id), { is_root: 0, is_protected: 0 });
+        assert.deepEqual(flags(two.id), { is_root: 1, is_protected: 1 });
+
+        // Неактивная мысль не может стать входом.
+        updateThought(ndb, one.id, { active: false }, undefined, ctx.adminId);
+        const inactive = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          home_thought_id: one.id,
+        });
+        assert.equal(inactive.isError, true);
+        const inactiveText = toolText(inactive);
+        assert.match(inactiveText, /VALIDATION_ERROR/);
+        assert.match(inactiveText, /"reason":"inactive"/);
+
+        // Несуществующая мысль — NOT_FOUND.
+        const missing = await callOp(handle.client, 'networks.write', {
+          network_id: ctx.networkId,
+          home_thought_id: randomUUID(),
+        });
+        assert.equal(missing.isError, true);
+        assert.match(toolText(missing), /NOT_FOUND/);
+
+        // Ветка создания сети поле не принимает: у новой сети свой вход.
+        const onCreate = await callOp(handle.client, 'networks.write', {
+          display_name: 'With home',
+          home_thought_id: two.id,
+        });
+        assert.equal(onCreate.isError, true);
+        assert.match(toolText(onCreate), /VALIDATION_ERROR/);
+        assert.match(toolText(onCreate), /new network/i);
       } finally {
         await handle.close();
       }

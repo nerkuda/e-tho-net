@@ -2187,6 +2187,15 @@ const HANDLERS: Record<string, OpHandler> = {
             { field: 'when_to_use' },
           );
         }
+        // HOME у новой сети своя (сеется вместе с сетью) — назначать при
+        // создании нечего; отказ вместо молчаливого отбрасывания.
+        if (a.home_thought_id !== undefined) {
+          throw new EtnError(
+            'VALIDATION_ERROR',
+            'home_thought_id cannot be set when creating a network: a new network gets its own HOME; assign another one with an update (PATCH /networks/{id} or etn.networks.write with network_id).',
+            { field: 'home_thought_id' },
+          );
+        }
         createDescription = a.description === undefined || a.description === '' ? null : a.description;
         assertNetworkSelfDescriptionLimit('description', createDescription);
       } else {
@@ -2259,6 +2268,7 @@ const HANDLERS: Record<string, OpHandler> = {
             ...(a.examples !== undefined ? { examples: a.examples } : {}),
             ...(requestedRoles !== undefined ? { type_roles: requestedRoles } : {}),
             ...(a.first_day_of_week !== undefined ? { first_day_of_week: a.first_day_of_week } : {}),
+            ...(a.home_thought_id !== undefined ? { home_thought_id: a.home_thought_id } : {}),
           },
           { userId: rt.deps.auth.userId, via: 'mcp.etn.ops' },
         );

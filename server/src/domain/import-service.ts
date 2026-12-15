@@ -20,8 +20,12 @@
  *
  * Per-user data is never imported (`thought_views`, `user_focus_*`,
  * `pinned_thoughts`, `saved_filters`, `thought_read_metrics`). UUIDs are
- * preserved on creation; the `is_root` / `is_protected` flags are stripped
- * (the target network owns its own HOME).
+ * preserved on creation. Признаки HOME (`is_root`/`is_protected`) в строках
+ * `thoughts[]` не едут: единственный их источник — поле манифеста
+ * `home_thought_id` (задача 1013b281, 0.17.2). Если поле задано и HOME вошла
+ * в применённый набор, импорт переносит вход на неё, снимая признаки с прежней
+ * HOME целевой сети; манифест без поля (архив до 0.17.2) HOME целевой сети не
+ * трогает.
  *
  * The route layer (`routes/import.ts`, P4) wraps this in
  * `POST /import/commit` (idempotent) and `POST /import/preview`.
@@ -76,6 +80,7 @@ import {
   FONT_UNDERLINE_BIT,
 } from './font-style.js';
 import { ensureLinkPropertyForLinkType } from './property-service.js';
+import { restoreHomeThought } from './network-home-service.js';
 import { queueTaskReparse } from './task-projection.js';
 import { normalizeTitle } from './thought-service.js';
 
@@ -2200,6 +2205,28 @@ export function applyManifest(
       thoughtIdRemap.set(t.id, r.id);
       createdThoughtIds.push(r.id);
       summary.thoughts_created += 1;
+    }
+
+    // 4a. HOME сети (задача 1013b281, требование 7de2f3e0) ------------------
+    // Единственный источник признаков `is_root`/`is_protected` — поле
+    // манифеста `home_thought_id`: строки `thoughts[]` их не несут. HOME
+    // переносится только когда мысль вошла в применённый набор (политика
+    // `skip` могла её пропустить); архив без поля (до 0.17.2) HOME целевой
+    // сети не трогает — обратная совместимость.
+    const manifestHomeId = manifest.home_thought_id ?? null;
+    if (manifestHomeId !== null) {
+      const resolvedHomeId = thoughtIdRemap.get(manifestHomeId);
+      if (resolvedHomeId === undefined) {
+        logger.warn(
+          { home: manifestHomeId },
+          'import: HOME thought is not in the applied set — HOME flags left as is',
+        );
+      } else if (!restoreHomeThought(ndb, resolvedHomeId)) {
+        logger.warn(
+          { home: manifestHomeId, resolved: resolvedHomeId },
+          'import: HOME thought row is missing — HOME flags left as is',
+        );
+      }
     }
 
     // 5. Synonyms -----------------------------------------------------------

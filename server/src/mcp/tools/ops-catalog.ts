@@ -1138,7 +1138,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'networks.write',
     tool: 'etn.networks.write',
     group: 'networks',
-    when: 'create a network (without `network_id`) or change one (owner/admin)',
+    when: 'create a network (without `network_id`) or change one (owner/admin; `home_thought_id` assigns HOME)',
     params: [
       { name: 'network_id', desc: 'absent — creation; present — edit' },
       { name: 'display_name', desc: 'name (required on creation)' },
@@ -1148,11 +1148,17 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       { name: 'examples', desc: 'examples' },
       { name: 'type_roles', desc: 'type role map (`null` removes the role)' },
       { name: 'first_day_of_week', desc: 'network first day of week, ISO 1=Mon…7=Sun' },
+      {
+        name: 'home_thought_id',
+        desc: 'HOME thought — sets `is_root`/`is_protected` on it, clears the previous HOME (existing network only; base-layer thought, active, not trashed)',
+      },
     ],
     destructive: false,
     readOnly: false,
-    effects: 'creates/patches the network; event `network.updated` on the changed fields.',
-    errors: '`VALIDATION_ERROR` (unknown roles/types), `FORBIDDEN`, `NOT_FOUND`.',
+    effects:
+      'creates/patches the network; event `network.updated` on the changed fields (`home_thought_id` — only when the HOME thought changed).',
+    errors:
+      '`VALIDATION_ERROR` (unknown roles/types, unusable `home_thought_id`), `FORBIDDEN`, `NOT_FOUND`.',
     paramsContract: NetworksWrite,
   },
   {
