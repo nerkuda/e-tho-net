@@ -27,6 +27,7 @@ import {
 } from '../src/domain/property-service.js';
 import { seedThoughtRefProperty } from './seed-thought-ref.js';
 import { ICON_DATA_URL_PLACEHOLDER } from '../src/mcp/catalogs.js';
+import { firstTwoNonEmptyLines } from '../src/mcp/tools/networks.js';
 import {
   callOp,
   addChronicleViaWrite,
@@ -1592,6 +1593,144 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('firstTwoNonEmptyLines: пустые и пробельные строки не считаются (771464c7)', () => {
+    assert.equal(firstTwoNonEmptyLines(null), null);
+    assert.equal(firstTwoNonEmptyLines(''), null);
+    assert.equal(firstTwoNonEmptyLines(' \n\t\n  '), null);
+    assert.equal(firstTwoNonEmptyLines('Одна строка'), 'Одна строка');
+    assert.equal(
+      firstTwoNonEmptyLines('\n\nПервая\nВторая\nТретья'),
+      'Первая\nВторая',
+      'берутся ровно две первые непустые строки',
+    );
+    assert.equal(
+      firstTwoNonEmptyLines('Первая\r\n \r\nВторая'),
+      'Первая\nВторая',
+      'CRLF и пробельная строка не мешают проекции',
+    );
+  });
+
+  it('etn.networks.list — постоянный инструмент: 10 полей и две первые непустые строки (20c704a7)', async () => {
+    const rest = await buildRestContext();
+    const mcp = await buildMcpContext({
+      dataDir: rest.dataDir,
+      networkId: rest.networkId,
+      systemDb: rest.sys,
+    });
+    const handle = await connectMcpClient(mcp, rest.adminKey);
+    try {
+      // Полные тексты в данных; проекция — только в MCP-списке.
+      const fullDescription =
+        '\n  \nПервая строка назначения.\n\n \t \nВторая строка назначения.\n' +
+        'Третья строка — за пределами списка.';
+      const fullWhenToUse = 'Coding → conventions';
+      const current = rest.sys.getNetworkById(rest.networkId)!;
+      rest.sys.updateNetwork(rest.networkId, {
+        displayName: current.display_name,
+        description: fullDescription,
+        when_to_use: fullWhenToUse,
+        conventions: current.conventions,
+        examples: current.examples,
+        type_roles: current.type_roles,
+      });
+
+      const result = await handle.client.callTool({
+        name: 'etn.networks.list',
+        arguments: {},
+      });
+      assert.equal(result.isError, undefined, toolText(result));
+      const rows = toolJson<Array<Record<string, unknown>>>(result);
+      assert.equal(rows.length, 1);
+      const row = rows[0]!;
+      // Дополнение к DoD 12.12.2026: ровно 10 полей, `my_focus_thought_id`
+      // (клиентское состояние) в MCP-строку не входит.
+      assert.deepEqual(
+        Object.keys(row).sort(),
+        [
+          'id',
+          'display_name',
+          'owner',
+          'role',
+          'members_count',
+          'description',
+          'when_to_use',
+          'has_structure',
+          'first_day_of_week',
+          'language',
+        ].sort(),
+        'строка MCP-списка — ровно 10 полей, без my_focus_thought_id',
+      );
+      assert.deepEqual(
+        Object.keys(row.owner as Record<string, unknown>).sort(),
+        ['display_name', 'id'],
+        'owner — ровно { id, display_name }',
+      );
+      assert.equal(
+        row.description,
+        'Первая строка назначения.\nВторая строка назначения.',
+        'description — первые две непустые строки',
+      );
+      assert.equal(row.when_to_use, fullWhenToUse, 'одна непустая строка — она сама');
+      assert.equal(row.id, rest.networkId);
+
+      // Параметров у инструмента нет: лишний ключ отвергается strict-схемой.
+      const extra = await handle.client.callTool({
+        name: 'etn.networks.list',
+        arguments: { network_id: rest.networkId },
+      });
+      assert.equal(extra.isError, true);
+      assert.match(toolText(extra), /VALIDATION_ERROR/);
+
+      // REST GET /networks — полный текст (проекция живёт в MCP-слое).
+      const restGet = await rest.app.inject({
+        method: 'GET',
+        url: '/api/v1/networks',
+        headers: authHeaders(rest),
+      });
+      assert.equal(restGet.statusCode, 200, JSON.stringify(restGet.json()));
+      const restRow = (
+        restGet.json().data as Array<{ id: string; description: string | null }>
+      ).find((network) => network.id === rest.networkId);
+      assert.ok(restRow !== undefined, 'сеть ключа присутствует в GET /networks');
+      assert.equal(restRow!.description, fullDescription, 'REST отдаёт полный текст');
+
+      // Сохранённое действие etn.ops даёт тот же список через общий хелпер.
+      const viaOps = await callOp(handle.client, 'networks.list', {});
+      assert.equal(viaOps.isError, undefined, toolText(viaOps));
+      assert.deepEqual(toolJson(viaOps), rows, 'etn.ops networks.list = etn.networks.list');
+
+      // Пустой список — не ошибка: пользователь без сетей.
+      const strangerId = randomUUID();
+      rest.sys.createUser({ id: strangerId, username: 'no-networks', displayName: null });
+      const strangerKey = generateApiKey();
+      rest.sys.createApiKey({
+        id: randomUUID(),
+        userId: strangerId,
+        label: 'no-networks',
+        keyHash: hashApiKey(strangerKey.key),
+        keyPrefix: strangerKey.keyPrefix,
+      });
+      const strangerHandle = await connectMcpClient(mcp, strangerKey.key);
+      try {
+        const empty = await strangerHandle.client.callTool({
+          name: 'etn.networks.list',
+          arguments: {},
+        });
+        assert.equal(empty.isError, undefined, toolText(empty));
+        assert.deepEqual(toolJson(empty), []);
+      } finally {
+        await strangerHandle.close();
+      }
+    } finally {
+      await handle.close();
+      await closeMcpContext(mcp, {
+        dataDir: rest.dataDir,
+        networkId: rest.networkId,
+        systemDb: rest.sys,
+      });
+      await closeRestContext(rest);
+    }
+  });
   it('etn.networks.structure returns empty sections when no type_roles.table_of_contents (O5)', async () => {
     const ctx = await buildMcpContext();
     try {

@@ -78,8 +78,9 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
       const adminKeyId = keyIdByLabel(ctx, 'mcp-test');
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        // Success outside any network → (tool, NULL, key) row.
-        const ok = await callOp(handle.client, 'networks.list', {});
+        // Success outside any network → (tool, NULL, key) row. `etn.networks.list`
+        // — постоянный инструмент без параметров (0.17.2, задача 20c704a7).
+        const ok = await handle.client.callTool({ name: 'etn.networks.list', arguments: {} });
         assert.equal(ok.isError, undefined);
 
         // Error inside a network → same-table row keyed by the network.
@@ -90,10 +91,9 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
         assert.equal(bad.isError, true);
 
         const rows = metricRows(ctx).filter((r) => r.api_key_id === adminKeyId);
-        // `networks.list` снят в `etn.ops` (0.8.3, задача 86ef2ff4) — считаем
-        // строку диспетчера; сеть не задана → network_id = null.
-        const listRow = rows.find((r) => r.tool_name === 'etn.ops');
-        assert.ok(listRow !== undefined, 'etn.ops must be counted');
+        // Сеть не задана → network_id = null.
+        const listRow = rows.find((r) => r.tool_name === 'etn.networks.list');
+        assert.ok(listRow !== undefined, 'etn.networks.list must be counted');
         assert.equal(listRow.network_id, null);
         assert.equal(listRow.calls_count, 1);
         assert.equal(listRow.errors_count, 0);
@@ -196,8 +196,11 @@ describe('MCP tool-call telemetry (940a499d)', { skip: !nativeAvailable() }, () 
       ctx.rawDb.exec('DROP TABLE mcp_tool_call_metrics');
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const result = await callOp(handle.client, 'networks.list', {});
-        assert.equal(result.isError, undefined);
+      const result = await handle.client.callTool({
+        name: 'etn.networks.list',
+        arguments: {},
+      });
+      assert.equal(result.isError, undefined);
       } finally {
         await handle.close();
       }
@@ -836,6 +839,11 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // 0.17.2 (задача 3c031f3d): см. блок выше — костяк модели дал +2 128 Б
         // JSON к D+I (46 718 → 48 846 Б). Планка поднята 47 200 → 50 000
         // (осознанный пересмотр ADR b2eebf8b, дата 2026-12-15; запас 1 154 Б).
+        // 0.17.2 (задача 20c704a7): возврат `etn.networks.list` в постоянный
+        // перечень — `description` (333 Б JSON), пустая strict-схема (114 Б) и
+        // служебные поля инструмента (имя, заголовок, аннотация). Замер:
+        // `tools/list` 53 458 → 54 064 Б (+606), D+I 48 846 → 49 293 Б (+447).
+        // Планки НЕ менялись (54 500 / 50 000; запас 436 / 707 Б).
         assert.ok(
           descriptionsPlusInputSchema <= 50_000,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,

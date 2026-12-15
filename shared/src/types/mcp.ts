@@ -42,6 +42,11 @@ export const MCP_TOOL_NAMES = [
   'etn.guide',
   'etn.ops',
   // read (§4.1)
+  // `etn.networks.list` возвращён в постоянный набор в 0.17.2 (задача
+  // 20c704a7, требование ae79201e): список сетей — первая операция агента,
+  // выбор сети без него невозможен. Снятое в 0.8.3 действие `etn.ops {
+  // action: "networks.list" }` сохранено для обратной совместимости.
+  'etn.networks.list',
   'etn.networks.structure',
   'etn.instructions',
   'etn.thoughts.search',
@@ -122,6 +127,7 @@ export const MCP_TOOL_ANNOTATIONS: { readonly [K in McpToolName]?: McpToolAnnota
   // заданы в реестре (`tools/ops-catalog.ts`), а не тул-уровневой аннотацией.
 
   // ---- read tools (§4.1) — readOnlyHint ---------------------------
+  'etn.networks.list': { readOnlyHint: true },
   'etn.networks.structure': { readOnlyHint: true },
   // `etn.instructions` (задача ba024a45 / 0.7.2, ADR 717f04df) — read-only
   // витрина инструкций сети; возвращает превью + список, без изменений.

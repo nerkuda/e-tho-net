@@ -185,16 +185,25 @@ describe('MCP server (F1 smoke)', { skip: !nativeAvailable() }, () => {
     }
   });
 
-  it('etn.networks.list returns the network of the key user', async () => {
+  it('etn.networks.list returns the network of the key user (permanent tool, 20c704a7)', async () => {
     const ctx = await buildMcpContext();
     try {
       const handle = await connectMcpClient(ctx, ctx.adminKey);
       try {
-        const result = await callOp(handle.client, 'networks.list', {});
+        const result = await handle.client.callTool({
+          name: 'etn.networks.list',
+          arguments: {},
+        });
         assert.equal(result.isError, undefined);
         const networks = toolJson<Array<{ id: string }>>(result);
         assert.equal(networks.length, 1);
         assert.equal(networks[0]?.id, ctx.networkId);
+
+        // Сохранённое действие `etn.ops` — для обратной совместимости и через
+        // общий хелпер проекции: список тот же (20c704a7).
+        const viaOps = await callOp(handle.client, 'networks.list', {});
+        assert.equal(viaOps.isError, undefined);
+        assert.deepEqual(toolJson(viaOps), networks);
       } finally {
         await handle.close();
       }
@@ -547,8 +556,11 @@ describe('MCP server (F1 smoke)', { skip: !nativeAvailable() }, () => {
         // 0.15.1 (задача 17ff4619): `etn.types.get` — точечное чтение одного
         // типа по id/name, `readOnlyHint: true`: 27 инструментов, аннотированы
         // 25, 18 readOnly, 0 destructive, 5 idempotent.
-        assert.equal(annotated, 25);
-        assert.equal(hintReadOnly, 18);
+        // 0.17.2 (задача 20c704a7): `etn.networks.list` возвращён в постоянный
+        // набор, `readOnlyHint: true`: 28 инструментов, аннотированы 26,
+        // 19 readOnly, 0 destructive, 5 idempotent.
+        assert.equal(annotated, 26);
+        assert.equal(hintReadOnly, 19);
         assert.equal(hintDestructive, 0);
         assert.equal(hintIdempotent, 5);
       } finally {

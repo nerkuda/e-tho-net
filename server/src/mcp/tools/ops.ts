@@ -176,6 +176,7 @@ import {
 } from '../context.js';
 import type { McpRuntime } from '../context.js';
 import { executeMentionsScan } from './shared.js';
+import { projectNetworkList } from './networks.js';
 import { mcpTokenContext } from './token-context.js';
 import { PUBLICATION_OPS_HANDLERS } from './publications.js';
 import { REMINDER_OPS_HANDLERS } from './reminders.js';
@@ -1832,7 +1833,7 @@ const HANDLERS: Record<string, OpHandler> = {
 
   // ---- networks / members / changes ---------------------------------------
   'networks.list': (rt) =>
-    runTool(() => rt.deps.systemDb.listNetworksForUser(rt.deps.auth.userId)),
+    runTool(() => projectNetworkList(rt.deps.systemDb.listNetworksForUser(rt.deps.auth.userId))),
   'networks.write': (rt, p, extra) => {
     const a = p as unknown as z.infer<typeof NetworksWrite.schema>;
     const op = async (): Promise<unknown> => {
@@ -2516,7 +2517,11 @@ function renderRegistry(): string {
     lines.push(`## ${group}`);
     for (const entry of entries) {
       const flag = entry.destructive ? ' (confirm)' : entry.readOnly ? ' (read-only)' : '';
-      lines.push(`- **${entry.action}**${flag} — ${entry.when}`);
+      // Действие, доступное постоянным инструментом, называет его
+      // предпочтительным (0.17.2, задача 20c704a7).
+      const toolPref =
+        entry.permanentTool === true ? ` (also tool \`${entry.tool}\`, preferred)` : '';
+      lines.push(`- **${entry.action}**${flag}${toolPref} — ${entry.when}`);
     }
     lines.push('');
   }
@@ -2533,17 +2538,22 @@ function renderRegistry(): string {
 
 /** Текст полной инструкции по действию. */
 function renderTopic(entry: OpEntry): string {
+  const permanent = entry.permanentTool === true;
   const lines: string[] = [
     `# ${entry.action}`,
     '',
     entry.when,
     '',
     `Group: ${entry.group}. ${
-      entry.introducedInOps === true
-        ? 'Introduced as an `etn.ops` action; it was never a standalone tool.'
-        : `Removed from the permanent set: \`${entry.tool}\`.`
+      permanent
+        ? `Also a permanent tool: \`${entry.tool}\` (preferred). The \`etn.ops\` action is kept for backward compatibility.`
+        : entry.introducedInOps === true
+          ? 'Introduced as an `etn.ops` action; it was never a standalone tool.'
+          : `Removed from the permanent set: \`${entry.tool}\`.`
     }`,
-    `Call only via \`etn.ops { action: "${entry.action}" }\`.`,
+    ...(permanent
+      ? []
+      : [`Call only via \`etn.ops { action: "${entry.action}" }\`.`]),
     `Destructive: ${entry.destructive ? 'yes — `confirm: true` is required at the top level of `etn.ops`' : 'no'}.`,
     `Read-only: ${entry.readOnly ? 'yes' : 'no'}.`,
     ...((entry.mutatingParams ?? []).length === 0

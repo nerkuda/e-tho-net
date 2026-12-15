@@ -2229,6 +2229,14 @@ export const NetworksStructure = defineContract(
 );
 
 /**
+ * `etn.networks.list` — сети, доступные пользователю ключа (0.17.2, задача
+ * 20c704a7). Параметров нет вообще: доступ определяется ключом. Пустая схема
+ * остаётся strict — лишний ключ отвергается `VALIDATION_ERROR`, а не теряется
+ * молча (задача c245e7de).
+ */
+export const NetworksList = defineContract('etn.networks.list', z.object({}), {});
+
+/**
  * `etn.networks.write` — создать сеть (без `network_id`) или изменить её.
  *
  * Длина `description`/`when_to_use` — доменная проверка (не длиннее 600

@@ -98,6 +98,7 @@ import {
   MetricsReads,
   MetricsTools,
   NetworksDelete,
+  NetworksList,
   NetworksWrite,
   OntologyDelete,
   PropertiesRemove,
@@ -177,6 +178,14 @@ export interface OpEntry {
    * несуществующее прошлое (касается `links.invert` и `links.comment`).
    */
   introducedInOps?: boolean;
+  /**
+   * Действие доступно ещё и постоянным инструментом с тем же именем (0.17.2,
+   * задача 20c704a7): реестр и инструкция по `topic` называют инструмент
+   * предпочтительным, а действие — сохранённым для обратной совместимости;
+   * строки «Removed from the permanent set»/«Call only via etn.ops» не
+   * печатаются — инструмент жив.
+   */
+  permanentTool?: boolean;
 }
 
 /**
@@ -196,14 +205,6 @@ function withoutConfirm(contract: OperationContract): OperationContract {
 
 const NETWORKS_DELETE = withoutConfirm(NetworksDelete);
 const IMPORT_SUBGRAPH = withoutConfirm(ImportSubgraph);
-
-/** `etn.networks.list` был беспараметрическим инструментом — параметров нет
- *  (схема-пустышка, чтобы диспетчер `etn.ops` единообразно валидировал `params`). */
-const NETWORKS_LIST: OperationContract = {
-  name: 'etn.networks.list',
-  schema: z.object({}).strict(),
-  rest: {},
-};
 
 /** Полный реестр редких операций в порядке групп. */
 export const OPS_ACTIONS: readonly OpEntry[] = [
@@ -1037,13 +1038,16 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'networks.list',
     tool: 'etn.networks.list',
     group: 'networks',
-    when: 'networks available to the key user (role, member count, `has_structure`, `first_day_of_week`)',
+    when: 'networks available to the key user: role, member count, `description`/`when_to_use` (two lines), `has_structure`, `first_day_of_week`',
     params: [],
     destructive: false,
     readOnly: true,
     effects: 'read-only, no writes.',
     errors: '—',
-    paramsContract: NETWORKS_LIST,
+    paramsContract: NetworksList,
+    // 0.17.2 (задача 20c704a7): инструмент возвращён в постоянный набор;
+    // действие сохранено для обратной совместимости и даёт тот же список.
+    permanentTool: true,
   },
   {
     action: 'networks.write',

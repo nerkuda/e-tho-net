@@ -68,6 +68,50 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
     }
   });
 
+  it('networks.list: постоянный инструмент назван в реестре, строк снятия нет (20c704a7)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const registry = toolText(
+          await handle.client.callTool({ name: 'etn.guide', arguments: {} }),
+        );
+        const line = registry.split('\n').find((row) => row.includes('**networks.list**'));
+        assert.ok(line !== undefined, 'реестр не упоминает действие networks.list');
+        assert.match(
+          line!,
+          /also tool `etn\.networks\.list`, preferred/,
+          'реестр обязан называть постоянный инструмент предпочтительным',
+        );
+        assert.doesNotMatch(line!, /Removed from the permanent set/);
+
+        const topic = toolText(
+          await handle.client.callTool({
+            name: 'etn.guide',
+            arguments: { topic: 'networks.list' },
+          }),
+        );
+        assert.match(topic, /Also a permanent tool: `etn\.networks\.list` \(preferred\)/);
+        assert.match(topic, /kept for backward compatibility/);
+        assert.doesNotMatch(topic, /Removed from the permanent set/);
+        assert.doesNotMatch(topic, /Call only via/);
+
+        // Для снятых действий строки снятия остаются — правило точечное.
+        const removed = toolText(
+          await handle.client.callTool({
+            name: 'etn.guide',
+            arguments: { topic: 'layers.merge' },
+          }),
+        );
+        assert.match(removed, /Removed from the permanent set: `etn\.layers\.merge`/);
+        assert.match(removed, /Call only via `etn\.ops \{ action: "layers\.merge" \}`/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
   it('etn.guide { topic } отдаёт инструкцию, неизвестный topic → VALIDATION_ERROR', async () => {
     const ctx = await buildMcpContext();
     try {
