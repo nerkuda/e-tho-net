@@ -40,7 +40,7 @@ import { describe, it } from 'node:test';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { MCP_PROMPT_NAMES, MCP_TOOL_NAMES } from '@etn/shared';
 
-import { GUIDE_TOPIC_NAMES, OPS_ACTION_NAMES } from '../src/mcp/tools/ops-catalog.js';
+import { GUIDE_TOPIC_NAMES, MODEL_TOPIC, OPS_ACTION_NAMES } from '../src/mcp/tools/ops-catalog.js';
 import {
   buildMcpContext,
   closeMcpContext,
@@ -65,7 +65,10 @@ const REMOVAL_MARKERS =
 const LIVE_REFS: ReadonlySet<string> = new Set<string>([
   ...MCP_TOOL_NAMES,
   ...MCP_PROMPT_NAMES,
-  ...GUIDE_TOPIC_NAMES.map((topic) => `etn.${topic}`),
+  // Тема `model` — устройство системы, а не имя инструмента или промпта:
+  // `etn.model` не существует и живой ссылкой не считается (задача 608d738d).
+  // Остальные темы совпадают с именем инструмента либо с промптом `etn.<тема>`.
+  ...GUIDE_TOPIC_NAMES.filter((topic) => topic !== MODEL_TOPIC).map((topic) => `etn.${topic}`),
 ]);
 
 /** Одна агентская поверхность: откуда текст и сам текст. */
@@ -234,6 +237,13 @@ describe('guard: агентские тексты MCP не ссылаются н�
       }).length,
       1,
     );
+
+    // `etn.model` — фантом: тема `model` описывает устройство системы, но не
+    // является ни инструментом, ни промптом, поэтому в наборе живых имён её
+    // нет (задача 608d738d). Фильтр узкий: снятие ВСЕХ тем из линии — не эта
+    // задача, поэтому `etn.publications` остаётся живой и пинится ниже.
+    assert.equal(LIVE_REFS.has('etn.model'), false);
+    assert.equal(LIVE_REFS.has('etn.publications'), true);
 
     // Явные формулировки снятия — легальная историческая справка.
     assert.deepEqual(
