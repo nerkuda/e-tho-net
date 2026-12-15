@@ -2679,7 +2679,10 @@ export function applyManifest(
             continue;
           }
           const safeRel = a.file_path.replace(/[^a-zA-Z0-9._-]/g, '_');
-          const localPath = path.join(attachDir, `${randomUUID().slice(0, 8)}-${safeRel}`);
+          // Имя — полный UUID, а не 8-символьный префикс: уборка отката
+          // удаляет файл по этому пути, поэтому коллизия с уже существующим
+          // файлом дала бы удаление ЧУЖОГО файла (ошибка 2371b07d).
+          const localPath = path.join(attachDir, `${randomUUID()}-${safeRel}`);
           // Список — до записи: неудавшаяся запись тоже не должна оставлять
           // файл (ошибка 2371b07d).
           writtenAttachmentFiles.push(localPath);
