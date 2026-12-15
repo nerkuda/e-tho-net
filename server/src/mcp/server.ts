@@ -254,6 +254,14 @@ function installCanonicalToolValidation(mcp: McpServer, rt: McpRuntime): void {
       const inner = handler as (request: unknown, extra: unknown) => Promise<unknown> | unknown;
       const validating = (request: unknown, extra: unknown): Promise<unknown> | unknown => {
         const params = (request as { params?: { name?: unknown; arguments?: unknown } }).params;
+        // `arguments` в `tools/call` — необязательное поле протокола MCP
+        // (ошибка 6e88635e): беспараметровый инструмент вызывается и без него.
+        // Пустой объект подставляется ДО валидации и только вместо
+        // отсутствующего поля — `null` и не-объект остаются ошибкой типа
+        // (их отвергает схема запроса SDK ещё до этой обёртки).
+        if (params !== undefined && params.arguments === undefined) {
+          params.arguments = {};
+        }
         const name = typeof params?.name === 'string' ? params.name : undefined;
         if (name !== undefined && name !== 'etn.ops' && !isReadOnlyTool(name)) {
           const rejection = serverUpdatingToolResult(rt);

@@ -596,4 +596,50 @@ describe('MCP server (F1 smoke)', { skip: !nativeAvailable() }, () => {
       await closeMcpContext(ctx);
     }
   });
+
+  // Ошибка 6e88635e: `arguments` в `tools/call` — необязательное поле
+  // протокола, но обёртка канонической валидации передавала `undefined` в
+  // контракт операции, и корректный вызов беспараметрового инструмента
+  // отвергался `VALIDATION_ERROR: must be an object`. Обёртка обязана
+  // подставить пустой объект до валидации.
+  it('беспараметровый инструмент вызывается без `arguments` (6e88635e)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        // Обе формы — без поля и с пустым объектом — дают один и тот же
+        // результат: у беспараметрового контракта другого входа нет.
+        for (const name of ['etn.networks.list', 'etn.guide']) {
+          const bare = await handle.client.callTool({ name });
+          const explicitEmpty = await handle.client.callTool({ name, arguments: {} });
+          assert.equal(bare.isError, undefined, `${name}: ${toolText(bare)}`);
+          assert.equal(explicitEmpty.isError, undefined, `${name}: ${toolText(explicitEmpty)}`);
+          assert.equal(
+            toolText(bare),
+            toolText(explicitEmpty),
+            `${name}: вызов без \`arguments\` обязан дать тот же ответ, что с \`{}\``,
+          );
+        }
+
+        // `null` и не-объект не нормализуются в `{}`: это ошибка типа, как и
+        // до правки. SDK отвергает их схемой запроса ещё до обёртки
+        // (`MCP error -32603`, «expected record»), поэтому здесь — сам факт
+        // отказа, а не текст ETN-конверта.
+        for (const args of [null, 'not-an-object', [1], 42]) {
+          await assert.rejects(
+            handle.client.callTool({
+              name: 'etn.networks.list',
+              arguments: args,
+            } as never),
+            (e: unknown) => e instanceof Error && /record/.test(e.message),
+            `arguments: ${JSON.stringify(args)} должен остаться ошибкой`,
+          );
+        }
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
 });
