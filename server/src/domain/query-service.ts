@@ -4146,7 +4146,35 @@ function buildFilterQuerySql(
   }
 
   // Плоское тело без критериев вне режима HOME (`emptyFilterMode: 'all'`,
-  // например встраивание критериев в чужой SQL): все мысли.
+  // например встраивание критериев в чужой SQL): все мысли. Фасадное
+  // пред-сужение поддерева действует и здесь: явные `active: "any"` и
+  // `trashed: "any"` снимают оба умолчания, набор критериев становится
+  // пустым — но `in_subtree_of`/`parent_ids` остаётся критерием запроса,
+  // а не умолчанием. До правки такой запрос молча отдавал всю сеть
+  // (ошибка de30602c-dd39-4e96-85ab-8d86a2034d62, задача 112c311e).
+  if (req.subtree !== undefined) {
+    if (walk === null || walk.depths.size === 0) {
+      return {
+        baseSql: `FROM thoughts_v t ${joinSql} WHERE 0`,
+        joinParams,
+        params: [],
+        keys,
+        idDir,
+        keyset,
+        homeFirst: false,
+      };
+    }
+    const ids = [...walk.depths.keys()];
+    return {
+      baseSql: `FROM thoughts_v t ${joinSql} WHERE t.id IN (${ids.map(() => '?').join(',')})`,
+      joinParams,
+      params: ids,
+      keys,
+      idDir,
+      keyset,
+      homeFirst: false,
+    };
+  }
   return {
     baseSql: `FROM thoughts_v t ${joinSql} WHERE 1=1`,
     joinParams,
