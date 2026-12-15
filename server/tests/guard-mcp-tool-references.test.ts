@@ -67,7 +67,9 @@ const LIVE_REFS: ReadonlySet<string> = new Set<string>([
   ...MCP_PROMPT_NAMES,
   // Тема `model` — устройство системы, а не имя инструмента или промпта:
   // `etn.model` не существует и живой ссылкой не считается (задача 608d738d).
-  // Остальные темы совпадают с именем инструмента либо с промптом `etn.<тема>`.
+  // Остальные темы остаются живыми: часть совпадает с инструментом или
+  // промптом, часть (`publications`, `shelves`, `tasks`, `reminders`,
+  // `find_duplicates`) — темы только справочника.
   ...GUIDE_TOPIC_NAMES.filter((topic) => topic !== MODEL_TOPIC).map((topic) => `etn.${topic}`),
 ]);
 

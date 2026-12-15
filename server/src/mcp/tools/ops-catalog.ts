@@ -2115,7 +2115,7 @@ export const GUIDE_TOPICS: readonly GuideTopic[] = [
       'The ontology of a network is the thought and link types, the property registry, the property',
       'bindings to types and the type views; it is edited by one batch, `etn.ontology.write`. Service',
       'types are addressed by the roles of the `type_roles` dictionary: `table_of_contents` (the table',
-      'of contents of the network) and `instructions` (the guidance showcase). A missing role key',
+      'of contents of the network) and `type_roles.instructions` (the guidance showcase). A missing role key',
       'keeps the value, `null` clears it, an unknown role is rejected; the value is an existing type of',
       'this network. HOME is a system thought (`is_root`), not a type role. With no role set the',
       'network answers `has_structure: false` and an empty guidance showcase, without an error.',
