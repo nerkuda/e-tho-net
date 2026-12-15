@@ -881,6 +881,13 @@ describe('MCP: пустой link_filter отвергается как в REST (3
           title: 'LF-Child',
           link: { direction: 'parent', target_thought_id: parent.id },
         });
+        // Неактивный seed: N15b отдаёт для него ранний `nodes: []`, но разбор
+        // присутствующего `link_filter` обязан произойти до этого возврата
+        // (верификация 112c311e, круг 1; поведение 0.14.1, ошибка 35c8f16e).
+        const inactive = await createThoughtViaWrite(handle.client, ctx.networkId, {
+          title: 'LF-Inactive',
+          active: false,
+        });
         // Тело из симптома: присутствующий фильтр без единого источника.
         const empty = { type_ids: [], include_structural: false };
         const cases: Array<{ name: string; args: Record<string, unknown> }> = [
@@ -899,6 +906,12 @@ describe('MCP: пустой link_filter отвергается как в REST (3
           {
             name: 'etn.thoughts.subgraph',
             args: { network_id: ctx.networkId, seed_ids: [parent.id], radius: 1, link_filter: empty },
+          },
+          {
+            // Неактивный seed даёт ранний `nodes: []` — валидация фильтра
+            // не должна от него зависеть (верификация 112c311e, круг 1).
+            name: 'etn.thoughts.subgraph',
+            args: { network_id: ctx.networkId, seed_ids: [inactive.id], radius: 1, link_filter: {} },
           },
           {
             name: 'etn.ops',

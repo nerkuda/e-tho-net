@@ -1170,6 +1170,12 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         // узлами). Фильтр — здесь, в MCP-слое: потребители
         // `graph-traversal.ts` (экспорт, копирование) сохраняют прежнее
         // поведение.
+        // 0.14.1 (ошибка 35c8f16e): присутствующий пустой `link_filter` —
+        // `VALIDATION_ERROR`, как в REST (парсер `parseLinkTypeFilterValue`).
+        // Разбор стоит ДО ветвления по активности seed-ов: неактивный seed даёт
+        // ранний `nodes: []`, но неверный фильтр обязан быть отвергнут и тогда
+        // (верификация 112c311e, круг 1; до 186f809c оба случая отвечали ошибкой).
+        const linkFilter = parseLinkTypeFilterValue(args.link_filter);
         const activeSeedIds = getThoughtsByIds(ndb, args.seed_ids)
           .filter((seed) => seed.active)
           .map((seed) => seed.id);
@@ -1178,9 +1184,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
             ? { nodes: [] as string[], edges: [] as SubgraphEdge[], truncated: false }
             : await subgraphAsync(ndb, activeSeedIds, args.radius, {
                 maxNodes: effectiveMax,
-                // 0.14.1 (ошибка 35c8f16e): присутствующий пустой `link_filter` —
-                // `VALIDATION_ERROR`, как в REST (парсер `parseLinkTypeFilterValue`).
-                linkFilter: parseLinkTypeFilterValue(args.link_filter),
+                linkFilter,
                 hideInactiveThoughts: true,
               });
         // Bug fix (§5.1e): sanitize before the O12 branch so `view: 'full'`
