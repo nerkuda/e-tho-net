@@ -9,7 +9,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { ConfigError, DEFAULT_MCP_SESSION_IDLE_TTL_MS, loadConfig } from '../src/config.js';
+import { EtnError } from '@etn/shared';
+
+import { ConfigError, DEFAULT_MCP_SESSION_IDLE_TTL_MS, loadConfig, resolvePublicBaseUrl } from '../src/config.js';
 
 describe('loadConfig', () => {
   it('accepts a minimal valid environment', () => {
@@ -292,5 +294,83 @@ describe('loadConfig: граница внешних путей вложений 
           /ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS/.test(err.message),
       );
     }
+  });
+});
+
+describe('loadConfig: публичный адрес сервера (0ba37e4d, требование 63e54320)', () => {
+  it('по умолчанию не задан; пустое значение — как незаданное', () => {
+    const defaults = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data' });
+    assert.equal(defaults.publicBaseUrl, undefined);
+    const blank = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data', ETN_PUBLIC_BASE_URL: '   ' });
+    assert.equal(blank.publicBaseUrl, undefined);
+  });
+
+  it('разбирает http(s)-адрес и нормализует регистр и хвостовой слэш', () => {
+    const https = loadConfig({
+      ETN_DATA_DIR: '/tmp/etn-data',
+      ETN_PUBLIC_BASE_URL: 'HTTPS://KB.Example.COM/',
+    });
+    assert.equal(https.publicBaseUrl, 'https://kb.example.com');
+
+    // Локальный адрес допустим: команда может выполняться на той же машине.
+    const local = loadConfig({
+      ETN_DATA_DIR: '/tmp/etn-data',
+      ETN_PUBLIC_BASE_URL: 'http://127.0.0.1:3000',
+    });
+    assert.equal(local.publicBaseUrl, 'http://127.0.0.1:3000');
+  });
+
+  it('отвергает путь, запрос, хеш и учётные данные — адрес вставляется в команду', () => {
+    for (const value of [
+      'https://kb.example.com/api',
+      'https://kb.example.com/?x=1',
+      'https://kb.example.com/#frag',
+      'https://user:pass@kb.example.com',
+    ]) {
+      assert.throws(
+        () => loadConfig({ ETN_DATA_DIR: '/tmp/etn-data', ETN_PUBLIC_BASE_URL: value }),
+        (err: unknown) => err instanceof ConfigError && /ETN_PUBLIC_BASE_URL/.test(err.message),
+        value,
+      );
+    }
+  });
+
+  it('отвергает не-http(s) схему и не абсолютный URL', () => {
+    for (const value of ['ftp://kb.example.com', 'kb.example.com', 'javascript:alert(1)']) {
+      assert.throws(
+        () => loadConfig({ ETN_DATA_DIR: '/tmp/etn-data', ETN_PUBLIC_BASE_URL: value }),
+        (err: unknown) => err instanceof ConfigError && /ETN_PUBLIC_BASE_URL/.test(err.message),
+        value,
+      );
+    }
+  });
+
+  it('resolvePublicBaseUrl возвращает настроенный адрес', () => {
+    const cfg = loadConfig({
+      ETN_DATA_DIR: '/tmp/etn-data',
+      ETN_PUBLIC_BASE_URL: 'https://kb.example.com',
+    });
+    assert.equal(resolvePublicBaseUrl({ config: cfg }), 'https://kb.example.com');
+  });
+
+  it('resolvePublicBaseUrl без настройки — INTERNAL с details.setting', () => {
+    const cfg = loadConfig({ ETN_DATA_DIR: '/tmp/etn-data' });
+    assert.throws(
+      () => resolvePublicBaseUrl({ config: cfg }),
+      (err: unknown) => {
+        if (!(err instanceof EtnError)) return false;
+        const details = err.details as { setting?: unknown } | undefined;
+        return (
+          err.code === 'INTERNAL' &&
+          details?.setting === 'ETN_PUBLIC_BASE_URL' &&
+          /ETN_PUBLIC_BASE_URL/.test(err.message)
+        );
+      },
+    );
+    // Пустая строка в собранном конфиге — тоже «не задан».
+    assert.throws(
+      () => resolvePublicBaseUrl({ config: { publicBaseUrl: '   ' } }),
+      (err: unknown) => err instanceof EtnError && err.code === 'INTERNAL',
+    );
   });
 });

@@ -93,6 +93,10 @@ const BOUNDARY_CALLERS: Record<string, string> = {
   // Потоковая выдача — строго по реальному пути внутри каталога: настройка
   // внешних путей поток не расширяет (ошибка 378341fd).
   getAttachmentRawByPath: 'resolveServerStoredAttachmentPath',
+  // Выдача по идентификатору вложения (0.17.2, задача 0ba37e4d): только
+  // серверная копия внутри каталога; внешний путь — 404 `no_file`, настройка
+  // внешних путей поток не расширяет (079163d8).
+  getAttachmentRawById: 'resolveServerStoredAttachmentPath',
   // Удаление серверной копии — только реальный путь внутри каталога: ссылка
   // из каталога наружу не удаляет внешний файл (ошибка 378341fd).
   removeStoredFile: 'resolveServerStoredAttachmentPath',
@@ -134,6 +138,7 @@ const BOUNDARY_CALLERS_LINE = [
   'updateAttachmentContent',
   'fileContentHash',
   'getAttachmentRawByPath',
+  'getAttachmentRawById',
   'removeStoredFile',
   'AttachmentFileCopier.resolveFilePath',
 ];

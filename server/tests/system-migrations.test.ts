@@ -34,6 +34,7 @@ const EXPECTED_FILES = [
   '017_networks_language.sql',
   '018_update_jobs_failure_fields.sql',
   '019_user_files.sql',
+  '020_attachment_action_tokens.sql',
 ];
 
 /** All `_system.db` tables that must exist after migration. */
@@ -53,6 +54,7 @@ const EXPECTED_TABLES = [
   'mcp_tool_call_metrics',
   'update_jobs',
   'user_files',
+  'attachment_action_tokens',
 ];
 
 /** True when the `better-sqlite3` native binding loads. */
