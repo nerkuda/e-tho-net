@@ -359,6 +359,14 @@ describe(
           .get(attId) as { file_path: string } | undefined;
         assert.ok(row !== undefined, 'строка вложения создана');
         assert.ok(existsSync(row.file_path), 'файл вложения на месте');
+        // Имя файла импорта — полный UUID и санитизированный путь (9c074013):
+        // уборка отката удаляет файл по этому пути, поэтому 8-символьного
+        // префикса недостаточно — тест краснит на `randomUUID().slice(0, 8)`.
+        assert.match(
+          path.basename(row.file_path),
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-cover\.txt$/i,
+          'имя файла импорта — полный UUID и санитизированный путь',
+        );
         assert.deepEqual(
           readdirSync(attachDir).sort(),
           ['foreign-keep.txt', path.basename(row.file_path)].sort(),
