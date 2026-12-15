@@ -21,6 +21,7 @@ import {
   createThoughtType,
 } from '../src/domain/thought-type-service.js';
 import { createTypeProperty } from '../src/domain/property-service.js';
+import { normalizeToolCallArguments } from '../src/mcp/tool-call-args.js';
 import {
   callOp,
   closeMcpContext,
@@ -594,6 +595,34 @@ describe('MCP server (F1 smoke)', { skip: !nativeAvailable() }, () => {
       }
     } finally {
       await closeMcpContext(ctx);
+    }
+  });
+
+  // Прямой тест нормализации `arguments` (ошибка 6e88635e). Через SDK-транспорт
+  // выражение `=== undefined` не удержать: `null`/не-объект отвергает схема
+  // запроса SDK до обёртки (грабля 6323f3e2), поэтому правило проверяется на
+  // функции напрямую — мутация `??=` краснит именно этот тест.
+  it('normalizeToolCallArguments: `{}` только вместо отсутствующего `arguments` (6e88635e)', () => {
+    const missing = { name: 'etn.guide' };
+    normalizeToolCallArguments(missing);
+    assert.deepEqual(missing, { name: 'etn.guide', arguments: {} });
+
+    const explicitUndefined = { arguments: undefined };
+    normalizeToolCallArguments(explicitUndefined);
+    assert.deepEqual(explicitUndefined, { arguments: {} });
+
+    // `null` и не-объект — не повод подставлять `{}`: это ошибка типа.
+    for (const args of [null, 'not-an-object', [1], 42, true]) {
+      const params = { arguments: args };
+      normalizeToolCallArguments(params);
+      assert.equal(params.arguments, args, `arguments: ${JSON.stringify(args)} не нормализуется`);
+    }
+
+    // Объект (в том числе пустой) остаётся тем же значением.
+    for (const args of [{}, { network_id: 'n' }]) {
+      const params = { arguments: args };
+      normalizeToolCallArguments(params);
+      assert.equal(params.arguments, args);
     }
   });
 

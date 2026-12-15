@@ -27,6 +27,7 @@ import {
 import { normalizeThoughtIdArgs } from './id-args.js';
 import { registerPrompts } from './prompts.js';
 import { registerResources } from './resources.js';
+import { normalizeToolCallArguments, type ToolCallParams } from './tool-call-args.js';
 import { registerTools } from './tools.js';
 
 /** Server identity announced in `initialize` (05 §9). */
@@ -253,14 +254,14 @@ function installCanonicalToolValidation(mcp: McpServer, rt: McpRuntime): void {
     if (methodOf(requestSchema) === 'tools/call') {
       const inner = handler as (request: unknown, extra: unknown) => Promise<unknown> | unknown;
       const validating = (request: unknown, extra: unknown): Promise<unknown> | unknown => {
-        const params = (request as { params?: { name?: unknown; arguments?: unknown } }).params;
+        const params = (request as { params?: ToolCallParams }).params;
         // `arguments` в `tools/call` — необязательное поле протокола MCP
         // (ошибка 6e88635e): беспараметровый инструмент вызывается и без него.
-        // Пустой объект подставляется ДО валидации и только вместо
-        // отсутствующего поля — `null` и не-объект остаются ошибкой типа
-        // (их отвергает схема запроса SDK ещё до этой обёртки).
-        if (params !== undefined && params.arguments === undefined) {
-          params.arguments = {};
+        // Нормализация подставляет `{}` ДО валидации и только вместо
+        // отсутствующего поля; правило `=== undefined` и причина, по которой
+        // здесь не годится `??=`, — в `tool-call-args.ts`.
+        if (params !== undefined) {
+          normalizeToolCallArguments(params);
         }
         const name = typeof params?.name === 'string' ? params.name : undefined;
         if (name !== undefined && name !== 'etn.ops' && !isReadOnlyTool(name)) {
