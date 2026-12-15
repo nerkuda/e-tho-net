@@ -365,6 +365,20 @@ const OTHER_HANDLER_FIXTURE = [
   '});',
 ].join('\n');
 
+/**
+ * Потоковый вызов живёт в помощнике рядом, а зарегистрированный обработчик
+ * файл в память читает. Ловит подмену «тело обработчика → весь файл»: при
+ * возврате всего исходника обязательный вызов находится в помощнике и сторож
+ * ложно зеленеет (блокер проверки `0ba37e4d`).
+ */
+const HELPER_ONLY_STREAM_FIXTURE = [
+  'const readStream = (file) => createReadStream(file.filePath);',
+  'const streamFile = async (req, reply) => {',
+  '  return reply.send(readFileSync(file.filePath));',
+  '};',
+  "app.get('/files/:id/raw', { preHandler: [auth] }, streamFile);",
+].join('\n');
+
 const MISSING_HANDLER_FIXTURE = [
   "app.get('/files/:id/raw', { preHandler: [auth] }, streamFile);",
 ].join('\n');
@@ -400,6 +414,7 @@ const SELF_CHECK_BASELINE = [
   'красный: вызов упомянут только в блочном комментарии',
   'чисто: обработчик объявлен функцией',
   'красный: маршрут зарегистрирован с другим обработчиком',
+  'красный: в файле есть потоковый помощник, а обработчик файл не стримит',
   'красный: объявления обработчика нет',
   'красный: регистрации маршрута нет',
   'чисто: обработчик отдаёт файл через pipeline',
@@ -440,6 +455,12 @@ const SELF_CHECK_CASES: readonly SelfCheckCase[] = [
   {
     name: 'красный: маршрут зарегистрирован с другим обработчиком',
     source: OTHER_HANDLER_FIXTURE,
+    entry: FIXTURE_ENTRY,
+    violations: 1,
+  },
+  {
+    name: 'красный: в файле есть потоковый помощник, а обработчик файл не стримит',
+    source: HELPER_ONLY_STREAM_FIXTURE,
     entry: FIXTURE_ENTRY,
     violations: 1,
   },
