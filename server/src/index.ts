@@ -23,6 +23,7 @@ import {
 import { sweepCommentHtml } from './domain/markdown-sweep.js';
 import { sweepTaskProjection } from './domain/task-projection.js';
 import { configureAttachmentPaths } from './domain/attachment-service.js';
+import { sweepAttachmentOwnerShadows } from './domain/attachment-owner-shadow-repair.js';
 import { createServer } from './http/server.js';
 import { logger } from './logger.js';
 import { handleMcpNodeRequest } from './mcp/http.js';
@@ -128,6 +129,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
   // Разово достроить материализованную проекцию задач в сетях, созданных до
   // 0.16.1 (задача 632eca85): задачи уже написаны, строк проекции ещё нет.
   sweepTaskProjection(config.dataDir, systemDb, logger);
+
+  // Разово материализовать тень владельца для владений вложений, записанных в
+  // неосновные слои до фикса f9e2a5ec (ошибка 30817bd2): без тени инверсия
+  // ребра в родителе проходит под живым вложением, а merge оставляет владение
+  // на мёртвом id.
+  sweepAttachmentOwnerShadows(config.dataDir, systemDb, logger);
 
   const app = await createServer({ config, systemDb, logger });
   const fileLog = app.fileLog;

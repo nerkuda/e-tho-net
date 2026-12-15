@@ -517,6 +517,17 @@ function nextOwnerPosition(ndb: NetworkDb, ownerType: AttachmentOwnerType, owner
 }
 
 /**
+ * Таблица ветвимого объекта-владельца (`thoughts`/`links`/`publications`).
+ * Один источник соответствия для записи владения и разового ремонта теней
+ * (ошибка 30817bd2).
+ */
+export function attachmentOwnerShadowTable(
+  ownerType: AttachmentOwnerType,
+): 'thoughts' | 'links' | 'publications' {
+  return ownerType === 'thought' ? 'thoughts' : ownerType === 'link' ? 'links' : 'publications';
+}
+
+/**
  * Материализовать тень владельца в текущем слое (§5.1) — приём тот же, что у
  * создания комментария (`touchOwnerActivity` в `comment-service.ts`). Владение
  * вложением — зависимость владельца, видимая из слоя, поэтому строка слоя
@@ -524,15 +535,17 @@ function nextOwnerPosition(ndb: NetworkDb, ownerType: AttachmentOwnerType, owner
  * концов ребра в родителе (`listLinkChildHoldingLayers`) проходит под живым
  * вложением, а merge оставляет вложение на мёртвом id (ошибка f9e2a5ec). В
  * основе — no-op: строка владельца уже лежит в текущем слое.
+ *
+ * Возвращает `false`, когда владельца не видно из цепочки текущего слоя
+ * (удалён в предке или живёт в чужой ветке) — разовый ремонт теней
+ * (ошибка 30817bd2) такие владения не материализует.
  */
-function materializeOwnerShadow(
+export function materializeOwnerShadow(
   ndb: NetworkDb,
   ownerType: AttachmentOwnerType,
   ownerId: string,
-): void {
-  const table =
-    ownerType === 'thought' ? 'thoughts' : ownerType === 'link' ? 'links' : 'publications';
-  materializeShadow(ndb, table, ownerId);
+): boolean {
+  return materializeShadow(ndb, attachmentOwnerShadowTable(ownerType), ownerId);
 }
 
 /**
