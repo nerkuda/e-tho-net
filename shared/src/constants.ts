@@ -518,6 +518,28 @@ export const AUTH_DEFAULTS = {
   BAN_MINUTES: 5,
 } as const satisfies Record<string, number>;
 
+/**
+ * Constants of the attachment file-exchange action tokens (task 0ba37e4d,
+ * entity fccf782d, ADR f11571a2): a short-lived bearer pass that opens exactly
+ * one REST file exchange with a one-line shell command. The value is
+ * `etn_at_` + 32 random bytes (base64url); only its SHA-256 reaches the
+ * database (requirement 0ed20f4e).
+ */
+export const ATTACHMENT_TOKEN_DEFAULTS = {
+  /** Recognisable prefix of the token value (never matches an API key). */
+  PREFIX: 'etn_at_',
+  /** Value lifetime: 10 minutes for both actions. */
+  TTL_MINUTES: 10,
+  /** Uses granted to a download token. */
+  DOWNLOAD_USES: 3,
+  /** Uses granted to an upload token (one file per command). */
+  UPLOAD_USES: 1,
+  /** Active (unexpired, with uses left) tokens allowed per API key. */
+  ACTIVE_LIMIT: 50,
+  /** Retention after `expires_at`: 24 hours, then the background sweep. */
+  RETENTION_HOURS: 24,
+} as const;
+
 /** Defaults for graph traversal safety (11-settings-and-state.md §5.3). */
 export const TRAVERSAL_DEFAULTS = {
   MAX_DEPTH: 20,

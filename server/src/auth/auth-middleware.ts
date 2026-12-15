@@ -10,6 +10,8 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
+import { ATTACHMENT_TOKEN_DEFAULTS } from '@etn/shared';
+
 import type { SystemDb } from '../db/system-db.js';
 import type { Logger } from '../logger.js';
 import { sendEtnError } from '../http/errors.js';
@@ -62,8 +64,11 @@ export function ensureAuthDecorator(app: FastifyInstance): void {
 /**
  * Resolve the request IP, honouring the `trustProxy` setting by preferring the
  * first address of `x-forwarded-for`.
+ *
+ * Exported for the attachment-token dispatcher (`auth/attachment-token.ts`):
+ * the token bucket must key on the same address as the API-key buckets.
  */
-function requestIp(req: FastifyRequest): string {
+export function requestIp(req: FastifyRequest): string {
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string') {
     const first = xff.split(',')[0];
@@ -114,6 +119,13 @@ export function createAuthPreHandler(
     }
 
     if (token === null || !isValidApiKeyFormat(token)) {
+      // An attachment action token (`etn_at_…`) is valid only on the two file
+      // exchange routes, where a route-level dispatcher replaces this
+      // preHandler (task 0ba37e4d, revision 2026-12-15). Anywhere else it is a
+      // 401 with an explicit reason so the agent learns the value is not an
+      // API key; the failure still counts in the malformed-token bucket.
+      const actionToken =
+        token !== null && token.startsWith(ATTACHMENT_TOKEN_DEFAULTS.PREFIX);
       replyAuthFailure(
         reply,
         requestId,
@@ -127,6 +139,13 @@ export function createAuthPreHandler(
           'malformed_token',
           requestId,
         ),
+        actionToken
+          ? {
+              message:
+                'The attachment action token is accepted only on the attachment file exchange routes. Request a new command from MCP (etn.ops attachments.download / attachments.upload).',
+              reason: 'wrong_action',
+            }
+          : undefined,
       );
       return;
     }
@@ -203,15 +222,21 @@ export function createAuthPreHandler(
   };
 }
 
-/** Record an authentication failure into the rate limiter and audit log. */
-function recordAuthFailure(
+/**
+ * Record an authentication failure into the rate limiter and audit log.
+ *
+ * Exported for the attachment-token dispatcher (task 0ba37e4d): the reason
+ * union covers `invalid_token` so the token bucket and the `auth/login_failed`
+ * row have one implementation, not two.
+ */
+export function recordAuthFailure(
   systemDb: SystemDb,
   rateLimiter: AuthRateLimiter,
   logger: Logger,
   bucket: string,
   ip: string,
   prefix: string | null,
-  reason: 'malformed_token' | 'unknown_key',
+  reason: 'malformed_token' | 'unknown_key' | 'invalid_token',
   requestId: string,
 ): RateLimitResult {
   const result = rateLimiter.recordFailure(bucket);
@@ -224,13 +249,29 @@ function recordAuthFailure(
   return result;
 }
 
+/** Response overrides for a failure of a specific authentication scheme. */
+export interface AuthFailureReplyOptions {
+  /** Message shown to the caller (English, per ADR daab6ac4). */
+  message?: string;
+  /** Machine-readable `details.reason` (token matrix reasons). */
+  reason?: string;
+}
+
 /**
  * Send the right failure response for an authentication attempt that just
  * crossed the rate-limit threshold: HTTP 429 once banned, 401 otherwise
  * (06-auth.md §9 — the request that exceeds the threshold is itself rejected
  * with 429).
+ *
+ * Exported for the attachment-token dispatcher: an `invalid_token` failure
+ * uses the same 429/`retry-after` shape as an API-key failure.
  */
-function replyAuthFailure(reply: FastifyReply, requestId: string, result: RateLimitResult): void {
+export function replyAuthFailure(
+  reply: FastifyReply,
+  requestId: string,
+  result: RateLimitResult,
+  options?: AuthFailureReplyOptions,
+): void {
   if (result.banned) {
     reply.header('retry-after', String(result.retryAfterSeconds));
     sendEtnError(
@@ -245,8 +286,8 @@ function replyAuthFailure(reply: FastifyReply, requestId: string, result: RateLi
   sendEtnError(
     reply,
     'UNAUTHORIZED',
-    "Invalid or missing API key.",
-    undefined,
+    options?.message ?? "Invalid or missing API key.",
+    options?.reason !== undefined ? { reason: options.reason } : undefined,
     requestId,
   );
 }

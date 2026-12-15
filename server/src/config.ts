@@ -23,7 +23,12 @@ import path from 'node:path';
 import { availableParallelism } from 'node:os';
 
 import { resolveClientChannel, type ClientChannel } from './version.js';
-import { UPDATE_CHANNELS, type ServerDeployment, type UpdateChannel } from '@etn/shared';
+import {
+  EtnError,
+  UPDATE_CHANNELS,
+  type ServerDeployment,
+  type UpdateChannel,
+} from '@etn/shared';
 
 import {
   DEFAULT_UPDATE_CHANNEL,
@@ -132,6 +137,17 @@ export interface ServerConfig {
    * удалённом сервере она не переключается через API.
    */
   allowExternalAttachmentPaths: boolean;
+  /**
+   * Публичный адрес сервера для готовых команд обмена файлами
+   * (`ETN_PUBLIC_BASE_URL`; задача 0ba37e4d, требование 63e54320): абсолютный
+   * `http`/`https`-адрес без пути, запроса, хеша и учётных данных. Адрес
+   * берётся ТОЛЬКО из настройки — `resolvePublicBaseUrl` — иначе действия
+   * MCP `attachments.download`/`attachments.upload` отдают `INTERNAL` с
+   * `details.setting`. Локальные адреса (`http://127.0.0.1:3000`) допустимы.
+   * Пусто — обмен файлами через MCP недоступен (предупреждение при старте).
+   * Поле опциональное: фикстуры, которым адрес не нужен, его не задают.
+   */
+  publicBaseUrl?: string;
 }
 
 /** Настройки канала обновлений сервера (сущность fc0a99ba). */
@@ -566,6 +582,18 @@ export function loadConfig(
     updateIntervalMs = Math.round(hours * HOUR_MS);
   }
 
+  // --- ETN_PUBLIC_BASE_URL (задача 0ba37e4d, требование 63e54320) -----------
+  // Единственный источник адреса сервера в готовых командах обмена файлами.
+  // Проверка формата — при старте: абсолютный http(s)-адрес без пути,
+  // запроса, хеша и учётных данных; хвостовой слэш нормализуется. Локальные
+  // адреса допустимы — команда может выполняться на той же машине.
+  // Пустое значение — обмен файлами через MCP недоступен (предупреждение в
+  // `index.ts`), действия `attachments.download`/`attachments.upload`
+  // получают от ядра `INTERNAL` с `details.setting`.
+  const publicBaseUrlRaw = env.ETN_PUBLIC_BASE_URL?.trim() ?? '';
+  const publicBaseUrl =
+    publicBaseUrlRaw === '' ? undefined : normalizePublicBaseUrl(publicBaseUrlRaw);
+
   let deployment: ServerDeployment;
   if (options.deployment !== undefined) {
     deployment = options.deployment;
@@ -602,7 +630,65 @@ export function loadConfig(
     },
     deployment,
     allowExternalAttachmentPaths,
+    publicBaseUrl,
   };
+}
+
+/**
+ * Validate and normalise `ETN_PUBLIC_BASE_URL` (task 0ba37e4d).
+ *
+ * The address is pasted into shell commands, so only the bare origin is
+ * accepted: absolute `http`/`https`, empty path (`''` or `/`), no query, no
+ * hash and no credentials. Local addresses are allowed; behind a reverse proxy
+ * with a sub-path the setting is not supported (the limitation is explicit —
+ * the MCP command appends `/api/v1/...` to the value). The trailing slash is
+ * dropped from the returned value.
+ */
+function normalizePublicBaseUrl(value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new ConfigError(
+      `ETN_PUBLIC_BASE_URL must be an absolute http(s) URL, got: ${JSON.stringify(value)}`,
+    );
+  }
+  const originOnly =
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    parsed.hostname !== '' &&
+    (parsed.pathname === '' || parsed.pathname === '/') &&
+    parsed.search === '' &&
+    parsed.hash === '' &&
+    parsed.username === '' &&
+    parsed.password === '';
+  if (!originOnly) {
+    throw new ConfigError(
+      'ETN_PUBLIC_BASE_URL must be an absolute http(s) origin without a path, query, hash or credentials, ' +
+        `got: ${JSON.stringify(value)}`,
+    );
+  }
+  return parsed.origin;
+}
+
+/**
+ * Публичный адрес сервера для готовых команд обмена файлами (задача
+ * 0ba37e4d, требование 63e54320): берётся ТОЛЬКО из настройки
+ * `ETN_PUBLIC_BASE_URL`. Пустая настройка — `INTERNAL` с
+ * `details.setting = "ETN_PUBLIC_BASE_URL"`; MCP-поверхность (задача df30be9e)
+ * передаёт текст агенту как есть и не строит адрес сама.
+ */
+export function resolvePublicBaseUrl(deps: {
+  config: Pick<ServerConfig, 'publicBaseUrl'>;
+}): string {
+  const value = deps.config.publicBaseUrl;
+  if (value === undefined || value.trim() === '') {
+    throw new EtnError(
+      'INTERNAL',
+      'ETN_PUBLIC_BASE_URL is not configured: the MCP file exchange is unavailable.',
+      { setting: 'ETN_PUBLIC_BASE_URL' },
+    );
+  }
+  return value;
 }
 
 /**

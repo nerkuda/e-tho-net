@@ -2651,6 +2651,65 @@ export function getAttachmentRawByPath(ndb: NetworkDb, filePath: string): Attach
 }
 
 /**
+ * Серверная копия файла вложения ПО ИДЕНТИФИКАТОРУ вложения (0.17.2, задача
+ * 0ba37e4d, операция `1f0f3d55`): стабильный адрес
+ * `GET /networks/{nid}/attachments/{id}/raw` для готовой команды
+ * `attachments.download` (задача df30be9e).
+ *
+ * Отдаётся только серверная копия внутри каталога вложений сети: путь
+ * разрешается через {@link resolveServerStoredAttachmentPath}, поэтому путь
+ * вне каталога (путь ОС клиента), ссылка наружу и потерянная копия — `404
+ * NOT_FOUND` с `details.reason = "no_file"` без раскрытия пути. Настройка
+ * `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` поток не расширяет (ошибка 079163d8):
+ * она разрешает только чтение/запись `…/content`. Вложения нет в слое —
+ * `details.reason = "not_found"` (различать причины безопасно: само
+ * существование вложения видно через `attachments.list`).
+ *
+ * Байты не читаются: маршрут отдаёт {@link AttachmentRawFile.filePath}
+ * потоком (`createReadStream`), `size` — из `stat`.
+ */
+export function getAttachmentRawById(ndb: NetworkDb, id: string): AttachmentRawFile {
+  const attachment = getAttachment(ndb, id);
+  if (attachment === null) {
+    throw new EtnError('NOT_FOUND', 'the attachment was not found', {
+      entity: 'attachment',
+      id,
+      reason: 'not_found',
+    });
+  }
+  const filePath = attachment.file_path;
+  if (attachment.kind !== 'file' || filePath === null) {
+    throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+      field: 'file_path',
+      reason: 'no_file',
+    });
+  }
+  const real = resolveServerStoredAttachmentPath(ndb, filePath);
+  if (real === null) {
+    throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+      field: 'file_path',
+      reason: 'no_file',
+    });
+  }
+  let size: number;
+  try {
+    size = statSync(real).size;
+  } catch {
+    throw new EtnError('NOT_FOUND', 'the attachment file was not found', {
+      field: 'file_path',
+      reason: 'no_file',
+    });
+  }
+  const title = attachment.title?.trim() ?? '';
+  return {
+    mime_type: attachment.mime_type ?? 'application/octet-stream',
+    filename: title !== '' ? title : path.basename(real),
+    filePath: real,
+    size,
+  };
+}
+
+/**
  * Подготовленная замена файла вложения (аудит 12.12.2026, задача d8252cfa):
  * новые байты лежат во временном файле рядом с целевым, прежние — в резервной
  * копии, целевой файл до {@link commit} не тронут.

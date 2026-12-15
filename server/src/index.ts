@@ -97,6 +97,21 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
     );
   }
 
+  // Публичный адрес сервера в готовых командах обмена файлами (0.17.2, задача
+  // 0ba37e4d, требование 63e54320). Без настройки действия MCP
+  // `attachments.download`/`attachments.upload` получают от ядра `INTERNAL` с
+  // `details.setting` — оператор узнаёт об этом при старте, а не в момент
+  // запроса агента. Формат проверен `loadConfig` (отказ старта).
+  if (config.publicBaseUrl === undefined) {
+    logger.warn(
+      'ETN_PUBLIC_BASE_URL is not set: the MCP attachment file exchange ' +
+        '(etn.ops attachments.download / attachments.upload) is unavailable. ' +
+        'Set it to the public http(s) origin of this server.',
+    );
+  } else {
+    logger.info({ publicBaseUrl: config.publicBaseUrl }, 'Public base URL configured');
+  }
+
   if (!systemDb.hasFirstUser()) {
     systemDb.close();
     const msg =

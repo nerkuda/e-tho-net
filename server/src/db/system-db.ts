@@ -71,6 +71,33 @@ export interface UserFileRow {
   updated_at: number;
 }
 
+/**
+ * Raw `attachment_action_tokens` row (migration 020, task 0ba37e4d, entity
+ * fccf782d). Only the SHA-256 `token_hash` is stored — the token value never
+ * reaches the database (requirement 0ed20f4e).
+ */
+export interface AttachmentActionTokenRow {
+  id: string;
+  token_hash: string;
+  /** `download` | `upload` (validated by the service, not the schema). */
+  action: string;
+  network_id: string;
+  user_id: string;
+  key_id: string;
+  layer_id: string;
+  /** Target attachment of a `download` token, else `null`. */
+  attachment_id: string | null;
+  /** Target owner kind of an `upload` token, else `null`. */
+  owner_type: string | null;
+  /** Target owner id of an `upload` token, else `null`. */
+  owner_id: string | null;
+  created_at: string;
+  expires_at: string;
+  expires_at_ms: number;
+  max_uses: number;
+  uses_left: number;
+}
+
 /** Raw `users` row shape (INTEGER booleans). */
 interface UserRow {
   id: string;
@@ -417,6 +444,11 @@ export class SystemDb {
   private readonly stActiveUpdateJob: Database.Statement;
   private readonly stListActiveUpdateJobs: Database.Statement;
   private readonly stUpdateUpdateJob: Database.Statement;
+  private readonly stInsertAttachmentToken: Database.Statement;
+  private readonly stFindAttachmentTokenByHash: Database.Statement;
+  private readonly stConsumeAttachmentToken: Database.Statement;
+  private readonly stCountActiveAttachmentTokens: Database.Statement;
+  private readonly stPurgeAttachmentTokens: Database.Statement;
 
   /**
    * Wrap an already-open connection and prepare all statements. Does not run
@@ -628,6 +660,32 @@ export class SystemDb {
               reason = ?, failed_stage = ?, exit_code = ?, log_path = ?,
               backup_path = ?
         WHERE id = ?`,
+    );
+    // Action tokens of the attachment file exchange (migration 020, task
+    // 0ba37e4d). The consumption UPDATE is the atomicity point: the guard
+    // conditions live in the WHERE clause, so two parallel requests with one
+    // use left cannot both succeed.
+    this.stInsertAttachmentToken = db.prepare(
+      `INSERT INTO attachment_action_tokens
+         (id, token_hash, action, network_id, user_id, key_id, layer_id,
+          attachment_id, owner_type, owner_id, created_at, expires_at,
+          expires_at_ms, max_uses, uses_left)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    this.stFindAttachmentTokenByHash = db.prepare(
+      'SELECT * FROM attachment_action_tokens WHERE token_hash = ? LIMIT 1',
+    );
+    this.stConsumeAttachmentToken = db.prepare(
+      `UPDATE attachment_action_tokens
+          SET uses_left = uses_left - 1
+        WHERE id = ? AND uses_left > 0 AND expires_at_ms > ?`,
+    );
+    this.stCountActiveAttachmentTokens = db.prepare(
+      `SELECT COUNT(*) AS c FROM attachment_action_tokens
+        WHERE key_id = ? AND uses_left > 0 AND expires_at_ms > ?`,
+    );
+    this.stPurgeAttachmentTokens = db.prepare(
+      'DELETE FROM attachment_action_tokens WHERE expires_at_ms <= ?',
     );
   }
 
@@ -884,6 +942,71 @@ export class SystemDb {
    */
   updateApiKeyMaxWrites(keyId: string, maxWritesPerMinute: number | null): void {
     this.stUpdateApiKeyMaxWrites.run(maxWritesPerMinute, keyId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Attachment action tokens (migration 020, task 0ba37e4d, entity fccf782d)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Insert one token row. The caller passes the SHA-256 hash — the token value
+   * is never stored (requirement 0ed20f4e).
+   */
+  insertAttachmentActionToken(row: AttachmentActionTokenRow): void {
+    this.stInsertAttachmentToken.run(
+      row.id,
+      row.token_hash,
+      row.action,
+      row.network_id,
+      row.user_id,
+      row.key_id,
+      row.layer_id,
+      row.attachment_id,
+      row.owner_type,
+      row.owner_id,
+      row.created_at,
+      row.expires_at,
+      row.expires_at_ms,
+      row.max_uses,
+      row.uses_left,
+    );
+  }
+
+  /** Look a token up by the SHA-256 hash of its value, or `null`. */
+  findAttachmentActionTokenByHash(tokenHash: string): AttachmentActionTokenRow | null {
+    const row = this.stFindAttachmentTokenByHash.get(tokenHash) as
+      | AttachmentActionTokenRow
+      | undefined;
+    return row ?? null;
+  }
+
+  /**
+   * Spend one use atomically. `false` means the guard conditions lost — the
+   * token is exhausted (or expired) and the request must be rejected with
+   * `token_exhausted`; two parallel requests can never overdraw `max_uses`.
+   */
+  consumeAttachmentActionToken(id: string, nowMs: number): boolean {
+    const info = this.stConsumeAttachmentToken.run(id, nowMs);
+    return info.changes === 1;
+  }
+
+  /**
+   * Active tokens of a key: not expired and with uses left. The limit of 50 is
+   * counted here rather than by a pre-issue cleanup (revision 2026-12-15).
+   */
+  countActiveAttachmentActionTokens(keyId: string, nowMs: number): number {
+    const row = this.stCountActiveAttachmentTokens.get(keyId, nowMs) as { c: number };
+    return row.c;
+  }
+
+  /**
+   * Delete rows past the retention cutoff (24 h after `expires_at_ms`). Driven
+   * by the background sweep modelled on `event-log-cleanup`; returns the
+   * number of removed rows.
+   */
+  purgeAttachmentActionTokens(cutoffMs: number): number {
+    const info = this.stPurgeAttachmentTokens.run(cutoffMs);
+    return info.changes;
   }
 
   /** Count networks currently owned by `userId` (DELETE-user guard, 06-auth.md §4.3). */

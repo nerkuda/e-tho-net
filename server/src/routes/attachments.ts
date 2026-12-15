@@ -22,7 +22,7 @@
  */
 
 import multipartPlugin from '@fastify/multipart';
-import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { createReadStream } from 'node:fs';
 
 import {
@@ -34,6 +34,10 @@ import {
   type AttachmentUpdateInput,
 } from '@etn/shared';
 
+import {
+  createAttachmentTokenDispatcher,
+  ensureAttachmentTokenDecorator,
+} from '../auth/attachment-token.js';
 import { buildContentDisposition } from '../http/content-disposition.js';
 import { sendCreated, sendList, sendSuccess } from '../http/responses.js';
 import {
@@ -52,6 +56,7 @@ import {
   enrichUrlAttachment,
   getAttachment,
   getAttachmentContent,
+  getAttachmentRawById,
   getAttachmentRawByPath,
   listAttachments,
   listAttachmentUsage,
@@ -167,6 +172,24 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
   return async (app: FastifyInstance) => {
     const { requireNetworkMember } = app.accessControl;
 
+    // Токены действия обмена файлами (0.17.2, задача 0ba37e4d): декоратор
+    // запроса и диспетчеры проверки. Диспетчер — `onRequest` маршрута, а не
+    // `preHandler`: Fastify разбирает тело до `preHandler`, а успешная
+    // токен-ветка не должна доходить до общего `app.authPreHandler` (он
+    // отверг бы значение как `malformed_token`). На двух целевых маршрутах
+    // диспетчер ЗАМЕНЯЕТ общий preHandler, в обычной ветке вызывая его.
+    ensureAttachmentTokenDecorator(app);
+    const tokenDispatcherDeps = {
+      systemDb: app.systemDb,
+      dataDir: deps.dataDir,
+      logger: app.appLogger,
+      rateLimiter: app.rateLimiter,
+      fallback: app.authPreHandler,
+    };
+    const downloadTokenDispatcher = createAttachmentTokenDispatcher(tokenDispatcherDeps, {
+      action: 'download',
+    });
+
     // Multipart-загрузка на маршруте создания вложения (ошибка 92446fbc,
     // 0.15.4). Плагин подключён В КОНТЕКСТЕ этого семейства маршрутов: прочие
     // REST-роуты продолжают принимать только JSON, а `multipart/form-data` там
@@ -196,6 +219,13 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
 
     /** Register list/create for one owner kind. */
     const registerOwnerRoutes = (pathBase: string, ownerType: AttachmentOwnerType) => {
+      // Токен `upload` открывает только multipart-ветку загрузки этого вида
+      // владельца (0.17.2, задача 0ba37e4d): JSON-ветка токен не принимает,
+      // сеть и владелец из пути сверяются с записью токена.
+      const uploadTokenDispatcher = createAttachmentTokenDispatcher(tokenDispatcherDeps, {
+        action: 'upload',
+        ownerType,
+      });
       app.get(
         `${pathBase}/attachments`,
         { preHandler: [app.authPreHandler, requireNetworkMember()] },
@@ -209,7 +239,12 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
 
       app.post(
         `${pathBase}/attachments`,
-        { preHandler: [app.authPreHandler, requireNetworkMember(), app.idempotency.preHandler] },
+        {
+          // Диспетчер токена заменяет общий preHandler: в обычной ветке он
+          // вызывает `app.authPreHandler` сам (0.17.2, задача 0ba37e4d).
+          onRequest: [uploadTokenDispatcher],
+          preHandler: [requireNetworkMember(), app.idempotency.preHandler],
+        },
         async (req: FastifyRequest, reply) => {
           if (req.isMultipart()) {
             // Multipart-загрузка (ошибка 92446fbc, 0.15.4): тот же результат,
@@ -397,6 +432,50 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
       },
     );
 
+    // --- Потоковая выдача файлов вложения (ошибки 24d75c96, 378341fd) --------
+    // Обработчики — именованные: сторож `guard-file-streaming` привязан к
+    // обработчику маршрута, а не к файлу (0.17.2, задача 0ba37e4d): оба
+    // маршрута живут здесь, и проверка «createReadStream где-то в файле» не
+    // доказывала бы потоковость каждого.
+    const streamAttachmentByPath = async (
+      req: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const input = parseRest(RestAttachmentRaw, req);
+      const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
+      const file = getAttachmentRawByPath(ndb, input.path as string);
+      // Потоковая отдача: файл не читается целиком в память; `content-length`
+      // — из `stat`, размер известен заранее.
+      return reply
+        .header('content-type', file.mime_type)
+        .header('content-length', String(file.size))
+        .header('content-disposition', buildContentDisposition('inline', file.filename))
+        .send(createReadStream(file.filePath));
+    };
+
+    // Стабильный адрес скачивания серверной копии ПО ИДЕНТИФИКАТОРУ вложения
+    // (0.17.2, задача 0ba37e4d, операция 1f0f3d55) — его подставляет готовая
+    // команда `attachments.download`. Авторизация — ключ API в слое
+    // REST-сессии (`Client-Id`) или токен действия в слое токена; диспетчер
+    // стоит `onRequest` и заменяет общий preHandler на этом маршруте.
+    const streamAttachmentById = async (
+      req: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<FastifyReply> => {
+      const input = parseRest(RestAttachmentById, req);
+      const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
+      const file = getAttachmentRawById(ndb, input.attachment_id);
+      // Только серверная копия: внешний путь и потерянный файл — 404 `no_file`
+      // внутри домена, путь наружу не раскрывается.
+      return reply
+        .header('content-type', file.mime_type)
+        .header('content-length', String(file.size))
+        .header('content-disposition', buildContentDisposition('attachment', file.filename))
+        .header('cache-control', 'no-store')
+        .header('x-content-type-options', 'nosniff')
+        .send(createReadStream(file.filePath));
+    };
+
     // Raw bytes of a server-stored attachment file by absolute `file_path` —
     // what remote clients download when their local filesystem has no such
     // path (the `etnimg:` scheme falls back to this endpoint). Registered
@@ -405,19 +484,18 @@ export function createAttachmentsRoutes(deps: RouteDeps): FastifyPluginAsync {
     app.get(
       '/networks/:networkId/attachments/raw',
       { preHandler: [app.authPreHandler, requireNetworkMember()] },
-      async (req: FastifyRequest, reply) => {
-        const input = parseRest(RestAttachmentRaw, req);
-        const ndb = openRouteNetworkDb(deps, req, input.network_id, app.appLogger);
-        const file = getAttachmentRawByPath(ndb, input.path as string);
-        // Потоковая отдача: файл не читается целиком в память (ошибка
-        // 24d75c96, тот же класс, что 99c16033 для `jobs/:id/download`);
-        // `content-length` — из `stat`, размер известен заранее.
-        return reply
-          .header('content-type', file.mime_type)
-          .header('content-length', String(file.size))
-          .header('content-disposition', buildContentDisposition('inline', file.filename))
-          .send(createReadStream(file.filePath));
+      streamAttachmentByPath,
+    );
+
+    // Download by attachment id (0.17.2, задача 0ba37e4d): `Range` не
+    // поддерживается — команда скачивает файл целиком.
+    app.get(
+      '/networks/:networkId/attachments/:id/raw',
+      {
+        onRequest: [downloadTokenDispatcher],
+        preHandler: [requireNetworkMember()],
       },
+      streamAttachmentById,
     );
 
     // Copy an attachment to one or more target owners (workplan L25; с
