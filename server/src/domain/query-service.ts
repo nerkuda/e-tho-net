@@ -4071,6 +4071,21 @@ function astKeywordFtsJoins(ast: FilterAst): Clause[] {
   return joins;
 }
 
+/**
+ * Фасадное пред-сужение поддерева (REST `parent_ids` / MCP `in_subtree_of`):
+ * применяется ПОВЕРХ критериев отбора, в AST не компилируется (требование
+ * 3482a399 — перечисленные мысли входят в результат; ошибка ad1551ea).
+ * Пустой обход — кандидатов нет (REST-семантика прежнего движка). Общий
+ * помощник для AST-ветки и ветки «без критериев»: поддерево остаётся
+ * критерием запроса и после снятия обоих умолчаний `active`/`trashed`
+ * (ошибка de30602c, задача 112c311e).
+ */
+function subtreeNarrowingClause(walk: WalkResult | null): { sql: string; params: string[] } {
+  if (walk === null || walk.depths.size === 0) return { sql: '0', params: [] };
+  const ids = [...walk.depths.keys()];
+  return { sql: `t.id IN (${ids.map(() => '?').join(',')})`, params: ids };
+}
+
 function buildFilterQuerySql(
   ndb: NetworkDb,
   userId: string,
@@ -4116,18 +4131,12 @@ function buildFilterQuerySql(
     const parts: string[] = [`(${clause.sql === '' ? '1=1' : clause.sql})`];
     const params: unknown[] = [...clause.params];
     // Фасадное пред-сужение поддерева (REST `parent_ids` / MCP `in_subtree_of`):
-    // применяется ПОВЕРХ критериев, в AST не компилируется (требование 3482a399 —
-    // перечисленные мысли входят в результат; ошибка ad1551ea). `link_filter`
-    // учтён обходом `walkSubtree` через `subtree.link_filter`.
+    // применяется ПОВЕРХ критериев (требование 3482a399, ошибка ad1551ea);
+    // `link_filter` учтён обходом `walkSubtree` через `subtree.link_filter`.
     if (req.subtree !== undefined) {
-      if (walk === null || walk.depths.size === 0) {
-        // Поддерево пустое — кандидатов нет (REST-семантика прежнего движка).
-        parts.push('0');
-      } else {
-        const ids = [...walk.depths.keys()];
-        parts.push(`t.id IN (${ids.map(() => '?').join(',')})`);
-        params.push(...ids);
-      }
+      const subtreeClause = subtreeNarrowingClause(walk);
+      parts.push(subtreeClause.sql);
+      params.push(...subtreeClause.params);
     }
     // FTS-сужатель полнотекста (требование 314cbb8d) — для конъюнктивных
     // листьев «Найти слова»; LIKE-семантику мини-языка хранит AST-лист.
@@ -4153,22 +4162,11 @@ function buildFilterQuerySql(
   // а не умолчанием. До правки такой запрос молча отдавал всю сеть
   // (ошибка de30602c-dd39-4e96-85ab-8d86a2034d62, задача 112c311e).
   if (req.subtree !== undefined) {
-    if (walk === null || walk.depths.size === 0) {
-      return {
-        baseSql: `FROM thoughts_v t ${joinSql} WHERE 0`,
-        joinParams,
-        params: [],
-        keys,
-        idDir,
-        keyset,
-        homeFirst: false,
-      };
-    }
-    const ids = [...walk.depths.keys()];
+    const subtreeClause = subtreeNarrowingClause(walk);
     return {
-      baseSql: `FROM thoughts_v t ${joinSql} WHERE t.id IN (${ids.map(() => '?').join(',')})`,
+      baseSql: `FROM thoughts_v t ${joinSql} WHERE ${subtreeClause.sql}`,
       joinParams,
-      params: ids,
+      params: subtreeClause.params,
       keys,
       idDir,
       keyset,
