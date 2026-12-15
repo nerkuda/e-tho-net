@@ -30,7 +30,7 @@ import { createApiKeyAuthProvider } from '../src/mcp/auth.js';
 import { createMcpHttpEndpoint } from '../src/mcp/http.js';
 import { createLogger } from '../src/logger.js';
 import { NetworkServiceImpl } from '../src/domain/network-service.js';
-import { createAttachment, getAttachment } from '../src/domain/attachment-service.js';
+import { createAttachment, getAttachment, configureAttachmentPaths } from '../src/domain/attachment-service.js';
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
 import {
   buildMcpContext,
@@ -564,8 +564,9 @@ describe('обмен файлами вложений: метаданные и т
       assert.equal(url.text, null);
       assert.match(url.hint, /URL/, 'URL-вложение — подсказка открыть url');
 
-      // Внешний путь не читается MCP даже при включённом флаге границы:
-      // чтение — только серверная копия (ревизия 12.12.2026).
+      // Внешний путь не читается MCP: только серверная копия (ревизия
+      // 12.12.2026). Здесь флаг выключен; случай с включённым флагом —
+      // отдельный тест ниже.
       const externalRead = toolJson<{ text: string | null; hint: string }>(
         await callOp(w.handle.client, 'attachments.read', {
           network_id: w.rest.networkId,
@@ -577,6 +578,102 @@ describe('обмен файлами вложений: метаданные и т
       assert.equal(JSON.stringify(externalRead).includes(external.dir), false);
     } finally {
       fs.rmSync(external.dir, { recursive: true, force: true });
+      await closeWorld(w);
+    }
+  });
+
+  it('attachments.read: внешнее вложение при включённом флаге — text: null и подсказка', async () => {
+    // Флаг границы включён явно: ядро читает внешний файл (REST content — 200),
+    // а MCP обязан отдать text: null — читается только серверная копия.
+    // Мутация снятия `isServerStoredAttachmentPath` в ops.ts краснит этот тест
+    // по `text` (текст внешнего файла стал бы доступен агенту).
+    configureAttachmentPaths({ allowExternalPaths: true });
+    const w = await buildWorld();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-mcp-ext-on-'));
+    try {
+      const filePath = path.join(dir, 'allowed.txt');
+      fs.writeFileSync(filePath, 'external text readable with the flag on');
+      // add внешнего пути принимается и при включённом флаге — строка-ссылка
+      // без копии (никакого отказа add нет).
+      const added = await callOp(w.handle.client, 'attachments.add', {
+        network_id: w.rest.networkId,
+        owner_type: 'thought',
+        owner_id: w.rest.homeId,
+        kind: 'file',
+        file_path: filePath,
+        mime_type: 'text/plain',
+      });
+      assert.equal(added.isError, undefined, toolText(added));
+      const id = toolJson<{ id: string }>(added).id;
+
+      // Флаг действительно включает чтение содержимого на ядре: REST отдаёт текст.
+      const content = await w.rest.app.inject({
+        method: 'GET',
+        url: `/api/v1/networks/${w.rest.networkId}/attachments/${id}/content`,
+        headers: { authorization: `Bearer ${w.rest.adminKey}` },
+      });
+      assert.equal(content.statusCode, 200, content.body);
+      assert.match(
+        (content.json().data as { text: string }).text,
+        /readable with the flag on/,
+        'флаг включён: ядро читает внешний файл',
+      );
+
+      const read = toolJson<{ text: string | null; hint: string }>(
+        await callOp(w.handle.client, 'attachments.read', {
+          network_id: w.rest.networkId,
+          attachment_id: id,
+        }),
+      );
+      assert.equal(read.text, null, 'MCP читает только серверную копию и при включённом флаге');
+      assert.match(read.hint, /server stores no copy/);
+      assert.equal(JSON.stringify(read).includes(dir), false, 'путь внешнего файла не раскрыт');
+    } finally {
+      configureAttachmentPaths();
+      fs.rmSync(dir, { recursive: true, force: true });
+      await closeWorld(w);
+    }
+  });
+
+  it('тексты агента: внешний file_path принимается add, отказа add нет', async () => {
+    const w = await buildWorld();
+    try {
+      const addTopic = toolText(
+        await w.handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'attachments.add' },
+        }),
+      );
+      const howTo = toolText(
+        await w.handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'how_to_write_batch' },
+        }),
+      );
+      const tools = (await w.handle.client.listTools()).tools;
+      const write = tools.find((tool) => tool.name === 'etn.thoughts.write');
+      assert.ok(write !== undefined, 'в tools/list нет etn.thoughts.write');
+      const description = write!.description ?? '';
+
+      // Add внешнего пути принимается; ложные обещания отказа — красный тест.
+      const falseClaims = [
+        /rejects an external `file_path`/,
+        /the add is refused/,
+        /an external `file_path` while/,
+      ];
+      for (const claim of falseClaims) {
+        assert.equal(claim.test(addTopic), false, `тема attachments.add обещает отказ add: ${claim}`);
+        assert.equal(claim.test(howTo), false, `how-to обещает отказ add: ${claim}`);
+        assert.equal(
+          claim.test(description),
+          false,
+          `описание etn.thoughts.write обещает отказ add: ${claim}`,
+        );
+      }
+      assert.match(addTopic, /this action accepts the path/);
+      assert.match(howTo, /`attachments\.add` accepts an external `file_path`/);
+      assert.match(description, /the add is accepted/);
+    } finally {
       await closeWorld(w);
     }
   });

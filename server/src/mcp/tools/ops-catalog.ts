@@ -281,7 +281,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'attachments.add',
     tool: 'etn.attachments.add',
     group: 'attachments',
-    when: 'attach a URL, a file path or file data (`mime_type`+`data_base64`, inline cap 512 KiB — larger files via `attachments.upload`) to a thought/link/publication; server-copy bytes are hash-deduped, a `file_path` is a server-machine path (not copied, hashed or deduped)',
+    when: 'attach a URL, a file path or file data (`mime_type`+`data_base64`, inline cap 512 KiB — larger files via `attachments.upload`) to a thought/link/publication; server-copy bytes are hash-deduped, a `file_path` outside the network attachment directory is a server-machine path (not copied, hashed or deduped)',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'owner_type', required: true, desc: '`thought` | `link` | `publication`' },
@@ -304,9 +304,9 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: false,
     readOnly: false,
     effects:
-      'creates the attachment and ownership (event `attachment.created`) or reuses an existing one, then adds an owner to it. Two kinds of file attachments: a server copy (`data_base64`, or a file already inside the network attachment directory) is stored there (next to the DB; parity with REST `POST /attachments/file`) and is hashed and deduplicated — a file with the same bytes is reused (hash dedup, ADR `e3a35864`); `file_path` is a path on the server machine — the second kind: the server does not copy, hash or deduplicate it (`content_hash = null`, `reused = false`), a repeat adds a new row whatever the flag. External paths outside the attachment directory need `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` (off by default; only a local desktop installation enables it — server and files under one OS user). Inline data is meant for small files (≤512 KiB); binaries of any size travel by the command of `attachments.upload`, never through an MCP response.',
+      'creates the attachment and ownership (event `attachment.created`) or reuses an existing one, then adds an owner to it. Two kinds of file attachments: a server copy (`data_base64`, or a file already inside the network attachment directory) is stored there (next to the DB; parity with REST `POST /attachments/file`) and is hashed and deduplicated — a file with the same bytes is reused (hash dedup, ADR `e3a35864`); a `file_path` outside the network attachment directory is a path on the server machine — the second kind: the server does not copy, hash or deduplicate it (`content_hash = null`, `reused = false`), a repeat adds a new row whatever the flag. The CONTENT of such an external path is read and written only with `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` (off by default; only a local desktop installation enables it — server and files under one OS user): this action accepts the path (a reference row), while the content routes answer `404` with `details.reason = "not_server_stored"` while the flag is off. Inline data is meant for small files (≤512 KiB); binaries of any size travel by the command of `attachments.upload`, never through an MCP response.',
     errors:
-      '`VALIDATION_ERROR` (including invalid/empty base64, exceeding the 10 MiB server limit, missing `mime_type`, `data_base64` outside `kind=file`, a `file_path` that does not resolve on the server, an external `file_path` while `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` is off), `NOT_FOUND`. The documented MCP inline cap is 512 KiB — above it use `attachments.upload`. Without the flag the content routes answer `404` with `details.reason = "not_server_stored"`; this action and the guide never promise reading or writing such a path.',
+      '`VALIDATION_ERROR` (including invalid/empty base64, exceeding the 10 MiB server limit, missing `mime_type`, `data_base64` outside `kind=file`, a `file_path` that does not resolve on the server), `NOT_FOUND`. The documented MCP inline cap is 512 KiB — above it use `attachments.upload`. Without the flag the content routes answer `404` with `details.reason = "not_server_stored"`; this action and the guide never promise reading or writing such a path.',
     paramsContract: AttachmentsAdd,
   },
   {
@@ -357,7 +357,9 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
       { name: 'file_name', desc: 'output file name (basename only; default — the stored copy name)' },
     ],
     destructive: false,
-    readOnly: true,
+    // Выпуск токена — запись в системную БД и аудит: не readOnly (MCP spec:
+    // readOnlyHint обещает «не изменять окружение»), паритет с upload.
+    readOnly: false,
     effects:
       'issues a download token through the core and returns `command` (one POSIX-shell line for Git Bash/WSL), `method: "GET"`, `url`, `headers` (the token), `expires_at`, `uses_left: 3`, `file` (`name`/`mime_type`/`size`) and `hint`. The address comes only from `ETN_PUBLIC_BASE_URL`; the command needs no environment variables.',
     errors:

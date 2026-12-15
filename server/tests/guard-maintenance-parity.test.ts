@@ -193,8 +193,10 @@ const READ_ONLY_OPS_ACTIONS: Readonly<Record<string, ReadOnlyCoverage>> = {
   'attachments.usage': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/usage' },
   },
-  // 0.17.2 (задача df30be9e): список вложений владельца, текст страницами и
-  // готовая команда скачивания — чтения; REST отдаёт те же данные.
+  // 0.17.2 (задача df30be9e): список вложений владельца и текст страницами —
+  // чтения; REST отдаёт те же данные. `attachments.download` здесь
+  // ОТСУТСТВУЕТ: выпуск токена пишет системную БД и аудит, поэтому действие
+  // изменяющее (readOnly: false), паритет с `attachments.upload`.
   'attachments.list': {
     exception:
       'REST-аналоги — GET /networks/{networkId}/{thoughts|links|publications}/{id}/attachments; ' +
@@ -203,9 +205,6 @@ const READ_ONLY_OPS_ACTIONS: Readonly<Record<string, ReadOnlyCoverage>> = {
   },
   'attachments.read': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/content' },
-  },
-  'attachments.download': {
-    rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/raw' },
   },
   'layers.diff': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/layers/:layerId/diff' },

@@ -235,11 +235,11 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
         'The card name is the link property key; a symmetric property needs no side — a live mirror ' +
         'edge is a no-op; a name collision — `VALIDATION_ERROR` (`details.field: "side"`). ' +
         'Attachments: a server copy (`mime_type`+`data_base64`, inline cap 512 KiB, or a file ' +
-        'inside the network attachment directory) is hashed and deduped; `file_path` is a ' +
-        'server-machine path — not copied, hashed or deduped; larger files go by the ready ' +
-        'command of `etn.ops { action: "attachments.upload" }`; an external `file_path` needs ' +
-        '`ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` (off by default; only a local desktop install ' +
-        'enables it) — without it the add is refused and the content routes answer ' +
+        'inside the network attachment directory) is hashed and deduped; a `file_path` outside ' +
+        'that directory is a server-machine path — not copied, hashed or deduped; larger files go by the ready ' +
+        'command of `etn.ops { action: "attachments.upload" }`; such a path needs ' +
+        '`ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` for its CONTENT (off by default; only a local desktop install ' +
+        'enables it): the add is accepted, the content routes answer ' +
         '`not_server_stored`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
         'an entry title is `chronicle[].title`. ' +

@@ -51,12 +51,12 @@ const MCP_INSTRUCTIONS =
   'Before creating a thought, always call etn.thoughts.find_duplicates. ' +
   'Mutating tools emit real-time events to all network participants. ' +
   'File attachments have two kinds. A server copy (data_base64, or a file already inside ' +
-  'the network attachment directory) is stored, hashed and deduplicated; file_path points ' +
-  'at a file on the SERVER machine and is never copied, hashed or deduplicated. Inline ' +
+  'the network attachment directory) is stored, hashed and deduplicated; a file_path outside ' +
+  'that directory points at a file on the SERVER machine and is never copied, hashed or deduplicated. Inline ' +
   'file data is capped at 512 KiB — larger files travel by the ready command of ' +
-  'etn.ops { action: "attachments.upload" }; no response carries file bytes. External ' +
-  'paths need ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS (off by default; only a local desktop ' +
-  'installation enables it) — without it the content routes answer not_server_stored, and ' +
+  'etn.ops { action: "attachments.upload" }; no response carries file bytes. The CONTENT of ' +
+  'an external path needs ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS (off by default; only a local desktop ' +
+  'installation enables it): the add is accepted, while the content routes answer not_server_stored — ' +
   'reading or writing such a path must not be promised.';
 
 /**
