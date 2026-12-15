@@ -50,10 +50,13 @@
  *     пользователя в определение «путь записи» не входят: у подмены файла
  *     вложения своя компенсация (`stageFileReplacement` + `dispose`), у копий
  *     после коммита — фасад (`copyAttachmentFiles`), у уборки — best-effort.
- *     Известный остаток того же класса вне границы: `applyManifest`
+ *     Импорт вне графа по своей природе: `applyManifest`
  *     (`domain/import-service.ts`) пишет распакованные файлы вложений внутри
- *     своей транзакции без регистрации отката — откат импорта оставит файлы;
- *     это отдельная работа: сторож её не проверяет, факт передан оркестратору;
+ *     своей транзакции, а откат держит локальным списком этой попытки
+ *     (`writtenAttachmentFiles` → `discardWrittenAttachmentFiles` в `catch`):
+ *     `registerWriteRollback` там no-op — импорт не идёт через `runWriteCore`.
+ *     Эту уборку сторож не проверяет, её держит `import-attachments.test.ts`
+ *     (ошибка 2371b07d);
  *   - allowlist-а нет. Эффект, который обязан исполняться ПОСЛЕ коммита, живёт
  *     в фасаде (`heavy-write.ts`) вне графа композиций, а не внутри достижимой
  *     функции с исключением из правила;
@@ -66,9 +69,10 @@
  * исходник»: `resolveRelativeModule`, `parseModule`, `collectModuleEffectSites`,
  * `reachableWritePath`, `guardViolations`. Фикстуры — таблицей: позитивы
  * (эффект без отката, в том числе через пространство `fs`, в вызванной функции
- * и за относительным импортом), негативы (эффект с откатом, эффект вне пути
- * записи) и записанные границы; у каждой линии по данным (`WRITE_PATH_ROOTS`,
- * `FS_CREATION_CALLS`, `KNOWN_EFFECT_SITES`, таблица фикстур) — проверка
+ * и за относительным импортом, в том числе под алиасом `as`), негативы
+ * (эффект с откатом, эффект вне пути записи) и записанные границы; у каждой
+ * линии по данным (`WRITE_PATH_ROOTS`, `FS_CREATION_CALLS`,
+ * `KNOWN_EFFECT_SITES`, таблица фикстур) — проверка
  * «линия пуста — красный», а у `resolveRelativeModule` — таблица разрешения
  * `.js`-спецификатора, расширения и нормализации пути. Вакуумный гейт
  * известного сайта держит и достижимость: сайт обязан быть в графе.
@@ -724,6 +728,46 @@ const FIXTURE_CASES: readonly GuardFixtureCase[] = [
     ),
   },
   {
+    name: 'эффект за относительным импортом с алиасом без отката',
+    expected: 'red',
+    expectIncludes: ['domain/file-effect.ts:', 'saveArchive'],
+    input: fixtureInput(
+      [
+        'import { saveArchive as saveArchiveAlias } from "./file-effect.js";',
+        'export function composeThoughtsWrite(ndb: NetworkDb) {',
+        '  return saveArchiveAlias(ndb);',
+        '}',
+      ],
+      {
+        'domain/file-effect.ts': [
+          'export function saveArchive(ndb: NetworkDb) {',
+          '  writeFileSync("/tmp/a", "a");',
+          '}',
+        ],
+      },
+    ),
+  },
+  {
+    name: 'эффект за относительным импортом с алиасом и откатом',
+    expected: 'clean',
+    input: fixtureInput(
+      [
+        'import { saveArchive as saveArchiveAlias } from "./file-effect.js";',
+        'export function composeThoughtsWrite(ndb: NetworkDb) {',
+        '  return saveArchiveAlias(ndb);',
+        '}',
+      ],
+      {
+        'domain/file-effect.ts': [
+          'export function saveArchive(ndb: NetworkDb) {',
+          '  writeFileSync("/tmp/a", "a");',
+          '  registerWriteRollback(ndb, () => rmSync("/tmp/a"));',
+          '}',
+        ],
+      },
+    ),
+  },
+  {
     name: 'эффект через пространство fs без отката',
     expected: 'red',
     expectIncludes: ['fs.writeFileSync'],
@@ -888,6 +932,8 @@ const FIXTURE_CASE_BASELINE: readonly string[] = [
   'эффект в вызванной функции с откатом',
   'эффект за относительным импортом без отката',
   'эффект за относительным импортом с откатом',
+  'эффект за относительным импортом с алиасом без отката',
+  'эффект за относительным импортом с алиасом и откатом',
   'эффект через пространство fs без отката',
   'эффект через default-импорт fs без отката',
   'эффект вне верхнеуровневой функции в модуле пути записи',
