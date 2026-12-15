@@ -29,6 +29,13 @@ export interface StdioMcpOptions {
   dataDir: string;
   /** Full API key (`ETN_API_KEY` or `--api-key`); `null` aborts. */
   apiKey: string | null;
+  /**
+   * Публичный адрес сервера (`ETN_PUBLIC_BASE_URL`, задача df30be9e): тот же
+   * `config.publicBaseUrl`, что читает `resolvePublicBaseUrl`. Не задан —
+   * `attachments.download`/`attachments.upload` отвечают `INTERNAL` и в stdio
+   * (сценарий `d5993dac`).
+   */
+  publicBaseUrl?: string;
   /** Optional logger (defaults to a pino instance writing to **stderr**). */
   logger?: Logger;
 }
@@ -70,6 +77,7 @@ export async function runStdioMcp(opts: StdioMcpOptions): Promise<void> {
       auth,
       logger: log,
       networkService: new NetworkServiceImpl(systemDb, opts.dataDir, log),
+      ...(opts.publicBaseUrl === undefined ? {} : { publicBaseUrl: opts.publicBaseUrl }),
     };
     const mcp = createMcpServer(deps);
     const transport = new StdioServerTransport();

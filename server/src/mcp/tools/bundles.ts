@@ -209,36 +209,38 @@ export function registerBundleTools(mcp: McpServer, rt: McpRuntime): void {
       description:
         'Writes 1–' +
         MCP_MAX_THOUGHTS_PER_WRITE +
-        ' related units of knowledge in one transaction: thoughts, permanent and chronological ' +
-        'comments, properties, attachments. `thought_id` XOR `thought`: a new thought goes ' +
+        ' related units in one transaction: thoughts, comments (permanent/chronological), ' +
+        'properties, attachments. `thought_id` XOR `thought`: a new thought goes ' +
         'in the `thought` block; the local `ref` lives at the `thoughts[]` item level, next to ' +
         '`thought`: `{ "ref": "a", "thought": { "title": "…" } }`; `ref` INSIDE `thought` — ' +
         '`VALIDATION_ERROR`; ' +
-        '`title`/`synonyms`/`type`/`type_id` — INSIDE `thought`; on an existing thought they are set at ' +
-        'item level (together with `thought` — `VALIDATION_ERROR`; `synonyms` REPLACE the set, ' +
-        'item-level `active` — in both cases). Links are set by properties: fill the suitable ' +
-        'property of the thought — the mirror property on the other thought fills automatically; ' +
-        'a structural parent is the network parent property (its key is the name visible on the card; ' +
-        'several parents — an array). `on_duplicate`: ' +
-        '`fail`/`reuse`/`update`. `properties` accepts ANY property from the catalogue, not only ' +
-        'one bound to the type: the value is created as out-of-type (`outside_type: true` on read). ' +
-        'For a link property `properties` is ADD: targets are added to the live set, standing edges ' +
-        'and their comments stay; an empty array is a no-op. To add one target without reading the ' +
-        'set, use `etn.properties.add` (idempotent). Removal/replacement are explicit blocks: ' +
-        '`properties_remove` (key → target ids) and `properties_replace` (key → value; `[]` clears). ' +
-        'A target in both `properties` and `properties_remove` of one key is `VALIDATION_ERROR` ' +
-        '(`details.target_id`); the two explicit blocks of one key are exclusive; `properties` with ' +
+        '`title`/`synonyms`/`type`/`type_id` — INSIDE `thought`; on an existing thought they are item-level ' +
+        '(with `thought` — `VALIDATION_ERROR`; `synonyms` REPLACE the set, ' +
+        'item-level `active` — in both cases). Links are set by properties: the mirror property on ' +
+        'the other thought fills automatically; a structural parent is the network parent property ' +
+        '(its key is the card name; several — an array). `on_duplicate`: ' +
+        '`fail`/`reuse`/`update`. `properties` takes ANY registry property, bound or not ' +
+        '(`outside_type: true` on read). ' +
+        'For a link property `properties` is ADD: targets are added, standing edges ' +
+        'and their comments stay; an empty array is a no-op; for one target use ' +
+        '`etn.properties.add` (idempotent). Removal/replacement are explicit blocks: ' +
+        '`properties_remove` (key → target ids) and `properties_replace` (key → value; `[]` clears); ' +
+        'the two blocks of one key are exclusive; `properties` with ' +
         '`properties_replace` adds those targets and replaces the rest. A `properties_replace` target ' +
-        'whose edge is in the basket is rejected with `reason: target-in-basket` (replace does not ' +
-        'restore; ADD does, reporting `restored: true`). The echo carries `targets`, `added[]` ' +
-        '(`{ target_id, link_id, comment_id, created, restored }`) and `removed[]` ' +
-        '(`{ target_id, link_id, action }`); `link.created` on `created || restored`. ' +
-        'The `config.options` list is a recommendation, not a restriction: a value outside the list ' +
-        'is accepted. ' +
-        'For a link property the key is the property name ' +
-        'shown on the card. A symmetric property needs no side — a live mirror edge is a no-op; ' +
-        'a name collision of different properties is a `VALIDATION_ERROR` with ' +
-        '`details.field: "side"`. ' +
+        'in the basket is rejected with `reason: target-in-basket` (replace never ' +
+        'restores; ADD does — `restored: true`). The echo carries `targets`, `added[]` ' +
+        '(`target_id`, `link_id`, `comment_id`, `created`, `restored`) and `removed[]` ' +
+        '(`target_id`, `link_id`, `action`); `link.created` on `created || restored`. ' +
+        '`config.options` is a recommendation: an out-of-list value is accepted. ' +
+        'The card name is the link property key; a symmetric property needs no side — a live mirror ' +
+        'edge is a no-op; a name collision — `VALIDATION_ERROR` (`details.field: "side"`). ' +
+        'Attachments: a server copy (`mime_type`+`data_base64`, inline cap 512 KiB, or a file ' +
+        'inside the network attachment directory) is hashed and deduped; `file_path` is a ' +
+        'server-machine path — not copied, hashed or deduped; larger files go by the ready ' +
+        'command of `etn.ops { action: "attachments.upload" }`; an external `file_path` needs ' +
+        '`ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` (off by default; only a local desktop install ' +
+        'enables it) — without it the add is refused and the content routes answer ' +
+        '`not_server_stored`. ' +
         'WARNING: item-level `title` RENAMES the thought; ' +
         'an entry title is `chronicle[].title`. ' +
         'One write budget and one `audit_log` row per call; ' +

@@ -193,6 +193,20 @@ const READ_ONLY_OPS_ACTIONS: Readonly<Record<string, ReadOnlyCoverage>> = {
   'attachments.usage': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/usage' },
   },
+  // 0.17.2 (задача df30be9e): список вложений владельца, текст страницами и
+  // готовая команда скачивания — чтения; REST отдаёт те же данные.
+  'attachments.list': {
+    exception:
+      'REST-аналоги — GET /networks/{networkId}/{thoughts|links|publications}/{id}/attachments; ' +
+      'они регистрируются шаблонной строкой `${pathBase}/attachments` (registerOwnerRoutes), ' +
+      'поэтому таблица литеральных маршрутов их не видит — читающего POST-двойника нет',
+  },
+  'attachments.read': {
+    rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/content' },
+  },
+  'attachments.download': {
+    rest: { method: 'GET', path: '/api/v1/networks/:networkId/attachments/:id/raw' },
+  },
   'layers.diff': {
     rest: { method: 'GET', path: '/api/v1/networks/:networkId/layers/:layerId/diff' },
   },

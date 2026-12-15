@@ -840,7 +840,13 @@ export async function main(opts: MainOptions = {}): Promise<number> {
         idleEvictionMs: config.writePool.idleEvictionMs,
       });
       // Logger is built inside runStdioMcp (stderr-bound) to keep stdout clean.
-      await runStdioMcp({ dataDir: config.dataDir, apiKey: boot.apiKey });
+      // Публичный адрес — та же настройка, что у HTTP-транспорта (задача
+      // df30be9e): без неё команды обмена файлами отвечают `INTERNAL`.
+      await runStdioMcp({
+        dataDir: config.dataDir,
+        apiKey: boot.apiKey,
+        ...(config.publicBaseUrl === undefined ? {} : { publicBaseUrl: config.publicBaseUrl }),
+      });
       return 0;
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));

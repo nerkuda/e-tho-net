@@ -2205,6 +2205,77 @@ export const AttachmentsUsage = defineContract(
 // автоматически, когда снят последний живой владелец во всех слоях. Снятие
 // ОДНОГО владения — `etn.attachments.removeOwner`.
 
+/**
+ * MCP `etn.attachments.list` (0.17.2, задача df30be9e): вложения объекта
+ * (мысль/связь/публикация) с метаданными и БЕЗ серверного `file_path`;
+ * `downloadable` истинно только при серверной копии в каталоге вложений сети.
+ * Паритет REST `GET …/{owner}/{id}/attachments`, но проекция уже.
+ */
+export const AttachmentsList = defineContract(
+  'etn.attachments.list',
+  z.object({
+    network_id: NetworkId,
+    owner_type: z.enum(ATTACHMENT_OWNER_TYPES),
+    owner_id: z.string().min(1),
+  }),
+  {},
+);
+
+/**
+ * MCP `etn.attachments.read` (0.17.2, задача df30be9e): текст вложения
+ * страницами — знак страницы = кодовая точка Unicode, страница ≤ 10 000
+ * знаков (потолок держит контракт и обработчик). Читается только серверная
+ * копия; нетекстовое вложение и внешний путь — `text: null` и подсказка.
+ */
+export const ATTACHMENT_TEXT_PAGE_MAX = 10_000;
+
+export const AttachmentsRead = defineContract(
+  'etn.attachments.read',
+  z.object({
+    network_id: NetworkId,
+    attachment_id: z.string().min(1),
+    offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).max(ATTACHMENT_TEXT_PAGE_MAX).optional(),
+  }),
+  {},
+);
+
+/**
+ * MCP `etn.attachments.download` (0.17.2, задача df30be9e): выпуск токена
+ * действия через ядро и готовая POSIX-shell команда `curl`. `file_name` —
+ * только базовое имя (каталоги срезаются), управляющие символы запрещены:
+ * команда обязана оставаться одной строкой.
+ */
+export const AttachmentsDownload = defineContract(
+  'etn.attachments.download',
+  z.object({
+    network_id: NetworkId,
+    attachment_id: z.string().min(1),
+    file_name: z.string().min(1).optional(),
+  }),
+  {},
+);
+
+/**
+ * MCP `etn.attachments.upload` (0.17.2, задача df30be9e): команда
+ * multipart-загрузки. `local_file` — путь на машине АГЕНТА, сервер его не
+ * читает, а только подставляет в команду (без него — `<LOCAL_FILE>`);
+ * `title`/`description` уходят `--form-string`, `mime_type` — `;type=`.
+ */
+export const AttachmentsUpload = defineContract(
+  'etn.attachments.upload',
+  z.object({
+    network_id: NetworkId,
+    owner_type: z.enum(ATTACHMENT_OWNER_TYPES),
+    owner_id: z.string().min(1),
+    local_file: z.string().min(1).optional(),
+    title: z.string().optional(),
+    description: z.string().optional(),
+    mime_type: z.string().min(1).optional(),
+  }),
+  {},
+);
+
 // ===========================================================================
 // Область: сети (tools/networks.ts)
 // ===========================================================================

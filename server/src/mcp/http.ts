@@ -33,7 +33,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
+import { ATTACHMENT_TOKEN_DEFAULTS } from '@etn/shared';
+
 import { DEFAULT_MCP_SESSION_IDLE_TTL_MS } from '../config.js';
+import {
+  ACTION_TOKEN_WRONG_SURFACE_MESSAGE,
+  ACTION_TOKEN_WRONG_SURFACE_REASON,
+} from '../auth/auth-middleware.js';
 import { isPayloadTooLargeError, sendNormalisedError } from '../http/errors.js';
 import { createMcpServer } from './index.js';
 import type { McpAuthContext, McpBaseDeps } from './types.js';
@@ -86,7 +92,19 @@ interface McpSession {
  * and must be handed to `transport.handleRequest`.
  */
 export type McpHttpOutcome =
-  | { kind: 'reject'; status: number; code: string; message: string }
+  | {
+      kind: 'reject';
+      status: number;
+      code: string;
+      message: string;
+      /**
+       * Машиночитаемые подробности канонического конверта (`details.reason`
+       * и т.п.). Появились для токена действия `etn_at_` (задача df30be9e):
+       * `/mcp` не проходит общий `authPreHandler`, поэтому причину
+       * `wrong_action` ставит эта точка — текстом и константой оттуда же.
+       */
+      details?: Record<string, unknown>;
+    }
   | { kind: 'handle'; session: McpSession };
 
 /** StreamableHTTP endpoint for the MCP facade. */
@@ -200,6 +218,19 @@ export function createMcpHttpEndpoint(
   async function prepareRequest(req: IncomingMessage, body: unknown): Promise<McpHttpOutcome> {
     sweep();
     const token = bearerToken(req);
+    // Токен обмена файлами (`etn_at_…`) — не ключ API и на `/mcp` не
+    // принимается: общий `authPreHandler` сюда не доходит, поэтому причина
+    // `wrong_action` и подсказка запросить новую команду ставятся здесь теми
+    // же константами (задача df30be9e, шов с ядром 0ba37e4d).
+    if (token !== null && token.startsWith(ATTACHMENT_TOKEN_DEFAULTS.PREFIX)) {
+      return {
+        kind: 'reject',
+        status: 401,
+        code: 'UNAUTHORIZED',
+        message: ACTION_TOKEN_WRONG_SURFACE_MESSAGE,
+        details: { reason: ACTION_TOKEN_WRONG_SURFACE_REASON },
+      };
+    }
     const headerSessionId = req.headers['mcp-session-id'];
     const sessionId =
       typeof headerSessionId === 'string' && headerSessionId !== '' ? headerSessionId : null;
@@ -306,9 +337,13 @@ export function createMcpHttpEndpoint(
         ): Promise<void> => {
           const outcome = await prepareRequest(req.raw, body);
           if (outcome.kind === 'reject') {
-            reply
-              .code(outcome.status)
-              .send({ error: { code: outcome.code, message: outcome.message } });
+            reply.code(outcome.status).send({
+              error: {
+                code: outcome.code,
+                message: outcome.message,
+                ...(outcome.details === undefined ? {} : { details: outcome.details }),
+              },
+            });
             return;
           }
           reply.hijack();
@@ -349,11 +384,19 @@ export function createMcpHttpEndpoint(
 }
 
 /** Send a canonical JSON error through a raw node response. */
-function sendNodeError(res: ServerResponse, status: number, code: string, message: string): void {
+function sendNodeError(
+  res: ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+  details?: Record<string, unknown>,
+): void {
   if (!res.headersSent) {
     res.writeHead(status, { 'content-type': 'application/json' });
   }
-  res.end(JSON.stringify({ error: { code, message } }));
+  res.end(
+    JSON.stringify({ error: { code, message, ...(details === undefined ? {} : { details }) } }),
+  );
 }
 
 /** Read a JSON POST body with a size cap; `undefined` for non-POST. */
@@ -403,7 +446,7 @@ export async function handleMcpNodeRequest(
   }
   const outcome = await endpoint.prepareRequest(req, body);
   if (outcome.kind === 'reject') {
-    sendNodeError(res, outcome.status, outcome.code, outcome.message);
+    sendNodeError(res, outcome.status, outcome.code, outcome.message, outcome.details);
     return;
   }
   await endpoint.handleSession(outcome.session, req, res, body);

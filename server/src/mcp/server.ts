@@ -49,7 +49,15 @@ const MCP_INSTRUCTIONS =
   'ETN graph-of-thoughts MCP server. The agent acts as the user whose API key ' +
   'authenticated the session and can only touch networks that user belongs to. ' +
   'Before creating a thought, always call etn.thoughts.find_duplicates. ' +
-  'Mutating tools emit real-time events to all network participants.';
+  'Mutating tools emit real-time events to all network participants. ' +
+  'File attachments have two kinds. A server copy (data_base64, or a file already inside ' +
+  'the network attachment directory) is stored, hashed and deduplicated; file_path points ' +
+  'at a file on the SERVER machine and is never copied, hashed or deduplicated. Inline ' +
+  'file data is capped at 512 KiB — larger files travel by the ready command of ' +
+  'etn.ops { action: "attachments.upload" }; no response carries file bytes. External ' +
+  'paths need ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS (off by default; only a local desktop ' +
+  'installation enables it) — without it the content routes answer not_server_stored, and ' +
+  'reading or writing such a path must not be promised.';
 
 /**
  * Wrap every registered tool callback so that each call lands in the aggregate

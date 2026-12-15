@@ -228,6 +228,12 @@ export interface McpClientOptions {
    * `createServer` для `/mcp`; тест подставляет состояние напрямую.
    */
   maintenance?: () => MaintenanceState;
+  /**
+   * Публичный адрес сервера (`ETN_PUBLIC_BASE_URL`, задача df30be9e): в проде
+   * его даёт `config.publicBaseUrl` (HTTP-эндпоинт и stdio). Не задан —
+   * `attachments.download`/`attachments.upload` отвечают `INTERNAL`.
+   */
+  publicBaseUrl?: string;
 }
 
 /**
@@ -251,6 +257,7 @@ export async function connectMcpClient(
     logger: createLogger('silent'),
     networkService: new NetworkServiceImpl(ctx.sys, ctx.dataDir, createLogger('silent')),
     ...(options.maintenance === undefined ? {} : { maintenance: options.maintenance }),
+    ...(options.publicBaseUrl === undefined ? {} : { publicBaseUrl: options.publicBaseUrl }),
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'etn-test-client', version: '0.0.1' });

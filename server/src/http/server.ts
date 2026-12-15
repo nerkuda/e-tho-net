@@ -578,6 +578,10 @@ export async function createServer(deps: ServerDeps): Promise<FastifyInstance> {
         // Диспетчер MCP проверяет обслуживание сам (требование f84db18e):
         // `/mcp` не перехватывается общим REST-503.
         maintenance: () => maintenance.getState(),
+        // Публичный адрес готовых команд обмена файлами (задача df30be9e):
+        // единственный источник — `ETN_PUBLIC_BASE_URL`; из запроса адрес не
+        // берётся (сценарий `d5993dac`).
+        publicBaseUrl: config.publicBaseUrl,
       },
       { sessionIdleTtlMs: config.mcp.sessionIdleTtlMs },
     );

@@ -843,7 +843,11 @@ describe('Progressive disclosure (940a499d, ADR b2eebf8b)', { skip: !nativeAvail
         // перечень — `description` (333 Б JSON), пустая strict-схема (114 Б) и
         // служебные поля инструмента (имя, заголовок, аннотация). Замер:
         // `tools/list` 53 458 → 54 064 Б (+606), D+I 48 846 → 49 293 Б (+447).
-        // Планки НЕ менялись (54 500 / 50 000; запас 436 / 707 Б).
+        // 0.17.2 (коммит 112c311e): правка текстов описаний — факт `tools/list`
+        // 54 296 Б, D+I 49 525 Б (запас 204 / 475 Б).
+        // 0.17.2 (задача df30be9e): тексты обмена вложениями — факт
+        // `tools/list` 54 377 Б, D+I 49 606 Б (запас 123 / 394 Б).
+        // Планки НЕ менялись (54 500 / 50 000).
         assert.ok(
           descriptionsPlusInputSchema <= 50_000,
           `descriptions+inputSchema is ${descriptionsPlusInputSchema} bytes — over the ADR b2eebf8b budget of 50000`,

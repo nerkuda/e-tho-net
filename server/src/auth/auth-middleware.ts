@@ -26,6 +26,23 @@ import { AuthRateLimiter, bucketKey, type RateLimitResult } from './rate-limiter
 /** Signature of a Fastify preHandler hook. */
 export type AuthPreHandlerFn = (req: FastifyRequest, reply: FastifyReply) => Promise<void> | void;
 
+/**
+ * Текст отказа для токена действия (`etn_at_…`), предъявленного вне двух
+ * маршрутов обмена файлами (задача 0ba37e4d; ревизия 2026-12-15). Один
+ * источник для общего `authPreHandler` и для MCP-эндпоинта `/mcp`
+ * (задача df30be9e): токен действия — не ключ API, и агент обязан узнать
+ * причину и следующий шаг, а не «Invalid API key».
+ */
+export const ACTION_TOKEN_WRONG_SURFACE_MESSAGE =
+  'The attachment action token is accepted only on the attachment file exchange routes. ' +
+  'Request a new command from MCP (etn.ops attachments.download / attachments.upload).';
+
+/**
+ * Причина отказа `etn_at_` вне маршрутов обмена файлами (`details.reason`):
+ * та же матрица токена, что у `401` на остальных маршрутах.
+ */
+export const ACTION_TOKEN_WRONG_SURFACE_REASON = 'wrong_action' as const;
+
 declare module 'fastify' {
   interface FastifyInstance {
     /** Shared auth preHandler built in {@link createAuthPreHandler}. */
@@ -141,9 +158,8 @@ export function createAuthPreHandler(
         ),
         actionToken
           ? {
-              message:
-                'The attachment action token is accepted only on the attachment file exchange routes. Request a new command from MCP (etn.ops attachments.download / attachments.upload).',
-              reason: 'wrong_action',
+              message: ACTION_TOKEN_WRONG_SURFACE_MESSAGE,
+              reason: ACTION_TOKEN_WRONG_SURFACE_REASON,
             }
           : undefined,
       );

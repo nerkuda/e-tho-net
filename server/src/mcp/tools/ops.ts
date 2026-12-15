@@ -20,25 +20,31 @@
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 
 import { BASE_LAYER_ID, EtnError, MCP_TOOL_ANNOTATIONS, TRAVERSAL_DEFAULTS, parseLinkTypeFilterValue, validateTypeRoles } from '@etn/shared';
-import type { ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, MutationWarning, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
+import type { Attachment, ExportFormat, LayerMergeReport, LinkType, McpChangeEntry, McpMutationResult, MutationWarning, Network, NetworkProperty, OntologyDeleteParams, OntologyDeleteResult, ThoughtType } from '@etn/shared';
 
 import { closeNetworkDb, openNetworkDb } from '../../db/network-db.js';
+import type { NetworkDb } from '../../db/network-db.js';
 import { BRANCHABLE_TABLES } from '../../db/layer-chain.js';
 import type { BranchableTable } from '../../db/layer-write.js';
-import { mcpValidationError, Ops, Guide } from '../../contracts.js';
+import { mcpValidationError, Ops, Guide, ATTACHMENT_TEXT_PAGE_MAX } from '../../contracts.js';
 import type { OperationContract } from '../../contracts.js';
 import {
   ActivityRollup,
   ActivityTruncate,
   AttachmentsAdd,
   AttachmentsCopy,
+  AttachmentsDownload,
+  AttachmentsList,
+  AttachmentsRead,
   AttachmentsRemoveOwner,
   AttachmentsSearch,
   AttachmentsUpdate,
+  AttachmentsUpload,
   AttachmentsUsage,
   ChangesList,
   CommentsDelete,
@@ -92,12 +98,19 @@ import {
   AttachmentFileCopier,
   copyAttachment,
   createAttachmentFromInputResult,
+  getAttachment,
+  getAttachmentContent,
+  isServerStoredAttachmentPath,
+  listAttachments,
   listAttachmentUsage,
   parseAttachmentSearchQuery,
   removeOwner,
+  resolveServerStoredAttachmentPath,
   searchAttachments,
   updateAttachment,
 } from '../../domain/attachment-service.js';
+import { issueAttachmentToken } from '../../domain/attachment-token-service.js';
+import { resolvePublicBaseUrl } from '../../config.js';
 import { rollupActivity, truncateActivity } from '../../domain/activity-service.js';
 import {
   createLayer,
@@ -217,6 +230,121 @@ interface LinkInvertItem {
   version: number;
   action: 'repointed';
 }
+
+// ---------------------------------------------------------------------------
+// Обмен файлами вложений: команды и экранирование (0.17.2, задача df30be9e)
+// ---------------------------------------------------------------------------
+
+/**
+ * Управляющие символы, запрещённые в полях готовой команды (0.17.2, задача
+ * df30be9e): команда — ОДНА строка POSIX-shell, поэтому переводы строк и
+ * прочие непечатаемые знаки в `file_name`/`local_file`/`title`/`description`
+ * отвергаются `VALIDATION_ERROR` до сборки, а не ломают shell.
+ */
+// eslint-disable-next-line no-control-regex -- проверка ввода: эти символы и есть предмет отказа
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Отказ на управляющий символ в поле команды. */
+function assertNoControlChars(field: string, value: string): void {
+  if (CONTROL_CHARS.test(value)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      `${field} must not contain control characters (newlines and other non-printing characters): the command is one POSIX-shell line.`,
+      { field },
+    );
+  }
+}
+
+/**
+ * Одинарные кавычки POSIX: `'` → `'\''` (закрыть, экранировать, открыть
+ * снова). Внутри одинарных кавычек shell не делает ни подстановок, ни
+ * раскрытия `$`/обратных кавычек — команда самодостаточна.
+ */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Строгий MIME-токен RFC 9110 (`type/subtype`, только tchar): параметры
+ * (`;charset=…`, `;headers=@…`), кавычки, обратные слэши, пробелы и
+ * управляющие символы отвергаются до сборки команды (0.17.2, задача
+ * df30be9e; сценарий инъекции — `c794dcca`).
+ */
+const MIME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\/[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/** Отказ на MIME-тип, который не является строгим токеном. */
+function assertStrictMimeType(value: string): void {
+  if (!MIME_TOKEN.test(value)) {
+    throw new EtnError(
+      'VALIDATION_ERROR',
+      'mime_type must be a strict RFC MIME token "type/subtype" without parameters: semicolons, quotes, backslashes, spaces and control characters are rejected.',
+      { field: 'mime_type', value },
+    );
+  }
+}
+
+/** Базовое имя без каталогов — и для POSIX-, и для Windows-разделителей. */
+function basenameAny(filePath: string): string {
+  const parts = filePath.split(/[\\/]+/).filter((part) => part !== '');
+  return parts.length === 0 ? '' : parts[parts.length - 1]!;
+}
+
+/** Вид владельца → сегмент REST-маршрута загрузки. */
+const OWNER_PATH_SEGMENT = {
+  thought: 'thoughts',
+  link: 'links',
+  publication: 'publications',
+} as const;
+
+/**
+ * Метаданные вложения для MCP (0.17.2, задача df30be9e): серверный
+ * `file_path` в ответе НЕ появляется ни на одном уровне (`attachments.list` и
+ * `attachments.search`), `downloadable` — истина только при серверной копии
+ * внутри каталога вложений сети.
+ */
+interface McpAttachmentMetadata {
+  id: string;
+  kind: Attachment['kind'];
+  url: string | null;
+  title: string | null;
+  description: string | null;
+  mime_type: string | null;
+  file_size: number | null;
+  downloadable: boolean;
+}
+
+function projectAttachmentForMcp(ndb: NetworkDb, attachment: Attachment): McpAttachmentMetadata {
+  const downloadable =
+    attachment.kind === 'file' &&
+    attachment.file_path !== null &&
+    isServerStoredAttachmentPath(ndb, attachment.file_path);
+  return {
+    id: attachment.id,
+    kind: attachment.kind,
+    url: attachment.url,
+    title: attachment.title,
+    description: attachment.description,
+    mime_type: attachment.mime_type,
+    file_size: attachment.file_size,
+    downloadable,
+  };
+}
+
+/** Подсказка к готовой команде скачивания (одна строка POSIX-shell). */
+const DOWNLOAD_HINT =
+  'Run the command in a POSIX shell (Git Bash or WSL): cmd.exe and PowerShell are not supported. ' +
+  'The token is short-lived (10 minutes, 3 downloads); when the command is refused, request a new one with ' +
+  '`etn.ops { action: "attachments.download" }`. The command needs no environment variables and contains no API key.';
+
+/** Подсказка к готовой команде загрузки. */
+const UPLOAD_HINT =
+  'Run the command in a POSIX shell (Git Bash or WSL): cmd.exe and PowerShell are not supported. ' +
+  'The upload token is single-use (10 minutes); a repeat answers with `401 token_exhausted` — request a new command with ' +
+  '`etn.ops { action: "attachments.upload" }`. The server never reads `local_file`: the file goes from your machine in the request body.';
+
+/** Подсказка, когда команда ждёт локальный путь агента. */
+const LOCAL_FILE_PLACEHOLDER_HINT =
+  'Replace <LOCAL_FILE> in the command with the path to your file on this machine.';
 
 const HANDLERS: Record<string, OpHandler> = {
   // ---- locks ---------------------------------------------------------------
@@ -410,6 +538,208 @@ const HANDLERS: Record<string, OpHandler> = {
       return { id: attachment.id, version: 0, request_id: String(extra.requestId) } satisfies McpMutationResult;
     });
   },
+  // Обмен файлами (0.17.2, задача df30be9e): метаданные, текст страницами и
+  // готовые POSIX-shell команды. Токен и адрес — из ядра: MCP не строит URL
+  // сам и не дублирует проверки выпуска (read-only ключ, владелец, копия).
+  'attachments.list': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsList.schema>;
+    return runTool(() => {
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const items = listAttachments(ndb, a.owner_type, a.owner_id);
+      return {
+        data: items.map((item) => projectAttachmentForMcp(ndb, item)),
+        meta: { total: items.length },
+      };
+    });
+  },
+  'attachments.read': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsRead.schema>;
+    const offset = a.offset ?? 0;
+    const limit = a.limit ?? ATTACHMENT_TEXT_PAGE_MAX;
+    return runTool(() => {
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const attachment = getAttachment(ndb, a.attachment_id);
+      if (attachment === null) {
+        throw new EtnError('NOT_FOUND', 'the attachment was not found', {
+          entity: 'attachment',
+          id: a.attachment_id,
+        });
+      }
+      const base = {
+        attachment_id: attachment.id,
+        mime_type: attachment.mime_type,
+        offset,
+        limit,
+      };
+      // Читается только серверная копия (ревизия 12.12.2026): внешний путь
+      // при включённом флаге `ETN_ALLOW_EXTERNAL_ATTACHMENT_PATHS` тоже даёт
+      // `text: null` — MCP не открывает файлы вне каталога вложений сети.
+      const serverCopy =
+        attachment.kind === 'file' &&
+        attachment.file_path !== null &&
+        isServerStoredAttachmentPath(ndb, attachment.file_path);
+      if (!serverCopy) {
+        return {
+          ...base,
+          text: null,
+          truncated: false,
+          source_truncated: false,
+          next_offset: null,
+          hint:
+            attachment.kind === 'url'
+              ? 'This attachment is a URL, not a server file: open `url`; there is nothing to read or download.'
+              : 'The server stores no copy of this file (the path points outside the network attachment directory): its text is not available and `etn.ops { action: "attachments.download" }` will refuse. Ask the attachment owner to upload the content again.',
+        };
+      }
+      const content = getAttachmentContent(ndb, attachment.id);
+      if (content.text === null) {
+        return {
+          ...base,
+          text: null,
+          truncated: false,
+          source_truncated: content.truncated,
+          next_offset: null,
+          hint:
+            'This file is not text: download it with `etn.ops { action: "attachments.download" }`.',
+        };
+      }
+      // Страница меряется КОДОВЫМИ ТОЧКАМИ Unicode (`Array.from`), а не
+      // единицами UTF-16: 10 000 эмодзи доходят целиком.
+      const codePoints = Array.from(content.text);
+      const page = codePoints.slice(offset, offset + limit);
+      const nextOffset = offset + page.length < codePoints.length ? offset + page.length : null;
+      return {
+        ...base,
+        text: page.join(''),
+        truncated: nextOffset !== null,
+        source_truncated: content.truncated,
+        next_offset: nextOffset,
+      };
+    });
+  },
+  'attachments.download': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsDownload.schema>;
+    return runTool(() => {
+      if (a.file_name !== undefined) assertNoControlChars('file_name', a.file_name);
+      // Адрес — только из настройки (требование 63e54320): без неё ядро даёт
+      // `INTERNAL` с `details.setting`, MCP передаёт текст как есть.
+      const baseUrl = resolvePublicBaseUrl({ config: { publicBaseUrl: rt.deps.publicBaseUrl } });
+      const ndb = openMemberNetwork(rt, a.network_id);
+      const attachment = getAttachment(ndb, a.attachment_id);
+      if (attachment === null) {
+        throw new EtnError('NOT_FOUND', 'the attachment was not found', {
+          entity: 'attachment',
+          id: a.attachment_id,
+        });
+      }
+      const storedPath =
+        attachment.kind === 'file' && attachment.file_path !== null
+          ? resolveServerStoredAttachmentPath(ndb, attachment.file_path)
+          : null;
+      const requestedName = a.file_name === undefined ? null : basenameAny(a.file_name);
+      if (requestedName !== null && (requestedName === '' || requestedName === '.' || requestedName === '..')) {
+        throw new EtnError(
+          'VALIDATION_ERROR',
+          'file_name must contain a base name, not a directory.',
+          { field: 'file_name' },
+        );
+      }
+      const fileName =
+        requestedName ?? (storedPath === null ? `attachment-${attachment.id}` : path.basename(storedPath));
+      const layer = resolveRuntimeLayer(rt, a.network_id);
+      // Предусловия (вложение видно в слое ключа, вид `file`, серверная копия,
+      // read-only ключ, лимит 50 токенов) проверяет ЯДРО; отказы пробрасываются
+      // как есть (FORBIDDEN/read_only_key, NOT_FOUND/no_file, RATE_LIMITED).
+      const issued = issueAttachmentToken(
+        { systemDb: rt.deps.systemDb, dataDir: rt.deps.dataDir, logger: rt.deps.logger },
+        {
+          action: 'download',
+          networkId: a.network_id,
+          userId: rt.deps.auth.userId,
+          keyId: rt.deps.auth.keyId,
+          layerId: layer.id,
+          attachmentId: a.attachment_id,
+        },
+      );
+      const url = `${baseUrl}/api/v1/networks/${a.network_id}/attachments/${a.attachment_id}/raw`;
+      const size =
+        attachment.file_size ?? (storedPath === null ? null : statSync(storedPath).size);
+      // Точная форма команды карточки: токен в `Authorization`, файл — `-o`.
+      const command =
+        `curl -sS --fail -H ${shellQuote(`Authorization: Bearer ${issued.token}`)} ` +
+        `-o ${shellQuote(fileName)} ${shellQuote(url)}`;
+      return {
+        command,
+        method: 'GET' as const,
+        url,
+        headers: { Authorization: `Bearer ${issued.token}` },
+        expires_at: issued.expiresAt,
+        uses_left: issued.usesLeft,
+        file: { name: fileName, mime_type: attachment.mime_type, size },
+        hint: DOWNLOAD_HINT,
+      };
+    });
+  },
+  'attachments.upload': (rt, p) => {
+    const a = p as unknown as z.infer<typeof AttachmentsUpload.schema>;
+    return runTool(() => {
+      // Ввод проверяется ДО выпуска токена и сборки команды: инъекция в
+      // `mime_type` и управляющие символы отказ получают здесь (сценарий
+      // `c794dcca`), токен не тратится.
+      if (a.mime_type !== undefined) assertStrictMimeType(a.mime_type);
+      if (a.local_file !== undefined) assertNoControlChars('local_file', a.local_file);
+      if (a.title !== undefined) assertNoControlChars('title', a.title);
+      if (a.description !== undefined) assertNoControlChars('description', a.description);
+      const baseUrl = resolvePublicBaseUrl({ config: { publicBaseUrl: rt.deps.publicBaseUrl } });
+      const layer = resolveRuntimeLayer(rt, a.network_id);
+      // Read-only ключ отвергает ЯДРО (`FORBIDDEN`, `details.reason =
+      // read_only_key`), поэтому `requireWritable` здесь не вызывается: иначе
+      // отказ потерял бы причину.
+      const issued = issueAttachmentToken(
+        { systemDb: rt.deps.systemDb, dataDir: rt.deps.dataDir, logger: rt.deps.logger },
+        {
+          action: 'upload',
+          networkId: a.network_id,
+          userId: rt.deps.auth.userId,
+          keyId: rt.deps.auth.keyId,
+          layerId: layer.id,
+          ownerType: a.owner_type,
+          ownerId: a.owner_id,
+        },
+      );
+      const url =
+        `${baseUrl}/api/v1/networks/${a.network_id}/${OWNER_PATH_SEGMENT[a.owner_type]}/` +
+        `${a.owner_id}/attachments`;
+      // Внутри формы путь — в двойных кавычках curl: `\` → `\\`, `"` → `\"`;
+      // вся форма — в одинарных кавычках POSIX.
+      const localPath = a.local_file ?? '<LOCAL_FILE>';
+      const escapedPath = localPath.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+      const form = `file=@"${escapedPath}"${a.mime_type === undefined ? '' : `;type=${a.mime_type}`}`;
+      const parts = [
+        'curl -sS --fail',
+        `-H ${shellQuote(`Authorization: Bearer ${issued.token}`)}`,
+        `-F ${shellQuote(form)}`,
+      ];
+      if (a.title !== undefined) parts.push(`--form-string ${shellQuote(`title=${a.title}`)}`);
+      if (a.description !== undefined) {
+        parts.push(`--form-string ${shellQuote(`description=${a.description}`)}`);
+      }
+      parts.push(shellQuote(url));
+      return {
+        command: parts.join(' '),
+        method: 'POST' as const,
+        url,
+        headers: { Authorization: `Bearer ${issued.token}` },
+        expires_at: issued.expiresAt,
+        uses_left: issued.usesLeft,
+        target: { owner_type: a.owner_type, owner_id: a.owner_id },
+        hint:
+          a.local_file === undefined
+            ? `${UPLOAD_HINT} ${LOCAL_FILE_PLACEHOLDER_HINT}`
+            : UPLOAD_HINT,
+      };
+    });
+  },
   'attachments.copy': (rt, p, extra) => {
     const a = p as unknown as z.infer<typeof AttachmentsCopy.schema>;
     return runWriteTool(rt, a.network_id, () => {
@@ -464,8 +794,11 @@ const HANDLERS: Record<string, OpHandler> = {
       // 0.15.1 (ошибка b23a7104): ответ — конверт REST (`data` + `meta`), а не
       // голый массив: в `meta` помещается `warnings` ядра отбора той же
       // семантики, что у хроники и `etn.views.run` («пусто — поля нет»).
+      // 0.17.2 (задача df30be9e): `data` — проекция без серверного
+      // `file_path` (его не отдаёт и `attachments.list`): путь — деталь ФС
+      // сервера, агенту он не нужен; `downloadable` заменяет его.
       return {
-        data: items,
+        data: items.map((item) => projectAttachmentForMcp(ndb, item)),
         meta: {
           total,
           offset: query.offset ?? 0,
