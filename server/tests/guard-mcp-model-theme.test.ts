@@ -30,8 +30,9 @@
  * `UPPER_SNAKE`): так тема называет роль `type_roles.instructions`, не нарушая
  * запрет. Поле пагинации, наоборот, ловится ИМЕННО в обрамлении:
  * `` `offset` `` или ключ JSON — поле контракта (блок 4, пункт 3). Исключение
- * в прозе — `total` в предложении, где говорится о странице
- * ({@link PAGINATION_WORD_PROSE_OK}): итог страницы, а не поле контракта.
+ * в прозе — `total` только в конструкции «page … total» (with a total / whose
+ * total / total is; {@link PAGINATION_WORD_PROSE_OK}), а не в любом предложении
+ * со словом `page`.
  *
  * Самопроверка (стандарт `f36a5207`). Логика — чистые функции ниже. На каждую
  * линию включения по данным — своя проверка «линия пуста — красный»
@@ -41,16 +42,20 @@
  * таблиц записаны в файле заново, а не выведены из линий включения, поэтому
  * порча линии краснит фикстуру, а не подстраивает её. Таблицы:
  * `KOSTYAK_FIXTURES`, `DIRECTION_TERM_PRESENCE_FIXTURES`,
- * `DIRECTION_TERM_FIXTURES`, `LINKING_CUE_FIXTURES`, `NETWORK_NAME_FIXTURES`,
- * `NETWORK_ID_FIXTURES`, `NETWORK_ETN_FIXTURES`, `NETWORK_RULE_FIXTURES`,
- * `PAGINATION_FIELD_FIXTURES`, `PAGINATION_WORD_FIXTURES`, `PROCEDURE_FIXTURES`,
+ * `DIRECTION_TERM_FIXTURES`, `DIRECTION_TERM_GAPS_FIXTURES`,
+ * `LINKING_CUE_FIXTURES`, `NETWORK_NAME_FIXTURES`, `NETWORK_ID_FIXTURES`,
+ * `NETWORK_ETN_FIXTURES`, `NETWORK_RULE_FIXTURES`, `PAGINATION_FIELD_FIXTURES`,
+ * `PAGINATION_WORD_FIXTURES`, `PROCEDURE_FIXTURES`, `CODE_SPAN_FIXTURES`,
  * `TOOL_TITLE_FIXTURES`, `REGISTRY_FIXTURES`, `HEADING_FIXTURES`,
- * `THEME_SIZE_FIXTURES`, `THEME_ANCHOR_FIXTURES`, `THEME_DENY_FIXTURES`;
- * `directionTermGaps` собирается из двух таблиц, `networkNameGaps` — из трёх.
- * Вспомогательные функции
- * (`escapeRegExp`, `allHits`, `phrasePattern`, `phraseHits`, `isCodeLikeSpan`,
- * `stripCodeSpans`, `sentences`, `assertGapLine`, `assertDenyLine`) таблиц не
- * имеют — их удерживают фикстуры потребителей. Живая проверка идёт на реальной
+ * `THEME_SIZE_FIXTURES`, `THEME_ANCHOR_FIXTURES`, `THEME_DENY_FIXTURES`.
+ * Композиция `directionTermGaps` проверяется своей таблицей, а не только
+ * частями; `networkNameGaps` — одной таблицей на все три линии (имена, UUID,
+ * явное имя ETN). `isCodeLikeSpan` удерживается `CODE_SPAN_FIXTURES`.
+ * Вспомогательные функции без фикстурных таблиц — `escapeRegExp`, `allHits`,
+ * `phrasePattern`, `phraseHits`, `stripCodeSpans`, `sentences`; хелперы
+ * `assertDenyLine`/`assertGapLine` имеют прямой самотест (`assert.throws` на
+ * несовпадение и ложное «чисто»), поэтому no-op хелпера краснит прогон. Живая
+ * проверка идёт на реальной
  * MCP-сессии тем же способом, что `tools/list` и вызов `etn.guide`, — костяк,
  * заголовок, реестр и тема читаются из production-регистрации, а не из копии
  * текста в тесте.
@@ -231,11 +236,14 @@ const PAGINATION_FIELD_RE =
 const PAGINATION_WORD_DENYLIST: readonly string[] = ['next_offset', 'offset', 'total'];
 
 /**
- * Исключение прозы (блок 4, ревизия 15.12.2026): `total` — итог страницы, если
- * в том же предложении говорится о странице. Парафраз допустим; поле контракта
- * `total` (обрамление или JSON-ключ) ловит {@link PAGINATION_FIELD_RE}.
+ * Исключение прозы (блок 4, ревизия 15.12.2026): `total` — итог страницы только
+ * в конструкции «страница … итог»: `page with a total`, `page whose total`,
+ * `page … total is`. Само слово `page` не оправдывает: «The page response
+ * returns a total field.» — нарушение. Поле контракта `total` (обрамление или
+ * JSON-ключ) ловит {@link PAGINATION_FIELD_RE}.
  */
-const PAGINATION_WORD_PROSE_OK = /\bpage\b/iu;
+const PAGINATION_WORD_PROSE_OK =
+  /\bpage\b[^.!?;]*\b(?:with (?:a|the) total|whose total|total (?:is|of))\b/iu;
 
 /** Маркеры процедур: тема — устройство, а не пошаговая инструкция. */
 const PROCEDURE_MARKERS: readonly string[] = [
@@ -273,11 +281,11 @@ const TECHNICAL_FIELD_RE = /\b(?:direction|side)\b/iu;
 
 /**
  * Закавыченные (прямые и типографские кавычки) и заглавные формы терминов
- * направления (K1). Типографские кавычки — не оправдание: `“Parents”`,
- * `«children»`, `„Parents“` краснят так же, как прямые.
+ * направления (K1). Кавычки вокруг голого термина и вокруг полного оборота
+ * `parents (incoming)` одинаково запрещены; типографские — не оправдание.
  */
 const DIRECTION_TERM_VIOLATION_RE =
-  /["'“”„«»](?:parents|children|Parents|Children)["'“”„«»]|\bParents \(incoming\)|\bChildren \(outgoing\)/gu;
+  /["'“”„«»](?:parents|children|Parents|Children)(?:\s*\((?:incoming|outgoing)\))?["'“”„«»]|\bParents \(incoming\)|\bChildren \(outgoing\)/gu;
 
 /** Канонические термины направления (K1): строчные, кавычки-лапки запрещены. */
 const PARENTS_INCOMING_RE = /\bparents`?\s*\(incoming\)/u;
@@ -547,18 +555,50 @@ interface GapFixture {
   expected: readonly string[];
 }
 
-const NETWORK_NAME_FIXTURES: readonly DenyFixture[] = [
-  { text: 'The VZ-2 network stores personal notes.', hits: ['VZ-2'] },
-  { text: 'A probe on test1 showed the same.', hits: ['test1'] },
-  { text: 'A row of test-network is isolated.', hits: ['test-network'] },
-  { text: 'The network-1 row is separate.', hits: ['network-1'] },
-  // Обрамление обратными кавычками имя сети не оправдывает (ревизия 15.12.2026).
-  { text: 'See `VZ-2`.', hits: ['VZ-2'] },
-  { text: 'See `test1`.', hits: ['test1'] },
+/**
+ * Одна таблица на все три линии `networkNameGaps`: имена, UUID, явное имя ETN.
+ * Обрамление обратными кавычками не оправдывает ни одну из них (ревизия
+ * 15.12.2026): линия читает сырой текст.
+ */
+const NETWORK_NAME_FIXTURES: readonly GapFixture[] = [
+  { text: 'The VZ-2 network stores personal notes.', expected: ['имя сети: «VZ-2»'] },
+  { text: 'A probe on test1 showed the same.', expected: ['имя сети: «test1»'] },
+  { text: 'A row of test-network is isolated.', expected: ['имя сети: «test-network»'] },
+  { text: 'The network-1 row is separate.', expected: ['имя сети: «network-1»'] },
+  // Обрамление обратными кавычками имя сети не оправдывает.
+  { text: 'See `VZ-2`.', expected: ['имя сети: «VZ-2»'] },
+  { text: 'See `test1`.', expected: ['имя сети: «test1»'] },
   // Код-идентификатор — не имя сети; имена читаются по сырому тексту.
-  { text: 'The code span `type_roles.instructions` is not a name.', hits: [] },
-  { text: 'ETN is a thought-network server.', hits: [] },
-  { text: 'In ETN every call runs in one network.', hits: [] },
+  { text: 'The code span `type_roles.instructions` is not a name.', expected: [] },
+  { text: 'ETN is a thought-network server.', expected: [] },
+  { text: 'In ETN every call runs in one network.', expected: [] },
+];
+
+const NETWORK_ID_FIXTURES: readonly GapFixture[] = [
+  {
+    text: 'Network 253431e2-780d-466b-879e-6373f73fbad5 is named directly.',
+    expected: ['UUID сети: 253431e2-780d-466b-879e-6373f73fbad5'],
+  },
+  { text: 'A full UUID is required for this call.', expected: [] },
+];
+
+const NETWORK_ETN_FIXTURES: readonly GapFixture[] = [
+  {
+    text: 'The theme belongs to the ETN network.',
+    expected: ['явное имя сети ETN: «the ETN network»'],
+  },
+  {
+    text: 'A reader may join network ETN.',
+    expected: ['явное имя сети ETN: «network ETN»'],
+  },
+  // Обрамление не оправдывает явное имя ETN: линия читается по сырому тексту.
+  {
+    text: 'The theme belongs to `the ETN network`.',
+    expected: ['явное имя сети ETN: «the ETN network»'],
+  },
+  { text: 'ETN is a thought-network server.', expected: [] },
+  { text: 'In ETN every call runs in one network.', expected: [] },
+  { text: 'The ETN model is complete.', expected: [] },
 ];
 
 const NETWORK_RULE_FIXTURES: readonly DenyFixture[] = [
@@ -599,6 +639,8 @@ const PAGINATION_WORD_FIXTURES: readonly DenyFixture[] = [
   // `total` — итог страницы, если предложение говорит о странице; парафраз допустим.
   { text: 'The result is a page with a total and a continuation flag.', hits: [] },
   { text: 'The reply is a page whose total is the item count.', hits: [] },
+  // «Страница» сама по себе не оправдывает: только конструкция «page … total».
+  { text: 'The page response returns a total field.', hits: ['total'] },
   { text: 'The total is computed by the server.', hits: ['total'] },
   { text: 'The server returns a page.', hits: [] },
   // Обрамление слово пагинации не оправдывает: линия краснит и без обвязки.
@@ -631,22 +673,6 @@ const PROCEDURE_FIXTURES: readonly DenyFixture[] = [
   { text: 'The model describes the device.', hits: [] },
 ];
 
-const NETWORK_ID_FIXTURES: readonly DenyFixture[] = [
-  {
-    text: 'Network 253431e2-780d-466b-879e-6373f73fbad5 is named directly.',
-    hits: ['253431e2-780d-466b-879e-6373f73fbad5'],
-  },
-  { text: 'A full UUID is required for this call.', hits: [] },
-];
-
-const NETWORK_ETN_FIXTURES: readonly DenyFixture[] = [
-  { text: 'The theme belongs to the ETN network.', hits: ['the ETN network'] },
-  { text: 'A reader may join network ETN.', hits: ['network ETN'] },
-  { text: 'ETN is a thought-network server.', hits: [] },
-  { text: 'In ETN every call runs in one network.', hits: [] },
-  { text: 'The ETN model is complete.', hits: [] },
-];
-
 const DIRECTION_TERM_FIXTURES: readonly DenyFixture[] = [
   {
     text: 'parents (incoming) and children (outgoing) are untyped.',
@@ -662,6 +688,9 @@ const DIRECTION_TERM_FIXTURES: readonly DenyFixture[] = [
   { text: 'The “Parents” label is a card label.', hits: ['“Parents”'] },
   { text: 'The «children» label is a card label.', hits: ['«children»'] },
   { text: 'The „Parents“ label is a card label.', hits: ['„Parents“'] },
+  // Кавычки вокруг полного оборота — тоже запрещённая форма.
+  { text: 'The “parents (incoming)” phrase is canonical.', hits: ['“parents (incoming)”'] },
+  { text: 'The «children (outgoing)» phrase is canonical.', hits: ['«children (outgoing)»'] },
   { text: 'Parents (incoming) are thoughts.', hits: ['Parents (incoming)'] },
   { text: 'children (outgoing) are thoughts.', hits: [] },
 ];
@@ -670,6 +699,16 @@ const DIRECTION_TERM_FIXTURES: readonly DenyFixture[] = [
 const DIRECTION_TERM_PRESENCE_FIXTURES: readonly GapFixture[] = [
   { text: 'parents (incoming) and children (outgoing) are untyped.', expected: [] },
   { text: '`parents` (incoming) and `children` (outgoing) are untyped.', expected: [] },
+  { text: 'Only parents (incoming) are named here.', expected: ['children (outgoing)'] },
+];
+
+/** Композиция K1: канон присутствует и запрещённых форм нет — обе половины. */
+const DIRECTION_TERM_GAPS_FIXTURES: readonly GapFixture[] = [
+  { text: 'parents (incoming) and children (outgoing) are untyped.', expected: [] },
+  {
+    text: 'parents (incoming) and children (outgoing) are untyped. "Parents" is a label.',
+    expected: ['закавыченный или заглавный термин направления'],
+  },
   { text: 'Only parents (incoming) are named here.', expected: ['children (outgoing)'] },
 ];
 
@@ -789,6 +828,37 @@ const REGISTRY_FIXTURES: readonly GapFixture[] = [
       '- **locks.acquire** — take a lock',
     ].join('\n'),
     expected: ['строка model не называет'],
+  },
+  {
+    // Строка model называет только первую половину охвата: якоря проверяются
+    // поэлементно, а не одним флагом «строка есть».
+    text: [
+      '# ETN model and rare operations (etn.ops)',
+      '',
+      'Model of ETN: `etn.guide { topic: "model" }`',
+      '',
+      '- **model** — the ETN model: server and networks',
+      '',
+      '## locks',
+      '- **locks.acquire** — take a lock',
+    ].join('\n'),
+    expected: ['строка model не называет «reading and writing»'],
+  },
+  {
+    // Другой буллет стоит раньше model, хотя model ещё до групп действий:
+    // правило «model — первая строка реестра» проверяется отдельно.
+    text: [
+      '# ETN model and rare operations (etn.ops)',
+      '',
+      'Model of ETN: `etn.guide { topic: "model" }`',
+      '',
+      '- **locks.acquire** — take a lock',
+      '- **model** — the ETN model: server and networks, reading and writing',
+      '',
+      '## locks',
+      '- **locks.list** — list locks',
+    ].join('\n'),
+    expected: ['первая строка реестра'],
   },
   {
     // Дубль строки model.
@@ -928,6 +998,15 @@ const THEME_DENY_FIXTURES: readonly { text: string; needle: string }[] = [
     text: `${CLEAN_THEME}\n\nThe theme belongs to the ETN network.`,
     needle: 'явное имя сети ETN',
   },
+  // Обрамление не оправдывает ни явное имя ETN, ни UUID сети.
+  {
+    text: `${CLEAN_THEME}\n\nSee \`the ETN network\`.`,
+    needle: 'явное имя сети ETN',
+  },
+  {
+    text: `${CLEAN_THEME}\n\nNetwork 253431e2-780d-466b-879e-6373f73fbad5.`,
+    needle: 'UUID сети',
+  },
 ];
 
 /** Сверить срабатывания линии с ожидаемым набором. */
@@ -995,6 +1074,18 @@ describe('guard: самопроверка чистых функций костя
     assert.throws(() => assertNonEmpty(['ok', ''], 'probe'), /пустая запись линии/);
   });
 
+  it('хелперы сверки: несовпадение и ложное «чисто» краснят', () => {
+    // assertDenyLine: и лишнее срабатывание, и пропущенное обязаны краснить.
+    assert.throws(() => assertDenyLine('probe', ['x'], 't', ['y']), /probe/);
+    assert.throws(() => assertDenyLine('probe', [], 't', ['y']), /probe/);
+    // assertGapLine: непустые пропуски при ожидании «чисто» и отсутствие нужного.
+    assert.throws(() => assertGapLine('probe', ['пропуск'], 't', []), /probe/);
+    assert.throws(() => assertGapLine('probe', [], 't', ['нет такого']), /probe/);
+    // Совпавшие наборы — не красный.
+    assert.doesNotThrow(() => assertDenyLine('probe', ['a', 'b'], 't', ['b', 'a']));
+    assert.doesNotThrow(() => assertGapLine('probe', [], 't', []));
+  });
+
   it('костяк: пропуск любого якоря — красный', () => {
     for (const fixture of KOSTYAK_FIXTURES) {
       assertGapLine('kostyakGaps', kostyakGaps(fixture.text), fixture.text, fixture.expected);
@@ -1018,6 +1109,10 @@ describe('guard: самопроверка чистых функций костя
         fixture.hits,
       );
     }
+    // Композиция: обе половины K1 держатся вместе — усечение не остаётся зелёным.
+    for (const fixture of DIRECTION_TERM_GAPS_FIXTURES) {
+      assertGapLine('directionTermGaps', directionTermGaps(fixture.text), fixture.text, fixture.expected);
+    }
 
     for (const fixture of LINKING_CUE_FIXTURES) {
       const gaps = linkingCueGaps(fixture.text);
@@ -1029,36 +1124,25 @@ describe('guard: самопроверка чистых функций костя
     }
   });
 
-  it('имена сетей: каждая запись линии краснит, обрамление не оправдывает', () => {
-    for (const fixture of NETWORK_NAME_FIXTURES) {
-      assertDenyLine(
-        'NETWORK_NAME_DENYLIST',
-        phraseHits(fixture.text, NETWORK_NAME_DENYLIST),
-        fixture.text,
-        fixture.hits,
-      );
-    }
-    for (const fixture of NETWORK_ID_FIXTURES) {
-      assertDenyLine(
-        'NETWORK_ID_RE',
-        allHits(fixture.text, NETWORK_ID_RE),
-        fixture.text,
-        fixture.hits,
-      );
-    }
-    for (const fixture of NETWORK_ETN_FIXTURES) {
-      assertDenyLine(
-        'NETWORK_ETN_RE',
-        allHits(fixture.text, NETWORK_ETN_RE),
-        fixture.text,
-        fixture.hits,
-      );
+  it('имена сетей: одна функция networkNameGaps держит имена, UUID и явное имя ETN', () => {
+    // Все три линии проверяются через композицию, а не частями: удаление
+    // UUID-ветки или ветки ETN внутри networkNameGaps красит фикстуру.
+    for (const fixture of [
+      ...NETWORK_NAME_FIXTURES,
+      ...NETWORK_ID_FIXTURES,
+      ...NETWORK_ETN_FIXTURES,
+    ]) {
+      assertGapLine('networkNameGaps', networkNameGaps(fixture.text), fixture.text, fixture.expected);
     }
     assert.deepEqual(networkNameGaps('ETN is a thought-network server.'), []);
-    // Живой контракт: обрамлённое имя сети краснит и полную проверку имён.
+    // Обрамлённые имя сети и явное имя ETN краснят полную проверку.
     assert.ok(
       networkNameGaps('See `VZ-2`.').some((gap) => gap.includes('VZ-2')),
       'обрамлённое имя сети не поймано networkNameGaps',
+    );
+    assert.ok(
+      networkNameGaps('See `the ETN network`.').some((gap) => gap.includes('явное имя сети ETN')),
+      'обрамлённое явное имя ETN не поймано networkNameGaps',
     );
   });
 
@@ -1214,6 +1298,11 @@ describe('guard: костяк и тема model справочника etn.guide
           [],
           'K1: «creates a link» стоит рядом с direction/side',
         );
+        assert.deepEqual(
+          networkNameGaps(guide.description ?? ''),
+          [],
+          'описание etn.guide называет сеть, UUID или явное имя ETN',
+        );
 
         const registry = toolText(await handle.client.callTool({ name: 'etn.guide', arguments: {} }));
         assert.deepEqual(registryGaps(registry), [], 'реестр etn.guide разошёлся с контрактом');
@@ -1228,6 +1317,11 @@ describe('guard: костяк и тема model справочника etn.guide
         assert.deepEqual(themeAnchorGaps(body), [], 'смысловые якоря темы пропали');
         assert.deepEqual(themeSizeGaps(body), [], 'объём тела темы вне 3 000–50 000 Б');
         assert.deepEqual(themeDenyGaps(body), [], 'тема учит правилам сети, процедурам или пагинации');
+        assert.deepEqual(
+          networkNameGaps(body),
+          [],
+          'тема называет сеть, UUID или явное имя ETN',
+        );
         assert.deepEqual(directionTermGaps(body), [], 'K1: термины направления в теме');
         assert.deepEqual(linkingCueGaps(body), [], 'K1: «creates a link» рядом с direction/side');
       } finally {
