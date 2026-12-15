@@ -539,6 +539,11 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
             // Мысль-фокус карты — контекст токенов `$thought*` в `ast` (задача
             // 2220340b, паритет с REST `routes/search.ts`).
             focus_thought_id: args.focus_thought_id,
+            // Требование 4f31a33c (задача 112c311e): `show_inactive` — плоский
+            // флаг поиска, умолчание `false`. Раньше он терялся в
+            // односетевом пути (веер его передавал), и `show_inactive: true`
+            // молча не показывал неактуальные мысли — расхождение с описанием.
+            show_inactive: args.show_inactive,
             limit: args.limit,
             offset: args.offset,
           },
@@ -1135,6 +1140,9 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         '`comment_id`: `comment_id` — that edge\'s PERMANENT comment only (`null` — none), `has_comment` — ' +
         'ANY comment (permanent, chronological or via `comment_targets`), so `true` with ' +
         '`comment_id: null` is normal; `link_marked_for_deletion` — the edge is in the basket. ' +
+        'INACTIVE thoughts are never returned, INCLUDING seeds: an inactive seed gives `nodes: []`; ' +
+        'the walk does not pass through an inactive node (an active node behind it is not reached), ' +
+        'and an edge incident to a hidden node is dropped. ' +
         '`nodes[].views` — the effective view set only on seed nodes (type and out-of-type with ' +
         '`scope`); on others `views: []` (dropped in `compact`), executed via ' +
         '`etn.views.run { view_name }`. ' +
@@ -1150,12 +1158,31 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
           args.max_nodes ?? rt.limits.maxNodesPerSubgraph,
           rt.limits.maxNodesPerSubgraph,
         );
-        const result = await subgraphAsync(ndb, args.seed_ids, args.radius, {
-          maxNodes: effectiveMax,
-          // 0.14.1 (ошибка 35c8f16e): присутствующий пустой `link_filter` —
-          // `VALIDATION_ERROR`, как в REST (парсер `parseLinkTypeFilterValue`).
-          linkFilter: parseLinkTypeFilterValue(args.link_filter),
-        });
+        // N15b (задача 112c311e, требование 4f31a33c): неактивные узлы не
+        // возвращаются, ВКЛЮЧАЯ seed. Seed-ы фильтруются по активности ДО
+        // обхода: обход держит seed-ы как прямо адресованные мысли (как
+        // `etn.thoughts.get`) и иначе вернул бы неактивный seed и пустил бы
+        // обход по его рёбрам. Неактивные ПРОМЕЖУТОЧНЫЕ узлы отсекает обход
+        // (`hideInactiveThoughts`): ветка за скрытым узлом не достигается,
+        // поэтому компонента без пути от активного seed-а по видимым узлам в
+        // `nodes` не появляется. Рёбра, инцидентные скрытому узлу, отсекаются
+        // окном выдачи (`subgraph` берёт рёбра только между собранными
+        // узлами). Фильтр — здесь, в MCP-слое: потребители
+        // `graph-traversal.ts` (экспорт, копирование) сохраняют прежнее
+        // поведение.
+        const activeSeedIds = getThoughtsByIds(ndb, args.seed_ids)
+          .filter((seed) => seed.active)
+          .map((seed) => seed.id);
+        const result =
+          activeSeedIds.length === 0
+            ? { nodes: [] as string[], edges: [] as SubgraphEdge[], truncated: false }
+            : await subgraphAsync(ndb, activeSeedIds, args.radius, {
+                maxNodes: effectiveMax,
+                // 0.14.1 (ошибка 35c8f16e): присутствующий пустой `link_filter` —
+                // `VALIDATION_ERROR`, как в REST (парсер `parseLinkTypeFilterValue`).
+                linkFilter: parseLinkTypeFilterValue(args.link_filter),
+                hideInactiveThoughts: true,
+              });
         // Bug fix (§5.1e): sanitize before the O12 branch so `view: 'full'`
         // subgraphs cannot leak inline `data:` icon URLs either. Гидратация
         // узлов — одним батчем (аудит 12.12.2026): раньше N+1 `getThoughtOrThrow`
@@ -1166,7 +1193,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         // для seed-узлов: для остальных узлов агент может прочитать карточку
         // через `etn.thoughts.get` отдельно.
         const seedViews = new Map<string, EffectiveThoughtView[]>();
-        for (const seedId of args.seed_ids) {
+        for (const seedId of activeSeedIds) {
           const seed = nodes.find((n) => n.id === seedId);
           if (seed === undefined) continue;
           seedViews.set(
@@ -1282,7 +1309,7 @@ export function registerThoughtsReadTools(mcp: McpServer, rt: McpRuntime): void 
         const budget =
           args.max_chars !== undefined && !traversalTruncated
             ? shrinkSubgraphToBudget(payload, {
-                seed_ids: args.seed_ids,
+                seed_ids: activeSeedIds,
                 max_chars: args.max_chars,
               })
             : null;

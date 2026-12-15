@@ -263,9 +263,12 @@ export function collectHierarchySubtree(
  *
  * `showInactive` is applied symmetrically (аудит 12.12.2026): the walk steps
  * through inactive links AND the edges query returns them, so an inactive edge
- * between two collected nodes is never lost. Filtering NODES by thought
- * activity is the caller's concern (`hideInactiveThoughts`) — the MCP subgraph
- * hides inactive nodes at its own layer (требование N15b, задача 112c311e).
+ * between two collected nodes is never lost. Activity of THOUGHTS is filtered
+ * only for WALKED neighbours by `hideInactiveThoughts` (such a node is neither
+ * returned nor traversed); seeds are always kept — direct access, as
+ * `etn.thoughts.get`. The MCP subgraph, which must hide inactive nodes
+ * including seeds, filters seeds by activity at its own layer before the walk
+ * (требование N15b, задача 112c311e).
  */
 export function subgraph(
   ndb: NetworkDb,
