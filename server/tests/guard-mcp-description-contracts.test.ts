@@ -304,6 +304,12 @@ describe('guard: MCP — описания несут контрактные фо
       '`comment_id`',
       'PERMANENT comment only',
       '`comment_targets`',
+      // N15b (задача 112c311e): неактивные узлы, включая seed, не возвращаются;
+      // рёбра к скрытому узлу отсекаются. Пропажа фраз вернёт класс «поведение
+      // расширено — описание молчит» (верификация 112c311e, круг 1).
+      'INACTIVE thoughts are never returned, INCLUDING seeds',
+      '`nodes: []`',
+      'an edge incident to a hidden node is dropped',
     ]);
     const resources = await resourceTemplateDescriptions();
     const resourceDescription = resources.get('etn.thought.neighbors');
