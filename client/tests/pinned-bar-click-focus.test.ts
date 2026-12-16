@@ -15,6 +15,11 @@
  *
  * Красная фаза до фикса: одиночный клик на карте открывал редактор, но фокус не
  * переводил (кейс «карта, одиночный клик» падал по таймауту ожидания фокуса).
+ *
+ * Два замечания проверки удерживаются самим файлом: кейс двойного клика ждёт ЗА
+ * окно `SINGLE_CLICK_DELAY_MS` (снятая отмена отложенного одиночного клика
+ * краснит его), а кейс повторного клика по уже сфокусированной мысли считает
+ * входы в редактор (снятый `return` ветки карты краснит его вторым входом).
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -41,6 +46,12 @@ interface Calls {
 }
 
 const calls: Calls = { focus: [], tabWrites: [], rotates: [] };
+
+/**
+ * Журнальные метки окна (`window.etn.logEvent`) — по ним видно вход в редактор:
+ * открытие мысли без действия редактор помечает `ui.focus.noop`.
+ */
+const journal: Array<{ name: string; data: AnyRec | undefined }> = [];
 
 /** Плоский список закреплённых, который отдаёт фейковый сервер. */
 let pinnedIds: string[] = [PIN];
@@ -115,7 +126,9 @@ const bridge: AnyRec = {
     },
   },
   ui: { setState: async () => undefined },
-  logEvent: () => undefined,
+  logEvent: (name: string, data?: AnyRec) => {
+    journal.push({ name, data });
+  },
 };
 
 /**
@@ -164,6 +177,8 @@ installShims();
 const { store } = await import('../src/renderer/state.js');
 const { setQueryData, queryKeys } = await import('../src/renderer/lib/live/index.js');
 const { mountPinnedBar } = await import('../src/renderer/screens/pinned-bar.js');
+// Окно отложенного одиночного клика — из фабрики облачка, без магического числа.
+const { SINGLE_CLICK_DELAY_MS } = await import('../src/renderer/lib/thought-cloud.js');
 
 /** Дать отработать асинхронным чтениям/микрозадачам ленивых импортов. */
 async function flush(): Promise<void> {
@@ -271,6 +286,18 @@ function focusedId(): string | null {
   return store.state.focus?.focused.id ?? null;
 }
 
+/**
+ * Число входов в редактор без действия — ранних выходов `openThoughtInEditor`
+ * (мысль уже в фокусе и уже показана): редактор помечает такой вход меткой
+ * `ui.focus.noop`. Метка с `reason: 'focus_in_flight'` — дедупликация установки
+ * фокуса (`app.ts`), это не вход в редактор и здесь не считается.
+ */
+function editorEntriesWithoutAction(): number {
+  return journal.filter(
+    (row) => row.name === 'ui.focus.noop' && row.data?.['reason'] === undefined,
+  ).length;
+}
+
 /** Текущая панель кейса: снимается в `afterEach` (у панели модульные `host`). */
 let activeUnmount: (() => void) | null = null;
 
@@ -280,6 +307,7 @@ afterEach(() => {
   calls.focus = [];
   calls.tabWrites = [];
   calls.rotates = [];
+  journal.length = 0;
   store.update({
     networkId: null,
     focus: null,
@@ -319,12 +347,34 @@ describe('закреплённые мысли: клик на карте и вн�
     harness.chip.dispatch('click', mouseEvent());
     harness.chip.dispatch('dblclick', mouseEvent());
     await waitFor(() => focusedId() === PIN, 'карта: двойной клик перевёл мысль в фокус');
+    // Ждём ЗА окно отложенного одиночного клика: иначе снятая отмена в
+    // `dblclick` фабрики срабатывает уже после проверок, и кейс остаётся
+    // зелёным. Действие отложенного клика после окна видно по `calls.focus`.
+    await new Promise((resolve) => setTimeout(resolve, SINGLE_CLICK_DELAY_MS + 40));
     await flush();
 
     assert.deepEqual(harness.opened, [PIN], 'мысль открыта в редакторе');
     assert.equal(store.state.activeView, 'map', 'экран остался «Картой мыслей»');
     assertNoViewSwitch();
     assert.deepEqual(calls.focus, [PIN], 'фокус запрошен ровно один раз — без повтора одиночного');
+  });
+
+  it('карта, повторный клик по сфокусированной мысли: вход в редактор один', async () => {
+    const harness = await mountCase('map');
+    // Мысль уже в фокусе, редактор следует за фокусом (цель не выставлена):
+    // клик по её облачку не даёт действия, но вход в редактор обязан быть один.
+    store.update({ focus: focusResponse(PIN), editorTarget: null } as AnyRec);
+    await flush();
+    harness.chip.dispatch('click', mouseEvent());
+    await waitFor(() => calls.focus.length > 0, 'карта: фокус уже стоящей мысли подтверждён');
+    await flush();
+
+    assert.deepEqual(calls.focus, [PIN], 'фокус подтверждён ровно одним запросом');
+    assert.deepEqual(harness.opened, [], 'редактор уже следует за фокусом — новых целей нет');
+    // Ветка карты обязана выйти, а не провалиться дальше в общий вход: снятый
+    // `return` в `openPinnedEntry` даёт второй вход в редактор и вторую метку.
+    assert.equal(editorEntriesWithoutAction(), 1, 'вход в редактор один — ветка карты вышла');
+    assertNoViewSwitch();
   });
 
   it('карта, Enter на чипе: клавиатурный эквивалент одиночного клика тоже фокусирует', async () => {
