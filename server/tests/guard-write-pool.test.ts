@@ -214,4 +214,32 @@ describe('guard: write-пул — контекст задачи, writer-соед
       );
     }
   });
+
+  it('текст внутренней ошибки не попадает в сообщение на проводе (9cf5a6b9)', () => {
+    // Неожиданный сбой записи (не-EtnError: текст SQLite, имена слоёв, стек) —
+    // это INTERNAL: клиент получает общий текст каталога кодов, а текст ошибки
+    // пишется только в журнал. Падение воркера поведением не воспроизвести,
+    // поэтому правило держит сторож по исходникам.
+    assertGuardClean(SERVER_SRC_ROOT, [
+      {
+        name: 'no-internal-error-text-in-internal-message',
+        description:
+          'Сообщение INTERNAL не несёт текст внутренней ошибки (`err.message`): ' +
+          'на провод уходит общий текст, текст ошибки — в журнал (ошибка 9cf5a6b9).',
+        filePattern:
+          /new EtnError\(\s*'INTERNAL'\s*,[^)]*?\$\{(?:err\.message|String\(err\)|err instanceof Error)/,
+        include: inWritePool,
+        stripComments: true,
+      },
+      {
+        name: 'worker-failure-message-is-general',
+        description:
+          'Плоский ответ воркера о неожиданном сбое несёт общий текст, а не ' +
+          '`err.message`/`String(err)` (ошибка 9cf5a6b9).',
+        filePattern: /message:\s*err instanceof Error\s*\?\s*err\.message/,
+        include: (rel) => rel === WORKER_FILE,
+        stripComments: true,
+      },
+    ]);
+  });
 });

@@ -60,8 +60,16 @@ import {
   type ThoughtsWriteOutcome,
 } from '../domain/write-ops.js';
 import { runWriteCore, runWriteWithBusyRetry } from '../domain/write-wrapper.js';
+import { createStderrLogger } from '../logger.js';
 import { NetworkDb, registerQueryFunctions } from './network-db.js';
 import { applyConnectionPragmas } from './pragmas.js';
+
+/**
+ * Журнал воркера — в stderr: в stdio-MCP режиме stdout процесса занят кадрами
+ * протокола, и воркер не имеет права туда писать (как и bootstrap, задача
+ * 760402ba). Тот же поток попадает в журнал сервера и при обычном запуске.
+ */
+const logger = createStderrLogger();
 
 /** Кэшированное writer-соединение воркера вместе с контекстом, под который оно открыто. */
 interface CachedConnection {
@@ -130,8 +138,12 @@ function toFailure(err: unknown): WriteTaskResponse {
       },
     };
   }
+  // Неожиданный сбой вне домена (не-EtnError): текст ошибки — только в журнал
+  // сервера, на провод уходит общий текст каталога кодов (ошибка 9cf5a6b9;
+  // машинные поля пула — `code` и `resultUnknown` — не затрагиваются).
+  logger.error({ err }, 'write worker: unexpected failure');
   const code: EtnErrorCode = 'INTERNAL';
-  return { ok: false, error: { code, message: err instanceof Error ? err.message : String(err) } };
+  return { ok: false, error: { code, message: 'Internal server error' } };
 }
 
 /**

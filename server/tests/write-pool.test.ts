@@ -580,13 +580,18 @@ describe(
     it('сеть под чужой блокировкой записи: доменная ошибка, воркер остаётся жив', async () => {
       // Соседний писатель держит блокировку (главное соединение): транзакция
       // воркера получает SQLITE_BUSY. Это доменная ошибка задачи, а не падение
-      // воркера — слот обязан выжить и исполнить следующую задачу.
+      // воркера — слот обязан выжить и исполнить следующую задачу. На провод
+      // уходит общий текст INTERNAL: текст SQLite («database is locked») —
+      // внутренний, он пишется только в журнал сервера (ошибка 9cf5a6b9).
       ndb.exec('BEGIN IMMEDIATE');
       const pool = new WritePool({ size: 1, taskTimeoutMs: 5_000 });
       try {
         await assert.rejects(
           pool.run(batchTask(context, titles('locked', BATCH))),
-          (err: unknown) => err instanceof EtnError && /locked/i.test(err.message),
+          (err: unknown) =>
+            err instanceof EtnError &&
+            err.code === 'INTERNAL' &&
+            err.message === 'Internal server error',
         );
         assert.equal(countByPrefix(ndb, 'locked'), 0, 'под блокировкой ничего не записано');
         assert.equal(pool.stats().timedOut, 0, 'это не тайм-аут');
@@ -636,6 +641,31 @@ describe(
         await pool.run(batchTask(context, ['layer-base-2']));
         assert.equal(pool.stats().spawns, 1, 'привязка переиспользована');
         assert.deepEqual(titlesInOrder(ndb), ['layer-base-1', 'layer-base-2']);
+      } finally {
+        await pool.close();
+      }
+    });
+
+    it('неожиданный сбой в воркере: на проводе общий текст INTERNAL без внутреннего текста (9cf5a6b9)', async () => {
+      // Слой, которого нет в сети: `NetworkDb.useLayer` в воркере бросает
+      // НЕ-EtnError (`layer <id> not found in layers`). Это ровно тот случай,
+      // для которого есть INTERNAL: на провод обязан уйти общий текст каталога
+      // кодов, а текст внутренней ошибки — только в журнал сервера.
+      const pool = new WritePool({ size: 1, taskTimeoutMs: 30_000 });
+      try {
+        const staleLayer: WriteTaskContext = { ...context, layerId: randomUUID() };
+        let rejected: unknown = null;
+        await pool.run(batchTask(staleLayer, ['leak-text'])).then(
+          () => {
+            throw new Error('задача обязана упасть');
+          },
+          (err: unknown) => {
+            rejected = err;
+          },
+        );
+        assert.ok(rejected instanceof EtnError, 'ошибка домена на проводе');
+        assert.equal(rejected.code, 'INTERNAL');
+        assert.equal(rejected.message, 'Internal server error');
       } finally {
         await pool.close();
       }

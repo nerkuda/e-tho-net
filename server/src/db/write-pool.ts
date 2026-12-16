@@ -732,10 +732,13 @@ export class WritePool {
       this.failed += 1;
       // Коммит мог состояться до падения, а ответ — потеряться: результат
       // считается неизвестным так же, как при тайм-ауте (см. комментарий выше).
+      // Текст сбоя воркера остаётся в журнале (строка выше), на провод уходит
+      // общий текст каталога кодов; машинное поле `resultUnknown` сохраняется
+      // (ошибка 9cf5a6b9).
       job.reject(
         err instanceof EtnError
           ? err
-          : new EtnError('INTERNAL', `write worker failed: ${err.message}`, { resultUnknown: true }),
+          : new EtnError('INTERNAL', 'Internal server error', { resultUnknown: true }),
       );
     }
     this.closePin(pin, "worker crash");
