@@ -26,6 +26,7 @@ import { store } from '../../state.js';
 import type { TabDto } from '../../../main/ipc/contract.js';
 import {
   clearTabDirty,
+  clearTabInaccessible,
   pickCycledTab,
   pickNeighborTab,
   removeTab,
@@ -475,6 +476,11 @@ async function openNetworkTab(networkId: string, tabId: string): Promise<void> {
  * it. No neighbour left (last tab closed) opens the network picker, same as
  * clicking «+».
  *
+ * A failed IPC call does not abort the local close (ошибка 01dd88f4): the UI
+ * route must still drop the tab, pick a neighbour and hide the «Нет доступа к
+ * сети» placeholder. The row left in `local.db` reconciles on the next tab
+ * list refresh; leaving the strip stuck is worse than a brief divergence.
+ *
  * Exported for unit tests.
  */
 export async function closeTab(tabId: string): Promise<void> {
@@ -487,9 +493,12 @@ export async function closeTab(tabId: string): Promise<void> {
   const closedIndex = tabsBeforeClose.findIndex((t) => t.tab_id === tabId);
   try {
     await etn.tabs.close(tabId);
+  } catch {
+    // Сбой IPC не должен ломать UI-поток (ошибка 01dd88f4).
   } finally {
     removeTab(tabId);
   }
+  clearTabInaccessible(tabId);
   if (!wasActive || closedIndex === -1) {
     if (wasInStrip) focusActiveTab();
     return;

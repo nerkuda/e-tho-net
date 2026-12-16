@@ -78,7 +78,7 @@ import { paletteSurfaceHost, setPaletteSurfaceHost } from '../lib/palette-surfac
 import type { PaletteSurface } from '../lib/palette-surface.js';
 import { mountPinnedBar } from './pinned-bar.js';
 import { mountPicker } from './tabs/picker.js';
-import { mountTabStrip } from './tabs/tabs.js';
+import { closeTab, mountTabStrip } from './tabs/tabs.js';
 import { iconButton, setButtonActive, uiButton } from '../lib/ui/button.js';
 import { splitterElement } from '../lib/ui/splitter.js';
 import { fieldInput } from '../lib/ui/field.js';
@@ -924,14 +924,21 @@ export function buildWorkspace(): HTMLElement {
 /**
  * Renders the «Нет доступа к сети» placeholder inside `host`. Toggles visibility
  * whenever the active tab becomes inaccessible (Q5, 08-ui-spec.md §1.1).
+ *
+ * Exported for the regression test of ошибка 01dd88f4 (the close button must go
+ * through the local `closeTab` path).
  */
-function mountInaccessiblePlaceholder(host: HTMLElement): void {
+export function mountInaccessiblePlaceholder(host: HTMLElement): void {
   const closeBtn = uiButton({ label: t('workspace.tab.close'), role: 'primary' });
   closeBtn.addEventListener('click', () => {
     const id = store.state.activeTabId;
     if (id === null) return;
-    void etn.tabs.close(id).catch(() => undefined);
-    // tabs.ts subscribes to the store and removes the tab locally.
+    // Штатное локальное закрытие (ошибка 01dd88f4): `closeTab` снимает вкладку
+    // из store/полосы, активирует соседа (или открывает пикер) и тем самым
+    // сразу скрывает заглушку. Прямой `etn.tabs.close` менял только local.db:
+    // активным оставался удалённый таб, заглушка и полоса не обновлялись.
+    // Ошибки IPC не ломают UI-поток — их гасит сам `closeTab`.
+    void closeTab(id).catch(() => undefined);
   });
   const text = document.createElement('div');
   text.className = 'placeholder-text';
