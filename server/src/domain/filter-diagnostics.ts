@@ -262,7 +262,9 @@ function diagnoseLeaf(
 /**
  * Набор `leaf.link_types` режима `link_types`: каждый id типа связи обязан
  * существовать в сети. `{ all: true }` рёбер не адресует — проверки нет.
- * Форму набора гарантирует `parseFilterAst`/`parseHierarchyLinkTypes`.
+ * Форму набора гарантирует `parseFilterAst`/`parseHierarchyLinkTypes`; страховка
+ * `type_ids ?? []` держит и прямой вызов движка с ненормализованным AST
+ * (замечание приёмки 60021b4f: `{include_untyped:true}` без `type_ids`).
  */
 function diagnoseLinkTypesSet(
   ndb: NetworkDb,
@@ -272,7 +274,7 @@ function diagnoseLinkTypesSet(
 ): void {
   const spec = leaf.link_types;
   if (spec === undefined || 'all' in spec) return;
-  spec.type_ids.forEach((id, index) => {
+  (spec.type_ids ?? []).forEach((id, index) => {
     if (!isUuid(id) || typeExists(ndb, 'link_types', id)) return;
     errors.push({
       severity: 'error',

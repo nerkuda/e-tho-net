@@ -24,6 +24,7 @@ import { createInMemoryNetworkDb } from '../src/db/network-db.js';
 import type { NetworkDb } from '../src/db/network-db.js';
 import { createAttachmentResult, searchAttachmentsByAst } from '../src/domain/attachment-service.js';
 import { parseChronicleQueryBody, queryChronicle } from '../src/domain/chronicle-service.js';
+import { diagnoseFilterAst } from '../src/domain/filter-diagnostics.js';
 import {
   queryThoughts,
   type ThoughtQueryRequest as CanonicalQueryRequest,
@@ -145,16 +146,31 @@ function leaf(
   return base as unknown as FilterAstNode;
 }
 
-/** `VALIDATION_ERROR` с красной диагностикой `entity_deleted` (удалённая сущность). */
-function isDeletedEntityError(error: unknown): boolean {
-  assert.ok(error instanceof EtnError, `ожидали EtnError, получили ${String(error)}`);
-  assert.equal(error.code, 'VALIDATION_ERROR');
-  const diagnostics = (error.details as { diagnostics?: Array<{ code: string }> }).diagnostics;
-  assert.ok(
-    diagnostics?.some((entry) => entry.code === 'entity_deleted'),
-    `нет красной диагностики entity_deleted: ${JSON.stringify(error.details)}`,
-  );
-  return true;
+/**
+ * Ожидание красной диагностики `entity_deleted` с точным путём и причиной
+ * `filter_entity_deleted` (замечание приёмки 60021b4f: тест держал только код).
+ */
+function isDeletedEntityError(expectedPath: string): (error: unknown) => boolean {
+  return (error: unknown): boolean => {
+    assert.ok(error instanceof EtnError, `ожидали EtnError, получили ${String(error)}`);
+    assert.equal(error.code, 'VALIDATION_ERROR');
+    const details = error.details as {
+      reason?: string;
+      diagnostics?: Array<{ code: string; path: string }>;
+    };
+    assert.equal(
+      details.reason,
+      'filter_entity_deleted',
+      `неверная причина отказа: ${JSON.stringify(error.details)}`,
+    );
+    assert.ok(
+      details.diagnostics?.some(
+        (entry) => entry.code === 'entity_deleted' && entry.path === expectedPath,
+      ),
+      `нет красной диагностики entity_deleted по пути ${expectedPath}: ${JSON.stringify(error.details)}`,
+    );
+    return true;
+  };
 }
 
 /** Прогнать AST через единый исполнитель и вернуть отсортированные заголовки. */
@@ -427,19 +443,46 @@ describe(
                 value: [deleted],
               } as unknown as FilterAstNode),
             ),
-          isDeletedEntityError,
+          isDeletedEntityError('filter.value'),
         );
         // Набор режима `link_types` обязан диагностироваться так же, а не
         // молча давать пустую выборку (требование e20746ec, переиспользует
-        // dea01588: общий словарь — диагностика сервера).
+        // dea01588: общий словарь — диагностика сервера). Путь указывает на
+        // элемент набора, причина — как у операнда.
         assert.throws(
           () =>
             runAst(
               ndb,
               ast(leaf({ kind: 'parents' }, 'in_hierarchy', [root], { type_ids: [deleted] })),
             ),
-          isDeletedEntityError,
+          isDeletedEntityError('filter.link_types.type_ids[0]'),
         );
+        // Смешанный набор: путь — индекс удалённого элемента, не первый.
+        assert.throws(
+          () =>
+            runAst(
+              ndb,
+              ast(leaf({ kind: 'parents' }, 'in_hierarchy', [root], { type_ids: [typeA, deleted] })),
+            ),
+          isDeletedEntityError('filter.link_types.type_ids[1]'),
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('диагностика: прямой вызов с набором без type_ids — без TypeError (60021b4f)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const root = seedThought(ndb, 'root');
+        // Продуктовые входы парсят AST и всегда несут `type_ids`; прямой вызов
+        // движка форму не гарантирует — страховка `type_ids ?? []` обязана
+        // вернуть пустую диагностику, а не TypeError.
+        const result = diagnoseFilterAst(ndb, {
+          version: FILTER_AST_VERSION,
+          filter: leaf({ kind: 'parents' }, 'in_hierarchy', [root], { include_untyped: true }),
+        });
+        assert.deepEqual(result.errors, []);
       } finally {
         ndb.close();
       }
