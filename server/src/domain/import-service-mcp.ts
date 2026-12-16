@@ -26,6 +26,7 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import type { Logger } from '../logger.js';
 import {
+  assertEtnxImportInBaseLayer,
   importFromEtnx,
   planImportThoughts,
   readManifestFromBuffer,
@@ -118,6 +119,10 @@ export async function planImportFromBuffer(
   policy: McpImportPolicy | undefined,
   logger: Logger,
 ): Promise<ImportPlanResult> {
+  // Временная мера (задача 8d7ba446): план импорта в сессии небазового слоя
+  // отклоняется до чтения архива — `dry_run`/`subgraph` не обещают импорт,
+  // который `commit` всё равно отклонит.
+  assertEtnxImportInBaseLayer(ndb);
   const manifest = await readManifestFromBuffer(buf, logger);
   const thoughtPlan = planImportThoughts(ndb, manifest, policy ?? 'overwrite');
   const plan: ImportPlanResult['plan'] = {
