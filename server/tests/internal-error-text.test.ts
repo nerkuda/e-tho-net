@@ -15,16 +15,21 @@
  * Тесты идут продуктовыми путями: настоящий Fastify-сервер с реальным отказом
  * файловой системы (каталог данных внутри обычного файла → `ENOTDIR`) и
  * настоящий MCP-диспетчер `etn.ops` с заглушкой `NetworkService`, которая
- * бросает обычный `Error` с текстом внутренней ошибки.
+ * бросает обычный `Error` с текстом внутренней ошибки. Журнал MCP-границы
+ * проверяется отдельным процессом: `createStderrLogger` пишет в fd 2, и тест
+ * доказывает, что текст сбоя уходит в stderr, а stdout (в stdio-режиме —
+ * кадры протокола) остаётся чистым.
  */
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { describe, it } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import DatabaseConstructor from 'better-sqlite3';
 import type Database from 'better-sqlite3';
@@ -174,5 +179,36 @@ describe('текст внутренней ошибки не уходит на п
     } finally {
       await closeMcpContext(ctx);
     }
+  });
+
+  it('MCP: журнал MCP-границы идёт в stderr, stdout (stdio-протокол) остаётся чистым', () => {
+    // `etnErrorText` пишет текст исключения через модульный
+    // `createStderrLogger` в fd 2 — in-process этот поток не перехватить,
+    // поэтому проверка отдельным процессом: агент в stdio-режиме видит stdout,
+    // и внутренний текст там появляться не должен (замечание приёмки).
+    const contextModule = pathToFileURL(
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'mcp', 'context.ts'),
+    ).href;
+    const script =
+      `import(${JSON.stringify(contextModule)}).then((m) => {\n` +
+      "  process.stdout.write('WIRE:' + m.etnErrorText(new Error('BOOM-INTERNAL')) + '\\n');\n" +
+      '}).catch((e) => { console.error(e); process.exit(1); });';
+    const run = spawnSync(process.execPath, ['--import', 'tsx', '--eval', script], {
+      cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const stdout = run.stdout;
+    // На проводе — общий текст с кодом; ни текста исключения, ни снятого префикса.
+    assert.ok(stdout.includes('WIRE:ETN error [INTERNAL]: Internal server error'), stdout);
+    assert.ok(!stdout.includes('BOOM-INTERNAL'), `текст исключения в stdout: ${stdout}`);
+    assert.ok(!stdout.includes('Unexpected error'), `снятый префикс в stdout: ${stdout}`);
+    // Внутренний текст — в журнале сервера (stderr) вместе с сообщением границы.
+    assert.ok(run.stderr.includes('BOOM-INTERNAL'), `в журнале нет текста сбоя: ${run.stderr}`);
+    assert.ok(
+      run.stderr.includes('mcp: unexpected failure outside the domain'),
+      `журнал MCP-границы не сработал: ${run.stderr}`,
+    );
   });
 });
