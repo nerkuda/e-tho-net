@@ -1913,22 +1913,22 @@ export const ru = {
   'userMenu.disconnect': 'Отключиться',
 
   // -- Меню слоёв (screens/layers.ts) --------------------------------------
-  /** Подпись базового слоя в списке выбора. */
+  /** Подпись базового слоя в списке выбора и имя цели, когда родитель не найден.
+   *  Всегда именительный падеж: подставляется в шаблоны после слова «слой»
+   *  (ошибка dd081c7d). */
   'layers.menu.base': 'Основа',
-  /** Винительный падеж «Основу» — цель слияния/диффа, когда родитель не найден. */
-  'layers.menu.baseTo': 'Основу',
   /** Создать новый слой изменений. */
   'layers.menu.create': 'Создать новый слой…',
   /** Свойства базового слоя. */
   'layers.menu.propsBase': 'Свойства основы…',
   /** Свойства текущего (не базового) слоя. */
   'layers.menu.propsLayer': 'Свойства слоя…',
-  /** Дифф слоя (подстановка — имя целевого слоя). */
-  'layers.menu.diff': 'Отличия от «%1»…',
-  /** Слияние слоя (подстановки — имя слоя, имя цели). */
-  'layers.menu.merge': 'Слить «%1» в «%2»…',
-  /** Удаление слоя (подстановка — имя слоя). */
-  'layers.menu.delete': 'Удалить «%1»…',
+  /** Дифф слоя (подстановка — имя целевого слоя; падеж несёт слово «слоя»). */
+  'layers.menu.diff': 'Отличия от слоя «%1»…',
+  /** Слияние слоя (подстановки — имя слоя, имя цели; падеж несут слова «слой»). */
+  'layers.menu.merge': 'Слить слой «%1» в слой «%2»…',
+  /** Удаление слоя (подстановка — имя слоя; падеж несёт слово «слой»). */
+  'layers.menu.delete': 'Удалить слой «%1»…',
 
   // -- Меню строки и чипов хроники (screens/chronicle/chronicle.ts) --------
   /** Добавить новую запись хроники. */
@@ -4454,24 +4454,25 @@ export const ru = {
   'history.ostalnayaIstoriya': 'Остальная история',
 
   // -- layerMerge --------------------------------------------------------
-  'layerMerge.base': 'Основу',
+  // Имя слоя — всегда именительный падеж: его подставляет пользователь, падеж
+  // несёт слово «слой»/«слоя» перед кавычками (ошибка dd081c7d).
   'layerMerge.thought': 'мысли «%1»',
   'layerMerge.vybrannyhThoughtsIzmenennyhLayer': '%1 выбранных мыслей, изменённых в слое',
   'layerMerge.editsLayerRazreshayutsyaOtnosheniyu':
-    'Правки %1 в слое «%2» разрешаются по отношению к «%3».',
+    'Правки %1 в слое «%2» разрешаются относительно слоя «%3».',
   'layerMerge.notSucceededReadOtlichiyaThoughtVariant':
     'Не удалось прочитать отличия мысли — вариант «Объединить изменения» недоступен.',
   'layerMerge.otkazatsyaChanges': 'Отказаться от изменений',
   'layerMerge.allEditsLayerWillDeletedVernetsya':
-    'Все правки в слое будут удалены — вернётся версия «%1». Отменить нельзя.',
+    'Все правки в слое будут удалены — вернётся версия из слоя «%1». Отменить нельзя.',
   'layerMerge.polnostyuPerepisatThoughtBase': 'Полностью переписать мысль в основе',
   'layerMerge.versionLayerPerenositsyaCelikomChangesThis':
-    'Версия слоя переносится целиком, изменения «%1» по этим мыслям затираются.',
+    'Версия слоя переносится целиком, изменения в слое «%1» по этим мыслям затираются.',
   'layerMerge.mergeChanges': 'Объединить изменения',
   'layerMerge.postoyannyyKommentariyObedinyaetsyaBaseMarkeryKonflikto':
     'Постоянный комментарий объединяется с основой (маркеры конфликтов git-стиля); связи, свойства и синонимы берутся из слоя.',
-  'layerMerge.mergeThought': 'Слить мысль в «%1»?',
-  'layerMerge.mergeVybrannyeThought': 'Слить выбранные мысли в «%1»?',
+  'layerMerge.mergeThought': 'Слить мысль в слой «%1»?',
+  'layerMerge.mergeVybrannyeThought': 'Слить выбранные мысли в слой «%1»?',
   'layerMerge.label.vypolnit': 'Выполнить',
   'layerMerge.otkazatsyaChanges2': 'Отказаться от изменений?',
   'layerMerge.allEditsLayerWillDeletedBezvozvratno':
@@ -4479,7 +4480,7 @@ export const ru = {
   'layerMerge.changesDeletedLayer': 'Изменения %1 удалены из слоя.',
   'layerMerge.mergedThoughtsKommentariyObedinenKonfliktnyhBlokov':
     'Слито мыслей: %1. Комментарий объединён, конфликтных блоков: %2.',
-  'layerMerge.merged': 'Слито в «%1»: %2.',
+  'layerMerge.merged': 'Слито в слой «%1»: %2.',
   'layerMerge.notSucceededRazreshitChanges': 'Не удалось разрешить изменения',
 
   // -- layers ------------------------------------------------------------
@@ -4513,8 +4514,8 @@ export const ru = {
   'layers.label.deleteLayer': 'Удалить слой',
   'layers.notSucceededDeleteLayer': 'Не удалось удалить слой',
   'layers.allEditsLayerWillMovedKonflikte':
-    'Все правки слоя будут перенесены в «%1». При конфликте (строка изменилась в основе после создания слоя) слияние не выполнится — вы увидите список расхождений.',
-  'layers.merge': 'Слить «%1» в «%2»?',
+    'Все правки слоя будут перенесены в слой «%1». При конфликте (строка изменилась в основе после создания слоя) слияние не выполнится — вы увидите список расхождений.',
+  'layers.merge': 'Слить слой «%1» в слой «%2»?',
   'layers.label.merge': 'Слить',
   'layers.mergeRejected': 'Слияние отклонено',
   'layers.movedRows': 'Перенесено строк:',

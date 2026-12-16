@@ -1892,10 +1892,10 @@ export const en = {
   'userMenu.disconnect': 'Disconnect',
 
   // -- Меню слоёв (screens/layers.ts) --------------------------------------
-  /** Подпись базового слоя в списке выбора. */
+  /** Base layer label and the merge/diff target when the parent is unknown.
+   *  Always the name itself: templates put it after the word “layer”
+   *  (bug dd081c7d). */
   'layers.menu.base': 'Base',
-  /** Винительный падеж «Основу» — цель слияния/диффа, когда родитель не найден. */
-  'layers.menu.baseTo': 'To Base',
   /** Создать новый слой изменений. */
   'layers.menu.create': 'Create new layer…',
   /** Свойства базового слоя. */
@@ -1903,11 +1903,11 @@ export const en = {
   /** Свойства текущего (не базового) слоя. */
   'layers.menu.propsLayer': 'Layer properties…',
   /** Дифф слоя (подстановка — имя целевого слоя). */
-  'layers.menu.diff': 'Diff from “%1”…',
+  'layers.menu.diff': 'Diff from layer “%1”…',
   /** Слияние слоя (подстановки — имя слоя, имя цели). */
-  'layers.menu.merge': 'Merge “%1” into “%2”…',
+  'layers.menu.merge': 'Merge layer “%1” into layer “%2”…',
   /** Удаление слоя (подстановка — имя слоя). */
-  'layers.menu.delete': 'Delete “%1”…',
+  'layers.menu.delete': 'Delete layer “%1”…',
 
   // -- Меню строки и чипов хроники (screens/chronicle/chronicle.ts) --------
   /** Добавить новую запись хроники. */
@@ -4382,24 +4382,25 @@ export const en = {
   'history.ostalnayaIstoriya': 'Other history',
 
   // -- layerMerge --------------------------------------------------------
-  'layerMerge.base': 'Base',
+  // The layer name is always the nominative/user-given form: the word “layer”
+  // before the quotes carries the grammatical role (bug dd081c7d).
   'layerMerge.thought': 'thought “%1”',
   'layerMerge.vybrannyhThoughtsIzmenennyhLayer': '%1 selected thoughts changed in the layer',
   'layerMerge.editsLayerRazreshayutsyaOtnosheniyu':
-    'Edits of %1 in layer “%2” are resolved against “%3”.',
+    'Edits of %1 in layer “%2” are resolved against layer “%3”.',
   'layerMerge.notSucceededReadOtlichiyaThoughtVariant':
     'Failed to read thought differences — the “Merge changes” option is unavailable.',
   'layerMerge.otkazatsyaChanges': 'Discard changes',
   'layerMerge.allEditsLayerWillDeletedVernetsya':
-    'All edits in the layer will be deleted — version “%1” will return. This cannot be undone.',
+    'All edits in the layer will be deleted — the version from layer “%1” will return. This cannot be undone.',
   'layerMerge.polnostyuPerepisatThoughtBase': 'Overwrite the thought in Base completely',
   'layerMerge.versionLayerPerenositsyaCelikomChangesThis':
-    'The layer version is carried over entirely; changes of “%1” to these thoughts are overwritten.',
+    'The layer version is carried over entirely; changes in layer “%1” to these thoughts are overwritten.',
   'layerMerge.mergeChanges': 'Merge changes',
   'layerMerge.postoyannyyKommentariyObedinyaetsyaBaseMarkeryKonflikto':
     'The permanent comment is merged with Base (git-style conflict markers); links, properties and synonyms are taken from the layer.',
-  'layerMerge.mergeThought': 'Merge the thought into “%1”?',
-  'layerMerge.mergeVybrannyeThought': 'Merge the selected thoughts into “%1”?',
+  'layerMerge.mergeThought': 'Merge the thought into layer “%1”?',
+  'layerMerge.mergeVybrannyeThought': 'Merge the selected thoughts into layer “%1”?',
   'layerMerge.label.vypolnit': 'Execute',
   'layerMerge.otkazatsyaChanges2': 'Discard changes?',
   'layerMerge.allEditsLayerWillDeletedBezvozvratno':
@@ -4407,7 +4408,7 @@ export const en = {
   'layerMerge.changesDeletedLayer': 'Changes of %1 deleted from the layer.',
   'layerMerge.mergedThoughtsKommentariyObedinenKonfliktnyhBlokov':
     'Thoughts merged: %1. The comment was merged, conflict blocks: %2.',
-  'layerMerge.merged': 'Merged into “%1”: %2.',
+  'layerMerge.merged': 'Merged into layer “%1”: %2.',
   'layerMerge.notSucceededRazreshitChanges': 'Failed to resolve changes',
 
   // -- layers ------------------------------------------------------------
@@ -4441,8 +4442,8 @@ export const en = {
   'layers.label.deleteLayer': 'Delete layer',
   'layers.notSucceededDeleteLayer': 'Failed to delete the layer',
   'layers.allEditsLayerWillMovedKonflikte':
-    'All layer edits will be moved to “%1”. On a conflict (a row changed in Base after the layer was created) the merge will not run — you will see a list of differences.',
-  'layers.merge': 'Merge “%1” into “%2”?',
+    'All layer edits will be moved to layer “%1”. On a conflict (a row changed in Base after the layer was created) the merge will not run — you will see a list of differences.',
+  'layers.merge': 'Merge layer “%1” into layer “%2”?',
   'layers.label.merge': 'Merge',
   'layers.mergeRejected': 'Merge rejected',
   'layers.movedRows': 'Rows moved:',

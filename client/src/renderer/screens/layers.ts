@@ -174,7 +174,7 @@ export function buildLayerMenuItems(networkId: string, layers: Layer[]): MenuIte
   }
   if (current !== undefined && !current.is_base) {
     const targetTitle =
-      layers.find((l) => l.id === current.parent_id)?.title ?? t('layers.menu.baseTo');
+      layers.find((l) => l.id === current.parent_id)?.title ?? t('layers.menu.base');
     items.push(MENU_SEPARATOR);
     items.push(
       menuAction(t('layers.menu.diff', targetTitle), () =>
@@ -623,7 +623,7 @@ function openMergeLayerDialog(networkId: string, layerId: string): void {
   const layer = store.state.layers.find((l) => l.id === layerId);
   if (layer === undefined) return;
   const targetTitle =
-    store.state.layers.find((l) => l.id === layer.parent_id)?.title ?? t('layerMerge.base');
+    store.state.layers.find((l) => l.id === layer.parent_id)?.title ?? t('layers.menu.base');
 
   const body = div('form-stack');
   const hint = div('layer-hint');

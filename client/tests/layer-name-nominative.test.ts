@@ -1,0 +1,127 @@
+/**
+ * Имя слоя в шаблонах — всегда именительный падеж (ошибка dd081c7d).
+ *
+ * Имя слоя задаёт пользователь, поэтому вычислить падеж нельзя. Правило:
+ * подстановка имени стоит ПОСЛЕ слова «слой»/«layer»/「层」 — падеж и роль
+ * несёт это слово, а само имя остаётся в той форме, в какой его ввели.
+ * Сторож проверяет все шаблоны, куда подставляется имя слоя, во всех локалях
+ * (ru/en/zh), и запрещает возвращать отдельные падежные формы основы
+ * (`layers.menu.baseTo`, `layerMerge.base`), из-за которых и появились фразы
+ * «Отличия от «Основа»» / «в «Основу»».
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { en } from '../src/renderer/lib/locales/en.js';
+import { ru } from '../src/renderer/lib/locales/ru.js';
+import { zh } from '../src/renderer/lib/locales/zh.js';
+
+type Catalog = Record<string, string>;
+
+const CATALOGS: ReadonlyArray<readonly [string, Catalog]> = [
+  ['ru', ru as unknown as Catalog],
+  ['en', en as unknown as Catalog],
+  ['zh', zh as unknown as Catalog],
+];
+
+/**
+ * Ключ → номера подстановок `%n`, в которые попадает ИМЯ СЛОЯ.
+ * Остальные подстановки (заголовок мысли, количество) этой проверке не
+ * подлежат.
+ */
+const LAYER_NAME_PLACEHOLDERS: Readonly<Record<string, readonly number[]>> = {
+  'layers.menu.diff': [1],
+  'layers.menu.merge': [1, 2],
+  'layers.menu.delete': [1],
+  'layers.allEditsLayerWillMovedKonflikte': [1],
+  'layers.merge': [1, 2],
+  'layerMerge.editsLayerRazreshayutsyaOtnosheniyu': [2, 3],
+  'layerMerge.allEditsLayerWillDeletedVernetsya': [1],
+  'layerMerge.versionLayerPerenositsyaCelikomChangesThis': [1],
+  'layerMerge.mergeThought': [1],
+  'layerMerge.mergeVybrannyeThought': [1],
+  'layerMerge.merged': [1],
+};
+
+/**
+ * Слово-носитель падежа, которое обязано стоять непосредственно перед
+ * кавычками с именем слоя. Регулярка проверяет КОНЕЦ префикса до подстановки.
+ */
+const GENERIC_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
+  ru: /(?:^|\s)сло[а-яё]*$/u,
+  en: /(?:^|\s)layer$/i,
+  zh: /层$/,
+};
+
+/** Кавычки, в которые шаблоны заворачивают имя слоя. */
+const OPENING_QUOTES_RE = /[«“"「]+$/u;
+
+/** Префикс шаблона до подстановки `%index`, без открывающей кавычки. */
+function prefixBefore(template: string, index: number): string {
+  const marker = `%${index}`;
+  const at = template.indexOf(marker);
+  assert.ok(at >= 0, `в шаблоне нет подстановки ${marker}: ${template}`);
+  return template.slice(0, at).replace(OPENING_QUOTES_RE, '').trimEnd();
+}
+
+/** Подставить значения в шаблон (как `t()` — позиционные `%1`, `%2`, …). */
+function render(template: string, params: readonly string[]): string {
+  return template.replace(/%(\d+)/g, (_match, number: string) => params[Number(number) - 1] ?? '');
+}
+
+describe('имя слоя в шаблонах — именительный падеж (ошибка dd081c7d)', () => {
+  for (const [code, catalog] of CATALOGS) {
+    it(`${code}: каждая подстановка имени слоя стоит после слова «слой»`, () => {
+      const noun = GENERIC_LAYER_NOUN[code];
+      assert.ok(noun !== undefined, `нет правила для локали ${code}`);
+      for (const [key, indices] of Object.entries(LAYER_NAME_PLACEHOLDERS)) {
+        const template = catalog[key];
+        assert.ok(typeof template === 'string' && template !== '', `${code}: шаблон ${key} есть`);
+        for (const index of indices) {
+          const prefix = prefixBefore(template, index);
+          assert.match(
+            prefix,
+            noun,
+            `${code}.${key}: имя слоя %${index} обязано идти после слова-«слоя» (падеж несёт оно), а не в падежной фразе: «${template}»`,
+          );
+        }
+      }
+    });
+  }
+
+  it('падежные формы основы удалены из всех локалей', () => {
+    for (const [code, catalog] of CATALOGS) {
+      assert.equal('layers.menu.baseTo' in catalog, false, `${code}: нет отдельной винительной формы`);
+      assert.equal('layerMerge.base' in catalog, false, `${code}: нет отдельной падежной подписи цели`);
+      // Имя основы — ровно именительный падеж, его подставляют в шаблоны.
+      assert.equal(typeof catalog['layers.menu.base'], 'string', `${code}: имя основы есть`);
+    }
+    assert.equal((ru as unknown as Catalog)['layers.menu.base'], 'Основа');
+  });
+
+  it('фразы из постановки читаются правильно для любого имени', () => {
+    const base = (ru as unknown as Catalog)['layers.menu.base'];
+    assert.ok(typeof base === 'string', 'ru: имя основы есть');
+    const arbitrary = 'Правки августа';
+    assert.equal(render(ru['layers.menu.diff'], [base]), 'Отличия от слоя «Основа»…');
+    assert.equal(
+      render(ru['layers.menu.merge'], ['реструктуризация раздела X', base]),
+      'Слить слой «реструктуризация раздела X» в слой «Основа»…',
+    );
+    assert.equal(
+      render(ru['layers.allEditsLayerWillMovedKonflikte'], [base]),
+      'Все правки слоя будут перенесены в слой «Основа». При конфликте (строка изменилась в основе после создания слоя) слияние не выполнится — вы увидите список расхождений.',
+    );
+    assert.equal(
+      render(ru['layerMerge.allEditsLayerWillDeletedVernetsya'], [base]),
+      'Все правки в слое будут удалены — вернётся версия из слоя «Основа». Отменить нельзя.',
+    );
+    assert.equal(
+      render(ru['layerMerge.merged'], [base, '3']),
+      'Слито в слой «Основа»: 3.',
+    );
+    // Произвольное имя (без падежных форм) стоит как введено — шаблон его не склоняет.
+    assert.equal(render(ru['layers.merge'], [arbitrary, base]), 'Слить слой «Правки августа» в слой «Основа»?');
+  });
+});
