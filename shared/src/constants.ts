@@ -519,6 +519,15 @@ export const AUTH_DEFAULTS = {
 } as const satisfies Record<string, number>;
 
 /**
+ * Maximum decoded size of an uploaded attachment file, 10 MiB (02-data-model.md
+ * «Лимиты вложений»). Shared by the two hashing paths: the domain hashes and
+ * deduplicates only files up to this cap, and the `attachments.content_hash`
+ * migration backfill (`etn_file_sha256`) reads the same cap — a file above it
+ * is not read at all, so the two paths cannot drift (bug e536f35c).
+ */
+export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
  * Constants of the attachment file-exchange action tokens (task 0ba37e4d,
  * entity fccf782d, ADR f11571a2): a short-lived bearer pass that opens exactly
  * one REST file exchange with a one-line shell command. The value is

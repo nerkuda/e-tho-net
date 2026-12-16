@@ -32,6 +32,7 @@ import {
 import path from 'node:path';
 
 import {
+  ATTACHMENT_FILE_MAX_BYTES,
   ATTACHMENT_KINDS,
   ATTACHMENT_OWNER_TYPES,
   buildLikePattern,
@@ -1180,8 +1181,14 @@ function reuseAttachmentRow(
   return attachment === null ? null : { attachment, ownership_added: ownershipAdded };
 }
 
-/** Maximum decoded size of an uploaded attachment file, 10 MiB. */
-export const ATTACHMENT_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/**
+ * Максимальный декодированный размер загружаемого файла вложения, 10 МиБ.
+ * Объявлен в `@etn/shared`: тот же потолок читает миграционный хелпер
+ * `etn_file_sha256` при обратном заполнении `attachments.content_hash`
+ * (ошибка e536f35c). Реэкспорт сохраняет прежнюю точку импорта для домена,
+ * маршрутов и тестов.
+ */
+export { ATTACHMENT_FILE_MAX_BYTES };
 
 /** Extension by MIME type (for naming stored upload files). */
 const UPLOAD_MIME_EXT: Record<string, string> = {
