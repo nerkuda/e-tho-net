@@ -1,0 +1,134 @@
+{
+  "name": "dea01588-publication-hierarchy",
+  "description": "Группа «Иерархия разделов» карточки публикации (0.17.2, задача dea01588; ТП 02fb2f17; ADR 82f99976/421dc47d; требование e20746ec). Проверяет живой GUI: группа стоит на вкладке «Рецепт» и держит ОДИН общий трёхрежимный контрол (подписи режимов из словаря редактора); кнопка «Взять типы из условия рецепта» доступна при условии «в иерархии» в AST и заполняет набор; смена режима автосохраняется в `section_hierarchy`; пустой набор третьего режима НЕ сохраняется (блокирующая ошибка — видна диагностика контрола и пояснение группы, серверное значение прежнее); «Все типы связей» сохраняет `{mode:'link_types', link_types:{all:true}}`. Серверное подтверждение каждого шага — чтением публикации через `window.etn.publications.get` (waitFor) и REST-шагом api (expect) в конце. ТРЕБУЕТ фикстуры: client/scripts/ui-probe.dea01588-publication-hierarchy-seed.mjs создаёт публикацию «ИЕРАРХИЯ-ПРОБА» с AST-рецептом `parents/in_hierarchy/link_types {include_untyped:true}` и NULL-настройкой; стенд передаёт её id как {{pubId}}. Прогон одной командой: node client/scripts/ui-probe-stand.mjs --scenario client/scripts/ui-probe.dea01588-publication-hierarchy.scenario.json --scenario-seed client/scripts/ui-probe.dea01588-publication-hierarchy-seed.mjs --server-language ru.",
+  "timeout": 90000,
+  "steps": [
+    {
+      "name": "onboarding-visible",
+      "waitFor": "document.querySelector(\"input[placeholder^='http']\") !== null"
+    },
+    {
+      "name": "fill-server-url",
+      "click": "input[placeholder^='http']"
+    },
+    {
+      "name": "server-url-typed",
+      "text": "{{serverUrl}}"
+    },
+    {
+      "name": "fill-api-key",
+      "click": "input[type=password]"
+    },
+    {
+      "name": "api-key-typed",
+      "text": "{{apiKey}}"
+    },
+    {
+      "name": "connect",
+      "click": ".onboarding-card .ui-btn--primary"
+    },
+    {
+      "name": "networks-visible",
+      "waitFor": "document.querySelectorAll('.network-item').length > 0"
+    },
+    {
+      "name": "open-network",
+      "click": ".networks-list .network-item"
+    },
+    {
+      "name": "nav-ready",
+      "waitFor": "document.querySelector('[title=\"Публикации\"]') !== null"
+    },
+    {
+      "name": "open-publications-view",
+      "click": "[title=\"Публикации\"]"
+    },
+    {
+      "name": "library-visible",
+      "waitFor": "document.querySelectorAll('.pub-entry, .pub-card').length > 0"
+    },
+    {
+      "name": "open-publication",
+      "eval": "(() => { const cards = [...document.querySelectorAll('.pub-entry, .pub-card')]; const el = cards.find((e) => e.textContent.includes('ИЕРАРХИЯ-ПРОБА')); if (!el) return false; el.click(); return true; })()"
+    },
+    {
+      "name": "card-opened",
+      "waitFor": "document.querySelector('#pub-card-title')?.value === 'ИЕРАРХИЯ-ПРОБА'"
+    },
+    {
+      "name": "open-recipe-tab",
+      "eval": "(() => { const tabs = [...document.querySelectorAll('.ui-tab')]; const tab = tabs.find((e) => e.textContent.trim() === 'Рецепт'); if (!tab) return false; tab.click(); return true; })()"
+    },
+    {
+      "name": "hierarchy-visible",
+      "waitFor": "document.querySelector('.pub-card-hierarchy') !== null"
+    },
+    {
+      "name": "hierarchy-modes",
+      "probe": "[...document.querySelectorAll('.pub-card-hierarchy .fv-mode button')].map((b) => b.textContent.trim())",
+      "expect": ["по структуре", "по всем связям", "по выбранным типам связей"]
+    },
+    {
+      "name": "copy-available",
+      "probe": "document.querySelector('.pub-card-hierarchy-actions button')?.disabled",
+      "expect": false
+    },
+    {
+      "name": "apply-from-recipe",
+      "click": ".pub-card-hierarchy-actions button"
+    },
+    {
+      "name": "saved-from-recipe",
+      "waitFor": "(async () => { const p = await window.etn.publications.get('{{networkId}}', '{{pubId}}'); const h = p.section_hierarchy; return h?.mode === 'link_types' && JSON.stringify(h.link_types) === JSON.stringify({ type_ids: [], include_untyped: true }); })()"
+    },
+    {
+      "name": "third-mode-active",
+      "probe": "[...document.querySelectorAll('.pub-card-hierarchy .fv-mode button')].find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent.trim()",
+      "expect": "по выбранным типам связей"
+    },
+    {
+      "name": "switch-all-links",
+      "eval": "(() => { const buttons = [...document.querySelectorAll('.pub-card-hierarchy .fv-mode button')]; const btn = buttons.find((b) => b.textContent.trim() === 'по всем связям'); if (!btn) return false; btn.click(); return true; })()"
+    },
+    {
+      "name": "saved-all-links",
+      "waitFor": "(async () => { const p = await window.etn.publications.get('{{networkId}}', '{{pubId}}'); return p.section_hierarchy?.mode === 'all_links'; })()"
+    },
+    {
+      "name": "empty-set-click",
+      "eval": "(() => { const buttons = [...document.querySelectorAll('.pub-card-hierarchy .fv-mode button')]; const btn = buttons.find((b) => b.textContent.trim() === 'по выбранным типам связей'); if (!btn) return false; btn.click(); return true; })()"
+    },
+    {
+      "name": "empty-set-not-saved",
+      "waitFor": "(async () => { await new Promise((resolve) => setTimeout(resolve, 900)); const p = await window.etn.publications.get('{{networkId}}', '{{pubId}}'); return p.section_hierarchy?.mode === 'all_links'; })()"
+    },
+    {
+      "name": "empty-set-diagnostic",
+      "probe": "document.querySelector('.pub-card-hierarchy .fv-linktypes__diagnostic')?.hidden",
+      "expect": false
+    },
+    {
+      "name": "empty-set-notice",
+      "probe": "(() => { const group = document.querySelector('.pub-card-hierarchy')?.closest('.pub-card-recipe-group'); return (group?.textContent ?? '').includes('Набор типов связей пуст'); })()",
+      "expect": true
+    },
+    {
+      "name": "mark-all-link-types",
+      "eval": "(() => { const boxes = [...document.querySelectorAll('.pub-card-hierarchy .fv-linktypes .ui-choice-row input')]; const all = boxes[boxes.length - 1]; if (!all) return false; all.click(); return true; })()"
+    },
+    {
+      "name": "saved-all-link-types",
+      "waitFor": "(async () => { const p = await window.etn.publications.get('{{networkId}}', '{{pubId}}'); const h = p.section_hierarchy; return h?.mode === 'link_types' && h.link_types?.all === true; })()"
+    },
+    {
+      "name": "final-setting",
+      "api": {
+        "name": "final-setting",
+        "method": "GET",
+        "path": "/networks/{{networkId}}/publications/{{pubId}}",
+        "expression": "data.section_hierarchy"
+      },
+      "expect": { "mode": "link_types", "link_types": { "all": true } }
+    }
+  ]
+}

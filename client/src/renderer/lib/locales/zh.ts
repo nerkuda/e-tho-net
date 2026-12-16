@@ -1573,6 +1573,17 @@ export const zh = {
   'publication.recipe.group.extras': '附加材料',
   'publication.recipe.group.extrasHint': '指定需要作为附加材料包含在出版物中的属性值。',
   'publication.recipe.group.numbering': '章节编号',
+  // Иерархия разделов публикации (0.17.2, задача dea01588).
+  'publication.recipe.group.hierarchy': '章节层级',
+  'publication.recipe.group.hierarchyHint':
+    '选择用于构建章节树的链接：结构化父级、全部链接或选定的链接类型。',
+  'publication.recipe.hierarchy.copyFromRecipe': '从条件中取类型',
+  'publication.recipe.hierarchy.copyFromRecipeHint':
+    '用标题条件中“在层级中”的链接类型填充集合。',
+  'publication.recipe.hierarchy.copyUnavailable':
+    '条件中没有带非空链接类型集合的“在层级中”条件。',
+  'publication.recipe.hierarchy.emptyNotSaved':
+    '链接类型集合为空——设置未保存。请选择链接类型或“全部链接类型”。',
   'publication.cover.title': '封面',
   'publication.cover.tab.attachments': '附件',
   'publication.cover.tab.url': '超链接（URL）',

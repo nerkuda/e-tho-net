@@ -24,7 +24,15 @@
  * пользуется карточка публикации (плумбинг автосохранения — `editor/publication-card.ts`).
  */
 
-import type { NetworkProperty, PublicationTitleRecipe } from '@etn/shared';
+import {
+  filterAstHierarchyModeApplies,
+  filterHierarchyLinkTypesEmpty,
+  isPublicationTitleRecipeAst,
+  type FilterAstLinkTypes,
+  type FilterAstNode,
+  type NetworkProperty,
+  type PublicationTitleRecipe,
+} from '@etn/shared';
 
 import {
   buildFilterAst,
@@ -248,4 +256,64 @@ export function buildRecipeBuilder(opts: {
     hasBlockingIssues: () => hasBlockingIssues(constructorFilterIssues(state.tree ?? null)),
     destroy: () => editor.destroy(),
   };
+}
+
+/**
+ * Типы связей, заданные условиями «в иерархии» рецепта (0.17.2, задача
+ * dea01588; кнопка «Взять типы из условия рецепта» — решение заказчика
+ * 16.12.2026). Обходит AST-тело рецепта, включая подвыборки, и объединяет
+ * наборы всех листов `mode: "link_types"`: `{ all: true }` выигрывает, иначе
+ * union `type_ids` с OR `include_untyped`. Режим учитывается только у
+ * применимого операнда — общий предикат `filterAstHierarchyModeApplies`
+ * (та же точка правды, что у записи wire редактора; второй проверки нет).
+ *
+ * Плоский формат и рецепт без таких условий — `undefined` (переносить нечего);
+ * пустой набор ({@link filterHierarchyLinkTypesEmpty}) не копируется — он сам
+ * блокирует сохранение настройки. Чистая: юнит-тест.
+ */
+export function recipeHierarchyLinkTypes(
+  definition: PublicationTitleRecipe | null | undefined,
+): FilterAstLinkTypes | undefined {
+  if (!isPublicationTitleRecipeAst(definition)) return undefined;
+  let all = false;
+  let includeUntyped = false;
+  const typeIds: string[] = [];
+  let found = false;
+  const walk = (node: FilterAstNode): void => {
+    if ('op' in node) {
+      for (const child of node.children) walk(child);
+      return;
+    }
+    if (
+      node.mode === 'link_types' &&
+      node.link_types !== undefined &&
+      filterAstHierarchyModeApplies(node.entity.kind, node.operator)
+    ) {
+      found = true;
+      const set = node.link_types;
+      if ('all' in set) {
+        all = true;
+      } else {
+        for (const id of set.type_ids) {
+          if (!typeIds.includes(id)) typeIds.push(id);
+        }
+        if (set.include_untyped === true) includeUntyped = true;
+      }
+    }
+    const value = node.value;
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      'query' in value
+    ) {
+      walk(value.query);
+    }
+  };
+  walk(definition.filter);
+  if (!found) return undefined;
+  const union: FilterAstLinkTypes = all
+    ? { all: true }
+    : { type_ids: typeIds, include_untyped: includeUntyped };
+  return filterHierarchyLinkTypesEmpty(union) ? undefined : union;
 }

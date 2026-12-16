@@ -19,14 +19,18 @@
  * `nav-core` (ADR fadf99e0); строки — из словаря `t()`.
  */
 
-import type {
-  Attachment,
-  AttachmentOwnerRef,
-  NetworkProperty,
-  Publication,
-  PublicationUpdateInput,
-  Shelf,
-  ThoughtRef,
+import {
+  filterHierarchyLinkTypesEmpty,
+  type Attachment,
+  type AttachmentOwnerRef,
+  type FilterAstHierarchyMode,
+  type FilterAstLinkTypes,
+  type NetworkProperty,
+  type Publication,
+  type PublicationSectionHierarchy,
+  type PublicationUpdateInput,
+  type Shelf,
+  type ThoughtRef,
 } from '@etn/shared';
 
 import { createMdEditor } from './md-editor.js';
@@ -75,6 +79,10 @@ import {
   type EntityOption,
 } from '../lib/entity-picker.js';
 import { buildMetadataBlock } from '../lib/metadata.js';
+import {
+  buildFilterHierarchyControl,
+  type FilterHierarchyChange,
+} from '../lib/filter-value.js';
 import type { PropertyRegistryRow } from '../lib/property-list.js';
 import { store } from '../state.js';
 import { FLUSH_LIVE_EDITS_EVENT } from '../lib/field-exit.js';
@@ -92,6 +100,7 @@ import {
 import {
   buildRecipeBuilder,
   loadPropertyRows,
+  recipeHierarchyLinkTypes,
   propertyChipTitles,
   propertyEntityOptions,
   type RecipeBuilder,
@@ -777,6 +786,20 @@ function buildRecipePane(): HTMLElement {
   selectGroup.body.append(recipeHost, numberingBlock);
   pane.append(selectGroup.root);
 
+  // 1a. ИЕРАРХИЯ РАЗДЕЛОВ (0.17.2, задача dea01588): источник родительских
+  // рёбер дерева. Контрол ОДИН на все места применения — общая фабрика
+  // `buildFilterHierarchyControl` (второго нет, ADR 421dc47d п.13).
+  const hierarchyGroup = recipeGroup(
+    t('publication.recipe.group.hierarchy'),
+    t('publication.recipe.group.hierarchyHint'),
+  );
+  const hierarchyActions = div('pub-card-hierarchy-actions');
+  const hierarchyHost = div('pub-card-hierarchy');
+  const hierarchyError = fieldError('');
+  hierarchyError.classList.add('hidden');
+  hierarchyGroup.body.append(hierarchyActions, hierarchyHost, hierarchyError);
+  pane.append(hierarchyGroup.root);
+
   // 2. СВОЙСТВА С СОДЕРЖИМЫМ РАЗДЕЛОВ (text_sources) и
   // 3. ДОПОЛНИТЕЛЬНЫЕ МАТЕРИАЛЫ (extra_properties).
   const textsGroup = recipeGroup(
@@ -823,6 +846,9 @@ function buildRecipePane(): HTMLElement {
   let recipeFromKey: string | null = null;
   /** Любая правка формы рецепта — в отложенное сохранение (ошибка 82aada28). */
   const onRecipeChange = (): void => {
+    // Кнопка переноса типов следует за определением: правка условия «в иерархии»
+    // меняет доступность и набор (решение заказчика 16.12.2026).
+    refreshHierarchyCopyButton();
     // Блокирующая запись отбора (пустой набор типов связей режима «в иерархии»,
     // замечание проверки 2026-12-16 п.2) НЕ автосохраняется: сервер отверг бы
     // определение при сборке публикации, а футера с гейтом у рецепта нет.
@@ -831,6 +857,108 @@ function buildRecipePane(): HTMLElement {
     if (builder === null || builder.hasBlockingIssues()) return;
     queueSave({ title_recipe: builder.getDefinition() });
   };
+
+  // --- настройка «Иерархия разделов» (0.17.2, задача dea01588) -------------
+  /** Режим обхода дерева; черновик, пока настройка не сохранена. */
+  let hierarchyMode: FilterAstHierarchyMode = 'structural';
+  /** Черновик набора третьего режима живёт и вне него (ADR 421dc47d п.11). */
+  let hierarchyLinkTypes: FilterAstLinkTypes | undefined;
+  /** Снимок серверной настройки, уже показанной контролом: эхо собственного
+   *  сохранения контрол не пересобирает (фокус чип-поля не теряется). */
+  let hierarchyFromKey: string | null = null;
+
+  /** Значение по проводу из черновика контрола; `null` — набор пуст (блокировка). */
+  const hierarchyPayload = (): PublicationSectionHierarchy | null => {
+    if (hierarchyMode === 'structural' || hierarchyMode === 'all_links') {
+      return { mode: hierarchyMode };
+    }
+    if (hierarchyLinkTypes === undefined || filterHierarchyLinkTypesEmpty(hierarchyLinkTypes)) {
+      return null;
+    }
+    return { mode: 'link_types', link_types: hierarchyLinkTypes };
+  };
+
+  /** Запись выбора контрола: правка значения и отложенное сохранение. Пустой
+   *  набор третьего режима НЕ сохраняется — блокирующая ошибка, как в редакторе
+   *  отбора (правило одно: `filterHierarchyLinkTypesEmpty`). */
+  const onHierarchyChange = (change: FilterHierarchyChange): void => {
+    hierarchyMode = change.mode;
+    if (change.linkTypes !== undefined) hierarchyLinkTypes = change.linkTypes;
+    const payload = hierarchyPayload();
+    if (payload === null) {
+      hierarchyError.textContent = t('publication.recipe.hierarchy.emptyNotSaved');
+      hierarchyError.classList.remove('hidden');
+      return;
+    }
+    hierarchyError.classList.add('hidden');
+    hierarchyFromKey = JSON.stringify(payload);
+    queueSave({ section_hierarchy: payload });
+  };
+
+  /** Пересобрать контрол из черновика (смена режима — смена вида). Узел
+   *  контрола одиночный, а не коллекция списка: снимаем прежний и ставим новый
+   *  (тот же приём, что у `recipeHost`; сторож 6952c619 — про списки). */
+  const renderHierarchy = (): void => {
+    while (hierarchyHost.firstChild !== null) hierarchyHost.removeChild(hierarchyHost.firstChild);
+    hierarchyHost.append(
+      buildFilterHierarchyControl({
+        mode: hierarchyMode,
+        linkTypes: hierarchyLinkTypes,
+        linkTypesCatalogue: store.state.linkTypes,
+        extraClass: 'pub-card-hierarchy-control',
+        onChange: onHierarchyChange,
+      }),
+    );
+  };
+
+  /** Кнопка переноса типов из условия рецепта: доступна, только если в текущем
+   *  определении есть лист «в иерархии» с непустым набором типов связей. */
+  const refreshHierarchyCopyButton = (): void => {
+    const recipe = builder?.getDefinition() ?? instance?.publication?.title_recipe ?? null;
+    const available = recipeHierarchyLinkTypes(recipe) !== undefined;
+    hierarchyCopyButton.disabled = !available;
+    hierarchyCopyButton.title = available
+      ? t('publication.recipe.hierarchy.copyFromRecipeHint')
+      : t('publication.recipe.hierarchy.copyUnavailable');
+  };
+
+  const hierarchyCopyButton = uiButton({
+    label: t('publication.recipe.hierarchy.copyFromRecipe'),
+    role: 'ghost',
+    size: 's',
+    disabled: true,
+    onClick: () => {
+      const recipe = builder?.getDefinition() ?? instance?.publication?.title_recipe ?? null;
+      const linkTypes = recipeHierarchyLinkTypes(recipe);
+      if (linkTypes === undefined) return;
+      hierarchyMode = 'link_types';
+      hierarchyLinkTypes = linkTypes;
+      hierarchyError.classList.add('hidden');
+      const payload: PublicationSectionHierarchy = { mode: 'link_types', link_types: linkTypes };
+      hierarchyFromKey = JSON.stringify(payload);
+      renderHierarchy();
+      queueSave({ section_hierarchy: payload });
+    },
+  });
+  hierarchyActions.append(hierarchyCopyButton);
+
+  /** Показать серверную настройку; эхо собственного сохранения — no-op. */
+  const applyHierarchyFrom = (value: PublicationSectionHierarchy | null): void => {
+    const key = JSON.stringify(value ?? null);
+    if (hierarchyFromKey !== null && key === hierarchyFromKey) return;
+    hierarchyFromKey = key;
+    hierarchyMode = value?.mode ?? 'structural';
+    hierarchyLinkTypes = value?.mode === 'link_types' ? value.link_types : undefined;
+    hierarchyError.classList.add('hidden');
+    renderHierarchy();
+  };
+
+  // Контрол строится сразу с группой: карточка может открыться с записью без
+  // поля (частичный снимок списка) — updater тогда нечего применять, а группа
+  // обязана показывать режим по умолчанию (структурные связи), а не пустоту.
+  renderHierarchy();
+  // Показанное — прежнее поведение (NULL): первое эхо сервера без пересборки.
+  hierarchyFromKey = JSON.stringify(null);
 
   const networkId = store.state.networkId;
   let registry: Map<string, NetworkProperty> | null = null;
@@ -970,6 +1098,12 @@ function buildRecipePane(): HTMLElement {
       });
       recipeHost.append(builder.root);
     }
+    // Кнопка переноса следует и за внешним изменением рецепта (realtime).
+    refreshHierarchyCopyButton();
+    // Настройка иерархии: эхо своего сохранения не пересобирает контрол
+    // (защита фокуса — тот же приём, что у рецепта). Частичная запись живого
+    // кэша без поля (ошибка 4efb01bb) настройку не сбрасывает.
+    if (p.section_hierarchy !== undefined) applyHierarchyFrom(p.section_hierarchy);
   });
   if (instance?.publication != null) apply(instance.publication);
   return pane;

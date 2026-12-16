@@ -2722,6 +2722,17 @@ export const ru = {
   'publication.recipe.group.extrasHint':
     'Укажите свойства, значения которых нужно включить в публикацию как дополнительные материалы.',
   'publication.recipe.group.numbering': 'НУМЕРАЦИЯ РАЗДЕЛОВ',
+  // Иерархия разделов публикации (0.17.2, задача dea01588): источник рёбер дерева.
+  'publication.recipe.group.hierarchy': 'ИЕРАРХИЯ РАЗДЕЛОВ',
+  'publication.recipe.group.hierarchyHint':
+    'Выберите, по каким связям строить дерево разделов: по структурным родителям, по всем связям или по выбранным типам связей.',
+  'publication.recipe.hierarchy.copyFromRecipe': 'Взять типы из условия рецепта',
+  'publication.recipe.hierarchy.copyFromRecipeHint':
+    'Заполнить набор типов связей из условия «в иерархии» рецепта заголовков.',
+  'publication.recipe.hierarchy.copyUnavailable':
+    'В рецепте нет условия «в иерархии» с непустым набором типов связей.',
+  'publication.recipe.hierarchy.emptyNotSaved':
+    'Набор типов связей пуст — настройка не сохранена. Выберите тип связи или «Все типы связей».',
   // Диалог обложки публикации (задача b02ef1cf).
   'publication.cover.title': 'Обложка',
   'publication.cover.tab.attachments': 'Вложения',

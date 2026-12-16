@@ -2666,6 +2666,17 @@ export const en = {
   'publication.recipe.group.extrasHint':
     'Specify properties whose values should be included in the publication as additional materials.',
   'publication.recipe.group.numbering': 'SECTION NUMBERING',
+  // Иерархия разделов публикации (0.17.2, задача dea01588).
+  'publication.recipe.group.hierarchy': 'SECTION HIERARCHY',
+  'publication.recipe.group.hierarchyHint':
+    'Choose which links build the section tree: structural parents, all links, or selected link types.',
+  'publication.recipe.hierarchy.copyFromRecipe': 'Take types from recipe condition',
+  'publication.recipe.hierarchy.copyFromRecipeHint':
+    'Fill the link-type set from an “in hierarchy” condition of the title recipe.',
+  'publication.recipe.hierarchy.copyUnavailable':
+    'The recipe has no “in hierarchy” condition with a non-empty link-type set.',
+  'publication.recipe.hierarchy.emptyNotSaved':
+    'The link-type set is empty — the setting was not saved. Pick a link type or “All link types”.',
   // Диалог обложки публикации (задача b02ef1cf).
   'publication.cover.title': 'Cover',
   'publication.cover.tab.attachments': 'Attachments',
