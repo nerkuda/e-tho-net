@@ -458,18 +458,38 @@ describe('двойной клик по облачку вне карты — от
       'структуры: пары setActiveView + focusFromUi быть не должно',
     );
 
-    // Одиночный клик чипов закреплённых и истории фокус НЕ переводит.
-    for (const [path, fnName] of [
-      [SRC.pinnedBar, 'openPinnedEntry'],
-      [SRC.historyBar, 'openEntry'],
-    ] as const) {
-      const body = functionBody(readText(path), `function ${fnName}(`);
-      assert.ok(!body.includes('focusFromUi('), `${path}: одиночный клик фокус не переводит`);
-      assert.ok(
-        body.includes('openThoughtInEditor('),
-        `${path}: одиночный клик открывает редактор`,
-      );
-    }
+    // Одиночный клик чипов истории фокус НЕ переводит.
+    const historyBody = functionBody(readText(SRC.historyBar), 'function openEntry(');
+    assert.ok(
+      !historyBody.includes('focusFromUi('),
+      'история: одиночный клик фокус не переводит',
+    );
+    assert.ok(
+      historyBody.includes('openThoughtInEditor('),
+      'история: одиночный клик открывает редактор',
+    );
+
+    // Закреплённые — исключение экрана «Карта мыслей» (задача 8cbdb6fc): на
+    // карте и одиночный, и двойной клик переводят мысль в фокус; на прочих
+    // экранах — прежнее правило «редактор без смены фокуса». Фокус ставится
+    // фабричным жестом `doubleClickFocusOnMap`, а не копией пары «вид + фокус».
+    const pinnedBody = functionBody(readText(SRC.pinnedBar), 'function openPinnedEntry(');
+    assert.ok(
+      pinnedBody.includes("store.state.activeView === 'map'"),
+      'закреплённые: ветка исключения — только на экране «Карта мыслей»',
+    );
+    assert.ok(
+      pinnedBody.includes('doubleClickFocusOnMap('),
+      'закреплённые: на карте одиночный клик идёт фабричным жестом «открыть + фокус»',
+    );
+    assert.ok(
+      !pinnedBody.includes('focusFromUi('),
+      'закреплённые: фокус ставится общим фабричным жестом, а не копией',
+    );
+    assert.ok(
+      pinnedBody.includes('openThoughtInEditor('),
+      'закреплённые: на прочих экранах одиночный клик открывает редактор',
+    );
   });
 
   it('ключ onDoubleClick есть только у владельцев жеста — новый потребитель правило не обойдёт', () => {

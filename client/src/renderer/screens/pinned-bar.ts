@@ -35,7 +35,7 @@ import type { ThoughtRef } from '@etn/shared';
 // Мини-облачка закреплённых и строки их дропдауна собирает общая фабрика:
 // значок, цвета, начертание, бледность и метка корзины — из одного
 // представления мысли (стандарт «представление мысли — только через фабрику»).
-import { createThoughtCloud } from '../lib/thought-cloud.js';
+import { createThoughtCloud, doubleClickFocusOnMap } from '../lib/thought-cloud.js';
 import {
   showOutOfCanvasThoughtMenu,
   type ThoughtMenuOptions,
@@ -140,12 +140,21 @@ function currentPins(): string[] {
 
 /**
  * Opens a pinned thought the way the active view implies (08-ui-spec.md §16).
- * Одиночный клик фокус холста НЕ переводит (элемент 1bd47ca3 v3, задача
- * ef085714): на «Структурах»/«Дневнике» — экранный вход открытия, на остальных
- * экранах — только редактор. Фокус и активацию «Карты мыслей» даёт двойной клик
- * — жест фабрики облачка (`doubleClickFocusOnMap`).
+ * На экране «Карта мыслей» и одиночный, и двойной клик переводят мысль в фокус
+ * — исключение из общего правила (задача 8cbdb6fc). Одиночному нужен тот же
+ * жест фабрики облачка `doubleClickFocusOnMap` («открыть + фокус + карта»); на
+ * самой карте активация вида внутри него — no-op. На остальных экранах правило
+ * прежнее (элемент 1bd47ca3 v3, задача ef085714): одиночный клик — экранный
+ * вход открытия («Структуры»/«Дневник») или только редактор, без смены фокуса;
+ * фокус и активацию «Карты мыслей» даёт двойной клик — жест той же фабрики.
  */
 function openPinnedEntry(id: string): void {
+  if (store.state.activeView === 'map') {
+    // Карта: одиночный клик повторяет двойной. Набор действий не дублируем —
+    // «открыть + фокус + карта» живёт в одном месте, в фабрике облачка.
+    doubleClickFocusOnMap(id);
+    return;
+  }
   if (store.state.activeView === 'structures') {
     void openStructuresThought(id);
   } else if (store.state.activeView === 'chronicle') {
