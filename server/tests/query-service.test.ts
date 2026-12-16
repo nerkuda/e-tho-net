@@ -16,6 +16,7 @@ import type { NetworkDb } from '../src/db/network-db.js';
 import {
   mcpRequestToQuery,
   queryThoughts,
+  structureRequestToQuery,
   type ThoughtQueryRequest as CanonicalQueryRequest,
   type ThoughtQueryResult,
 } from '../src/domain/query-service.js';
@@ -73,6 +74,11 @@ function seedLink(ndb: NetworkDb, sourceId: string, targetId: string, typeId: st
     )
     .run(id, sourceId, targetId, typeId);
   return id;
+}
+
+/** Пометить мысль на удаление (корзина) — колонка `marked_for_deletion`. */
+function markTrashed(ndb: NetworkDb, thoughtId: string): void {
+  ndb.prepare('UPDATE thoughts SET marked_for_deletion = 1 WHERE id = ?').run(thoughtId);
 }
 
 /** Insert a link type and return its id. */
@@ -698,6 +704,138 @@ describe('query service (N1)', { skip: !nativeAvailable() }, () => {
     assert.equal(res.truncated, true);
     assert.equal(res.reason, 'max_nodes');
     assert.ok((res.total ?? 0) <= 3);
+  });
+
+  // ===========================================================================
+  // Фасадное пред-сужение поддерева при пустом наборе критериев (ошибка
+  // a9bf5bb5; та же причина — ошибка de30602c, задача 112c311e).
+  //
+  // Явные `active: "any"` и `trashed: "any"` снимают оба умолчания видимости;
+  // если других критериев нет, листьев AST не остаётся — но `in_subtree_of` /
+  // `parent_ids` остаётся критерием запроса: пустое поддерево даёт пустую
+  // выдачу, непустое — ограничение поверх базового WHERE, а не «вся сеть».
+  // ===========================================================================
+
+  describe('фасадное пред-сужение поддерева (ошибка a9bf5bb5)', () => {
+    /** Сцена: корень S с тремя потомками (живой/неактуальный/корзинный) и чужак вне сцены. */
+    function seedScene(ndb: NetworkDb) {
+      const scene = seedThought(ndb, 'Сцена');
+      const live = seedThought(ndb, 'Живая мысль сцены');
+      const inactive = seedThought(ndb, 'Неактуальная мысль сцены', { active: 0 });
+      const trashed = seedThought(ndb, 'Помеченная мысль сцены');
+      markTrashed(ndb, trashed);
+      const foreign = seedThought(ndb, 'Живая мысль вне сцены');
+      seedLink(ndb, scene, live);
+      seedLink(ndb, scene, inactive);
+      seedLink(ndb, scene, trashed);
+      return { scene, live, inactive, trashed, foreign };
+    }
+
+    /**
+     * REST-эквивалент: `structureRequestToQuery` + движок в режиме REST
+     * (`emptyFilterMode: 'home_orphans'` — так его вызывает `POST /thoughts/query`).
+     */
+    function runRest(ndb: NetworkDb, request: Parameters<typeof structureRequestToQuery>[0]) {
+      return queryThoughts(ndb, 'u', structureRequestToQuery({ count: true, limit: 100, offset: 0, ...request }), {
+        emptyFilterMode: 'home_orphans',
+        maxLimit: 200,
+      });
+    }
+
+    it('active "any" + trashed "any": поддерево, включая неактуальную и помеченную, и только оно', () => {
+      const ndb = createInMemoryNetworkDb();
+      const { scene, live, inactive, trashed, foreign } = seedScene(ndb);
+
+      const res = run(ndb, {
+        in_subtree_of: scene,
+        max_depth: 1,
+        active: 'any',
+        trashed: 'any',
+      });
+      assert.deepEqual(
+        res.hits.map((h) => h.id).sort(),
+        [scene, live, inactive, trashed].sort(),
+        'выдача — сцена целиком, включая неактуальную и помеченную',
+      );
+      assert.equal(res.total, 4, 'счётчик — по поддереву, а не по всей сети');
+      assert.equal(res.hits.some((h) => h.id === foreign), false, 'вне поддерева — ничего');
+      const depths = new Map(res.hits.map((h) => [h.id, h.depth]));
+      assert.equal(depths.get(scene), 0);
+      assert.equal(depths.get(trashed), 1);
+    });
+
+    it('связка с keywords: слово ищется внутри поддерева (поведение не изменилось)', () => {
+      const ndb = createInMemoryNetworkDb();
+      const { scene, live, foreign } = seedScene(ndb);
+      // Одно и то же слово есть в сцене и вне её: без поддерева — обе мысли…
+      const withoutSubtree = run(ndb, { keywords: 'жив*', active: 'any', trashed: 'any' });
+      assert.deepEqual(withoutSubtree.hits.map((h) => h.id).sort(), [live, foreign].sort());
+      // …с поддеревом — только мысль сцены (лист keywords держит AST непустым).
+      const inSubtree = run(ndb, {
+        in_subtree_of: scene,
+        max_depth: 1,
+        keywords: 'жив*',
+        active: 'any',
+        trashed: 'any',
+      });
+      assert.deepEqual(inSubtree.hits.map((h) => h.id), [live]);
+      assert.equal(inSubtree.total, 1);
+    });
+
+    it('пустое поддерево — пустая выдача, а не вся сеть', () => {
+      const ndb = createInMemoryNetworkDb();
+      seedScene(ndb);
+      const res = run(ndb, {
+        in_subtree_of: randomUUID(),
+        max_depth: 1,
+        active: 'any',
+        trashed: 'any',
+      });
+      assert.equal(res.total, 0);
+      assert.deepEqual(res.hits, []);
+    });
+
+    it('REST-эквивалент: parent_ids + show_inactive + trashed подчиняются тому же правилу', () => {
+      const ndb = createInMemoryNetworkDb();
+      const { scene, live, inactive, trashed, foreign } = seedScene(ndb);
+
+      // `show_inactive` → active 'any', `trashed: true` → trashed 'any': других
+      // листьев у фильтра нет — ровно случай ошибки a9bf5bb5.
+      const res = runRest(ndb, {
+        parent_ids: [scene],
+        show_inactive: true,
+        trashed: true,
+        sort: 'alpha',
+        order: 'asc',
+      });
+      assert.deepEqual(
+        res.items.map((t) => t.id).sort(),
+        [scene, live, inactive, trashed].sort(),
+        'REST-путь: только поддерево, включая неактуальную и помеченную',
+      );
+      assert.equal(res.total, 4);
+      assert.equal(res.items.some((t) => t.id === foreign), false);
+    });
+
+    it('умолчания видимости не изменились: без флагов — только живые узлы поддерева', () => {
+      const ndb = createInMemoryNetworkDb();
+      const { scene, live, inactive, trashed } = seedScene(ndb);
+
+      // MCP-умолчания: active 'true' / trashed 'false'.
+      const viaMcp = run(ndb, { in_subtree_of: scene, max_depth: 1 });
+      assert.deepEqual(viaMcp.hits.map((h) => h.id).sort(), [scene, live].sort());
+      assert.equal(viaMcp.total, 2);
+      assert.equal(viaMcp.hits.some((h) => h.id === inactive || h.id === trashed), false);
+
+      // REST-умолчания: те же active 'true' и корзина выключена.
+      const viaRest = runRest(ndb, { parent_ids: [scene], sort: 'alpha', order: 'asc' });
+      assert.deepEqual(viaRest.items.map((t) => t.id).sort(), [scene, live].sort());
+      assert.equal(viaRest.total, 2);
+
+      // Явный active: 'false' по-прежнему даёт только неактуальные узлы поддерева.
+      const onlyInactive = run(ndb, { in_subtree_of: scene, max_depth: 1, active: 'false' });
+      assert.deepEqual(onlyInactive.hits.map((h) => h.id), [inactive]);
+    });
   });
 
   // ===========================================================================
