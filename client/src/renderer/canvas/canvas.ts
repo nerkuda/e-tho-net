@@ -418,8 +418,14 @@ export function mountCanvas(canvasHost: HTMLElement): () => void {
   });
 
   // Add-thought dialog (H14) and external file/URL drops (08-ui-spec.md §7).
+  // Все три зоны проходят через ОДНУ проводку (ошибка 86939577): соседи —
+  // запрещённая цель, а не «зона без обработчиков».
   mountAddDialog();
-  wireZoneExternalDrops({ parents: zoneParents, children: zoneChildren });
+  wireZoneExternalDrops({
+    parents: zoneParents,
+    siblings: zoneSiblings,
+    children: zoneChildren,
+  });
   // Internal cloud drag-n-drop (move / link / reorder / copy) — one delegation
   // point on the canvas host; siblings are handled there as a non-target.
   wireCloudDrag(host, {
