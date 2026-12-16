@@ -23,15 +23,24 @@
     },
 
     { "name": "open-activity-view", "click": "button.view-tab[title=\"События\"]" },
+    {
+      "name": "show-activity-filters",
+      "eval": "(() => { const host = document.querySelector('.activity'); if (!host || !host.classList.contains('fp-hidden')) return 'already-shown'; const tgl = host.querySelector('.fp-toggle'); if (!tgl) return 'no-toggle'; tgl.click(); return 'ok'; })()"
+    },
+    {
+      "name": "activity-filters-shown",
+      "timeout": 10000,
+      "waitFor": "document.querySelector('.activity-filter .ft-add-condition')?.getBoundingClientRect().width > 0"
+    },
     { "name": "editor-mounted", "waitFor": "document.querySelector('.activity-filter .fe .ft-group') !== null" },
     {
       "name": "footer-apply-button",
-      "probe": "document.querySelector('.activity-filter .fe-foot .ff-apply')?.textContent ?? null",
+      "probe": "document.querySelector('.activity-filter .ff-apply')?.textContent ?? null",
       "expect": "Применить"
     },
     {
       "name": "footer-clear-button",
-      "probe": "document.querySelector('.activity-filter .fe-foot .ff-clear') !== null",
+      "probe": "document.querySelector('.activity-filter .ff-clear') !== null",
       "expect": true
     },
     {
@@ -50,6 +59,7 @@
       "expect": true
     },
 
+    { "name": "hover-filter-tree", "hover": ".activity-filter .ft" },
     { "name": "add-action-row", "click": ".activity-filter .ft-add-condition" },
     { "name": "row-appeared", "waitFor": "document.querySelectorAll('.activity-filter .ft-row').length === 1" },
     { "name": "open-operand-picker", "click": ".activity-filter .ft-row__what" },
@@ -85,6 +95,7 @@
     { "name": "close-enum-checklist", "key": "Escape" },
     { "name": "enum-checklist-closed", "timeout": 8000, "waitFor": "document.querySelector('.type-combo-list') === null" },
 
+    { "name": "hover-filter-tree-again", "hover": ".activity-filter .ft" },
     { "name": "add-period-row", "click": ".activity-filter .ft-add-condition" },
     { "name": "two-rows", "waitFor": "document.querySelectorAll('.activity-filter .ft-row').length === 2" },
     { "name": "row-paths", "probe": "[...document.querySelectorAll('.activity-filter .ft-row')].map((r) => r.dataset.path).join('|')" },
