@@ -1079,6 +1079,29 @@ describe('MCP tools (F4)', { skip: !nativeAvailable() }, () => {
         assert.ok(nb.link_types[linkTypeId]);
         assert.ok(nb.thought_types[thoughtTypeId]);
 
+        // parents — та же таблица по фактическим типам найденных соседей
+        // (0.17.2, аудит): типизированный родитель обязан попасть в
+        // `thought_types`, как и типизированный ребёнок выше. HOME по умолчанию
+        // без типа, поэтому типизируем его напрямую (MCP-инструмента нет).
+        ndb.prepare('UPDATE thoughts SET type_id = ? WHERE id = ?').run(thoughtTypeId, ctx.homeId);
+        const up = await handle.client.callTool({
+          name: 'etn.thoughts.neighbors',
+          arguments: { network_id: ctx.networkId, thought_id: id, dir: 'parents' },
+        });
+        assert.equal(up.isError, undefined, toolText(up));
+        const upRes = toolJson<{
+          neighbors: Array<{ id: string; type_id: string | null }>;
+          thought_types: Record<string, { id: string; name: string }>;
+        }>(up);
+        assert.ok(upRes.neighbors.some((n) => n.id === ctx.homeId), 'HOME — родитель');
+        assert.ok(
+          upRes.thought_types[thoughtTypeId],
+          `parents: тип соседа обязан быть в thought_types\n${toolText(up)}`,
+        );
+        assert.equal(upRes.thought_types[thoughtTypeId]?.name, 'ошибка');
+        // Вернуть HOME без типа — он не должен попасть в последующие счётчики.
+        ndb.prepare('UPDATE thoughts SET type_id = NULL WHERE id = ?').run(ctx.homeId);
+
         // query and path: thought_types catalogue present and resolved.
         const q = await handle.client.callTool({
           name: 'etn.thoughts.query',
