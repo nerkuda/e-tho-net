@@ -853,14 +853,19 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     action: 'usage_clear',
     tool: 'etn.thoughts.usage_clear',
     group: 'thoughts',
-    when: 'clear the "used in properties" block: mark all property edges referencing the thought for deletion',
+    when:
+      'clear the "used in properties" deletion block: mark the edges of BLOCKING link properties ' +
+      '(`blocks_target_deletion`) that reference the thought for deletion; non-blocking references stay',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'thought_id', required: true, desc: 'thought' },
     ],
     destructive: false,
     readOnly: false,
-    effects: 'marks the usage edges for deletion: a live duplicate triple is removed as a whole and still counts as ONE cleared reference; returns `{ cleared }`.',
+    effects:
+      'marks the BLOCKING usage edges for deletion (non-blocking link-property references are not touched: ' +
+      'the usage view lists all edges, the clear removes only blocking ones); a live duplicate triple is removed ' +
+      'as a whole and still counts as ONE cleared reference; returns `{ cleared }`.',
     errors: '`VALIDATION_ERROR`, `NOT_FOUND`.',
     paramsContract: ThoughtsUsageClear,
   },
