@@ -810,6 +810,7 @@ export const zh = {
   'errors.propertySelfLink': '不能将念头与自身关联——请选择其他目标',
   'errors.propertyAllowedTargetTypeMissing': '「目标类型」限制指向已不存在的类型——请重新选择类型',
   'errors.propertyAllowedSourceTypeMissing': '「源类型」限制指向已不存在的类型——请重新选择类型',
+  'errors.propertyBindingTypeMissing': '「%2」行中的类型「%1」已不存在——请选择其他类型并重试',
   'errors.propertyLinkTypeMissing': '未找到属性的关系类型——请重新选择关系类型',
   'errors.propertyDefaultTargetInvalid': '目标侧的默认值不正确——请检查所选的念头',
   'errors.propertyUnknownFields': '服务器不接受这些请求字段:%1',

@@ -222,6 +222,8 @@ export function errText(err: unknown): string {
   if (RAW_NETWORK_ERROR_RE.test(message)) return t('errors.serverUnavailable');
   const sideText = propertySideErrorText(like);
   if (sideText !== null) return sideText;
+  const bindingTypeText = bindingTypeMissingText(like);
+  if (bindingTypeText !== null) return bindingTypeText;
   const fieldText = propertyFieldErrorText(like);
   if (fieldText !== null) return fieldText;
   const serverText = serverErrorText(like);
@@ -453,6 +455,55 @@ function propertyFieldErrorKey(field: string): MessageKey | undefined {
     if (field.length > suffix.length && field.endsWith(suffix)) return key;
   }
   return undefined;
+}
+
+/**
+ * Отказ «тип-владелец привязки свойства не найден» (ошибка eb3afd06).
+ *
+ * Сервер отдаёт `NOT_FOUND` с `details.field = "type_property.owner_id"`
+ * (контракт — `server/src/domain/property-service.ts`,
+ * `BINDING_TYPE_MISSING_FIELD`), `details.type_name`/`details.type_id` —
+ * удалённый тип, `details.side` — сторона привязки. Пользователю нужны оба
+ * адреса: строка ограничения («Типы источников»/«Типы назначений»/«Типы
+ * мыслей») и сам тип; иначе остаётся общий «объект не найден».
+ *
+ * `null` — ошибка другого класса: работает обычная цепочка `errText`.
+ */
+const BINDING_TYPE_MISSING_FIELD = 'type_property.owner_id';
+
+/** Короткий id типа, когда сервер не отдал имя (основа: физическое удаление). */
+function shortTypeId(id: string): string {
+  return id.length <= 8 ? id : id.slice(0, 8);
+}
+
+function bindingTypeMissingText(like: ErrorLike | null): string | null {
+  if (like?.code !== 'NOT_FOUND') return null;
+  const details = like.details;
+  if (typeof details !== 'object' || details === null) return null;
+  const record = details as {
+    field?: unknown;
+    side?: unknown;
+    id?: unknown;
+    type_id?: unknown;
+    type_name?: unknown;
+  };
+  if (record.field !== BINDING_TYPE_MISSING_FIELD) return null;
+  const name =
+    typeof record.type_name === 'string' && record.type_name.trim() !== ''
+      ? record.type_name.trim()
+      : typeof record.type_id === 'string' && record.type_id !== ''
+        ? shortTypeId(record.type_id)
+        : typeof record.id === 'string' && record.id !== ''
+          ? shortTypeId(record.id)
+          : null;
+  if (name === null) return null;
+  const row =
+    record.side === 'source'
+      ? t('propertyManager.typesIstochnikov')
+      : record.side === 'target'
+        ? t('propertyManager.typesNaznacheniy')
+        : t('propertyManager.typesThoughts');
+  return t('errors.propertyBindingTypeMissing', [name, row]);
 }
 
 /**

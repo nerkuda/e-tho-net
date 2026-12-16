@@ -3589,6 +3589,67 @@ function appendMirroredLinkProperties(
 }
 
 /**
+ * Поле `details.field` отказа «тип-владелец привязки свойства не найден»
+ * (ошибка eb3afd06). Клиент выбирает по нему пользовательский текст и
+ * называет строку ограничения и удалённый тип вместо общего «объект не
+ * найден». Код ошибки остаётся `NOT_FOUND`, прежние `entity`/`id` сохранены.
+ */
+export const BINDING_TYPE_MISSING_FIELD = 'type_property.owner_id';
+
+/**
+ * `NOT_FOUND` типа-владельца привязки с машинночитаемым контекстом (ошибка
+ * eb3afd06): `field` адресует строку ограничения, `type_id`/`type_name` —
+ * удалённый тип, `side` — сторону привязки, если она известна.
+ *
+ * Имя типа сначала читается из `_v` — так видно имя, переопределённое в
+ * текущем слое. Если строки в `_v` нет (тип надгроблен в рабочем слое),
+ * читается БАЗОВАЯ строка: пользователь должен увидеть, какой именно тип
+ * исчез. В основе строка удалена физически — остаётся id.
+ */
+function missingBindingTypeError(
+  ndb: NetworkDb,
+  ownerType: TypeOwnerType,
+  ownerId: string,
+  side: LinkPropertySide | null,
+): EtnError {
+  const name = bindingOwnerTypeName(ndb, ownerType, ownerId);
+  return new EtnError('NOT_FOUND', `type ${ownerId} not found`, {
+    entity: 'type',
+    id: ownerId,
+    field: BINDING_TYPE_MISSING_FIELD,
+    type_id: ownerId,
+    ...(typeof name === 'string' && name !== '' ? { type_name: name } : {}),
+    ...(side !== null ? { side } : {}),
+  });
+}
+
+/** Имя типа-владельца для текста отказа, с учётом слоя и надгробия. */
+function bindingOwnerTypeName(
+  ndb: NetworkDb,
+  ownerType: TypeOwnerType,
+  ownerId: string,
+): string | null {
+  if (ownerType === 'thought_type') {
+    const visible = ndb.prepare('SELECT name FROM thought_types_v WHERE id = ?').get(ownerId) as
+      | { name: string }
+      | undefined;
+    if (visible !== undefined) return visible.name;
+    const base = ndb
+      .prepare('SELECT name FROM thought_types WHERE id = ? -- layers:physical-read: надгробие слоя, имя для отказа')
+      .get(ownerId) as { name: string } | undefined;
+    return base?.name ?? null;
+  }
+  const visible = ndb
+    .prepare('SELECT name_forward FROM link_types_v WHERE id = ?')
+    .get(ownerId) as { name_forward: string } | undefined;
+  if (visible !== undefined) return visible.name_forward;
+  const base = ndb
+    .prepare('SELECT name_forward FROM link_types WHERE id = ? -- layers:physical-read: надгробие слоя, имя для отказа')
+    .get(ownerId) as { name_forward: string } | undefined;
+  return base?.name_forward ?? null;
+}
+
+/**
  * Shared guard of both override setters (default value, description): the type
  * must resolve in the connection's layer context, and the addressed property
  * (by binding id OR registry property id — legacy REST clients address the
@@ -3621,7 +3682,7 @@ function assertOverridableProperty(
     .prepare(`SELECT id FROM ${ownerTypeTable(ownerType)}_v WHERE id = ?`)
     .get(ownerId);
   if (!typeRow) {
-    throw new EtnError('NOT_FOUND', `type ${ownerId} not found`, { entity: 'type', id: ownerId });
+    throw missingBindingTypeError(ndb, ownerType, ownerId, null);
   }
   // Accept a binding id (legacy form: the ancestor's definition id) or a
   // registry property id.
@@ -3994,7 +4055,7 @@ export function createTypeProperty(
       .prepare(`SELECT id FROM ${ownerTypeTable(ownerType)}_v WHERE id = ?`)
       .get(ownerId);
     if (!owner) {
-      throw new EtnError('NOT_FOUND', `type ${ownerId} not found`, { entity: 'type', id: ownerId });
+      throw missingBindingTypeError(ndb, ownerType, ownerId, input.side ?? null);
     }
 
     // Registry first: reuse by name, else create.

@@ -1353,6 +1353,10 @@ export const en = {
     'the "Target types" restriction points to a type that no longer exists — pick the types again',
   'errors.propertyAllowedSourceTypeMissing':
     'the "Source types" restriction points to a type that no longer exists — pick the types again',
+  /** Deleted type in a restriction row (bug eb3afd06): the server addresses the
+   *  row via `details.field = "type_property.owner_id"` and names the type. */
+  'errors.propertyBindingTypeMissing':
+    'the type “%1” in the “%2” row no longer exists — pick another type and retry',
   'errors.propertyLinkTypeMissing':
     'the property link type was not found — choose the link type again',
   'errors.propertyDefaultTargetInvalid':
