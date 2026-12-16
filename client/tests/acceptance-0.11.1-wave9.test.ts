@@ -69,6 +69,7 @@ function assembly(sections: PublicationAssemblySection[]): PublicationAssembly {
       summary_html: '',
       cover: { kind: 'placeholder', ref: null },
       new_candidates: 0,
+      section_hierarchy: null,
     },
     sections,
     excluded: [],

@@ -71,6 +71,7 @@ const publication: Publication = {
   cover_attachment_id: null,
   cover_url: null,
   cover_kind: 'none',
+  section_hierarchy: null,
   assembly_date: null,
   title_recipe: null,
   text_sources: [],

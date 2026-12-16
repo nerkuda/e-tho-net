@@ -99,6 +99,7 @@ function publication(id: string, title: string, overrides: Partial<Publication> 
     created_by: 'u',
     updated_at: '2026-10-01T00:00:00.000Z',
     updated_by: 'u',
+    section_hierarchy: null,
     ...overrides,
   };
 }

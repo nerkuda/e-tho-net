@@ -77,6 +77,7 @@ function publication(overrides: Partial<Publication> = {}): Publication {
     created_by: 'u',
     updated_at: '2026-10-01T00:00:00.000Z',
     updated_by: 'u',
+    section_hierarchy: null,
     ...overrides,
   };
 }
@@ -114,6 +115,7 @@ function assembly(): PublicationAssembly {
       summary_html: '',
       cover: { kind: 'placeholder', ref: null },
       new_candidates: 0,
+      section_hierarchy: null,
     },
     sections: nextRecipe ? [...sections].reverse() : sections,
     excluded: [],

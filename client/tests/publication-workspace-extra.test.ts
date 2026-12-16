@@ -33,6 +33,7 @@ function publication(): Publication {
     cover_attachment_id: null,
     cover_url: null,
     cover_kind: 'none',
+    section_hierarchy: null,
     assembly_date: null,
     title_recipe: null,
     text_sources: [],
@@ -62,6 +63,7 @@ function assembly(): PublicationAssembly {
       summary_html: '',
       cover: { kind: 'placeholder', ref: null },
       new_candidates: 0,
+      section_hierarchy: null,
     },
     sections: [
       {
