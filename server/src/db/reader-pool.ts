@@ -307,7 +307,11 @@ export class ReaderPool {
     slot.job = null;
     if (job !== null) {
       clearTimeout(job.timer);
-      job.reject(err instanceof EtnError ? err : new EtnError('INTERNAL', `reader worker failed: ${err.message}`));
+      // Текст сбоя воркера остаётся в журнале (строка ниже), на провод уходит
+      // общий текст каталога кодов (ошибка 9cf5a6b9).
+      job.reject(
+        err instanceof EtnError ? err : new EtnError('INTERNAL', 'Internal server error'),
+      );
     }
     this.logger?.warn({ err }, 'reader worker failed');
     void this.terminate(slot.worker);

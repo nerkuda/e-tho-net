@@ -21,6 +21,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,7 +29,7 @@ import { after, before, describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
 
-import { BASE_LAYER_ID } from '@etn/shared';
+import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
 import { closeAll, openNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import {
@@ -268,6 +269,38 @@ describe(
       const childTitle = childRead.items.find((i) => i.id === thoughtId)?.title;
       assert.equal(baseTitle, 'Основа A', 'соединение основы видит строку основы');
       assert.equal(childTitle, 'Тень B', 'задача дочернего слоя читает тень своего слоя');
+    });
+
+    it('неожиданный сбой в воркере: на проводе общий текст INTERNAL без внутреннего текста (9cf5a6b9)', async () => {
+      // Слой, которого нет в сети: `NetworkDb.useLayer` в воркере бросает
+      // НЕ-EtnError (`layer <id> not found in layers`). На провод обязан уйти
+      // общий текст каталога кодов, текст внутренней ошибки — только в журнал.
+      const pool = getReaderPool();
+      assert.ok(pool !== null, 'процессный пул настроен');
+      const rows = ndb.pragma('schema_version') as Array<{ schema_version: number }>;
+      let rejected: unknown = null;
+      await pool
+        .run({
+          context: {
+            dbPath: ndb.dbPath,
+            networkId: NETWORK_ID,
+            layerId: randomUUID(),
+            schemaVersion: rows[0]?.schema_version ?? 0,
+          },
+          op: 'thoughts.query',
+          payload: { userId: USER, request: emptyRequest, options: { emptyFilterMode: 'all' } },
+        })
+        .then(
+          () => {
+            throw new Error('задача обязана упасть');
+          },
+          (err: unknown) => {
+            rejected = err;
+          },
+        );
+      assert.ok(rejected instanceof EtnError, 'ошибка домена на проводе');
+      assert.equal(rejected.code, 'INTERNAL');
+      assert.equal(rejected.message, 'Internal server error');
     });
   },
 );
