@@ -53,14 +53,16 @@ const LAYER_NAME_PLACEHOLDERS: Readonly<Record<string, readonly number[]>> = {
 };
 
 /**
- * Подстановка в кавычках, которая несёт НЕ имя слоя, а заголовок мысли
- * (классификация для проверки полноты карты). Такие ключи правилу падежа не
- * подчиняются: мысль склонять не нужно.
+ * Ключи-исключения: подстановка в кавычках несёт НЕ имя слоя, а заголовок
+ * мысли. Значение — явное основание классификации (не пустая строка), которое
+ * проверяется вместе с шаблоном: исключение не может содержать слово-«слой»
+ * и обязано содержать слово-«мысль». Так ошибочный перенос ключа слоя сюда
+ * краснит тест, а не остаётся зелёным.
  */
-const NON_LAYER_QUOTED_KEYS: ReadonlySet<string> = new Set([
-  'layerMerge.thought',
-  'layers.editsThought',
-]);
+const NON_LAYER_QUOTED_KEYS: Readonly<Record<string, string>> = {
+  'layerMerge.thought': 'одна мысль: заголовок в винительном контексте «Слить мысль…»',
+  'layers.editsThought': 'правки мысли: заголовок в заголовке окна отличий',
+};
 
 /** Ключи группы слоёв (`layers.*`, `layerMerge.*`). */
 const LAYER_KEY_RE = /^(?:layers|layerMerge)\./;
@@ -76,6 +78,23 @@ const GENERIC_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
   ru: /(?:^|\s)сло[а-яё]*$/u,
   en: /(?:^|\s)layer$/i,
   zh: /层$/,
+};
+
+/**
+ * Слово «слой» в любом месте и падеже — запрещено в шаблоне-исключении: там
+ * подставляется мысль, а не слой.
+ */
+const ANY_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
+  ru: /сло[а-яё]*/iu,
+  en: /\blayers?\b/i,
+  zh: /层/,
+};
+
+/** Слово «мысль» — обязательное основание исключения (все локали). */
+const THOUGHT_TITLE_MARKER: Readonly<Record<string, RegExp>> = {
+  ru: /мысл/iu,
+  en: /\bthought\b/i,
+  zh: /想法/,
 };
 
 /** Кавычки, в которые шаблоны заворачивают имя слоя. */
@@ -131,15 +150,43 @@ describe('имя слоя в шаблонах — именительный па�
           ([key, template]) => LAYER_KEY_RE.test(key) && QUOTED_SUBSTITUTION_RE.test(template),
         )
         .map(([key]) => key)
-        .filter((key) => !NON_LAYER_QUOTED_KEYS.has(key))
+        .filter((key) => !(key in NON_LAYER_QUOTED_KEYS))
         .sort();
       assert.deepEqual(
         quoted,
         Object.keys(LAYER_NAME_PLACEHOLDERS).sort(),
         `${code}: новый ключ слоёв с подстановкой в кавычках обязан быть классифицирован — ` +
           'имя слоя (в LAYER_NAME_PLACEHOLDERS и после слова-«слоя») или заголовок мысли ' +
-          '(в NON_LAYER_QUOTED_KEYS)',
+          '(в NON_LAYER_QUOTED_KEYS с основанием)',
       );
+    }
+  });
+
+  it('исключения карты — только заголовки мыслей, с основанием', () => {
+    for (const [code, catalog] of CATALOGS) {
+      const layerNoun = ANY_LAYER_NOUN[code];
+      const thoughtMarker = THOUGHT_TITLE_MARKER[code];
+      assert.ok(layerNoun !== undefined && thoughtMarker !== undefined, `нет правил для ${code}`);
+      for (const [key, reason] of Object.entries(NON_LAYER_QUOTED_KEYS)) {
+        assert.ok(reason.trim() !== '', `${code}.${key}: у исключения должно быть основание`);
+        const template = catalog[key];
+        assert.ok(typeof template === 'string' && template !== '', `${code}: шаблон ${key} есть`);
+        // Ключ слоя, ошибочно отнесённый к исключениям, почти всегда несёт
+        // слово-«слой» перед подстановкой — это ловится ЗДЕСЬ, даже если
+        // правило падежа такой ключ уже не проверяет.
+        assert.doesNotMatch(
+          template,
+          layerNoun,
+          `${code}.${key}: исключение не может быть шаблоном имени слоя (в нём слово-«слой»): «${template}»`,
+        );
+        // И наоборот: основание исключения обязано подтверждаться шаблоном —
+        // в кавычках подставляется мысль.
+        assert.match(
+          template,
+          thoughtMarker,
+          `${code}.${key}: в исключении должна подставляться мысль, а не слой: «${template}»`,
+        );
+      }
     }
   });
 
