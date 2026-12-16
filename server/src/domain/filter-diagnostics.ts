@@ -165,6 +165,10 @@ function diagnoseLeaf(
   if (isSubqueryValue(leaf.value)) {
     walk(ndb, leaf.value.query, `${path}.value.query`, effective, requestId, errors, warnings);
   }
+  // Набор типов связей режима `link_types`: удалённый тип связи — красное, как
+  // у операнда «Тип связи», а не молчаливая пустая выборка (требование
+  // e20746ec про неразрешимые типы; словарь формы общий с `dea01588`).
+  diagnoseLinkTypesSet(ndb, leaf, path, errors);
   const entity = leaf.entity;
   switch (entity.kind) {
     case 'property': {
@@ -253,6 +257,32 @@ function diagnoseLeaf(
     default:
       return;
   }
+}
+
+/**
+ * Набор `leaf.link_types` режима `link_types`: каждый id типа связи обязан
+ * существовать в сети. `{ all: true }` рёбер не адресует — проверки нет.
+ * Форму набора гарантирует `parseFilterAst`/`parseHierarchyLinkTypes`.
+ */
+function diagnoseLinkTypesSet(
+  ndb: NetworkDb,
+  leaf: FilterAstLeaf,
+  path: string,
+  errors: FilterDiagnostic[],
+): void {
+  const spec = leaf.link_types;
+  if (spec === undefined || 'all' in spec) return;
+  spec.type_ids.forEach((id, index) => {
+    if (!isUuid(id) || typeExists(ndb, 'link_types', id)) return;
+    errors.push({
+      severity: 'error',
+      code: 'entity_deleted',
+      path: `${path}.link_types.type_ids[${index}]`,
+      label: null,
+      value_label: id,
+      message: `Link type "${id}" was deleted from the network — the view cannot be applied.`,
+    });
+  });
 }
 
 /**

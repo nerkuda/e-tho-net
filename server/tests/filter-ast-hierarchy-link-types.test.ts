@@ -37,7 +37,7 @@ import {
   closeRestContext,
   type RestTestContext,
 } from './rest-helpers.js';
-import { FILTER_AST_VERSION, typeNameKey, type FilterAst, type FilterAstNode } from '@etn/shared';
+import { EtnError, FILTER_AST_VERSION, typeNameKey, type FilterAst, type FilterAstNode } from '@etn/shared';
 
 const BASE_LAYER = '00000000-0000-4000-8000-0000000000ba5e';
 const USER = '00000000-0000-4000-8000-000000000001';
@@ -143,6 +143,18 @@ function leaf(
     base['link_types'] = linkTypes;
   }
   return base as unknown as FilterAstNode;
+}
+
+/** `VALIDATION_ERROR` с красной диагностикой `entity_deleted` (удалённая сущность). */
+function isDeletedEntityError(error: unknown): boolean {
+  assert.ok(error instanceof EtnError, `ожидали EtnError, получили ${String(error)}`);
+  assert.equal(error.code, 'VALIDATION_ERROR');
+  const diagnostics = (error.details as { diagnostics?: Array<{ code: string }> }).diagnostics;
+  assert.ok(
+    diagnostics?.some((entry) => entry.code === 'entity_deleted'),
+    `нет красной диагностики entity_deleted: ${JSON.stringify(error.details)}`,
+  );
+  return true;
 }
 
 /** Прогнать AST через единый исполнитель и вернуть отсортированные заголовки. */
@@ -390,6 +402,44 @@ describe(
           ],
         } as unknown as FilterAstNode);
         assert.deepEqual(runAst(ndb, tree), ['mid']);
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('диагностика: удалённый тип связи в наборе — красная ошибка, как у операнда', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const typeA = seedLinkType(ndb, 'Входит в книгу');
+        const deleted = randomUUID();
+        const root = seedThought(ndb, 'root');
+        const child = seedThought(ndb, 'child');
+        seedLink(ndb, root, child, typeA);
+        // Контроль: тот же удалённый id в операнде «Тип связи» уже даёт красную
+        // диагностику — исполнение не запускается.
+        assert.throws(
+          () =>
+            runAst(
+              ndb,
+              ast({
+                entity: { kind: 'link_type' },
+                operator: 'in',
+                value: [deleted],
+              } as unknown as FilterAstNode),
+            ),
+          isDeletedEntityError,
+        );
+        // Набор режима `link_types` обязан диагностироваться так же, а не
+        // молча давать пустую выборку (требование e20746ec, переиспользует
+        // dea01588: общий словарь — диагностика сервера).
+        assert.throws(
+          () =>
+            runAst(
+              ndb,
+              ast(leaf({ kind: 'parents' }, 'in_hierarchy', [root], { type_ids: [deleted] })),
+            ),
+          isDeletedEntityError,
+        );
       } finally {
         ndb.close();
       }
