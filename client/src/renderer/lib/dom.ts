@@ -200,8 +200,11 @@ const ABORT_ERROR_RE = /\babort(?:ed)?\b/i;
  *   тексту не определяется;
  * - локальные ошибки без `code` (проверки клиента, сообщения main) — свой
  *   текст как есть.
+ *
+ * `hints` — знания вызывающего, которых нет в серверном конверте (сейчас —
+ * имя типа-владельца строки привязки, ошибка eb3afd06).
  */
-export function errText(err: unknown): string {
+export function errText(err: unknown, hints?: ErrTextHints): string {
   if (isConnectionLostError(err)) return t('errors.connectionLost');
   const like = asErrorLike(err);
   if (like?.name === 'AbortError') return t('errors.actionCancelled');
@@ -222,7 +225,7 @@ export function errText(err: unknown): string {
   if (RAW_NETWORK_ERROR_RE.test(message)) return t('errors.serverUnavailable');
   const sideText = propertySideErrorText(like);
   if (sideText !== null) return sideText;
-  const bindingTypeText = bindingTypeMissingText(like);
+  const bindingTypeText = bindingTypeMissingText(like, hints?.typeName);
   if (bindingTypeText !== null) return bindingTypeText;
   const fieldText = propertyFieldErrorText(like);
   if (fieldText !== null) return fieldText;
@@ -471,12 +474,27 @@ function propertyFieldErrorKey(field: string): MessageKey | undefined {
  */
 const BINDING_TYPE_MISSING_FIELD = 'type_property.owner_id';
 
-/** Короткий id типа, когда сервер не отдал имя (основа: физическое удаление). */
+/**
+ * Подсказки вызывающего для текста отказа (ошибка eb3afd06).
+ *
+ * `typeName` — имя типа-владельца строки привязки, которое клиент уже знает
+ * (снимок `TypeRowDraft.thoughtTypeName` в редакторе свойства). В ОСНОВЕ тип
+ * удалён физически, и `details.type_name` от сервера не приходит; без
+ * подсказки остаётся только короткий id, хотя имя видно в той же таблице.
+ */
+export interface ErrTextHints {
+  typeName?: string;
+}
+
+/** Короткий id типа, когда имени нет ни в подсказке, ни в `details`. */
 function shortTypeId(id: string): string {
   return id.length <= 8 ? id : id.slice(0, 8);
 }
 
-function bindingTypeMissingText(like: ErrorLike | null): string | null {
+function bindingTypeMissingText(
+  like: ErrorLike | null,
+  hintedTypeName?: string,
+): string | null {
   if (like?.code !== 'NOT_FOUND') return null;
   const details = like.details;
   if (typeof details !== 'object' || details === null) return null;
@@ -488,14 +506,21 @@ function bindingTypeMissingText(like: ErrorLike | null): string | null {
     type_name?: unknown;
   };
   if (record.field !== BINDING_TYPE_MISSING_FIELD) return null;
+  // Имя из строки редактора важнее серверных полей: сервер в основе имени не
+  // знает (тип удалён физически), а пользователь видит его в той же таблице.
+  const hint =
+    typeof hintedTypeName === 'string' && hintedTypeName.trim() !== ''
+      ? hintedTypeName.trim()
+      : null;
   const name =
-    typeof record.type_name === 'string' && record.type_name.trim() !== ''
+    hint ??
+    (typeof record.type_name === 'string' && record.type_name.trim() !== ''
       ? record.type_name.trim()
       : typeof record.type_id === 'string' && record.type_id !== ''
         ? shortTypeId(record.type_id)
         : typeof record.id === 'string' && record.id !== ''
           ? shortTypeId(record.id)
-          : null;
+          : null);
   if (name === null) return null;
   const row =
     record.side === 'source'

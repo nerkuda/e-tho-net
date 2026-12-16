@@ -477,6 +477,13 @@ export interface TypeRowDraft {
    *  строки — она появится только после `apply` и POST на сервер. */
   id: string | null;
   thoughtTypeId: string;
+  /**
+   * Снимок имени типа-владельца строки на момент её появления в таблице
+   * (ошибка eb3afd06). Показывается в колонке «Тип мысли» и уходит в текст
+   * отказа: в основе тип может быть удалён физически, и тогда ни каталог, ни
+   * ответ сервера имени уже не дают — остаётся короткий id.
+   */
+  thoughtTypeName?: string;
   required: boolean;
   /** Дефолт ЭТОЙ привязки (`type_property_overrides.default_value`; 0.8.2):
    *  для свойства-связи — набор id целей, для скаляра — значение по виду
@@ -495,6 +502,56 @@ export interface TypeRowDraft {
    * (они только создаются — override для них ещё не существует).
    */
   initialDefaultValue?: unknown;
+}
+
+/**
+ * Имя строки таблицы привязок (ошибка eb3afd06): снимок строки → каталог типов
+ * → короткий id. Снимок нужен, когда тип уже удалён физически (основа): в
+ * каталоге и в ответе сервера имени нет, но пользователь видел его в строке.
+ * Чистая — юнит-тест.
+ */
+export function typeRowName(
+  row: Pick<TypeRowDraft, 'thoughtTypeId' | 'thoughtTypeName'>,
+  thoughtTypes: ReadonlyArray<{ id: string; name: string }>,
+): string {
+  return (
+    row.thoughtTypeName ??
+    thoughtTypes.find((tt) => tt.id === row.thoughtTypeId)?.name ??
+    row.thoughtTypeId.slice(0, 8)
+  );
+}
+
+/** Имя типа каталога по id для снимка строки (ошибка eb3afd06). */
+function thoughtTypeNameById(id: string): string | undefined {
+  return store.state.thoughtTypes.find((tt) => tt.id === id)?.name;
+}
+
+/** Текущее имя строки привязки: снимок → каталог → короткий id (eb3afd06). */
+function currentTypeRowName(
+  row: Pick<TypeRowDraft, 'thoughtTypeId' | 'thoughtTypeName'>,
+): string {
+  return typeRowName(row, store.state.thoughtTypes);
+}
+
+/**
+ * Отказ записи строки привязки: несёт имя строки, чтобы текст отказа назвал
+ * удалённый тип, а не его короткий id (ошибка eb3afd06).
+ */
+class TypeRowApplyError extends Error {
+  constructor(
+    readonly rowTypeName: string,
+    readonly reason: unknown,
+  ) {
+    super('type row apply failed');
+    this.name = 'TypeRowApplyError';
+  }
+}
+
+/** Текст отказа записи: имя строки — подсказка `errText` (ошибка eb3afd06). */
+function typeRowErrText(err: unknown): string {
+  return err instanceof TypeRowApplyError
+    ? errText(err.reason, { typeName: err.rowTypeName })
+    : errText(err);
 }
 
 /** Единый черновик единого диалога (задача 09201bd4, спека 465495a9). */
@@ -620,12 +677,15 @@ export function currentTypeRowIds(
  * снимок `initialDefaultValue`) как есть. Строки ЧУЖОЙ стороны не трогаются:
  * таблицы «Типы источников»/«Типы назначений» независимы. Порядок: сперва
  * сохраняемые строки в исходном порядке, затем новые (в порядке выбора).
+ * `nameOf` — имя типа для снимка новой строки (ошибка eb3afd06): без него
+ * строка не сможет назвать удалённый тип в отказе записи.
  * Чистая — юнит-тест.
  */
 export function applyPickedTypeRows(
   existing: readonly TypeRowDraft[],
   picked: readonly string[],
   side: 'source' | 'target' | null,
+  nameOf?: (thoughtTypeId: string) => string | undefined,
 ): TypeRowDraft[] {
   const wanted = new Set(picked.filter((id) => id !== ''));
   const settled = new Set<string>();
@@ -643,9 +703,11 @@ export function applyPickedTypeRows(
   for (const thoughtTypeId of picked) {
     if (thoughtTypeId === '' || settled.has(thoughtTypeId)) continue;
     settled.add(thoughtTypeId);
+    const thoughtTypeName = nameOf?.(thoughtTypeId);
     next.push({
       id: null,
       thoughtTypeId,
+      ...(thoughtTypeName !== undefined ? { thoughtTypeName } : {}),
       required: false,
       defaultValue: null,
       side,
@@ -1076,10 +1138,12 @@ export function openPropertyManagerEditor(
   if (property !== null) {
     void loadTypeRowsFor(property.id);
   } else if (options.initialThoughtTypeId !== undefined && options.initialThoughtTypeId !== '') {
+    const initialTypeName = thoughtTypeNameById(options.initialThoughtTypeId);
     draft.typeRows = [
       {
         id: null,
         thoughtTypeId: options.initialThoughtTypeId,
+        ...(initialTypeName !== undefined ? { thoughtTypeName: initialTypeName } : {}),
         required: false,
         defaultValue: null,
         side: options.initialSide ?? null,
@@ -1422,8 +1486,8 @@ export function openPropertyManagerEditor(
 
     function buildRow(row: TypeRowDraft): HTMLElement {
       const tr = el('tr');
-      const tt = store.state.thoughtTypes.find((t) => t.id === row.thoughtTypeId);
-      const ttName = tt?.name ?? row.thoughtTypeId.slice(0, 8);
+      // Имя — из снимка строки: тип мог быть удалён уже после её появления.
+      const ttName = currentTypeRowName(row);
       // Тип мысли — неизменяем после создания строки (требование к форме
       // «добавление/изменение/удаление строк»: удаление = отвязка;
       // смена типа — отдельной командой, чтобы не править миграцию).
@@ -1556,7 +1620,12 @@ export function openPropertyManagerEditor(
         ],
       });
       if (picked === null) return;
-      const next = applyPickedTypeRows(draft.typeRows, picked, side);
+      const next = applyPickedTypeRows(
+        draft.typeRows,
+        picked,
+        side,
+        thoughtTypeNameById,
+      );
       draft.typeRows = next;
       renderTable();
       // Обе стороны общего дефолта зависят от строк обеих таблиц — отбор
@@ -1653,6 +1722,7 @@ export function openPropertyManagerEditor(
             collected.push({
               id: def.id,
               thoughtTypeId: tt.id,
+              thoughtTypeName: tt.name,
               required: def.required === true,
               defaultValue: ownDefault,
               side: (def.side ?? null) as 'source' | 'target' | null,
@@ -1851,7 +1921,7 @@ export function openPropertyManagerEditor(
             createdBindings,
           );
           if (!rolledBack) {
-            throw new Error(t('propertyManager.createRollbackFailed', errText(err)));
+            throw new Error(t('propertyManager.createRollbackFailed', typeRowErrText(err)));
           }
           throw err;
         }
@@ -1945,7 +2015,7 @@ export function openPropertyManagerEditor(
       onChanged();
       close();
     } catch (err) {
-      errorLine.show(errText(err));
+      errorLine.show(typeRowErrText(err));
     } finally {
       // Запись закончилась (успешно или с ошибкой) — кнопки футера снова
       // активны: после ошибки запись можно повторить (ошибка 8695a68c).
@@ -2002,13 +2072,14 @@ export function openPropertyManagerEditor(
     const overrideByRow = new Map(
       collectDefaultOverrideOps(draft.typeRows, isLink).map((op) => [op.row, op.value] as const),
     );
-    const ops: Promise<unknown>[] = [];
+    const ops: Array<{ row: TypeRowDraft; promise: Promise<unknown> }> = [];
     for (const row of draft.typeRows) {
       if (row.id === null) {
         // Создание собственной привязки; её дефолт (если задан) пишется
         // вторым вызовом — id привязки известен только после создания.
-        ops.push(
-          (async (): Promise<void> => {
+        ops.push({
+          row,
+          promise: (async (): Promise<void> => {
             const def = await etn.types.createTypeProperty(
               networkId,
               'thought_type',
@@ -2034,10 +2105,11 @@ export function openPropertyManagerEditor(
               );
             }
           })(),
-        );
+        });
       } else if (row.dirty || overrideByRow.has(row)) {
-        ops.push(
-          (async (): Promise<void> => {
+        ops.push({
+          row,
+          promise: (async (): Promise<void> => {
             await etn.types.updateTypeProperty(
               networkId,
               'thought_type',
@@ -2056,17 +2128,25 @@ export function openPropertyManagerEditor(
               );
             }
           })(),
-        );
+        });
       }
     }
     // Ждём все операции даже при отказе: отклонённый Promise.all бросал бы
     // ошибку сразу, «догоняющие» запросы продолжали бы идти, и откат создания
-    // свойства (ошибка 0033ea14) гонялся бы с ними. Наружу — первая причина.
-    const results = await Promise.allSettled(ops);
-    const failed = results.find(
-      (result): result is PromiseRejectedResult => result.status === 'rejected',
-    );
-    if (failed !== undefined) throw failed.reason;
+    // свойства (ошибка 0033ea14) гонялся бы с ними. Наружу — первая причина
+    // вместе с ИМЕНЕМ строки, чья операция отказала (ошибка eb3afd06): в
+    // основе тип удалён физически, и без снимка имени в отказе остаётся
+    // короткий id.
+    const results = await Promise.allSettled(ops.map((op) => op.promise));
+    const failedAt = results.findIndex((result) => result.status === 'rejected');
+    if (failedAt >= 0) {
+      const failed = results[failedAt] as PromiseRejectedResult;
+      const failedRow = ops[failedAt]!.row;
+      throw new TypeRowApplyError(
+        currentTypeRowName(failedRow),
+        failed.reason,
+      );
+    }
     for (const thoughtTypeId of touchedTypeIds) {
       notifyTypeDefinitionsChanged({ ownerType: 'thought_type', ownerId: thoughtTypeId });
     }
