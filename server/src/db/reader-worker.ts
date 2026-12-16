@@ -56,16 +56,8 @@ import {
 } from '../domain/comment-service.js';
 import { createBodyExpander, createBodyPresenter } from '../domain/transclusion-service.js';
 import { listTasks } from '../domain/task-service.js';
-import { createStderrLogger } from '../logger.js';
 import { NetworkDb, registerQueryFunctions } from './network-db.js';
 import { applyConnectionPragmas } from './pragmas.js';
-
-/**
- * Журнал воркера — в stderr: в stdio-MCP режиме stdout процесса занят кадрами
- * протокола, и воркер не имеет права туда писать (как и bootstrap, задача
- * 760402ba). Тот же поток попадает в журнал сервера и при обычном запуске.
- */
-const logger = createStderrLogger();
 
 /** Кэшированное соединение воркера вместе с контекстом, под который оно открыто. */
 interface CachedConnection {
@@ -129,11 +121,18 @@ function toFailure(err: unknown): ReaderTaskResponse {
       },
     };
   }
-  // Неожиданный сбой вне домена (не-EtnError): текст ошибки — только в журнал
-  // сервера, на провод уходит общий текст каталога кодов (ошибка 9cf5a6b9).
-  logger.error({ err }, 'reader worker: unexpected failure');
+  // Неожиданный сбой вне домена (не-EtnError): текст ошибки и стек едут
+  // отдельным полем `internal_error` — пул пишет их своим логгером (в stdio —
+  // stderr), на провод уходит общий текст каталога кодов (ошибка 9cf5a6b9).
   const code: EtnErrorCode = 'INTERNAL';
-  return { ok: false, error: { code, message: 'Internal server error' } };
+  return {
+    ok: false,
+    error: { code, message: 'Internal server error' },
+    internal_error: {
+      message: err instanceof Error ? err.message : String(err),
+      ...(err instanceof Error && err.stack !== undefined ? { stack: err.stack } : {}),
+    },
+  };
 }
 
 /**

@@ -25,18 +25,22 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
+import pino from 'pino';
 
 import { BASE_LAYER_ID, EtnError } from '@etn/shared';
 
 import { closeAll, openNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import {
+  ReaderPool,
   closeReaderPool,
   configureReaderPool,
   getReaderPool,
 } from '../src/db/reader-pool.js';
+import type { Logger } from '../src/logger.js';
 import { queryThoughts, type ThoughtQueryRequest } from '../src/domain/query-service.js';
 import { search } from '../src/domain/search-service.js';
 import { subgraph } from '../src/domain/graph-traversal.js';
@@ -64,6 +68,21 @@ const STRUCTURAL_PARENTS_PROPERTY_ID = '00000000-0000-4000-8000-0000000000c1';
  * Ошибка 883267ea: воркерное соединение открывалось без этой функции.
  */
 const COMMENT_MARKER = 'ЗАМЕТКАПОИСКА';
+
+/** pino-логгер, копящий строки: проверяем, что внутренний текст дошёл до журнала. */
+function captureLogger(): { log: Logger; text: () => string } {
+  const chunks: Buffer[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _enc, cb): void {
+      chunks.push(Buffer.from(chunk));
+      cb();
+    },
+  });
+  return {
+    log: pino({ level: 'error' }, stream),
+    text: () => Buffer.concat(chunks).toString('utf8'),
+  };
+}
 
 /** Наполнить сеть стендом: дерево структурных рёбер + типизированные рёбра. */
 function seedStand(ndb: NetworkDb): { homeId: string; parentId: string } {
@@ -271,36 +290,50 @@ describe(
       assert.equal(childTitle, 'Тень B', 'задача дочернего слоя читает тень своего слоя');
     });
 
-    it('неожиданный сбой в воркере: на проводе общий текст INTERNAL без внутреннего текста (9cf5a6b9)', async () => {
+    it('неожиданный сбой в воркере: общий текст на проводе, сырой текст — в журнале (9cf5a6b9)', async () => {
       // Слой, которого нет в сети: `NetworkDb.useLayer` в воркере бросает
       // НЕ-EtnError (`layer <id> not found in layers`). На провод обязан уйти
-      // общий текст каталога кодов, текст внутренней ошибки — только в журнал.
-      const pool = getReaderPool();
-      assert.ok(pool !== null, 'процессный пул настроен');
+      // общий текст каталога кодов, текст внутренней ошибки — в журнал сервера
+      // (логгер пула). Захват журнала: удаление `logger?.error` в пуле или поля
+      // `internal_error` в воркере краснит тест.
+      const capture = captureLogger();
+      const pool = new ReaderPool({ size: 1, taskTimeoutMs: 30_000, logger: capture.log });
       const rows = ndb.pragma('schema_version') as Array<{ schema_version: number }>;
       let rejected: unknown = null;
-      await pool
-        .run({
-          context: {
-            dbPath: ndb.dbPath,
-            networkId: NETWORK_ID,
-            layerId: randomUUID(),
-            schemaVersion: rows[0]?.schema_version ?? 0,
-          },
-          op: 'thoughts.query',
-          payload: { userId: USER, request: emptyRequest, options: { emptyFilterMode: 'all' } },
-        })
-        .then(
-          () => {
-            throw new Error('задача обязана упасть');
-          },
-          (err: unknown) => {
-            rejected = err;
-          },
-        );
+      try {
+        await pool
+          .run({
+            context: {
+              dbPath: ndb.dbPath,
+              networkId: NETWORK_ID,
+              layerId: randomUUID(),
+              schemaVersion: rows[0]?.schema_version ?? 0,
+            },
+            op: 'thoughts.query',
+            payload: { userId: USER, request: emptyRequest, options: { emptyFilterMode: 'all' } },
+          })
+          .then(
+            () => {
+              throw new Error('задача обязана упасть');
+            },
+            (err: unknown) => {
+              rejected = err;
+            },
+          );
+      } finally {
+        await pool.close();
+      }
       assert.ok(rejected instanceof EtnError, 'ошибка домена на проводе');
       assert.equal(rejected.code, 'INTERNAL');
       assert.equal(rejected.message, 'Internal server error');
+      // Журнал: строка пула с сырым текстом сбоя (имя отсутствующего слоя).
+      const journal = capture.text();
+      assert.match(journal, /reader worker: unexpected failure/);
+      assert.match(journal, /not found in layers/, `в журнале нет текста сбоя: ${journal}`);
+      assert.ok(
+        !JSON.stringify(rejected.details ?? {}).includes('not found in layers'),
+        'текст сбоя просочился в details на проводе',
+      );
     });
   },
 );

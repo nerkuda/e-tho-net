@@ -5905,6 +5905,13 @@ export interface ReaderTaskOk {
 export interface ReaderTaskFail {
   ok: false;
   error: { code: EtnErrorCode; message: string; details?: unknown };
+  /**
+   * Диагностика НЕОЖИДАННОГО сбоя (не-EtnError) для журнала главного потока:
+   * сырой текст и стек. Через границу потока едет этим полем, на провод НЕ
+   * попадает — пул пишет его своим логгером и отклоняет задачу общим текстом
+   * каталога кодов (ошибка 9cf5a6b9).
+   */
+  internal_error?: { message: string; stack?: string };
 }
 
 /** Ответ reader-воркера. */
@@ -6078,6 +6085,13 @@ export interface WriteTaskOk {
 export interface WriteTaskFail {
   ok: false;
   error: { code: EtnErrorCode; message: string; details?: unknown };
+  /**
+   * Диагностика НЕОЖИДАННОГО сбоя (не-EtnError) для журнала главного потока:
+   * сырой текст и стек. Через границу потока едет этим полем, на провод НЕ
+   * попадает — пул пишет его своим логгером и отклоняет задачу общим текстом
+   * каталога кодов (ошибка 9cf5a6b9).
+   */
+  internal_error?: { message: string; stack?: string };
 }
 
 /** Ответ write-воркера. */

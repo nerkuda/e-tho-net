@@ -681,6 +681,16 @@ export class WritePool {
       job.resolve(message.result);
     } else {
       this.failed += 1;
+      // Сырой текст и стек неожиданного сбоя воркер отдаёт отдельным полем
+      // `internal_error`: единственный адрес — журнал (пул пишет своим
+      // логгером; в stdio — stderr). На провод уходит общий текст каталога
+      // кодов (ошибка 9cf5a6b9).
+      if (message.internal_error !== undefined) {
+        this.logger?.error(
+          { ...message.internal_error, networkId: pin.networkId, op: job.task.op },
+          'write worker: unexpected failure',
+        );
+      }
       job.reject(new EtnError(message.error.code, message.error.message, message.error.details));
     }
     pin.lastUsedMs = Date.now();
@@ -797,6 +807,13 @@ export class WritePool {
   private terminate(worker: Worker): Promise<void> {
     return new Promise<void>((resolve) => {
       const done = (): void => resolve();
+      // Поток уже завершился (падение воркера: `closePin` вызывается из
+      // обработчика `exit`) — повторного `exit` не будет, а незавершённое
+      // обещание `closing` повесило бы `close()` пула навсегда.
+      if (worker.threadId === -1) {
+        resolve();
+        return;
+      }
       worker.once('exit', done);
       const guard = setTimeout(done, TERMINATE_AWAIT_MS);
       guard.unref?.();

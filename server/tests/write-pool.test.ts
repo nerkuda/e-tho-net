@@ -26,14 +26,17 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 
 import DatabaseConstructor from 'better-sqlite3';
+import pino from 'pino';
 
 import { MCP_MAX_THOUGHTS_PER_WRITE, type McpThoughtWriteParams } from '@etn/shared';
 import { EtnError } from '@etn/shared';
 
 import type { WriteTask, WriteTaskContext } from '../src/contracts.js';
+import type { Logger } from '../src/logger.js';
 import {
   closeAll,
   createInMemoryNetworkDb,
@@ -110,6 +113,21 @@ async function waitFor(predicate: () => boolean, timeoutMs = 10_000): Promise<bo
     await new Promise((resolve) => realSetTimeout(resolve, 5));
   }
   return predicate();
+}
+
+/** pino-логгер, копящий строки: проверяем, что внутренний текст дошёл до журнала. */
+function captureLogger(): { log: Logger; text: () => string } {
+  const chunks: Buffer[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _enc, cb): void {
+      chunks.push(Buffer.from(chunk));
+      cb();
+    },
+  });
+  return {
+    log: pino({ level: 'error' }, stream),
+    text: () => Buffer.concat(chunks).toString('utf8'),
+  };
 }
 
 /** Результат записи из исхода батч-задачи: воркер отдаёт `{ result, events }`. */
@@ -646,12 +664,15 @@ describe(
       }
     });
 
-    it('неожиданный сбой в воркере: на проводе общий текст INTERNAL без внутреннего текста (9cf5a6b9)', async () => {
+    it('неожиданный сбой в воркере: общий текст на проводе, сырой текст — в журнале (9cf5a6b9)', async () => {
       // Слой, которого нет в сети: `NetworkDb.useLayer` в воркере бросает
       // НЕ-EtnError (`layer <id> not found in layers`). Это ровно тот случай,
       // для которого есть INTERNAL: на провод обязан уйти общий текст каталога
-      // кодов, а текст внутренней ошибки — только в журнал сервера.
-      const pool = new WritePool({ size: 1, taskTimeoutMs: 30_000 });
+      // кодов, а текст внутренней ошибки — в журнал сервера (логгер пула).
+      // Захват журнала: удаление `logger?.error` в пуле или поля `internal_error`
+      // в воркере краснит тест.
+      const capture = captureLogger();
+      const pool = new WritePool({ size: 1, taskTimeoutMs: 30_000, logger: capture.log });
       try {
         const staleLayer: WriteTaskContext = { ...context, layerId: randomUUID() };
         let rejected: unknown = null;
@@ -666,6 +687,14 @@ describe(
         assert.ok(rejected instanceof EtnError, 'ошибка домена на проводе');
         assert.equal(rejected.code, 'INTERNAL');
         assert.equal(rejected.message, 'Internal server error');
+        // Журнал: строка пула с сырым текстом сбоя (имя отсутствующего слоя).
+        const journal = capture.text();
+        assert.match(journal, /write worker: unexpected failure/);
+        assert.match(journal, /not found in layers/, `в журнале нет текста сбоя: ${journal}`);
+        assert.ok(
+          !JSON.stringify(rejected.details ?? {}).includes('not found in layers'),
+          'текст сбоя просочился в details на проводе',
+        );
       } finally {
         await pool.close();
       }
@@ -793,6 +822,84 @@ describe(
         assert.equal(countByPrefix(ndb, 'late-'), BATCH, 'повтор не создал дублей');
       } finally {
         await retryPool.close();
+      }
+    });
+
+    it('падение воркера: общий текст INTERNAL и details.resultUnknown (9cf5a6b9)', async () => {
+      // Падение ПОТОКА, а не ответ воркера: коммит мог состояться до падения, а
+      // ответ — потеряться, поэтому результат помечается неизвестным (та же
+      // причина, что у тайм-аута). Снимаем воркер `terminate()` посреди
+      // `COMMIT`: поток занят нативным вызовом и завершится только после снятия
+      // блокировки — пул отклоняет задачу веткой `onWorkerFailure`. Снятие
+      // `{ resultUnknown: true }` в ветке краснит этот тест.
+      ndb.exec('PRAGMA journal_mode = DELETE');
+      let readTxn = false;
+      ndb.exec('BEGIN');
+      readTxn = true;
+      ndb.prepare('SELECT COUNT(*) AS n FROM thoughts').get(); // разделяемая блокировка
+      const probe = new DatabaseConstructor(ndb.dbPath);
+      probe.pragma('busy_timeout = 0');
+      const commitInFlight = (): boolean => {
+        try {
+          probe.exec('BEGIN');
+          probe.prepare('SELECT COUNT(*) AS n FROM thoughts').get();
+          probe.exec('ROLLBACK');
+          return false;
+        } catch (err) {
+          try {
+            probe.exec('ROLLBACK');
+          } catch {
+            /* транзакции уже нет */
+          }
+          if ((err as { code?: string }).code !== 'SQLITE_BUSY') throw err;
+          return true;
+        }
+      };
+
+      const pool = new WritePool({ size: 1, taskTimeoutMs: 60_000 });
+      try {
+        let rejected: unknown = null;
+        const run = pool.run(batchTask(context, ['crash-0'])).then(
+          () => {
+            throw new Error('задача обязана упасть');
+          },
+          (err: unknown) => {
+            rejected = err;
+          },
+        );
+        assert.ok(
+          await waitFor(commitInFlight),
+          'воркер дошёл до COMMIT: поток занят нативным вызовом',
+        );
+        const pins = (
+          pool as unknown as { pins: Array<{ worker: { terminate(): Promise<number> } }> }
+        ).pins;
+        assert.equal(pins.length, 1, 'у сети ровно один воркер');
+        void pins[0]!.worker.terminate();
+        // Снять блокировку: нативный COMMIT доходит, поток завершается — пул
+        // отклоняет задачу веткой падения воркера, а не ответом воркера.
+        ndb.exec('ROLLBACK');
+        readTxn = false;
+        await run;
+        assert.ok(rejected instanceof EtnError, 'ошибка домена на проводе');
+        assert.equal(rejected.code, 'INTERNAL');
+        assert.equal(rejected.message, 'Internal server error');
+        assert.equal(
+          (rejected.details as { resultUnknown?: boolean }).resultUnknown,
+          true,
+          'результат помечен неизвестным: коммит мог состояться до падения потока',
+        );
+        assert.equal(pool.stats().failed, 1, 'падение учтено в наблюдаемости пула');
+      } finally {
+        if (readTxn) {
+          try {
+            ndb.exec('ROLLBACK');
+          } catch {
+            /* транзакции уже нет */
+          }
+        }
+        await pool.close();
+        probe.close();
       }
     });
 

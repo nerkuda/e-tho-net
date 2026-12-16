@@ -19,11 +19,17 @@
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { assertGuardClean } from './guard-helpers.js';
+import {
+  assertGuardClean,
+  collectViolations,
+  type GuardRule,
+  type GuardViolation,
+} from './guard-helpers.js';
 
 const SERVER_SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const WORKER_FILE = 'db/write-worker.ts';
@@ -35,6 +41,96 @@ const inWritePool = (rel: string): boolean => rel === WORKER_FILE || rel === POO
 /** Прочитать файл исходников как текст. */
 function readSource(rel: string): string {
   return fs.readFileSync(path.join(SERVER_SRC_ROOT, rel), 'utf8');
+}
+
+/**
+ * Границы блоков `{…}` (по смещениям в тексте), открытых маркером: нужны,
+ * чтобы отличить легальный канал сырого текста от провода.
+ */
+function braceBlockRanges(content: string, marker: RegExp): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  const re = new RegExp(marker.source, 'g');
+  for (let match = re.exec(content); match !== null; match = re.exec(content)) {
+    const open = content.indexOf('{', match.index);
+    if (open < 0) continue;
+    let depth = 0;
+    for (let i = open; i < content.length; i += 1) {
+      if (content[i] === '{') depth += 1;
+      else if (content[i] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          ranges.push([open, i]);
+          break;
+        }
+      }
+    }
+  }
+  return ranges;
+}
+
+/**
+ * Строка — в легальном канале сырого текста: диагностический `internal_error`
+ * (уходит в журнал) или ветка доменной ошибки `if (err instanceof EtnError)`
+ * (её текст — клиентский по определению).
+ */
+function inDiagnosticChannel(content: string, lineNo: number): boolean {
+  const lineStart = content
+    .split('\n')
+    .slice(0, lineNo - 1)
+    .reduce((sum, line) => sum + line.length + 1, 0);
+  const ranges = [
+    ...braceBlockRanges(content, /internal_error\s*:\s*\{/),
+    ...braceBlockRanges(content, /if\s*\(\s*err instanceof EtnError\s*\)\s*\{/),
+  ];
+  return ranges.some(([open, close]) => lineStart >= open && lineStart <= close);
+}
+
+/**
+ * Правила класса 9cf5a6b9 — общие для проверки дерева и для самопроверки:
+ * обе мутации, которые снимала приёмка (`String(err)` в пуле, `String(err)` в
+ * плоском ответе воркера), обязаны краснить эти правила.
+ */
+const INTERNAL_TEXT_RULES: GuardRule[] = [
+  {
+    name: 'no-internal-error-text-in-internal-message',
+    description:
+      'Сообщение INTERNAL не несёт текст внутренней ошибки (`err.message` / `String(err)` / ' +
+      '`internal_error`): на провод уходит общий текст, текст ошибки — в журнал (ошибка 9cf5a6b9).',
+    filePattern:
+      /new EtnError\(\s*'INTERNAL'\s*,[^;]*?(?:String\(\s*err\b|err\.message\b|err\s+instanceof\s+Error|internal_error)/,
+    include: inWritePool,
+    stripComments: true,
+  },
+  {
+    name: 'worker-failure-message-is-general',
+    description:
+      'Плоский ответ воркера о неожиданном сбое несёт общий текст: `err.message`/`String(err)` ' +
+      'допустимы только в диагностическом `internal_error` и в ветке доменной ошибки ' +
+      '(ошибка 9cf5a6b9).',
+    pattern:
+      /(?:message\s*:\s*(?:String\(\s*err\b|err\.message\b|err\s+instanceof\s+Error)|err\s+instanceof\s+Error\s*\?\s*err\.message)/,
+    include: (rel) => rel === WORKER_FILE,
+    stripComments: true,
+    allow: (rel, line, lineNo, content) => inDiagnosticChannel(content, lineNo),
+  },
+];
+
+/** Прогнать правила класса по мутированной копии исходника (фикстура). */
+function scanMutation(fixture: { file: string; from: string; to: string }): GuardViolation[] {
+  const content = readSource(fixture.file);
+  assert.ok(
+    content.includes(fixture.from),
+    `фикстура самопроверки устарела: «${fixture.from}» нет в ${fixture.file}`,
+  );
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-9cf5a6b9-'));
+  try {
+    const target = path.join(root, fixture.file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content.replace(fixture.from, fixture.to));
+    return collectViolations(root, INTERNAL_TEXT_RULES);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 describe('guard: write-пул — контекст задачи, writer-соединение, никакой FX', () => {
@@ -218,28 +314,38 @@ describe('guard: write-пул — контекст задачи, writer-соед
   it('текст внутренней ошибки не попадает в сообщение на проводе (9cf5a6b9)', () => {
     // Неожиданный сбой записи (не-EtnError: текст SQLite, имена слоёв, стек) —
     // это INTERNAL: клиент получает общий текст каталога кодов, а текст ошибки
-    // пишется только в журнал. Падение воркера поведением не воспроизвести,
-    // поэтому правило держит сторож по исходникам.
-    assertGuardClean(SERVER_SRC_ROOT, [
+    // пишется только в журнал (пул логирует `internal_error` воркера). Падение
+    // воркера поведением не воспроизвести, поэтому правило держит сторож по
+    // исходникам.
+    assertGuardClean(SERVER_SRC_ROOT, INTERNAL_TEXT_RULES);
+  });
+
+  it('сторож краснеет на дофиксовых мутациях (самопроверка 9cf5a6b9)', () => {
+    // Мутации, которые снимала приёмка: сообщение пула с `String(err)` и
+    // плоский ответ воркера с `String(err)`/тернарником от `err.message`.
+    const mutations = [
       {
-        name: 'no-internal-error-text-in-internal-message',
-        description:
-          'Сообщение INTERNAL не несёт текст внутренней ошибки (`err.message`): ' +
-          'на провод уходит общий текст, текст ошибки — в журнал (ошибка 9cf5a6b9).',
-        filePattern:
-          /new EtnError\(\s*'INTERNAL'\s*,[^)]*?\$\{(?:err\.message|String\(err\)|err instanceof Error)/,
-        include: inWritePool,
-        stripComments: true,
+        file: POOL_FILE,
+        from: "new EtnError('INTERNAL', 'Internal server error', { resultUnknown: true })",
+        to: "new EtnError('INTERNAL', String(err), { resultUnknown: true })",
       },
       {
-        name: 'worker-failure-message-is-general',
-        description:
-          'Плоский ответ воркера о неожиданном сбое несёт общий текст, а не ' +
-          '`err.message`/`String(err)` (ошибка 9cf5a6b9).',
-        filePattern: /message:\s*err instanceof Error\s*\?\s*err\.message/,
-        include: (rel) => rel === WORKER_FILE,
-        stripComments: true,
+        file: WORKER_FILE,
+        from: "error: { code, message: 'Internal server error' },",
+        to: 'error: { code, message: String(err) },',
       },
-    ]);
+      {
+        file: WORKER_FILE,
+        from: "error: { code, message: 'Internal server error' },",
+        to: 'error: { code, message: err instanceof Error ? err.message : String(err) },',
+      },
+    ] as const;
+    for (const mutation of mutations) {
+      const violations = scanMutation(mutation);
+      assert.ok(
+        violations.length > 0,
+        `сторож не поймал мутацию «${mutation.to}» в ${mutation.file}`,
+      );
+    }
   });
 });
