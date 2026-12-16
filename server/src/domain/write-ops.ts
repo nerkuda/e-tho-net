@@ -208,7 +208,7 @@ export function composeThoughtsWrite(
   // коммита.
   const events: AnyWriteEvent[] = [];
   const activity: WriteActivityEntry[] = [];
-  for (const item of written.items) {
+  for (const [index, item] of written.items.entries()) {
     // `reused` пропускает ТОЛЬКО событие самой мысли: вложенные блоки
     // (`comment`/`chronicle`/`links`/`properties`/`attachments`) записаны и
     // обязаны дать события и журнал (ошибка d3da79e0).
@@ -220,17 +220,61 @@ export function composeThoughtsWrite(
       } else {
         // 'updated' — also covers the 'set_active' scenario: a batch item that
         // only sets `active: false` (HOME is rejected, see domain service) lands
-        // here as a normal `thought.updated`. Empty `changes` is the contract for
-        // batched updates: the granular changes live across
-        // `comment`/`chronicle`/`properties`/`links`/`attachments` blocks of the
-        // same item, and the audit_log row carries the full story.
+        // here as a normal `thought.updated`. `changes` — фактический diff
+        // запрошенных полей (0.17.2, ошибка e5d44812): контракт события —
+        // «только изменённые поля» (спека d819137a), как у REST
+        // `PATCH /thoughts/{id}`. Пустой объект — запись без фактической
+        // правки полей (например, повтор того же значения).
         events.push({
           type: 'thought.updated',
-          data: { id: item.id, version: item.version, changes: {} },
+          data: {
+            id: item.id,
+            version: item.version,
+            changes: written.thought_changes?.[index] ?? {},
+          },
         });
         const thought = getThoughtOrThrow(ndb, item.id);
         activity.push({ kind: 'thought', action: 'updated', thought });
       }
+    }
+    // Значения скалярных свойств элемента (0.17.2, ошибка e5d44812):
+    // подписчики и `changes.list` обязаны видеть ту же пару
+    // `property-value.set`/`.deleted`, что у REST `PUT/DELETE
+    // …/properties/{key}`. Очистка (`null`; пустой набор домен приводит к
+    // `null`) адресуется `deleted`: строка `property_values` остаётся пустой
+    // (известная семантика записи null), но для потребителей значение снято.
+    const scalarValues = (written.property_values?.[index] ?? []).filter(
+      (value) => value.value_type !== 'link',
+    );
+    for (const value of scalarValues) {
+      if (value.value === null) {
+        events.push({
+          type: 'property-value.deleted',
+          data: {
+            owner_type: 'thought',
+            owner_id: item.id,
+            property_id: value.property_id,
+          },
+        });
+      } else {
+        events.push({
+          type: 'property-value.set',
+          data: {
+            owner_type: 'thought',
+            owner_id: item.id,
+            property_id: value.property_id,
+            value: value.value,
+          },
+        });
+      }
+    }
+    // Строка журнала владельца — как у REST-маршрута значения свойства
+    // (требование b0c7a57c: смена значения свойства — операция владельца).
+    // Одна на элемент; если у элемента уже есть собственная строка мысли
+    // (created/updated), она и есть эта запись — дубль не пишем.
+    if (scalarValues.length > 0 && item.thought_action === 'reused') {
+      const thought = getThoughtOrThrow(ndb, item.id);
+      activity.push({ kind: 'owner', entityType: 'thought', entity: thought });
     }
     if (item.comment !== undefined) {
       if (item.comment.action === 'created') {

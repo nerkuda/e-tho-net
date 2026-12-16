@@ -22,6 +22,7 @@ import type {
   ThoughtBundleResult,
   ThoughtBundleThoughtAction,
   ThoughtDuplicateCandidate,
+  ThoughtUpdateInput,
   MutationWarning,
 } from '@etn/shared';
 import { EtnError } from '@etn/shared';
@@ -59,6 +60,41 @@ function toDuplicateCandidate(hit: DuplicateHit): ThoughtDuplicateCandidate {
   };
 }
 
+/**
+ * Поля мысли, фактически изменённые записью (`thought.updated.changes`).
+ * Контракт события — «только изменённые поля» (спека d819137a): запрошенное
+ * поле, значение которого не изменилось, в diff не попадает.
+ */
+export type ThoughtWriteChanges = Pick<
+  ThoughtUpdateInput,
+  'title' | 'synonyms' | 'type_id' | 'active'
+>;
+
+/** Diff запрошенных полей мысли до/после правки (значения — итоговые). */
+function thoughtChangesOf(
+  before: Thought,
+  after: Thought,
+  requested: ThoughtWriteChanges,
+): ThoughtWriteChanges {
+  const changes: ThoughtWriteChanges = {};
+  if (requested.title !== undefined && before.title !== after.title) {
+    changes.title = after.title;
+  }
+  if (
+    requested.synonyms !== undefined &&
+    JSON.stringify(before.synonyms) !== JSON.stringify(after.synonyms)
+  ) {
+    changes.synonyms = after.synonyms;
+  }
+  if (requested.type_id !== undefined && before.type_id !== after.type_id) {
+    changes.type_id = after.type_id;
+  }
+  if (requested.active !== undefined && before.active !== after.active) {
+    changes.active = after.active;
+  }
+  return changes;
+}
+
 /** Resolve the bundle's thought: explicit `thought_id`, or find-or-create-or-match. */
 function resolveThought(
   ndb: NetworkDb,
@@ -70,6 +106,8 @@ function resolveThought(
   action: ThoughtBundleThoughtAction;
   matchedOn: 'title' | 'synonym' | 'partial' | null;
   duplicateCandidates?: ThoughtDuplicateCandidate[];
+  /** Фактически изменённые поля мысли (0.17.2, ошибка e5d44812). */
+  changes?: ThoughtWriteChanges;
 } {
   if (input.thought_id !== undefined) {
     let thought = getThoughtOrThrow(ndb, input.thought_id);
@@ -95,19 +133,23 @@ function resolveThought(
       mergedTypeId !== undefined ||
       input.title !== undefined
     ) {
-      thought = updateThought(
-        ndb,
-        thought.id,
-        {
-          ...(mergedTitle === undefined ? {} : { title: mergedTitle }),
-          ...(mergedSynonyms === undefined ? {} : { synonyms: mergedSynonyms }),
-          ...(mergedTypeId === undefined ? {} : { type_id: mergedTypeId }),
-          ...(mergedActive === undefined ? {} : { active: mergedActive }),
-        },
-        undefined,
-        actorUserId,
-      );
+      const update: ThoughtWriteChanges = {
+        ...(mergedTitle === undefined ? {} : { title: mergedTitle }),
+        ...(mergedSynonyms === undefined ? {} : { synonyms: mergedSynonyms }),
+        ...(mergedTypeId === undefined ? {} : { type_id: mergedTypeId }),
+        ...(mergedActive === undefined ? {} : { active: mergedActive }),
+      };
+      const before = thought;
+      thought = updateThought(ndb, thought.id, update, undefined, actorUserId);
       action = 'updated';
+      // `thought.updated.changes` несёт фактический diff, а не `{}`
+      // (0.17.2, ошибка e5d44812) — так же, как REST `PATCH /thoughts/{id}`.
+      return {
+        thought,
+        action,
+        matchedOn: null,
+        changes: thoughtChangesOf(before, thought, update),
+      };
     }
     return { thought, action, matchedOn: null };
   }
@@ -165,19 +207,20 @@ function resolveThought(
   }
   const matched = getThoughtOrThrow(ndb, blocking.id);
   if (policy === 'update') {
-    const thought = updateThought(
-      ndb,
-      matched.id,
-      {
-        title: spec.title,
-        ...(spec.synonyms === undefined ? {} : { synonyms: spec.synonyms }),
-        ...(spec.type_id === undefined ? {} : { type_id: spec.type_id }),
-        ...(mergedActive === undefined ? {} : { active: mergedActive }),
-      },
-      undefined,
-      actorUserId,
-    );
-    return { thought, action: 'updated', matchedOn: blocking.matched_on };
+    const update: ThoughtWriteChanges = {
+      title: spec.title,
+      ...(spec.synonyms === undefined ? {} : { synonyms: spec.synonyms }),
+      ...(spec.type_id === undefined ? {} : { type_id: spec.type_id }),
+      ...(mergedActive === undefined ? {} : { active: mergedActive }),
+    };
+    const before = matched;
+    const thought = updateThought(ndb, matched.id, update, undefined, actorUserId);
+    return {
+      thought,
+      action: 'updated',
+      matchedOn: blocking.matched_on,
+      changes: thoughtChangesOf(before, thought, update),
+    };
   }
   // policy === 'reuse': attach the bundle's other parts without touching the thought itself.
   return { thought: matched, action: 'reused', matchedOn: blocking.matched_on };
@@ -233,7 +276,10 @@ export function upsertThoughtBundle(
   input: ThoughtBundleInput,
   actorUserId: string,
   crossNetworkAccess?: CrossNetworkAccessContext,
-): ThoughtBundleResult & { link_removals?: LinkRemoval[] } {
+): ThoughtBundleResult & {
+  link_removals?: LinkRemoval[];
+  thought_changes?: ThoughtWriteChanges;
+} {
   return ndb.transaction(() => {
     // Коллектор рёбер, удалённых set-записью свойств-связей этого бандла:
     // фасад публикует по ним `link.deleted`/`link.updated` (0.14.1, задача
@@ -243,7 +289,7 @@ export function upsertThoughtBundle(
     // возвращаются в результате, чтобы фасад опубликовал `link.created`
     // (ошибка 8655842b).
     const defaultLinkIds: string[] = [];
-    const { thought, action, matchedOn, duplicateCandidates } = resolveThought(
+    const { thought, action, matchedOn, duplicateCandidates, changes } = resolveThought(
       ndb,
       input,
       actorUserId,
@@ -406,6 +452,12 @@ export function upsertThoughtBundle(
       attachments,
       warnings,
       ...(linkRemovals.length > 0 ? { link_removals: linkRemovals } : {}),
-    } satisfies ThoughtBundleResult & { link_removals?: LinkRemoval[] };
+      ...(changes !== undefined && Object.keys(changes).length > 0
+        ? { thought_changes: changes }
+        : {}),
+    } satisfies ThoughtBundleResult & {
+      link_removals?: LinkRemoval[];
+      thought_changes?: ThoughtWriteChanges;
+    };
   });
 }

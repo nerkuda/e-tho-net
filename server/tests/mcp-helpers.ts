@@ -401,6 +401,10 @@ export interface WriteThoughtFixture {
     use_time?: boolean;
   }>;
   properties?: Record<string, unknown>;
+  /** Явное снятие целей свойства-связи (0.17.2, блок `properties_remove`). */
+  properties_remove?: Record<string, unknown>;
+  /** Явная замена набора/значения (0.17.2, блок `properties_replace`). */
+  properties_replace?: Record<string, unknown>;
   attachments?: Array<{
     kind: string;
     url?: string | null;

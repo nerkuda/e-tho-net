@@ -49,7 +49,10 @@ import { EtnError, MCP_MAX_THOUGHTS_PER_WRITE, isTransclusionLostWarning } from 
 
 import type { NetworkDb } from '../db/network-db.js';
 import type { CrossNetworkAccessContext } from './cross-network-ref-service.js';
-import { upsertThoughtBundle } from './thought-bundle-service.js';
+import {
+  upsertThoughtBundle,
+  type ThoughtWriteChanges,
+} from './thought-bundle-service.js';
 import { resolveThoughtTypeIdByName } from './thought-type-service.js';
 import { resolveLinkTypeIdByName } from './link-type-service.js';
 import { createLink } from './link-service.js';
@@ -90,6 +93,20 @@ export interface ThoughtWriteResult {
    * `link.deleted`/`link.updated`; в MCP-ответ не проецируется.
    */
   link_removals?: LinkRemoval[];
+  /**
+   * Фактически изменённые поля мысли по каждому элементу батча (индекс —
+   * позиция в `items`, `undefined` — мысль не обновлялась). Внутренний канал
+   * для `thought.updated.changes` (0.17.2, ошибка e5d44812); в MCP-ответ не
+   * проецируется — публичный контракт остаётся `items[]`.
+   */
+  thought_changes?: Array<ThoughtWriteChanges | undefined>;
+  /**
+   * Сырые записанные значения свойств по каждому элементу батча (индекс —
+   * позиция в `items`). Внутренний канал для `property-value.set` /
+   * `property-value.deleted` (0.17.2, ошибка e5d44812); в MCP-ответ не
+   * проецируется — эхо элемента несёт только `{ id }`/`added[]`.
+   */
+  property_values?: Array<PropertyValue[] | undefined>;
 }
 
 /** Validate the batch envelope before any work happens (cheap). */
@@ -531,6 +548,12 @@ export function writeThoughts(
     let linkCount = 0;
     const warnings: MutationWarning[] = [];
     const linkRemovals: LinkRemoval[] = [];
+    /** Фактически изменённые поля мысли по каждому элементу батча (0.17.2,
+     *  ошибка e5d44812): фасад собирает из них `thought.updated.changes`. */
+    const thoughtChanges: Array<ThoughtWriteChanges | undefined> = [];
+    /** Сырые значения свойств по каждому элементу батча — для
+     *  `property-value.set`/`.deleted` (0.17.2, ошибка e5d44812). */
+    const writtenProperties: Array<PropertyValue[] | undefined> = [];
     /** Spec links per item, indexed by batch position. Filled during phase 2
      *  and consumed by phase 3 — needs to be in a closure-scoped array so
      *  the link-writing pass can walk it AFTER phase 2 has populated refToId. */
@@ -561,11 +584,13 @@ export function writeThoughts(
 
       const result = upsertThoughtBundle(ndb, bundleInput, actorUserId, crossNetworkAccess);
       linkRemovals.push(...(result.link_removals ?? []));
+      thoughtChanges.push(result.thought_changes);
 
       // Свойства элемента — после создания мысли: блоки ADD/remove/replace
       // пишет единый домен (без чтения полного набора для add). Отложенные
       // до фазы 2.5 ref-значения здесь пропускаются.
       let propertyValues: Record<string, PropertyValue> | undefined;
+      let itemPropertyValues: PropertyValue[] | undefined;
       const plan = propertyPlans[index];
       if (plan !== undefined && planHasBlocks(plan) && !plan.deferred) {
         const written = writePropertySet(
@@ -579,8 +604,10 @@ export function writeThoughts(
           { rejectBasketTargets: true },
         );
         propertyValues = written.values;
+        itemPropertyValues = Object.values(written.values);
         linkRemovals.push(...written.link_removals);
       }
+      writtenProperties.push(itemPropertyValues);
 
       // Fill the ref map AFTER creation so a later batch item can target_ref
       // this one.
@@ -674,6 +701,12 @@ export function writeThoughts(
         { rejectBasketTargets: true },
       );
       linkRemovals.push(...written.link_removals);
+      // Сырые значения отложенной записи — тоже в канал событий свойства
+      // (0.17.2, ошибка e5d44812); эхо элемента ниже остаётся проекцией.
+      const deferredValues = Object.values(written.values);
+      if (deferredValues.length > 0) {
+        (writtenProperties[index] ??= []).push(...deferredValues);
+      }
       // Merge into the item echo with the same projection phase 2 uses; по
       // `added[]` фасад публикует `link.created` (канон 068a4bca).
       itemResult.properties = {
@@ -804,6 +837,12 @@ export function writeThoughts(
       link_count: linkCount,
       thought_count: thoughtCount,
       ...(linkRemovals.length > 0 ? { link_removals: linkRemovals } : {}),
+      ...(thoughtChanges.some((changes) => changes !== undefined)
+        ? { thought_changes: thoughtChanges }
+        : {}),
+      ...(writtenProperties.some((values) => values !== undefined)
+        ? { property_values: writtenProperties }
+        : {}),
     };
   });
 }
