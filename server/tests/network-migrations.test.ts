@@ -10,20 +10,22 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import {
+import fs, {
   closeSync,
   cpSync,
   ftruncateSync,
   mkdtempSync,
+  mkdirSync,
   openSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 
 import Database from 'better-sqlite3';
 import { registerMigrationHelpers } from '../src/db/network-db.js';
@@ -1777,6 +1779,8 @@ describe(
         };
         const atLimitPath = grow('at-limit.bin', ATTACHMENT_FILE_MAX_BYTES);
         const overLimitPath = grow('over-limit.bin', ATTACHMENT_FILE_MAX_BYTES + 1);
+        const dirPath = path.join(dir, 'attachment-dir');
+        mkdirSync(dirPath);
         const expectedAtLimit = createHash('sha256')
           .update(readFileSync(atLimitPath))
           .digest('hex');
@@ -1787,8 +1791,23 @@ describe(
         );
         insAtt.run('at-limit', BASE, 'file', null, atLimitPath, 'на потолке');
         insAtt.run('at-over', BASE, 'file', null, overLimitPath, 'сверх потолка');
+        insAtt.run('at-dir', BASE, 'file', null, dirPath, 'каталог');
 
-        runMigrations(db, networkMigrationsDir());
+        // Удержание «сверх потолка не читается» (ошибка e536f35c): путь сверх
+        // потолка и каталог (не-обычный файл) не должны появляться среди
+        // аргументов readFileSync. Мутация «прочитать, потом сравнить размер»
+        // возвращает NULL, но это удержание ломает — всплеск памяти вернулся бы.
+        // spy без реализации делегирует оригинал; named-импорты видят подмену
+        // после syncBuiltinESMExports (node:fs — встроенный модуль).
+        const readSpy = mock.method(fs, 'readFileSync');
+        syncBuiltinESMExports();
+        try {
+          runMigrations(db, networkMigrationsDir());
+        } finally {
+          readSpy.mock.restore();
+          syncBuiltinESMExports();
+        }
+        const readPaths = readSpy.mock.calls.map((call) => String(call.arguments[0]));
 
         const byId = new Map(
           (
@@ -1800,6 +1819,12 @@ describe(
         );
         assert.equal(byId.get('at-limit'), expectedAtLimit, 'file at the cap is hashed');
         assert.equal(byId.get('at-over'), null, 'file above the cap is not read and stays NULL');
+        assert.equal(byId.get('at-dir'), null, 'non-regular file (directory) → NULL');
+        assert.ok(
+          !readPaths.includes(overLimitPath),
+          'file above the cap must not reach readFileSync',
+        );
+        assert.ok(!readPaths.includes(dirPath), 'directory must not reach readFileSync');
       } finally {
         db.close();
         rmSync(dir, { recursive: true, force: true });
