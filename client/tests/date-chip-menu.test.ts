@@ -11,6 +11,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { WIKI_LINK_DATE_ATTR, renderMarkdown } from '@etn/markdown';
 import { EtnError } from '@etn/shared';
 
 import {
@@ -63,6 +64,106 @@ test('dateSpanByOrdinal: `[[…]]` внутри ограды кода не сч�
   assert.equal(found.span.parts.date, '2026-11-02', 'первый чип — после ограды');
   assert.equal(found.lineNo, 3);
   assert.equal(dateSpanByOrdinal(body, 1), null);
+});
+
+// ---------------------------------------------------------------------------
+// Ограда на строке контейнера (ошибка da79da69, класс ошибки 780e5614 Б2)
+// ---------------------------------------------------------------------------
+
+/** Даты, отрисованные единым рендерером чипами, в порядке документа. */
+function renderedDateChips(body: string): string[] {
+  const attr = new RegExp(`${WIKI_LINK_DATE_ATTR}="([^"]+)"`, 'g');
+  return Array.from(renderMarkdown(body).matchAll(attr), (match) => match[1]!);
+}
+
+/**
+ * Границу блока кода держит разбор рендерера (`codeRanges`), а не построчный
+ * трекер: фенс на строке пункта/цитаты закрывается своей строкой, его литералы
+ * чипами не становятся, а ссылка ПОСЛЕ блока находится. До исправления
+ * ordinal-адрес либо терял ссылку после такого блока (`- ```md …` — найденное
+ * верификатором `780e5614`), либо считал чипом литерал внутри блока (закрывающая
+ * строка с отступом 1–3 принималась за открывающую). Паритет с рендерером —
+ * ожидаемый набор в `expected`.
+ */
+test('dateSpanByOrdinal: ограда на строке контейнера — паритет с рендерером (da79da69)', () => {
+  const AFTER = '2026-11-02';
+  const LITERAL = '2026-10-01';
+  const cases: Array<{ name: string; body: string; expected: string[] }> = [
+    {
+      name: 'абзац',
+      body: ['```md', `[[${LITERAL}]]`, '```', '', `после [[${AFTER}]]`].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'блок-цитата',
+      body: ['> ```md', `> [[${LITERAL}]]`, '> ```', '', `после [[${AFTER}]]`].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'цитата внутри списка',
+      body: [
+        '- пункт',
+        '  > ```md',
+        `  > [[${LITERAL}]]`,
+        '  > ```',
+        '',
+        `после [[${AFTER}]]`,
+      ].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'маркированный список',
+      body: ['- ```md', `  [[${LITERAL}]]`, '  ```', '', `после [[${AFTER}]]`].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'тильда-фенс в пункте списка',
+      body: ['- ~~~md', `  [[${LITERAL}]]`, '  ~~~', '', `после [[${AFTER}]]`].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'нумерованный список',
+      body: ['1. ```md', `   [[${LITERAL}]]`, '   ```', '', `после [[${AFTER}]]`].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'вложенный список',
+      body: [
+        '- пункт',
+        '  - ```md',
+        `    [[${LITERAL}]]`,
+        '    ```',
+        '',
+        `после [[${AFTER}]]`,
+      ].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'закрывающая строка с отступом 1–3',
+      body: ['```md', `[[${LITERAL}]]`, '   ```', '', `после [[${AFTER}]]`].join('\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'CRLF в пункте списка',
+      body: ['- ```md', `  [[${LITERAL}]]`, '  ```', '', `после [[${AFTER}]]`].join('\r\n'),
+      expected: [AFTER],
+    },
+    {
+      name: 'HTML-блок не маскирует настоящие ссылки',
+      body: ['<div>', `[[${AFTER}]]`, '</div>', '', 'после [[2026-11-03]]'].join('\n'),
+      expected: [AFTER, '2026-11-03'],
+    },
+  ];
+  for (const item of cases) {
+    const found: string[] = [];
+    for (let ordinal = 0; ordinal < 10; ordinal += 1) {
+      const span = dateSpanByOrdinal(item.body, ordinal);
+      if (span === null) break;
+      found.push(span.span.parts.date);
+    }
+    assert.deepEqual(found, item.expected, `ordinal-адрес: ${item.name}`);
+    assert.deepEqual(renderedDateChips(item.body), item.expected, `рендерер: ${item.name}`);
+  }
 });
 
 // ---------------------------------------------------------------------------
