@@ -129,6 +129,17 @@ const MATRIX: readonly MatrixRow[] = [
         path: 'server/src/domain/thought-type-views-service.ts',
         anchors: ['parseFilterAst(', 'queryThoughtsAsync('],
       },
+      // Ad-hoc AST-тела (задача cb78315b): оба входа разбирают тело доменным
+      // parseFilterAst до исполнения — строгая форма и режим иерархии по типам
+      // связей доезжают до единого движка (спека c989a4e2).
+      {
+        path: 'server/src/mcp/tools/views.ts',
+        anchors: ['parseFilterAst(', 'executeViewDefinitionForThought('],
+      },
+      {
+        path: 'server/src/routes/thought-type-views.ts',
+        anchors: ['parseFilterAst(', 'executeViewDefinitionForThought('],
+      },
     ],
   },
   {
@@ -310,7 +321,7 @@ const PROFILE_ROWS: readonly ProfileRow[] = [
 ];
 
 /**
- * Линия включения по данным: ожидаемые потребители AST (14). Сверяется с
+ * Линия включения по данным: ожидаемые потребители AST (16). Сверяется с
  * `parseConsumers` по реальному дереву; реестр — {@link CONSUMER_REGISTRY}.
  */
 const CONSUMER_LINE: readonly string[] = [
@@ -326,8 +337,10 @@ const CONSUMER_LINE: readonly string[] = [
   'server/src/domain/thought-type-views-service.ts',
   'server/src/domain/thought-view-validation.ts',
   'server/src/mcp/tools/thoughts-read.ts',
+  'server/src/mcp/tools/views.ts',
   'server/src/routes/search.ts',
   'server/src/routes/structures.ts',
+  'server/src/routes/thought-type-views.ts',
 ];
 
 /** Реестр линии потребителей: линия и реестр правятся вместе. */
@@ -344,8 +357,10 @@ const CONSUMER_REGISTRY: readonly string[] = [
   'server/src/domain/thought-type-views-service.ts',
   'server/src/domain/thought-view-validation.ts',
   'server/src/mcp/tools/thoughts-read.ts',
+  'server/src/mcp/tools/views.ts',
   'server/src/routes/search.ts',
   'server/src/routes/structures.ts',
+  'server/src/routes/thought-type-views.ts',
 ];
 
 /** Линия включения по данным: профили `FILTER_PROFILES` (6). */
