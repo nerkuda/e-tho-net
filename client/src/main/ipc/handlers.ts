@@ -41,6 +41,7 @@ import type {
   PickFileResult,
   PickImageResult,
   ServerMaintenanceDto,
+  TabViewMode,
 } from './contract.js';
 import { mapSystemLanguage } from '../system-locale.js';
 import type { CompatibilityResult } from '../compatibility.js';
@@ -395,7 +396,9 @@ export function createHandlers(deps: HandlerDeps): Map<string, IpcHandler> {
         partial: {
           slot_idx?: number;
           focus_id?: string | null;
-          view_mode?: 'map' | 'structures' | 'chronicle' | 'activity' | null;
+          // Режим вида — общий тип снимка вкладки: локальный перечень без
+          // «Публикаций» расходился с `TabViewMode` (класс ошибки 29894765).
+          view_mode?: TabViewMode | null;
           structures_state?: string | null;
           chronicle_state?: string | null;
           activity_state?: string | null;

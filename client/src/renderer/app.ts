@@ -149,13 +149,14 @@ import {
   applyPendingWorkspaceView,
   beginWorkspaceTransition,
   endWorkspaceTransition,
+  markWorkspaceGenerationPublished,
 } from './screens/workspace-transition.js';
 import {
   currentScreenPair,
   findOpenTargetTab,
   isCurrentScreenPair,
 } from './screens/tabs/tab-state.js';
-import { serverLabelOf, store, type WorkspaceView } from './state.js';
+import { serverLabelOf, resolveWorkspaceView, store, type WorkspaceView } from './state.js';
 import { syncLayersForTab } from './screens/layers.js';
 import { t } from './lib/i18n.js';
 
@@ -376,15 +377,9 @@ async function openNetworkBody(
 
   // Q-bugfix: per-tab view_mode takes priority over the legacy L4 key, so
   // switching tabs inside a network actually swaps the view (not just the
-  // highlighted tab).
-  const viewFromTab = activeTabView;
-  const knownView = (value: string | null): value is WorkspaceView =>
-    value === 'structures' || value === 'chronicle' || value === 'publications';
-  const resolvedView: WorkspaceView = knownView(viewFromTab)
-    ? viewFromTab
-    : knownView(activeViewRaw)
-      ? activeViewRaw
-      : 'map';
+  // highlighted tab). Known views come from the canonical list (`state.ts`) —
+  // a local whitelist forgot «События» and dropped its snapshot (ошибка 29894765).
+  const resolvedView: WorkspaceView = resolveWorkspaceView(activeTabView, activeViewRaw);
 
   // Публикация сети/вкладки/экрана — только если этот запуск ещё актуален:
   // запоздавший ответ прежней сети не откатывает уже открытую (ошибка
@@ -456,9 +451,15 @@ async function openNetworkBody(
   if (!isCurrentOpenNetwork(seq)) return;
 
   showScreen('workspace');
-  // Новое поколение в DOM, сеть/вкладка/вид опубликованы: клик по закладке
-  // вида, нажатый в уходящем workspace, применяется здесь — до загрузки фокуса,
+  // Новое поколение в DOM, сеть/вкладка/вид опубликованы: намерение клика,
+  // нажатого в уходящем workspace, применяется здесь — до загрузки фокуса,
   // чтобы пользователь сразу увидел выбранный экран (ошибка f1febdfc).
+  // Публикация же снимает и запрет на немедленное применение: окно внешнего
+  // входа (пикер/лента вкладок) может быть ещё открыто, но кликать пользователь
+  // уже может только по НОВОМУ поколению — откладывать такой клик до конца
+  // загрузки фокуса нельзя, иначе первый клик по закладке вида выглядит
+  // потерянным и срабатывает только со второго раза (ошибка 29894765).
+  markWorkspaceGenerationPublished();
   applyPendingWorkspaceView();
 
   // Q-bugfix: per-tab focus_id takes priority over the legacy L4 key. The

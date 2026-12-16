@@ -15,6 +15,14 @@
  * и активация вкладки (`tabs/tabs.ts`). Вложенные окна складываются
  * (refcount): `openNetwork` открывает своё окно внутри уже открытого.
  *
+ * Откладывать клик нужно только ДО публикации нового поколения: пока в DOM
+ * уходящий workspace, клик принадлежит ему. Как только `openNetwork` выполнил
+ * `showScreen` и опубликовал сеть/вкладку/вид, клики применяются сразу —
+ * внешнее окно (пикер) может оставаться открытым, но на экране уже новый
+ * workspace. Раньше клик в этом состоянии копился до закрытия окна (конца
+ * загрузки фокуса) и выглядел потерянным — срабатывал только со второго клика
+ * (ошибка 29894765).
+ *
  * Модуль нарочно не импортирует `active-view.ts` (цикл): применятель
  * регистрируется из `active-view.ts` при загрузке.
  */
@@ -25,6 +33,8 @@ let transition: number | null = null;
 /** Сколько входов держат окно открытым (вложенные окна). */
 let depth = 0;
 let transitionSeq = 0;
+/** Новое поколение опубликовано (`showScreen` + публикация сети/вкладки/вида). */
+let published = false;
 /** Последнее намерение пользователя внутри окна (последний клик побеждает). */
 let pendingView: WorkspaceView | null = null;
 /** Применятель намерения — `setActiveView` без проверки окна (регистрирует active-view.ts). */
@@ -42,12 +52,32 @@ export function registerWorkspaceViewApplier(fn: (view: WorkspaceView) => void):
 export function beginWorkspaceTransition(): number {
   if (transition === null) transition = ++transitionSeq;
   depth += 1;
+  // Готовится НОВОЕ поколение: до его публикации клики по закладкам вида
+  // принадлежат уходящему workspace и запоминаются.
+  published = false;
   return transition;
 }
 
 /** Идёт ли сейчас смена поколения workspace. */
 export function isWorkspaceTransitionActive(): boolean {
   return transition !== null;
+}
+
+/**
+ * Откладывать ли клик по закладке вида: окно перехода открыто И новое
+ * поколение ещё не опубликовано (в DOM уходящий workspace).
+ */
+export function shouldQueueWorkspaceView(): boolean {
+  return isWorkspaceTransitionActive() && !published;
+}
+
+/**
+ * Новое поколение опубликовано: `openNetwork` выполнил `showScreen`, `store`
+ * несёт новую сеть/вкладку/вид. С этого момента клики применяются сразу — окно
+ * перехода продолжает защищать только клики, пришедшие ДО публикации.
+ */
+export function markWorkspaceGenerationPublished(): void {
+  published = true;
 }
 
 /** Запомнить намерение пользователя: применить его к новому поколению. */

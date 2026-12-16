@@ -44,8 +44,43 @@ import { setQueryData } from './lib/live/query-registry.js';
 /** Top-level screens of the application. */
 export type Screen = 'onboarding' | 'networks' | 'workspace';
 
-/** Workspace views (L15/L20, 08-ui-spec.md §15.1, §17, задача f27809d0 «События»): map / structures / chronicle / activity / publications (0.11.1). */
-export type WorkspaceView = 'map' | 'structures' | 'chronicle' | 'activity' | 'publications';
+/**
+ * Виды рабочего стола (L15/L20, 08-ui-spec.md §15.1, §17): карта, «Структуры»,
+ * «Дневник», «События» (задача f27809d0), «Публикации» (0.11.1).
+ *
+ * Список — ЕДИНСТВЕННЫЙ источник состава видов: тип выводится из него, а
+ * `isWorkspaceView` распознаёт сохранённый `view_mode` вкладки и legacy-ключ L4.
+ * Второй перечень в предикате запрещён: расхождение списка и предиката теряло
+ * вид «События» при возврате на вкладку (ошибка 29894765).
+ */
+export const WORKSPACE_VIEWS = [
+  'map',
+  'structures',
+  'chronicle',
+  'activity',
+  'publications',
+] as const;
+export type WorkspaceView = (typeof WORKSPACE_VIEWS)[number];
+
+/** Сохранённое значение — вид рабочего стола? (`null`/чужое значение — нет.) */
+export function isWorkspaceView(value: string | null | undefined): value is WorkspaceView {
+  return typeof value === 'string' && (WORKSPACE_VIEWS as readonly string[]).includes(value);
+}
+
+/**
+ * Вид, который обязан показать открывающийся workspace: снимок вкладки сильнее
+ * прежнего сетевого L4-ключа (Q-bugfix), неизвестные значения — карта. Единая
+ * точка правила для `openNetwork` (ошибка 29894765: вид «События» отбрасывался
+ * локальным предикатом, и экран откатывался к карте).
+ */
+export function resolveWorkspaceView(
+  viewFromTab: string | null,
+  legacyView: string | null,
+): WorkspaceView {
+  if (isWorkspaceView(viewFromTab)) return viewFromTab;
+  if (isWorkspaceView(legacyView)) return legacyView;
+  return 'map';
+}
 
 /** Editor dock position (L4 `editor_position`, 08-ui-spec.md §6.1). */
 export type EditorPosition = 'left' | 'right' | 'top' | 'bottom' | 'hidden';
