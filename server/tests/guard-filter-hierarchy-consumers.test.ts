@@ -24,6 +24,10 @@
  *    «Ручные выделения» и «Фильтр типов связей карты» к проверяемым артефактам
  *    («путь + якорь»): артефакт жив, пока жива строка. Остальные строки «нет»
  *    несут только обоснование из требования.
+ * 5. **Фикстурные таблицы.** У каждой таблицы кейсов (`CONSUMER_CASES`,
+ *    `DIFF_CASES`, `PROFILE_CASES`, `ARTIFACT_CASES`) есть базовая линия имён:
+ *    опустошение таблицы, удаление любого кейса (включая негатив) и снятие
+ *    строки линии — красный.
  *
  * ## Что НЕ удерживает (границы)
  *
@@ -539,14 +543,14 @@ export function diffConsumers(
           `строка матрицы «${row.key}»: файл ${consumer.path} не вызывает parseFilterAst/filterAstClause`,
         );
       }
+      const clean = stripSourceComments(source);
       for (const anchor of consumer.anchors) {
-        if (!source.includes(anchor)) {
+        if (!clean.includes(anchor)) {
           violations.push(
             `строка матрицы «${row.key}»: якорь «${anchor}» не найден в ${consumer.path}`,
           );
         }
       }
-      const clean = stripSourceComments(source);
       const buildsEdgeFilter =
         /\bcollectHierarchySubtree\s*\(/.test(clean) || /\bhierarchyEdgeFilterClause\s*\(/.test(clean);
       if (row.mode === 'yes') {
@@ -606,7 +610,11 @@ export function checkProfiles(
     return [`файл ${SHARED_PROFILES} отсутствует в обходе — профили не проверены`];
   }
   const violations: string[] = [];
-  const codeIds = new Set(parseProfileIds(source));
+  // Комментарии не участвуют ни в составе операторов, ни в подключении профиля:
+  // иначе `// 'in_hierarchy'` краснит неизменный профиль, а комментарий может
+  // замаскировать удаление реального оператора.
+  const scan = stripSourceComments(source);
+  const codeIds = new Set(parseProfileIds(scan));
   if (codeIds.size === 0) violations.push('FILTER_PROFILE_IDS: не найдено ни одного профиля');
   const rowIds = new Set(rows.map((row) => row.id));
   for (const id of codeIds) {
@@ -626,11 +634,18 @@ export function checkProfiles(
       continue;
     }
     if (row.kind === 'not-connected') {
-      const connected = [...code.entries()].some(
-        ([file, text]) =>
-          file.startsWith('server/src/') &&
-          new RegExp(`profile\\s*:\\s*['"]${row.id}['"]`).test(text),
-      );
+      const connected = [...code.entries()].some(([file, text]) => {
+        if (!file.startsWith('server/src/')) return false;
+        const clean = stripSourceComments(text);
+        // Две формы подключения: `profile: '<id>'` в объекте запроса и
+        // `assertFilterAstInProfile(ast, '<id>')` / `assertFilterDefinitionInProfile`.
+        return (
+          new RegExp(`profile\\s*:\\s*['"]${row.id}['"]`).test(clean) ||
+          new RegExp(
+            `assertFilter(?:Ast|Definition)InProfile\\s*\\([\\s\\S]{0,300}?['"]${row.id}['"]`,
+          ).test(clean)
+        );
+      });
       if (connected) {
         violations.push(
           `профиль «${row.id}»: строка «нет» (заготовка), а серверная точка уже подключает профиль`,
@@ -638,8 +653,8 @@ export function checkProfiles(
       }
       continue;
     }
-    const setsName = operatorSetName(source, row.id);
-    const sets = setsName === null ? null : operatorSetsBlock(source, setsName);
+    const setsName = operatorSetName(scan, row.id);
+    const sets = setsName === null ? null : operatorSetsBlock(scan, setsName);
     if (sets === null) {
       violations.push(`профиль «${row.id}»: не найден блок составов операторов`);
       continue;
@@ -670,7 +685,7 @@ export function artifactViolations(
       const source = read(artifact.path);
       if (source === null) {
         violations.push(`строка «${row.key}»: артефакт ${artifact.path} не найден`);
-      } else if (!source.includes(artifact.anchor)) {
+      } else if (!stripSourceComments(source).includes(artifact.anchor)) {
         violations.push(
           `строка «${row.key}»: якорь «${artifact.anchor}» не найден в ${artifact.path}`,
         );
@@ -708,6 +723,30 @@ function lineViolations(
   return violations;
 }
 
+/**
+ * Линия имён фикстурного кейса: пустая линия, снятый кейс и кейс вне линии —
+ * красный. Сверка двусторонняя (`exact`): линия — снимок таблицы, поэтому
+ * удаление негатива из таблицы или строки из линии не проходит молча.
+ */
+function caseLineViolations(
+  lineName: string,
+  baseline: readonly string[],
+  cases: readonly { name: string }[],
+): string[] {
+  if (baseline.length === 0) {
+    return [`линия ${lineName} пуста — перечень кейсов не сокращается до нуля`];
+  }
+  const names = new Set(cases.map((testCase) => testCase.name));
+  return [
+    ...baseline
+      .filter((name) => !names.has(name))
+      .map((name) => `${name}: кейс линии ${lineName} снят`),
+    ...[...names]
+      .filter((name) => !baseline.includes(name))
+      .map((name) => `${name}: кейса нет в линии ${lineName}`),
+  ];
+}
+
 /** Позитивная проверка: `file === null` — сам файл сторожа. */
 interface PositiveCheck {
   name: string;
@@ -737,6 +776,12 @@ const POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'таблица фикстур diffConsumers не исполняется',
   },
   {
+    name: 'фикстурные таблицы сверены с базовыми линиями',
+    file: null,
+    pattern: /caseLineViolations\(fixture\.line, fixture\.baseline, fixture\.cases\)/,
+    reason: 'сверка фикстурных таблиц с базовыми линиями не исполняется',
+  },
+  {
     name: 'линии сверяются с реестрами',
     file: null,
     pattern: /lineViolations\('CONSUMER_LINE'/,
@@ -749,6 +794,7 @@ const POSITIVE_CHECK_REGISTRY: readonly string[] = [
   'реальные потребители сверены с матрицей',
   'профили сверены с матрицей',
   'фикстуры diffConsumers исполняются',
+  'фикстурные таблицы сверены с базовыми линиями',
   'линии сверяются с реестрами',
 ];
 
@@ -809,6 +855,15 @@ const CONSUMER_CASES: readonly ConsumerCase[] = [
     source: "import { parseFilterAst } from './filter-ast.js';\n",
     expected: [],
   },
+];
+
+/** Базовая линия имён кейсов `parseConsumers`: перечень не сокращается молча. */
+const CONSUMER_CASES_BASELINE: readonly string[] = [
+  'вызов parseFilterAst — потребитель',
+  'вызов filterAstClause — потребитель',
+  'только объявление функции — не потребитель',
+  'упоминание в комментарии — не потребитель',
+  'импорт без вызова — не потребитель',
 ];
 
 /** Фикстура сверки: код, матрица и ожидаемые нарушения (пусто — чисто). */
@@ -948,6 +1003,44 @@ const DIFF_CASES: readonly DiffCase[] = [
     matrix: [yesRow('a', [fixtureConsumer('server/src/a.ts', [])])],
     expected: ['строка матрицы «a»: у потребителя server/src/a.ts пустой список якорей'],
   },
+  {
+    name: 'красное: якорь есть только в комментарии',
+    code: new Map([
+      ['server/src/a.ts', 'const ast = parseFilterAst(raw);\n// queryThoughtsAsync(ndb, ast);\n'],
+    ]),
+    matrix: [yesRow('a', [fixtureConsumer('server/src/a.ts', ['parseFilterAst(', 'queryThoughtsAsync('])])],
+    expected: ['строка матрицы «a»: якорь «queryThoughtsAsync(» не найден в server/src/a.ts'],
+  },
+  {
+    name: 'чисто: запрещённые конструкции в комментарии не краснят',
+    code: new Map([
+      [
+        'server/src/a.ts',
+        "const ast = parseFilterAst(raw);\n// collectHierarchySubtree(ndb, roots, 'structural'); mode: 'structural'\n",
+      ],
+    ]),
+    matrix: [yesRow('a', [fixtureConsumer('server/src/a.ts')])],
+    expected: [],
+  },
+];
+
+/** Базовая линия имён кейсов `diffConsumers`: каждый негатив держится строкой. */
+const DIFF_CASES_BASELINE: readonly string[] = [
+  'чисто: потребитель есть в матрице, якоря и общий обходчик на месте',
+  'чисто: фильтр иерархии сохранён в переменную из обходчика',
+  'красное: потребитель в коде без строки матрицы',
+  'красное: строка матрицы без файла в коде',
+  'красное: строка матрицы без вызова парсера',
+  'красное: якорь строки не найден',
+  'красное: обход иерархии мимо общего обходчика',
+  'красное: жёсткий mode: "structural" у строки «да»',
+  'красное: строка «нет», а потребитель исполняет иерархию',
+  'красное: строка «да» без потребителей',
+  'красное: строка «нет» без обоснования',
+  'красное: повтор ключа строки',
+  'красное: пустой список якорей у потребителя',
+  'красное: якорь есть только в комментарии',
+  'чисто: запрещённые конструкции в комментарии не краснят',
 ];
 
 /** Общий каркас реестра профилей для фикстур. */
@@ -1072,6 +1165,87 @@ const PROFILE_CASES: readonly ProfileCase[] = [
       'профиль «map»: строка «нет» (заготовка), а серверная точка уже подключает профиль',
     ],
   },
+  {
+    name: 'красное: профиль-заготовка подключён assertFilterAstInProfile',
+    code: new Map([
+      [
+        SHARED_PROFILES,
+        profileFixture({
+          ids: ['thoughts', 'events', 'map'],
+          extraProfiles: "  map: {\n    id: 'map',\n    operand_operators: THOUGHT_OPERATOR_SETS,\n  },",
+        }),
+      ],
+      [
+        'server/src/domain/map-service.ts',
+        "const ast = assertFilterAstInProfile(input, 'map', requestId);\n",
+      ],
+    ]),
+    rows: [
+      { id: 'thoughts', mode: 'yes', kind: 'operands', reason: 'профиль мыслей' },
+      { id: 'events', mode: 'no', kind: 'operands', reason: 'поля событий' },
+      { id: 'map', mode: 'no', kind: 'not-connected', reason: 'заготовка' },
+    ],
+    expected: [
+      'профиль «map»: строка «нет» (заготовка), а серверная точка уже подключает профиль',
+    ],
+  },
+  {
+    name: 'чисто: комментарий profile: «map» не подключает профиль',
+    code: new Map([
+      [
+        SHARED_PROFILES,
+        profileFixture({
+          ids: ['thoughts', 'events', 'map'],
+          extraProfiles: "  map: {\n    id: 'map',\n    operand_operators: THOUGHT_OPERATOR_SETS,\n  },",
+        }),
+      ],
+      ['server/src/domain/map-service.ts', "// profile: 'map' пока не подключён\nconst ok = 1;\n"],
+    ]),
+    rows: [
+      { id: 'thoughts', mode: 'yes', kind: 'operands', reason: 'профиль мыслей' },
+      { id: 'events', mode: 'no', kind: 'operands', reason: 'поля событий' },
+      { id: 'map', mode: 'no', kind: 'not-connected', reason: 'заготовка' },
+    ],
+    expected: [],
+  },
+  {
+    name: 'чисто: комментарий in_hierarchy в наборе не делает профиль иерархическим',
+    code: new Map([
+      [
+        SHARED_PROFILES,
+        profileFixture({ eventSets: "  occurred_at: ['gt'], // 'in_hierarchy'" }),
+      ],
+    ]),
+    rows: PROFILE_ROWS_FIXTURE,
+    expected: [],
+  },
+  {
+    name: 'красное: комментарий in_hierarchy не маскирует удаление оператора',
+    code: new Map([
+      [
+        SHARED_PROFILES,
+        profileFixture({ thoughtSets: "  parents: ['eq'], // 'in_hierarchy'" }),
+      ],
+    ]),
+    rows: PROFILE_ROWS_FIXTURE,
+    expected: [
+      'профиль «thoughts»: режим «да», а набор операторов не содержит in_hierarchy/not_in_hierarchy',
+    ],
+  },
+];
+
+/** Базовая линия имён кейсов `checkProfiles`: каждый негатив держится строкой. */
+const PROFILE_CASES_BASELINE: readonly string[] = [
+  'чисто: thoughts несёт иерархию, events — нет',
+  'красное: профиль events получил иерархические операторы (link_types)',
+  'красное: профиль «да» без иерархических операторов',
+  'красное: профиль в коде без строки матрицы',
+  'красное: строка профиля без профиля в коде',
+  'красное: профиль-заготовка уже подключён точкой',
+  'красное: профиль-заготовка подключён assertFilterAstInProfile',
+  'чисто: комментарий profile: «map» не подключает профиль',
+  'чисто: комментарий in_hierarchy в наборе не делает профиль иерархическим',
+  'красное: комментарий in_hierarchy не маскирует удаление оператора',
 ];
 
 /** Фикстура артефактов: чтение по пути из карты, отсутствие — `null`. */
@@ -1125,6 +1299,73 @@ const ARTIFACT_CASES: readonly ArtifactCase[] = [
     files: new Map([['a.ts', 'export function renamed(): void {}\n']]),
     expected: ['строка «no-row»: якорь «function anchor» не найден в a.ts'],
   },
+  {
+    name: 'красное: якорь артефакта есть только в комментарии',
+    matrix: [
+      {
+        key: 'no-row',
+        place: 'fixture',
+        mode: 'no',
+        reason: 'не выборка',
+        artifacts: [{ path: 'a.ts', anchor: 'function anchor' }],
+      },
+    ],
+    files: new Map([['a.ts', '// export function anchor(): void {}\nconst ok = 1;\n']]),
+    expected: ['строка «no-row»: якорь «function anchor» не найден в a.ts'],
+  },
+];
+
+/** Базовая линия имён кейсов `artifactViolations`. */
+const ARTIFACT_CASES_BASELINE: readonly string[] = [
+  'чисто: файл и якорь на месте',
+  'красное: артефакт удалён',
+  'красное: якорь артефакта переименован',
+  'красное: якорь артефакта есть только в комментарии',
+];
+
+/** Таблицы фикстур с базовой линией имён — сверяются одним проходом. */
+const FIXTURE_TABLES: readonly {
+  line: string;
+  baseline: readonly string[];
+  cases: readonly { name: string }[];
+}[] = [
+  { line: 'CONSUMER_CASES', baseline: CONSUMER_CASES_BASELINE, cases: CONSUMER_CASES },
+  { line: 'DIFF_CASES', baseline: DIFF_CASES_BASELINE, cases: DIFF_CASES },
+  { line: 'PROFILE_CASES', baseline: PROFILE_CASES_BASELINE, cases: PROFILE_CASES },
+  { line: 'ARTIFACT_CASES', baseline: ARTIFACT_CASES_BASELINE, cases: ARTIFACT_CASES },
+];
+
+/** Sentinel-негативы: снятие любого из них из линии обязано краснить. */
+const FIXTURE_SENTINELS: readonly {
+  line: string;
+  baseline: readonly string[];
+  cases: readonly { name: string }[];
+  name: string;
+}[] = [
+  {
+    line: 'CONSUMER_CASES',
+    baseline: CONSUMER_CASES_BASELINE,
+    cases: CONSUMER_CASES,
+    name: 'упоминание в комментарии — не потребитель',
+  },
+  {
+    line: 'DIFF_CASES',
+    baseline: DIFF_CASES_BASELINE,
+    cases: DIFF_CASES,
+    name: 'красное: обход иерархии мимо общего обходчика',
+  },
+  {
+    line: 'PROFILE_CASES',
+    baseline: PROFILE_CASES_BASELINE,
+    cases: PROFILE_CASES,
+    name: 'красное: профиль events получил иерархические операторы (link_types)',
+  },
+  {
+    line: 'ARTIFACT_CASES',
+    baseline: ARTIFACT_CASES_BASELINE,
+    cases: ARTIFACT_CASES,
+    name: 'красное: артефакт удалён',
+  },
 ];
 
 /** Кейс самопроверки функций линий. */
@@ -1134,8 +1375,33 @@ interface LineCheckCase {
   violations: string[];
 }
 
+/** Фикстуры помощника линий имён фикстурных таблиц (B1). */
+const CASE_LINE_FIXTURES: readonly LineCheckCase[] = [
+  {
+    name: 'линия кейсов: пустая — красная',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', [], [{ name: 'a' }]),
+  },
+  {
+    name: 'линия кейсов: кейс линии снят — красная',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', ['a', 'b'], [{ name: 'a' }]),
+  },
+  {
+    name: 'линия кейсов: кейс вне линии — красная',
+    expected: 'red',
+    violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }, { name: 'b' }]),
+  },
+  {
+    name: 'линия кейсов: согласована — чисто',
+    expected: 'clean',
+    violations: caseLineViolations('fixtureLine', ['a'], [{ name: 'a' }]),
+  },
+];
+
 /** Кейсы функций линий и sentinel-кейсы настоящих линий (образец d25cdc0b). */
 const LINE_CHECK_CASES: readonly LineCheckCase[] = [
+  ...CASE_LINE_FIXTURES,
   {
     name: 'линия: пустая — красная',
     expected: 'red',
@@ -1222,6 +1488,17 @@ const LINE_CHECK_CASES: readonly LineCheckCase[] = [
     expected: 'clean',
     violations: lineViolations('ARTIFACT_LINE', ARTIFACT_LINE, ARTIFACT_REGISTRY, { exact: true }),
   },
+  ...FIXTURE_SENTINELS.map(
+    (sentinel): LineCheckCase => ({
+      name: `линия кейсов ${sentinel.line}: снят кейс «${sentinel.name}»`,
+      expected: 'red',
+      violations: caseLineViolations(
+        sentinel.line,
+        sentinel.baseline.filter((name) => name !== sentinel.name),
+        sentinel.cases,
+      ),
+    }),
+  ),
   {
     name: 'positiveCheckViolations: шаблон не найден — красный',
     expected: 'red',
@@ -1267,6 +1544,14 @@ const LINE_CHECK_REGISTRY: readonly string[] = [
   'линия: пустая — красная',
   'линия: запись реестра снята — красная',
   'линия: надмножество при exact — красное',
+  'линия кейсов: пустая — красная',
+  'линия кейсов: кейс линии снят — красная',
+  'линия кейсов: кейс вне линии — красная',
+  'линия кейсов: согласована — чисто',
+  'линия кейсов CONSUMER_CASES: снят кейс «упоминание в комментарии — не потребитель»',
+  'линия кейсов DIFF_CASES: снят кейс «красное: обход иерархии мимо общего обходчика»',
+  'линия кейсов PROFILE_CASES: снят кейс «красное: профиль events получил иерархические операторы (link_types)»',
+  'линия кейсов ARTIFACT_CASES: снят кейс «красное: артефакт удалён»',
   'CONSUMER_LINE: снята запись «server/src/domain/chronicle-service.ts»',
   'CONSUMER_LINE: снята запись «server/src/routes/structures.ts»',
   'CONSUMER_LINE: линия согласована с реестром',
@@ -1325,6 +1610,17 @@ describe(
         const source = fs.readFileSync(SELF_FILE, 'utf8');
         assert.ok(source.includes(`export function ${name}(`), `${name} обязан быть экспортирован`);
       }
+    });
+
+    it('фикстурные таблицы удержаны базовыми линиями имён', () => {
+      const found = FIXTURE_TABLES.flatMap((fixture) =>
+        caseLineViolations(fixture.line, fixture.baseline, fixture.cases),
+      );
+      assert.deepEqual(
+        found,
+        [],
+        `фикстурные таблицы разошлись с базовыми линиями (негатив без строки или строка без кейса):\n${found.join('\n')}`,
+      );
     });
 
     it('линии включения не пусты и согласованы с реестрами', () => {
