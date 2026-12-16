@@ -213,7 +213,7 @@ describe('«в иерархии» — два режима и обход с visit
     seedLink(ndb, cb, cc);
     seedLink(ndb, cc, ca); // цикл ca ↔ cc
 
-    const walk = collectHierarchySubtree(ndb, [r], 'structural');
+    const walk = collectHierarchySubtree(ndb, [r], { type_ids: [], include_untyped: true });
     assert.equal(walk.truncated, false, 'цикл не должен упираться в бюджет обхода');
     assert.deepEqual([...walk.ids].sort(), [r, ca, cb, cc].sort(), 'полнота обхода: все узлы и только они');
     assert.equal(new Set(walk.ids).size, walk.ids.length, 'ids обхода не должны содержать дубликатов');
@@ -305,17 +305,17 @@ describe('«в иерархии» — два режима и обход с visit
     assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'id' }, 'in_hierarchy', []))), []);
     assert.deepEqual(runAst(ndb, ast(leaf({ kind: 'id' }, 'not_in_hierarchy', []))), ['far', 'q', 'x', 'y', 'z']);
 
-    // Режим связей для «Мысли» неприменим: типизированное ребро иерархию НЕ
-    // образует, `mode: all_links` игнорируется (структурный обход).
+    // Режим листа действует и на «Мысль» (требование ad129d4c, ADR 421dc47d
+    // п.5: прежнее «только структурные потомки» снято): по умолчанию — структурное
+    // поддерево, `all_links` включает и типизированное ребро.
     const lt = seedLinkType(ndb, 'зависит от', 'нужен для');
     const t = seedThought(ndb, 't');
     seedLink(ndb, x, t, { type_id: lt });
     assert.ok(!runAst(ndb, ast(leaf({ kind: 'id' }, 'in_hierarchy', [x]))).includes('t'),
       'типизированное ребро не входит в структурную иерархию «Мысли»');
-    assert.deepEqual(
-      runAst(ndb, ast(leaf({ kind: 'id' }, 'in_hierarchy', [x], 'all_links'))),
-      runAst(ndb, ast(leaf({ kind: 'id' }, 'in_hierarchy', [x]))),
-      'mode для «Мысли» игнорируется — обход только структурный',
+    assert.ok(
+      runAst(ndb, ast(leaf({ kind: 'id' }, 'in_hierarchy', [x], 'all_links'))).includes('t'),
+      'mode all_links включает типизированное ребро в поддерево «Мысли»',
     );
   });
 
@@ -363,7 +363,7 @@ describe('«в иерархии» — два режима и обход с visit
   });
 });
 
-describe('валидация параметра листа `mode` (e62aa4db)', { skip: !nativeAvailable() }, () => {
+describe('валидация параметра листа `mode` (e62aa4db, ad129d4c)', { skip: !nativeAvailable() }, () => {
   it('принимает structural/all_links, отклоняет неизвестный режим', () => {
     const ok = parseFilterAst({
       version: FILTER_AST_VERSION,
@@ -379,5 +379,98 @@ describe('валидация параметра листа `mode` (e62aa4db)', {
         }),
       (e: unknown) => e instanceof EtnError && e.code === 'VALIDATION_ERROR',
     );
+  });
+
+  it('третий режим link_types: принимает набор и `all`, нормализует редуцированные формы', () => {
+    const set = parseFilterAst({
+      version: FILTER_AST_VERSION,
+      filter: {
+        entity: { kind: 'parents' },
+        operator: 'in_hierarchy',
+        value: ['r'],
+        mode: 'link_types',
+        link_types: { type_ids: ['t1', 't1'], include_untyped: true },
+      },
+    }).filter;
+    assert.ok(set !== undefined && 'link_types' in set, 'лист обязан нести набор');
+    assert.deepEqual(
+      set.link_types,
+      { type_ids: ['t1'], include_untyped: true },
+      'набор нормализуется: дедупликация, include_untyped сохранён',
+    );
+
+    const all = parseFilterAst({
+      version: FILTER_AST_VERSION,
+      filter: {
+        entity: { kind: 'parents' },
+        operator: 'in_hierarchy',
+        value: ['r'],
+        mode: 'link_types',
+        link_types: { all: true },
+      },
+    }).filter;
+    assert.ok(all !== undefined && 'link_types' in all);
+    assert.deepEqual(all.link_types, { all: true });
+
+    // Редуцированные wire-формы: `type_ids` без `include_untyped` (= false) и
+    // `include_untyped: true` без `type_ids` (= только нетипизированные).
+    const idsOnly = parseFilterAst({
+      version: FILTER_AST_VERSION,
+      filter: {
+        entity: { kind: 'parents' },
+        operator: 'in_hierarchy',
+        value: ['r'],
+        mode: 'link_types',
+        link_types: { type_ids: ['t1'] },
+      },
+    }).filter;
+    assert.ok(idsOnly !== undefined && 'link_types' in idsOnly);
+    assert.deepEqual(idsOnly.link_types, { type_ids: ['t1'], include_untyped: false });
+
+    const untypedOnly = parseFilterAst({
+      version: FILTER_AST_VERSION,
+      filter: {
+        entity: { kind: 'parents' },
+        operator: 'in_hierarchy',
+        value: ['r'],
+        mode: 'link_types',
+        link_types: { include_untyped: true },
+      },
+    }).filter;
+    assert.ok(untypedOnly !== undefined && 'link_types' in untypedOnly);
+    assert.deepEqual(untypedOnly.link_types, { type_ids: [], include_untyped: true });
+  });
+
+  it('третий режим link_types: нечестные формы — VALIDATION_ERROR с полем', () => {
+    const bad = (leaf: Record<string, unknown>, field: string): void => {
+      assert.throws(
+        () => parseFilterAst({ version: FILTER_AST_VERSION, filter: leaf }),
+        (e: unknown) =>
+          e instanceof EtnError &&
+          e.code === 'VALIDATION_ERROR' &&
+          String((e.details as { field?: unknown }).field ?? '').startsWith(field),
+        `форма обязана отвергаться полем ${field}`,
+      );
+    };
+    const base = { entity: { kind: 'parents' }, operator: 'in_hierarchy', value: ['r'] };
+
+    // `link_types` при других режимах запрещён, при link_types — обязателен.
+    bad({ ...base, link_types: { type_ids: ['t'] } }, 'filter.link_types');
+    bad({ ...base, mode: 'structural', link_types: { type_ids: ['t'] } }, 'filter.link_types');
+    bad({ ...base, mode: 'link_types' }, 'filter.link_types');
+    // `all` вместе с набором; пустой набор; `all` не true; чужие ключи.
+    bad({ ...base, mode: 'link_types', link_types: { all: true, type_ids: ['t'] } }, 'filter.link_types');
+    bad({ ...base, mode: 'link_types', link_types: { all: false } }, 'filter.link_types.all');
+    bad({ ...base, mode: 'link_types', link_types: { type_ids: [] } }, 'filter.link_types');
+    bad({ ...base, mode: 'link_types', link_types: { type_ids: [], include_untyped: false } }, 'filter.link_types');
+    bad({ ...base, mode: 'link_types', link_types: { type_ids: ['t'], bogus: 1 } }, 'filter.link_types');
+    bad({ ...base, mode: 'link_types', link_types: { type_ids: [1] } }, 'filter.link_types.type_ids[0]');
+    bad({ ...base, mode: 'link_types', link_types: { type_ids: [''] } }, 'filter.link_types.type_ids[0]');
+    bad({ ...base, mode: 'link_types', link_types: { include_untyped: 'yes' } }, 'filter.link_types.include_untyped');
+    // Режим у «Типа»/«Типа связи» отвергается; у неиерархического оператора — тоже.
+    bad({ entity: { kind: 'type' }, operator: 'in_hierarchy', value: ['t'], mode: 'link_types', link_types: { type_ids: ['lt'] } }, 'filter.mode');
+    bad({ entity: { kind: 'link_type' }, operator: 'in_hierarchy', value: ['lt'], mode: 'link_types', link_types: { type_ids: ['lt'] } }, 'filter.mode');
+    bad({ ...base, operator: 'in', mode: 'link_types', link_types: { type_ids: ['t'] } }, 'filter.mode');
+    bad({ entity: { kind: 'attachments' }, operator: 'in_hierarchy', value: ['t'], mode: 'link_types', link_types: { type_ids: ['t'] } }, 'filter.mode');
   });
 });

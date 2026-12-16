@@ -70,7 +70,7 @@ import { DEFAULT_MAX_LENGTH, renderMarkdown } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
 import { isBaseContext, materializeShadow, materializeShadowFromAnyLayer, materializeTombstone } from '../db/layer-write.js';
-import { collectHierarchySubtree } from './graph-traversal.js';
+import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
 import { parseFilterAst } from './filter-ast.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
@@ -1925,7 +1925,12 @@ function attachmentThoughtOwnerOutsideClause(ids: readonly string[]): Attachment
   };
 }
 
-/** Поддерево «в иерархии» от корней-мыслей (`structural`/`all_links`). */
+/**
+ * Поддерево «в иерархии» от корней-мыслей по рёбрам режима листа
+ * (требование ad129d4c, ADR 421dc47d п.10: `structural`/`all_links`/
+ * `link_types` исполняются общим обходчиком с фильтром рёбер; молчаливое
+ * падение в `structural` запрещено).
+ */
 function attachmentOwnerSubtree(
   ndb: NetworkDb,
   roots: readonly string[],
@@ -1933,8 +1938,7 @@ function attachmentOwnerSubtree(
   opts: AttachmentSearchOptions,
 ): string[] {
   if (roots.length === 0) return [];
-  const mode = leaf.mode === 'all_links' ? 'all_links' : 'structural';
-  const res = collectHierarchySubtree(ndb, roots, mode, {
+  const res = collectHierarchySubtree(ndb, roots, resolveHierarchyEdgeFilter(ndb, leaf), {
     maxDepth: TRAVERSAL_DEFAULTS.MAX_DEPTH,
     maxNodes: HIERARCHY_SUBTREE_MAX_NODES,
     timeoutMs: TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS,

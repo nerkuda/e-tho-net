@@ -33,6 +33,7 @@ import DatabaseConstructor from 'better-sqlite3';
 import { createInMemoryNetworkDb } from '../src/db/network-db.js';
 import type { NetworkDb } from '../src/db/network-db.js';
 import { createComment } from '../src/domain/comment-service.js';
+import { parseFilterAst } from '../src/domain/filter-ast.js';
 import { compileThoughtQueryToAst, queryThoughts, structureRequestToQuery } from '../src/domain/query-service.js';
 import {
   authHeaders,
@@ -41,6 +42,7 @@ import {
   type RestTestContext,
 } from './rest-helpers.js';
 import type { FilterAst, FilterAstLeaf, FilterAstNode, SavedFilter } from '@etn/shared';
+import { FILTER_AST_VERSION } from '@etn/shared';
 
 function nativeAvailable(): boolean {
   try {
@@ -324,6 +326,59 @@ describe(
         assert.ok(structuralIds.has(structuralChild), 'структурное ребро учтено');
         assert.ok(structuralIds.has(root), 'корень входит (лист «id в [корни]»)');
         assert.ok(!structuralIds.has(typedChild), 'типизированное ребро в structural-режиме не родительское');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    it('третий режим «Родителей в иерархии» — набор типов связей (mode: link_types, ADR 421dc47d)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const linkType = insertLinkType(ndb, 'теговая связь');
+        const root = insertThought(ndb, 'Корень');
+        const typedChild = insertThought(ndb, 'Типованный потомок');
+        const structuralChild = insertThought(ndb, 'Структурный потомок');
+        insertLink(ndb, root, typedChild, linkType);
+        insertLink(ndb, root, structuralChild, null);
+
+        const base = structureRequestToQuery({ sort: 'alpha', order: 'asc', limit: 200, offset: 0, count: true });
+        /** Лист «Родители в иерархии» с wire-формой третьего режима (разбор — parseFilterAst). */
+        const thirdModeRun = (linkTypes: Record<string, unknown>): Set<string> => {
+          const ast = parseFilterAst({
+            version: FILTER_AST_VERSION,
+            filter: {
+              entity: { kind: 'parents' },
+              operator: 'in_hierarchy',
+              value: [root],
+              mode: 'link_types',
+              link_types: linkTypes,
+            },
+          });
+          const run = queryThoughts(ndb, 'u', { ...base, ast }, { emptyFilterMode: 'all', maxLimit: 200 });
+          return new Set(run.items.map((i) => i.id));
+        };
+
+        // Набор выбранного типа: типизированное ребро — родительское, структурное — нет.
+        const typedOnly = thirdModeRun({ type_ids: [linkType] });
+        assert.deepEqual([...typedOnly].sort(), [typedChild].sort(), 'набор типа учитывает только его рёбра');
+
+        // `include_untyped` добавляет структурное ребро.
+        const withUntyped = thirdModeRun({ type_ids: [linkType], include_untyped: true });
+        assert.deepEqual(
+          [...withUntyped].sort(),
+          [typedChild, structuralChild].sort(),
+          'include_untyped добавляет нетипизированные рёбра',
+        );
+
+        // `{all:true}` эквивалентен all_links: оба ребра родительские (корень — нет
+        // родителей), паритет с плоским фасадом без самого корня.
+        const flat = new Set(flatQueryIds(ndb, { parent_ids: [root] }));
+        flat.delete(root);
+        assert.deepEqual(
+          [...thirdModeRun({ all: true })].sort(),
+          [...flat].sort(),
+          '`{all:true}` = плоский фасад по всем связям (без самого корня)',
+        );
       } finally {
         ndb.close();
       }

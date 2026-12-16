@@ -29,6 +29,7 @@ import {
   type FilterAstHierarchyMode,
   type FilterAstLabels,
   type FilterAstLeaf,
+  type FilterAstLinkTypes,
   type FilterAstListItem,
   type FilterAstNode,
   type FilterAstOperator,
@@ -45,7 +46,9 @@ const ROOT_KEYS = ['version', 'filter', 'sort'] as const;
 /** Допустимые ключи группы. */
 const GROUP_KEYS = ['op', 'children'] as const;
 /** Допустимые ключи условия-листа. */
-const LEAF_KEYS = ['entity', 'operator', 'value', 'labels', 'mode', 'service'] as const;
+const LEAF_KEYS = ['entity', 'operator', 'value', 'labels', 'mode', 'link_types', 'service'] as const;
+/** Допустимые ключи набора типов связей режима `link_types`. */
+const LINK_TYPES_KEYS = ['all', 'type_ids', 'include_untyped'] as const;
 /** Допустимые ключи снапшотов подписей. */
 const LABELS_KEYS = ['entity', 'value', 'values'] as const;
 /** Допустимые ключи ключа сортировки. */
@@ -57,6 +60,27 @@ const SUBQUERY_KEYS = ['query', 'operator'] as const;
 
 /** Операторы под-выборки как значения. */
 const SUBQUERY_OPERATORS = ['in', 'not_in', 'all_in'] as const;
+
+/**
+ * Операнды, у которых иерархический обход исполним (требование ad129d4c, ADR
+ * 421dc47d): «Мысль», «Родители», «Потомки», свойство-связь, а также «Цели»
+ * хроники и «Владельцы» вложений. Режим `link_types` на прочих операндах
+ * молча игнорировался бы — поэтому отвергается формой.
+ */
+const HIERARCHY_MODE_OPERANDS: ReadonlySet<FilterAstEntity['kind']> = new Set([
+  'id',
+  'parents',
+  'children',
+  'property',
+  'targets',
+  'owner',
+]);
+
+/** Операторы, исполняющие иерархический обход. */
+const HIERARCHY_LEAF_OPERATORS: ReadonlySet<FilterAstOperator> = new Set([
+  'in_hierarchy',
+  'not_in_hierarchy',
+]);
 
 /**
  * Операнды-предикаты наличия: значение не требуется, а переданное `value` —
@@ -289,16 +313,7 @@ function parseLeaf(input: Record<string, unknown>, path: string, requestId?: str
   if (input['labels'] !== undefined) {
     leaf.labels = parseLabels(input['labels'], `${path}.labels`, requestId);
   }
-  if (input['mode'] !== undefined) {
-    const mode = input['mode'];
-    if (typeof mode !== 'string' || !(FILTER_AST_HIERARCHY_MODES as readonly string[]).includes(mode)) {
-      fail(`${path}.mode: invalid "in hierarchy" traversal mode.`, {
-        field: `${path}.mode`,
-        allowed: FILTER_AST_HIERARCHY_MODES,
-      }, requestId);
-    }
-    leaf.mode = mode as FilterAstHierarchyMode;
-  }
+  parseLeafHierarchy(input, leaf, path, requestId);
   // Служебная метка листа (ошибка 9ddc488e): «впечён местом применения, не
   // пользователем». Единственное допустимое значение — `true`; `false`/иное —
   // ошибка формы, а не молчаливый игнор. Семантику метки решает место
@@ -314,6 +329,152 @@ function parseLeaf(input: Record<string, unknown>, path: string, requestId?: str
     leaf.service = true;
   }
   return leaf;
+}
+
+/**
+ * Разобрать параметры иерархического обхода листа: `mode` и `link_types`
+ * (требование ad129d4c, ADR 421dc47d п.1/п.5):
+ *
+ *   * `mode` — один из `FILTER_AST_HIERARCHY_MODES`; отсутствие — `structural`;
+ *   * `link_types` — ТОЛЬКО при `mode: "link_types"` (при других режимах поле
+ *     запрещено, а при новом — обязательно); форма нормализуется
+ *     {@link parseHierarchyLinkTypes};
+ *   * новый режим исполним только у операндов иерархического обхода
+ *     (`HIERARCHY_MODE_OPERANDS`) и только с `in_hierarchy`/`not_in_hierarchy`:
+ *     у «Типа»/«Типа связи» и у чужих операторов он отвергается, а не
+ *     игнорируется молча (прежние режимы там по-прежнему игнорируются).
+ */
+function parseLeafHierarchy(
+  input: Record<string, unknown>,
+  leaf: FilterAstLeaf,
+  path: string,
+  requestId?: string,
+): void {
+  let mode: FilterAstHierarchyMode | undefined;
+  if (input['mode'] !== undefined) {
+    const raw = input['mode'];
+    if (typeof raw !== 'string' || !(FILTER_AST_HIERARCHY_MODES as readonly string[]).includes(raw)) {
+      fail(`${path}.mode: invalid "in hierarchy" traversal mode.`, {
+        field: `${path}.mode`,
+        allowed: FILTER_AST_HIERARCHY_MODES,
+      }, requestId);
+    }
+    mode = raw as FilterAstHierarchyMode;
+    leaf.mode = mode;
+  }
+  const rawLinkTypes = input['link_types'];
+  if (mode !== 'link_types') {
+    if (rawLinkTypes !== undefined) {
+      fail(
+        `${path}.link_types: the "link types" set is allowed only with mode "link_types".`,
+        { field: `${path}.link_types`, mode: mode ?? 'structural' },
+        requestId,
+      );
+    }
+    return;
+  }
+  // Новый режим: проверки применимости — до формы набора, чтобы «mode у Типа»
+  // и «mode у неиерархического оператора» давали ошибку с полем `mode`.
+  if (!HIERARCHY_MODE_OPERANDS.has(leaf.entity.kind)) {
+    fail(
+      `${path}.mode: the "link types" hierarchy mode is not applicable to the "${leaf.entity.kind}" operand.`,
+      { field: `${path}.mode`, operand: leaf.entity.kind },
+      requestId,
+    );
+  }
+  if (!HIERARCHY_LEAF_OPERATORS.has(leaf.operator)) {
+    fail(
+      `${path}.mode: the "link types" hierarchy mode requires the "in_hierarchy"/"not_in_hierarchy" operator.`,
+      { field: `${path}.mode`, operator: leaf.operator },
+      requestId,
+    );
+  }
+  if (rawLinkTypes === undefined) {
+    fail(
+      `${path}.link_types: the "link types" set is required for mode "link_types".`,
+      { field: `${path}.link_types` },
+      requestId,
+    );
+  }
+  leaf.link_types = parseHierarchyLinkTypes(rawLinkTypes, `${path}.link_types`, requestId);
+}
+
+/**
+ * Разобрать и нормализовать набор типов связей режима `link_types`
+ * (требование ad129d4c, ADR 421dc47d п.1). Единая серверная функция формы:
+ * её же переиспользует валидация настройки иерархии публикации
+ * (`section_hierarchy`), чтобы второго словаря не было.
+ *
+ * Принимаемые wire-формы: `{ all: true }` — все живые рёбра; `{ type_ids,
+ * include_untyped }` — набор, где `type_ids` и `include_untyped` необязательны
+ * по отдельности, но вместе обязаны дать непустой набор (типы и/или
+ * нетипизированные рёбра). Нормализованный результат — ровно одна из двух
+ * форм {@link FilterAstLinkTypes}: `{ all: true }` либо
+ * `{ type_ids, include_untyped }`. `all` вместе с набором, пустой набор и
+ * неизвестные ключи — `VALIDATION_ERROR` (не молчаливый игнор).
+ */
+export function parseHierarchyLinkTypes(
+  input: unknown,
+  path: string,
+  requestId?: string,
+): FilterAstLinkTypes {
+  if (!isPlainObject(input)) {
+    fail(`${path}: the "link types" set must be an object.`, { field: path }, requestId);
+  }
+  assertExactKeys(input, LINK_TYPES_KEYS, path, requestId);
+  const all = input['all'];
+  if (all !== undefined) {
+    if (all !== true) {
+      fail(`${path}.all: only true is allowed (a set of link types is a separate form).`, {
+        field: `${path}.all`,
+        value: all,
+      }, requestId);
+    }
+    if (input['type_ids'] !== undefined || input['include_untyped'] !== undefined) {
+      fail(
+        `${path}: "all" is incompatible with "type_ids"/"include_untyped".`,
+        { field: `${path}.type_ids` },
+        requestId,
+      );
+    }
+    return { all: true };
+  }
+  const rawIds = input['type_ids'];
+  let typeIds: string[] = [];
+  if (rawIds !== undefined) {
+    if (!Array.isArray(rawIds)) {
+      fail(`${path}.type_ids: an array of link type ids is expected.`, {
+        field: `${path}.type_ids`,
+      }, requestId);
+    }
+    for (let i = 0; i < rawIds.length; i += 1) {
+      const id = rawIds[i];
+      if (typeof id !== 'string' || id === '') {
+        fail(`${path}.type_ids[${i}]: a non-empty link type id is expected.`, {
+          field: `${path}.type_ids[${i}]`,
+        }, requestId);
+      }
+    }
+    typeIds = [...new Set(rawIds as string[])];
+  }
+  const rawIncludeUntyped = input['include_untyped'];
+  let includeUntyped = false;
+  if (rawIncludeUntyped !== undefined) {
+    if (typeof rawIncludeUntyped !== 'boolean') {
+      fail(`${path}.include_untyped: a boolean is expected.`, {
+        field: `${path}.include_untyped`,
+      }, requestId);
+    }
+    includeUntyped = rawIncludeUntyped;
+  }
+  if (typeIds.length === 0 && !includeUntyped) {
+    fail(
+      `${path}: the link type set is empty — choose at least one link type or "untyped links".`,
+      { field: path },
+      requestId,
+    );
+  }
+  return { type_ids: typeIds, include_untyped: includeUntyped };
 }
 
 function parseEntity(input: unknown, path: string, requestId?: string): FilterAstEntity {

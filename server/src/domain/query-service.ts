@@ -54,7 +54,6 @@ import {
   parseFilterKeywords,
   type FilterAst,
   type FilterAstEntity,
-  type FilterAstHierarchyMode,
   type FilterAstLeaf,
   type FilterAstListItem,
   type FilterAstNode,
@@ -86,7 +85,12 @@ import type { NetworkDb } from '../db/network-db.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterAstInProfile } from './filter-profile-validation.js';
 import { normaliseInstant } from './dates.js';
-import { collectHierarchySubtree } from './graph-traversal.js';
+import {
+  collectHierarchySubtree,
+  hierarchyEdgeFilterClause,
+  hierarchyEdgeFilterKey,
+  resolveHierarchyEdgeFilter,
+} from './graph-traversal.js';
 import { getLinkDirections } from './link-service.js';
 import {
   getNetworkProperty,
@@ -1593,8 +1597,8 @@ function astSubqueryLeafClause(
   // «В иерархии»/«не в иерархии» со значением-под-выборкой: под-выборка даёт
   // НАБОР КОРНЕЙ, а исполнение обходит их поддерево общим механизмом и
   // проверяет вхождение значения операнда (ошибка f4e99090 п.4, требование
-  // 485ff29e — иерархический случай). Режим обхода — только структурный
-  // (карточка a577875b: «выбери эти мысли и их потомков»).
+  // 485ff29e — иерархический случай). Рёбра обхода — режим ЛИСТА `leaf.mode`
+  // (требование ad129d4c, ADR 421dc47d п.6: жёсткий `structural` снят).
   const hierarchy = leaf.operator === 'in_hierarchy' || leaf.operator === 'not_in_hierarchy';
 
   switch (entity.kind) {
@@ -1614,9 +1618,9 @@ function astSubqueryLeafClause(
       }
       let ids = astSubqueryIdSet(ndb, subquery, astOpts, path, requestId);
       // «В иерархии»: значения свойства проверяются против поддерева корней из
-      // под-выборки — тем же обходом, что у списка корней.
+      // под-выборки — тем же обходом и в том же режиме листа, что у списка корней.
       if (hierarchy) {
-        ids = astHierarchySubtree(ndb, 'structural', ids, astOpts, `${path}.value`, requestId);
+        ids = astHierarchySubtree(ndb, leaf, ids, astOpts, `${path}.value`, requestId);
       }
       // `both` — internal-маркер плоской формы; под-выборка приходит только
       // wire-AST, где допустимы out/in (парсер отвергает прочее) — маркер тут
@@ -1644,10 +1648,11 @@ function astSubqueryLeafClause(
     }
     case 'id': {
       // «Мысль» со значением-под-выборкой: наборный оператор — вхождение мысли
-      // в выборку; иерархический — в поддерево мыслей выборки (R ∪ subtree(R)).
+      // в выборку; иерархический — в поддерево мыслей выборки (R ∪ subtree(R))
+      // по рёбрам режима листа (требование ad129d4c, ADR 421dc47d п.6).
       const ids = astSubqueryIdSet(ndb, subquery, astOpts, path, requestId);
       if (hierarchy) {
-        const subtree = astHierarchySubtree(ndb, 'structural', ids, astOpts, `${path}.value`, requestId);
+        const subtree = astHierarchySubtree(ndb, leaf, ids, astOpts, `${path}.value`, requestId);
         const match = astIdInClause('t.id', subtree);
         return leaf.operator === 'in_hierarchy' ? match : astNegate(match);
       }
@@ -1693,31 +1698,29 @@ function astSubqueryLeafClause(
 // Операторы «в иерархии»/«не в иерархии» (задача e62aa4db)
 // ---------------------------------------------------------------------------
 
-/** Режим обхода листа «в иерархии»: явный `mode` либо структурный по умолчанию. */
-function astHierarchyMode(leaf: FilterAstLeaf): FilterAstHierarchyMode {
-  return leaf.mode ?? 'structural';
-}
-
 /**
- * Поддерево «в иерархии» от корней `roots` в заданном режиме, с кэшем в
- * пределах одного исполнения запроса (ADR 588be3f3, п. 4). Превышение
- * ресурсного бюджета — явная ошибка исполнения: молча усекать отбор запрещено
- * (ADR 58b501d8 «неограниченная глубина вложенности»).
+ * Поддерево «в иерархии» от корней `roots` по рёбрам листа `leaf` (режим и
+ * набор типов связей — {@link resolveHierarchyEdgeFilter}; требование
+ * ad129d4c, ADR 421dc47d п.9), с кэшем в пределах одного исполнения запроса
+ * (ADR 588be3f3, п. 4). Ключ кэша включает НОРМАЛИЗОВАННЫЙ набор
+ * (`mode` + `type_ids` + `include_untyped` + `all`) и корни: два листа с одними
+ * корнями и разными наборами не делят поддерево. Превышение ресурсного бюджета
+ * — явная ошибка исполнения: молча усекать отбор запрещено (ADR 58b501d8).
  */
 function astHierarchySubtree(
   ndb: NetworkDb,
-  mode: FilterAstHierarchyMode,
+  leaf: FilterAstLeaf,
   roots: string[],
   astOpts: AstExecOptions | undefined,
   path: string,
   requestId?: string,
 ): string[] {
   const cache = astOpts?.hierarchyCache;
-  const key = `${mode}|${roots.join('\u0000')}`;
+  const key = `${hierarchyEdgeFilterKey(leaf)}|${roots.join('\u0000')}`;
   const cached = cache?.get(key);
   if (cached !== undefined) return cached;
   if (astOpts?.stats !== undefined) astOpts.stats.hierarchy_calls += 1;
-  const res = collectHierarchySubtree(ndb, roots, mode, {
+  const res = collectHierarchySubtree(ndb, roots, resolveHierarchyEdgeFilter(ndb, leaf), {
     maxDepth: TRAVERSAL_DEFAULTS.MAX_DEPTH,
     maxNodes: HIERARCHY_SUBTREE_MAX_NODES,
     timeoutMs: TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS,
@@ -1750,9 +1753,12 @@ function astIdInClause(columnExpr: string, ids: readonly string[]): Clause {
 /**
  * Лист «в иерархии» по структурным «Родители»/«Потомки»: значение операнда
  * (родитель/потомок мысли) входит в поддерево указанных корней (требование
- * aa7a2aea). Режим обхода — `leaf.mode`: `structural` — только живые
- * нетипизированные рёбра, `all_links` — любая живая связь считается
- * родительской (ADR df23db45).
+ * aa7a2aea). Рёбра обхода и проверки вхождения — режим листа `leaf.mode`
+ * (требование ad129d4c, ADR 421dc47d): `structural` — только живые
+ * нетипизированные, `all_links` — любая живая связь, `link_types` — набор
+ * выбранных типов связей с подтипами (± нетипизированные). Поддерево и
+ * клауза ребра используют ОДИН фильтр — иначе «в иерархии» и вхождение
+ * считались бы по разным графам.
  */
 function hierarchyStructuralLeafClause(
   ndb: NetworkDb,
@@ -1764,18 +1770,14 @@ function hierarchyStructuralLeafClause(
 ): Clause {
   const roots = astStringList(leaf.value, leaf.operator, path, requestId);
   if (roots.length === 0) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
-  const mode = astHierarchyMode(leaf);
-  const subtree = astHierarchySubtree(ndb, mode, roots, astOpts, path, requestId);
+  const subtree = astHierarchySubtree(ndb, leaf, roots, astOpts, path, requestId);
   const ownCol = kind === 'parents' ? 'target_id' : 'source_id';
   const otherCol = kind === 'parents' ? 'source_id' : 'target_id';
-  const edge =
-    mode === 'structural'
-      ? 'l.active = 1 AND l.marked_for_deletion = 0 AND l.type_id IS NULL'
-      : 'l.active = 1 AND l.marked_for_deletion = 0';
+  const edge = hierarchyEdgeFilterClause(resolveHierarchyEdgeFilter(ndb, leaf), 'l');
   const membership = astIdInClause(`l.${otherCol}`, subtree);
   const match: Clause = {
-    sql: `EXISTS (SELECT 1 FROM links_v l WHERE l.${ownCol} = t.id AND ${edge} AND ${membership.sql})`,
-    params: membership.params,
+    sql: `EXISTS (SELECT 1 FROM links_v l WHERE l.${ownCol} = t.id AND l.active = 1 AND l.marked_for_deletion = 0 AND ${edge.sql} AND ${membership.sql})`,
+    params: [...edge.params, ...membership.params],
   };
   return leaf.operator === 'in_hierarchy' ? match : astNegate(match);
 }
@@ -2270,9 +2272,10 @@ interface AstExecOptions extends AstExecContextOptions {
   requesterId?: string;
   unresolved?: TokenIssue[];
   /**
-   * Кэш поддерева «в иерархии» в пределах одного исполнения запроса
-   * (ключ — режим + список корней). Поддерево не зависит от мысли-кандидата и
-   * считается один раз на условие (ADR 588be3f3, п. 4).
+   * Кэш поддерева «в иерархии» в пределах одного исполнения запроса (ключ —
+   * нормализованный набор `mode` + `type_ids` + `include_untyped` + `all` и
+   * список корней; ADR 421dc47d п.9). Поддерево не зависит от
+   * мысли-кандидата и считается один раз на условие (ADR 588be3f3, п. 4).
    */
   hierarchyCache?: Map<string, string[]>;
   /** Текущая глубина вложенности под-выборок (ресурсный предохранитель, 64c90b05). */
@@ -2374,14 +2377,15 @@ function filterAstLeafClause(
 
   switch (entity.kind) {
     case 'id': {
-      // «В иерархии» по «Мысли»: выбранные мысли (R) и ВСЕ их потомки по
-      // структурным связям — R ∪ subtree(R) (задача a577875b). Механизм обхода
-      // от корней — общий ({@link astHierarchySubtree}); режим связей неприменим
-      // (карточка задачи: только структурные потомки), `leaf.mode` игнорируется.
+      // «В иерархии» по «Мысли»: выбранные мысли (R) и их потомки по рёбрам
+      // режима листа — R ∪ subtree(R). Режим `leaf.mode` (structural/all_links/
+      // link_types) общий с «Родителями»/«Потомками» (требование ad129d4c, ADR
+      // 421dc47d п.5: прежнее «только структурные потомки» снято); обход от
+      // корней — {@link astHierarchySubtree}.
       if (operator === 'in_hierarchy' || operator === 'not_in_hierarchy') {
         const roots = astStringList(leaf.value, operator, `${path}.value`, requestId);
         if (roots.length === 0) return operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
-        const subtree = astHierarchySubtree(ndb, 'structural', roots, astOpts, `${path}.value`, requestId);
+        const subtree = astHierarchySubtree(ndb, leaf, roots, astOpts, `${path}.value`, requestId);
         const match = astIdInClause('t.id', subtree);
         return operator === 'in_hierarchy' ? match : astNegate(match);
       }
@@ -2515,8 +2519,8 @@ function filterAstLeafClause(
 
     case 'parents':
     case 'children':
-      // «В иерархии» по структурным «Родители»/«Потомки» — обход от корней,
-      // режим structural/all_links (задача e62aa4db).
+      // «В иерархии» по «Родителям»/«Потомкам» — обход от корней по рёбрам
+      // режима листа (structural/all_links/link_types; задачи e62aa4db, 60021b4f).
       if (operator === 'in_hierarchy' || operator === 'not_in_hierarchy') {
         return hierarchyStructuralLeafClause(ndb, entity.kind, leaf, astOpts, `${path}.value`, requestId);
       }
@@ -3279,8 +3283,8 @@ function linkPropertyEdges(
 /**
  * Лист «в иерархии» по свойству-ссылке: истина, если хотя бы одно значение
  * (цель рёбер стороны свойства) входит в поддерево корней (требование aa7a2aea,
- * задача e62aa4db). Режим обхода поддерева — `leaf.mode` (по умолчанию
- * структурный).
+ * задача e62aa4db). Рёбра поддерева задаёт режим листа `leaf.mode` (по
+ * умолчанию структурный; набор типов связей — требование ad129d4c, ADR 421dc47d).
  */
 function hierarchyLinkPropertyClause(
   ndb: NetworkDb,
@@ -3295,7 +3299,7 @@ function hierarchyLinkPropertyClause(
   if (roots.length === 0) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
   const edges = linkPropertyEdges(def, directionRef);
   if (edges === null) return leaf.operator === 'in_hierarchy' ? AST_FALSE : AST_TRUE;
-  const subtree = astHierarchySubtree(ndb, astHierarchyMode(leaf), roots, astOpts, path, requestId);
+  const subtree = astHierarchySubtree(ndb, leaf, roots, astOpts, path, requestId);
   const membership = astIdInClause(linkTargetExpression('l', edges), subtree);
   const match: Clause = {
     sql: `EXISTS (

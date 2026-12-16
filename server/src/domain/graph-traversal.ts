@@ -26,12 +26,14 @@ import {
   HIERARCHY_SUBTREE_MAX_NODES,
   MCP_DEFAULTS,
   TRAVERSAL_DEFAULTS,
+  type FilterAstLeaf,
+  type FilterAstLinkTypes,
   type LinkTypeFilterInput,
   type SubgraphEdge,
 } from '@etn/shared';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { linkTypeFilterClause } from './type-hierarchy.js';
+import { expandTypeIdsToSubtree, linkTypeFilterClause } from './type-hierarchy.js';
 
 /** Which edge direction BFS steps through. */
 export type TraverseDirection = 'parents' | 'children' | 'siblings' | 'both';
@@ -178,11 +180,90 @@ export function traverse(
 }
 
 /**
- * Режим обхода поддерева «в иерархии» (требование aa7a2aea, ADR df23db45):
- * `structural` — только живые нетипизированные (структурные) рёбра;
- * `all_links` — любая живая связь считается родительской.
+ * Фильтр рёбер иерархического обхода «в иерархии» (требование ad129d4c, ADR
+ * 421dc47d п.9): `type_ids` — типы связей ПОСЛЕ раскрытия с подтипами;
+ * `include_untyped` — идут ли нетипизированные (структурные) рёбра. `null` —
+ * все живые рёбра, включая структурные (режим `all_links`, набор `{ all: true }`).
  */
-export type HierarchyEdgeMode = 'structural' | 'all_links';
+export interface HierarchyEdgeFilter {
+  type_ids: readonly string[];
+  include_untyped: boolean;
+}
+
+/** Форма набора «все живые рёбра» (`{ all: true }`). */
+function isAllLinkTypes(spec: FilterAstLinkTypes): spec is { all: true } {
+  return (spec as { all?: unknown }).all === true;
+}
+
+/**
+ * Развернуть режим листа «в иерархии» в фильтр рёбер (требование ad129d4c,
+ * ADR 421dc47d п.3/п.4/п.9). Единая точка перевода `mode`/`link_types` в
+ * исполнимый фильтр — для всех потребителей (отбор мыслей, поиск, «Цели»
+ * хроники, «Владельцы» вложений), чтобы второго словаря не было.
+ *
+ *   * `structural` (и отсутствие `mode`) → только нетипизированные рёбра;
+ *   * `all_links` → `null` (любое живое ребро);
+ *   * `link_types` → набор из `link_types`: типы раскрываются с подтипами
+ *     здесь, на исполнении (новый подтип подхватывается без пересохранения).
+ *
+ * Направление обхода от этого не зависит: источник ребра — родитель, цель —
+ * потомок (как в `all_links`).
+ */
+export function resolveHierarchyEdgeFilter(
+  ndb: NetworkDb,
+  leaf: FilterAstLeaf,
+): HierarchyEdgeFilter | null {
+  const mode = leaf.mode ?? 'structural';
+  if (mode === 'all_links') return null;
+  if (mode === 'link_types') {
+    const spec = leaf.link_types;
+    // Форму гарантирует parseFilterAst; защита от прямого вызова исполнения.
+    if (spec === undefined || isAllLinkTypes(spec)) return null;
+    return {
+      type_ids: expandTypeIdsToSubtree(ndb, 'link_types', spec.type_ids),
+      include_untyped: spec.include_untyped,
+    };
+  }
+  return { type_ids: [], include_untyped: true };
+}
+
+/**
+ * Нормализованный ключ набора типов связей для кэша поддеревьев (ADR 421dc47d
+ * п.9): `mode` + `type_ids` + `include_untyped` + `all`. Без него два листа с
+ * одними корнями и разными наборами делили бы чужое поддерево — тихо неверный
+ * отбор. `type_ids` сортируются и дедуплицируются: порядок выбора в редакторе
+ * не создаёт разных ключей.
+ */
+export function hierarchyEdgeFilterKey(leaf: FilterAstLeaf): string {
+  const mode = leaf.mode ?? 'structural';
+  if (mode !== 'link_types') return mode;
+  const spec = leaf.link_types;
+  if (spec === undefined) return `${mode}|missing`;
+  if (isAllLinkTypes(spec)) return `${mode}|all`;
+  const ids = [...new Set(spec.type_ids)].sort();
+  return `${mode}|${ids.join(',')}|${spec.include_untyped ? 'untyped' : 'typed_only'}`;
+}
+
+/**
+ * SQL-предикат фильтра рёбер над `links_v <alias>` (без ведущего `AND`):
+ * `1=1` — все рёбра; `0` — ни одного (набор опустел после раскрытия);
+ * иначе `(type_id IN (…) [OR type_id IS NULL])`.
+ */
+export function hierarchyEdgeFilterClause(
+  filter: HierarchyEdgeFilter | null,
+  alias: string,
+): { sql: string; params: unknown[] } {
+  if (filter === null) return { sql: '1=1', params: [] };
+  const parts: string[] = [];
+  const params: unknown[] = [];
+  if (filter.type_ids.length > 0) {
+    parts.push(`${alias}.type_id IN (${filter.type_ids.map(() => '?').join(',')})`);
+    params.push(...filter.type_ids);
+  }
+  if (filter.include_untyped) parts.push(`${alias}.type_id IS NULL`);
+  if (parts.length === 0) return { sql: '0', params: [] };
+  return { sql: `(${parts.join(' OR ')})`, params };
+}
 
 /** Результат обхода поддерева «в иерархии». */
 export interface HierarchySubtreeResult {
@@ -201,8 +282,10 @@ export interface HierarchySubtreeResult {
  * ошибка 6d78ccab).
  *
  * Гарантии: visited-set (цикл графа не зацикливает обход), глубина ≤
- * `maxDepth` (по умолчанию 20), рёбра — живые (`active = 1`) и не помеченные на
- * удаление; в структурном режиме — ещё и нетипизированные. Ресурсные
+ * `maxDepth` (по умолчанию 20), рёбра — живые (`active = 1`), не помеченные на
+ * удаление и прошедшие фильтр рёбер {@link HierarchyEdgeFilter} (требование
+ * ad129d4c, ADR 421dc47d п.9: вместо бинарного режима — набор типов связей с
+ * подтипами и флаг нетипизированных; `null` — все рёбра). Ресурсные
  * предохранители: число узлов и время; при исчерпании возвращается
  * `truncated: true` (вызывающий даёт явную ошибку — ADR 58b501d8 запрещает молча
  * усекать отбор).
@@ -210,19 +293,20 @@ export interface HierarchySubtreeResult {
 export function collectHierarchySubtree(
   ndb: NetworkDb,
   rootIds: readonly string[],
-  mode: HierarchyEdgeMode,
+  edgeFilter: HierarchyEdgeFilter | null,
   bounds: { maxDepth?: number; maxNodes?: number; timeoutMs?: number } = {},
 ): HierarchySubtreeResult {
   const maxDepth = bounds.maxDepth ?? TRAVERSAL_DEFAULTS.MAX_DEPTH;
   const maxNodes = bounds.maxNodes ?? HIERARCHY_SUBTREE_MAX_NODES;
   const timeoutMs = bounds.timeoutMs ?? TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS;
   const startedAt = Date.now();
-  // Структурный режим ограничен нетипизированными рёбрами; режим «все связи»
-  // берёт любое живое не-корзинное ребро, включая типизированное.
-  const typeSql = mode === 'structural' ? ' AND l.type_id IS NULL' : '';
+  // Фильтр рёбер: структурный режим — только нетипизированные, `all_links` —
+  // любые живые, `link_types` — набор выбранных типов (с подтипами) плюс, при
+  // `include_untyped`, нетипизированные.
+  const edge = hierarchyEdgeFilterClause(edgeFilter, 'l');
   const childrenOf = ndb.prepare(
     `SELECT l.target_id AS nid FROM links_v l
-      WHERE l.source_id = ? AND l.active = 1 AND l.marked_for_deletion = 0${typeSql}`,
+      WHERE l.source_id = ? AND l.active = 1 AND l.marked_for_deletion = 0 AND ${edge.sql}`,
   );
 
   const visited = new Set<string>();
@@ -247,7 +331,7 @@ export function collectHierarchySubtree(
     visited.add(id);
     ids.push(id);
     if (depth >= maxDepth) continue;
-    const rows = childrenOf.all(id) as Array<{ nid: string }>;
+    const rows = childrenOf.all(id, ...edge.params) as Array<{ nid: string }>;
     for (const { nid } of rows) {
       if (!visited.has(nid)) queue.push({ id: nid, depth: depth + 1 });
     }

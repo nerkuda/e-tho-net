@@ -60,7 +60,7 @@ import { makeSnippet } from './search-service.js';
 import { resolveChronicleTargets } from './comment-targets.js';
 import { buildThoughtIdSelect, buildKeywordWordClause, compileThoughtQueryToAst, structureRequestToQuery } from './query-service.js';
 import { expandTypeIdsToSubtree } from './type-hierarchy.js';
-import { collectHierarchySubtree } from './graph-traversal.js';
+import { collectHierarchySubtree, resolveHierarchyEdgeFilter } from './graph-traversal.js';
 import { normaliseInstant } from './dates.js';
 import { isFilterEmpty, parseStructureFilter } from './structure-service.js';
 import { parseFilterAst } from './filter-ast.js';
@@ -1073,13 +1073,16 @@ function targetsLeafClause(ndb: NetworkDb, leaf: FilterAstLeaf, opts: ChronicleA
   };
   const idsArgs = (set: string[]): unknown[] => (set.length === 0 ? [] : [...set, ...set, ...set]);
 
-  // «В иерархии»/«не в иерархии»: выбранные цели и их СТРУКТУРНЫЕ потомки
-  // (зеркало «Мысли» в иерархии, задача a577875b; «Цели» — ошибка 609deba0 п.1).
+  // «В иерархии»/«не в иерархии»: выбранные цели и их потомки по рёбрам режима
+  // листа (зеркало операндов мыслей, требование ad129d4c и ADR 421dc47d п.10:
+  // `link_types` исполняется тем же обходчиком с фильтром рёбер, молчаливое
+  // падение в `structural` запрещено; прежнее «только структурные потомки» —
+  // карточка a577875b — снято).
   if (op === 'in_hierarchy' || op === 'not_in_hierarchy') {
     const roots = ids();
     let subtree: string[] = [];
     if (roots.length > 0) {
-      const res = collectHierarchySubtree(ndb, roots, 'structural', {
+      const res = collectHierarchySubtree(ndb, roots, resolveHierarchyEdgeFilter(ndb, leaf), {
         maxDepth: TRAVERSAL_DEFAULTS.MAX_DEPTH,
         maxNodes: HIERARCHY_SUBTREE_MAX_NODES,
         timeoutMs: TRAVERSAL_DEFAULTS.QUERY_TIMEOUT_MS,

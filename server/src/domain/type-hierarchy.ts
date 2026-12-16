@@ -141,8 +141,9 @@ export function expandTypeIdsToSubtree(
  * общего AST (задача f7da04d6, требование 8c131cff) в контексте РЕБРА:
  *
  *   * `in_hierarchy`/`not_in_hierarchy` — тип вместе с потомками по `link_types`
- *     (L21), «два режима связей»: список и иерархия. `mode` (structural/
- *     all_links) к типам связей неприменим (как у операнда «Тип»);
+ *     (L21: список и иерархия). `mode` (structural/all_links/link_types) к
+ *     типам связей неприменим (как у операнда «Тип»); режим `link_types` там
+ *     отвергается формой AST (`VALIDATION_ERROR`);
  *   * `in`/`not_in` — точный список без раскрытия потомков;
  *   * `eq`/`ne` — одиночный тип;
  *   * `is_empty`/`not_empty` — нетипизированное/структурное ребро

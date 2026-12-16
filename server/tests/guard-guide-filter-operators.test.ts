@@ -282,6 +282,27 @@ describe('guard: списки операторов темы гайда = рее�
       assert.ok(topic.body_md.includes(`\`${kind}\``), `справка обязана описывать ${kind}`);
     }
   });
+
+  it('thoughts.query: режимы `mode` документированы по словарю FILTER_AST_HIERARCHY_MODES (ad129d4c)', async () => {
+    const shared = await import('@etn/shared');
+    const topic = GUIDE_TOPICS_BY_NAME.get('thoughts.query');
+    assert.ok(topic !== undefined);
+    const section = operandSection(topic.body_md, '### Hierarchy modes');
+    // Паритет словаря режимов: каждый режим константы назван в справке (в
+    // кавычках — так wire-значения читает MCP-исполнитель).
+    for (const mode of shared.FILTER_AST_HIERARCHY_MODES) {
+      assert.ok(section.includes(`"${mode}"`), `справка обязана называть режим ${mode}`);
+    }
+    // Поле набора третьего режима и обе его формы.
+    for (const token of ['link_types', 'type_ids', 'include_untyped', 'all']) {
+      assert.ok(section.includes(token), `справка обязана описывать ${token}`);
+    }
+    // `mode`/`link_types` описаны ВНЕ секции операндов: иначе сторож паритета
+    // прочтёт их как операнды вне профиля.
+    const operands = operandSection(topic.body_md, 'Operands (`entity.kind`)');
+    assert.ok(!/^-\s+`mode`/m.test(operands), '`mode` — параметр листа, не операнд');
+    assert.ok(!/^-\s+`link_types`/m.test(operands), '`link_types` — параметр листа, не операнд');
+  });
 });
 
 // ---------------------------------------------------------------------------
