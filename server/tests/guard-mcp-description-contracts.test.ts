@@ -484,4 +484,35 @@ describe('guard: MCP — описания несут контрактные фо
       `etn.guide thoughts.delete: вернулся FORBIDDEN для HOME\n---\n${thoughtsDelete}`,
     );
   });
+
+  it('etn.ops: перечень деструктивных действий полон и не теряет usage_clear', async () => {
+    // Замечание верификатора к эпосу 0.17.2: список деструктивных примеров в
+    // описании `etn.ops` — проза, и удаление `usage_clear` из него не краснит
+    // ни один тест. Агент по этому перечню решает, где обязателен
+    // `confirm: true`: потеря имени = неполный контракт деструктивных
+    // действий. Якорь — сам список в скобках после «destructive ones», а не
+    // любое упоминание слова в прозе.
+    const all = await toolDescriptions();
+    const description = descriptionOf(all, 'etn.ops');
+    const list = /destructive ones \(([^)]*)\)/.exec(description)?.[1];
+    assert.ok(
+      list !== undefined,
+      `etn.ops: описание не перечисляет деструктивные действия\n---\n${description}`,
+    );
+    const actions = list.split('/').map((name) => name.trim());
+    for (const action of [
+      'delete',
+      'purge',
+      'truncate',
+      'import',
+      'layers.delete',
+      'merge',
+      'usage_clear',
+    ]) {
+      assert.ok(
+        actions.includes(action),
+        `etn.ops: в перечне деструктивных нет \`${action}\` — ${actions.join(' | ')}\n---\n${description}`,
+      );
+    }
+  });
 });
