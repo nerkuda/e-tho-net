@@ -73,6 +73,7 @@ import {
   updateThoughtTypeView,
 } from '../domain/thought-type-views-service.js';
 import { getThought } from '../domain/thought-service.js';
+import { parseFilterAst } from '../domain/filter-ast.js';
 import { getThoughtType } from '../domain/thought-type-service.js';
 import { toEffectiveCustomView } from '../domain/thought-custom-views-service.js';
 import { moveThoughtTypeViewToThought } from '../domain/thought-view-transfer.js';
@@ -714,15 +715,19 @@ export function createThoughtTypeViewsRoutes(deps: RouteDeps): FastifyPluginAsyn
 
         // Разбор тела единым контрактом (строгая схема): `ast` + корпусные
         // `sort`/`order`/`limit`/`offset`. Конфликт `ast.sort` ↔ `sort`/`order`
-        // проверяет домен (`exclusiveSort`).
+        // проверяет домен (`exclusiveSort`). Форму дерева проверяет доменный
+        // `parseFilterAst` — ad-hoc `ast` строгий (спека c989a4e2): объект без
+        // `version` иначе исполнялся как старая плоская `definition v1`, а
+        // неизвестные поля молча игнорировались.
         const runInput = parseRest(RestViewRunAstBody, req);
+        const ast = parseFilterAst(runInput.ast, req.id);
         const bodySort = runInput.sort as StructureSort | undefined;
         const bodyOrder = runInput.order as SortOrder | undefined;
         const limit = runInput.limit as number | undefined;
         const offset = runInput.offset ?? 0;
 
         const result = await executeViewDefinitionForThought(ndb, {
-          definition: runInput.ast as Record<string, unknown>,
+          definition: { ...ast },
           thoughtTypeId: thought.type_id,
           thoughtId,
           userId: req.auth!.user.id,

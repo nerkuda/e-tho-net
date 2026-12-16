@@ -514,6 +514,57 @@ describe('MCP etn.views.run: AST-тело (cb78315b)', { skip }, () => {
       await closeMcpContext(ctx);
     }
   });
+
+  it('ad-hoc ast без version не исполняется как плоская форма: тело строгое (спека c989a4e2)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        const fx = await seedFixture(handle.client, ctx.networkId);
+        // Прежде объект без `version` домен распознавал как старую плоскую
+        // `definition v1`: неизвестные поля молча игнорировались, и вызов
+        // возвращал НЕфильтрованную страницу вместо VALIDATION_ERROR.
+        const legacyShaped = await handle.client.callTool({
+          name: 'etn.views.run',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: fx.parentId,
+            ast: { and: [{ type_id: { in: ['whatever'] } }] },
+          },
+        });
+        assert.equal(legacyShaped.isError, true, 'тело без version обязано отвергаться');
+        assert.match(toolText(legacyShaped), /\[VALIDATION_ERROR\]/);
+        assert.match(toolText(legacyShaped), /version/i);
+
+        // Пустой объект — тот же случай: AST без `version`/`filter` не бывает.
+        const empty = await handle.client.callTool({
+          name: 'etn.views.run',
+          arguments: { network_id: ctx.networkId, thought_id: fx.parentId, ast: {} },
+        });
+        assert.equal(empty.isError, true, 'пустое ast-тело обязано отвергаться');
+
+        // Строгая форма действует и на неизвестные поля корня AST.
+        const extraRoot = await handle.client.callTool({
+          name: 'etn.views.run',
+          arguments: {
+            network_id: ctx.networkId,
+            thought_id: fx.parentId,
+            ast: {
+              version: 1,
+              filter: { entity: { kind: 'active' }, operator: 'eq', value: true },
+              order: 'asc',
+            },
+          },
+        });
+        assert.equal(extraRoot.isError, true, 'неизвестное поле AST-корня — VALIDATION_ERROR');
+        assert.match(toolText(extraRoot), /unknown fields: order/);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
 });
 
 describe('mcpTokenContext: обязательный пункт tokenContext (cb78315b)', { skip }, () => {
