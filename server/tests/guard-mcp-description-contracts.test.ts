@@ -25,6 +25,7 @@ import {
   closeMcpContext,
   connectMcpClient,
   nativeAvailable,
+  toolText,
 } from './mcp-helpers.js';
 
 /** Карточка инструмента из `tools/list`: описание и имена свойств схемы. */
@@ -64,6 +65,31 @@ async function toolCards(): Promise<Map<string, ToolCard>> {
 async function toolDescriptions(): Promise<Map<string, string>> {
   const cards = await toolCards();
   return new Map([...cards].map(([name, card]) => [name, card.description]));
+}
+
+/**
+ * Тексты тем справочника `etn.guide` по имени. Тема — второй носитель
+ * контракта редких действий: `etn.ops` рекламирует только имя действия, а
+ * `when`/`effects`/`errors` агент читает темой гайда.
+ */
+async function guideTexts(topics: string[]): Promise<Map<string, string>> {
+  const ctx = await buildMcpContext();
+  try {
+    const handle = await connectMcpClient(ctx, ctx.adminKey);
+    try {
+      const out = new Map<string, string>();
+      for (const topic of topics) {
+        const res = await handle.client.callTool({ name: 'etn.guide', arguments: { topic } });
+        assert.equal(res.isError, undefined, `etn.guide { topic: "${topic}" }: ${toolText(res)}`);
+        out.set(topic, toolText(res));
+      }
+      return out;
+    } finally {
+      await handle.close();
+    }
+  } finally {
+    await closeMcpContext(ctx);
+  }
 }
 
 /** Описание инструмента; отсутствие инструмента — провал сторожа. */
@@ -424,5 +450,38 @@ describe('guard: MCP — описания несут контрактные фо
       '`NOT_FOUND`',
       '`details.candidates`',
     ]);
+  });
+
+  it('etn.ops usage_clear/thoughts.delete: темы гайда держат фактическую семантику (4c9e50a5, d5db0806)', async () => {
+    // Первый круг аудита 0.17.2: описания двух действий в каталоге `etn.ops`
+    // расходились с поведением. Сторож держит смысл, а не редакцию: потеря
+    // «только блокирующие» или возврат `FORBIDDEN (HOME)` — красный.
+    const topics = await guideTexts(['usage_clear', 'thoughts.delete']);
+
+    const usageClear = topics.get('usage_clear') ?? '';
+    assertMentions(usageClear, 'etn.guide usage_clear', [
+      '`blocks_target_deletion`',
+      'BLOCKING link properties',
+      'non-blocking references stay',
+    ]);
+    // Прежняя формулировка обещала снять ВСЕ рёбра свойств: неблокирующая
+    // связь не очищается (спека e7ceabd7, ошибка c0a2a2e6).
+    assert.ok(
+      !usageClear.includes('mark all property edges referencing the thought for deletion'),
+      `etn.guide usage_clear: вернулось обещание снимать ВСЕ рёбра свойств\n---\n${usageClear}`,
+    );
+
+    const thoughtsDelete = topics.get('thoughts.delete') ?? '';
+    assertMentions(thoughtsDelete, 'etn.guide thoughts.delete', [
+      '`PROTECTED_ENTITY`',
+      'HOME',
+      '`is_protected`',
+    ]);
+    // Удаление HOME домен отклоняет PROTECTED_ENTITY (422), не FORBIDDEN
+    // (спека 7a4b919f, каталог кодов ошибок).
+    assert.ok(
+      !thoughtsDelete.includes('`FORBIDDEN` (HOME)'),
+      `etn.guide thoughts.delete: вернулся FORBIDDEN для HOME\n---\n${thoughtsDelete}`,
+    );
   });
 });
