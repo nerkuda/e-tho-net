@@ -4538,7 +4538,7 @@ export const ru = {
   'layers.notSucceededLoadOtlichiya': 'Не удалось загрузить отличия: %1',
   'layers.notSucceededDogruzitOtlichiya': 'Не удалось догрузить отличия: %1',
   'layers.label.povtorit': 'Повторить',
-  'layers.otlichiya': 'Отличия «%1» от «%2»',
+  'layers.otlichiya': 'Отличия слоя «%1» от слоя «%2»',
   'layers.dobavlennyeLink': 'Добавленные связи',
   'layers.udalennyeLink': 'Удалённые связи',
   'layers.izmenennyyTypeLink': 'Изменённый тип связи',

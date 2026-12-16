@@ -4,10 +4,15 @@
  * Имя слоя задаёт пользователь, поэтому вычислить падеж нельзя. Правило:
  * подстановка имени стоит ПОСЛЕ слова «слой»/«layer»/「层」 — падеж и роль
  * несёт это слово, а само имя остаётся в той форме, в какой его ввели.
- * Сторож проверяет все шаблоны, куда подставляется имя слоя, во всех локалях
- * (ru/en/zh), и запрещает возвращать отдельные падежные формы основы
- * (`layers.menu.baseTo`, `layerMerge.base`), из-за которых и появились фразы
- * «Отличия от «Основа»» / «в «Основу»».
+ * Сторож покрывает ВСЕ шаблоны локалей, куда подставляется имя слоя (карта
+ * ниже), во всех локалях (ru/en/zh), и запрещает возвращать отдельные падежные
+ * формы основы (`layers.menu.baseTo`, `layerMerge.base`), из-за которых и
+ * появились фразы «Отличия от «Основа»» / «в «Основу»».
+ *
+ * Полнота карты проверяется отдельно: любой НОВЫЙ ключ группы `layers.*` /
+ * `layerMerge.*` с подстановкой в кавычках обязан быть классифицирован —
+ * либо это имя слоя (тогда он в карте и подчиняется правилу), либо мысль
+ * (тогда он в {@link NON_LAYER_QUOTED_KEYS}).
  */
 
 import assert from 'node:assert/strict';
@@ -27,13 +32,16 @@ const CATALOGS: ReadonlyArray<readonly [string, Catalog]> = [
 
 /**
  * Ключ → номера подстановок `%n`, в которые попадает ИМЯ СЛОЯ.
- * Остальные подстановки (заголовок мысли, количество) этой проверке не
- * подлежат.
+ * Остальные подстановки (заголовок мысли, количество, список имён) этой
+ * проверке не подлежат.
  */
 const LAYER_NAME_PLACEHOLDERS: Readonly<Record<string, readonly number[]>> = {
   'layers.menu.diff': [1],
   'layers.menu.merge': [1, 2],
   'layers.menu.delete': [1],
+  'layers.propertiesLayer2': [1],
+  'layers.deleteLayer': [1],
+  'layers.otlichiya': [1, 2],
   'layers.allEditsLayerWillMovedKonflikte': [1],
   'layers.merge': [1, 2],
   'layerMerge.editsLayerRazreshayutsyaOtnosheniyu': [2, 3],
@@ -43,6 +51,22 @@ const LAYER_NAME_PLACEHOLDERS: Readonly<Record<string, readonly number[]>> = {
   'layerMerge.mergeVybrannyeThought': [1],
   'layerMerge.merged': [1],
 };
+
+/**
+ * Подстановка в кавычках, которая несёт НЕ имя слоя, а заголовок мысли
+ * (классификация для проверки полноты карты). Такие ключи правилу падежа не
+ * подчиняются: мысль склонять не нужно.
+ */
+const NON_LAYER_QUOTED_KEYS: ReadonlySet<string> = new Set([
+  'layerMerge.thought',
+  'layers.editsThought',
+]);
+
+/** Ключи группы слоёв (`layers.*`, `layerMerge.*`). */
+const LAYER_KEY_RE = /^(?:layers|layerMerge)\./;
+
+/** Подстановка `%n` в кавычках (`«%1»`, `“%1”`, `「%1」`). */
+const QUOTED_SUBSTITUTION_RE = /[«“「]+%\d/u;
 
 /**
  * Слово-носитель падежа, которое обязано стоять непосредственно перед
@@ -100,6 +124,25 @@ describe('имя слоя в шаблонах — именительный па�
     assert.equal((ru as unknown as Catalog)['layers.menu.base'], 'Основа');
   });
 
+  it('карта покрывает все ключи слоёв с подстановкой в кавычках', () => {
+    for (const [code, catalog] of CATALOGS) {
+      const quoted = Object.entries(catalog)
+        .filter(
+          ([key, template]) => LAYER_KEY_RE.test(key) && QUOTED_SUBSTITUTION_RE.test(template),
+        )
+        .map(([key]) => key)
+        .filter((key) => !NON_LAYER_QUOTED_KEYS.has(key))
+        .sort();
+      assert.deepEqual(
+        quoted,
+        Object.keys(LAYER_NAME_PLACEHOLDERS).sort(),
+        `${code}: новый ключ слоёв с подстановкой в кавычках обязан быть классифицирован — ` +
+          'имя слоя (в LAYER_NAME_PLACEHOLDERS и после слова-«слоя») или заголовок мысли ' +
+          '(в NON_LAYER_QUOTED_KEYS)',
+      );
+    }
+  });
+
   it('фразы из постановки читаются правильно для любого имени', () => {
     const base = (ru as unknown as Catalog)['layers.menu.base'];
     assert.ok(typeof base === 'string', 'ru: имя основы есть');
@@ -123,5 +166,14 @@ describe('имя слоя в шаблонах — именительный па�
     );
     // Произвольное имя (без падежных форм) стоит как введено — шаблон его не склоняет.
     assert.equal(render(ru['layers.merge'], [arbitrary, base]), 'Слить слой «Правки августа» в слой «Основа»?');
+    assert.equal(
+      render(ru['layers.otlichiya'], [arbitrary, base]),
+      'Отличия слоя «Правки августа» от слоя «Основа»',
+    );
+    assert.equal(render(ru['layers.deleteLayer'], [arbitrary]), 'Удалить слой «Правки августа»?');
+    assert.equal(
+      render(ru['layers.propertiesLayer2'], [arbitrary]),
+      'Свойства слоя «Правки августа»',
+    );
   });
 });

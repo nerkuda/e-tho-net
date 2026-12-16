@@ -4464,7 +4464,7 @@ export const en = {
   'layers.notSucceededLoadOtlichiya': 'Failed to load differences: %1',
   'layers.notSucceededDogruzitOtlichiya': 'Failed to load more differences: %1',
   'layers.label.povtorit': 'Retry',
-  'layers.otlichiya': 'Diff of “%1” against “%2”',
+  'layers.otlichiya': 'Diff of layer “%1” against layer “%2”',
   'layers.dobavlennyeLink': 'Added links',
   'layers.udalennyeLink': 'Deleted links',
   'layers.izmenennyyTypeLink': 'Changed link type',

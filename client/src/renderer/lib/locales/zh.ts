@@ -2973,7 +2973,7 @@ export const zh = {
   'layers.notSucceededLoadOtlichiya': '无法加载差异：%1',
   'layers.notSucceededDogruzitOtlichiya': '无法加载更多差异：%1',
   'layers.label.povtorit': '重试',
-  'layers.otlichiya': '「%1」与「%2」的差异',
+  'layers.otlichiya': '层「%1」与层「%2」的差异',
   'layers.dobavlennyeLink': '已添加链接',
   'layers.udalennyeLink': '已删除链接',
   'layers.izmenennyyTypeLink': '已更改链接类型',
