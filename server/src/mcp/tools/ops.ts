@@ -1572,6 +1572,11 @@ const HANDLERS: Record<string, OpHandler> = {
       const ndb = openMemberNetwork(rt, a.network_id);
       const fx = mcpWriteFx(rt, a.network_id, extra.requestId);
       const link = runWrite(ndb, fx, () => {
+        const current = getLinkOrThrow(ndb, a.link_id);
+        // Идемпотентность (0.17.2, аудит): живое ребро уже восстановлено —
+        // no-op без инкремента версии, события, строки журнала и аудита
+        // (как `properties.add` для живого ребра).
+        if (!current.marked_for_deletion) return { result: current };
         const updated = updateLink(
           ndb,
           a.link_id,

@@ -913,7 +913,11 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     ],
     destructive: false,
     readOnly: false,
-    effects: 'a reversible operation: clears the `marked_for_deletion` flag on the link, event `link.updated`, journal `restored` (parity with REST `PATCH /links/{id}` with `marked_for_deletion: false`). Works the same for the base and a layer, including edges marked by the smart deletion of a link property.',
+    effects:
+      'a reversible operation: clears the `marked_for_deletion` flag on the link, event `link.updated`, journal `restored` ' +
+      '(parity with REST `PATCH /links/{id}` with `marked_for_deletion: false`). Works the same for the base and a layer, ' +
+      'including edges marked by the smart deletion of a link property. An already-live link is a no-op: no version bump, ' +
+      'event or journal entry (like `properties.add` for a live edge).',
     errors:
       '`VALIDATION_ERROR` — restoring a base/ancestor row while the triple slot in the current layer is already taken by a live row of this layer (a live duplicate triple, bug a9615f9b; the rows are in `details.links`) — settle the duplicate first (`links.delete` removes it as a whole) or restore from another layer; `NOT_FOUND`.',
     paramsContract: LinksRestore,
