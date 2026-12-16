@@ -163,6 +163,36 @@ function validateOwnerType(ownerType: unknown): CommentOwnerType {
 }
 
 /**
+ * Хронологическая запись принадлежит только мыслям: у ребра остаётся лишь
+ * постоянный комментарий (ADR 45f3d9a4, решение заказчика 16.12.2026,
+ * ошибка 4fecb0c6). Запрет стоит на общем доменном входе создания, поэтому
+ * его получают оба фасада — REST (`POST /links/:id/comments`,
+ * `POST /comments`, `POST /comments/:id/targets`) и MCP. Отказ — до записи
+ * строк: `VALIDATION_ERROR` в терминах владельца (`details.reason` —
+ * машиночитаемая причина для клиента). Уже созданные записи не удаляются:
+ * чтение, правка, отвязка и перенос слоями легаси-строк работают; импорт
+ * `.etnx` пишет такие строки прямым SQL и восстанавливает архив как есть.
+ */
+function assertChronologyHasNoLinkOwners(
+  kind: CommentKind,
+  targets: readonly CommentTarget[],
+): void {
+  if (kind !== 'chronological') return;
+  const linkTarget = targets.find((t) => t.owner_type === 'link');
+  if (linkTarget === undefined) return;
+  throw new EtnError(
+    'VALIDATION_ERROR',
+    'a link has no chronology: a chronological entry can belong only to thoughts',
+    {
+      field: 'targets',
+      reason: 'link_chronology_not_supported',
+      owner_type: 'link',
+      owner_id: linkTarget.owner_id,
+    },
+  );
+}
+
+/**
  * Лимит рендера тела комментария (ошибка 2764d7bb, требование 99055dba):
  * единый рендерер `@etn/markdown` отвергает источник длиннее
  * {@link DEFAULT_MAX_LENGTH} обычным `Error`, который глобальный обработчик
@@ -755,6 +785,9 @@ export function createCommentWithTargets(
       max: COMMENT_TARGETS_MAX,
     });
   }
+  // Хроника — только у мыслей (ADR 45f3d9a4): любая цель-связь в
+  // хронологической записи даёт ребру запись в его комментариях.
+  assertChronologyHasNoLinkOwners(kind, targets);
   if (kind === 'permanent' && targets.length > 1) {
     throw new EtnError('VALIDATION_ERROR', 'a permanent comment has exactly one owner', {
       field: 'targets',
@@ -1304,6 +1337,9 @@ export function addCommentTarget(
         field: 'targets',
       });
     }
+    // Хроника не привязывается к связи (ADR 45f3d9a4, ошибка 4fecb0c6):
+    // запись мысли не должна появляться в комментариях ребра.
+    assertChronologyHasNoLinkOwners(current.kind, [{ owner_type: ot, owner_id: ownerId }]);
     ensureOwnerExists(ndb, ot, ownerId);
     const duplicate = ndb
       .prepare(

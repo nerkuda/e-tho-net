@@ -36,6 +36,8 @@ import {
 } from '../src/domain/query-service.js';
 import type { StructureQueryRequest, ThoughtQueryRequest } from '@etn/shared';
 
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
+
 const ALICE = '00000000-0000-4000-8000-00000000a11ce';
 const BOB = '00000000-0000-4000-8000-00000000b0b00';
 const CAROL = '00000000-0000-4000-8000-00000000ca601';
@@ -418,11 +420,13 @@ describe(
           const a = createThought(ndb, { title: 'A' }, ALICE).id;
           const b = createThought(ndb, { title: 'B' }, ALICE).id;
           const link0 = createLink(ndb, { source_id: a, target_id: b }, ALICE);
-          // Хроно-комментарий к связи, добавленный Бобом.
-          createCommentWithTargets(
+          // Хроно-комментарий к связи, добавленный Бобом. С 0.17.2 создание
+          // такой записи доменом запрещено (ADR 45f3d9a4, ошибка 4fecb0c6) —
+          // это легаси-строка: кладём её прямой вставкой, как старый продукт.
+          seedLegacyLinkChronology(
             ndb,
             [{ owner_type: 'link', owner_id: link0.id }],
-            { kind: 'chronological', body_md: 'link-chrono', valid_from: '2024-01-01' },
+            { body_md: 'link-chrono', valid_from: '2024-01-01' },
             BOB,
           );
           // Хроно-комментарий к мысли, добавленный Алисой.

@@ -42,7 +42,7 @@ import { BASE_LAYER_ID } from '@etn/shared';
 
 import { closeAll, createInMemoryNetworkDb, type NetworkDb } from '../src/db/network-db.js';
 import { addOwners, createAttachment } from '../src/domain/attachment-service.js';
-import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
+import { createComment } from '../src/domain/comment-service.js';
 import { listLinkChildHoldingLayers } from '../src/domain/holding-layers.js';
 import { checkLayerIntegrity } from '../src/domain/layer-integrity.js';
 import { createLink, deleteLink, getLink, updateLink } from '../src/domain/link-service.js';
@@ -51,6 +51,8 @@ import { createNetworkProperty } from '../src/domain/property-service.js';
 import { createPublication } from '../src/domain/publication-service.js';
 import { createThought, updateThought } from '../src/domain/thought-service.js';
 import { EtnError } from '@etn/shared';
+
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -327,16 +329,21 @@ describe(
           { kind: 'permanent', body_md: 'зачем эта связь' },
           USER,
         );
-        // Хронологическая запись с двумя владельцами: ребро — ВТОРИЧНАЯ привязка.
-        const chrono = createCommentWithTargets(
-          ndb,
-          [
-            { owner_type: 'thought', owner_id: a.id },
-            { owner_type: 'link', owner_id: link.id },
-          ],
-          { kind: 'chronological', body_md: 'история связи' },
-          USER,
-        );
+        // Хронологическая запись с двумя владельцами: ребро — ВТОРИЧНАЯ
+        // привязка. С 0.17.2 это ЛЕГАСИ-строка (ADR 45f3d9a4, ошибка
+        // 4fecb0c6): домен создаёт хронику только у мыслей, поэтому строку
+        // кладём прямой вставкой — предмет теста перенос зависимостей слоя.
+        const chrono = {
+          id: seedLegacyLinkChronology(
+            ndb,
+            [
+              { owner_type: 'thought', owner_id: a.id },
+              { owner_type: 'link', owner_id: link.id },
+            ],
+            { body_md: 'история связи' },
+            USER,
+          ),
+        };
         // Вложение и значение свойства ребра. Значение пишем сырой строкой:
         // для владельца-ребра домен требует привязки свойства к ТИПУ связи, а
         // предмет теста — перенос строки `property_values`, не путь записи.

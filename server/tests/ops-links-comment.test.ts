@@ -61,6 +61,7 @@ import {
   toolText,
   type McpTestContext,
 } from './mcp-helpers.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 /** Актор прямых доменных вызовов (как в links-delete.test.ts). */
 const USER = 'test-user';
@@ -925,11 +926,13 @@ describe(
             { kind: 'permanent', body_md: 'постоянный комментарий мысли' },
             USER,
           );
-          const chrono = createComment(
+          // Хронология ребра — ЛЕГАСИ (ADR 45f3d9a4, ошибка 4fecb0c6):
+          // домен её больше не создаёт, а тест проверяет, что запись
+          // `links.comment` её не трогает.
+          const chronoId = seedLegacyLinkChronology(
             base,
-            'link',
-            seeded.linkId,
-            { kind: 'chronological', body_md: 'хроно-запись ребра' },
+            [{ owner_type: 'link', owner_id: seeded.linkId }],
+            { body_md: 'хроно-запись ребра' },
             USER,
           );
 
@@ -952,7 +955,7 @@ describe(
           assert.equal(permanent[0]!.id, written.comment_id);
           assert.equal(permanent[0]!.body_md, 'постоянный комментарий ребра');
           assert.equal(chronological.length, 1);
-          assert.equal(chronological[0]!.id, chrono.id);
+          assert.equal(chronological[0]!.id, chronoId);
           assert.equal(chronological[0]!.body_md, 'хроно-запись ребра');
         } finally {
           await agent.close();

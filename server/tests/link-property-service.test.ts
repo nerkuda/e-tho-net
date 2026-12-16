@@ -45,7 +45,8 @@ import { createLinkType } from '../src/domain/link-type-service.js';
 import { createLink, updateLink } from '../src/domain/link-service.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 import { createThought, deleteThought, updateThought } from '../src/domain/thought-service.js';
-import { addCommentTarget, createComment, getPermanentComment } from '../src/domain/comment-service.js';
+import { getPermanentComment } from '../src/domain/comment-service.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 const USER = 'user-1';
 
@@ -1752,22 +1753,25 @@ describe(
         const plain = addTarget(seed, 'Без комментария');
         const commentedLink = addEdge(seed, withComment, { comment: 'постоянный' });
         const chronoLink = addEdge(seed, chronoOnly);
-        createComment(
+        // Хронология у связи (в том числе вторичная привязка) — ЛЕГАСИ:
+        // домен запретил её создание (ADR 45f3d9a4, ошибка 4fecb0c6), а
+        // предмет теста — `comment_id` значения свойства-связи.
+        seedLegacyLinkChronology(
           seed.ndb,
-          'link',
-          chronoLink,
-          { kind: 'chronological', body_md: 'хроно-запись ребра' },
+          [{ owner_type: 'link', owner_id: chronoLink }],
+          { body_md: 'хроно-запись ребра' },
           USER,
         );
         const targetLink = addEdge(seed, targetOnly);
-        const attached = createComment(
+        seedLegacyLinkChronology(
           seed.ndb,
-          'thought',
-          seed.anchorId,
-          { kind: 'chronological', body_md: 'привязана к ребру' },
+          [
+            { owner_type: 'thought', owner_id: seed.anchorId },
+            { owner_type: 'link', owner_id: targetLink },
+          ],
+          { body_md: 'привязана к ребру' },
           USER,
         );
-        addCommentTarget(seed.ndb, attached.id, 'link', targetLink, undefined, USER);
         addEdge(seed, plain);
 
         const page = view(seed);

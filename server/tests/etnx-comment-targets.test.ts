@@ -33,6 +33,7 @@ import { listComments } from '../src/domain/comment-service.js';
 import { readManifestFromBuffer } from '../src/domain/import-service.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { logger } from '../src/logger.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 import {
   authHeaders,
   buildRestContext,
@@ -194,21 +195,27 @@ async function buildThreeTargetScene(
   assert.equal(permanent.status, 201, permanent.body);
   const permanentId = dataOf(permanent).id as string;
 
-  const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
-    kind: 'chronological',
-    title: `${stamp} событие`,
-    body_md: `${stamp} хроно`,
-    valid_from: '2025-03-04T05:06:07.000Z',
-    valid_to: '2025-03-04T06:07:08.000Z',
-    use_time: true,
-    targets: [
+  // Хроно с целью-связью — ЛЕГАСИ (ADR 45f3d9a4, ошибка 4fecb0c6): домен
+  // такие записи не создаёт, поэтому кладём строку прямой вставкой — ровно
+  // такую, какую оставил продукт до запрета, и проверяем её перенос.
+  const chronoNdb = openNetworkDb(ctx.dataDir, ctx.networkId);
+  const chronoId = seedLegacyLinkChronology(
+    chronoNdb,
+    [
       { owner_type: 'thought', owner_id: a },
       { owner_type: 'thought', owner_id: b },
       { owner_type: 'link', owner_id: l },
     ],
-  });
-  assert.equal(chrono.status, 201, chrono.body);
-  return { a, b, l, permanentId, chronoId: dataOf(chrono).id as string };
+    {
+      title: `${stamp} событие`,
+      body_md: `${stamp} хроно`,
+      valid_from: '2025-03-04T05:06:07.000Z',
+      valid_to: '2025-03-04T06:07:08.000Z',
+      use_time: true,
+    },
+    ctx.adminId,
+  );
+  return { a, b, l, permanentId, chronoId };
 }
 
 /** Записать минимальный zip с заданным manifest.json. */
@@ -359,18 +366,17 @@ describe(
         const b = await createThought(ctx, `${stamp} B`);
         const c = await createThought(ctx, `${stamp} C`, b);
         const l = linkBetween(ctx, b, c);
-        const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
-          kind: 'chronological',
-          body_md: `${stamp} вне среза`,
-          valid_from: '2025-05-06T07:08:09.000Z',
-          targets: [
+        // Легаси-запись с целью-связью (ADR 45f3d9a4, ошибка 4fecb0c6).
+        const chronoId = seedLegacyLinkChronology(
+          openNetworkDb(ctx.dataDir, ctx.networkId),
+          [
             { owner_type: 'thought', owner_id: a },
             { owner_type: 'thought', owner_id: b },
             { owner_type: 'link', owner_id: l },
           ],
-        });
-        assert.equal(chrono.status, 201, chrono.body);
-        const chronoId = dataOf(chrono).id as string;
+          { body_md: `${stamp} вне среза`, valid_from: '2025-05-06T07:08:09.000Z' },
+          ctx.adminId,
+        );
 
         // Срез: B и C (ребро L между ними), первичный владелец A — вне среза.
         const { archive, manifest } = await exportRest(ctx, [b, c]);

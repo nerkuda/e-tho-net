@@ -30,13 +30,14 @@ import {
   toolText,
 } from './mcp-helpers.js';
 import { openNetworkDb } from '../src/db/network-db.js';
-import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
+import { createComment } from '../src/domain/comment-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { updateLink } from '../src/domain/link-service.js';
 import {
   createTypeProperty,
   setPropertyValue,
 } from '../src/domain/property-service.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 /** Insert a thought directly via SQL (тестам нужны быстрые соседи без MCP). */
 function insertThought(
@@ -1657,15 +1658,16 @@ describe('хронологический комментарий через comme
       const firstLink = insertLink(ndb, a, b, null, ctx.adminId);
       const secondLink = insertLink(ndb, a, c, null, ctx.adminId);
       // Одна хронологическая запись привязана к ДВУМ рёбрам (m2m-цели): у
-      // второго ребра постоянного комментария нет — только признак.
-      createCommentWithTargets(
+      // второго ребра постоянного комментария нет — только признак. Запись
+      // ЛЕГАСИ: домен запретил хронику у связей (ADR 45f3d9a4, ошибка
+      // 4fecb0c6), поэтому строка кладётся прямой вставкой.
+      seedLegacyLinkChronology(
         ndb,
         [
           { owner_type: 'link', owner_id: firstLink },
           { owner_type: 'link', owner_id: secondLink },
         ],
         {
-          kind: 'chronological',
           body_md: 'общая запись',
           valid_from: new Date().toISOString().slice(0, 10),
         },
@@ -2066,6 +2068,19 @@ async function handleUpsertComment(
   },
 ): Promise<string> {
   const ndb = openNetworkDb(ctx.dataDir, ctx.networkId);
+  // Хронология у связи — ЛЕГАСИ (ADR 45f3d9a4, ошибка 4fecb0c6): домен такой
+  // записи больше не создаёт, фикстура кладёт её прямой вставкой.
+  if (args.owner_type === 'link' && args.kind === 'chronological') {
+    return seedLegacyLinkChronology(
+      ndb,
+      [{ owner_type: 'link', owner_id: args.owner_id }],
+      {
+        body_md: args.body_md,
+        ...(args.valid_from === undefined ? {} : { valid_from: args.valid_from }),
+      },
+      ctx.adminId,
+    );
+  }
   const comment = createComment(
     ndb,
     args.owner_type,

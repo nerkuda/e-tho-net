@@ -32,12 +32,13 @@ import {
   listAttachments,
   removeOwner,
 } from '../src/domain/attachment-service.js';
-import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
+import { createComment } from '../src/domain/comment-service.js';
 import { createLink, deleteLink } from '../src/domain/link-service.js';
 import { createLinkType } from '../src/domain/link-type-service.js';
 import { createPublication, purgePublication } from '../src/domain/publication-service.js';
 import { createTypeProperty, setPropertyValue } from '../src/domain/property-service.js';
 import { deleteThought } from '../src/domain/thought-service.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 import { createThoughtType } from '../src/domain/thought-type-service.js';
 
 /** True when the `better-sqlite3` native binding loads. */
@@ -132,26 +133,32 @@ describe(
         const a = seedThought(ndb, null, 'A');
         const b = seedThought(ndb, null, 'B');
         const link = createLink(ndb, { source_id: a, target_id: b }, USER);
+        // Обе хроно-записи — ЛЕГАСИ (ADR 45f3d9a4, ошибка 4fecb0c6): домен
+        // создаёт хронику только у мыслей, строки кладём прямой вставкой.
         // Primary owner = link, secondary target = thought A → deleted entirely.
-        const ownedByLink = createCommentWithTargets(
-          ndb,
-          [
-            { owner_type: 'link', owner_id: link.id },
-            { owner_type: 'thought', owner_id: a },
-          ],
-          { kind: 'chronological', body_md: 'dies with the link' },
-          USER,
-        );
+        const ownedByLink = {
+          id: seedLegacyLinkChronology(
+            ndb,
+            [
+              { owner_type: 'link', owner_id: link.id },
+              { owner_type: 'thought', owner_id: a },
+            ],
+            { body_md: 'dies with the link' },
+            USER,
+          ),
+        };
         // Primary owner = thought A, secondary target = link → only detached.
-        const ownedByThought = createCommentWithTargets(
-          ndb,
-          [
-            { owner_type: 'thought', owner_id: a },
-            { owner_type: 'link', owner_id: link.id },
-          ],
-          { kind: 'chronological', body_md: 'survives' },
-          USER,
-        );
+        const ownedByThought = {
+          id: seedLegacyLinkChronology(
+            ndb,
+            [
+              { owner_type: 'thought', owner_id: a },
+              { owner_type: 'link', owner_id: link.id },
+            ],
+            { body_md: 'survives' },
+            USER,
+          ),
+        };
 
         deleteLink(ndb, link.id, undefined);
 

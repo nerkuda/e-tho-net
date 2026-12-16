@@ -35,6 +35,7 @@ import type { NetworkDb } from '../src/db/network-db.js';
 import { createComment, createCommentWithTargets } from '../src/domain/comment-service.js';
 import { createLink } from '../src/domain/link-service.js';
 import { parseChronicleQueryBody, queryChronicle } from '../src/domain/chronicle-service.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 
 function nativeAvailable(): boolean {
   try {
@@ -344,13 +345,16 @@ describe(
       const delta = seedThought(ndb, 'Дельта');
       const link = createLink(ndb, { source_id: gamma, target_id: delta }, USER).id;
       createComment(ndb, 'link', link, { kind: 'permanent', body_md: 'связьпост' }, USER);
+      // Хроно-записи связи — легаси (ADR 45f3d9a4, ошибка 4fecb0c6):
+      // домен создаёт хронику только у мыслей, поэтому строки кладём прямой
+      // вставкой — как их оставил продукт до запрета.
       const onLink = (body: string, valid_from: string): string =>
-        createCommentWithTargets(
+        seedLegacyLinkChronology(
           ndb,
           [{ owner_type: 'link', owner_id: link }],
-          { kind: 'chronological', title: null, body_md: body, valid_from },
+          { title: null, body_md: body, valid_from },
           USER,
-        ).id;
+        );
       return {
         gamma,
         delta,

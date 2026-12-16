@@ -599,11 +599,13 @@ describe(
       const ndb = createInMemoryNetworkDb();
       try {
         const linkId = seedLink(ndb);
+        // У ребра остаётся только постоянный комментарий (ADR 45f3d9a4):
+        // хронология связи запрещена доменом (ошибка 4fecb0c6).
         const c = createComment(
           ndb,
           'link',
           linkId,
-          { kind: 'chronological', body_md: 'note' },
+          { kind: 'permanent', body_md: 'note' },
           USER,
         );
         assert.equal(c.owner_type, 'link');
@@ -693,13 +695,11 @@ describe(
       try {
         const a = seedThought(ndb, 'A');
         const b = seedThought(ndb, 'B');
-        const linkId = seedLink(ndb);
         const c = createCommentWithTargets(
           ndb,
           [
             { owner_type: 'thought', owner_id: a },
             { owner_type: 'thought', owner_id: b },
-            { owner_type: 'link', owner_id: linkId },
           ],
           { kind: 'chronological', body_md: 'multi', valid_from: '2024-03-01' },
           USER,
@@ -708,11 +708,85 @@ describe(
         assert.equal(c.owner_id, a, 'first target is the primary owner');
         assert.deepEqual(
           c.targets.map((t) => `${t.owner_type}:${t.owner_id}`).sort(),
-          [`thought:${a}`, `thought:${b}`, `link:${linkId}`].sort(),
+          [`thought:${a}`, `thought:${b}`].sort(),
         );
         assert.equal(listComments(ndb, 'thought', a).length, 1);
         assert.equal(listComments(ndb, 'thought', b).length, 1, 'visible via secondary target');
-        assert.equal(listComments(ndb, 'link', linkId).length, 1, 'visible via link target');
+      } finally {
+        ndb.close();
+      }
+    });
+
+    /**
+     * Ошибка 4fecb0c6 / ADR 45f3d9a4 (решение заказчика 16.12.2026): у ребра
+     * только постоянный комментарий; хронологическая запись принадлежит
+     * только мыслям. Запрет — доменный, на общем входе создания, поэтому его
+     * получают оба фасада (REST и MCP). Уже созданные записи не удаляются:
+     * их читают, правят и отвязывают (легаси-фикстуры — прямой вставкой).
+     */
+    it('запрещает хронологию у связи: создание и привязка (ошибка 4fecb0c6)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const t = seedThought(ndb, 'Владелец-мысль');
+        const linkId = seedLink(ndb);
+        const isLinkChronoError = (e: unknown): boolean => {
+          if (!(e instanceof EtnError) || e.code !== 'VALIDATION_ERROR') return false;
+          const details = e.details as { reason?: unknown } | undefined;
+          return (
+            typeof details === 'object' &&
+            details !== null &&
+            details.reason === 'link_chronology_not_supported'
+          );
+        };
+
+        // 1. Владелец-связь в адресном создании — отказ.
+        assert.throws(
+          () => createComment(ndb, 'link', linkId, { kind: 'chronological', body_md: 'x' }, USER),
+          isLinkChronoError,
+          'создание хроники у связи отклоняется доменной ошибкой',
+        );
+        // 2. Связь среди целей мультиадресной записи — тоже отказ: запись у
+        //    связи появляется при ЛЮБОЙ цели-связи, не только первичной.
+        assert.throws(
+          () =>
+            createCommentWithTargets(
+              ndb,
+              [
+                { owner_type: 'thought', owner_id: t },
+                { owner_type: 'link', owner_id: linkId },
+              ],
+              { kind: 'chronological', body_md: 'x' },
+              USER,
+            ),
+          isLinkChronoError,
+        );
+        // 3. Привязка существующей хроники мысли к связи — тот же класс.
+        const chrono = createComment(
+          ndb,
+          'thought',
+          t,
+          { kind: 'chronological', body_md: 'хроника мысли' },
+          USER,
+        );
+        assert.throws(
+          () => addCommentTarget(ndb, chrono.id, 'link', linkId, undefined, USER),
+          isLinkChronoError,
+          'привязка хроники к связи отклоняется',
+        );
+
+        // Ни одна отклонённая попытка не оставила строк.
+        assert.equal(listComments(ndb, 'link', linkId).length, 0, 'у связи хроники нет');
+        assert.equal(listComments(ndb, 'thought', t).length, 1, 'хроника мысли на месте');
+
+        // Постоянный комментарий связи разрешён и читается (ADR 45f3d9a4).
+        const permanent = createComment(
+          ndb,
+          'link',
+          linkId,
+          { kind: 'permanent', body_md: 'зачем эта связь' },
+          USER,
+        );
+        assert.equal(listComments(ndb, 'link', linkId)[0]?.id, permanent.id);
       } finally {
         ndb.close();
       }

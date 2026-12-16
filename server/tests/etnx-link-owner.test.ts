@@ -41,6 +41,7 @@ import {
   type NetworkDb,
 } from '../src/db/network-db.js';
 import { logger, type Logger } from '../src/logger.js';
+import { seedLegacyLinkChronology } from './legacy-link-chronology.js';
 import {
   authHeaders,
   buildRestContext,
@@ -621,20 +622,24 @@ describe(
         const b = await createThought(ctx, `${stamp} B`, a);
         const l = linkBetween(ctx, a, b);
         const c = await createThought(ctx, `${stamp} C`);
-        const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
-          kind: 'chronological',
-          title: `${stamp} событие`,
-          body_md: `${stamp} хроно связи`,
-          valid_from: '2025-04-05T06:07:08.000Z',
-          valid_to: '2025-04-05T07:08:09.000Z',
-          use_time: true,
-          targets: [
+        // Хроно с целью-связью — ЛЕГАСИ (ADR 45f3d9a4, ошибка 4fecb0c6):
+        // домен создаёт хронику только у мыслей; предмет теста — перенос
+        // существующей записи.
+        const chronoId = seedLegacyLinkChronology(
+          openNetworkDb(ctx.dataDir, ctx.networkId),
+          [
             { owner_type: 'thought', owner_id: c },
             { owner_type: 'link', owner_id: l },
           ],
-        });
-        assert.equal(chrono.status, 201, chrono.body);
-        const chronoId = dataOf(chrono).id as string;
+          {
+            title: `${stamp} событие`,
+            body_md: `${stamp} хроно связи`,
+            valid_from: '2025-04-05T06:07:08.000Z',
+            valid_to: '2025-04-05T07:08:09.000Z',
+            use_time: true,
+          },
+          ctx.adminId,
+        );
 
         const { manifest } = await exportRest(ctx, [a, b]);
         const found = manifest.comments.filter((x) => x.id === chronoId);
@@ -726,19 +731,23 @@ describe(
         const l = linkBetween(ctx, a, b);
         const c = await createThought(ctx, `${stamp} C`);
         const title = `${stamp} событие связи`;
-        const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
-          kind: 'chronological',
-          title,
-          body_md: `${stamp} хроно связи`,
-          valid_from: '2025-05-06T07:08:09.000Z',
-          valid_to: '2025-05-06T08:09:10.000Z',
-          use_time: true,
-          targets: [
+        // Легаси-запись с целью-связью (ADR 45f3d9a4, ошибка 4fecb0c6):
+        // предмет теста — пропуск такой записи при импорте.
+        seedLegacyLinkChronology(
+          openNetworkDb(ctx.dataDir, ctx.networkId),
+          [
             { owner_type: 'thought', owner_id: c },
             { owner_type: 'link', owner_id: l },
           ],
-        });
-        assert.equal(chrono.status, 201, chrono.body);
+          {
+            title,
+            body_md: `${stamp} хроно связи`,
+            valid_from: '2025-05-06T07:08:09.000Z',
+            valid_to: '2025-05-06T08:09:10.000Z',
+            use_time: true,
+          },
+          ctx.adminId,
+        );
 
         // Срез A+B: мысль C (первичный владелец) вне среза, резолвится только
         // связь L. Новых строк хронологии с владельцем-связью импорт не создаёт
@@ -791,15 +800,19 @@ describe(
         const a = await createThought(ctx, `${stamp} A`);
         const b = await createThought(ctx, `${stamp} B`, a);
         const l = linkBetween(ctx, a, b);
-        const chrono = await call(ctx, 'POST', `/networks/${ctx.networkId}/comments`, {
-          kind: 'chronological',
-          title: `${stamp} события ребра`,
-          body_md: `${stamp} хроно ребра`,
-          valid_from: '2025-06-07T08:09:10.000Z',
-          use_time: true,
-          targets: [{ owner_type: 'link', owner_id: l }],
-        });
-        assert.equal(chrono.status, 201, chrono.body);
+        // Легаси-запись с первичным владельцем-связью (ADR 45f3d9a4,
+        // ошибка 4fecb0c6): предмет теста — её пропуск при импорте.
+        seedLegacyLinkChronology(
+          openNetworkDb(ctx.dataDir, ctx.networkId),
+          [{ owner_type: 'link', owner_id: l }],
+          {
+            title: `${stamp} события ребра`,
+            body_md: `${stamp} хроно ребра`,
+            valid_from: '2025-06-07T08:09:10.000Z',
+            use_time: true,
+          },
+          ctx.adminId,
+        );
         const { archive } = await exportRest(ctx, [a, b]);
 
         const created = await call(ctx, 'POST', '/networks', { display_name: `${stamp} C` });
