@@ -3031,7 +3031,7 @@ export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
       description:
         'The executor of rare operations removed from the permanent set (progressive disclosure). ' +
         '`action` — a name from the `etn.guide` reference; `params` — a flat object; `confirm: true` ' +
-        'is required for destructive ones (delete/purge/truncate/import/layers.delete/merge), ' +
+        'is required for destructive ones (delete/purge/truncate/import/layers.delete/merge/usage_clear), ' +
         'without it VALIDATION_ERROR. First read `etn.guide { topic }` — the params shape and effects. ' +
         'Rare ones include administration, layers, export/import, publications and shelves.',
       inputSchema: Ops.schema,
