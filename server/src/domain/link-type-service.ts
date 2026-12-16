@@ -238,7 +238,22 @@ export function createLinkType(
                                   parent_id, is_root, color, style, width, style_set, width_set,
                                   description, version, created_at, updated_at, created_by, updated_by,
                                   created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (name_forward_key, name_reverse_key, layer_id) DO UPDATE SET
+           deleted = 0,
+           name_forward = excluded.name_forward,
+           name_reverse = excluded.name_reverse,
+           parent_id = excluded.parent_id,
+           color = excluded.color,
+           style = excluded.style,
+           width = excluded.width,
+           style_set = excluded.style_set,
+           width_set = excluded.width_set,
+           description = excluded.description,
+           version = version + 1,
+           updated_at = excluded.updated_at,
+           updated_by = excluded.updated_by,
+           updated_at_ms = excluded.updated_at_ms`,
       )
       .run(
         id,
@@ -263,7 +278,14 @@ export function createLinkType(
         nowMs,
         nowMs,
       );
-    return getLinkTypeOrThrow(ndb, id);
+    // Конфликтная ветка пробуждает надгробие СВОЕГО слоя (ошибка b28d29a6):
+    // строка остаётся с ПРЕЖНИМ id — перечитываем по паре ключей, а не по
+    // свежему uuid. В основе удаление физическое, конфликта нет — прежнее
+    // поведение (новый id) не меняется.
+    const inserted = ndb
+      .prepare('SELECT id FROM link_types_v WHERE name_forward_key = ? AND name_reverse_key = ?')
+      .get(nameForwardKey, nameReverseKey) as { id: string } | undefined;
+    return getLinkTypeOrThrow(ndb, inserted?.id ?? id);
   });
 }
 
