@@ -113,6 +113,7 @@ import { t } from '../lib/i18n.js';
 import {
   blockingFilterIssues,
   constructorFilterIssues,
+  filterIssueReason,
   type FilterIssue,
 } from '../lib/filter-diagnostics.js';
 // Пользовательский текст неразрешённого токена — по `reason`, а не по
@@ -1285,13 +1286,14 @@ function renderUnresolvedDiagnostics(
 /**
  * Блокирующие записи конструктора в результатах поиска (замечание проверки
  * 2026-12-16 п.2: у строки поиска нет футера): запрос не ушёл, пользователь
- * видит причину вместо серверной ошибки. Текст записи уже локализован
- * конструктором (`filterDiagnostics.*`).
+ * видит причину вместо серверной ошибки. Текст — общий `filterIssueReason`
+ * (сообщение ядра, снапшот имени, дата удаления), как в строках и футере
+ * редактора; серверное `message` токен-диагностики сюда не попадает.
  */
 function renderBlockingFilterDiagnostics(box: Element, issues: readonly FilterIssue[]): void {
   const block = div('search-diagnostics');
   for (const issue of issues) {
-    block.append(el('p', 'search-diagnostic-warning', issue.message));
+    block.append(el('p', 'search-diagnostic-warning', filterIssueReason(issue)));
   }
   box.append(block);
 }
