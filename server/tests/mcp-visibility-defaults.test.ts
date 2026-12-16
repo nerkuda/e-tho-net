@@ -6,6 +6,9 @@
  * их молча»:
  *   * `etn.thoughts.query` — `active: "true"` и `trashed: "false"` по умолчанию;
  *   * `etn.thoughts.search` — `show_inactive: false`, корзина выключена;
+ *   * `etn.thoughts.search` — паритет односетевого и веерного путей по
+ *     `show_inactive` (ошибка c81c89f9): флаг одинаково доезжает до домена во
+ *     всех группах (`names`/`texts`/`links`/`chronology`/`all`);
  *   * `etn.thoughts.neighbors` — неактуальные соседи и рёбра скрыты и не входят
  *     в `total` (и на `depth: 1`, и в BFS), `show_inactive: true` показывает;
  *   * `etn.thoughts.subgraph` — N15b: неактивные узлы не возвращаются, ВКЛЮЧАЯ
@@ -249,6 +252,161 @@ describe('etn.thoughts.search: show_inactive и корзина по умолча
         }),
       );
       assert.deepEqual(withTrash.by_names.map((h) => h.thought_id), [trashed]);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2b. etn.thoughts.search — паритет путей по show_inactive (ошибка c81c89f9)
+// ---------------------------------------------------------------------------
+
+/** Id хитов одного вызова `etn.thoughts.search` по группам (сортированы). */
+interface SearchGroups {
+  names: string[];
+  texts: string[];
+  links: string[];
+  chrono: string[];
+}
+
+/** Адрес поиска: одиночная сеть либо веер с ней же. */
+type SearchTarget = { network_id: string } | { network_ids: string[] };
+
+/** Один вызов поиска; возвращает id хитов по группам. */
+async function searchGroups(
+  w: World,
+  target: SearchTarget,
+  query: string,
+  scope: 'names' | 'texts' | 'links' | 'chronology' | 'all',
+  showInactive?: boolean,
+): Promise<SearchGroups> {
+  const result = toolJson<{
+    by_names: Array<{ thought_id: string }>;
+    by_texts: Array<{ thought_id: string }>;
+    by_links: Array<{ link_id: string }>;
+    by_chrono: Array<{ owner: 'thought' | 'link'; owner_id: string }>;
+  }>(
+    await w.handle.client.callTool({
+      name: 'etn.thoughts.search',
+      arguments: {
+        ...target,
+        query,
+        scope,
+        ...(showInactive === undefined ? {} : { show_inactive: showInactive }),
+      },
+    }),
+  );
+  return {
+    names: result.by_names.map((h) => h.thought_id).sort(),
+    texts: result.by_texts.map((h) => h.thought_id).sort(),
+    links: result.by_links.map((h) => h.link_id).sort(),
+    chrono: result.by_chrono.map((h) => h.owner_id).sort(),
+  };
+}
+
+/** Постоянный комментарий ребра через `etn.ops links.comment`. */
+async function linkComment(w: World, linkId: string, body: string): Promise<void> {
+  const res = await w.handle.client.callTool({
+    name: 'etn.ops',
+    arguments: {
+      action: 'links.comment',
+      params: { network_id: w.ctx.networkId, link_id: linkId, body_md: body },
+    },
+  });
+  assert.equal(res.isError, undefined, toolText(res));
+}
+
+describe('etn.thoughts.search: паритет single/fan-out по show_inactive (c81c89f9)', { skip }, () => {
+  it('оба пути одинаково прячут неактуальные и находят их с флагом во всех scope', async () => {
+    await withWorld(async (w) => {
+      // Маркер — отдельное слово в названии, постоянном комментарии, дневниковой
+      // записи и комментарии ребра; латиница — предсказуемая нормализация.
+      const marker = 'zqxparity';
+      const live = await thought(w, `${marker} live title`);
+      const dead = await thought(w, `${marker} dead title`);
+      await callWrite(w.handle.client, w.ctx.networkId, [
+        { thought_id: live, comment: { body_md: `${marker} live permanent text` } },
+        { thought_id: dead, comment: { body_md: `${marker} dead permanent text` } },
+      ]);
+      await callWrite(w.handle.client, w.ctx.networkId, [
+        {
+          thought_id: live,
+          chronicle: [{ title: `${marker} live chrono`, body_md: `${marker} live chrono` }],
+        },
+        {
+          thought_id: dead,
+          chronicle: [{ title: `${marker} dead chrono`, body_md: `${marker} dead chrono` }],
+        },
+      ]);
+      const endpointA = await thought(w, 'Пара концов ребра А');
+      const endpointB = await thought(w, 'Пара концов ребра Б');
+      const liveLink = link(w, endpointA, endpointB);
+      const deadLink = link(w, endpointB, endpointA);
+      await linkComment(w, liveLink, `${marker} live link comment`);
+      await linkComment(w, deadLink, `${marker} dead link comment`);
+      // Неактуальность — после создания комментариев: проверяется чтение, а не
+      // запрет записи в неактуальную мысль/ребро.
+      deactivate(w, dead);
+      deactivateLink(w, deadLink);
+
+      const single: SearchTarget = { network_id: w.ctx.networkId };
+      const fanout: SearchTarget = { network_ids: [w.ctx.networkId] };
+
+      // Веер и одиночная сеть отвечают одинаково — и по умолчанию, и с флагом.
+      for (const scope of ['names', 'texts', 'links', 'chronology', 'all'] as const) {
+        assert.deepEqual(
+          await searchGroups(w, single, marker, scope),
+          await searchGroups(w, fanout, marker, scope),
+          `${scope}: умолчание show_inactive=false — пути не расходятся`,
+        );
+        assert.deepEqual(
+          await searchGroups(w, single, marker, scope, true),
+          await searchGroups(w, fanout, marker, scope, true),
+          `${scope}: show_inactive=true — пути не расходятся`,
+        );
+      }
+
+      // Смысл флага по каждой группе: без флага неактуальная скрыта, с флагом —
+      // находится тем же путём, что и веером. `scope` заполняет только свою
+      // группу, `all` — все четыре.
+      const hidden: SearchGroups = {
+        names: [live],
+        texts: [live],
+        links: [liveLink],
+        chrono: [live],
+      };
+      const shown: SearchGroups = {
+        names: [dead, live].sort(),
+        texts: [dead, live].sort(),
+        links: [deadLink, liveLink].sort(),
+        chrono: [dead, live].sort(),
+      };
+      const onlyGroup = (scope: string, ids: SearchGroups): SearchGroups => {
+        if (scope === 'all') return ids;
+        const key = scope === 'chronology' ? 'chrono' : scope;
+        return {
+          names: key === 'names' ? ids.names : [],
+          texts: key === 'texts' ? ids.texts : [],
+          links: key === 'links' ? ids.links : [],
+          chrono: key === 'chrono' ? ids.chrono : [],
+        };
+      };
+      for (const scope of ['names', 'texts', 'links', 'chronology', 'all'] as const) {
+        assert.deepEqual(
+          await searchGroups(w, single, marker, scope),
+          onlyGroup(scope, hidden),
+          `${scope}: одиночная сеть без флага скрывает неактуальную`,
+        );
+        assert.deepEqual(
+          await searchGroups(w, single, marker, scope, true),
+          onlyGroup(scope, shown),
+          `${scope}: односетевой show_inactive=true находит неактуальную`,
+        );
+        assert.deepEqual(
+          await searchGroups(w, fanout, marker, scope, true),
+          onlyGroup(scope, shown),
+          `${scope}: веерный show_inactive=true находит неактуальную (поведение не изменилось)`,
+        );
+      }
     });
   });
 });

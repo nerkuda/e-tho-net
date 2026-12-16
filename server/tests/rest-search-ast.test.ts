@@ -88,6 +88,45 @@ describe('REST /search + ast (задача d5e8ddc1)', { skip: !nativeAvailable(
     }
   });
 
+  it('плоский show_inactive: true находит неактуальную — одиночный и веерный запрос (c81c89f9)', async () => {
+    const ctx = await buildRestContext();
+    try {
+      // REST-точка делит доменный компилятор поиска с MCP: явный `show_inactive`
+      // обязан доезжать до него при любом числе сетей, без флага — умолчание.
+      const active = seedThought(ctx, 'Flatshow active visible', { active: 1 });
+      const inactive = seedThought(ctx, 'Flatshow inactive visible', { active: 0 });
+      const ids = (body: unknown): string[] =>
+        (body as { data: { by_names: Array<{ thought_id: string }> } }).data.by_names
+          .map((h) => h.thought_id)
+          .sort();
+
+      const targets: Array<{ label: string; params: Record<string, string> }> = [
+        { label: 'одна сеть', params: {} },
+        { label: 'веер', params: { network_ids: ctx.networkId } },
+      ];
+      for (const { label, params } of targets) {
+        const hidden = await search(ctx, { q: 'flatshow', scope: 'names', ...params });
+        assert.equal(hidden.status, 200, JSON.stringify(hidden.body));
+        assert.deepEqual(ids(hidden.body), [active], `${label}: умолчание скрывает неактуальную`);
+
+        const shown = await search(ctx, {
+          q: 'flatshow',
+          scope: 'names',
+          show_inactive: 'true',
+          ...params,
+        });
+        assert.equal(shown.status, 200, JSON.stringify(shown.body));
+        assert.deepEqual(
+          ids(shown.body),
+          [active, inactive].sort(),
+          `${label}: show_inactive=true находит неактуальную`,
+        );
+      }
+    } finally {
+      await closeRestContext(ctx);
+    }
+  });
+
   it('ast XOR плоские мыслевые параметры → 422 VALIDATION_ERROR', async () => {
     const ctx = await buildRestContext();
     try {
