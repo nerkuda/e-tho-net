@@ -124,6 +124,24 @@ function toActivityRow(row: ActivityDbRow): ActivityRow {
 }
 
 /**
+ * Заполнить `user_name` на странице ленты (ошибка df668ddb): имя автора
+ * резолвит транспорт (`users` системной БД), домен получает только функцию.
+ * Резолв — один на автора: в ленте много строк одних и тех же пользователей.
+ * Автор, которого нет в `users`, даёт `user_name: null` — не падение.
+ */
+function fillUserNames(
+  rows: ActivityRow[],
+  resolveUserName: (userId: string) => string | null,
+): ActivityRow[] {
+  const names = new Map<string, string | null>();
+  for (const row of rows) {
+    if (!names.has(row.user_id)) names.set(row.user_id, resolveUserName(row.user_id));
+    row.user_name = names.get(row.user_id) ?? null;
+  }
+  return rows;
+}
+
+/**
  * Записать строку в `activity_log`. Не бросает: сбой записи в журнал
  * не должен отменять бизнес-операцию (требование b0c7a57c). Ошибка
  * пишется в общий лог и проглатывается.
@@ -217,6 +235,13 @@ export interface ActivityListOptions {
   nowMs?: number;
   /** Первый день недели сети (`$weekStart`/`$weekEnd`). */
   firstDayOfWeek?: number;
+  /**
+   * Отображаемое имя автора события для поля `user_name` (ошибка df668ddb):
+   * резолв делает транспорт — системная таблица `users` домену недоступна.
+   * Без резолва поле в строке отсутствует; резолв вернул `null` (пользователь
+   * удалён) — поле `user_name: null` по контракту DTO.
+   */
+  resolveUserName?: (userId: string) => string | null;
   /** Идентификатор запроса для диагностики. */
   requestId?: string;
 }
@@ -619,8 +644,12 @@ export function listActivity(
     )
     .all(...args, limit, offset) as ActivityDbRow[];
 
+  const data = page.map(toActivityRow);
+  // Ошибка df668ddb: `user_name` — резолв имени автора, общий для REST и MCP.
+  if (opts.resolveUserName !== undefined) fillUserNames(data, opts.resolveUserName);
+
   return {
-    data: page.map(toActivityRow),
+    data,
     total,
     limit,
     offset,

@@ -44,6 +44,16 @@ export function createActivityRoutes(deps: RouteDeps): FastifyPluginAsync {
   return async (app: FastifyInstance) => {
     const { requireNetworkMember } = app.accessControl;
 
+    /**
+     * Имя автора события для `user_name` (ошибка df668ddb): отображаемое имя
+     * из системной таблицы `users`, фолбэк — `username`; пользователя нет —
+     * `null`. Резолв на уровне роута: домен о пользователях не знает.
+     */
+    const resolveUserName = (userId: string): string | null => {
+      const user = app.systemDb.getUserById(userId);
+      return user === null ? null : (user.display_name ?? user.username);
+    };
+
     // -------------------------------------------------------------------------
     // GET /api/v1/networks/:nid/activity — list (filters + pagination)
     // -------------------------------------------------------------------------
@@ -64,6 +74,7 @@ export function createActivityRoutes(deps: RouteDeps): FastifyPluginAsync {
           ...(network !== null && network.first_day_of_week !== undefined
             ? { firstDayOfWeek: network.first_day_of_week }
             : {}),
+          resolveUserName,
           requestId: req.id,
         });
         sendList(
