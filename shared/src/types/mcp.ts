@@ -130,8 +130,10 @@ export const MCP_TOOL_ANNOTATIONS: { readonly [K in McpToolName]?: McpToolAnnota
   // ---- read tools (§4.1) — readOnlyHint ---------------------------
   'etn.networks.list': { readOnlyHint: true },
   'etn.networks.structure': { readOnlyHint: true },
-  // `etn.instructions` (задача ba024a45 / 0.7.2, ADR 717f04df) — read-only
-  // витрина инструкций сети; возвращает превью + список, без изменений.
+  // `etn.instructions` (задача ba024a45 / 0.7.2, ADR 717f04df; контракт
+  // 0.17.2, задача dda232e6) — read-only витрина инструкций сети: карточки
+  // `{ id, title, summary, type_id }` (summary — первое предложение ≤200) и
+  // `missing`; `preview` не отдаётся, полный текст — по `instruction_id`.
   'etn.instructions': { readOnlyHint: true },
   'etn.thoughts.search': { readOnlyHint: true },
   'etn.thoughts.query': { readOnlyHint: true },
