@@ -831,7 +831,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: true,
     readOnly: false,
     effects: 'cascades the deletion of links/comments/attachments/property values; event `thought.deleted`.',
-    errors: '`VALIDATION_ERROR` (blocked), `NOT_FOUND`, `FORBIDDEN` (HOME).',
+    errors: '`VALIDATION_ERROR` (blocked), `NOT_FOUND`, `PROTECTED_ENTITY` (HOME — a protected thought, `is_protected`).',
     paramsContract: ThoughtsDelete,
   },
   {
