@@ -12,17 +12,23 @@
  * `comment-thought-insert`, `markdown-field-comment-gestures` проверяют пять
  * пунктов вставки по именам: новый пункт меню без `actionId` выпадал бы из них
  * молча. Сторож обходит ВСЮ раскладку `COMMENT_MENU_LAYOUT` (включая подменю) и
- * сборщики extras (`insertImageMenuItem`, `insertTemplateMenuItem`,
- * `insertPublicationMenuItem`, `commentThoughtInsertMenuItems`) и требует
- * запись от каждого пункта.
+ * КАЖДЫЙ сборщик extras целиком (`insertImageMenuItem`,
+ * `insertTemplateMenuItem`, `insertPublicationMenuItem`,
+ * `commentThoughtInsertMenuItems`): массив, который продуктовая сборка
+ * `markdown-field.ts` разворачивает в меню, проверяется по всей длине, а не по
+ * первым элементам. Состав сборщика закреплён ожиданием (`EXTRAS_BUILDERS`):
+ * лишний пункт — даже с записью реестра — краснит, пока ожидание не обновлено
+ * явно.
  *
- * Самопроверка. Детектор `registryViolations` проверяется на синтетических
- * данных (снятый `actionId`, чужой `actionId`, незарегистрированный id,
- * исключение с записью) и на матрице «снятие записи у КАЖДОГО реального
- * пункта»: снятие `actionId` у любого пункта, кроме исключений, обязано дать
- * ровно одно нарушение. Поэтому сторож краснеет и от реальной мутации реестра
- * (проверено снятием записей `comment.bold`, `comment.find`, `comment.copy` и
- * каждой из четырёх новых команд вставки с откатом).
+ * Самопроверка. Детекторы `registryViolations` и `builderViolations`
+ * проверяются на синтетических данных (снятый `actionId`, чужой `actionId`,
+ * незарегистрированный id, исключение с записью, лишний пункт с записью и без,
+ * пропавший пункт, подменённый id) и на матрицах «снятие записи у КАЖДОГО
+ * пункта раскладки и у каждого пункта сборщиков extras». Поэтому сторож
+ * краснеет и от реальной мутации: снятие записей `comment.bold`,
+ * `comment.find`, `comment.save` и каждой из четырёх новых команд вставки, а
+ * также лишний пункт в сборщике extras (проверено с откатом в отдельном
+ * worktree).
  *
  * Исключение по замечанию верификатора — `comment.split`: тело есть, записи
  * реестра нет, намеренная точка расширения ТП3. Дополнительно сторожа выявил
@@ -194,27 +200,109 @@ interface MenuEntry {
   item: MenuItem;
 }
 
-/** Все пункты меню поля: раскладка (с подменю) и extras. */
-function allMenuEntries(host: CommentCommandHost): MenuEntry[] {
+/**
+ * Сборщик extras меню поля: сам вызов и ОЖИДАЕМЫЙ состав (id в порядке
+ * сборки). Длина и порядок — часть контракта: новый пункт, добавленный в
+ * сборщик без правки ожидания, краснит сторож (иначе лишний пункт выпадал бы
+ * молча — замечание верификатора по кругу 2). Пустой `expected` — сборщик
+ * штатно не даёт пункта для этого хоста.
+ */
+interface ExtrasBuilder {
+  readonly name: string;
+  build(host: CommentCommandHost): MenuItem[];
+  readonly expected: readonly string[];
+}
+
+/** Все сборщики extras, которые продуктовая сборка кладёт в меню правки. */
+const EXTRAS_BUILDERS: readonly ExtrasBuilder[] = Object.freeze([
+  {
+    name: 'insertImageMenuItem',
+    build: (host) => {
+      const item = insertImageMenuItem(host);
+      return item === null ? [] : [item];
+    },
+    expected: ['comment.insertImage'],
+  },
+  {
+    name: 'insertTemplateMenuItem',
+    build: (host) => {
+      const item = insertTemplateMenuItem(host);
+      return item === null ? [] : [item];
+    },
+    expected: ['comment.insertTemplate'],
+  },
+  {
+    name: 'insertPublicationMenuItem',
+    build: (host) => [insertPublicationMenuItem(host)],
+    expected: ['comment.insertPublication'],
+  },
+  {
+    name: 'commentThoughtInsertMenuItems',
+    // ВЕСЬ массив, не первые два элемента: продуктовая сборка
+    // (`markdown-field.ts`, contextmenu) разворачивает его целиком, поэтому
+    // третий/четвёртый пункт обязан попадать под правило.
+    build: (host) => [...commentThoughtInsertMenuItems(host)],
+    expected: ['comment.insertThoughtLink', 'comment.insertThoughtTransclusion'],
+  },
+]);
+
+/** Пункты раскладки и нарушения её сборки (состав и записи — отдельно). */
+function layoutEntries(host: CommentCommandHost): { entries: MenuEntry[]; problems: string[] } {
   const ids = layoutCommandIds(COMMENT_MENU_LAYOUT);
   const items = leafItems(buildCommentMenuItems(host));
-  assert.equal(
-    items.length,
-    ids.length,
-    'каждый узел раскладки даёт ровно один пункт: раскладка и сборка не разошлись',
-  );
-  const entries: MenuEntry[] = ids.map((id, index) => ({ id, item: items[index] as MenuItem }));
-  const image = insertImageMenuItem(host);
-  if (image !== null) entries.push({ id: 'comment.insertImage', item: image });
-  const template = insertTemplateMenuItem(host);
-  if (template !== null) entries.push({ id: 'comment.insertTemplate', item: template });
-  entries.push({ id: 'comment.insertPublication', item: insertPublicationMenuItem(host) });
-  const [link, transclusion] = commentThoughtInsertMenuItems(host);
-  entries.push(
-    { id: 'comment.insertThoughtLink', item: link as MenuItem },
-    { id: 'comment.insertThoughtTransclusion', item: transclusion as MenuItem },
-  );
-  return entries;
+  const problems: string[] = [];
+  if (items.length !== ids.length) {
+    problems.push(
+      `раскладка: собрано ${items.length} пунктов вместо ${ids.length} — раскладка и сборка разошлись`,
+    );
+  }
+  const entries = ids
+    .slice(0, Math.min(ids.length, items.length))
+    .map((id, index) => ({ id, item: items[index] as MenuItem }));
+  for (const extra of items.slice(ids.length)) {
+    problems.push(`раскладка: непокрытый пункт «${extra.label}» — сборка дала лишний пункт`);
+  }
+  return { entries, problems };
+}
+
+/**
+ * Нарушения контракта ОДНОГО сборщика extras: состав (длина и порядок id) и
+ * записи реестра у каждого пункта, включая лишние. Возвращает текст на каждый
+ * нарушитель; пустой массив — контракт соблюдён.
+ */
+function builderViolations(
+  builder: ExtrasBuilder,
+  host: CommentCommandHost,
+): string[] {
+  const problems: string[] = [];
+  const items = builder.build(host);
+  if (items.length !== builder.expected.length) {
+    problems.push(
+      `${builder.name}: собрано ${items.length} пунктов, ожидалось ${builder.expected.length} (${builder.expected.join(', ')})`,
+    );
+  }
+  for (let index = 0; index < Math.min(items.length, builder.expected.length); index += 1) {
+    const item = items[index] as MenuItem;
+    const expectedId = builder.expected[index] as string;
+    if (item.actionId === undefined) {
+      problems.push(
+        `${builder.name}[${index}]: пункт «${item.label}» без actionId — ожидалась запись ${expectedId}`,
+      );
+      continue;
+    }
+    problems.push(
+      ...registryViolations([{ id: expectedId, item }], new Map()).map(
+        (problem) => `${builder.name}[${index}]: ${problem}`,
+      ),
+    );
+  }
+  for (let index = builder.expected.length; index < items.length; index += 1) {
+    const item = items[index] as MenuItem;
+    problems.push(
+      `${builder.name}[${index}]: непокрытый пункт «${item.label}» — состав сборщика расширен без явного ожидания`,
+    );
+  }
+  return problems;
 }
 
 /**
@@ -255,14 +343,24 @@ function registryViolations(
 }
 
 describe('сторож: пункты меню поля комментария — записи реестра comment-field', () => {
-  it('весь боевой состав меню проходит контракт (раскладка + пять пунктов вставки)', () => {
-    const entries = allMenuEntries(guardHost());
-    assert.deepEqual(registryViolations(entries, EXCEPTIONS), [], 'нарушений контракта нет');
+  it('весь боевой состав меню проходит контракт (раскладка и все сборщики extras)', () => {
+    const host = guardHost();
+    const layout = layoutEntries(host);
+    const problems = [
+      ...layout.problems,
+      ...registryViolations(layout.entries, EXCEPTIONS),
+      // Каждый сборщик — ЦЕЛИКОМ: продуктовая сборка (`markdown-field.ts`)
+      // разворачивает массивы extras, поэтому лишний пункт обязан краснить.
+      ...EXTRAS_BUILDERS.flatMap((builder) => builderViolations(builder, host)),
+    ];
+    assert.deepEqual(problems, [], 'нарушений контракта нет');
 
     // Пять пунктов вставки обязаны быть В СОСТАВЕ: иначе сторож проверял бы
     // пустоту, если сборщик extras перестал отдавать пункт.
     const insertIds = new Set(
-      entries.map((entry) => entry.id).filter((id) => id.startsWith('comment.insert')),
+      EXTRAS_BUILDERS.flatMap((builder) => builder.build(host))
+        .map((item) => item.actionId)
+        .filter((id): id is string => id !== undefined && id.startsWith('comment.insert')),
     );
     assert.deepEqual(
       [...insertIds].sort(),
@@ -337,9 +435,9 @@ describe('сторож: пункты меню поля комментария �
       ),
       ['comment.split: исключение, но пункт несёт actionId — исключение устарело'],
     );
-    // 6. Матрица «снятие записи у КАЖДОГО реального пункта, кроме исключений».
-    const entries = allMenuEntries(guardHost());
-    for (const mutated of strip(entries)) {
+    // 6. Матрица «снятие записи у КАЖДОГО пункта раскладки, кроме исключений».
+    const layout = layoutEntries(guardHost());
+    for (const mutated of strip(layout.entries)) {
       const problems = registryViolations([mutated], EXCEPTIONS);
       if (EXCEPTIONS.has(mutated.id)) {
         assert.deepEqual(problems, [], `${mutated.id}: исключение без actionId остаётся зелёным`);
@@ -351,5 +449,74 @@ describe('сторож: пункты меню поля комментария �
         );
       }
     }
+
+    // 7. Матрица «снятие записи у КАЖДОГО пункта сборщиков extras»: правило
+    // смотрит на весь массив, а не на первые два элемента.
+    for (const builder of EXTRAS_BUILDERS) {
+      const host = guardHost();
+      const items = builder.build(host);
+      assert.equal(items.length, builder.expected.length, `${builder.name}: базовый состав полон`);
+      for (let index = 0; index < items.length; index += 1) {
+        const stripped = items.map((item, itemIndex) =>
+          itemIndex === index ? { ...item, actionId: undefined } : item,
+        );
+        const problems = builderViolations({ ...builder, build: () => stripped }, host);
+        assert.equal(problems.length, 1, `${builder.name}[${index}]: ровно одно нарушение`);
+        assert.match(problems[0] ?? '', /без actionId/u, `${builder.name}[${index}]: снятая запись`);
+      }
+    }
+
+    // 8. Состав сборщика extras — часть контракта: лишний пункт (с записью и
+    // без) и пропавший пункт краснят, ожидание нельзя расширить молча.
+    const host = guardHost();
+    const linkItem = (): MenuItem => ({
+      label: 'Ссылка на мысль',
+      onClick: () => undefined,
+      actionId: 'comment.insertThoughtLink',
+    });
+    const transclusionItem = (): MenuItem => ({
+      label: 'Трансклюзия',
+      onClick: () => undefined,
+      actionId: 'comment.insertThoughtTransclusion',
+    });
+    const synthetic = (items: MenuItem[]): ExtrasBuilder => ({
+      name: 'synthetic',
+      build: () => items,
+      expected: ['comment.insertThoughtLink', 'comment.insertThoughtTransclusion'],
+    });
+
+    // Лишний пункт без записи: длина + непокрытый пункт.
+    const thirdWithoutRecord = builderViolations(
+      synthetic([linkItem(), transclusionItem(), plain()]),
+      host,
+    );
+    assert.equal(thirdWithoutRecord.length, 2, 'третий пункт без записи: два нарушения');
+    assert.match(thirdWithoutRecord[0] ?? '', /собрано 3 пунктов, ожидалось 2/u);
+    assert.match(thirdWithoutRecord[1] ?? '', /непокрытый пункт «Пункт»/u);
+
+    // Лишний пункт С записью реестра: состав всё равно расширен молча — красный.
+    const thirdWithRecord = builderViolations(
+      synthetic([
+        linkItem(),
+        transclusionItem(),
+        { label: 'Публикация', onClick: () => undefined, actionId: 'comment.insertPublication' },
+      ]),
+      host,
+    );
+    assert.equal(thirdWithRecord.length, 2, 'третий пункт с записью: состав закреплён явно');
+    assert.match(thirdWithRecord[1] ?? '', /непокрытый пункт «Публикация»/u);
+
+    // Пропавший пункт: длина сборки не совпала с ожиданием.
+    const missing = builderViolations(synthetic([linkItem()]), host);
+    assert.equal(missing.length, 1, 'пропавший пункт: одно нарушение длины');
+    assert.match(missing[0] ?? '', /собрано 1 пунктов, ожидалось 2/u);
+
+    // Подменённый actionId у пункта сборщика — нарушение записи с адресом места.
+    const wrongId = builderViolations(
+      synthetic([{ ...linkItem(), actionId: 'comment.insertPublication' }, transclusionItem()]),
+      host,
+    );
+    assert.equal(wrongId.length, 1, 'подменённый actionId: одно нарушение');
+    assert.match(wrongId[0] ?? '', /synthetic\[0\]:.*не совпадает с командой пункта/u);
   });
 });
