@@ -367,21 +367,31 @@ describe(
     });
 
     it('кэш поддеревьев: одни корни и разные наборы — разные поддеревья', () => {
-      const f = buildFixture();
+      const ndb = createInMemoryNetworkDb();
       try {
-        // Два листа в ОДНОМ исполнении: одинаковые корни, разные наборы типов.
-        // Ключ кэша без набора вернул бы второму листу поддерево первого —
-        // ребро по типу B потерялось бы (ADR 421dc47d п.9).
+        // Различие наборов — НА ГЛУБИНЕ: root --A--> mid, mid --B--> deep.
+        // Поддерево типа A — {root, mid}; поддерево типа B от тех же корней —
+        // только {root}. Ключ кэша без набора (`mode|roots`) отдал бы второму
+        // листу чужое поддерево: ребро B из mid притянуло бы deep — тихо
+        // неверный отбор [deep, mid] вместо [mid] (ADR 421dc47d п.9).
+        const typeA = seedLinkType(ndb, 'Входит в книгу');
+        const typeB = seedLinkType(ndb, 'Ссылается');
+        const root = seedThought(ndb, 'root');
+        const mid = seedThought(ndb, 'mid');
+        const deep = seedThought(ndb, 'deep');
+        seedLink(ndb, root, mid, typeA);
+        seedLink(ndb, mid, deep, typeB);
+        // Порядок листьев важен: первым кэш заполняет поддерево типа A.
         const tree = ast({
           op: 'or',
           children: [
-            leaf({ kind: 'parents' }, 'in_hierarchy', [f.root], { type_ids: [f.typeA] }),
-            leaf({ kind: 'parents' }, 'in_hierarchy', [f.root], { type_ids: [f.typeB] }),
+            leaf({ kind: 'parents' }, 'in_hierarchy', [root], { type_ids: [typeA] }),
+            leaf({ kind: 'parents' }, 'in_hierarchy', [root], { type_ids: [typeB] }),
           ],
         } as unknown as FilterAstNode);
-        assert.deepEqual(runAst(f.ndb, tree), ['other', 'typed']);
+        assert.deepEqual(runAst(ndb, tree), ['mid']);
       } finally {
-        f.ndb.close();
+        ndb.close();
       }
     });
 
