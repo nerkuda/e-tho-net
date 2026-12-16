@@ -83,12 +83,20 @@ export function publicationLinkRef(id: string, title: string): string {
  * Ошибки диалога/сети прежнее поведение меню — молча пропускает выбор.
  */
 export async function runCommentPublicationInsert(ctx: CommentCommandContext): Promise<void> {
+  // Цель вставки фиксируем СИНХРОННО, до первого `await`: меню/тулбар не крадут
+  // фокус (`guardMenuFocus`), поэтому если каретка во ВЛОЖЕННОМ редакторе блока
+  // трансклюзии — ссылка идёт в его документ, а не в конец внешнего поля
+  // (ошибка f37ae845, как у команд вставки мысли). Диалог выбора публикации
+  // ниже фокус уже уведёт.
+  const insertTarget = ctx.getActiveInsertEditor?.() ?? null;
   try {
     const networkId = requireNetworkId();
     const id = await insertPort.pick(networkId);
     if (id === null) return; // отмена — ничего не меняется
     const title = await insertPort.publicationTitle(networkId, id);
-    ctx.editor.insertAtCaret(publicationLinkRef(id, title));
+    const ref = publicationLinkRef(id, title);
+    if (insertTarget !== null) insertTarget.insert(ref);
+    else ctx.editor.insertAtCaret(ref);
   } catch {
     // Прежний пункт меню глушил ошибки выбора/загрузки публикации
     // (`.catch(() => undefined)` в `markdown-field.ts`): поведение не меняем.

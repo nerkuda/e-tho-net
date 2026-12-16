@@ -116,6 +116,49 @@ describe('команда реестра «Вставить ссылку на п�
     }
   });
 
+  it('каретка во вложенном редакторе — ссылка идёт в его документ (ошибка f37ae845)', async () => {
+    const { editor, inserted } = fakeEditor();
+    const nested: string[] = [];
+    const ctx: any = ctxFor(editor);
+    ctx.getActiveInsertEditor = () => ({ insert: (text: string) => nested.push(text) });
+    setCommentPublicationInsertPort({
+      pick: async () => PUB,
+      publicationTitle: async () => 'Публикация',
+    });
+    try {
+      await runCommentPublicationInsert(ctx);
+      assert.deepEqual(nested, [`[[#pub:${PUB}|Публикация]]`], 'ссылка вставлена во вложенный блок');
+      assert.deepEqual(inserted, [], 'внешнее поле не тронуто');
+    } finally {
+      setCommentPublicationInsertPort(null);
+    }
+  });
+
+  it('цель вставки захватывается синхронно, до открытия диалога', async () => {
+    const { editor, inserted } = fakeEditor();
+    let targetQueried = false;
+    const nested: string[] = [];
+    const ctx: any = ctxFor(editor);
+    ctx.getActiveInsertEditor = () => {
+      targetQueried = true;
+      return { insert: (text: string) => nested.push(text) };
+    };
+    setCommentPublicationInsertPort({
+      pick: async () => {
+        assert.equal(targetQueried, true, 'цель спрошена до диалога (фокус ещё во вложенном)');
+        return PUB;
+      },
+      publicationTitle: async () => 'Публикация',
+    });
+    try {
+      await runCommentPublicationInsert(ctx);
+      assert.deepEqual(nested, [`[[#pub:${PUB}|Публикация]]`]);
+      assert.deepEqual(inserted, []);
+    } finally {
+      setCommentPublicationInsertPort(null);
+    }
+  });
+
   it('отмена диалога ничего не вставляет', async () => {
     const { editor, inserted } = fakeEditor();
     setCommentPublicationInsertPort({
