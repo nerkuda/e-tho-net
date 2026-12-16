@@ -98,7 +98,9 @@ export function showExportEtnxDialog(
     });
     const includeAttachments = checkboxRow({
       label: t('importExport.vklyuchitAttachmentsFilesVnutriArchive'),
-      checked: initial.include_attachments ?? true,
+      // Требование 55010a4c: вложения по умолчанию выключены (ошибка bc6e3ee1);
+      // пользователь включает их сам.
+      checked: initial.include_attachments ?? false,
     });
     const includeChronology = checkboxRow({
       label: t('importExport.label.vklyuchitHronologicheskieKommentarii'),

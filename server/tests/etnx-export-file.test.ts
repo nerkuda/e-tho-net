@@ -128,6 +128,68 @@ describe(
       }
     });
 
+    it('без etnx_options вложения не выгружаются, явное включение работает (bc6e3ee1)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Корень без опций',
+            link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          const att = await callOp(handle.client, 'attachments.add', {
+            network_id: ctx.networkId,
+            owner_type: 'thought',
+            owner_id: root.id,
+            kind: 'url',
+            url: 'https://example.com/mcp-default',
+            title: 'вложение',
+          });
+          assert.equal(att.isError, undefined, toolText(att));
+
+          const dir = tempDir();
+          const defTarget = path.join(dir, 'default.etnx');
+          const defRes = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            destination: { kind: 'etnx_file', path: defTarget },
+          });
+          assert.equal(defRes.isError, undefined, toolText(defRes));
+          const defData = toolJson<{ counts?: Record<string, number> }>(defRes);
+          assert.equal(defData.counts?.attachments, 0, 'без etnx_options — вложений нет');
+          assert.ok(
+            !(await listZipEntries(readFileSync(defTarget))).some((name) =>
+              name.startsWith('attachments/'),
+            ),
+            'без etnx_options — файлов вложений в архиве нет',
+          );
+
+          const withTarget = path.join(dir, 'with-att.etnx');
+          const withRes = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            etnx_options: { include_attachments: true },
+            destination: { kind: 'etnx_file', path: withTarget },
+          });
+          assert.equal(withRes.isError, undefined, toolText(withRes));
+          const withData = toolJson<{ counts?: Record<string, number> }>(withRes);
+          assert.equal(
+            withData.counts?.attachments,
+            1,
+            'явное include_attachments: true включает вложения',
+          );
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('крупный срез: файл пишется без base64, counts отражает подграф', async () => {
       const ctx = await buildMcpContext();
       try {

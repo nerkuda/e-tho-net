@@ -67,6 +67,23 @@ async function readZipEntry(buffer: Buffer, name: string): Promise<Buffer> {
   });
 }
 
+/** List file entry names from a zip buffer (directories skipped). */
+async function listZipEntryNames(buffer: Buffer): Promise<string[]> {
+  const zip = await yauzlFromBuffer(buffer, { lazyEntries: true });
+  const names: string[] = [];
+  await new Promise<void>((resolve, reject) => {
+    zip.on('entry', (entry) => {
+      if (!/\/$/.test(entry.fileName)) names.push(entry.fileName);
+      zip.readEntry();
+    });
+    zip.on('end', resolve);
+    zip.on('error', reject);
+    zip.readEntry();
+  });
+  zip.close();
+  return names;
+}
+
 describe(
   'exportToEtnx direct (P2 debug)',
   nativeAvailable() ? {} : { skip: 'better-sqlite3 native binding unavailable' },
@@ -175,6 +192,96 @@ describe(
       } finally {
         rmSync(outWith, { force: true });
         rmSync(outWithout, { force: true });
+        await closeRestContext(ctx);
+      }
+    });
+    it('без опций: вложения и подчинённые выключены, явное включение вложений работает (bc6e3ee1)', async () => {
+      const ctx = await buildRestContext();
+      const outDefault = path.join(tmpdir(), `etnx-default-${randomUUID()}.zip`);
+      const outWith = path.join(tmpdir(), `etnx-with-att-${randomUUID()}.zip`);
+      try {
+        const root = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: authHeaders(ctx),
+          payload: { title: 'TEST bc6e3ee1 — корень' },
+        });
+        assert.equal(root.statusCode, 201);
+        const rootId = (root.json().data as { id: string }).id;
+        const child = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts`,
+          headers: authHeaders(ctx),
+          payload: { title: 'TEST bc6e3ee1 — потомок' },
+        });
+        assert.equal(child.statusCode, 201);
+        const childId = (child.json().data as { id: string }).id;
+        const link = await ctx.app.inject({
+          method: 'PUT',
+          url: `/api/v1/networks/${ctx.networkId}/thoughts/${rootId}/properties/${encodeURIComponent('Потомки')}`,
+          headers: authHeaders(ctx),
+          payload: { value: [childId] },
+        });
+        assert.equal(link.statusCode, 200);
+        createAttachmentFile(
+          ctx.ndb,
+          'thought',
+          rootId,
+          {
+            title: 'default-off',
+            mime_type: 'text/plain',
+            data_base64: Buffer.from('attachment payload').toString('base64'),
+          },
+          ctx.adminId,
+        );
+
+        const source = {
+          network_id: ctx.networkId,
+          network_name: ctx.networkId,
+          user_id: 'test-user',
+        };
+        // Требование 55010a4c: по умолчанию типы и хроника включены,
+        // вложения и подчинённые — выключены.
+        const def = await exportToEtnx(ctx.ndb, [rootId], undefined, source, outDefault);
+        const withAtt = await exportToEtnx(
+          ctx.ndb,
+          [rootId],
+          { include_attachments: true },
+          source,
+          outWith,
+        );
+        const defManifest = await readManifestFromBuffer(readFileSync(outDefault), logger);
+        const withAttManifest = await readManifestFromBuffer(readFileSync(outWith), logger);
+
+        assert.equal(def.counts.attachments, 0, 'без опций — вложений в счётчике нет');
+        assert.equal(defManifest.attachments.length, 0, 'без опций — вложений в манифесте нет');
+        assert.equal(defManifest.thoughts.length, 1, 'без опций — подчинённые не выгружаются');
+        assert.ok(
+          !(await listZipEntryNames(readFileSync(outDefault))).some((name) =>
+            name.startsWith('attachments/'),
+          ),
+          'без опций — файлов вложений в архиве нет',
+        );
+        assert.equal(
+          withAttManifest.attachments.length,
+          1,
+          'явное include_attachments: true включает вложения',
+        );
+        assert.equal(withAtt.counts.attachments, 1);
+        assert.equal(
+          withAttManifest.thoughts.length,
+          1,
+          'подчинённые по-прежнему выключены без include_subtree',
+        );
+        assert.ok(
+          (await listZipEntryNames(readFileSync(outWith))).some((name) =>
+            name.startsWith('attachments/'),
+          ),
+          'явное включение кладёт файл вложения в архив',
+        );
+      } finally {
+        rmSync(outDefault, { force: true });
+        rmSync(outWith, { force: true });
         await closeRestContext(ctx);
       }
     });

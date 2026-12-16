@@ -177,7 +177,10 @@ async function exportRest(
   const start = await call(ctx, 'POST', `/networks/${ctx.networkId}/export`, {
     thought_ids: thoughtIds,
     format: 'etnx',
-    etnx: { include_chronology: true },
+    // Вложения включены явно: по умолчанию они выключены (требование
+    // 55010a4c, ошибка bc6e3ee1), а сценарий проверяет перенос вложения
+    // владельца-связи.
+    etnx: { include_chronology: true, include_attachments: true },
   });
   assert.equal(start.status, 202, start.body);
   const jobId = dataOf(start).job_id as string;

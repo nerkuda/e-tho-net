@@ -171,7 +171,7 @@ export interface ExportEtnxOptions {
   /** Include `thought_types` and `link_types` in `manifest.json`. Default: true. */
   include_types?: boolean;
   /** Include binary attachments inside `attachments/` (and their rows in
-   *  `manifest.attachments`). Default: true. */
+   *  `manifest.attachments`). Default: false (требование 55010a4c). */
   include_attachments?: boolean;
   /** Include chronological comments and their `comment_targets`. Default: true. */
   include_chronology?: boolean;

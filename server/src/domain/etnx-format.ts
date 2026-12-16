@@ -742,7 +742,8 @@ function validateManifestEntries(obj: Record<string, unknown>): void {
 function normaliseOptions(opts: ExportEtnxOptions | undefined): Required<ExportEtnxOptions> {
   return {
     include_types: opts?.include_types ?? true,
-    include_attachments: opts?.include_attachments ?? true,
+    // Требование 55010a4c: по умолчанию вложения выключены (ошибка bc6e3ee1).
+    include_attachments: opts?.include_attachments ?? false,
     include_chronology: opts?.include_chronology ?? true,
     include_subtree: opts?.include_subtree ?? false,
     subtree_depth: opts?.subtree_depth ?? 1,
