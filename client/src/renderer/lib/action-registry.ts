@@ -934,6 +934,13 @@ export const PUBLICATION_TITLE_ACTION_SCOPE = 'publication-title';
 /** Контекст правки строки задачи (область действий `task-row.*`). */
 export const TASK_ROW_ACTION_SCOPE = 'task-row';
 
+/**
+ * Контекст правки скалярного значения свойства (область `property.value.*`):
+ * поле таблицы «Свойства» (F2 на строке), редактор типа и любое поле значения
+ * с blur-коммитом (ошибка a34406af, сценарий de1c4f20 шаг 6).
+ */
+export const PROPERTY_VALUE_ACTION_SCOPE = 'property-value';
+
 /** Записи реестра «невидимых» обработок полей: сохранение и отмена правки. */
 export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
   Object.freeze({
@@ -1009,6 +1016,25 @@ export const FIELD_ACTION_DEFS: readonly ActionDef[] = Object.freeze([
     titleKey: 'action.taskRow.cancel',
     scopeTitleKey: 'action.scope.taskRow',
     scope: TASK_ROW_ACTION_SCOPE,
+    defaultChords: Object.freeze(['Escape']),
+  }),
+  Object.freeze({
+    id: 'property.value.save',
+    titleKey: 'action.propertyValue.save',
+    scopeTitleKey: 'action.scope.propertyValue',
+    scope: PROPERTY_VALUE_ACTION_SCOPE,
+    // `Ctrl+Enter` + `Meta+Enter` для macOS — то же сочетание, что у остальных
+    // полей с сохранением по жесту (сценарий de1c4f20, шаг 6; ошибка a34406af).
+    defaultChords: Object.freeze(['Ctrl+Enter', 'Meta+Enter']),
+  }),
+  Object.freeze({
+    id: 'property.value.cancel',
+    // Отмена правки по Escape — механизм, не команда палитры
+    // (решение заказчика 2026-12-05, ошибка de2d7435).
+    palette: false,
+    titleKey: 'action.propertyValue.cancel',
+    scopeTitleKey: 'action.scope.propertyValue',
+    scope: PROPERTY_VALUE_ACTION_SCOPE,
     defaultChords: Object.freeze(['Escape']),
   }),
 ]);

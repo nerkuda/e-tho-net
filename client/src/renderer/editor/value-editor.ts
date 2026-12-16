@@ -95,6 +95,8 @@ import { uiButton } from '../lib/ui/button.js';
 import { choiceControl } from '../lib/ui/choice-row.js';
 import { fieldInput, wrapClearable } from '../lib/ui/field.js';
 import { notifyListContentChanged } from '../lib/ui/list.js';
+import { PROPERTY_VALUE_ACTION_SCOPE } from '../lib/action-registry.js';
+import { bindFieldActionKeys } from './field-keys.js';
 
 // ---------------------------------------------------------------------------
 // Публичный API
@@ -1220,6 +1222,41 @@ async function openUrlExternally(value: string): Promise<void> {
 }
 
 /**
+ * Жесты завершения правки скалярного значения (ошибка a34406af, сценарий
+ * de1c4f20 шаг 6, согласован заказчиком 2026-12-06): `Ctrl+Enter` — сохранить
+ * и выйти из правки, `Escape` — вернуть последнее сохранённое значение
+ * (baseline) и выйти без записи. Blur сохраняет как раньше — у жеста и у
+ * ухода фокуса одна точка записи.
+ *
+ * Сочетания — записи реестра области `property-value` (требование f806ea75):
+ * контекст живёт, пока поле в фокусе, поэтому вне правки жест молчит. Локального
+ * `keydown`-обработчика нет — перехват только через диспетчер (ADR b420b08c).
+ *
+ * `restore` возвращает baseline в поле; следующий за отменой blur-коммит видит
+ * равенство baseline и запроса не шлёт.
+ */
+function wireScalarEditGestures(input: HTMLInputElement, restore: () => void): void {
+  bindFieldActionKeys(PROPERTY_VALUE_ACTION_SCOPE, input, [
+    {
+      actionId: 'property.value.save',
+      run: () => {
+        // Blur-коммит сравнивает введённое с baseline и пишет только разницу.
+        input.blur();
+        return true;
+      },
+    },
+    {
+      actionId: 'property.value.cancel',
+      run: () => {
+        restore();
+        input.blur();
+        return true;
+      },
+    },
+  ]);
+}
+
+/**
  * Одиночное строковое поле (text / url): blur-коммит с baseline и rollback,
  * «✕» очистки, для url — «Открыть»; подсказки — общая выпадашка (история на
  * пустом поле + список рекомендуемых вариантов `config.options` для text;
@@ -1288,6 +1325,11 @@ function buildScalarTextEditor(opts: ValueEditorOptions, kind: 'text' | 'url'): 
     // фиксирует набранное до этого — иначе удалённый из документа
     // сфокусированный узел терял бы текст без события.
     opts.registerPendingCommit?.(() => commitValue(input.value));
+    // Ctrl+Enter — сохранить и выйти, Esc — вернуть baseline и выйти
+    // (ошибка a34406af, сценарий de1c4f20 шаг 6).
+    wireScalarEditGestures(input, () => {
+      input.value = baseline ?? '';
+    });
   }
 
   const sources: SuggestSource[] = [];
@@ -1457,6 +1499,11 @@ function buildNumberEditor(opts: ValueEditorOptions): HTMLElement {
     input.addEventListener('blur', () => void commitValue());
     // Снятая с экрана строка blur не получает — хост фиксирует набранное сам.
     opts.registerPendingCommit?.(commitValue);
+    // Ctrl+Enter — сохранить и выйти, Esc — вернуть baseline и выйти
+    // (ошибка a34406af, сценарий de1c4f20 шаг 6).
+    wireScalarEditGestures(input, () => {
+      input.value = baseline === null ? '' : String(baseline);
+    });
   }
   return wrapClearable(input, clearNow);
 }
@@ -1495,6 +1542,11 @@ function buildDateEditor(opts: ValueEditorOptions): HTMLElement {
     input.addEventListener('blur', () => void commitValue());
     // Снятая с экрана строка blur не получает — хост фиксирует набранное сам.
     opts.registerPendingCommit?.(commitValue);
+    // Ctrl+Enter — сохранить и выйти, Esc — вернуть baseline и выйти
+    // (ошибка a34406af, сценарий de1c4f20 шаг 6).
+    wireScalarEditGestures(input, () => {
+      input.value = baseline ?? '';
+    });
   }
   return wrapClearable(input, clearNow);
 }

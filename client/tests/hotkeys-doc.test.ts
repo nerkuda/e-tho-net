@@ -179,14 +179,18 @@ describe('hotkeys-doc: полнота реестра', () => {
     // (Ctrl+Alt+Shift+K), comment.insertThoughtTransclusion
     // (Ctrl+Alt+Shift+T), comment.insertTemplate (Ctrl+Alt+Shift+M):
     // 328 действий, 324 строки, 291 локальное, сочетаний 322, missing = 2.
-    assert.equal(model.coverage.actions, 328);
-    assert.equal(model.coverage.rows, 324);
+    // +2 действия правки скалярного значения свойства `property.value.save`
+    // и `property.value.cancel` — Ctrl+Enter/Esc в поле значения (ошибка
+    // a34406af, сценарий de1c4f20 шаг 6): 330 действий, 326 строк, 55 областей,
+    // 293 локальных, сочетаний 324, missing по-прежнему 2.
+    assert.equal(model.coverage.actions, 330);
+    assert.equal(model.coverage.rows, 326);
     assert.equal(model.coverage.merged, 4);
-    assert.equal(model.coverage.scopes, 54);
+    assert.equal(model.coverage.scopes, 55);
     assert.equal(model.coverage.global, 37);
-    assert.equal(model.coverage.local, 291);
+    assert.equal(model.coverage.local, 293);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 322);
+    assert.equal(model.coverage.withChords, 324);
 
     const rows = rowsById(model);
     for (const action of visible) {

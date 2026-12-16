@@ -191,6 +191,8 @@ export const en = {
   'action.scope.publicationTitle': 'Publication title',
   /** "Task row" action scope name (task row editing in text). */
   'action.scope.taskRow': 'Task row',
+  /** "Property value" action scope name (value editing in the properties table). */
+  'action.scope.propertyValue': 'Property value',
   /** Action name "save the thought title" (Ctrl+Enter). */
   'action.thoughtTitle.save': 'Save title',
   /** Action name "cancel the thought title edit" (Esc). */
@@ -207,6 +209,10 @@ export const en = {
   'action.taskRow.save': 'Save task row',
   /** Action name "cancel the task row edit" (Esc). */
   'action.taskRow.cancel': 'Cancel task row edit',
+  /** Action name "save the property value" (Ctrl+Enter). */
+  'action.propertyValue.save': 'Save property value',
+  /** Action name "cancel the property value edit" (Esc). */
+  'action.propertyValue.cancel': 'Cancel property value edit',
 
   // -- Action registry: dispatcher-backed mechanics (task 103d39f5) -------
   /** "Dialog" action scope name (modal dialog frame keyboard). */
