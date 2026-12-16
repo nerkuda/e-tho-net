@@ -157,7 +157,17 @@ export function createNetworksRoutes(networkService: NetworkService): FastifyPlu
           if (err instanceof EtnError) {
             throw err;
           }
-          throw new EtnError('INTERNAL', (err as Error).message, undefined, req.id);
+          // Неожиданный сбой (не-`EtnError`: отказ ОС, SQL, имя слоя) — это
+          // `INTERNAL`: текст исключения пишется только в журнал сервера, на
+          // провод уходит общий текст каталога кодов, машинные поля (`code`,
+          // `request_id`) сохраняются (ошибка d25cdc0b, класс 64f01b78;
+          // элемент спеки «Конверт ответа REST API»: `details` и `message` —
+          // не свободный текст внутренней ошибки).
+          app.appLogger.error(
+            { err, request_id: req.id },
+            'network create failed unexpectedly',
+          );
+          throw new EtnError('INTERNAL', 'Internal server error', undefined, req.id);
         }
         app.systemDb.insertAuditLog({
           actorUserId: req.auth!.user.id,

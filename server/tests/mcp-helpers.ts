@@ -27,7 +27,7 @@ import { runMigrations } from '../src/db/migrator.js';
 import { systemMigrationsDir } from '../src/paths.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
-import { NetworkServiceImpl } from '../src/domain/network-service.js';
+import { NetworkServiceImpl, type NetworkService } from '../src/domain/network-service.js';
 import { createLogger } from '../src/logger.js';
 import type { MaintenanceState } from '../src/maintenance.js';
 import { createApiKeyAuthProvider } from '../src/mcp/auth.js';
@@ -234,6 +234,12 @@ export interface McpClientOptions {
    * `attachments.download`/`attachments.upload` отвечают `INTERNAL`.
    */
   publicBaseUrl?: string;
+  /**
+   * Подмена NetworkService (ошибка d25cdc0b): неожиданный сбой создания сети
+   * — не-EtnError — проверяется продуктовым путём `etn.ops networks.write`
+   * на заглушке, которая бросает обычный `Error` с текстом внутренней ошибки.
+   */
+  networkService?: NetworkService;
 }
 
 /**
@@ -255,7 +261,9 @@ export async function connectMcpClient(
     authProvider,
     auth: auth!,
     logger: createLogger('silent'),
-    networkService: new NetworkServiceImpl(ctx.sys, ctx.dataDir, createLogger('silent')),
+    networkService:
+      options.networkService ??
+      new NetworkServiceImpl(ctx.sys, ctx.dataDir, createLogger('silent')),
     ...(options.maintenance === undefined ? {} : { maintenance: options.maintenance }),
     ...(options.publicBaseUrl === undefined ? {} : { publicBaseUrl: options.publicBaseUrl }),
   });
