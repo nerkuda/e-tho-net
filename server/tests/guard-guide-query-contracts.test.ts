@@ -24,9 +24,12 @@
  * пустой реестр, пустое поле записи и повтор id краснят прогон. Фикстурные
  * таблицы записаны литералами в этом файле, а не выведены из реестра:
  * {@link CONTRACT_FIXTURES} — «должно быть чисто» и «должно краснить» для
- * каждой фразы (кейс удаления фразы называет ожидаемый id записи, поэтому
- * снятие записи из реестра краснит фикстуру), {@link NORMALIZE_FIXTURES} —
- * форма нормализации, включая перенос строки внутри фразы. Живая проверка
+ * каждой фразы; позитив «чисто» — в двух формах (однострочной и с переносом
+ * внутри фразы), негатив — ровно один кейс на каждую запись реестра с её id в
+ * `expected`, поэтому удаление позитив- или негатив-кейса краснит
+ * {@link assertContractFixtureLines}, а снятие записи из реестра — фикстуру;
+ * {@link NORMALIZE_FIXTURES} — форма нормализации, включая перенос строки
+ * внутри фразы. Живая проверка
  * идёт по настоящей теме `GUIDE_TOPICS_BY_NAME` (production-текст
  * `ops-catalog.ts`), а не по копии в тесте.
  *
@@ -136,6 +139,41 @@ function assertPhraseLine(phrases: readonly { id: string; phrase: string; why: s
   }
 }
 
+/**
+ * Линии включения фикстур: удаление позитив- или негатив-кейса обязано краснить.
+ *
+ * Позитив «чисто» нужен в ДВУХ формах — однострочной и с переносом строки
+ * внутри фразы: иначе удаление одного из двух кейсов остаётся зелёным, и
+ * отсутствие ложных срабатываний держит только оставшийся. Негатив — ровно
+ * один кейс на каждую запись реестра, где ожидается ровно её id: отдельный
+ * кейс не подменяется «чужим текстом», который краснит всё сразу и скрывает
+ * потерю адресного кейса.
+ */
+function assertContractFixtureLines(
+  phrases: readonly { id: string }[],
+  fixtures: readonly { name: string; text: string; expected: readonly string[] }[],
+): void {
+  const clean = fixtures.filter((fixture) => fixture.expected.length === 0);
+  assert.ok(
+    clean.some((fixture) => !fixture.text.includes('\n')),
+    'CONTRACT_FIXTURES: нет однострочного позитив-кейса «чисто»',
+  );
+  assert.ok(
+    clean.some((fixture) => fixture.text.includes('\n')),
+    'CONTRACT_FIXTURES: нет позитив-кейса «чисто» с переносом строки',
+  );
+  for (const entry of phrases) {
+    const dedicated = fixtures.filter(
+      (fixture) => fixture.expected.length === 1 && fixture.expected[0] === entry.id,
+    );
+    assert.equal(
+      dedicated.length,
+      1,
+      `CONTRACT_FIXTURES: нет единственного негатив-кейса с ожиданием [${entry.id}]`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Фикстуры (литеральные входы, независимые от линии включения)
 // ---------------------------------------------------------------------------
@@ -190,37 +228,46 @@ const CONTRACT_FIXTURES: readonly { name: string; text: string; expected: string
     expected: ['direction-out-in'],
   },
   {
-    name: 'удалена пара имён — красный',
+    name: 'удалено прямое имя — красный',
     text:
-      '`direction: out/in`; a symmetric name reads both sides; `resolved_properties` item ' +
-      '`{ input, id, name, side, other_name }`',
-    expected: ['name-forward', 'name-reverse'],
+      '`direction: out/in`; the target side is named by `name_reverse`; a symmetric name reads ' +
+      'both sides; `resolved_properties` item `{ input, id, name, side, other_name }`',
+    expected: ['name-forward'],
   },
   {
-    name: 'удалена симметрия — красный',
+    name: 'удалено обратное имя — красный',
     text:
-      '`direction: out/in`; `name_forward`/`name_reverse`; `resolved_properties` item ' +
-      '`{ input, id, name, side, other_name }`',
-    expected: ['symmetric-name', 'symmetric-both-sides'],
+      '`direction: out/in`; the source side is named by `name_forward`; a symmetric name reads ' +
+      'both sides; `resolved_properties` item `{ input, id, name, side, other_name }`',
+    expected: ['name-reverse'],
   },
   {
-    name: 'удалено эхо — красный',
+    name: 'удалено симметричное имя — красный',
     text:
-      '`direction: out/in`; `name_forward`/`name_reverse`; a symmetric name reads both sides',
-    expected: ['echo-list', 'echo-item'],
+      '`direction: out/in`; `name_forward` and `name_reverse`; the name pair reads both sides; ' +
+      '`resolved_properties` item `{ input, id, name, side, other_name }`',
+    expected: ['symmetric-name'],
   },
   {
-    name: 'чужой текст — всё красное',
-    text: 'No property semantics are described here.',
-    expected: [
-      'direction-out-in',
-      'name-forward',
-      'name-reverse',
-      'symmetric-name',
-      'symmetric-both-sides',
-      'echo-list',
-      'echo-item',
-    ],
+    name: 'удалено чтение обеих сторон — красный',
+    text:
+      '`direction: out/in`; `name_forward` and `name_reverse`; a symmetric name, without ' +
+      '`direction`; `resolved_properties` item `{ input, id, name, side, other_name }`',
+    expected: ['symmetric-both-sides'],
+  },
+  {
+    name: 'удалено эхо resolved_properties — красный',
+    text:
+      '`direction: out/in`; `name_forward` and `name_reverse`; a symmetric name reads both ' +
+      'sides; the echo item `{ input, id, name, side, other_name }`',
+    expected: ['echo-list'],
+  },
+  {
+    name: 'удалён состав эха — красный',
+    text:
+      '`direction: out/in`; `name_forward` and `name_reverse`; a symmetric name reads both ' +
+      'sides; the echo carries `resolved_properties[]`',
+    expected: ['echo-item'],
   },
 ];
 
@@ -234,6 +281,10 @@ describe('guard: самопроверка сторожа контракта те
 
     // Прямое доказательство, а не декларация: пустая линия и пустое поле краснят.
     assert.throws(() => assertPhraseLine([]), /линия включения пуста/);
+    assert.throws(
+      () => assertPhraseLine([{ id: ' ', phrase: 'a', why: 'x' }]),
+      /пустой id записи/,
+    );
     assert.throws(
       () => assertPhraseLine([{ id: 'probe', phrase: ' ', why: 'x' }]),
       /пустая фраза/,
@@ -268,6 +319,43 @@ describe('guard: самопроверка сторожа контракта те
         collectMissingPhrases(fixture.text, QUERY_CONTRACT_PHRASES),
         fixture.expected,
         `collectMissingPhrases[${fixture.name}]`,
+      );
+    }
+  });
+
+  it('фикстуры удерживают позитив в двух формах и негатив на каждую запись', () => {
+    // Линия включения фикстур на реальном наборе.
+    assertContractFixtureLines(QUERY_CONTRACT_PHRASES, CONTRACT_FIXTURES);
+
+    // Прямое доказательство, а не декларация: снятие позитив- или
+    // негатив-кейса обязано покраснить линию, а не тихо сузить проверку.
+    assert.throws(
+      () =>
+        assertContractFixtureLines(
+          QUERY_CONTRACT_PHRASES,
+          CONTRACT_FIXTURES.filter((fixture) => fixture.text.includes('\n')),
+        ),
+      /однострочного позитив-кейса/,
+    );
+    assert.throws(
+      () =>
+        assertContractFixtureLines(
+          QUERY_CONTRACT_PHRASES,
+          CONTRACT_FIXTURES.filter((fixture) => !fixture.text.includes('\n')),
+        ),
+      /позитив-кейса «чисто» с переносом/,
+    );
+    for (const entry of QUERY_CONTRACT_PHRASES) {
+      assert.throws(
+        () =>
+          assertContractFixtureLines(
+            QUERY_CONTRACT_PHRASES,
+            CONTRACT_FIXTURES.filter(
+              (fixture) => !(fixture.expected.length === 1 && fixture.expected[0] === entry.id),
+            ),
+          ),
+        new RegExp(`негатив-кейса с ожиданием \\[${entry.id}\\]`),
+        `снятие негатив-кейса ${entry.id} не красит линию фикстур`,
       );
     }
   });
