@@ -38,6 +38,7 @@ import {
   type FilterAstTokenValue,
   type FilterAstValue,
   type FilterLinkEdgeState,
+  type PublicationSectionHierarchy,
   type StructureKeywordScope,
 } from '@etn/shared';
 
@@ -485,6 +486,65 @@ export function parseHierarchyLinkTypes(
     );
   }
   return { type_ids: typeIds, include_untyped: includeUntyped };
+}
+
+/**
+ * Разобрать и нормализовать настройку «Иерархия разделов» публикации
+ * (0.17.2, задача dea01588; ADR 82f99976 — настройка документа; ADR 421dc47d
+ * п.2 — форма словаря общая с листом AST). Единая серверная функция формы:
+ *
+ *   * `null`/`undefined` — настройки нет (NULL в колонке — структурные связи);
+ *   * `{ mode: "structural" }` / `{ mode: "all_links" }`;
+ *   * `{ mode: "link_types", link_types: <набор> }` — набор нормализуется
+ *     {@link parseHierarchyLinkTypes} (та же форма, что у листа AST).
+ *
+ * `link_types` при других режимах и без режима `link_types` запрещён;
+ * неизвестный режим и лишние ключи — `VALIDATION_ERROR` с полем, а не
+ * молчаливый игнор. Путь в ошибках — `section_hierarchy…`.
+ */
+export function parseHierarchySetting(
+  input: unknown,
+  path: string,
+  requestId?: string,
+): PublicationSectionHierarchy | null {
+  if (input === null || input === undefined) return null;
+  if (!isPlainObject(input)) {
+    fail(`${path}: the section hierarchy setting must be an object or null.`, {
+      field: path,
+    }, requestId);
+  }
+  assertExactKeys(input, ['mode', 'link_types'], path, requestId);
+  const rawMode = input['mode'];
+  if (
+    typeof rawMode !== 'string' ||
+    !(FILTER_AST_HIERARCHY_MODES as readonly string[]).includes(rawMode)
+  ) {
+    fail(`${path}.mode: invalid section hierarchy mode.`, {
+      field: `${path}.mode`,
+      allowed: FILTER_AST_HIERARCHY_MODES,
+    }, requestId);
+  }
+  const mode = rawMode as FilterAstHierarchyMode;
+  const rawLinkTypes = input['link_types'];
+  if (mode !== 'link_types') {
+    if (rawLinkTypes !== undefined) {
+      fail(
+        `${path}.link_types: the "link types" set is allowed only with mode "link_types".`,
+        { field: `${path}.link_types`, mode },
+        requestId,
+      );
+    }
+    return { mode };
+  }
+  if (rawLinkTypes === undefined) {
+    fail(`${path}.link_types: the "link types" set is required for mode "link_types".`, {
+      field: `${path}.link_types`,
+    }, requestId);
+  }
+  return {
+    mode,
+    link_types: parseHierarchyLinkTypes(rawLinkTypes, `${path}.link_types`, requestId),
+  };
 }
 
 function parseEntity(input: unknown, path: string, requestId?: string): FilterAstEntity {

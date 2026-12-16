@@ -22,7 +22,10 @@ import { randomUUID } from 'node:crypto';
 import {
   buildLikePattern,
   EtnError,
+  FILTER_AST_VERSION,
   isPublicationTitleRecipeAst,
+  type FilterAst,
+  type FilterAstLeaf,
   type HoldingLayerRef,
   type Publication,
   type PublicationActiveFilter,
@@ -31,6 +34,7 @@ import {
   type PublicationExclusion,
   type PublicationListQuery,
   type PublicationOrderItem,
+  type PublicationSectionHierarchy,
   type PublicationSort,
   type PublicationTitleRecipe,
   type PublicationUpdateInput,
@@ -49,7 +53,7 @@ import {
 } from '../db/publication-id.js';
 import { listPublicationHoldingLayers } from './holding-layers.js';
 import { hasOwnership } from './attachment-service.js';
-import { parseFilterAst } from './filter-ast.js';
+import { parseFilterAst, parseHierarchySetting } from './filter-ast.js';
 import { diagnoseFilterAst, filterDiagnosticsError } from './filter-diagnostics.js';
 import { assertFilterDefinitionInProfile } from './filter-profile-validation.js';
 import { purgeOwnerAttachments } from './owner-cleanup.js';
@@ -96,6 +100,7 @@ interface PublicationRow {
   cover_url: string | null;
   assembly_date: string | null;
   title_recipe: string | null;
+  section_hierarchy: string | null;
   text_sources: string | null;
   extra_properties: string | null;
   numbering_from: number | null;
@@ -146,6 +151,23 @@ function parseRecipe(text: string | null): PublicationTitleRecipe | null {
 }
 
 /**
+ * Разобрать JSON настройки иерархии разделов; битое значение → `null`
+ * (структурные связи — безопасный дефолт колонки, схема значение не
+ * ограничивает; форма нормализуется {@link parseHierarchySetting} при записи).
+ */
+function parseSectionHierarchy(text: string | null): PublicationSectionHierarchy | null {
+  if (text === null || text === '') return null;
+  try {
+    const value = JSON.parse(text) as unknown;
+    return value !== null && typeof value === 'object'
+      ? (value as PublicationSectionHierarchy)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Проверить рецепт заголовков на записи (задача ef37b01e, требование 0095daad).
  * AST-форма проверяется целиком: строгая форма тела, видимость операндов/
  * операторов в профиле точки применения «публикации» и красная диагностика
@@ -160,8 +182,33 @@ function assertTitleRecipeWritable(ndb: NetworkDb, recipe: PublicationTitleRecip
   if (diag.errors.length > 0) throw filterDiagnosticsError(diag.errors);
 }
 
-/** Источник обложки, вычисляемый из пары полей. */
-function coverKindOf(row: PublicationRow): Publication['cover_kind'] {
+/**
+ * Проверить живые типы связей набора `section_hierarchy` при записи
+ * (требование e20746ec): удалённый тип связи — та же красная диагностика, что у
+ * отбора (`filter_entity_deleted`), без второй реализации правила. Форму
+ * набора уже нормализовал {@link parseHierarchySetting}; здесь — единый проход
+ * `diagnoseFilterAst` по синтетическому листу AST.
+ */
+function assertSectionHierarchyTypesAlive(
+  ndb: NetworkDb,
+  hierarchy: PublicationSectionHierarchy,
+): void {
+  if (hierarchy.mode !== 'link_types' || 'all' in hierarchy.link_types) return;
+  const leaf: FilterAstLeaf = {
+    entity: { kind: 'parents' },
+    operator: 'in_hierarchy',
+    mode: 'link_types',
+    link_types: hierarchy.link_types,
+  };
+  const ast: FilterAst = {
+    version: FILTER_AST_VERSION,
+    filter: { op: 'and', children: [leaf] },
+  };
+  const diag = diagnoseFilterAst(ndb, ast);
+  if (diag.errors.length > 0) throw filterDiagnosticsError(diag.errors);
+}
+
+/** Источник обложки, вычисляемый из пары полей. */function coverKindOf(row: PublicationRow): Publication['cover_kind'] {
   if (row.cover_attachment_id !== null) return 'attachment';
   if (row.cover_url !== null) return 'url';
   return 'none';
@@ -180,6 +227,7 @@ function rowToPublication(row: PublicationRow): Publication {
     cover_kind: coverKindOf(row),
     assembly_date: row.assembly_date,
     title_recipe: parseRecipe(row.title_recipe),
+    section_hierarchy: parseSectionHierarchy(row.section_hierarchy),
     text_sources: parseStringArray(row.text_sources),
     extra_properties: parseStringArray(row.extra_properties),
     numbering_from: row.numbering_from,
@@ -481,6 +529,7 @@ function resolvePublicationFields(
   cover_attachment_id: string | null;
   cover_url: string | null;
   title_recipe: string | null;
+  section_hierarchy: string | null;
   text_sources: string | null;
   extra_properties: string | null;
   numbering_from: number | null;
@@ -520,6 +569,16 @@ function resolvePublicationFields(
       input.title_recipe === null ? null : JSON.stringify(input.title_recipe);
   }
 
+  // Настройка иерархии разделов (0.17.2, задача dea01588): PATCH без поля её не
+  // трогает; `null` — структурные связи. Форму валидирует общая функция листа
+  // AST, живые типы — та же красная диагностика, что у отбора.
+  let sectionHierarchy = current?.section_hierarchy ?? null;
+  if (input.section_hierarchy !== undefined) {
+    const parsed = parseHierarchySetting(input.section_hierarchy, 'section_hierarchy');
+    if (parsed !== null) assertSectionHierarchyTypesAlive(ndb, parsed);
+    sectionHierarchy = parsed === null ? null : JSON.stringify(parsed);
+  }
+
   let textSources = parseStringArray(current?.text_sources ?? null);
   if (input.text_sources !== undefined) {
     textSources = normalizePropertyIds(ndb, input.text_sources, 'text_sources');
@@ -546,6 +605,7 @@ function resolvePublicationFields(
     cover_attachment_id: coverAttachmentId,
     cover_url: coverUrl,
     title_recipe: titleRecipe,
+    section_hierarchy: sectionHierarchy,
     text_sources: JSON.stringify(textSources),
     extra_properties: JSON.stringify(extraProperties),
     numbering_from: numberingFrom,
@@ -579,10 +639,11 @@ export function createPublication(
     ndb
       .prepare(
         `INSERT INTO publications (id, layer_id, title, subtitle, summary_md, authorship,
-                                   cover_attachment_id, cover_url, title_recipe, text_sources,
-                                   extra_properties, numbering_from, numbering_to, accepted_ids,
-                                   active, version, created_at, created_by, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`,
+                                   cover_attachment_id, cover_url, title_recipe, section_hierarchy,
+                                   text_sources, extra_properties, numbering_from, numbering_to,
+                                   accepted_ids, active, version, created_at, created_by,
+                                   updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -594,6 +655,7 @@ export function createPublication(
         fields.cover_attachment_id,
         fields.cover_url,
         fields.title_recipe,
+        fields.section_hierarchy,
         fields.text_sources,
         fields.extra_properties,
         fields.numbering_from,
@@ -631,9 +693,9 @@ export function updatePublication(
       .prepare(
         `UPDATE publications
             SET title = ?, subtitle = ?, summary_md = ?, authorship = ?,
-                cover_attachment_id = ?, cover_url = ?, title_recipe = ?, text_sources = ?,
-                extra_properties = ?, numbering_from = ?, numbering_to = ?, active = ?,
-                version = version + 1, updated_at = ?, updated_by = ?
+                cover_attachment_id = ?, cover_url = ?, title_recipe = ?, section_hierarchy = ?,
+                text_sources = ?, extra_properties = ?, numbering_from = ?, numbering_to = ?,
+                active = ?, version = version + 1, updated_at = ?, updated_by = ?
           WHERE id = ? AND layer_id = ?`,
       )
       .run(
@@ -644,6 +706,7 @@ export function updatePublication(
         fields.cover_attachment_id,
         fields.cover_url,
         fields.title_recipe,
+        fields.section_hierarchy,
         fields.text_sources,
         fields.extra_properties,
         fields.numbering_from,

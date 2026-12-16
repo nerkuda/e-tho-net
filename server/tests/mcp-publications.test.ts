@@ -124,8 +124,18 @@ describe('MCP-публикации (etn.ops): сквозной сценарий'
           title_recipe: { type_ids: [type.id], sort: 'alpha', order: 'asc' },
           numbering_from: 1,
           numbering_to: 6,
-        })) as { id: string; cover_kind: string; version: number; layer: { id: string } };
+          // Третий режим иерархии разделов проходит MCP без потерь (0.17.2,
+          // задача dea01588; DoD «пути записи»).
+          section_hierarchy: { mode: 'link_types', link_types: { all: true } },
+        })) as {
+          id: string;
+          cover_kind: string;
+          version: number;
+          section_hierarchy: unknown;
+          layer: { id: string };
+        };
         assert.equal(created.cover_kind, 'none');
+        assert.deepEqual(created.section_hierarchy, { mode: 'link_types', link_types: { all: true } });
         assert.ok(created.layer.id, 'мутация несёт эхо слоя');
         const pubId = created.id;
 
@@ -148,9 +158,15 @@ describe('MCP-публикации (etn.ops): сквозной сценарий'
             updated_by: string;
             updated_at: string;
             assembly_date: string | null;
+            section_hierarchy: unknown;
           };
         };
         assert.equal(card.data.title, 'Документ');
+        assert.deepEqual(
+          card.data.section_hierarchy,
+          { mode: 'link_types', link_types: { all: true } },
+          'карточка отдаёт настройку иерархии',
+        );
         // Полная карточка (паритет REST GET /publications/{id}): метаданные —
         // автор/дата создания, последний редактор/дата изменения, дата сборки.
         assert.equal(card.data.cover_kind, 'none');
@@ -169,6 +185,14 @@ describe('MCP-публикации (etn.ops): сквозной сценарий'
         })) as { subtitle: string; authorship: string };
         assert.equal(patched.subtitle, 'Новый подзаголовок');
         assert.equal(patched.authorship, 'Автор');
+        // Кривая форма отвергается и через MCP (валидация общая с листом AST).
+        const badHierarchy = await callOp(handle.client, 'publications.update', {
+          network_id: ctx.networkId,
+          publication_id: pubId,
+          section_hierarchy: { mode: 'link_types', link_types: {} },
+        });
+        assert.equal(badHierarchy.isError, true);
+        assert.match(toolText(badHierarchy), /ETN error \[VALIDATION_ERROR\]/);
 
         // --- сборка --------------------------------------------------------
         const assembly = (await call(handle.client, 'publications.assembly', {
@@ -176,12 +200,17 @@ describe('MCP-публикации (etn.ops): сквозной сценарий'
           publication_id: pubId,
         })) as {
           data: {
-            publication: { title: string };
+            publication: { title: string; section_hierarchy: unknown };
             sections: Array<{ thought_id: string; node_key: string; children: unknown[] }>;
             meta: { page: number; total_roots: number; has_more: boolean };
           };
         };
         assert.equal(assembly.data.publication.title, 'Документ');
+        assert.deepEqual(
+          assembly.data.publication.section_hierarchy,
+          { mode: 'link_types', link_types: { all: true } },
+          'сборка отдаёт настройку иерархии в DTO',
+        );
         assert.equal(assembly.data.meta.total_roots, 1);
         assert.equal(assembly.data.sections[0]?.thought_id, a);
         assert.equal(assembly.data.sections[0]?.children.length, 1, 'B — вложенный раздел A');

@@ -1631,6 +1631,13 @@ function upsertPublication(
   actorUserId: string,
 ): 'created' | 'updated' {
   const titleRecipe = p.title_recipe === null ? null : JSON.stringify(p.title_recipe);
+  // Настройка иерархии разделов (0.17.2, задача dea01588): манифест прежних
+  // версий поля не несёт — это NULL (структурные связи), версия формата не
+  // поднимается.
+  const sectionHierarchy =
+    p.section_hierarchy === null || p.section_hierarchy === undefined
+      ? null
+      : JSON.stringify(p.section_hierarchy);
   const textSources = JSON.stringify(p.text_sources ?? []);
   const extraProperties = JSON.stringify(p.extra_properties ?? []);
   const existing = ndb.prepare('SELECT 1 FROM publications_v WHERE id = ? LIMIT 1').get(p.id);
@@ -1641,7 +1648,8 @@ function upsertPublication(
         `UPDATE publications SET
            title = ?, subtitle = ?, summary_md = ?, authorship = ?,
            cover_attachment_id = ?, cover_url = ?, assembly_date = ?, title_recipe = ?,
-           text_sources = ?, extra_properties = ?, numbering_from = ?, numbering_to = ?,
+           section_hierarchy = ?, text_sources = ?, extra_properties = ?,
+           numbering_from = ?, numbering_to = ?,
            active = ?, marked_for_deletion = ?, marked_for_deletion_at = ?,
            marked_for_deletion_by = ?, version = ?, updated_at = ?, updated_by = ?
          WHERE id = ?`,
@@ -1655,6 +1663,7 @@ function upsertPublication(
         p.cover_url,
         p.assembly_date,
         titleRecipe,
+        sectionHierarchy,
         textSources,
         extraProperties,
         p.numbering_from,
@@ -1675,11 +1684,11 @@ function upsertPublication(
     .prepare(
       `INSERT INTO publications (
          id, title, subtitle, summary_md, authorship, cover_attachment_id, cover_url,
-         assembly_date, title_recipe, text_sources, extra_properties,
+         assembly_date, title_recipe, section_hierarchy, text_sources, extra_properties,
          numbering_from, numbering_to, active, marked_for_deletion,
          marked_for_deletion_at, marked_for_deletion_by, version,
          created_at, created_by, updated_at, updated_by
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       p.id,
@@ -1691,6 +1700,7 @@ function upsertPublication(
       p.cover_url,
       p.assembly_date,
       titleRecipe,
+      sectionHierarchy,
       textSources,
       extraProperties,
       p.numbering_from,

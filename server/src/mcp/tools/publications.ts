@@ -32,6 +32,7 @@ import {
   type PublicationActiveFilter,
   type PublicationCreateInput,
   type PublicationOrderItem,
+  type PublicationSectionHierarchy,
   type PublicationSort,
   type PublicationTitleRecipe,
   type PublicationUpdateInput,
@@ -145,6 +146,7 @@ function toCreateInput(args: {
   cover_attachment_id?: string | null;
   cover_url?: string | null;
   title_recipe?: Record<string, unknown> | null;
+  section_hierarchy?: Record<string, unknown> | null;
   text_sources?: string[];
   extra_properties?: string[];
   numbering_from?: number | null;
@@ -158,6 +160,7 @@ function toCreateInput(args: {
     cover_attachment_id: args.cover_attachment_id ?? null,
     cover_url: args.cover_url ?? null,
     title_recipe: (args.title_recipe ?? null) as PublicationTitleRecipe | null,
+    section_hierarchy: (args.section_hierarchy ?? null) as PublicationSectionHierarchy | null,
     ...(args.text_sources !== undefined ? { text_sources: args.text_sources } : {}),
     ...(args.extra_properties !== undefined ? { extra_properties: args.extra_properties } : {}),
     numbering_from: args.numbering_from ?? null,
@@ -174,6 +177,7 @@ function toUpdateInput(args: {
   cover_attachment_id?: string | null;
   cover_url?: string | null;
   title_recipe?: Record<string, unknown> | null;
+  section_hierarchy?: Record<string, unknown> | null;
   text_sources?: string[];
   extra_properties?: string[];
   numbering_from?: number | null;
@@ -190,6 +194,8 @@ function toUpdateInput(args: {
   if (args.cover_url !== undefined) changes.cover_url = args.cover_url;
   if (args.title_recipe !== undefined)
     changes.title_recipe = args.title_recipe as PublicationTitleRecipe | null;
+  if (args.section_hierarchy !== undefined)
+    changes.section_hierarchy = args.section_hierarchy as PublicationSectionHierarchy | null;
   if (args.text_sources !== undefined) changes.text_sources = args.text_sources;
   if (args.extra_properties !== undefined) changes.extra_properties = args.extra_properties;
   if (args.numbering_from !== undefined) changes.numbering_from = args.numbering_from;

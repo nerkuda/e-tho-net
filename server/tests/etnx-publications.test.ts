@@ -33,6 +33,7 @@ import {
   addShelfItem,
   createPublication,
   createShelf,
+  getPublication,
   setPublicationOrder,
   trashShelf,
   updatePublication,
@@ -135,6 +136,9 @@ describe(
             extra_properties: [],
             numbering_from: 1,
             numbering_to: 3,
+            // Настройка иерархии разделов едет в секции publications
+            // (0.17.2, задача dea01588; DoD «.etnx»).
+            section_hierarchy: { mode: 'link_types', link_types: { all: true } },
           },
           src.adminId,
         );
@@ -154,6 +158,11 @@ describe(
         const manifestA = await readManifestFromBuffer(readFileSync(outA), logger);
         assert.equal(manifestA.version, '1.2', 'версия формата — 1.2');
         assert.equal(manifestA.publications.length, 1);
+        assert.deepEqual(
+          manifestA.publications[0]!.section_hierarchy,
+          { mode: 'link_types', link_types: { all: true } },
+          'настройка иерархии уехала в манифест',
+        );
         assert.equal(manifestA.publication_order.length, 1);
         assert.equal(manifestA.publication_exclusions.length, 1);
         assert.equal(manifestA.shelves.length, 2, 'дефолтная «Полка» + своя полка');
@@ -172,6 +181,11 @@ describe(
           logger,
         );
         assert.equal(result.publications_created, 1, 'публикация создана');
+        assert.deepEqual(
+          getPublication(dst.ndb, publication.id)?.section_hierarchy,
+          { mode: 'link_types', link_types: { all: true } },
+          'настройка иерархии импортирована',
+        );
         assert.equal(result.shelves_created, 1, 'полка создана');
         const remappedThoughtId = result.thoughtIdRemap.get(thoughtId);
         assert.ok(remappedThoughtId !== undefined, 'мысль импортирована (remap есть)');
@@ -228,6 +242,67 @@ describe(
       } finally {
         if (outA !== '') rmSync(outA, { force: true });
         if (outB !== '') rmSync(outB, { force: true });
+        await closeRestContext(src);
+        await closeRestContext(dst);
+      }
+    });
+
+    it('настройка иерархии: манифест без поля читается как NULL, повторный импорт обновляет', async () => {
+      const src = await buildRestContext();
+      const dst = await buildRestContext();
+      let outA = '';
+      let outB = '';
+      let outOld = '';
+      try {
+        const publication = createPublication(
+          src.ndb,
+          { title: 'Иерархия .etnx', title_recipe: { keywords: 'Иерархия .etnx', sort: 'alpha', order: 'asc' } },
+          src.adminId,
+        );
+        outA = await exportArchive(src, []);
+        const manifestA = await readManifestFromBuffer(readFileSync(outA), logger);
+        assert.equal(
+          (manifestA.publications[0] as { section_hierarchy?: unknown }).section_hierarchy,
+          null,
+          'NULL-настройка едет в манифест как null',
+        );
+
+        // Манифест прежнего сервера: поля нет вовсе — импорт читает как NULL
+        // и не поднимает версию формата (DoD «.etnx»).
+        const oldManifest = JSON.parse(JSON.stringify(manifestA)) as {
+          publications: Array<Record<string, unknown>>;
+        };
+        delete oldManifest.publications[0]!.section_hierarchy;
+        outOld = path.join(tmpdir(), `etnx-pub-no-hierarchy-${randomUUID()}.zip`);
+        await writeArchive(oldManifest, outOld);
+        const first = await importFromEtnx(
+          dst.ndb,
+          readFileSync(outOld),
+          { actorUserId: dst.adminId, parentThoughtId: dst.homeId },
+          logger,
+        );
+        assert.equal(first.publications_created, 1);
+        assert.equal(getPublication(dst.ndb, publication.id)?.section_hierarchy, null, 'нет поля — NULL');
+
+        // Ветка обновления `upsertPublication`: повторный импорт переносит
+        // настройку в существующую публикацию (DoD «.etnx, ветка обновления»).
+        updatePublication(src.ndb, publication.id, { section_hierarchy: { mode: 'all_links' } }, src.adminId);
+        outB = await exportArchive(src, []);
+        await importFromEtnx(
+          dst.ndb,
+          readFileSync(outB),
+          { actorUserId: dst.adminId, parentThoughtId: dst.homeId },
+          logger,
+        );
+        assert.deepEqual(
+          getPublication(dst.ndb, publication.id)?.section_hierarchy,
+          { mode: 'all_links' },
+          'повторный импорт обновил настройку',
+        );
+      } finally {
+        if (outA !== '') rmSync(outA, { force: true });
+        if (outB !== '') rmSync(outB, { force: true });
+        if (outOld !== '') rmSync(outOld, { force: true });
         await closeRestContext(src);
         await closeRestContext(dst);
       }

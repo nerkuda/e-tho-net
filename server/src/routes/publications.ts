@@ -46,6 +46,7 @@ import {
   type PublicationActiveFilter,
   type PublicationCreateInput,
   type PublicationOrderItem,
+  type PublicationSectionHierarchy,
   type PublicationSort,
   type PublicationTitleRecipe,
   type PublicationUpdateInput,
@@ -196,6 +197,7 @@ export function createPublicationsRoutes(deps: RouteDeps): FastifyPluginAsync {
           cover_attachment_id: input.cover_attachment_id ?? null,
           cover_url: input.cover_url ?? null,
           title_recipe: (input.title_recipe ?? null) as PublicationTitleRecipe | null,
+          section_hierarchy: (input.section_hierarchy ?? null) as PublicationSectionHierarchy | null,
           ...(input.text_sources !== undefined ? { text_sources: input.text_sources } : {}),
           ...(input.extra_properties !== undefined
             ? { extra_properties: input.extra_properties }
@@ -289,6 +291,8 @@ export function createPublicationsRoutes(deps: RouteDeps): FastifyPluginAsync {
         if (input.cover_url !== undefined) changes.cover_url = input.cover_url;
         if (input.title_recipe !== undefined)
           changes.title_recipe = input.title_recipe as PublicationTitleRecipe | null;
+        if (input.section_hierarchy !== undefined)
+          changes.section_hierarchy = input.section_hierarchy as PublicationSectionHierarchy | null;
         if (input.text_sources !== undefined) changes.text_sources = input.text_sources;
         if (input.extra_properties !== undefined)
           changes.extra_properties = input.extra_properties;

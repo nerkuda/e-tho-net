@@ -6108,6 +6108,14 @@ export type WriteTaskResponse = WriteTaskOk | WriteTaskFail;
  */
 const PublicationTitleRecipe = z.record(z.string(), z.unknown()).nullable().optional();
 
+/**
+ * Настройка иерархии разделов публикации (0.17.2, задача dea01588) — как
+ * рецепт: контракт проверяет только «объект или null», а форму и живые типы
+ * валидирует домен единой функцией (`parseHierarchySetting`,
+ * `parseHierarchyLinkTypes`; ADR 421dc47d п.2).
+ */
+const PublicationSectionHierarchy = z.record(z.string(), z.unknown()).nullable().optional();
+
 /** Резюме публикации (markdown без заголовков — проверяется refine). */
 const PublicationSummary = z.string().nullable().optional();
 
@@ -6120,6 +6128,7 @@ const PublicationBodyShape = {
   cover_attachment_id: z.string().min(1).nullable().optional(),
   cover_url: z.string().min(1).nullable().optional(),
   title_recipe: PublicationTitleRecipe,
+  section_hierarchy: PublicationSectionHierarchy,
   text_sources: z.array(z.string().min(1)).optional(),
   extra_properties: z.array(z.string().min(1)).optional(),
   numbering_from: z.number().int().nullable().optional(),
@@ -6263,6 +6272,7 @@ const publicationRestMap = {
   cover_attachment_id: { from: { kind: 'body' } },
   cover_url: { from: { kind: 'body' } },
   title_recipe: { from: { kind: 'body' } },
+  section_hierarchy: { from: { kind: 'body' } },
   text_sources: { from: { kind: 'body' } },
   extra_properties: { from: { kind: 'body' } },
   numbering_from: { from: { kind: 'body' } },
@@ -6281,6 +6291,7 @@ export const RestPublicationCreate = defineContract(
     cover_attachment_id: z.string().min(1).nullable().optional(),
     cover_url: z.string().min(1).nullable().optional(),
     title_recipe: z.record(z.string(), z.unknown()).nullable().optional(),
+    section_hierarchy: z.record(z.string(), z.unknown()).nullable().optional(),
     text_sources: z.array(z.string().min(1)).optional(),
     extra_properties: z.array(z.string().min(1)).optional(),
     numbering_from: z.number().int().nullable().optional(),
@@ -6355,6 +6366,7 @@ export const RestPublicationUpdate = defineContract(
     cover_attachment_id: z.string().min(1).nullable().optional(),
     cover_url: z.string().min(1).nullable().optional(),
     title_recipe: z.record(z.string(), z.unknown()).nullable().optional(),
+    section_hierarchy: z.record(z.string(), z.unknown()).nullable().optional(),
     text_sources: z.array(z.string().min(1)).optional(),
     extra_properties: z.array(z.string().min(1)).optional(),
     numbering_from: z.number().int().nullable().optional(),

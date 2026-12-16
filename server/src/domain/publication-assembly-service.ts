@@ -45,6 +45,8 @@
 import {
   EtnError,
   PUBLICATION_EMPTY_RECIPE_WARNING,
+  PUBLICATION_SECTION_HIERARCHY_EMPTY_WARNING,
+  PUBLICATION_SECTION_HIERARCHY_TYPE_MISSING_WARNING,
   type PropertyConfig,
   type Publication,
   type PublicationAssembly,
@@ -58,6 +60,7 @@ import {
   type PublicationListQuery,
   type PublicationOrderItem,
   type PublicationSectionFlags,
+  type PublicationSectionHierarchy,
   type PublicationUsageItem,
   type PublicationUsageResult,
 } from '@etn/shared';
@@ -73,6 +76,8 @@ import {
 import type { NetworkDb } from '../db/network-db.js';
 import { selectRecipeIds } from './publication-recipe.js';
 import type { AstTokenContext } from './query-service.js';
+import { hierarchyEdgeFilterClause, type HierarchyEdgeFilter } from './graph-traversal.js';
+import { expandTypeIdsToSubtree, listTypeNodes } from './type-hierarchy.js';
 import {
   isStructuralLinkProperty,
   linkPropertyDirection,
@@ -290,7 +295,7 @@ function getPropertyRow(ndb: NetworkDb, id: string): PropertyRow | null {
 }
 
 /**
- * Входящие нетипизированные рёбра (структурные родители) мысли.
+ * Входящие рёбра-родители мысли по фильтру иерархии разделов.
  *
  * **Почему локальный SQL, а не `traverse` из graph-traversal.** Восходящему
  * поиску «ближайшего отобранного предка» нужны три вещи, которых обходчик не
@@ -302,20 +307,68 @@ function getPropertyRow(ndb: NetworkDb, id: string): PropertyRow | null {
  * Гарантия этой выборки: рёбра отдаются в сетевом порядке `position ASC, id ASC`
  * и несут свой `edge_id` — вызывающий строит на них детерминированный обход.
  * Фильтры активности и корзины совпадают с обходчиком (`active=1`,
- * `marked_for_deletion=0`).
+ * `marked_for_deletion=0`); какие ТИПЫ рёбер участвуют, решает предикат
+ * `hierarchyEdgeFilterClause` — единая точка перевода настройки в SQL
+ * (0.17.2, задача dea01588; ADR 421dc47d п.3).
  */
-function untypedParents(ndb: NetworkDb, thoughtId: string): StructuralEdge[] {
+function hierarchyParents(
+  ndb: NetworkDb,
+  thoughtId: string,
+  filter: HierarchyEdgeFilter | null,
+): StructuralEdge[] {
+  const clause = hierarchyEdgeFilterClause(filter, 'l');
   return (
     ndb
       .prepare(
         `SELECT l.id AS edge_id, l.source_id AS other_id, l.position AS position
            FROM links_v l
-          WHERE l.target_id = ? AND l.type_id IS NULL
-            AND l.active = 1 AND l.marked_for_deletion = 0
+          WHERE l.target_id = ? AND l.active = 1 AND l.marked_for_deletion = 0
+            AND ${clause.sql}
           ORDER BY l.position ASC, l.id ASC`,
       )
-      .all(thoughtId) as Array<{ edge_id: string; other_id: string; position: number }>
+      .all(thoughtId, ...clause.params) as Array<{
+      edge_id: string;
+      other_id: string;
+      position: number;
+    }>
   ).map((r) => ({ edgeId: r.edge_id, otherId: r.other_id, position: r.position }));
+}
+
+/** Фильтр рёбер по умолчанию/`null`-настройке — нетипизированные (структурные) связи. */
+const STRUCTURAL_EDGE_FILTER: HierarchyEdgeFilter = { type_ids: [], include_untyped: true };
+
+/**
+ * Разрешить настройку `section_hierarchy` в исполнимый фильтр рёбер на момент
+ * сборки (0.17.2, задача dea01588; требование e20746ec, ADR 82f99976):
+ *
+ *   * `null`/`structural` — только нетипизированные рёбра (прежнее поведение);
+ *   * `all_links`/`{ all: true }` — любые живые рёбра (`null` — без предиката);
+ *   * `link_types` — набор типов; удалённые типы ПРОПУСКАЮТСЯ с предупреждением
+ *     `section_hierarchy_type_missing: <ids>`, живые раскрываются подтипами;
+ *     пустой эффективный набор даёт предупреждение `section_hierarchy_empty` и
+ *     фильтр «ни одного ребра» — дерево без родительских связей, без молчаливой
+ *     подмены на структурные.
+ */
+function resolveSectionHierarchyFilter(
+  ndb: NetworkDb,
+  hierarchy: PublicationSectionHierarchy | null,
+  warnings: string[],
+): HierarchyEdgeFilter | null {
+  if (hierarchy === null || hierarchy.mode === 'structural') return STRUCTURAL_EDGE_FILTER;
+  if (hierarchy.mode === 'all_links') return null;
+  const spec = hierarchy.link_types;
+  if ('all' in spec) return null;
+  const known = new Set(listTypeNodes(ndb, 'link_types').map((node) => node.id));
+  const missing = spec.type_ids.filter((id) => !known.has(id));
+  if (missing.length > 0) {
+    warnings.push(`${PUBLICATION_SECTION_HIERARCHY_TYPE_MISSING_WARNING}: ${missing.join(', ')}`);
+  }
+  const alive = spec.type_ids.filter((id) => known.has(id));
+  const typeIds = expandTypeIdsToSubtree(ndb, 'link_types', alive);
+  if (typeIds.length === 0 && spec.include_untyped !== true) {
+    warnings.push(PUBLICATION_SECTION_HIERARCHY_EMPTY_WARNING);
+  }
+  return { type_ids: typeIds, include_untyped: spec.include_untyped === true };
 }
 
 /**
@@ -443,13 +496,14 @@ export function buildSectionTree(
   ndb: NetworkDb,
   selectedIds: readonly string[],
   localOrder: Map<string, number>,
+  edgeFilter: HierarchyEdgeFilter | null = STRUCTURAL_EDGE_FILTER,
 ): { tree: PublicationContentNode[]; shownIds: Set<string> } {
   const selected = new Set(selectedIds);
   const parentsCache = new Map<string, StructuralEdge[]>();
   const parentsOf = (id: string): StructuralEdge[] => {
     let value = parentsCache.get(id);
     if (value === undefined) {
-      value = untypedParents(ndb, id);
+      value = hierarchyParents(ndb, id, edgeFilter);
       parentsCache.set(id, value);
     }
     return value;
@@ -698,7 +752,16 @@ function buildDocument(
   const localOrder = new Map(
     listPublicationOrder(ndb, pub.id).map((item) => [item.node_key, item.position] as const),
   );
-  const { tree, shownIds } = buildSectionTree(ndb, structSelected, localOrder);
+  // Источник родительских рёбер — настройка документа (0.17.2, dea01588):
+  // NULL — прежние структурные связи, иначе режим/набор типов. Предупреждения о
+  // неразрешимых типах уходят в общий `warnings[]` сборки (требование e20746ec).
+  const sectionHierarchyFilter = resolveSectionHierarchyFilter(ndb, pub.section_hierarchy, warnings);
+  const { tree, shownIds } = buildSectionTree(
+    ndb,
+    structSelected,
+    localOrder,
+    sectionHierarchyFilter,
+  );
 
   const contentNodes = flattenTree(tree).filter((n) => n.repeatOf === null);
   const contentIds = new Set(contentNodes.map((n) => n.thoughtId));
@@ -1140,6 +1203,7 @@ export function assemblePublication(
       assembly_date: pub.assembly_date,
       summary_html: summaryHtml,
       cover: coverFor(pub),
+      section_hierarchy: pub.section_hierarchy,
       new_candidates: doc.candidateIds.length,
     },
     sections,
@@ -1318,7 +1382,16 @@ export function acceptPublicationCandidate(
     }
 
     const current = getPublicationAcceptedIds(ndb, publicationId);
-    const nodeKey = untypedParents(ndb, thoughtId)[0]?.edgeId ?? thoughtId;
+    // Ключ узла — по ТЕКУЩЕЙ настройке иерархии тем же правилом, что
+    // `placementKeyOf` сборки (требование 8accd3c4, DoD задачи dea01588):
+    // «Расставить» и дерево дают один и тот же ключ. Предупреждения о
+    // неразрешимых типах тут не нужны — сборка сообщит их сама.
+    const nodeKey =
+      hierarchyParents(
+        ndb,
+        thoughtId,
+        resolveSectionHierarchyFilter(ndb, pub.section_hierarchy, []),
+      )[0]?.edgeId ?? thoughtId;
 
     // Идемпотентность (спека f9a20c3f): повторный accept уже принятой мысли —
     // no-op, позиция в локальном порядке не дрейфует.
