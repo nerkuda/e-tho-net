@@ -1358,9 +1358,21 @@ function shelfWithItems(ndb: NetworkDb, row: ShelfRow): Shelf {
       )
       .all(row.id) as ShelfItem[]
   ).map((i) => ({ ...i }));
+  // Публичная форма — ровно `Shelf`: `SELECT *` по `shelves_v` отдаёт ещё
+  // служебные колонки (`pk`, `rowid`, `layer_id`, `base_version`, `title_key`),
+  // которых в публичном типе нет; спред строки выносил их в MCP и REST.
   return {
-    ...row,
+    id: row.id,
+    title: row.title,
+    position: row.position,
+    version: row.version,
     marked_for_deletion: row.marked_for_deletion === 1,
+    marked_for_deletion_at: row.marked_for_deletion_at,
+    marked_for_deletion_by: row.marked_for_deletion_by,
+    created_at: row.created_at,
+    created_by: row.created_by,
+    updated_at: row.updated_at,
+    updated_by: row.updated_by,
     items,
   };
 }

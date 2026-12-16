@@ -788,6 +788,105 @@ describe('MCP-публикации (etn.ops): сквозной сценарий'
     }
   });
 
+  it('полки: MCP и REST отдают одну форму записи — без служебных полей (0.17.2, аудит)', async () => {
+    const rest = await buildRestContext();
+    const mcp = await buildMcpContext({
+      dataDir: rest.dataDir,
+      networkId: rest.networkId,
+      systemDb: rest.sys,
+    });
+    try {
+      const handle = await connectMcpClient(mcp, rest.adminKey);
+      try {
+        // Публичная форма — ровно поля `Shelf` (`shared/src/types/publication.ts`).
+        // `shelves_v` дополнительно отдаёт pk/rowid/layer_id/base_version/title_key;
+        // в ответах MCP и REST их быть не должно.
+        const shelfKeys = [
+          'created_at',
+          'created_by',
+          'id',
+          'items',
+          'marked_for_deletion',
+          'marked_for_deletion_at',
+          'marked_for_deletion_by',
+          'position',
+          'title',
+          'updated_at',
+          'updated_by',
+          'version',
+        ];
+        const keysOf = (row: Record<string, unknown>): string[] => Object.keys(row).sort();
+
+        const created = await rest.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${rest.networkId}/shelves`,
+          headers: authHeaders(rest),
+          payload: { title: 'Проекция' },
+        });
+        assert.equal(created.statusCode, 201);
+        const shelfId = (created.json() as { data: { id: string } }).data.id;
+        const pub = await rest.app.inject({
+          method: 'POST',
+          url: `/api/v1/networks/${rest.networkId}/publications`,
+          headers: authHeaders(rest),
+          payload: { title: 'Документ' },
+        });
+        assert.equal(pub.statusCode, 201);
+        const publicationId = (pub.json() as { data: { id: string } }).data.id;
+
+        const restList = await rest.app.inject({
+          method: 'GET',
+          url: `/api/v1/networks/${rest.networkId}/shelves`,
+          headers: authHeaders(rest),
+        });
+        assert.equal(restList.statusCode, 200);
+        const restShelf = (restList.json() as { data: Array<Record<string, unknown>> }).data.find(
+          (s) => s.id === shelfId,
+        );
+        assert.ok(restShelf, 'REST: созданная полка в списке');
+        assert.deepEqual(keysOf(restShelf), shelfKeys, 'REST list: ровно публичный тип Shelf');
+
+        const mcpList = (await call(handle.client, 'shelves.list', {
+          network_id: rest.networkId,
+        })) as { data: Array<Record<string, unknown>> };
+        const mcpShelf = mcpList.data.find((s) => s.id === shelfId);
+        assert.ok(mcpShelf, 'MCP: созданная полка в списке');
+        assert.deepEqual(keysOf(mcpShelf), shelfKeys, 'MCP list: ровно публичный тип Shelf');
+        assert.deepEqual(mcpShelf, restShelf, 'MCP и REST дают одну форму записи полки');
+
+        // Эхо записи в MCP: та же форма полки плюс `request_id` и `layer`
+        // (эхо слоя обязательно для каждого ответа на запись, 13-layers §7.1).
+        const echoKeys = [...shelfKeys, 'request_id', 'layer'].sort();
+        const assigned = (await call(handle.client, 'shelves.assign', {
+          network_id: rest.networkId,
+          shelf_id: shelfId,
+          publication_id: publicationId,
+        })) as Record<string, unknown>;
+        assert.deepEqual(keysOf(assigned), echoKeys, 'shelves.assign: без служебных полей');
+        assert.deepEqual(
+          keysOf((assigned.items as Array<Record<string, unknown>>)[0]!),
+          ['position', 'publication_id', 'shelf_id'],
+          'состав полки: без служебных полей',
+        );
+        const updated = (await call(handle.client, 'shelves.update', {
+          network_id: rest.networkId,
+          shelf_id: shelfId,
+          title: 'Проекция v2',
+        })) as Record<string, unknown>;
+        assert.deepEqual(keysOf(updated), echoKeys, 'shelves.update: без служебных полей');
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(mcp, {
+        dataDir: rest.dataDir,
+        networkId: rest.networkId,
+        systemDb: rest.sys,
+      });
+      await closeRestContext(rest);
+    }
+  });
+
   it('публикация живёт в слое: правка в рабочем слое и эхо слоя', async () => {
     const ctx = await buildMcpContext();
     try {
