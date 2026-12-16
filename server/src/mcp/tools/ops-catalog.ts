@@ -1142,8 +1142,19 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     params: [
       { name: 'network_id', desc: 'absent — creation; present — edit' },
       { name: 'display_name', desc: 'name (required on creation)' },
-      { name: 'description', desc: 'description' },
-      { name: 'when_to_use', desc: 'when to use the network' },
+      {
+        name: 'description',
+        desc:
+          'description — at most 600 Unicode code points on create and on a changed value of an ' +
+          'update; longer → `VALIDATION_ERROR` with `details: { field, value }`',
+      },
+      {
+        name: 'when_to_use',
+        desc:
+          'when to use the network — at most 600 Unicode code points, the same limit and error as ' +
+          '`description`; on creation the field is rejected (`VALIDATION_ERROR`, ' +
+          '`details.field = when_to_use`): create the network first and set the field with an update',
+      },
       { name: 'conventions', desc: 'network rules' },
       { name: 'examples', desc: 'examples' },
       { name: 'type_roles', desc: 'type role map (`null` removes the role)' },
@@ -1158,7 +1169,10 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     effects:
       'creates/patches the network; event `network.updated` on the changed fields (`home_thought_id` — only when the HOME thought changed).',
     errors:
-      '`VALIDATION_ERROR` (unknown roles/types, unusable `home_thought_id`), `FORBIDDEN`, `NOT_FOUND`.',
+      '`VALIDATION_ERROR` — `description`/`when_to_use` longer than 600 Unicode code points ' +
+      '(`details: { field, value }`), `when_to_use` on creation (`details.field = when_to_use`; ' +
+      'set the field with an update), unknown roles/types, unusable `home_thought_id`; ' +
+      '`FORBIDDEN`, `NOT_FOUND`.',
     paramsContract: NetworksWrite,
   },
   {

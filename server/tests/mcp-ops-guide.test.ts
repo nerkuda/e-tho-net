@@ -206,6 +206,36 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         }
         assert.match(activityText, /occurred_at_ms DESC/, 'тема обязана называть сортировку журнала');
 
+        // Задача ad53779e: тема networks.write предупреждает заранее — предел
+        // 600 знаков Unicode у самоописания сети и отклонение `when_to_use` при
+        // создании (раньше агент узнавал о них только из текста ошибки).
+        const networksWriteTopic = await handle.client.callTool({
+          name: 'etn.guide',
+          arguments: { topic: 'networks.write' },
+        });
+        assert.equal(networksWriteTopic.isError, undefined, toolText(networksWriteTopic));
+        const networksWriteText = toolText(networksWriteTopic);
+        assert.match(
+          networksWriteText,
+          /at most 600 Unicode code points/,
+          'тема networks.write не сообщает предел 600 знаков Unicode',
+        );
+        assert.match(
+          networksWriteText,
+          /details: \{ field, value \}/,
+          'тема networks.write не сообщает форму details нарушения предела',
+        );
+        assert.match(
+          networksWriteText,
+          /on creation the field is rejected/,
+          'тема networks.write не сообщает, что when_to_use отклоняется при создании',
+        );
+        assert.match(
+          networksWriteText,
+          /details\.field = when_to_use/,
+          'тема networks.write не называет details.field отклонённого when_to_use',
+        );
+
         const bad = await handle.client.callTool({
           name: 'etn.guide',
           arguments: { topic: 'no.such.action' },
