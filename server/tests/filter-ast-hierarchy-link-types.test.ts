@@ -488,6 +488,25 @@ describe(
       }
     });
 
+    it('обход: прямой вызов с набором без type_ids — без TypeError (60021b4f)', () => {
+      const ndb = createInMemoryNetworkDb();
+      try {
+        const root = seedThought(ndb, 'root');
+        // Продуктовые входы парсят AST и всегда несут `type_ids`; прямой вызов
+        // исполнения форму не гарантирует — страховка `type_ids ?? []` в
+        // resolveHierarchyEdgeFilter обязана дать пустой фильтр рёбер, а не
+        // TypeError в expandTypeIdsToSubtree.
+        assert.doesNotThrow(() =>
+          runAst(
+            ndb,
+            ast(leaf({ kind: 'parents' }, 'in_hierarchy', [root], { include_untyped: true })),
+          ),
+        );
+      } finally {
+        ndb.close();
+      }
+    });
+
     it('поиск: AST-сужение по набору типов связей', () => {
       const f = buildFixture();
       try {

@@ -217,10 +217,12 @@ export function resolveHierarchyEdgeFilter(
   if (mode === 'all_links') return null;
   if (mode === 'link_types') {
     const spec = leaf.link_types;
-    // Форму гарантирует parseFilterAst; защита от прямого вызова исполнения.
+    // Форму гарантирует parseFilterAst; страховка `type_ids ?? []` держит
+    // прямой вызов исполнения с ненормализованным AST (замечание 60021b4f:
+    // `{include_untyped:true}` без `type_ids` падал в expandTypeIdsToSubtree).
     if (spec === undefined || isAllLinkTypes(spec)) return null;
     return {
-      type_ids: expandTypeIdsToSubtree(ndb, 'link_types', spec.type_ids),
+      type_ids: expandTypeIdsToSubtree(ndb, 'link_types', spec.type_ids ?? []),
       include_untyped: spec.include_untyped,
     };
   }
