@@ -402,15 +402,37 @@ function buildPropertiesShowcase(
   // `max_chars` в витрине свойств — «honest»-бюджет ФАКТИЧЕСКОГО MCP-текста
   // (0.17.2, проверка cec11411): `runTool` отдаёт payload как pretty-JSON,
   // поэтому мерим `JSON.stringify(payload, null, 2)` ВМЕСТЕ с `meta` (он
-  // присутствует при `max_chars`). Числа `original_chars`/`final_chars` в
-  // пробном `meta` — заглушки той же разрядности, что и потолок; точное
-  // значение `final_chars` доводится ниже до неподвижной точки.
+  // присутствует при `max_chars`). `original_chars` — длина ответа ДО обрезки
+  // со своим `meta`; её тоже доводим до неподвижной точки (задача a036004d),
+  // иначе заглушка-разрядность завышает замер. Числа `original_chars`/
+  // `final_chars` в пробном `meta` внутри `measure` — заглушки той же
+  // разрядности, что и потолок (на решение об обрезке не влияют: точные
+  // значения доводятся ниже).
   let truncated = false;
   let reason: McpTypesListTruncationReason | null = null;
   let originalChars: number | undefined;
   let finalChars: number | undefined;
   if (args.max_chars !== undefined) {
     const maxChars = args.max_chars;
+    // Длина полного (необрезанного) ответа: `meta` входит в измеряемый текст,
+    // поэтому значение ищется неподвижной точкой.
+    const measureFullPage = (): number => {
+      let length = 0;
+      for (let i = 0; i < 8; i += 1) {
+        const measured = JSON.stringify(
+          {
+            ...payload,
+            meta: buildMeta(payload.properties ?? [], false, null, length, length),
+          },
+          null,
+          2,
+        ).length;
+        if (measured === length) return measured;
+        length = measured;
+      }
+      return length;
+    };
+    originalChars = measureFullPage();
     const measure = (candidate: TypesListBudgetPayload): number =>
       JSON.stringify(
         {
@@ -432,14 +454,14 @@ function buildPropertiesShowcase(
     });
     truncated = result.truncated;
     reason = result.reason;
-    originalChars = result.original_chars;
     finalChars = result.final_chars;
   }
 
   if (wantsTypesListMeta(args)) {
     // `final_chars` — длина ИТОГОВОГО текста с `meta` (honest), а не размер
     // компактного payload до него. Доводим до неподвижной точки: значение
-    // само входит в текст, и его разрядность меняет длину.
+    // само входит в текст, и его разрядность меняет длину. Без `max_chars`
+    // бюджетных полей в `meta` нет (как у каталогов) — доводить нечего.
     const syncMeta = (): number => {
       payload.meta = buildMeta(
         payload.properties ?? [],
@@ -449,9 +471,12 @@ function buildPropertiesShowcase(
         finalChars,
       );
       let length = JSON.stringify(payload, null, 2).length;
-      for (let i = 0; i < 4 && payload.meta.final_chars !== length; i += 1) {
-        payload.meta.final_chars = length;
-        length = JSON.stringify(payload, null, 2).length;
+      if (args.max_chars !== undefined) {
+        for (let i = 0; i < 6 && payload.meta.final_chars !== length; i += 1) {
+          payload.meta.final_chars = length;
+          length = JSON.stringify(payload, null, 2).length;
+        }
+        finalChars = length;
       }
       return length;
     };

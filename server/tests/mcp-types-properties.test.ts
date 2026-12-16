@@ -455,6 +455,80 @@ describe('MCP types.showcase: scope properties (1b8c9b7e)', { skip: !nativeAvail
     }
   });
 
+  it('list: без max_chars бюджетных полей в meta нет (как у каталогов)', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      seedProperties(ctx);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        // Без `max_chars` бюджетных полей нет — как у каталогов типов (задача
+        // a036004d): раньше `final_chars` появлялся из цикла доводки.
+        for (const args of [
+          { scope: 'properties', compact: false },
+          { scope: 'properties', limit: 1 },
+          { scope: 'properties', keywords: 'статус' },
+        ]) {
+          const body = await list(handle.client, ctx.networkId, args);
+          assert.equal(body.meta?.truncated, false, JSON.stringify(args));
+          assert.equal(
+            'final_chars' in (body.meta ?? {}),
+            false,
+            `без max_chars final_chars не выставляется: ${JSON.stringify(args)}`,
+          );
+          assert.equal(
+            'original_chars' in (body.meta ?? {}),
+            false,
+            `без max_chars original_chars не выставляется: ${JSON.stringify(args)}`,
+          );
+          assert.equal('max_chars' in (body.meta ?? {}), false, JSON.stringify(args));
+        }
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
+  it('list: max_chars без обрезки — original_chars и final_chars точны', async () => {
+    const ctx = await buildMcpContext();
+    try {
+      seedProperties(ctx);
+      const handle = await connectMcpClient(ctx, ctx.adminKey);
+      try {
+        // Бюджет задан и НЕ достигнут: `original_chars` — размер до обрезки,
+        // то есть фактический текст; `final_chars` — тоже он.
+        const result = await handle.client.callTool({
+          name: 'etn.types.list',
+          arguments: {
+            network_id: ctx.networkId,
+            scope: 'properties',
+            compact: false,
+            max_chars: 100000,
+          },
+        });
+        assert.equal(result.isError, undefined, toolText(result));
+        const text = toolText(result);
+        const body = toolJson<PropertiesListBody>(result);
+        assert.equal(body.meta?.truncated, false, 'бюджет не достигнут');
+        assert.equal(
+          body.meta?.original_chars,
+          text.length,
+          'original_chars без обрезки — длина фактического MCP-текста',
+        );
+        assert.equal(
+          body.meta?.final_chars,
+          text.length,
+          'final_chars без обрезки — длина фактического MCP-текста',
+        );
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await closeMcpContext(ctx);
+    }
+  });
+
   it('list: полный реестр 45 строк — 9216 Б MCP-текста / 7168 Б компактного JSON', async () => {
     const ctx = await buildMcpContext();
     try {
