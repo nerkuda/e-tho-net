@@ -67,6 +67,11 @@ describe('errText: отказ импорта .etnx в небазовом сло�
       assert.equal(text, t('import.layerUnsupported', LAYER_TITLE), `язык ${lang}`);
       assert.match(text, new RegExp(LAYER_TITLE), `язык ${lang}: имя слоя на месте`);
       assert.notEqual(text, t('errors.code.VALIDATION_ERROR'), `язык ${lang}: не общий текст`);
+      assert.equal(
+        text.includes('\n'),
+        false,
+        `язык ${lang}: подсказка — одна строка без hard-wrap`,
+      );
     }
   });
 
@@ -89,6 +94,21 @@ describe('errText: отказ импорта .etnx в небазовом сло�
       layer_title: null,
     });
     assert.equal(errText(err), t('errors.code.VALIDATION_ERROR'));
+  });
+
+  it('пустое или пробельное имя слоя → прежний общий текст, без подсказки с пустым именем', () => {
+    for (const layerTitle of ['', '   ']) {
+      const err = new EtnError('VALIDATION_ERROR', SERVER_MESSAGE, {
+        code: 'import_layer_unsupported',
+        layer_id: '8f0c7f2e-9a51-4a6d-9c1e-2b3d4e5f6a7b',
+        layer_title: layerTitle,
+      });
+      assert.equal(
+        errText(err),
+        t('errors.code.VALIDATION_ERROR'),
+        `layer_title ${JSON.stringify(layerTitle)}: общий текст, а не подсказка с пустым именем`,
+      );
+    }
   });
 
   it('конверт IPC (plain-объект после contextBridge) читается так же', () => {
