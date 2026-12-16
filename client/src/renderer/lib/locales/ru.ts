@@ -3847,6 +3847,7 @@ export const ru = {
     '%1. Правка заменит сохранённое определение.',
   'filterDiagnostics.value': 'значение «%1»',
   'filterDiagnostics.deleted': 'удалено %1',
+  'filterDiagnostics.linkTypesEmpty': 'типы связей не выбраны — условие не исполняется',
   /**
    * Диагностика ядра и неразрешённые токены — текст по machine-readable
    * `code`/`reason` (ADR daab6ac4, п. 4): серверный `message` английский и не
@@ -3929,6 +3930,10 @@ export const ru = {
   'filterPhrase.and': ' и ',
   'filterPhrase.andMore': '%1 и ещё %2',
   'filterPhrase.byVsemLinks': ' (по всем связям)',
+  'filterPhrase.linkTypes': ' (по типам связей: %1)',
+  'filterPhrase.allLinkTypes': ' (по всем типам связей)',
+  'filterPhrase.untypedLink': 'связь без типа',
+  'filterPhrase.linkTypesEmpty': ' (типы связей не выбраны)',
   'filterPhrase.link': ' (связи: %1)',
   'filterPhrase.desc': '%1 (убыв.)',
   'filterPhrase.sort': 'сортировка: %1',
@@ -4078,6 +4083,10 @@ export const ru = {
   'filterValue.placeholder.select': 'выбрать…',
   'filterValue.label.byStrukture': 'по структуре',
   'filterValue.label.byVsemLinks': 'по всем связям',
+  'filterValue.label.byVydelennymTipamSvyazey': 'по выбранным типам связей',
+  'filterValue.label.allLinkTypes': 'Все типы связей',
+  'filterValue.label.linkWithoutType': 'Связь без типа',
+  'filterValue.placeholder.linkType': 'тип связи…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': 'Режим обхода иерархии',
 
   // -- hoverPreview ------------------------------------------------------

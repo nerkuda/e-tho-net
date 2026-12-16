@@ -401,6 +401,9 @@ export function buildFilterEditor(opts: FilterEditorOptions): FilterEditorHandle
     profile,
     data,
     touch,
+    // Набор типов связей режима «в иерархии» — правка ЗНАЧЕНИЯ: пересборки нет
+    // (фокус в чип-поле сохраняется), фразу-превью обновляет тот же путь.
+    onValueEdit,
     ...(opts.firstDayOfWeek !== undefined ? { firstDayOfWeek: opts.firstDayOfWeek } : {}),
     ...(opts.withFocusThought !== undefined ? { withFocusThought: opts.withFocusThought } : {}),
     ...(opts.enumOptions !== undefined ? { enumOptions: opts.enumOptions } : {}),

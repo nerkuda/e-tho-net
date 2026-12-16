@@ -13,11 +13,15 @@
  *   • неразрешимые токены (`unresolved`) — путь против строки редактора;
  *   • строковые предупреждения сборки/рецепта;
  *   • собственные проверки конструктора: пустая группа, условие без значения,
- *     противоречие в пределах одного поля.
+ *     противоречие в пределах одного поля, пустой набор типов связей режима
+ *     «по выбранным типам».
  *
  * Шкала одна и та же у ядра и у редактора ({@link FilterIssueSeverity} совпадает
  * с `FilterDiagnosticSeverity`): `error` — красное, применение запрещено
- * ({@link hasBlockingIssues}); `warning` — жёлтое, отбор исполняется.
+ * ({@link hasBlockingIssues}); `warning` — жёлтое, отбор исполняется. Исключение
+ * — запись `blocking: true`: жёлтая (форма не «сломана», а нечестна), но
+ * применение и запись запрещены (пустой набор типов связей, требование
+ * ad129d4c).
  *
  * Адрес строки — та же схема, что у `FilterTreeIssue.path`
  * (`filter.children[0]…`, {@link filterIssueNodePath}); у ключа сортировки —
@@ -32,6 +36,7 @@
 
 import {
   EtnError,
+  filterHierarchyLinkTypesEmpty,
   type FilterAstEntity,
   type FilterAstOperator,
   type FilterDiagnostic,
@@ -68,7 +73,14 @@ export type FilterConstructorIssueCode =
   /** Условие, оператор которого требует значение, а значения нет. */
   | 'condition_without_value'
   /** Взаимоисключающие условия по одному полю. */
-  | 'contradiction';
+  | 'contradiction'
+  /**
+   * Режим «по выбранным типам связей» без набора: ни одного типа и не отмечена
+   * «Связь без типа» (требование ad129d4c; S4 `8d06f52a`). Форма нечестная —
+   * сервер отвергнет её, поэтому жёлтая диагностика ЗАПРЕЩАЕТ применение и
+   * запись (`blocking`).
+   */
+  | 'hierarchy_link_types_empty';
 
 /** Код записи: код ядра (`entity_deleted`/`property_detached`) или свой. */
 export type FilterIssueCode = FilterDiagnosticCode | FilterConstructorIssueCode | 'token_unresolved' | 'build_warning';
@@ -83,6 +95,14 @@ export interface FilterIssue {
   code: FilterIssueCode;
   path: string;
   message: string;
+  /**
+   * Запись ЗАПРЕЩАЕТ применение/запись, оставаясь ЖЁЛТОЙ (S4 `8d06f52a`:
+   * «жёлтая диагностика и запрет сохранения»). Краснота — про серьёзность
+   * ядра; этот флаг — про нечестную ФОРМУ, которую исполнение отвергнет:
+   * пустой набор типов связей. Не задан — блокирует только `error`
+   * («жёлтое — отбор исполняется», требование 325efc13).
+   */
+  blocking?: true;
   /** Снапшот имени исчезнувшей сущности (`labels` AST); иначе — нет. */
   label?: string | null;
   /** Снапшот значения-мысли (`labels` AST); иначе — нет. */
@@ -185,6 +205,24 @@ function contradictionIssue(path: string, message: string): FilterIssue {
     code: 'contradiction',
     path,
     message,
+  };
+}
+
+/**
+ * Пустой набор типов связей режима `link_types` (требование ad129d4c, S4):
+ * жёлтая запись (`severity: 'warning'`), которая ЗАПРЕЩАЕТ применение и запись
+ * (`blocking`) — иначе сервер отверг бы отбор, а пользователь видел бы отказ
+ * вместо подсказки. Текст — один на строку дерева и на подсказку в ячейке
+ * значения (`filterDiagnostics.linkTypesEmpty`).
+ */
+function emptyLinkTypesIssue(path: string): FilterIssue {
+  return {
+    severity: 'warning',
+    source: 'constructor',
+    code: 'hierarchy_link_types_empty',
+    path,
+    message: t('filterDiagnostics.linkTypesEmpty'),
+    blocking: true,
   };
 }
 
@@ -320,8 +358,18 @@ function walkConstructor(
   out: FilterIssue[],
 ): void {
   if (node.kind === 'leaf') {
+    const leafPath = filterIssueNodePath(path);
     if (filterOperatorNeedsValue(node.operator) && (node.value.kind === 'none' || rangeValueIncomplete(node.operator, node.value))) {
-      out.push(withoutValueIssue(filterIssueNodePath(path)));
+      out.push(withoutValueIssue(leafPath));
+    }
+    // Режим «по выбранным типам связей» без набора — нечестная форма (требование
+    // ad129d4c, S4 8d06f52a): жёлтая запись, но применение и запись запрещены.
+    if (
+      (node.operator === 'in_hierarchy' || node.operator === 'not_in_hierarchy') &&
+      node.mode === 'link_types' &&
+      filterHierarchyLinkTypesEmpty(node.link_types)
+    ) {
+      out.push(emptyLinkTypesIssue(leafPath));
     }
     return;
   }
@@ -479,7 +527,9 @@ export function unlocalizedFilterIssues(issues: readonly FilterIssue[]): FilterI
 
 /** Есть ли красное (запрет применения) — требование 44d61c8a. */
 export function hasBlockingIssues(issues: readonly FilterIssue[]): boolean {
-  return issues.some((issue) => issue.severity === 'error');
+  // `blocking` — жёлтая запись нечестной формы (пустой набор типов связей), её
+  // исполнение отвергнет: запрет тот же, что у красного (S4 8d06f52a).
+  return issues.some((issue) => issue.severity === 'error' || issue.blocking === true);
 }
 
 /**

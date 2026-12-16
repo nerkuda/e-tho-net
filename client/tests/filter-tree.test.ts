@@ -559,11 +559,12 @@ describe('дерево условий: группы, тона, связатор�
       box.append(new ShimElement('div', 'fv-mode'));
       return box as unknown as HTMLElement;
     };
-    const build = (entity: unknown, operator: string): { root: ShimElement; leaf: any } => {
+    const build = (entity: unknown, operator: string, mode?: string): { root: ShimElement; leaf: any } => {
       const state = builder.defaultFilterCriteriaState();
       const leaf: any = builder.defaultFilterTreeLeaf(entity as never);
       leaf.operator = operator;
       leaf.value = { kind: 'none' };
+      if (mode !== undefined) leaf.mode = mode;
       const group = builder.defaultFilterTreeGroup('and');
       group.children = [leaf];
       state.tree = group;
@@ -586,6 +587,18 @@ describe('дерево условий: группы, тона, связатор�
         `у ${kind} переключатель режимов «в иерархии» не рисуется (п.3)`,
       );
       assert.equal(leaf.mode, undefined, `у ${kind} режим в модели не выставлен (п.3)`);
+    }
+
+    // «Мысль» и «Цели записи» режим ВЫБИРАЮТ (задача 98d81a46, ADR 421dc47d
+    // п.13): каркас не снимает переключатель и не стирает сохранённый режим.
+    for (const kind of ['id', 'targets'] as const) {
+      const { root, leaf } = build({ kind }, 'in_hierarchy', 'link_types');
+      assert.equal(
+        exact(exactOne(root, 'ft-row__value')!, 'fv-mode').length,
+        1,
+        `у ${kind} переключатель режимов «в иерархии» остаётся (98d81a46)`,
+      );
+      assert.equal(leaf.mode, 'link_types', `у ${kind} сохранённый режим не стирается`);
     }
 
     // «Родители»/свойства-связи сохраняют оба режима — переключатель остаётся.

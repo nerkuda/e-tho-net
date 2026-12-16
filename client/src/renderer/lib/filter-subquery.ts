@@ -475,9 +475,20 @@ export function copyTreeNode(node: FilterTreeNode): FilterTreeNode {
       entity: { ...node.entity },
       value: copyTreeValue(node.value),
       ...(node.labels === undefined ? {} : { labels: { ...node.labels } }),
+      // Набор типов связей — тоже состояние листа: черновик модала обязан
+      // получить собственную копию (ADR 421dc47d п.11).
+      ...(node.link_types === undefined ? {} : { link_types: copyTreeLinkTypes(node.link_types) }),
     };
   }
   return { ...node, children: node.children.map((child) => copyTreeNode(child)) };
+}
+
+/** Копия набора типов связей листа (`type_ids` — новый массив). */
+function copyTreeLinkTypes(
+  linkTypes: NonNullable<FilterTreeLeaf['link_types']>,
+): NonNullable<FilterTreeLeaf['link_types']> {
+  if ('all' in linkTypes) return { all: true };
+  return { type_ids: [...linkTypes.type_ids], include_untyped: linkTypes.include_untyped };
 }
 
 /** Копия значения листа (под-выборка копируется рекурсивно). */

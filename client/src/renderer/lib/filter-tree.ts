@@ -353,8 +353,10 @@ export function filterTreeMoveNode(
  * Глубокий клон узла дерева для `Shift`-копирования (критерий 3 карточки
  * 31b228f0): у модели нет идентификаторов (адресация только путём), поэтому
  * копия — полная независимая структура. Клонируются и вложенные группы, и
- * значения листьев (скаляры/списки/токены/под-выборки), и снапшоты подписей:
- * изменение копии не меняет оригинал (и наоборот).
+ * значения листьев (скаляры/списки/токены/под-выборки), снапшоты подписей и
+ * набор типов связей «в иерархии»: изменение копии не меняет оригинал (и
+ * наоборот; поле `link_types` необязательное — копирование проверяет тест,
+ * задача 98d81a46).
  */
 export function filterTreeCloneNode(node: FilterTreeNode): FilterTreeNode {
   if (node.kind === 'group') {
@@ -367,6 +369,9 @@ export function filterTreeCloneNode(node: FilterTreeNode): FilterTreeNode {
     value: cloneFilterTreeValue(node.value),
     ...(node.labels !== undefined ? { labels: cloneFilterTreeLabels(node.labels) } : {}),
     ...(node.mode !== undefined ? { mode: node.mode } : {}),
+    ...(node.link_types !== undefined
+      ? { link_types: cloneFilterAstLinkTypes(node.link_types) }
+      : {}),
   };
   return clone;
 }
@@ -416,6 +421,12 @@ function cloneFilterTreeLabels(labels: NonNullable<FilterTreeLeaf['labels']>): N
     ...labels,
     ...(labels.values !== undefined ? { values: { ...labels.values } } : {}),
   };
+}
+
+/** Клон набора типов связей: массив ids — новый (копия не делит модель). */
+function cloneFilterAstLinkTypes(linkTypes: NonNullable<FilterTreeLeaf['link_types']>): NonNullable<FilterTreeLeaf['link_types']> {
+  if ('all' in linkTypes) return { all: true };
+  return { type_ids: [...linkTypes.type_ids], include_untyped: linkTypes.include_untyped };
 }
 
 // ---------------------------------------------------------------------------
@@ -1613,13 +1624,15 @@ const FILTER_VALUE_MODE_HOOK = 'fv-mode';
 /**
  * Операнд с ЕДИНСТВЕННЫМ структурным режимом обхода под иерархическим
  * оператором: типы мысли/связи (уточнение требования aa7a2aea, ошибка f4e99090
- * п.3), «Мысль» и «Цели записи» (обход только по структурным потомкам, задача
- * a577875b; «Цели» зеркалят «Мысль» — ошибка 609deba0 п.1). Для таких листьев
- * переключатель режимов не рисуется и режим в модели не выставляется.
+ * п.3). «Мысль» и «Цели записи» с задачи 98d81a46 режим ВЫБИРАЮТ: третий режим
+ * допустим у всех операндов серверного набора `HIERARCHY_MODE_OPERANDS`
+ * (ADR 421dc47d п.13), прежнее структурное ограничение a577875b снято. Для
+ * таких листьев переключатель режимов не рисуется и режим в модели не
+ * выставляется.
  */
 function isStructuralOnlyHierarchyOperand(leaf: FilterTreeLeaf): boolean {
   const kind = leaf.entity.kind;
-  if (kind !== 'type' && kind !== 'link_type' && kind !== 'id' && kind !== 'targets') return false;
+  if (kind !== 'type' && kind !== 'link_type') return false;
   return leaf.operator === 'in_hierarchy' || leaf.operator === 'not_in_hierarchy';
 }
 
@@ -2592,11 +2605,11 @@ export function buildFilterTree(ctx: FilterTreeContext): FilterTreeHandle {
         : buildValuePlaceholder(leaf),
     );
     // У операндов с единственным структурным режимом обхода «в иерархии» (типы
-    // мысли/связи — п.3 ошибки f4e99090; «Мысль» и «Цели записи» — задача
-    // a577875b, ошибка 609deba0 п.1) переключатель режимов в ячейке не рисуется
-    // и режим в модели не выставляется. Ячейку собирает `lib/filter-value.ts`
-    // правилом `hierarchyOp && !structuralOnlyHierarchy`; здесь — страховка от
-    // сохранённого режима у такого листа.
+    // мысли/связи — п.3 ошибки f4e99090) переключатель режимов в ячейке не
+    // рисуется и режим в модели не выставляется. «Мысль» и «Цели записи» режим
+    // выбирают (задача 98d81a46, ADR 421dc47d п.13) — их каркас не трогает.
+    // Ячейку собирает `lib/filter-value.ts` правилом `filterHierarchyModeApplicable`;
+    // здесь — страховка от сохранённого режима у листа без режимов.
     if (isStructuralOnlyHierarchyOperand(leaf)) {
       delete leaf.mode;
       valueBox.querySelector(`.${FILTER_VALUE_MODE_HOOK}`)?.remove();

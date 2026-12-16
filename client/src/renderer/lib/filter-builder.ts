@@ -34,6 +34,7 @@ import {
   FILTER_AST_GROUP_OPS,
   FILTER_AST_OPERATORS,
   FILTER_AST_VERSION,
+  FILTER_AST_HIERARCHY_MODES,
   FILTER_LINK_EDGE_STATES,
   SORT_ORDERS,
   STRUCTURE_AUTHOR_OPS,
@@ -51,6 +52,7 @@ import {
   type FilterAstHierarchyMode,
   type FilterAstLabels,
   type FilterAstLeaf,
+  type FilterAstLinkTypes,
   type FilterAstListItem,
   type FilterAstNode,
   type FilterAstOperator,
@@ -1654,13 +1656,58 @@ function canonicalFilterValue(value: unknown): string {
 }
 
 /**
- * Литеральное совпадение двух условий дерева: операнд, оператор, значение и
- * РЕЖИМ обхода «в иерархии» (структурный ↔ «по всем связям» — разные условия,
- * задача 4b1cc3d4). Токен `$thought` сравнивается как литерал.
+ * Привести набор типов связей модели к wire-форме (ADR 421dc47d п.1): ровно
+ * `{ all: true }` ЛИБО `{ type_ids, include_untyped }`. Черновик редактора
+ * (пустой набор) уходит явной формой — сервер назовёт пустой набор по полю, а
+ * не «поле обязательно» (пустое применение запрещено диагностикой раньше).
+ * Массив копируется: wire не делит состояние с моделью.
+ */
+function normalizeFilterAstLinkTypes(value: FilterAstLinkTypes | undefined): FilterAstLinkTypes {
+  if (value === undefined) return { type_ids: [], include_untyped: false };
+  if ('all' in value) return { all: true };
+  return { type_ids: [...value.type_ids], include_untyped: value.include_untyped === true };
+}
+
+/**
+ * Прочитать набор типов связей wire-листа: нормализованные формы `{all:true}` и
+ * `{type_ids, include_untyped}` (сервер хранит только их). Пустая форма —
+ * `undefined`: редактор покажет жёлтую диагностику «набор не выбран», а не
+ * сохранит нечестное условие молча.
+ */
+function parseFilterAstLinkTypes(raw: unknown): FilterAstLinkTypes | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (rec['all'] === true) return { all: true };
+  const typeIds = Array.isArray(rec['type_ids'])
+    ? rec['type_ids'].filter((id): id is string => typeof id === 'string' && id !== '')
+    : [];
+  const includeUntyped = rec['include_untyped'] === true;
+  if (typeIds.length === 0 && !includeUntyped) return undefined;
+  return { type_ids: typeIds, include_untyped: includeUntyped };
+}
+
+/**
+ * Ключ литерального сравнения набора типов связей: набор семантичен, порядок
+ * ids в нём не значим; при других режимах набор — черновик модели и условия не
+ * различает (в AST его нет, ADR 421dc47d п.11).
+ */
+function filterHierarchyLinkTypesKey(leaf: FilterTreeLeaf): string {
+  if ((leaf.mode ?? 'structural') !== 'link_types') return '';
+  const set = normalizeFilterAstLinkTypes(leaf.link_types);
+  if ('all' in set) return 'all';
+  return JSON.stringify({ ids: [...set.type_ids].sort(), untyped: set.include_untyped });
+}
+
+/**
+ * Литеральное совпадение двух условий дерева: операнд, оператор, значение,
+ * РЕЖИМ обхода «в иерархии» (структурный ↔ «по всем связям» ↔ набор типов —
+ * разные условия, задача 4b1cc3d4, требование ad129d4c) и сам набор типов.
+ * Токен `$thought` сравнивается как литерал.
  */
 export function filterTreeLeavesEqual(a: FilterTreeLeaf, b: FilterTreeLeaf): boolean {
   if (a.operator !== b.operator) return false;
   if ((a.mode ?? 'structural') !== (b.mode ?? 'structural')) return false;
+  if (filterHierarchyLinkTypesKey(a) !== filterHierarchyLinkTypesKey(b)) return false;
   if (canonicalFilterValue(a.entity) !== canonicalFilterValue(b.entity)) return false;
   return canonicalFilterValue(a.value) === canonicalFilterValue(b.value);
 }
@@ -1739,8 +1786,21 @@ export interface FilterTreeLeaf {
   value: FilterTreeValue;
   /** Снапшоты подписей на момент сохранения (диагностика удалённой сущности). */
   labels?: FilterAstLabels;
-  /** Режим обхода «в иерархии» (`structural` по умолчанию). */
+  /**
+   * Режим обхода «в иерархии» (`structural` по умолчанию; требования
+   * aa7a2aea/ad129d4c, ADR 421dc47d п.1). Действует у «Родителей», «Потомков»,
+   * свойства-связи, «Мысли», «Целей» хроники и «Владельцев» вложений.
+   */
   mode?: FilterAstHierarchyMode;
+  /**
+   * Набор типов связей режима `link_types` (wire `FilterAstLeaf.link_types`).
+   *
+   * В AST поле уходит ТОЛЬКО при `mode === 'link_types'` (ADR 421dc47d п.11):
+   * модель сессии хранит ЧЕРНОВИК набора при временном переключении на другой
+   * режим — возврат режима восстанавливает выбор, а сохранённое определение без
+   * этого режима поля не содержит.
+   */
+  link_types?: FilterAstLinkTypes;
   /**
    * Служебный лист МЕСТА применения (wire `FilterAstLeaf.service`): впечён
    * редактором при сохранении, а не набран пользователем (дефолт «Помечено на
@@ -2180,7 +2240,12 @@ export function isFilterAstGroupOp(value: unknown): value is FilterAstGroupOp {
 
 /** True — режим обхода «в иерархии». */
 function isFilterAstHierarchyMode(value: unknown): value is FilterAstHierarchyMode {
-  return value === 'structural' || value === 'all_links';
+  // Словарь режимов — общий shared-константа (ADR 421dc47d п.1): локальный
+  // список из двух режимов молча терял третий при чтении сохранённого отбора.
+  return (
+    typeof value === 'string' &&
+    (FILTER_AST_HIERARCHY_MODES as readonly string[]).includes(value)
+  );
 }
 
 /** True — ключ AST-сортировки (`{ key, order }`). */
@@ -2323,6 +2388,9 @@ export function filterTreeToAst(node: FilterTreeNode): FilterAstNode {
   if (value !== undefined) leaf.value = value;
   if (node.labels !== undefined) leaf.labels = node.labels;
   if (node.mode !== undefined) leaf.mode = node.mode;
+  // Набор типов уходит в wire ТОЛЬКО при своём режиме (ADR 421dc47d п.11):
+  // черновик модели, оставшийся после переключения режима, условием не является.
+  if (node.mode === 'link_types') leaf.link_types = normalizeFilterAstLinkTypes(node.link_types);
   if (node.service === true) leaf.service = true;
   return leaf;
 }
@@ -2367,6 +2435,12 @@ export function filterAstToTree(node: unknown): FilterTreeNode | null {
   const labels = parseFilterAstLabels(rec['labels']);
   if (labels !== undefined) leaf.labels = labels;
   if (isFilterAstHierarchyMode(rec['mode'])) leaf.mode = rec['mode'];
+  // Набор типов связей читается только при своём режиме (форма уже
+  // нормализована сервером; пустая форма — черновик, не условие).
+  if (rec['mode'] === 'link_types') {
+    const linkTypes = parseFilterAstLinkTypes(rec['link_types']);
+    if (linkTypes !== undefined) leaf.link_types = linkTypes;
+  }
   // Метка служебного листа читается строго как `true`: любое другое значение
   // меткой не является (сервер такую форму отвергает, читатель сохранённого
   // определения не должен на ней падать).

@@ -40,9 +40,13 @@
  */
 
 import {
+  FILTER_AST_HIERARCHY_MODES,
+  filterHierarchyLinkTypesEmpty,
   filterProfileHasTime,
   typeNameKey,
   type EffectiveTypeProperty,
+  type FilterAstHierarchyMode,
+  type FilterAstLinkTypes,
   type FilterAstOperator,
   type LinkType,
   type NetworkProperty,
@@ -231,6 +235,13 @@ export interface FilterValueContext {
   cloudOf?: (value: string) => ThoughtCloudInput | null;
   /** Сообщить хосту о правке ВНЕ значения (области поиска, режим иерархии). */
   touch?: () => void;
+  /**
+   * Правка условия, которой пересборка НЕ нужна: хост персистит состояние и
+   * обновляет фразу-превью, редактор не пересобирается — поле не теряет фокус
+   * (набор типов связей «в иерархии», ошибка 7d36f439). Не задан — общий
+   * `touch` (пересборка).
+   */
+  onValueEdit?: () => void;
 }
 
 /** Операторы множественного значения («в списке», наборы). */
@@ -769,61 +780,105 @@ export function renderFilterValue(
   api.acceptDrop = acceptPayload;
   registerThoughtDropField(box, {
     kind: 'filter',
-    // Читаем `api.acceptDrop` в момент дропа: виджет `entity` перекрывает
+    // Читаем `api.acceptDrop` в момент дропа: виджет `entity` перекрывает его
     // общий приёмник своим (чипы и имена значений) уже ПОСЛЕ регистрации.
     accept: (id: string): boolean => (api.acceptDrop ?? acceptPayload)({ kind: 'thought', id }),
     acceptPayload: (payload: ThoughtDropPayload): boolean =>
       (api.acceptDrop ?? acceptPayload)(payload),
   });
+  // Режим «в иерархии» — ОДИН блок на все применимые операнды (в т.ч.
+  // «Мысль», свойство-связь, «Цели»/«Владельцы»; ADR 421dc47d п.5/п.10/п.13):
+  // ставится под виджетом значения, вид значения не зависит.
+  const hierarchy = filterHierarchyModeApplicable(leaf, ctx.data)
+    ? buildFilterHierarchyControl({
+        mode: leaf.mode,
+        linkTypes: leaf.link_types,
+        linkTypesCatalogue: ctx.data.linkTypes ?? [],
+        onChange: (change) => {
+          leaf.mode = change.mode;
+          leaf.link_types = change.linkTypes;
+          // Режим меняет вид ячейки — пересборка строки; набор — правка
+          // значения: без пересборки, фокус в чип-поле сохраняется.
+          if (change.changed === 'mode') ctx.touch?.();
+          else (ctx.onValueEdit ?? ctx.touch)?.();
+        },
+      })
+    : null;
+  /** Завершить ячейку: виджет значения, затем блок режима «в иерархии». */
+  const finish = (content?: HTMLElement): HTMLElement => {
+    if (content !== undefined) box.append(content);
+    if (hierarchy !== null) box.append(hierarchy);
+    return box;
+  };
   switch (editor) {
     case 'none':
       // Значение не требуется («заполнено»/«не заполнено», есть/нет —
       // `filterValueNeedsValue`): поле правого операнда НЕ рисуется, строка
       // «значение не требуется» убрана (требование заказчика 2026-10-14, п.9);
       // ячейка остаётся пустой (data-editor="none").
-      return box;
+      return finish();
     case 'triad':
-      box.append(triadControl(leaf, api));
-      return box;
+      return finish(triadControl(leaf, api));
     case 'predicate':
-      box.append(predicateControl(leaf, api));
-      return box;
+      return finish(predicateControl(leaf, api));
     case 'properties':
-      box.append(propertiesControl(leaf, api, ctx));
-      return box;
+      return finish(propertiesControl(leaf, api, ctx));
     case 'enum':
-      box.append(enumControl(leaf, api, ctx));
-      return box;
+      return finish(enumControl(leaf, api, ctx));
     case 'keywords':
-      box.append(keywordsControl(leaf, api, ctx, box));
-      return box;
+      return finish(keywordsControl(leaf, api, ctx, box));
     case 'count':
-      box.append(countControl(leaf, api));
-      return box;
+      return finish(countControl(leaf, api));
     case 'date':
       // Переход «относительная дата → точная» меняет ВИД ячейки (рамка с опорой
       // уступает полю даты с календарём), поэтому запись — структурная; правка
       // опоры/сдвига пересборки не требует, но путь у операнда один.
-      box.append(
+      return finish(
         dateBoundControl(
           filterValueScalarText(leaf.value),
           (value) => (api.setStructuralValue ?? api.setValue)(value),
           ctx,
         ),
       );
-      return box;
     case 'bounds':
-      box.append(boundsControl(leaf, api, ctx));
-      return box;
+      return finish(boundsControl(leaf, api, ctx));
     case 'user':
-      box.append(userControl(leaf, api));
-      return box;
+      return finish(userControl(leaf, api));
     case 'entity':
-      box.append(entityOperandControl(leaf, api, ctx));
-      return box;
+      return finish(entityOperandControl(leaf, api, ctx));
     default:
-      box.append(valueEditorControl(leaf, api, ctx));
-      return box;
+      return finish(valueEditorControl(leaf, api, ctx));
+  }
+}
+
+/**
+ * Применим ли РЕЖИМ обхода «в иерархии» у операнда листа (требование ad129d4c,
+ * ADR 421dc47d п.5/п.10): «Мысль», «Родители», «Потомки», свойство-связь,
+ * «Цели» хроники и «Владельцы» вложений. У «Типа»/«Типа связи» режим
+ * неприменим (своя иерархия подтипов), у остальных операторов иерархии нет.
+ * Набор сверен с серверным `HIERARCHY_MODE_OPERANDS` — иначе клиент показал бы
+ * режим, который сервер отвергнет.
+ */
+export function filterHierarchyModeApplicable(
+  leaf: FilterTreeLeaf,
+  data: FilterTreeData,
+): boolean {
+  if (!HIERARCHY_OPS.has(leaf.operator)) return false;
+  switch (leaf.entity.kind) {
+    case 'id':
+    case 'parents':
+    case 'children':
+    case 'targets':
+    case 'owner':
+      return true;
+    case 'property':
+      // Оператор «в иерархии» профиль даёт только свойству-связи; удалённое
+      // свойство (реестр не знает) контрол не прячет — восстановят свойство,
+      // условие останется исполнимым.
+      return filterValueRegistryEntry(leaf, data)?.value_type === 'link' ||
+        filterValueRegistryEntry(leaf, data) === undefined;
+    default:
+      return false;
   }
 }
 
@@ -1747,17 +1802,14 @@ function entityOperandControl(
   ctx: FilterValueContext,
 ): HTMLElement {
   const kind = entityKindOf(leaf);
-  const hierarchyOp = HIERARCHY_OPS.has(leaf.operator);
-  // «Мысль» (`id`) и «Цели записи» (`targets`) в иерархии: режим связей
-  // неприменим — обход только по структурным потомкам (задача a577875b; «Цели»
-  // зеркалят «Мысль» — ошибка 609deba0 п.1), поэтому ячейка режима не рисуется.
-  const structuralOnlyHierarchy =
-    hierarchyOp && (leaf.entity.kind === 'id' || leaf.entity.kind === 'targets');
   // «В иерархии»/«не в иерархии» — МНОЖЕСТВЕННЫЙ выбор корней, ровно как «в
   // списке» (требование заказчика 2026-10-14, ошибка f4e99090 п.4): сервер
   // принимает массив корней для любого иерархического операнда (задача
   // a577875b — паритет с OR-группой). Одиночного значения у этих операторов
-  // больше нет.
+  // больше нет. Режим обхода рисует общая ячейка `renderFilterValue` — он
+  // применим и к «Мысли», и к «Целям» (ADR 421dc47d п.5/п.10), поэтому своего
+  // контрола здесь нет.
+  const hierarchyOp = HIERARCHY_OPS.has(leaf.operator);
   const multiple = filterValueIsMultiple(leaf.operator) || hierarchyOp;
   const wrap = div('fv-entity');
   wrap.dataset['entityKind'] = kind;
@@ -2060,9 +2112,6 @@ function entityOperandControl(
     acceptPayload: acceptEntityPayload,
   });
 
-  if (hierarchyOp && !structuralOnlyHierarchy) {
-    wrap.append(hierarchyModeControl(leaf, ctx));
-  }
   return wrap;
 }
 
@@ -2116,21 +2165,202 @@ function defaultEntityPicker(
   };
 }
 
-/** Режим обхода «в иерархии» — переключатель В ЯЧЕЙКЕ, не пункт списка (21955e84). */
-function hierarchyModeControl(leaf: FilterTreeLeaf, ctx: FilterValueContext): HTMLElement {
-  return segmentedControl({
-    items: [
-      { id: 'structural', label: t('filterValue.label.byStrukture') },
-      { id: 'all_links', label: t('filterValue.label.byVsemLinks') },
-    ],
-    activeId: leaf.mode ?? 'structural',
-    ariaLabel: t('filterValue.ariaLabel.rezhimObhodaIerarhii'),
-    extraClass: FILTER_VALUE_MODE_CLASS,
-    onChange: (id) => {
-      leaf.mode = id === 'all_links' ? 'all_links' : 'structural';
-      ctx.touch?.();
+/**
+ * Корень блока режима «в иерархии»: переключатель режима и — в третьем режиме —
+ * поле набора типов связей. Блок живёт в ячейке значения ОДИН на все места
+ * применения (требование ad129d4c, ADR 421dc47d п.13).
+ */
+export const FILTER_VALUE_HIERARCHY_CLASS = 'fv-hierarchy';
+/** Набор типов связей режима «по выбранным типам» (чип-поле + два пункта). */
+export const FILTER_VALUE_LINK_TYPES_CLASS = 'fv-linktypes';
+/** Жёлтая диагностика пустого набора типов связей. */
+export const FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS = 'fv-linktypes__diagnostic';
+
+/**
+ * Правка общего контрола иерархии: значение режима/набора и что именно
+ * изменилось. `mode` — ячейка меняет вид (нужна пересборка строки), `link_types`
+ * — правка значения (пересборка не нужна, фокус в поле сохраняется).
+ */
+export interface FilterHierarchyChange {
+  mode: FilterAstHierarchyMode;
+  linkTypes: FilterAstLinkTypes | undefined;
+  changed: 'mode' | 'link_types';
+}
+
+/** Параметры общего трёхрежимного контрола «в иерархии» (редактор и публикации). */
+export interface FilterHierarchyControlOptions {
+  /** Текущий режим обхода (`structural` — по умолчанию, отсутствие поля в AST). */
+  mode: FilterAstHierarchyMode | undefined;
+  /**
+   * Текущий набор типов связей. Черновик редакторской модели, а не только
+   * значение AST: хранится и при других режимах (ADR 421dc47d п.11) — контрол
+   * показывает его при возврате в третий режим, а в wire поле попадает только
+   * при `mode: 'link_types'`.
+   */
+  linkTypes: FilterAstLinkTypes | undefined;
+  /** Каталог типов связей сети для чип-поля. */
+  linkTypesCatalogue: readonly LinkType[];
+  /** Запись правки (место решает, куда писать: лист модели / настройка документа). */
+  onChange: (change: FilterHierarchyChange) => void;
+  /** Дополнительный класс корня (место применения). */
+  extraClass?: string;
+}
+
+/**
+ * ОБЩИЙ трёхрежимный контрол «в иерархии» (требование ad129d4c, ADR 421dc47d
+ * п.1/п.13): «по структуре» / «по всем связям» / «по выбранным типам связей».
+ * В третьем режиме под переключателем — чип-поле типов связей
+ * (`lib/entity-picker.ts`, вид `link-types`) и два взаимоисключающих пункта:
+ * «Все типы связей» (`{all: true}`) и «Связь без типа» (`include_untyped`).
+ *
+ * Контрол НЕ привязан к `FilterTreeLeaf`: значение и запись — параметрами, так
+ * его же использует карточка публикации («Иерархия разделов», dea01588). Второго
+ * контрола и второго словаря подписей нет — подписи только из словаря локали.
+ */
+export function buildFilterHierarchyControl(
+  opts: FilterHierarchyControlOptions,
+): HTMLElement {
+  const root = div(FILTER_VALUE_HIERARCHY_CLASS);
+  if (opts.extraClass !== undefined && opts.extraClass.trim() !== '') {
+    root.classList.add(...opts.extraClass.trim().split(/\s+/));
+  }
+  // Черновик набора — состояние контрола: при переключении режима он не
+  // стирается, а лишь прячется (ADR 421dc47d п.11).
+  let mode: FilterAstHierarchyMode = opts.mode ?? 'structural';
+  let linkTypes = opts.linkTypes;
+
+  const emit = (changed: FilterHierarchyChange['changed']): void => {
+    opts.onChange({ mode, linkTypes, changed });
+  };
+
+  const render = (): void => {
+    root.replaceChildren();
+    root.append(
+      segmentedControl({
+        items: [
+          { id: 'structural', label: t('filterValue.label.byStrukture') },
+          { id: 'all_links', label: t('filterValue.label.byVsemLinks') },
+          { id: 'link_types', label: t('filterValue.label.byVydelennymTipamSvyazey') },
+        ],
+        activeId: mode,
+        ariaLabel: t('filterValue.ariaLabel.rezhimObhodaIerarhii'),
+        extraClass: FILTER_VALUE_MODE_CLASS,
+        onChange: (id) => {
+          if (!(FILTER_AST_HIERARCHY_MODES as readonly string[]).includes(id) || id === mode) return;
+          mode = id as FilterAstHierarchyMode;
+          emit('mode');
+          render();
+        },
+      }).root,
+    );
+    if (mode !== 'link_types') return;
+    root.append(
+      linkTypesField({
+        linkTypes,
+        catalogue: opts.linkTypesCatalogue,
+        onChange: (next) => {
+          linkTypes = next;
+          emit('link_types');
+        },
+      }),
+    );
+  };
+
+  render();
+  return root;
+}
+
+/** Действующий набор режима `link_types` (черновик пустого набора — явная форма). */
+function currentLinkTypesSet(linkTypes: FilterAstLinkTypes | undefined): FilterAstLinkTypes {
+  if (linkTypes === undefined) return { type_ids: [], include_untyped: false };
+  if ('all' in linkTypes) return { all: true };
+  return { type_ids: [...linkTypes.type_ids], include_untyped: linkTypes.include_untyped === true };
+}
+
+/**
+ * Поле набора типов связей третьего режима: чип-поле типов, «Связь без типа» и
+ * «Все типы связей», плюс жёлтая диагностика пустого набора (требование
+ * ad129d4c, S4 `8d06f52a`). Правки — локальные операциями контрола: чип-поле
+ * перерисовывается само, поэтому фокус ввода не теряется; узел «всё»
+ * пересобирает только срез набора.
+ */
+function linkTypesField(opts: {
+  linkTypes: FilterAstLinkTypes | undefined;
+  catalogue: readonly LinkType[];
+  onChange: (next: FilterAstLinkTypes) => void;
+}): HTMLElement {
+  const wrap = div(FILTER_VALUE_LINK_TYPES_CLASS);
+  const initial = currentLinkTypesSet(opts.linkTypes);
+  let all = 'all' in initial;
+  let typeIds: string[] = 'all' in initial ? [] : [...initial.type_ids];
+  let includeUntyped = 'all' in initial ? false : initial.include_untyped;
+
+  const currentSet = (): FilterAstLinkTypes =>
+    all ? { all: true } : { type_ids: [...typeIds], include_untyped: includeUntyped };
+  const emit = (): void => {
+    const next = currentSet();
+    // Пункты взаимно исключают друг друга: «все типы» несовместим с набором
+    // (ADR 421dc47d п.1), поэтому форма всегда ровно одна.
+    opts.onChange(next);
+    sync();
+  };
+
+  const diagnostic = span(t('filterDiagnostics.linkTypesEmpty'), FILTER_VALUE_LINK_TYPES_DIAGNOSTIC_CLASS);
+  diagnostic.setAttribute('role', 'status');
+
+  const options = linkTypeEntityOptions(opts.catalogue);
+  const field = buildEntityChipField({
+    getValues: () => typeIds,
+    onChange: (values) => {
+      if (all) return;
+      typeIds = [...values];
+      emit();
     },
-  }).root;
+    loadOptions: (query) => Promise.resolve(filterEntityOptions(options, query)),
+    initialOptions: options,
+    optionsWhen: 'always',
+    optionsHeader: t('filterValue.optionsHeader.values'),
+    placeholder: t('filterValue.placeholder.linkType'),
+    // Выбор типа связи — из закрытого каталога сети: облачко/имя даёт каталог,
+    // живого поиска мыслей у набора нет.
+  });
+
+  const untypedRow = choiceRow({
+    kind: 'checkbox',
+    label: t('filterValue.label.linkWithoutType'),
+    checked: includeUntyped,
+    onChange: (checked) => {
+      if (all) return;
+      includeUntyped = checked;
+      emit();
+    },
+  });
+  const allRow = choiceRow({
+    kind: 'checkbox',
+    label: t('filterValue.label.allLinkTypes'),
+    checked: all,
+    onChange: (checked) => {
+      all = checked;
+      if (all) {
+        // «Все типы связей» СНИМАЕТ набор, а не смешивается с ним.
+        typeIds = [];
+        includeUntyped = false;
+      }
+      emit();
+    },
+  });
+
+  /** Согласовать вид с состоянием: блокировка набора при «все типы» + диагностика. */
+  function sync(): void {
+    field.setDisabled(all);
+    untypedRow.input.disabled = all;
+    if (all) field.refresh();
+    diagnostic.hidden = !filterHierarchyLinkTypesEmpty(currentSet());
+  }
+
+  wrap.append(field.root, untypedRow.row, allRow.row, diagnostic);
+  sync();
+  return wrap;
 }
 
 /** Вид ссылочного операнда для пикера/поиска. */

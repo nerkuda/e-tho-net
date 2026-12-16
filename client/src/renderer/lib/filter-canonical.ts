@@ -16,7 +16,8 @@
  *   • порядок детей `И`/`ИЛИ` не значим (операторы коммутативны) — дети
  *     сортируются; у `НЕ` ребёнок один и порядок не трогается;
  *   • служебные отличия формы приводятся к канону: отсутствующий режим обхода
- *     «в иерархии» = структурный (`mode: 'structural'`), области поиска «Есть
+ *     «в иерархии» = структурный (`mode: 'structural'`), порядок типов связей в
+ *     наборе режима `link_types` не значим (сортируется), области поиска «Есть
  *     слова» сортируются и дедуплицируются, пустой набор областей = отсутствие
  *     (условие отключено);
  *   • токены приводятся к каноничной форме головы: точечные
@@ -34,7 +35,7 @@
  * определение (`definition v1`) сравнивается наравне с AST.
  */
 
-import type { FilterTreeNode, FilterTreeOperand, FilterTreeValue } from './filter-builder.js';
+import type { FilterTreeLeaf, FilterTreeNode, FilterTreeOperand, FilterTreeValue } from './filter-builder.js';
 
 /**
  * Алиасы головы токена: точечные формы эквивалентны camelCase. Хвост
@@ -111,7 +112,18 @@ function canonicalNode(node: FilterTreeNode): unknown {
     o: node.operator,
     v: canonicalValue(node.value),
     m: node.mode ?? 'structural',
+    // Набор типов связей — часть условия режима `link_types` (ADR 421dc47d п.1):
+    // порядок ids в наборе не значим, а черновик при других режимах условием не
+    // является и в канон не входит (п.11).
+    ...(node.mode === 'link_types' ? { lt: canonicalLinkTypes(node.link_types) } : {}),
   };
+}
+
+/** Каноничный вид набора типов связей (`all` либо отсортированные ids + флаг). */
+function canonicalLinkTypes(linkTypes: FilterTreeLeaf['link_types']): unknown {
+  if (linkTypes === undefined) return { ids: [], untyped: false };
+  if ('all' in linkTypes) return 'all';
+  return { ids: [...linkTypes.type_ids].sort(), untyped: linkTypes.include_untyped === true };
 }
 
 /** Есть ли в дереве хотя бы одно условие-лист. */

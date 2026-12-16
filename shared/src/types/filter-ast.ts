@@ -110,6 +110,21 @@ export type FilterAstLinkTypes =
   | { type_ids: string[]; include_untyped: boolean };
 
 /**
+ * Пуст ли набор {@link FilterAstLinkTypes}: не выбран ни один тип связи и не
+ * отмечена «Связь без типа». Форма `{ all: true }` пустой не бывает.
+ *
+ * Проверка нужна ДВУМ потребителям одного словаря: редактору условий
+ * (диагностика и запрет применения, требование ad129d4c) и карточке публикации
+ * (настройка «Иерархия разделов»). Одно правило на клиенте; серверную форму
+ * проверяет `parseHierarchyLinkTypes` — второй реализации на клиенте нет.
+ */
+export function filterHierarchyLinkTypesEmpty(linkTypes: FilterAstLinkTypes | undefined): boolean {
+  if (linkTypes === undefined) return true;
+  if ('all' in linkTypes) return false;
+  return linkTypes.type_ids.length === 0 && linkTypes.include_untyped !== true;
+}
+
+/**
  * Состояния РЕБРА для операндов «Есть входящие связи»/«Есть исходящие связи»
  * (требование 60db9614, сущность 489c394f). Единый словарь клиента, сервера и
  * справки `etn.guide`; паритет стережётся тестом.

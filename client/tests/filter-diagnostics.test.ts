@@ -225,6 +225,46 @@ describe('диагностика строк отбора: данные ядра 
     assert.equal(mod.filterIssuesFromError(new EtnError('VALIDATION_ERROR', 'без деталей')).length, 0);
   });
 
+  it('пустой набор типов связей режима link_types — жёлтое, но блокирующее (98d81a46, S4)', () => {
+    const hierarchy = (extra: Record<string, unknown>): any =>
+      ({ ...leaf({ kind: 'parents' }, 'in_hierarchy', { kind: 'list', items: ['t-1'] }), mode: 'link_types', ...extra });
+    // Пустой набор (и отсутствие поля-черновика) — сервер отверг бы отбор:
+    // жёлтая запись запрещает применение/запись через `blocking`.
+    for (const extra of [{}, { link_types: { type_ids: [], include_untyped: false } }]) {
+      const issues = mod.constructorFilterIssues(group('and', [hierarchy(extra)]));
+      assert.equal(issues.length, 1, 'ровно одна запись на строку');
+      assert.deepEqual(
+        { code: issues[0]!.code, severity: issues[0]!.severity, blocking: issues[0]!.blocking },
+        { code: 'hierarchy_link_types_empty', severity: 'warning', blocking: true },
+      );
+      assert.equal(issues[0]!.path, 'filter.children[0]');
+      assert.equal(mod.hasBlockingIssues(issues), true, 'применение и сохранение запрещены');
+      assert.equal(mod.worstFilterIssueSeverity(issues), 'warning', 'красной краски нет');
+    }
+    // Набор типов, `include_untyped` и `{all:true}` — непустые формы: чисто.
+    for (const linkTypes of [
+      { type_ids: ['lt-1'], include_untyped: false },
+      { type_ids: [], include_untyped: true },
+      { all: true },
+    ]) {
+      assert.equal(
+        mod.constructorFilterIssues(group('and', [hierarchy({ link_types: linkTypes })])).length,
+        0,
+        `непустая форма: ${JSON.stringify(linkTypes)}`,
+      );
+    }
+    // Черновик при другом режиме условием не является (ADR 421dc47d п.11).
+    for (const mode of ['structural', 'all_links'] as const) {
+      assert.equal(
+        mod.constructorFilterIssues(
+          group('and', [hierarchy({ mode, link_types: { type_ids: [], include_untyped: false } })]),
+        ).length,
+        0,
+        `${mode}: пустой черновик — не ошибка`,
+      );
+    }
+  });
+
   it('сводки: красное запрещает применение, записи без адреса — в тултип превью', () => {
     const warning = mod.filterIssuesFromPayload({
       warnings: [{ severity: 'warning', code: 'property_detached', path: 'filter.children[0]', label: null, message: 'жёлтое' }],

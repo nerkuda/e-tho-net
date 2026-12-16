@@ -375,6 +375,28 @@ describe('футер отбора: фраза-превью и запрет пр�
     assert.equal(box.dataset['severity'], 'warning');
     assert.equal(apply.disabled, false, 'жёлтое не блокирует применение');
 
+    // Исключение шкалы (задача 98d81a46, S4): жёлтая запись `blocking` —
+    // пустой набор типов связей третьего режима. Форма не «сломана», но сервер
+    // отверг бы отбор, поэтому применение и запись запрещены.
+    state.preview = {
+      text: 'пустой набор',
+      issues: [
+        {
+          severity: 'warning',
+          source: 'constructor',
+          code: 'hierarchy_link_types_empty',
+          path: 'filter.children[0]',
+          message: 'типы связей не выбраны — условие не исполняется',
+          blocking: true,
+        },
+      ],
+    };
+    handle.refresh();
+    assert.equal(box.dataset['severity'], 'warning', 'краска остаётся жёлтой');
+    assert.equal(apply.disabled, true, 'блокирующая жёлтая запись запрещает применение');
+    const save = exactOne(root, 'ff-save')!;
+    assert.equal(save.disabled, true, 'и сохранение отбора — тоже');
+
     state.preview = { text: 'чистый отбор', issues: [] };
     handle.refresh();
     assert.equal(box.dataset['severity'], undefined, 'без ошибок краски нет');

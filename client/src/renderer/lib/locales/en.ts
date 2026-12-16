@@ -3775,6 +3775,7 @@ export const en = {
     '%1. Editing will replace the saved definition.',
   'filterDiagnostics.value': 'value “%1”',
   'filterDiagnostics.deleted': '%1 deleted',
+  'filterDiagnostics.linkTypesEmpty': 'no link types selected — the condition does not apply',
   /**
    * Core diagnostics and unresolved tokens — text by machine-readable
    * `code`/`reason` (ADR daab6ac4, §4): the server `message` is English and
@@ -3858,6 +3859,10 @@ export const en = {
   'filterPhrase.and': ' and ',
   'filterPhrase.andMore': '%1 and %2 more',
   'filterPhrase.byVsemLinks': ' (all links)',
+  'filterPhrase.linkTypes': ' (by link types: %1)',
+  'filterPhrase.allLinkTypes': ' (by all link types)',
+  'filterPhrase.untypedLink': 'untyped link',
+  'filterPhrase.linkTypesEmpty': ' (no link types selected)',
   'filterPhrase.link': ' (links: %1)',
   'filterPhrase.desc': '%1 (desc)',
   'filterPhrase.sort': 'sort: %1',
@@ -4007,6 +4012,10 @@ export const en = {
   'filterValue.placeholder.select': 'select…',
   'filterValue.label.byStrukture': 'by structure',
   'filterValue.label.byVsemLinks': 'by all links',
+  'filterValue.label.byVydelennymTipamSvyazey': 'by selected link types',
+  'filterValue.label.allLinkTypes': 'All link types',
+  'filterValue.label.linkWithoutType': 'Untyped link',
+  'filterValue.placeholder.linkType': 'link type…',
   'filterValue.ariaLabel.rezhimObhodaIerarhii': 'Hierarchy traversal mode',
 
   // -- hoverPreview ------------------------------------------------------

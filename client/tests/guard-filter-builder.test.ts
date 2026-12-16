@@ -384,6 +384,33 @@ const NO_SECOND_PHRASE_BUILDER = {
   allow: (_rel: string, line: string) => isComment(line),
 };
 
+/** Файл общего трёхрежимного контрола «в иерархии» (задача 98d81a46). */
+const HIERARCHY_CONTROL_MODULE = 'lib/filter-value.ts';
+
+/**
+ * Правило «трёхрежимный контрол „в иерархии“ — один, фабрика в filter-value»
+ * (задача 98d81a46, ADR 421dc47d п.13).
+ *
+ * Подписи трёх режимов (`filterValue.label.byStrukture`/`byVsemLinks`/
+ * `byVydelennymTipamSvyazey`) и объявление своей фабрики контрола вне
+ * `lib/filter-value.ts` — признак ВТОРОГО переключателя: редактор условий и
+ * карточка публикации (`dea01588`) обязаны звать общий
+ * `buildFilterHierarchyControl`, иначе режимы/подписи разойдутся. Словарь
+ * локали хранит сами тексты и правилом не считается.
+ */
+const NO_SECOND_HIERARCHY_CONTROL = {
+  name: 'no-second-hierarchy-mode-control',
+  description:
+    'Трёхрежимный переключатель «в иерархии» (по структуре / по всем связям / ' +
+    'по выбранным типам связей) и его подписи живут только в ' +
+    'lib/filter-value.ts (`buildFilterHierarchyControl`): место зовёт фабрику, а ' +
+    'не собирает свой переключатель/словарь (задача 98d81a46, ADR 421dc47d п.13).',
+  pattern:
+    /filterValue\.label\.(?:byStrukture|byVsemLinks|byVydelennymTipamSvyazey)|(?:function|const)\s+build\w*Hierarchy\w*Control\b/,
+  include: (rel: string) => rel !== HIERARCHY_CONTROL_MODULE && !rel.startsWith('lib/locales/'),
+  allow: (_rel: string, line: string) => isComment(line),
+};
+
 /**
  * Признак точки СБОРКИ фразы — вызов любого экспорта композера, собирающего
  * фразу (строка, токены раскраски, определение отбора) либо её узел/лист:
@@ -683,6 +710,39 @@ describe('guard: условия отбора строятся только об�
     assert.deepEqual(phraseComposerCallers(), ['lib/filter-editor.ts', 'lib/filter-footer.ts']);
   });
 
+  it('трёхрежимный контрол «в иерархии» — только фабрика lib/filter-value.ts (98d81a46)', () => {
+    // Негативная часть: второго переключателя/словаря режимов в местах нет.
+    assertGuardClean(RENDERER_ROOT, [NO_SECOND_HIERARCHY_CONTROL]);
+    // Позитивная часть: фабрика экспортирована (её переиспользует карточка
+    // публикации dea01588), собрана из фасадов и подписей одного словаря.
+    const valueSrc = readLib('filter-value.ts');
+    assert.match(
+      valueSrc,
+      /export function buildFilterHierarchyControl\s*\(/,
+      'фабрика контрола экспортирована — место не строит свой переключатель',
+    );
+    const body = /export function buildFilterHierarchyControl[\s\S]*?\n\}/.exec(valueSrc)?.[0] ?? '';
+    assert.notEqual(body, '', 'тело фабрики найдено');
+    for (const key of ['byStrukture', 'byVsemLinks', 'byVydelennymTipamSvyazey'] as const) {
+      assert.ok(
+        body.includes(`filterValue.label.${key}`),
+        `подпись режима ${key} — из словаря локали (второго словаря нет)`,
+      );
+    }
+    assert.match(body, /segmentedControl\(\{/, 'сегменты — фасад lib/ui');
+    assert.match(valueSrc, /buildEntityChipField\(\{/, 'набор типов — общий чип-поле entity-picker');
+    // Каждое место редактора передаёт каталог типов связей: без него третий
+    // режим показал бы пустой набор при непустой сети.
+    for (const rel of [...DISCOVERED_PLACES].sort()) {
+      const src = fs.readFileSync(path.join(RENDERER_ROOT, rel), 'utf8');
+      assert.match(
+        src,
+        /linkTypes:\s*/,
+        `${rel}: каталог типов связей обязан передаваться общему редактору (98d81a46)`,
+      );
+    }
+  });
+
   it('самопроверка: вызов фрагмента фразы с чужого модуля — точка сборки (cca54310)', () => {
     // Фикстура: законный потребитель (зовёт композер целиком) — зелёный;
     // вызов ЭКСПОРТА-ФРАГМЕНТА `filterPhraseNode`/`filterPhraseLeaf` с
@@ -757,6 +817,7 @@ describe('guard: условия отбора строятся только об�
         { ...NO_STRIP_SORT_GATE },
         { ...NO_LEGACY_ID_OPERAND_LABEL, include: allPlaces },
         { ...NO_SECOND_PHRASE_BUILDER },
+        { ...NO_SECOND_HIERARCHY_CONTROL, include: allPlaces },
       ];
       fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
       fs.writeFileSync(
@@ -784,6 +845,7 @@ describe('guard: условия отбора строятся только об�
           '  return label;',
           '}',
           "const phraseTail = 'сортировка: ' + key;",
+          'function buildOwnHierarchyControl() { return null; }',
         ].join('\n'),
         'utf8',
       );
@@ -864,6 +926,10 @@ describe('guard: условия отбора строятся только об�
       assert.ok(
         names.has('no-second-phrase-builder'),
         'второй литерал фразы («сортировка:») вне композера обязан попадать в нарушение',
+      );
+      assert.ok(
+        names.has('no-second-hierarchy-mode-control'),
+        'своя фабрика переключателя «в иерархии» вне filter-value обязана попадать в нарушение',
       );
       const stripViolations = collectViolations(dir, rules).filter(
         (v) => v.rule === 'no-strip-sort-gate',

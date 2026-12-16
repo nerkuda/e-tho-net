@@ -391,6 +391,50 @@
   font-size: 0.84em;
 }
 
+/*
+ * Режим «в иерархии» по выбранным типам связей (требование ad129d4c, задача
+ * 98d81a46, ADR 421dc47d п.13): переключатель трёх режимов и — в третьем —
+ * поле набора типов стоят колонкой под видом значения. Чип-поле набора
+ * получает ширину колонки значения, как чип-поля перечислений выше; жёлтая
+ * диагностика пустого набора — внутри блока, под флажками.
+ */
+.fv-hierarchy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.ft-row__value .fv:has(> .fv-hierarchy) {
+  align-self: stretch;
+  min-width: 0;
+}
+
+.fv-linktypes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+}
+
+.fv-linktypes .entity-chip-field,
+.fv-linktypes .link-value-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.fv-linktypes .entity-chip-input {
+  flex: 1 1 60px;
+  min-width: 0;
+}
+
+.fv-linktypes__diagnostic {
+  color: var(--warn-strong);
+  font-size: var(--font-size-2xs);
+}
+
 /* Области «Найти слова» — чекбоксы В ОДНУ СТРОКУ (требование заказчика
    2026-10-13). */
 .fv-scopes {
