@@ -209,6 +209,12 @@ const POSITIVE_CHECKS: readonly PositiveCheck[] = [
     reason: 'проверка результата фикстуры снята: мутация проходит молча',
   },
   {
+    name: 'stdio-пул чтения получает stderr-логгер',
+    file: 'cli.ts',
+    pattern: /configureReaderPool\(\{[^}]*logger:\s*stdioLog/,
+    reason: 'без logger сбой воркера уйдёт в stdout stdio — канал протокола (9cf5a6b9)',
+  },
+  {
     name: 'кейсы самопроверки исполняются',
     file: null,
     pattern: /for \(const testCase of LINE_CHECK_CASES\)/,
@@ -220,6 +226,7 @@ const POSITIVE_CHECKS: readonly PositiveCheck[] = [
 const POSITIVE_CHECK_REGISTRY: readonly string[] = [
   'дерево проверяется правилами класса',
   'фикстуры проверяют нарушения',
+  'stdio-пул чтения получает stderr-логгер',
   'кейсы самопроверки исполняются',
 ];
 
@@ -227,6 +234,7 @@ const POSITIVE_CHECK_REGISTRY: readonly string[] = [
 const POSITIVE_CHECK_SENTINELS: readonly string[] = [
   'дерево проверяется правилами класса',
   'фикстуры проверяют нарушения',
+  'stdio-пул чтения получает stderr-логгер',
 ];
 
 /**
@@ -378,6 +386,7 @@ const LINE_CHECK_REGISTRY: readonly string[] = [
   'FIXTURE_CASES: линия согласована с реестром',
   'POSITIVE_CHECKS: снята проверка «дерево проверяется правилами класса»',
   'POSITIVE_CHECKS: снята проверка «фикстуры проверяют нарушения»',
+  'POSITIVE_CHECKS: снята проверка «stdio-пул чтения получает stderr-логгер»',
   'POSITIVE_CHECKS: линия согласована с реестром',
   'positiveCheckViolations: шаблон не найден — красный',
   'positiveCheckViolations: всё на месте — чисто',
