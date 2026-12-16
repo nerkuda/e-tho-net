@@ -293,10 +293,16 @@ describe('guard: списки операторов темы гайда = рее�
     for (const mode of shared.FILTER_AST_HIERARCHY_MODES) {
       assert.ok(section.includes(`"${mode}"`), `справка обязана называть режим ${mode}`);
     }
-    // Поле набора третьего режима и обе его формы.
-    for (const token of ['link_types', 'type_ids', 'include_untyped', 'all']) {
+    // Поле набора третьего режима и обе его формы. `all` проверяется вместе с
+    // фигурными скобками: голая подстрока совпадает с «all live edges»/«All
+    // modes» и не удерживает буллет `{ "all": true }` (замечание приёмки).
+    for (const token of ['link_types', 'type_ids', 'include_untyped']) {
       assert.ok(section.includes(token), `справка обязана описывать ${token}`);
     }
+    assert.ok(
+      section.includes('{ "all": true }'),
+      'справка обязана описывать форму { "all": true } целиком (эквивалент all_links)',
+    );
     // `mode`/`link_types` описаны ВНЕ секции операндов: иначе сторож паритета
     // прочтёт их как операнды вне профиля.
     const operands = operandSection(topic.body_md, 'Operands (`entity.kind`)');
