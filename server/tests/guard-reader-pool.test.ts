@@ -98,8 +98,10 @@ const INTERNAL_TEXT_RULES: GuardRule[] = [
     description:
       'Сообщение INTERNAL не несёт текст внутренней ошибки (`err.message` / `String(err)` / ' +
       '`internal_error`): на провод уходит общий текст, текст ошибки — в журнал (ошибка 9cf5a6b9).',
+    // Второй аргумент сканируется до его закрывающей `)`: `;` в тексте шаблона
+    // больше не рвёт окно (замечание приёмки), вложенный вызов `f(x)` допустим.
     filePattern:
-      /new EtnError\(\s*'INTERNAL'\s*,[^;]*?(?:String\(\s*err\b|err\.message\b|err\s+instanceof\s+Error|internal_error)/,
+      /new EtnError\(\s*'INTERNAL'\s*,(?:[^()]|\([^()]*\))*?(?:String\(\s*err\b|err\.message\b|err\s+instanceof\s+Error|internal_error)/,
     include: inReaderPool,
     stripComments: true,
   },
@@ -156,6 +158,12 @@ const FIXTURE_CASES: readonly FixtureCase[] = [
     to: "new EtnError('INTERNAL', String(err))",
   },
   {
+    name: 'пул: шаблон с `;` до err.message',
+    file: POOL_FILE,
+    from: "new EtnError('INTERNAL', 'Internal server error')",
+    to: "new EtnError('INTERNAL', `failed; ${err.message}`)",
+  },
+  {
     name: 'воркер: String(err) в плоском ответе',
     file: WORKER_FILE,
     from: "error: { code, message: 'Internal server error' },",
@@ -172,6 +180,7 @@ const FIXTURE_CASES: readonly FixtureCase[] = [
 /** Реестр фикстур: линия и реестр правятся вместе (сверка с `exact`). */
 const FIXTURE_CASE_REGISTRY: readonly string[] = [
   'пул: String(err) в сообщении INTERNAL',
+  'пул: шаблон с `;` до err.message',
   'воркер: String(err) в плоском ответе',
   'воркер: тернарник err.message/String(err)',
 ];
