@@ -221,6 +221,22 @@ function notServerStored(): EtnError {
   });
 }
 
+/**
+ * Чужие `NOT_FOUND`: причина внешнего пути обязана совпасть ТОЧНО. Без
+ * `details.reason` и с другим `reason` клиент обязан показать прежний общий
+ * текст — иначе подсказку про внешний путь получал бы любой `404` с `details`
+ * (мутация предиката до `reason !== undefined` обязана краснить эти кейсы).
+ */
+const FOREIGN_NOT_FOUND: ReadonlyArray<{ name: string; details: Record<string, unknown> }> = [
+  { name: 'без details.reason', details: { field: 'file_path' } },
+  { name: 'с другим reason', details: { field: 'file_path', reason: 'no_file' } },
+];
+
+/** `404 NOT_FOUND` с заданным `details` — не отказ внешнего пути. */
+function foreignNotFound(details: Record<string, unknown>): EtnError {
+  return new EtnError('NOT_FOUND', 'the attachment was not found', details);
+}
+
 function makeThought(): Thought {
   return {
     id: 't1',
@@ -435,6 +451,31 @@ describe('вложение с внешним путём: подсказка вм
     }
   });
 
+  for (const variant of FOREIGN_NOT_FOUND) {
+    it(`чтение: 404 NOT_FOUND ${variant.name} — прежний общий текст отказа`, async () => {
+      const { pane, calls } = await mountPane({
+        getContent: async () => {
+          throw foreignNotFound(variant.details);
+        },
+        updateContent: async () => ({ html: null }),
+      });
+      try {
+        selectRow(pane);
+        await flush();
+        assert.equal(calls.getContent, 1, 'содержимое запрошено');
+        const text = viewerText(pane);
+        assert.equal(
+          text.startsWith(`${t('attachments.notSucceededReadFile')}:`),
+          true,
+          `общий текст отказа сохранён, получено: ${text}`,
+        );
+        assert.equal(text.includes(HINT), false, 'подсказки внешнего пути нет');
+      } finally {
+        pane.remove();
+      }
+    });
+  }
+
   it('чтение: 500 — прежний общий текст отказа', async () => {
     const { pane, calls } = await mountPane({
       getContent: async () => {
@@ -483,6 +524,40 @@ describe('вложение с внешним путём: подсказка вм
       pane.remove();
     }
   });
+
+  for (const variant of FOREIGN_NOT_FOUND) {
+    it(`сохранение: 404 NOT_FOUND ${variant.name} — прежний общий текст сбоя записи`, async () => {
+      const { pane, calls } = await mountPane({
+        getContent: async () => ({
+          text: 'старый текст',
+          html: '<p>старый текст</p>',
+          truncated: false,
+        }),
+        updateContent: async () => {
+          throw foreignNotFound(variant.details);
+        },
+      });
+      let field: ShimElement | null = null;
+      try {
+        selectRow(pane);
+        await flush();
+        assert.equal(calls.getContent, 1, 'содержимое прочитано');
+        field = markdownField(pane);
+        await editAndCommit(field, 'новый текст');
+        assert.equal(calls.updateContent, 1, 'запись содержимого запрошена');
+        const text = toastText();
+        assert.equal(
+          text,
+          t('comment.save.failed', t('errors.code.NOT_FOUND')),
+          `общий текст сбоя записи сохранён, получено: ${text}`,
+        );
+        assert.equal(text.includes(HINT), false, 'подсказки внешнего пути нет');
+      } finally {
+        if (field !== null) disposeMarkdownField(field as unknown as HTMLElement);
+        pane.remove();
+      }
+    });
+  }
 
   it('сохранение: 500 — прежний общий текст сбоя записи', async () => {
     const { pane, calls } = await mountPane({

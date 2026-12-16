@@ -929,8 +929,9 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
           return viewHtml(md, result.html);
         } catch (err) {
           // Тот же отказ, что и на чтении (контракт одинаков для GET и PUT):
-          // поле правки показывает причину сбоя записи, поэтому подсказка идёт
-          // его сообщением, а не серверным «файл не найден».
+          // отдельной строки ошибки у поля нет — подсказка придёт сообщением
+          // сбоя записи (тост `comment.save.failed: <подсказка>`), а не
+          // серверным «файл не найден»; правка остаётся открытой.
           if (isAttachmentExternalPathNotStored(err)) {
             throw new Error(t('attachments.externalPathNotStored'));
           }
