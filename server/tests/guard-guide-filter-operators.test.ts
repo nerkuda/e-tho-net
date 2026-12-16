@@ -303,6 +303,22 @@ describe('guard: списки операторов темы гайда = рее�
       section.includes('{ "all": true }'),
       'справка обязана описывать форму { "all": true } целиком (эквивалент all_links)',
     );
+    // Отказ относится ТОЛЬКО к `link_types`: `structural`/`all_links` у
+    // `type`/`link_type` молча не применяются (ad129d4c), поэтому общая
+    // формулировка «the mode is rejected» читалась бы как отказ любого режима
+    // (замечание приёмки).
+    assert.ok(
+      section.includes('`mode: "link_types"` is rejected with `VALIDATION_ERROR`'),
+      'справка обязана ограничивать отказ режимом link_types',
+    );
+    assert.ok(
+      !section.includes('the mode is rejected with `VALIDATION_ERROR`'),
+      'общая формулировка «the mode is rejected» неверна: structural/all_links у type/link_type не отвергаются',
+    );
+    assert.ok(
+      section.includes('For the "Type"/"Link type" operands `link_types` is not applicable'),
+      'справка обязана называть неприменимость именно link_types у type/link_type',
+    );
     // `mode`/`link_types` описаны ВНЕ секции операндов: иначе сторож паритета
     // прочтёт их как операнды вне профиля.
     const operands = operandSection(topic.body_md, 'Operands (`entity.kind`)');
