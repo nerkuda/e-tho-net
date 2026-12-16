@@ -1073,7 +1073,7 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: false,
     readOnly: true,
     effects:
-      'read-only (manifest validation + plan); no writes. `plan.rejected: true` with `collision_policy: fail` and conflicts — the import will be rejected entirely.',
+      'read-only (manifest validation + plan); no writes. `plan.rejected: true` with `collision_policy: fail` and conflicts — the import will be rejected entirely. Each conflict: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
     errors: '`VALIDATION_ERROR`.',
     paramsContract: ImportDryRun,
   },
@@ -1091,7 +1091,8 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     destructive: true,
     readOnly: false,
     effects: 'materializes thoughts/links/comments/attachments; returns counters and `layer`.',
-    errors: '`VALIDATION_ERROR` (collisions with `fail`).',
+    errors:
+      '`VALIDATION_ERROR` (collisions with `fail`); `details.conflicts` — the same record shape as in `import.dry_run`: `{ kind: "duplicate_id" | "duplicate_title", id, title, existing_id, reason }`.',
     paramsContract: IMPORT_SUBGRAPH,
   },
 

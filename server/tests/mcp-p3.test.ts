@@ -122,6 +122,14 @@ function countLinks(ctx: McpTestContext): number {
   return row.c;
 }
 
+/** Блок `Details:` из текста MCP-ошибки. */
+function errorDetails(text: string): Record<string, unknown> {
+  const marker = 'Details: ';
+  const index = text.indexOf(marker);
+  assert.ok(index >= 0, `в ошибке нет блока Details: ${text}`);
+  return JSON.parse(text.slice(index + marker.length)) as Record<string, unknown>;
+}
+
 // ===========================================================================
 // Тесты
 // ===========================================================================
@@ -933,6 +941,65 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
       // dst не изменился.
       assert.equal(countThoughts(w.dst), beforeDstThoughts);
       assert.equal(countLinks(w.dst), beforeDstLinks);
+    } finally {
+      await w.closeAll();
+    }
+  });
+
+  it('коллизии превью и ошибки импорта — одна форма записи (0.17.2, аудит)', async () => {
+    const w = await buildPair();
+    try {
+      // Архив с деревом; в приёмнике уже есть мысль с тем же title, но другим
+      // id — коллизия «по title» (коллизия «по id» наступила бы раньше).
+      const tree = makeTree(w.src, ['Конфликт-1', 'Конфликт-2']);
+      const exportRes = await callOp(w.srcHandle.client, 'export.subgraph', {
+        network_id: w.src.networkId,
+        seed_ids: [tree.root],
+        radius: 2,
+        format: 'etnx',
+        etnx_options: { include_attachments: false },
+      });
+      assert.equal(exportRes.isError, undefined, toolText(exportRes));
+      const { content_b64 } = toolJson<{ content_b64: string }>(exportRes);
+      const dstDb = openNetworkDb(w.dst.dataDir, w.dst.networkId);
+      const existing = createThought(dstDb, { title: 'Конфликт-1' }, w.dst.adminId);
+
+      const source = { kind: 'etnx_base64', content_base64: content_b64 };
+      const dry = await callOp(w.handle.client, 'import.dry_run', {
+        network_id: w.dst.networkId,
+        source,
+        collision_policy: 'fail',
+      });
+      assert.equal(dry.isError, undefined, toolText(dry));
+      const dryConflicts = toolJson<{
+        conflicts: Array<Record<string, unknown>>;
+      }>(dry).conflicts;
+      const recordKeys = ['existing_id', 'id', 'kind', 'reason', 'title'];
+      assert.equal(dryConflicts.length, 1, 'одна коллизия по title');
+      assert.deepEqual(Object.keys(dryConflicts[0]!).sort(), recordKeys, 'превью: полный набор полей');
+      assert.equal(dryConflicts[0]!.kind, 'duplicate_title');
+      assert.equal(dryConflicts[0]!.existing_id, existing.id);
+      assert.equal(typeof dryConflicts[0]!.reason, 'string');
+
+      const failed = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        {
+          network_id: w.dst.networkId,
+          source,
+          collision_policy: 'fail',
+        },
+        true,
+      );
+      assert.equal(failed.isError, true, 'fail отвергает импорт целиком');
+      const details = errorDetails(toolText(failed));
+      const failConflicts = details.conflicts as Array<Record<string, unknown>>;
+      assert.ok(Array.isArray(failConflicts), 'details.conflicts — массив');
+      assert.deepEqual(
+        failConflicts,
+        dryConflicts,
+        'ошибка импорта и превью отдают одну форму записи о коллизии',
+      );
     } finally {
       await w.closeAll();
     }
