@@ -804,6 +804,38 @@ describe('query service (N1)', { skip: !nativeAvailable() }, () => {
       assert.deepEqual(res.hits, []);
     });
 
+    it('прямой вызов движка: пустой обход поддерева (include_roots: false) — 0 строк, а не вся сеть', () => {
+      const ndb = createInMemoryNetworkDb();
+      seedScene(ndb);
+      const leaf = seedThought(ndb, 'Одиночная мысль без связей');
+      // Оба фасада всегда ставят `include_roots: true`, поэтому пустой обход
+      // (`walk.depths.size === 0` — ветка `WHERE 0`, query-service.ts:4088)
+      // достижим только прямым вызовом движка: лист-корень не включается
+      // (`include_roots: false`), детей у него нет — кандидатов ноль.
+      const res = queryThoughts(
+        ndb,
+        'u',
+        {
+          active: 'any',
+          trashed: 'any',
+          subtree: {
+            roots: [leaf],
+            include_roots: false,
+            max_depth: 1,
+            include_inactive_links: false,
+          },
+          sort: 'alpha',
+          order: 'asc',
+          limit: 50,
+          offset: 0,
+          count: true,
+        },
+        { emptyFilterMode: 'all', maxLimit: 200 },
+      );
+      assert.equal(res.total, 0, 'пустой обход — WHERE 0, а не WHERE 1=1');
+      assert.deepEqual(res.items, []);
+    });
+
     it('REST-эквивалент: parent_ids + show_inactive + trashed подчиняются тому же правилу', () => {
       const ndb = createInMemoryNetworkDb();
       const { scene, live, inactive, trashed, foreign } = seedScene(ndb);
