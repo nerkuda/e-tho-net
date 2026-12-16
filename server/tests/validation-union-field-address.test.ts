@@ -764,6 +764,68 @@ describe('tie-break ветвей union при равной глубине: ли�
     assert.deepEqual(err.details, { field: 'v.k1', allowed: ['a'] });
   });
 
+  it('конфликт литеральных путей: `k2` в первой ветви, `k1`+`k2` во второй — прежняя первая ветвь', () => {
+    const contract = defineContract(
+      'probe:tiebreak-literal-path-conflict-exact',
+      z.object({
+        v: z.union([
+          z.object({ k2: z.literal('x'), a: z.string() }),
+          z.object({ k1: z.literal('a'), k2: z.literal('y'), b: z.string() }),
+        ]),
+      }),
+      {},
+    );
+    // Схема пробы независимой проверки (хронозапись 63d0afeb): по `k2` обе
+    // ветви провалили свой литерал (выживших нет), по `k1` — только вторая;
+    // выбор неоднозначен — прежнее поведение, адрес первой ветви.
+    const err = mcpValidationError(contract, { v: { k1: 'b', k2: 'z' } });
+    assert.ok(err !== null, 'ожидался отказ валидации');
+    assert.equal(err.message, 'Invalid v.k2.');
+    assert.deepEqual(err.details, { field: 'v.k2', allowed: ['x', 'y'] });
+  });
+
+  it('выживших ветвей несколько — прежняя первая ветвь (правило единственной выжившей)', () => {
+    const contract = defineContract(
+      'probe:tiebreak-survived-not-single',
+      z.object({
+        v: z.union([
+          z.object({ k: z.literal('a'), p: z.string() }),
+          z.object({ k: z.literal('b'), q: z.string() }),
+          z.object({ k: z.literal('b'), r: z.string() }),
+        ]),
+      }),
+      {},
+    );
+    // Кандидатов три; литерал `b` совпал с двумя ветвями: `survived.length`
+    // равен 2, единственной выжившей нет — адрес и `allowed` прежние.
+    // Снятие `if (survived.length !== 1) return undefined;` даёт
+    // `v.q is required.` (первая выжившая) — тест краснеет.
+    const err = mcpValidationError(contract, { v: { k: 'b' } });
+    assert.ok(err !== null, 'ожидался отказ валидации');
+    assert.equal(err.message, 'Invalid v.k.');
+    assert.deepEqual(err.details, { field: 'v.k', allowed: ['a', 'b'] });
+  });
+
+  it('литерал-дискриминатор в форме z.enum тоже считается объявленным', () => {
+    const contract = defineContract(
+      'probe:tiebreak-enum-declares-literal',
+      z.object({
+        v: z.union([
+          z.object({ kind: z.literal('a'), x: z.string() }),
+          z.object({ kind: z.enum(['b', 'c']), y: z.string() }),
+        ]),
+      }),
+      {},
+    );
+    // `kind: 'c'` совпал только со второй ветвью, её enum объявляет литерал
+    // на общем пути (`declaresLiteral` учитывает `z.ZodEnum`) — адрес её поля.
+    // Учёт только `z.ZodLiteral` даёт `Invalid v.kind.` — тест краснеет.
+    const err = mcpValidationError(contract, { v: { kind: 'c' } });
+    assert.ok(err !== null, 'ожидался отказ валидации');
+    assert.equal(err.message, 'v.y is required.');
+    assert.deepEqual(err.details, { field: 'v.y' });
+  });
+
   it('приоритет глубины выше tie-break: побеждает ветвь с более глубоким первым issue', () => {
     // Ветвь с совпавшим литералом провалилась на поле верхнего уровня, ветвь
     // с несовпавшим — на `nested.p` (глубина 2): адрес глубже, литерал не в счёт.
