@@ -1005,6 +1005,74 @@ describe('etn.import.* + etn.export.subgraph { format: "etnx" } (0.7.2 P3)', {
     }
   });
 
+  it('коллизии по id: та же форма записи, existing_id === id, отдельный reason (0.17.2, аудит)', async () => {
+    const w = await buildPair();
+    try {
+      const tree = makeTree(w.src, ['Ид-конфликт-1', 'Ид-конфликт-2']);
+      const exported = await callOp(w.srcHandle.client, 'export.subgraph', {
+        network_id: w.src.networkId,
+        seed_ids: [tree.root],
+        radius: 2,
+        format: 'etnx',
+        etnx_options: { include_attachments: false },
+      });
+      assert.equal(exported.isError, undefined, toolText(exported));
+      const { content_b64 } = toolJson<{ content_b64: string }>(exported);
+
+      // Архив импортируется обратно в сеть-источник: id архива уже живут
+      // там, поэтому коллизия — по id (эта проверка идёт раньше title).
+      const source = { kind: 'etnx_base64', content_base64: content_b64 };
+      const dry = await callOp(w.handle.client, 'import.dry_run', {
+        network_id: w.src.networkId,
+        source,
+        collision_policy: 'fail',
+      });
+      assert.equal(dry.isError, undefined, toolText(dry));
+      const dryConflicts = toolJson<{
+        conflicts: Array<Record<string, unknown>>;
+      }>(dry).conflicts;
+      const recordKeys = ['existing_id', 'id', 'kind', 'reason', 'title'];
+      assert.equal(dryConflicts.length, 2, 'обе мысли архива коллидируют по id');
+      const byId = new Map(dryConflicts.map((conflict) => [String(conflict.id), conflict]));
+      for (const id of [tree.root, ...tree.children]) {
+        const conflict = byId.get(id);
+        assert.ok(conflict !== undefined, `коллизия по id для ${id}`);
+        assert.deepEqual(Object.keys(conflict).sort(), recordKeys, 'id: полный набор полей');
+        assert.equal(conflict.kind, 'duplicate_id');
+        assert.equal(conflict.existing_id, id, 'existing_id совпадает с id манифеста');
+        assert.equal(typeof conflict.reason, 'string');
+        assert.match(
+          String(conflict.reason),
+          /id already exists/,
+          'reason коллизии по id отличается от title-версии',
+        );
+      }
+
+      // Ошибка `import.subgraph` — та же форма, что превью (один парсер).
+      const before = countThoughts(w.src);
+      const failed = await callOp(
+        w.handle.client,
+        'import.subgraph',
+        {
+          network_id: w.src.networkId,
+          source,
+          collision_policy: 'fail',
+        },
+        true,
+      );
+      assert.equal(failed.isError, true, 'fail отвергает импорт целиком');
+      const details = errorDetails(toolText(failed));
+      assert.deepEqual(
+        details.conflicts,
+        dryConflicts,
+        'ошибка импорта и превью отдают одну форму записи о коллизии по id',
+      );
+      assert.equal(countThoughts(w.src), before, 'импорт отвергнут целиком');
+    } finally {
+      await w.closeAll();
+    }
+  });
+
   it('import.subgraph без confirm → VALIDATION_ERROR', async () => {
     const ctx = await buildMcpContext();
     try {
