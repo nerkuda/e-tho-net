@@ -25,6 +25,7 @@ import { describe, it } from 'node:test';
 
 import type { McpChangesListResult, PropertyValue } from '@etn/shared';
 
+import { closeWritePool, configureWritePool } from '../src/db/write-pool.js';
 import { createNetworkProperty } from '../src/domain/property-service.js';
 import {
   authHeaders,
@@ -289,6 +290,84 @@ describe(
           assert.equal(row?.value, null, 'null очищает значение');
         } finally {
           await handle.close();
+        }
+      } finally {
+        if (mcp !== null) {
+          await closeMcpContext(mcp, {
+            dataDir: ctx.dataDir,
+            networkId: ctx.networkId,
+            systemDb: ctx.sys,
+          });
+        }
+        await closeRestContext(ctx);
+      }
+    });
+
+    it('через write-пул (size 1): событие, строка журнала и changes.list те же', async () => {
+      // Замечание верификатора к e5d44812: событие, журнал и diff собирает
+      // домен, но исполнитель скалярной записи — воркер пула записи; паритет
+      // обязан сохраняться и на этом пути. Прод-дефолт пула — два воркера
+      // (`server/src/config.ts`), кейсу хватает одного: важно, что транзакцию
+      // исполнил воркер, а не главный поток.
+      const ctx = await buildRestContext();
+      let mcp: McpTestContext | null = null;
+      try {
+        const key = 'статус пула';
+        const property = createNetworkProperty(
+          ctx.ndb,
+          { name: key, value_type: 'text' },
+          ctx.adminId,
+        );
+        const thought = await createThoughtRest(ctx, 'Карточка пула');
+
+        mcp = await buildMcpContext({
+          dataDir: ctx.dataDir,
+          networkId: ctx.networkId,
+          systemDb: ctx.sys,
+        });
+        const handle = await connectMcpClient(mcp, ctx.adminKey);
+        const pool = configureWritePool({ size: 1, taskTimeoutMs: 60_000 });
+        assert.ok(pool !== null, 'процессный пул настроен');
+        try {
+          const cursor = eventCursor(ctx);
+          await setPropertiesViaWrite(handle.client, ctx.networkId, thought.id, {
+            [key]: 'в пуле',
+          });
+
+          assert.ok(pool.stats().completed >= 1, 'задачу записи исполнил воркер');
+          assert.deepEqual(watchedEventsAfter(ctx, cursor), [
+            {
+              type: 'property-value.set',
+              data: {
+                owner_type: 'thought',
+                owner_id: thought.id,
+                property_id: property.id,
+                value: 'в пуле',
+              },
+            },
+          ]);
+          // Мысль создана REST до пула; скалярная запись — операция владельца.
+          assert.deepEqual(journalOf(ctx, thought.id), [
+            { entity_type: 'thought', action: 'created' },
+            { entity_type: 'thought', action: 'updated' },
+          ]);
+          const delta = toolJson<McpChangesListResult>(
+            await callOp(handle.client, 'changes.list', {
+              network_id: ctx.networkId,
+              since_seq: cursor,
+            }),
+          );
+          assert.deepEqual(
+            delta.events
+              .filter((event) => WATCHED_EVENT_TYPES.has(event.type))
+              .map((event) => event.type),
+            ['property-value.set'],
+            'changes.list видит запись, исполненную воркером',
+          );
+        } finally {
+          await handle.close();
+          // Пул — процессный: кейс не оставляет его соседним тестам.
+          await closeWritePool();
         }
       } finally {
         if (mcp !== null) {
