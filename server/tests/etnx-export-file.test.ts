@@ -55,8 +55,12 @@ function tempDir(): string {
   return dir;
 }
 
-/** pino-логгер, копящий строки: проверяем, что внутренний текст дошёл до журнала. */
-function captureLogger(): { log: Logger; text: () => string } {
+/**
+ * pino-логгер, копящий строки: проверяем, что внутренний текст дошёл до журнала.
+ * `level` нужен отдельно: сбой пишется на `error`, а штатный журнал манифеста
+ * job-пути — на `info` (9cf5a6b9).
+ */
+function captureLogger(level: 'error' | 'info' = 'error'): { log: Logger; text: () => string } {
   const chunks: Buffer[] = [];
   const stream = new Writable({
     write(chunk: Buffer, _enc, cb): void {
@@ -65,7 +69,7 @@ function captureLogger(): { log: Logger; text: () => string } {
     },
   });
   return {
-    log: pino({ level: 'error' }, stream),
+    log: pino({ level }, stream),
     text: () => Buffer.concat(chunks).toString('utf8'),
   };
 }
@@ -321,8 +325,12 @@ describe(
 
     it('без destination формат etnx по-прежнему отдаёт content_b64 (обратная совместимость)', async () => {
       const ctx = await buildMcpContext();
+      // Job-путь (`startExportJob` → `exportToEtnx`) — путь stdio по умолчанию:
+      // журнал манифеста обязан идти в транспортный логгер (stderr), а не в
+      // модульный (stdout занят кадрами протокола) — ошибка 9cf5a6b9.
+      const capture = captureLogger('info');
       try {
-        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        const handle = await connectMcpClient(ctx, ctx.adminKey, { logger: capture.log });
         try {
           const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
             title: 'Корень base64',
@@ -338,6 +346,13 @@ describe(
           const data = toolJson<{ content_b64?: string; path?: string }>(res);
           assert.equal(typeof data.content_b64, 'string');
           assert.equal(data.path, undefined);
+          // Снятие `logger: rt.deps.logger` из job-вызова в `mcp/tools/ops.ts`
+          // краснит: модульный журнал строку сюда не принесёт.
+          assert.match(
+            capture.text(),
+            /etnx manifest built/,
+            'журнал сборки манифеста ушёл мимо транспортного логгера (stdio: stdout)',
+          );
         } finally {
           await handle.close();
         }
