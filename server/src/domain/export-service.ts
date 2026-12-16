@@ -388,8 +388,10 @@ export async function exportToEtnx(
  *   * `path` обязан быть абсолютным (`VALIDATION_ERROR` иначе);
  *   * каталог назначения должен существовать, иначе `VALIDATION_ERROR`;
  *   * существующий файл перезаписывается только при `overwrite: true`;
- *   * сбой записи (нет прав/места) → `INTERNAL` с понятным сообщением; при
- *     сбое недописанный файл удаляется.
+ *   * сбой записи (нет прав/места) → `INTERNAL` с общим понятным текстом и
+ *     машинными `details` (`path`, `code`); текст ошибки ОС/потока пишется
+ *     только в журнал сервера (ошибка 9cf5a6b9, «Конверт ответа REST API»);
+ *   * при сбое недописанный файл удаляется.
  */
 export async function exportToEtnxFile(
   ndb: NetworkDb,
@@ -411,9 +413,13 @@ export async function exportToEtnxFile(
     }
     if (err instanceof EtnError) throw err;
     const code = (err as NodeJS.ErrnoException).code;
+    // Текст ошибки ОС/файловой системы — только в журнал: на проводе общий
+    // понятный текст и машинные поля `details` (ошибка 9cf5a6b9; элемент спеки
+    // «Конверт ответа REST API»: `details` не свободный текст внутренней ошибки).
+    logger.error({ err, path: target }, 'export: failed to write the .etnx file');
     throw new EtnError(
       'INTERNAL',
-      `Failed to write .etnx to ${target}: ${err instanceof Error ? err.message : String(err)}`,
+      'Failed to write the .etnx archive. Check write access to the destination folder and free disk space.',
       { path: target, ...(code === undefined ? {} : { code }) },
     );
   }

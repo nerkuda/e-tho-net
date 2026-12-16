@@ -174,6 +174,57 @@ describe(
       }
     });
 
+    it('сбой записи: INTERNAL с общим текстом, машинные details.path/code сохранены (9cf5a6b9)', async () => {
+      const ctx = await buildMcpContext();
+      try {
+        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        try {
+          const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
+            title: 'Корень сбоя записи',
+            link: { direction: 'parent', target_thought_id: ctx.homeId },
+          });
+          const dir = tempDir();
+          // Имя длиннее предела файловой системы: каталог существует, путь
+          // абсолютный, файла нет — проверки `destination` проходят, отказ
+          // приходит из самой записи (ENOENT/ENAMETOOLONG от ОС).
+          const target = path.join(dir, `${'x'.repeat(300)}.etnx`);
+          const res = await callOp(handle.client, 'export.subgraph', {
+            network_id: ctx.networkId,
+            seed_ids: [root.id],
+            radius: 0,
+            format: 'etnx',
+            destination: { kind: 'etnx_file', path: target },
+          });
+          assert.equal(res.isError, true, toolText(res));
+          const text = toolText(res);
+          assert.ok(text.startsWith('ETN error [INTERNAL]: '), text);
+
+          const detailsAt = text.indexOf('\nDetails: ');
+          assert.ok(detailsAt > 0, `details потеряны: ${text}`);
+          const message = text.slice('ETN error [INTERNAL]: '.length, detailsAt);
+          // Текст ошибки ОС/файловой системы на провод не уходит (9cf5a6b9):
+          // только общий понятный текст каталога кодов.
+          assert.equal(
+            message,
+            'Failed to write the .etnx archive. Check write access to the destination folder and free disk space.',
+          );
+          assert.ok(!message.includes(target), `в сообщении повторён путь: ${message}`);
+
+          const details = JSON.parse(text.slice(detailsAt + '\nDetails: '.length)) as Record<
+            string,
+            unknown
+          >;
+          // Машинные поля сохранены: эхо пути запроса и код отказа файловой системы.
+          assert.equal(details.path, target);
+          assert.equal(typeof details.code, 'string', `ожидали код ОС в details: ${text}`);
+        } finally {
+          await handle.close();
+        }
+      } finally {
+        await closeMcpContext(ctx);
+      }
+    });
+
     it('без destination формат etnx по-прежнему отдаёт content_b64 (обратная совместимость)', async () => {
       const ctx = await buildMcpContext();
       try {
