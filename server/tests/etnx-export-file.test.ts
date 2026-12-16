@@ -21,8 +21,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { Writable } from 'node:stream';
+import pino from 'pino';
 import yauzl from 'yauzl';
 
+import type { Logger } from '../src/logger.js';
 import {
   authHeaders,
   buildRestContext,
@@ -50,6 +53,21 @@ function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'etnx-dest-'));
   tempDirs.push(dir);
   return dir;
+}
+
+/** pino-логгер, копящий строки: проверяем, что внутренний текст дошёл до журнала. */
+function captureLogger(): { log: Logger; text: () => string } {
+  const chunks: Buffer[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _enc, cb): void {
+      chunks.push(Buffer.from(chunk));
+      cb();
+    },
+  });
+  return {
+    log: pino({ level: 'error' }, stream),
+    text: () => Buffer.concat(chunks).toString('utf8'),
+  };
 }
 
 const yauzlFromBuffer = promisify(yauzl.fromBuffer) as (
@@ -238,8 +256,11 @@ describe(
 
     it('сбой записи: INTERNAL с общим текстом, машинные details.path/code сохранены (9cf5a6b9)', async () => {
       const ctx = await buildMcpContext();
+      // Журнал транспорта (`deps.logger`): сбой ОС обязан оставить там сырой
+      // текст — иначе «текст ошибки только в журнале» ничем не удержано.
+      const capture = captureLogger();
       try {
-        const handle = await connectMcpClient(ctx, ctx.adminKey);
+        const handle = await connectMcpClient(ctx, ctx.adminKey, { logger: capture.log });
         try {
           const root = await createThoughtViaWrite(handle.client, ctx.networkId, {
             title: 'Корень сбоя записи',
@@ -279,6 +300,17 @@ describe(
           // Машинные поля сохранены: эхо пути запроса и код отказа файловой системы.
           assert.equal(details.path, target);
           assert.equal(typeof details.code, 'string', `ожидали код ОС в details: ${text}`);
+
+          // Внутренний текст — в журнале транспорта: сообщение пула/фасада с
+          // сырым отказом ОС и путём. Удаление `logger.error` в сервисе экспорта
+          // или непередача `rt.deps.logger` из MCP-фасада краснит тест.
+          const journal = capture.text();
+          assert.match(journal, /export: failed to write the \.etnx file/);
+          assert.match(journal, /ENOENT|ENAMETOOLONG/, `в журнале нет текста отказа ОС: ${journal}`);
+          assert.ok(
+            journal.includes(JSON.stringify(target)),
+            `в журнале нет пути назначения: ${journal}`,
+          );
         } finally {
           await handle.close();
         }

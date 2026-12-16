@@ -1959,10 +1959,21 @@ const HANDLERS: Record<string, OpHandler> = {
         // Файловый вывод: сервер пишет архив по пути и отдаёт путь + счётчики,
         // без base64 в ответе (задача 99c16033). Job store не задействован.
         if (a.destination !== undefined) {
-          const written = await exportToEtnxFile(ndb, result.nodes, a.etnx_options ?? {}, source, {
-            path: a.destination.path,
-            ...(a.destination.overwrite === undefined ? {} : { overwrite: a.destination.overwrite }),
-          });
+          const written = await exportToEtnxFile(
+            ndb,
+            result.nodes,
+            a.etnx_options ?? {},
+            source,
+            {
+              path: a.destination.path,
+              ...(a.destination.overwrite === undefined
+                ? {}
+                : { overwrite: a.destination.overwrite }),
+            },
+            // Журнал транспорта: в stdio — stderr, иначе служебные строки и
+            // текст сбоя ОС попали бы в stdout с кадрами протокола (9cf5a6b9).
+            rt.deps.logger,
+          );
           return {
             format,
             truncated: result.truncated,
@@ -1974,6 +1985,7 @@ const HANDLERS: Record<string, OpHandler> = {
         const job = await startExportJob(ndb, result.nodes, format, {
           etnx: a.etnx_options ?? {},
           source,
+          logger: rt.deps.logger,
         });
         const downloaded = getExportJobContent(job.job_id, format);
         if (downloaded === null) {

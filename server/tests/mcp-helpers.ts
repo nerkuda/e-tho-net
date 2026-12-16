@@ -28,7 +28,7 @@ import { systemMigrationsDir } from '../src/paths.js';
 import { closeNetworkDb, openNetworkDb } from '../src/db/network-db.js';
 import { generateApiKey, hashApiKey } from '../src/auth/api-key.js';
 import { NetworkServiceImpl, type NetworkService } from '../src/domain/network-service.js';
-import { createLogger } from '../src/logger.js';
+import { createLogger, type Logger } from '../src/logger.js';
 import type { MaintenanceState } from '../src/maintenance.js';
 import { createApiKeyAuthProvider } from '../src/mcp/auth.js';
 import { createMcpServer } from '../src/mcp/index.js';
@@ -240,6 +240,12 @@ export interface McpClientOptions {
    * на заглушке, которая бросает обычный `Error` с текстом внутренней ошибки.
    */
   networkService?: NetworkService;
+  /**
+   * Журнал транспорта (по умолчанию — `silent`). Подмена нужна тестам
+   * «внутренний текст уходит в журнал» (ошибка 9cf5a6b9): `deps.logger` — это
+   * ровно тот журнал, куда пишут фасады инструментов.
+   */
+  logger?: Logger;
 }
 
 /**
@@ -260,7 +266,7 @@ export async function connectMcpClient(
     pubsub: ctx.pubsub,
     authProvider,
     auth: auth!,
-    logger: createLogger('silent'),
+    logger: options.logger ?? createLogger('silent'),
     networkService:
       options.networkService ??
       new NetworkServiceImpl(ctx.sys, ctx.dataDir, createLogger('silent')),

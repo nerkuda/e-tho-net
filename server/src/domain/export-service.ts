@@ -44,7 +44,7 @@ import {
 import { renderMarkdown } from '@etn/markdown';
 
 import type { NetworkDb } from '../db/network-db.js';
-import { logger } from '../logger.js';
+import { logger, type Logger } from '../logger.js';
 import {
   isPathParentInsideDir,
   resolveStoredAttachmentPathInside,
@@ -202,7 +202,16 @@ export async function startExportJob(
   ndb: NetworkDb,
   thoughtIds: string[],
   format: ExportFormat,
-  opts: { etnx?: ExportEtnxOptions; source: EtnxManifestSource },
+  opts: {
+    etnx?: ExportEtnxOptions;
+    source: EtnxManifestSource;
+    /**
+     * Журнал транспорта. В stdio-MCP — stderr: stdout занят кадрами протокола
+     * (ошибка 9cf5a6b9). Не задан — модульный журнал процесса (для HTTP stdout
+     * и есть журнал сервера).
+     */
+    logger?: Logger;
+  },
 ): Promise<ExportJob> {
   const jobId = randomUUID();
   const entry: ExportJobEntry = {
@@ -221,7 +230,7 @@ export async function startExportJob(
     // Stream the zip into a temp file (avoids the in-memory `archiver.on('warning')`
     // pitfall that produced truncated archives in the first attempt).
     const filePath = path.join(os.tmpdir(), `etn-export-${jobId}.zip`);
-    await exportToEtnx(ndb, thoughtIds, opts.etnx, opts.source, filePath);
+    await exportToEtnx(ndb, thoughtIds, opts.etnx, opts.source, filePath, opts.logger ?? logger);
     entry.filePath = filePath;
     // Рекомендуемое имя скачиваемого файла — `etn-<network>.etnx` (задача
     // 99c16033): REST download-роут отдаёт его в `content-disposition`.
@@ -355,9 +364,15 @@ export async function exportToEtnx(
   opts: ExportEtnxOptions | undefined,
   source: EtnxManifestSource,
   outputPath: string,
+  /**
+   * Журнал транспорта: в stdio-MCP — stderr, иначе модульный журнал процесса
+   * (HTTP — stdout). Служебные строки архива не имеют права попасть в stdout
+   * stdio-режима: там кадры MCP-протокола (ошибка 9cf5a6b9).
+   */
+  log: Logger = logger,
 ): Promise<{ size: number; counts: EtnxExportCounts }> {
-  const manifest = buildManifest(ndb, rootIds, opts, source, logger);
-  const size = await collectZip(manifest, ndb, outputPath);
+  const manifest = buildManifest(ndb, rootIds, opts, source, log);
+  const size = await collectZip(manifest, ndb, outputPath, log);
   if (size > ETNX_MAX_BYTES) {
     throw new EtnError(
       'VALIDATION_ERROR',
@@ -399,10 +414,12 @@ export async function exportToEtnxFile(
   opts: ExportEtnxOptions | undefined,
   source: EtnxManifestSource,
   destination: EtnxFileDestination,
+  /** Журнал транспорта (в stdio — stderr); по умолчанию модульный журнал. */
+  log: Logger = logger,
 ): Promise<{ path: string; size: number; counts: EtnxExportCounts }> {
   const target = resolveEtnxTargetPath(destination);
   try {
-    const { size, counts } = await exportToEtnx(ndb, rootIds, opts, source, target);
+    const { size, counts } = await exportToEtnx(ndb, rootIds, opts, source, target, log);
     return { path: target, size, counts };
   } catch (err) {
     // Не оставляем недописанный/частичный архив на диске.
@@ -416,7 +433,7 @@ export async function exportToEtnxFile(
     // Текст ошибки ОС/файловой системы — только в журнал: на проводе общий
     // понятный текст и машинные поля `details` (ошибка 9cf5a6b9; элемент спеки
     // «Конверт ответа REST API»: `details` не свободный текст внутренней ошибки).
-    logger.error({ err, path: target }, 'export: failed to write the .etnx file');
+    log.error({ err, path: target }, 'export: failed to write the .etnx file');
     throw new EtnError(
       'INTERNAL',
       'Failed to write the .etnx archive. Check write access to the destination folder and free disk space.',
@@ -495,7 +512,12 @@ function sanitizeFilename(name: string): string {
  *      `archive.finalize()` schedules the closing chunks asynchronously
  *      and resolving earlier produced a truncated zip.
  */
-function collectZip(manifest: EtnxManifest, ndb: NetworkDb, outputPath: string): Promise<number> {
+function collectZip(
+  manifest: EtnxManifest,
+  ndb: NetworkDb,
+  outputPath: string,
+  log: Logger,
+): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     const fileStream = createWriteStream(outputPath);
     const archive = archiver('zip', { zlib: { level: 9 } });
@@ -522,7 +544,7 @@ function collectZip(manifest: EtnxManifest, ndb: NetworkDb, outputPath: string):
       reject(err);
     });
     archive.on('warning', (err: Error) => {
-      logger.warn({ err: err.message }, 'archiver warning — non-fatal, ignoring');
+      log.warn({ err: err.message }, 'archiver warning — non-fatal, ignoring');
     });
 
     archive.pipe(fileStream);
@@ -544,14 +566,14 @@ function collectZip(manifest: EtnxManifest, ndb: NetworkDb, outputPath: string):
         // Внешний/ссылочный путь и путь, чью серверную принадлежность доказать
         // нельзя (например, каталога вложений нет целиком), в архив не
         // затягиваются — отказ наблюдаем в журнале (замечание верификатора).
-        logger.warn(
+        log.warn(
           { rel },
           'attachment path outside the attachments directory on export — skipping',
         );
         continue;
       }
       if (!existsSync(abs)) {
-        logger.warn({ rel }, 'attachment missing on export — skipping');
+        log.warn({ rel }, 'attachment missing on export — skipping');
         continue;
       }
       archived.add(rel);
