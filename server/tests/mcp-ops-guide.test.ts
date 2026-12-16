@@ -483,8 +483,16 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
         // ---- properties.remove / usage_clear ----
         // `properties.remove` по реальному свойству-связи покрыт в
         // `mcp-tools.test.ts` (переведён на `etn.ops`); здесь — `usage_clear`.
+        // 0.17.2 (аудит): операция меняет чужие мысли и в физической ветке
+        // необратима — деструктивная, без `confirm` отвергается.
+        const noConfirmUsage = await callOp(c, 'usage_clear', {
+          network_id: net,
+          thought_id: thought.id,
+        });
+        assert.equal(noConfirmUsage.isError, true, 'usage_clear без confirm — ошибка');
+        assert.match(toolText(noConfirmUsage), /confirm: true is required/);
         const cleared = toolJson<{ cleared: number }>(
-          await callOp(c, 'usage_clear', { network_id: net, thought_id: thought.id }),
+          await callOp(c, 'usage_clear', { network_id: net, thought_id: thought.id }, true),
         );
         assert.equal(cleared.cleared, 0);
 

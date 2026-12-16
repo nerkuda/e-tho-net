@@ -855,18 +855,24 @@ export const OPS_ACTIONS: readonly OpEntry[] = [
     group: 'thoughts',
     when:
       'clear the "used in properties" deletion block: mark the edges of BLOCKING link properties ' +
-      '(`blocks_target_deletion`) that reference the thought for deletion; non-blocking references stay',
+      '(`blocks_target_deletion`) referencing the thought for deletion; non-blocking references stay',
     params: [
       { name: 'network_id', required: true, desc: 'network' },
       { name: 'thought_id', required: true, desc: 'thought' },
     ],
-    destructive: false,
+    destructive: true,
     readOnly: false,
     effects:
       'marks the BLOCKING usage edges for deletion (non-blocking link-property references are not touched: ' +
       'the usage view lists all edges, the clear removes only blocking ones); a live duplicate triple is removed ' +
-      'as a whole and still counts as ONE cleared reference; returns `{ cleared }`.',
-    errors: '`VALIDATION_ERROR`, `NOT_FOUND`.',
+      'as a whole and still counts as ONE cleared reference; returns `{ cleared }`. The removal is smart ' +
+      '(0.14.1, ADR a967d865): in the base and for an edge created in the current layer it is physical and ' +
+      'irreversible (the edge vanishes together with its comments, attachments and property values); an edge of ' +
+      'the base/ancestor in a working layer goes to the basket and can be restored with `links.restore`. Because ' +
+      'the operation changes other thoughts and its physical branch is irreversible, it is destructive and requires ' +
+      '`confirm: true`.',
+    errors:
+      '`VALIDATION_ERROR` — `confirm: true` is missing (destructive action); `NOT_FOUND`.',
     paramsContract: ThoughtsUsageClear,
   },
   {

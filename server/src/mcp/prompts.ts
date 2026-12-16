@@ -395,7 +395,7 @@ export function registerPrompts(mcp: McpServer, _rt: McpRuntime): void {
           '2. Look at the whole basket: `etn.ops { action: "trash.list", params: { network_id } }` — each row already has a computed block check (blocked/blocking), no separate block check needed.',
           ``,
           'What blocks a physical delete:',
-          '- the thought being used as a link-property target of another thought (clear: `etn.ops { action: "usage_clear", params: { network_id, thought_id } }` or remove the link at the owner);',
+          '- the thought being used as a link-property target of another thought (clear: `etn.ops { action: "usage_clear", params: { network_id, thought_id }, confirm: true }` — destructive: it edits other thoughts and is irreversible where the smart deletion is physical; or remove the link at the owner);',
           '- holding by a live shadow row of a working layer (holding_layers in blocking; first analyse/merge the layer: `etn.ops { action: "layers.merge" }`);',
           '- future orphans: a physical delete of a thought with children does not delete the children, but the check reports them (orphaned_children).',
           'A point check without the basket: `etn.ops { action: "thoughts.deletion_check", params: { network_id, thought_ids: [...] } }`.',
