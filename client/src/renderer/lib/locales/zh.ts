@@ -1981,6 +1981,8 @@ export const zh = {
   'attachments.forThisTypeAttachmentsPreviewUnavailable': '此类型的附件不支持预览。',
   'attachments.notTekstovoeAttachment': '非文本附件',
   'attachments.notSucceededReadFile': '无法读取文件',
+  'attachments.externalPathNotStored':
+    '此文件未存储在知识库中：只有在允许访问外部文件的本地安装中才能查看其内容。',
   'attachments.filePrevyshaetLimitProsmotraPokazanyPervye':
     '文件超过查看限制——已显示前 200 000 个字符，编辑已禁用。',
   'attachments.iconThoughtObnovlena': '想法图标已更新。',

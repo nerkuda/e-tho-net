@@ -3284,6 +3284,8 @@ export const en = {
     'Preview is unavailable for this attachment type.',
   'attachments.notTekstovoeAttachment': 'not a text attachment',
   'attachments.notSucceededReadFile': 'Failed to read the file',
+  'attachments.externalPathNotStored':
+    'This file is not stored in the knowledge base: its content is available only on a local installation that allows access to external files.',
   'attachments.filePrevyshaetLimitProsmotraPokazanyPervye':
     'The file exceeds the preview limit — the first 200,000 characters are shown, editing is disabled.',
   'attachments.iconThoughtObnovlena': 'Thought icon updated.',

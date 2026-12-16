@@ -215,6 +215,25 @@ function isImageUrl(url: string): boolean {
   return /\.(png|jpe?g|gif|webp|svg|bmp|avif)(\?.*)?$/i.test(url);
 }
 
+/**
+ * Сервер не хранит файл вложения: `file_path` лежит вне каталога вложений сети,
+ * а разрешение внешних путей на сервере выключено. Контракт отказа одинаков
+ * для чтения и записи содержимого: `404 NOT_FOUND` с
+ * `details: { field: 'file_path', reason: 'not_server_stored' }` (ошибка
+ * 079163d8). Признак — машиночитаемая причина, а не серверный текст: тот
+ * адресован API, и общий текст кода (`объект не найден — возможно, его
+ * удалили`) здесь неверен.
+ */
+export function isAttachmentExternalPathNotStored(err: unknown): boolean {
+  return (
+    err instanceof EtnError &&
+    err.code === 'NOT_FOUND' &&
+    typeof err.details === 'object' &&
+    err.details !== null &&
+    (err.details as { reason?: unknown }).reason === 'not_server_stored'
+  );
+}
+
 /** True for text/markdown files editable through the content API (L7). */
 function isViewableText(a: Attachment): boolean {
   if (a.kind !== 'file') return false;
@@ -863,7 +882,14 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
       content = await etn.attachments.getContent(networkId, attachment.id);
       if (content.text === null) throw new Error(t('attachments.notTekstovoeAttachment'));
     } catch (err) {
-      bottom.replaceChildren(operationError(err, t('attachments.notSucceededReadFile')));
+      // Внешний путь, который сервер не хранит: подсказка объясняет причину
+      // целиком — общий «не удалось прочитать» с серверным хвостом «объект не
+      // найден» здесь неверен.
+      bottom.replaceChildren(
+        isAttachmentExternalPathNotStored(err)
+          ? panelErrorLine(t('attachments.externalPathNotStored'))
+          : operationError(err, t('attachments.notSucceededReadFile')),
+      );
       return;
     }
     // Another attachment may have been picked while the content loaded.
@@ -896,10 +922,20 @@ export function buildAttachmentsPane(opts: AttachmentsPaneOptions): HTMLElement 
       html: viewHtml(content.text, content.html),
       attachmentsOwner: { ownerType: ownerType, ownerId: ownerId },
       onSave: async (md) => {
-        const result = await etn.attachments.updateContent(networkId, attachment.id, {
-          data_base64: utf8ToBase64(md),
-        });
-        return viewHtml(md, result.html);
+        try {
+          const result = await etn.attachments.updateContent(networkId, attachment.id, {
+            data_base64: utf8ToBase64(md),
+          });
+          return viewHtml(md, result.html);
+        } catch (err) {
+          // Тот же отказ, что и на чтении (контракт одинаков для GET и PUT):
+          // поле правки показывает причину сбоя записи, поэтому подсказка идёт
+          // его сообщением, а не серверным «файл не найден».
+          if (isAttachmentExternalPathNotStored(err)) {
+            throw new Error(t('attachments.externalPathNotStored'));
+          }
+          throw err;
+        }
       },
     });
     const frame = div('attachment-view-frame');
