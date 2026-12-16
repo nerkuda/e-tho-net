@@ -3939,6 +3939,10 @@ export const RestAttachmentContentPut = defineContract(
  * намеренно не используется). `when_to_use` этот канал не принимает: при
  * создании он не сохраняется, молчаливое отбрасывание допустимо для REST
  * (MCP-канал отклоняет переданное поле `VALIDATION_ERROR`).
+ *
+ * `type_roles` принимает и `null` (задача `9ea7fe0b`): `null` — очистка роли,
+ * она действительна в любом канале; непустые id проверяет домен
+ * (`NetworkServiceImpl.createNetwork`) по тем же правилам, что при правке сети.
  */
 export const RestNetworkCreate = defineContract(
   'rest:networks.create',
@@ -3959,7 +3963,10 @@ export const RestNetworkCreate = defineContract(
       from: { kind: 'body' },
       parse: (raw: unknown) => (typeof raw === 'string' ? raw || null : null),
     },
-    type_roles: { from: { kind: 'body' }, t: z.record(z.string(), z.string()).optional() },
+    type_roles: {
+      from: { kind: 'body' },
+      t: z.record(z.string(), z.string().nullable()).optional(),
+    },
   },
 );
 

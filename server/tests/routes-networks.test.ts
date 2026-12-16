@@ -253,6 +253,111 @@ describe(
       }
     });
 
+    it('POST /networks: непустые type_roles валидируются до регистрации сети (9ea7fe0b)', async () => {
+      const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-post-roles-'));
+      const db: Database.Database = new DatabaseConstructor(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db, systemMigrationsDir());
+      const sys = new SystemDb(db);
+      const adminId = randomUUID();
+      sys.createUser({
+        id: adminId,
+        username: 'admin',
+        displayName: 'Admin',
+        isAdmin: true,
+        isFirstUser: true,
+      });
+      const gen = generateApiKey();
+      sys.createApiKey({
+        id: randomUUID(),
+        userId: adminId,
+        label: 'primary',
+        keyHash: hashApiKey(gen.key),
+        keyPrefix: gen.keyPrefix,
+      });
+      const app = await createServer({
+        config: { ...TEST_CONFIG, dataDir },
+        systemDb: sys,
+        logger: createLogger('silent'),
+      });
+      const headers = { authorization: `Bearer ${gen.key}` };
+      const networksDir = path.join(dataDir, 'networks');
+      const networkDirs = (): string[] =>
+        fs.existsSync(networksDir) ? fs.readdirSync(networksDir).sort() : [];
+      try {
+        // 1. Несуществующий id типа в роли — 422, сети нет и её БД не осталась.
+        const missing = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers,
+          payload: {
+            display_name: 'Bad roles',
+            type_roles: { table_of_contents: randomUUID() },
+          },
+        });
+        assert.equal(missing.statusCode, 422, missing.body);
+        const err = missing.json().error as { code: string; details?: Record<string, unknown> };
+        assert.equal(err.code, 'VALIDATION_ERROR');
+        assert.match(
+          String(err.details?.field ?? ''),
+          /^type_roles\./,
+          'адрес поля роли в details',
+        );
+        assert.deepEqual(sys.listNetworksForUser(adminId), [], 'сеть не создана');
+        assert.deepEqual(networkDirs(), [], 'каталог и data.db не остались');
+
+        // 2. Корневой тип, созданный миграцией вместе с сетью, допустим: 201,
+        // роль сохранена, has_structure включён.
+        const rootTypeId = '00000000-0000-4000-8000-000000000001';
+        const created = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers,
+          payload: { display_name: 'Root role', type_roles: { table_of_contents: rootTypeId } },
+        });
+        assert.equal(created.statusCode, 201, created.body);
+        const dto = created.json().data as {
+          id: string;
+          type_roles: Record<string, string | null>;
+          has_structure: boolean;
+        };
+        assert.equal(dto.type_roles.table_of_contents, rootTypeId);
+        assert.equal(dto.has_structure, true, 'роль оглавления видна в структуре сети');
+        assert.deepEqual(networkDirs(), [dto.id], 'каталог только у созданной сети');
+
+        // 3. Неизвестный ключ роли — 422, новая сеть не создаётся.
+        const badKey = await app.inject({
+          method: 'POST',
+          url: '/api/v1/networks',
+          headers,
+          payload: { display_name: 'Bad key', type_roles: { unknown_role: null } },
+        });
+        assert.equal(badKey.statusCode, 422);
+        assert.equal((badKey.json().error as { code: string }).code, 'VALIDATION_ERROR');
+        assert.deepEqual(networkDirs(), [dto.id], 'нового каталога нет');
+
+        // 4. Отсутствующий и пустой словарь — 201 как раньше.
+        for (const payload of [
+          { display_name: 'No roles' },
+          { display_name: 'Empty roles', type_roles: {} },
+          { display_name: 'Null role', type_roles: { table_of_contents: null } },
+        ]) {
+          const res = await app.inject({
+            method: 'POST',
+            url: '/api/v1/networks',
+            headers,
+            payload,
+          });
+          assert.equal(res.statusCode, 201, `${JSON.stringify(payload)}: ${res.body}`);
+        }
+      } finally {
+        await app.close();
+        sys.close();
+        closeAllNetworkDbs();
+        fs.rmSync(dataDir, { recursive: true, force: true });
+      }
+    });
+
     it('PATCH /networks/{id}: home_thought_id назначает HOME, переназначает и отказывает (1013b281)', async () => {
       const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'etn-home-patch-'));
       const db: Database.Database = new DatabaseConstructor(':memory:');

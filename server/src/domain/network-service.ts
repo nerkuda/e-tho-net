@@ -119,6 +119,21 @@ export class NetworkServiceImpl implements NetworkService {
     //    base exists before any thought, per docs/13-layers.md §2.1.
     const ndb = openNetworkDb(this.dataDir, networkId, this.log);
 
+    // Валидация непустых `type_roles` — по тем же правилам, что при правке
+    // сети (задача 9ea7fe0b, ADR 46d17a91): значение роли обязано быть
+    // `thought_types.id` этой сети. Проверка возможна только после миграций —
+    // корневой тип создаётся вместе с сетью и тоже допустим (021_type_hierarchy).
+    // Отказ не оставляет каталог и `data.db` сети, которой нет в реестре (N17):
+    // соединение закрывается, каталог снимается до проброса ошибки.
+    let validatedRoles: TypeRoles;
+    try {
+      validatedRoles = this.validateTypeRoles(networkId, typeRoles);
+    } catch (err) {
+      closeNetworkDb(networkId);
+      rmSync(networkDir(this.dataDir, networkId), { recursive: true, force: true });
+      throw err;
+    }
+
     // 2. Seed the protected HOME thought in a single transaction. Заодно
     //    создаётся дефолтная полка «Полка» (0.11.1, задача 8c2660e6; карточка
     //    c80951ea v2) — в сети всегда есть хотя бы одна живая полка. Полка
@@ -148,7 +163,7 @@ export class NetworkServiceImpl implements NetworkService {
         ownerId,
         displayName,
         description ?? null,
-        typeRoles,
+        validatedRoles,
       );
       this.systemDb.addNetworkMember(networkId, ownerId, 'owner', ownerId);
       return created;
