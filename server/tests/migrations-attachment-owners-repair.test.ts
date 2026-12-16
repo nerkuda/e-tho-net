@@ -53,8 +53,12 @@ const MIGRATION = '057_attachment_owners_backfill.sql';
 const EXPECTED_APPLIED_FROM_057 = networkMigrationFilesFrom(MIGRATION);
 
 const OWNER = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+/** Другой живой владелец: им держится вложение при устаревшем зеркале на OWNER. */
+const OTHER = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
 const LINK = '11111111-2222-4333-8444-555555555555';
 const PUBLICATION = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+/** Рабочий дочерний слой основы (для многослойных состояний). */
+const LAYER_A = '11111111-1111-4111-8111-111111111111';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** True when the `better-sqlite3` native binding loads. */
@@ -88,6 +92,15 @@ function pre057Db(warnings: string[]): Database.Database {
   return db;
 }
 
+/** Рабочий дочерний слой LAYER_A с родителем-основой. */
+function seedLayerA(db: Database.Database): void {
+  db.prepare(
+    `INSERT INTO layers (id, parent_id, title, is_base, is_service, depth, created_by,
+       created_at, last_activity_at)
+     VALUES (?, ?, 'Слой А', 0, 0, 1, 'u', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+  ).run(LAYER_A, BASE_LAYER_ID);
+}
+
 /** Строка вложения в legacy-форме: дефект импорта — только эти колонки, без владений. */
 function seedAttachment(
   db: Database.Database,
@@ -96,6 +109,7 @@ function seedAttachment(
     ownerType: 'thought' | 'link' | 'publication';
     ownerId: string;
     position: number;
+    layerId?: string;
     kind?: 'url' | 'file';
     url?: string;
     filePath?: string;
@@ -114,7 +128,7 @@ function seedAttachment(
      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     a.id,
-    BASE_LAYER_ID,
+    a.layerId ?? BASE_LAYER_ID,
     a.deleted ?? 0,
     a.ownerType,
     a.ownerId,
@@ -131,7 +145,7 @@ function seedAttachment(
   );
 }
 
-/** Строка владения (attachment_owners) в основе — уже оформленное или снятое владение. */
+/** Строка владения (attachment_owners) — уже оформленное или снятое владение. */
 function seedOwnership(
   db: Database.Database,
   o: {
@@ -140,6 +154,7 @@ function seedOwnership(
     ownerType: 'thought' | 'link' | 'publication';
     ownerId: string;
     position: number;
+    layerId?: string;
     deleted?: number;
   },
 ): void {
@@ -149,7 +164,7 @@ function seedOwnership(
      VALUES (?, ?, ?, 0, ?, ?, ?, ?, '2026-01-01T00:00:00.000Z', 'canonical')`,
   ).run(
     o.id,
-    BASE_LAYER_ID,
+    o.layerId ?? BASE_LAYER_ID,
     o.deleted ?? 0,
     o.attachmentId,
     o.ownerType,
@@ -471,6 +486,125 @@ describe(
           ['at-canonical'],
           'снятое владение в чтение не вернулось',
         );
+        assert.deepEqual(warnings, []);
+      } finally {
+        db.close();
+      }
+    });
+
+    it('живое владение другого владельца: устаревшее legacy-зеркало не ремонтируется', () => {
+      const warnings: string[] = [];
+      const db = pre057Db(warnings);
+      try {
+        seedLayerA(db);
+        // Строка основы с устаревшим зеркалом на OWNER: владение первичным
+        // владельцем снято/переехало (`addOwners`/`removeOwner` зеркало не
+        // обновляют), а вложение живо под ДРУГИМ владельцем — в рабочем слое.
+        seedAttachment(db, {
+          id: 'at-mirror',
+          ownerType: 'thought',
+          ownerId: OWNER,
+          position: 2,
+          url: 'https://example.test/mirror',
+        });
+        seedOwnership(db, {
+          id: 'own-other',
+          attachmentId: 'at-mirror',
+          ownerType: 'thought',
+          ownerId: OTHER,
+          position: 4,
+          layerId: LAYER_A,
+        });
+
+        const res = runMigrations(db, networkMigrationsDir());
+        assert.deepEqual(res.applied, EXPECTED_APPLIED_FROM_057);
+
+        // Владение OWNER по зеркалу не создано ни в одном слое: у вложения уже
+        // есть живое владение, ремонт не нужен, а мёртвого/снятого владельца
+        // оживлять нельзя (страж первого NOT EXISTS).
+        const rows = ownershipRows(db, 'at-mirror');
+        assert.equal(rows.length, 1, 'ровно одно владение — существующее');
+        assert.equal(rows[0]!.id, 'own-other');
+        assert.equal(rows[0]!.owner_id, OTHER);
+        assert.equal(rows[0]!.layer_id, LAYER_A, 'чужое владение не тронуто');
+
+        const ndbChild = new NetworkDb(db, 'net', ':memory:', LAYER_A);
+        assert.deepEqual(visibleIds(ndbChild, 'thought', OWNER), [], 'зеркальный владелец не ожил');
+        assert.deepEqual(
+          visibleIds(ndbChild, 'thought', OTHER),
+          ['at-mirror'],
+          'вложение осталось у действительного владельца',
+        );
+        assert.deepEqual(warnings, []);
+      } finally {
+        db.close();
+      }
+    });
+
+    it('две физические строки одного вложения без владений: одна строка владения, без падения на UNIQUE', () => {
+      const warnings: string[] = [];
+      const db = pre057Db(warnings);
+      try {
+        seedLayerA(db);
+        // Одно логическое вложение, две физические строки (основа + теневой
+        // слой), владений нет. Зеркальные пары: одинаковые и разные.
+        seedAttachment(db, {
+          id: 'at-shadow-same',
+          ownerType: 'thought',
+          ownerId: OWNER,
+          position: 5,
+          createdAt: '2026-02-01T00:00:00.000Z',
+          createdBy: 'base-importer',
+        });
+        seedAttachment(db, {
+          id: 'at-shadow-same',
+          ownerType: 'thought',
+          ownerId: OWNER,
+          position: 1,
+          layerId: LAYER_A,
+          createdAt: '2026-02-01T00:00:00.000Z',
+          createdBy: 'layer-importer',
+        });
+        seedAttachment(db, {
+          id: 'at-shadow-diff',
+          ownerType: 'thought',
+          ownerId: OWNER,
+          position: 0,
+          layerId: BASE_LAYER_ID,
+        });
+        seedAttachment(db, {
+          id: 'at-shadow-diff',
+          ownerType: 'thought',
+          ownerId: OTHER,
+          position: 7,
+          layerId: LAYER_A,
+        });
+
+        // До правки на этом снимке миграция падала на UNIQUE пары (обе строки
+        // проецировались в основу с одной парой) или плодила двух владельцев.
+        const res = runMigrations(db, networkMigrationsDir());
+        assert.deepEqual(res.applied, EXPECTED_APPLIED_FROM_057);
+
+        // Берётся строка основы: она авторитетна (импорт пишет в основу), а
+        // вторая строка — слоевой слепок с тем же логическим id.
+        const same = ownershipRows(db, 'at-shadow-same');
+        assert.equal(same.length, 1, 'одна строка владения на логическое вложение');
+        assert.equal(same[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(same[0]!.owner_id, OWNER);
+        assert.equal(same[0]!.position, 5, 'поля — из строки основы');
+        assert.equal(same[0]!.created_by, 'base-importer');
+
+        const diff = ownershipRows(db, 'at-shadow-diff');
+        assert.equal(diff.length, 1, 'зеркало слоевой строки вторым владельцем не стало');
+        assert.equal(diff[0]!.layer_id, BASE_LAYER_ID);
+        assert.equal(diff[0]!.owner_id, OWNER, 'взят владелец строки основы');
+        assert.equal(diff[0]!.position, 0);
+
+        // В чтении из дочернего слоя каждое вложение — ровно один раз.
+        const ndbChild = new NetworkDb(db, 'net', ':memory:', LAYER_A);
+        const visible = visibleIds(ndbChild, 'thought', OWNER);
+        assert.deepEqual([...visible].sort(), ['at-shadow-diff', 'at-shadow-same']);
+        assert.deepEqual(visibleIds(ndbChild, 'thought', OTHER), [], 'второго владельца нет');
         assert.deepEqual(warnings, []);
       } finally {
         db.close();
