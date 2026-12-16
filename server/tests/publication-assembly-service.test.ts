@@ -1580,6 +1580,68 @@ describe('publication-assembly-service: иерархия разделов по �
     }
   });
 
+  it('«Расставить» корня с родителем вне отбора пишет id мысли, а не ребра (замечание приёмки)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const type = createThoughtType(ndb, { name: 'Doc' }, USER);
+      const root = seedThought(ndb, 'Корень', type.id);
+      const sibling = seedThought(ndb, 'Сосед', type.id);
+      const outer = seedThought(ndb, 'Внешний'); // не входит в отбор рецепта
+      const outsideEdge = seedUntypedLink(ndb, outer, root, 0);
+      const pub = createPublication(
+        ndb,
+        { title: 'Корень вне отбора', title_recipe: recipeForType(type.id) },
+        USER,
+      );
+
+      // Родитель не отобран — сборка поднимает узел в корень (nearestAncestors
+      // проходит сквозь неотобранные), значит и ключ узла — id мысли
+      // (требование 8accd3c4: «для корня — id мысли»).
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [root, sibling],
+        'родитель вне отбора — раздел корневой',
+      );
+      acceptPublicationCandidate(ndb, pub.id, root, USER);
+      assert.deepEqual(
+        listPublicationOrder(ndb, pub.id).map((item) => item.node_key),
+        [root],
+        'ключ «Расставить» для корня — id мысли, ребро неотобранного родителя не адресует узел',
+      );
+      acceptPublicationCandidate(ndb, pub.id, sibling, USER);
+      assert.deepEqual(
+        listPublicationOrder(ndb, pub.id).map((item) => item.node_key),
+        [root, sibling],
+        'второй корень — тоже id мысли',
+      );
+
+      // Строка ребра неотобранного родителя инертна: сборка её не применяет.
+      setPublicationOrder(ndb, pub.id, [{ node_key: outsideEdge, position: 1 }], USER);
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [root, sibling],
+        'порядок по ребру вне иерархии ничего не двигает',
+      );
+      // А id мыслей порядок корней меняют — ключ живой.
+      setPublicationOrder(
+        ndb,
+        pub.id,
+        [
+          { node_key: root, position: 2 },
+          { node_key: sibling, position: 1 },
+        ],
+        USER,
+      );
+      assert.deepEqual(
+        sectionIds(assemblePublication(ndb, pub.id, USER).sections),
+        [sibling, root],
+        'локальный порядок корней применён по id мыслей',
+      );
+    } finally {
+      ndb.close();
+    }
+  });
+
   it('смена иерархии сохраняет строки порядка живых рёбер и возвращает прежний порядок', () => {
     const ndb = createInMemoryNetworkDb();
     try {

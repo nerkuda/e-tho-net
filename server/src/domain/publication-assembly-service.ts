@@ -338,6 +338,33 @@ function hierarchyParents(
 const STRUCTURAL_EDGE_FILTER: HierarchyEdgeFilter = { type_ids: [], include_untyped: true };
 
 /**
+ * Есть ли у мысли ОТОБРАННЫЙ предок по текущей иерархии — то же правило, что
+ * `nearestAncestors` сборки (BFS вверх сквозь неотобранные узлы): от него
+ * зависит, корень узел или нет, а значит и ключ локального порядка (требование
+ * 8accd3c4: у корня ключ — id мысли, у вложенного — id ребра). Нужен
+ * `acceptPublicationCandidate`: родитель может существовать, но не входить в
+ * отбор — тогда «Расставить» обязано писать id мысли, иначе строка ложится
+ * мимо дерева (замечание приёмки dea01588).
+ */
+function hasSelectedAncestor(
+  ndb: NetworkDb,
+  thoughtId: string,
+  selected: ReadonlySet<string>,
+  filter: HierarchyEdgeFilter | null,
+): boolean {
+  const seen = new Set<string>([thoughtId]);
+  const queue: string[] = hierarchyParents(ndb, thoughtId, filter).map((edge) => edge.otherId);
+  for (let i = 0; i < queue.length; i += 1) {
+    const node = queue[i]!;
+    if (selected.has(node)) return true;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    for (const edge of hierarchyParents(ndb, node, filter)) queue.push(edge.otherId);
+  }
+  return false;
+}
+
+/**
  * Разрешить настройку `section_hierarchy` в исполнимый фильтр рёбер на момент
  * сборки (0.17.2, задача dea01588; требование e20746ec, ADR 82f99976):
  *
@@ -1354,7 +1381,8 @@ export function listPublicationCandidates(
  * остаются) и зафиксировать позицию в конец локального порядка.
  *
  * Узел локального порядка — id ребра первого вхождения (родительского ребра)
- * либо id мысли для корня: та же адресация, что у сборки (`placementKeyOf` в
+ * либо id мысли для корня (мысль без отобранного предка — родитель вне отбора
+ * не делает её вложенной): та же адресация, что у сборки (`placementKeyOf` в
  * `buildSectionTree`) и у `PUT …/order`. Срез `NULL` (импорт) инициализируется
  * текущим отбором, чтобы «расставить» не превращал остальные узлы в кандидатов.
  * Операция идемпотентна: повторный вызов для уже расставленного узла позицию не
@@ -1382,22 +1410,6 @@ export function acceptPublicationCandidate(
     }
 
     const current = getPublicationAcceptedIds(ndb, publicationId);
-    // Ключ узла — по ТЕКУЩЕЙ настройке иерархии тем же правилом, что
-    // `placementKeyOf` сборки (требование 8accd3c4, DoD задачи dea01588):
-    // «Расставить» и дерево дают один и тот же ключ. Предупреждения о
-    // неразрешимых типах тут не нужны — сборка сообщит их сама.
-    const nodeKey =
-      hierarchyParents(
-        ndb,
-        thoughtId,
-        resolveSectionHierarchyFilter(ndb, pub.section_hierarchy, []),
-      )[0]?.edgeId ?? thoughtId;
-
-    // Идемпотентность (спека f9a20c3f): повторный accept уже принятой мысли —
-    // no-op, позиция в локальном порядке не дрейфует.
-    if (current !== null && current.includes(thoughtId)) {
-      return appendPublicationOrderItem(ndb, publicationId, nodeKey, actorUserId);
-    }
 
     // Кандидат — мысль текущего отбора заголовков, не исключённая. Отвергаем
     // всё остальное ДО любой записи: `accepted_ids` и порядок не меняются
@@ -1412,6 +1424,28 @@ export function acceptPublicationCandidate(
     const excluded = new Set(
       listPublicationExclusions(ndb, publicationId).map((e) => e.thought_id),
     );
+
+    // Ключ узла — по ТЕКУЩЕЙ настройке иерархии тем же правилом, что
+    // `placementKeyOf` сборки (требование 8accd3c4, DoD задачи dea01588):
+    // «Расставить» и дерево дают один и тот же ключ. Корень — мысль без
+    // ОТОБРАННОГО предка: родитель может существовать, но не входить в отбор
+    // — сборка поднимет узел в корень, и ключ обязан быть id мысли; вложенный
+    // — id ребра первого прямого родителя. Предупреждения о неразрешимых
+    // типах тут не нужны — сборка сообщит их сама.
+    const hierarchyFilter = resolveSectionHierarchyFilter(ndb, pub.section_hierarchy, []);
+    const firstParent = hierarchyParents(ndb, thoughtId, hierarchyFilter)[0];
+    const nodeKey =
+      firstParent !== undefined &&
+      hasSelectedAncestor(ndb, thoughtId, new Set(selectedIds), hierarchyFilter)
+        ? firstParent.edgeId
+        : thoughtId;
+
+    // Идемпотентность (спека f9a20c3f): повторный accept уже принятой мысли —
+    // no-op, позиция в локальном порядке не дрейфует.
+    if (current !== null && current.includes(thoughtId)) {
+      return appendPublicationOrderItem(ndb, publicationId, nodeKey, actorUserId);
+    }
+
     if (!selectedIds.includes(thoughtId) || excluded.has(thoughtId)) {
       throw new EtnError('VALIDATION_ERROR', `Thought ${thoughtId} is not a publication candidate.`, {
         entity: 'thought',

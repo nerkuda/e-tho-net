@@ -44,6 +44,7 @@ import {
   listAllPublications,
   updatePublication,
 } from '../src/domain/publication-service.js';
+import { assemblePublication } from '../src/domain/publication-assembly-service.js';
 import { networkMigrationsDir } from '../src/paths.js';
 
 /** Миграция под проверкой (номер зарезервирован за задачей 16.12.2026). */
@@ -272,6 +273,89 @@ describe('публикация: настройка «Иерархия разде
         (err: unknown) => errorOf(err).code === 'VALIDATION_ERROR',
       );
       assert.equal(getPublication(ndb, pub.id)?.section_hierarchy, null);
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('не-UUID id типа связи отвергается VALIDATION_ERROR, как у отбора (требование e20746ec)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const cases: Array<{ value: unknown; field: string }> = [
+        {
+          value: { mode: 'link_types', link_types: { type_ids: ['Входит в книгу'], include_untyped: false } },
+          field: 'section_hierarchy.link_types.type_ids[0]',
+        },
+        {
+          value: {
+            mode: 'link_types',
+            link_types: { type_ids: [seedLinkType(ndb, 'Входит в книгу'), 'not-a-uuid'], include_untyped: true },
+          },
+          field: 'section_hierarchy.link_types.type_ids[1]',
+        },
+      ];
+      for (const { value, field } of cases) {
+        try {
+          createPublication(ndb, { title: `Не-UUID ${field}`, section_hierarchy: value as never }, USER);
+          assert.fail(`ожидалась ошибка не-UUID для ${JSON.stringify(value)}`);
+        } catch (err) {
+          const { code, details } = errorOf(err);
+          assert.equal(code, 'VALIDATION_ERROR', JSON.stringify(value));
+          assert.equal(details.field, field, JSON.stringify(value));
+          assert.match(String(details.value), /Входит в книгу|not-a-uuid/);
+        }
+      }
+      // PATCH той же формы тоже отвергается — запись не принимает не-UUID id.
+      const pub = createPublication(ndb, { title: 'Не-UUID PATCH' }, USER);
+      assert.throws(
+        () =>
+          updatePublication(
+            ndb,
+            pub.id,
+            {
+              section_hierarchy: {
+                mode: 'link_types',
+                link_types: { type_ids: ['Входит в книгу'], include_untyped: false },
+              } as never,
+            },
+            USER,
+          ),
+        (err: unknown) => {
+          const { code, details } = errorOf(err);
+          return code === 'VALIDATION_ERROR' && details.field === 'section_hierarchy.link_types.type_ids[0]';
+        },
+      );
+      assert.equal(getPublication(ndb, pub.id)?.section_hierarchy, null, 'живое значение не изменилось');
+    } finally {
+      ndb.close();
+    }
+  });
+
+  it('битое значение колонки читается как NULL: сборка не падает (замечание приёмки)', () => {
+    const ndb = createInMemoryNetworkDb();
+    try {
+      const pub = createPublication(ndb, { title: 'Битая настройка' }, USER);
+      // Повреждённое значение может попасть в колонку помимо записи (импорт,
+      // ручная правка БД). Сырой TypeError из сборки — 500 на GET документа.
+      ndb
+        .prepare(`UPDATE publications SET section_hierarchy = ? WHERE id = ?`)
+        .run('{"mode":"by_parents"}', pub.id);
+
+      assert.equal(
+        getPublication(ndb, pub.id)?.section_hierarchy,
+        null,
+        'неразбираемое значение = отсутствие настройки (структурные связи)',
+      );
+      const doc = assemblePublication(ndb, pub.id, USER);
+      assert.equal(doc.publication.section_hierarchy, null, 'сборка отдаёт NULL, а не исключение');
+      assert.ok(Array.isArray(doc.sections), 'дерево собрано');
+
+      // Нечитаемый JSON — та же деградация до NULL.
+      ndb
+        .prepare(`UPDATE publications SET section_hierarchy = ? WHERE id = ?`)
+        .run('{не json', pub.id);
+      assert.equal(getPublication(ndb, pub.id)?.section_hierarchy, null);
+      assert.equal(assemblePublication(ndb, pub.id, USER).publication.section_hierarchy, null);
     } finally {
       ndb.close();
     }

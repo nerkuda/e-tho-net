@@ -72,6 +72,15 @@ import { normalizeTitle } from './thought-service.js';
 const TITLE_MAX = 500;
 
 /**
+ * Форма id сущности (UUID) — та же, что у диагностики набора `link_types`
+ * (`diagnoseLinkTypesSet`). Локальная копия осознанна: общий проход молча
+ * пропускает не-UUID (класс задачи 60021b4f), а запись настройки публикации
+ * обязана отвергать такой id — требование e20746ec: id типов ОБЯЗАНЫ
+ * существовать, иначе сборка молча теряет рёбра (замечание приёмки dea01588).
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
  * Имя дефолтной полки (0.11.1, задача 8c2660e6, карточка c80951ea v2). В сети
  * всегда есть хотя бы одна живая полка; при её отсутствии создаётся полка с
  * этим именем (см. {@link ensureDefaultShelf}).
@@ -152,16 +161,16 @@ function parseRecipe(text: string | null): PublicationTitleRecipe | null {
 
 /**
  * Разобрать JSON настройки иерархии разделов; битое значение → `null`
- * (структурные связи — безопасный дефолт колонки, схема значение не
- * ограничивает; форма нормализуется {@link parseHierarchySetting} при записи).
+ * (структурные связи — безопасный дефолт колонки). Форму проверяет ОДНА
+ * серверная точка — `parseHierarchySetting` (та же, что у записи): колонка —
+ * свободный JSON, и импорт `.etnx` пишет её без валидации, поэтому чтение
+ * обязано деградировать в NULL, а не ронять сборку сырым `'all' in undefined`
+ * (замечание приёмки dea01588; аналог `title_recipe` → `null`).
  */
 function parseSectionHierarchy(text: string | null): PublicationSectionHierarchy | null {
   if (text === null || text === '') return null;
   try {
-    const value = JSON.parse(text) as unknown;
-    return value !== null && typeof value === 'object'
-      ? (value as PublicationSectionHierarchy)
-      : null;
+    return parseHierarchySetting(JSON.parse(text) as unknown, 'section_hierarchy');
   } catch {
     return null;
   }
@@ -194,6 +203,19 @@ function assertSectionHierarchyTypesAlive(
   hierarchy: PublicationSectionHierarchy,
 ): void {
   if (hierarchy.mode !== 'link_types' || 'all' in hierarchy.link_types) return;
+  // Не-UUID id не «удалённый тип»: его не может быть в сети в принципе. Общая
+  // диагностика набора такие значения пропускает (класс 60021b4f), поэтому
+  // запись настройки отвергает их сама (требование e20746ec).
+  const invalid = hierarchy.link_types.type_ids
+    .map((id, index) => ({ id, index }))
+    .filter(({ id }) => !UUID_RE.test(id));
+  if (invalid.length > 0) {
+    const first = invalid[0]!;
+    throw new EtnError('VALIDATION_ERROR', `Link type id "${first.id}" is not a UUID.`, {
+      field: `section_hierarchy.link_types.type_ids[${first.index}]`,
+      value: first.id,
+    });
+  }
   const leaf: FilterAstLeaf = {
     entity: { kind: 'parents' },
     operator: 'in_hierarchy',
@@ -208,7 +230,8 @@ function assertSectionHierarchyTypesAlive(
   if (diag.errors.length > 0) throw filterDiagnosticsError(diag.errors);
 }
 
-/** Источник обложки, вычисляемый из пары полей. */function coverKindOf(row: PublicationRow): Publication['cover_kind'] {
+/** Источник обложки, вычисляемый из пары полей. */
+function coverKindOf(row: PublicationRow): Publication['cover_kind'] {
   if (row.cover_attachment_id !== null) return 'attachment';
   if (row.cover_url !== null) return 'url';
   return 'none';
