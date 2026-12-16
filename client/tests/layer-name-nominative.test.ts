@@ -13,6 +13,10 @@
  * `layerMerge.*` с подстановкой в кавычках обязан быть классифицирован —
  * либо это имя слоя (тогда он в карте и подчиняется правилу), либо мысль
  * (тогда он в {@link NON_LAYER_QUOTED_KEYS}).
+ *
+ * Слово-«слой» и слово-«мысль» распознаются ТОЛЬКО в своих словоформах и с
+ * границами слов: иначе сторож ложно краснел бы на «числе», «сложном», «слове»
+ * (ошибка dd081c7d) и отвергал бы легитимное исключение с иной формулировкой.
  */
 
 import assert from 'node:assert/strict';
@@ -72,30 +76,56 @@ const QUOTED_SUBSTITUTION_RE = /[«“「]+%\d/u;
 
 /**
  * Слово-носитель падежа, которое обязано стоять непосредственно перед
- * кавычками с именем слоя. Регулярка проверяет КОНЕЦ префикса до подстановки.
+ * кавычками с именем слоя. Регулярка проверяет КОНЕЦ префикса до подстановки
+ * и принимает только словоформы существительного «слой»: «число», «сложный»,
+ * «слово» и прочие слова с корнем «сло» падеж не несут.
  */
 const GENERIC_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
-  ru: /(?:^|\s)сло[а-яё]*$/u,
-  en: /(?:^|\s)layer$/i,
-  zh: /层$/,
+  ru: /(?:^|[^\p{L}])сло(?:й|я|ю|ем|е|и|ёв|ям|ями|ях)$/iu,
+  en: /(?:^|[^\p{L}])layers?$/iu,
+  zh: /层$/u,
 };
 
 /**
- * Слово «слой» в любом месте и падеже — запрещено в шаблоне-исключении: там
- * подставляется мысль, а не слой.
+ * Слово «слой» в любой падежной форме — запрещено в шаблоне-исключении: там
+ * подставляется мысль, а не слой. Границы слов (не буква слева и справа)
+ * не дают совпасть «числу», «сложному» и «слову».
  */
 const ANY_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
-  ru: /сло[а-яё]*/iu,
-  en: /\blayers?\b/i,
-  zh: /层/,
+  ru: /(?<![\p{L}])сло(?:й|я|ю|ем|е|и|ёв|ям|ями|ях)(?![\p{L}])/iu,
+  en: /(?<![\p{L}])layers?(?![\p{L}])/iu,
+  // В китайском нет пробелов: 层 — слово «слой», пока не входит в известные
+  // составные слова не про слои (层次/层面/层级/层出不穷).
+  zh: /层(?![次面级出])/,
 };
 
-/** Слово «мысль» — обязательное основание исключения (все локали). */
+/**
+ * Слово «мысль» — обязательное основание исключения (все локали). Принимаются
+ * разумные падежные формы: мысль, мысли, мыслью, мыслей, мыслям, мыслями,
+ * мыслях (en — thought/thoughts, zh — 想法).
+ */
 const THOUGHT_TITLE_MARKER: Readonly<Record<string, RegExp>> = {
-  ru: /мысл/iu,
-  en: /\bthought\b/i,
+  ru: /(?<![\p{L}])мысл(?:ь|и|ью|ей|ям|ями|ях)(?![\p{L}])/iu,
+  en: /(?<![\p{L}])thoughts?(?![\p{L}])/iu,
   zh: /想法/,
 };
+
+/** Правило локали по умолчанию. */
+function ruleFor(rules: Readonly<Record<string, RegExp>>, code: string): RegExp {
+  const rule = rules[code];
+  assert.ok(rule !== undefined, `нет правила для локали ${code}`);
+  return rule;
+}
+
+/** Упоминает ли текст слово-«слой» в любой падежной форме. */
+function mentionsLayerNoun(code: string, text: string): boolean {
+  return ruleFor(ANY_LAYER_NOUN, code).test(text);
+}
+
+/** Подтверждает ли текст, что подстановка в кавычках — мысль. */
+function mentionsThoughtNoun(code: string, text: string): boolean {
+  return ruleFor(THOUGHT_TITLE_MARKER, code).test(text);
+}
 
 /** Кавычки, в которые шаблоны заворачивают имя слоя. */
 const OPENING_QUOTES_RE = /[«“"「]+$/u;
@@ -116,8 +146,7 @@ function render(template: string, params: readonly string[]): string {
 describe('имя слоя в шаблонах — именительный падеж (ошибка dd081c7d)', () => {
   for (const [code, catalog] of CATALOGS) {
     it(`${code}: каждая подстановка имени слоя стоит после слова «слой»`, () => {
-      const noun = GENERIC_LAYER_NOUN[code];
-      assert.ok(noun !== undefined, `нет правила для локали ${code}`);
+      const noun = ruleFor(GENERIC_LAYER_NOUN, code);
       for (const [key, indices] of Object.entries(LAYER_NAME_PLACEHOLDERS)) {
         const template = catalog[key];
         assert.ok(typeof template === 'string' && template !== '', `${code}: шаблон ${key} есть`);
@@ -164,9 +193,6 @@ describe('имя слоя в шаблонах — именительный па�
 
   it('исключения карты — только заголовки мыслей, с основанием', () => {
     for (const [code, catalog] of CATALOGS) {
-      const layerNoun = ANY_LAYER_NOUN[code];
-      const thoughtMarker = THOUGHT_TITLE_MARKER[code];
-      assert.ok(layerNoun !== undefined && thoughtMarker !== undefined, `нет правил для ${code}`);
       for (const [key, reason] of Object.entries(NON_LAYER_QUOTED_KEYS)) {
         assert.ok(reason.trim() !== '', `${code}.${key}: у исключения должно быть основание`);
         const template = catalog[key];
@@ -174,20 +200,60 @@ describe('имя слоя в шаблонах — именительный па�
         // Ключ слоя, ошибочно отнесённый к исключениям, почти всегда несёт
         // слово-«слой» перед подстановкой — это ловится ЗДЕСЬ, даже если
         // правило падежа такой ключ уже не проверяет.
-        assert.doesNotMatch(
-          template,
-          layerNoun,
+        assert.equal(
+          mentionsLayerNoun(code, template),
+          false,
           `${code}.${key}: исключение не может быть шаблоном имени слоя (в нём слово-«слой»): «${template}»`,
         );
         // И наоборот: основание исключения обязано подтверждаться шаблоном —
         // в кавычках подставляется мысль.
-        assert.match(
-          template,
-          thoughtMarker,
+        assert.equal(
+          mentionsThoughtNoun(code, template),
+          true,
           `${code}.${key}: в исключении должна подставляться мысль, а не слой: «${template}»`,
         );
       }
     }
+  });
+
+  it('регресс: «число»/«сложный»/«слово» не считаются словом-«слоем»', () => {
+    // Основание будущего исключения — произвольный текст; корень «сло» в
+    // обычных словах не делает его шаблоном имени слоя (ошибка dd081c7d:
+    // широкий шаблон /сло[а-яё]*/ краснил на «числе», «сложном», «слове»).
+    const thoughtText = 'Слить мысль «%1»: это сложный случай, число правок и слово-маркер';
+    assert.equal(mentionsLayerNoun('ru', thoughtText), false, 'обычные слова с «сло» — не слой');
+    assert.equal(mentionsThoughtNoun('ru', thoughtText), true, '«мысль» — основание исключения');
+
+    // А слово-«слой» в любой падежной форме по-прежнему считается шаблоном слоя.
+    for (const phrase of [
+      'Слить слой «%1» в слой «%2»?',
+      'Отличия от слоя «%1»…',
+      'Слито в слой «%1»: %2.',
+      'Все правки в слое будут удалены',
+      'слоями',
+      'слоёв',
+    ]) {
+      assert.equal(mentionsLayerNoun('ru', phrase), true, `слово-«слой» пропущено: «${phrase}»`);
+    }
+
+    assert.equal(mentionsLayerNoun('en', 'Edits of thought “%1”'), false);
+    assert.equal(mentionsLayerNoun('en', 'Merge layer “%1” into layer “%2”?'), true);
+    // 层 в составном слове не про слой — не шаблон имени слоя.
+    assert.equal(mentionsLayerNoun('zh', '想法「%1」的层次修改'), false);
+    assert.equal(mentionsLayerNoun('zh', '层「%1」与层「%2」的差异'), true);
+  });
+
+  it('регресс: мысль-основание принимается в любой разумной словоформе', () => {
+    for (const form of ['мысль', 'мысли', 'мыслью', 'мыслей', 'мыслями', 'мыслях']) {
+      assert.equal(
+        mentionsThoughtNoun('ru', `${form} «%1»`),
+        true,
+        `форма «${form}» обязана приниматься как основание исключения`,
+      );
+    }
+    assert.equal(mentionsThoughtNoun('en', 'Edits of thought “%1”'), true);
+    assert.equal(mentionsThoughtNoun('en', 'Edits of thoughts “%1”'), true);
+    assert.equal(mentionsThoughtNoun('zh', '想法「%1」的修改'), true);
   });
 
   it('фразы из постановки читаются правильно для любого имени', () => {
