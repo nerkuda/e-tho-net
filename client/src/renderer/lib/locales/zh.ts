@@ -2263,6 +2263,7 @@ export const zh = {
     'id 相同的想法将被更新；名称相同的将被复用（同义词合并）。其余内容将重新创建。',
   'importExport.title.importEtnx': '从 .etnx 导入',
   'importExport.label.importirovat': '导入',
+  'import.layerUnsupported': '无法在层「%1」中导入。请切换到基础层后重试。',
   'cloud.hasPostoyannyyKommentariy': '有永久评论',
   'cloud.postoyannogoKommentariyaNo': '没有永久评论',
   'cloud.hronologicheskihKommentariev': '时间线评论：%1',

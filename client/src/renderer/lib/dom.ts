@@ -277,12 +277,14 @@ function serverErrorText(like: ErrorLike | null): string | null {
   const details = like?.details;
   if (typeof details === 'object' && details !== null) {
     const record = details as {
+      code?: unknown;
       reason?: unknown;
       issue?: unknown;
       role?: unknown;
       status?: unknown;
       field?: unknown;
       limit?: unknown;
+      layer_title?: unknown;
     };
     // Потолок тела/файла (HTTP 413 от прокси или сервера) — это не «сервер
     // недоступен»: неканонический отказ по размеру получает собственный текст
@@ -312,6 +314,18 @@ function serverErrorText(like: ErrorLike | null): string | null {
     // идут прежним путём (code → details.reason/issue → общий текст).
     if (code === 'VALIDATION_ERROR' && typeof record.role === 'string' && record.role !== '') {
       return t('thoughtTypes.deleteRoleBlocked', typeRoleLabel(record.role));
+    }
+    // Импорт `.etnx` в сессии небазового слоя (задача 4d728d8e): сервер
+    // отклоняет его ДО записи и кладёт машиночитаемую причину в
+    // `details.code = "import_layer_unsupported"` вместе с именем слоя
+    // (`details.layer_title`). Общий «проверьте введённые данные» не называет
+    // слой и не подсказывает переключиться на основу; `details.reason`/`issue`
+    // у этого отказа нет — причина читается из `details.code` наравне с ними.
+    // Имени слоя нет (сервер его не нашёл) — прежний общий текст: внутренний
+    // идентификатор слоя пользователю ничего не объясняет.
+    if (code === 'VALIDATION_ERROR' && record.code === 'import_layer_unsupported') {
+      const layer = typeof record.layer_title === 'string' ? record.layer_title.trim() : '';
+      if (layer !== '') return t('import.layerUnsupported', layer);
     }
     const token =
       typeof record.reason === 'string'

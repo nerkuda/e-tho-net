@@ -3621,6 +3621,8 @@ export const en = {
     'Thoughts with a matching id will be updated; matching by title will be reused (synonyms merged). Everything else will be created anew.',
   'importExport.title.importEtnx': 'Import from .etnx',
   'importExport.label.importirovat': 'Import',
+  'import.layerUnsupported':
+    'Import is not available in layer “%1”. Switch to the base layer and try again.',
 
   // -- cloud -------------------------------------------------------------
   'cloud.hasPostoyannyyKommentariy': 'Has a permanent comment',
