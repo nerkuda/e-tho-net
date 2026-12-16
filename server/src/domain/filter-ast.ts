@@ -430,10 +430,20 @@ export function parseHierarchyLinkTypes(
         value: all,
       }, requestId);
     }
-    if (input['type_ids'] !== undefined || input['include_untyped'] !== undefined) {
+    // Поле ошибки — конфликтующий ключ (`include_untyped` при его наличии),
+    // а не первый проверяемый: иначе `{all:true, include_untyped:true}`
+    // указывает на `type_ids`, которого в форме нет (замечание приёмки).
+    if (input['type_ids'] !== undefined) {
       fail(
         `${path}: "all" is incompatible with "type_ids"/"include_untyped".`,
         { field: `${path}.type_ids` },
+        requestId,
+      );
+    }
+    if (input['include_untyped'] !== undefined) {
+      fail(
+        `${path}: "all" is incompatible with "type_ids"/"include_untyped".`,
+        { field: `${path}.include_untyped` },
         requestId,
       );
     }

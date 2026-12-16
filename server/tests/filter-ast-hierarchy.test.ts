@@ -460,6 +460,12 @@ describe('валидация параметра листа `mode` (e62aa4db, ad1
     bad({ ...base, mode: 'link_types' }, 'filter.link_types');
     // `all` вместе с набором; пустой набор; `all` не true; чужие ключи.
     bad({ ...base, mode: 'link_types', link_types: { all: true, type_ids: ['t'] } }, 'filter.link_types');
+    // Поле ошибки называет КОНФЛИКТУЮЩИЙ ключ, а не первый по порядку:
+    // при `all` + `include_untyped` виноват `include_untyped`.
+    bad(
+      { ...base, mode: 'link_types', link_types: { all: true, include_untyped: true } },
+      'filter.link_types.include_untyped',
+    );
     bad({ ...base, mode: 'link_types', link_types: { all: false } }, 'filter.link_types.all');
     bad({ ...base, mode: 'link_types', link_types: { type_ids: [] } }, 'filter.link_types');
     bad({ ...base, mode: 'link_types', link_types: { type_ids: [], include_untyped: false } }, 'filter.link_types');
