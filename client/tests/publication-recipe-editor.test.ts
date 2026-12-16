@@ -273,3 +273,40 @@ describe('рецепт публикации: билдер отдаёт AST-оп�
     assert.deepEqual(withKeys.sort, [{ key: 'title', order: 'desc' }]);
   });
 });
+
+describe('рецепт публикации: блокирующая запись останавливает автосохранение', () => {
+  // Замечание проверки 2026-12-16 по задаче 98d81a46, п. 2: у рецепта нет
+  // футера с гейтом «Применить»/«Сохранить», поэтому правило «пустой набор
+  // типов связей — блокирующая запись» обязан применять сам билдер: карточка
+  // не ставит нечестное определение в отложенное сохранение.
+  const leafWithTypes = (linkTypes: { type_ids: string[]; include_untyped: boolean }): FilterAst =>
+    ({
+      version: FILTER_AST_VERSION,
+      filter: {
+        entity: { kind: 'parents' },
+        operator: 'in_hierarchy',
+        mode: 'link_types',
+        link_types: linkTypes,
+        value: ['t-1'],
+      },
+    }) as unknown as FilterAst;
+
+  it('пустой набор — блокирующая запись, исполнимый набор — нет', () => {
+    const blocked = recipeMod.buildRecipeBuilder({
+      registry: new Map(),
+      initial: leafWithTypes({ type_ids: [], include_untyped: false }) as never,
+    });
+    assert.equal(blocked.hasBlockingIssues(), true, 'пустой набор блокирует автосохранение');
+
+    const playable = recipeMod.buildRecipeBuilder({
+      registry: new Map(),
+      initial: leafWithTypes({ type_ids: ['lt-1'], include_untyped: true }) as never,
+    });
+    assert.equal(playable.hasBlockingIssues(), false, 'исполнимый набор сохраняется');
+  });
+
+  it('чистый рецепт без сохранённого определения — не блокирующий', () => {
+    const handle = recipeMod.buildRecipeBuilder({ registry: new Map(), initial: null });
+    assert.equal(handle.hasBlockingIssues(), false);
+  });
+});

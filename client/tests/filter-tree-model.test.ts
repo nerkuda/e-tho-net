@@ -111,6 +111,9 @@ describe('дерево условий: сборка в wire-AST и чтение 
         { kind: 'property', property_id: 'p2', direction: 'in' },
         'eq',
         { kind: 'scalar', value: 42 },
+        // Черновик режима «в иерархии»: оператор `eq` режим не исполняет —
+        // в wire он не уходит (блокер проверки 2026-12-16), но модель его
+        // хранит: возврат иерархического оператора вернёт условие.
         { labels: { entity: 'Размер', value: '42' }, mode: 'all_links' },
       ),
       leaf(
@@ -156,7 +159,6 @@ describe('дерево условий: сборка в wire-AST и чтение 
           operator: 'eq',
           value: 42,
           labels: { entity: 'Размер', value: '42' },
-          mode: 'all_links',
         },
         {
           entity: { kind: 'parents' },
@@ -179,7 +181,7 @@ describe('дерево условий: сборка в wire-AST и чтение 
     ],
   };
 
-  it('трёхуровневое дерево даёт эталонный AST (операнд/оператор/значение/labels/mode + сортировка)', () => {
+  it('трёхуровневое дерево даёт эталонный AST (операнд/оператор/значение/labels; черновик режима не пишется)', () => {
     const ast = buildFilterAst(
       treeState(tree, [
         { key: 'title', order: 'asc' },
@@ -1026,6 +1028,80 @@ describe('набор типов связей режима link_types: запис
     assert.equal(back.mode, 'all_links');
     assert.equal(back.link_types, undefined);
     assert.deepEqual(wire(back), wireAst.filter, 'пересохранение старого определения не добавляет поле');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 5а. Режим «в иерархии» после смены оператора/операнда (блокер проверки
+//     2026-12-16): сервер отвергает mode у неприменимого листа — в wire он не
+//     пишется, а черновик модели сохраняется.
+// ---------------------------------------------------------------------------
+
+describe('режим «в иерархии» после смены оператора/операнда', () => {
+  const wire = (leafNode: FilterTreeLeaf): Record<string, unknown> =>
+    filterTreeToAst(leafNode) as unknown as Record<string, unknown>;
+  const draft = (): FilterTreeLeaf =>
+    leaf(
+      { kind: 'parents' },
+      'in_hierarchy',
+      { kind: 'list', items: ['t-1'] },
+      { mode: 'link_types', link_types: { type_ids: ['lt-1'], include_untyped: true } },
+    );
+
+  it('смена оператора на «=»: wire без mode/link_types, черновик модели цел', () => {
+    const source = draft();
+    // Так оператор меняет выбор в списке строки (`filterTreeOperatorChoice`).
+    source.operator = 'eq';
+    const ast = wire(source);
+    assert.equal('mode' in ast, false, 'неприменимый режим сервер отверг бы 422');
+    assert.equal('link_types' in ast, false, 'набор без своего режима условием не является');
+    assert.equal(source.mode, 'link_types', 'черновик остаётся в модели (возврат оператора вернёт условие)');
+
+    source.operator = 'in_hierarchy';
+    const back = wire(source);
+    assert.equal(back['mode'], 'link_types', 'обратный выбор оператора возвращает режим в wire');
+    assert.deepEqual(back['link_types'], { type_ids: ['lt-1'], include_untyped: true });
+  });
+
+  it('смена операнда на «Вид вложения»/типы: wire без mode/link_types', () => {
+    for (const entity of [
+      { kind: 'attachments' },
+      { kind: 'type' },
+      { kind: 'link_type' },
+      { kind: 'keywords', scope: ['title'] },
+    ] as FilterAstEntity[]) {
+      const source = draft();
+      // Так операнд меняет список «Что»: entity + сброс значения + оператор из
+      // профиля нового операнда (для этих операндов иерархии в профиле нет).
+      source.entity = { ...entity };
+      source.operator = 'eq';
+      source.value = { kind: 'none' };
+      const ast = wire(source);
+      assert.equal('mode' in ast, false, `${entity.kind}: режим неприменимому операнду не пишется`);
+      assert.equal('link_types' in ast, false, `${entity.kind}: набор не пишется`);
+    }
+  });
+
+  it('применимые операнды серверного набора режим по-прежнему пишут', () => {
+    for (const entity of [
+      { kind: 'id' },
+      { kind: 'parents' },
+      { kind: 'children' },
+      { kind: 'property', property_id: 'p-1' },
+      { kind: 'targets' },
+      { kind: 'owner' },
+    ] as FilterAstEntity[]) {
+      for (const operator of ['in_hierarchy', 'not_in_hierarchy'] as const) {
+        const ast = wire(
+          leaf(entity, operator, { kind: 'list', items: ['t-1'] }, {
+            mode: 'link_types',
+            link_types: { all: true },
+          }),
+        );
+        assert.equal(ast['mode'], 'link_types', `${entity.kind}/${operator}: режим уходит в wire`);
+        assert.deepEqual(ast['link_types'], { all: true });
+      }
+    }
   });
 });
 
