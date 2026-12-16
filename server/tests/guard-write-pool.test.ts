@@ -133,6 +133,254 @@ function scanMutation(fixture: { file: string; from: string; to: string }): Guar
   }
 }
 
+/** Фикстура самопроверки: мутация реального исходника и её имя в реестре. */
+interface FixtureCase {
+  name: string;
+  file: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * Дофиксовые формы обоих мест и форма с `;` в шаблоне (замечание приёмки:
+ * `[^;]` в окне правила пропускал её). Линия сверяется с реестром целиком,
+ * поэтому снятие кейса краснит прогон.
+ */
+const FIXTURE_CASES: readonly FixtureCase[] = [
+  {
+    name: 'пул: String(err) в сообщении INTERNAL',
+    file: POOL_FILE,
+    from: "new EtnError('INTERNAL', 'Internal server error', { resultUnknown: true })",
+    to: "new EtnError('INTERNAL', String(err), { resultUnknown: true })",
+  },
+  {
+    name: 'воркер: String(err) в плоском ответе',
+    file: WORKER_FILE,
+    from: "error: { code, message: 'Internal server error' },",
+    to: 'error: { code, message: String(err) },',
+  },
+  {
+    name: 'воркер: тернарник err.message/String(err)',
+    file: WORKER_FILE,
+    from: "error: { code, message: 'Internal server error' },",
+    to: 'error: { code, message: err instanceof Error ? err.message : String(err) },',
+  },
+];
+
+/** Реестр фикстур: линия и реестр правятся вместе (сверка с `exact`). */
+const FIXTURE_CASE_REGISTRY: readonly string[] = [
+  'пул: String(err) в сообщении INTERNAL',
+  'воркер: String(err) в плоском ответе',
+  'воркер: тернарник err.message/String(err)',
+];
+
+/** Sentinel-имена фикстур: зашиты отдельно от линии и реестра. */
+const FIXTURE_SENTINELS: readonly string[] = [
+  'пул: String(err) в сообщении INTERNAL',
+  'воркер: тернарник err.message/String(err)',
+];
+
+/** Позитивная проверка: `file === null` — сам файл сторожа. */
+interface PositiveCheck {
+  name: string;
+  file: string | null;
+  pattern: RegExp;
+  reason: string;
+}
+
+/**
+ * Позитивы самопроверки: исполнение clean-check, проверка результата фикстур,
+ * stdio-логгер пула записи (`cli.ts`). Нейтрализация любой краснит прогон —
+ * на это и были замечания приёмки.
+ */
+const POSITIVE_CHECKS: readonly PositiveCheck[] = [
+  {
+    name: 'дерево проверяется правилами класса',
+    file: null,
+    pattern: /assertGuardClean\(SERVER_SRC_ROOT, INTERNAL_TEXT_RULES\)/,
+    reason: 'clean-check нейтрализован: правило класса по дереву не исполняется',
+  },
+  {
+    name: 'фикстуры проверяют нарушения',
+    file: null,
+    pattern: /assert\.ok\(\s*violations\.length > 0/,
+    reason: 'проверка результата фикстуры снята: мутация проходит молча',
+  },
+  {
+    name: 'кейсы самопроверки исполняются',
+    file: null,
+    pattern: /for \(const testCase of LINE_CHECK_CASES\)/,
+    reason: 'таблица кейсов самопроверки не исполняется — пустота не краснит',
+  },
+];
+
+/** Реестр позитивов: линия и реестр правятся вместе. */
+const POSITIVE_CHECK_REGISTRY: readonly string[] = [
+  'дерево проверяется правилами класса',
+  'фикстуры проверяют нарушения',
+  'кейсы самопроверки исполняются',
+];
+
+/** Sentinel-имена позитивов: связка «выведено из линии и реестра» краснит кейс. */
+const POSITIVE_CHECK_SENTINELS: readonly string[] = [
+  'дерево проверяется правилами класса',
+  'фикстуры проверяют нарушения',
+];
+
+/**
+ * Нарушения линии включения по данным: пустая линия, снятая запись реестра,
+ * при `exact` — и запись линии вне реестра. Чистая функция — кейсы
+ * `LINE_CHECK_CASES` проверяют её напрямую. Образец — `guard-internal-error-text`.
+ */
+function lineViolations(
+  lineName: string,
+  line: readonly string[],
+  registry: readonly string[],
+  options: { exact?: boolean } = {},
+): string[] {
+  const violations: string[] = [];
+  if (line.length === 0) {
+    violations.push(`${lineName}: линия пуста — обход не сокращается до нуля`);
+  }
+  const present = new Set(line);
+  for (const entry of registry) {
+    if (!present.has(entry)) {
+      violations.push(`${lineName}: ${entry} — запись реестра снята из линии`);
+    }
+  }
+  if (options.exact === true) {
+    const required = new Set(registry);
+    for (const entry of line) {
+      if (!required.has(entry)) {
+        violations.push(`${lineName}: ${entry} — запись линии отсутствует в реестре`);
+      }
+    }
+  }
+  return violations;
+}
+
+/** Сам сторож: позитивы-«мета» проверяют его собственный текст. */
+const SELF_FILE = fileURLToPath(import.meta.url);
+
+/** Нарушения позитивов: шаблон не найден в файле (или сам сторож не читается). */
+function positiveCheckViolations(
+  checks: readonly PositiveCheck[],
+  read: (rel: string | null) => string,
+): string[] {
+  const violations: string[] = [];
+  for (const check of checks) {
+    if (!check.pattern.test(read(check.file))) {
+      violations.push(`  • ${check.name}: ${check.reason}`);
+    }
+  }
+  return violations;
+}
+
+/** Кейс самопроверки функций линий. */
+interface LineCheckCase {
+  name: string;
+  expected: 'red' | 'clean';
+  violations: string[];
+}
+
+/** Кейсы функций линий и sentinel-кейсы настоящих линий (образец d25cdc0b). */
+const LINE_CHECK_CASES: readonly LineCheckCase[] = [
+  {
+    name: 'линия: пустая — красная',
+    expected: 'red',
+    violations: lineViolations('fixtureLine', [], []),
+  },
+  {
+    name: 'линия: запись реестра снята — красная',
+    expected: 'red',
+    violations: lineViolations('fixtureLine', ['fixture-a'], ['fixture-a', 'fixture-b'], {
+      exact: true,
+    }),
+  },
+  {
+    name: 'линия: надмножество при exact — красное',
+    expected: 'red',
+    violations: lineViolations('fixtureLine', ['fixture-a', 'fixture-b'], ['fixture-a'], {
+      exact: true,
+    }),
+  },
+  ...FIXTURE_SENTINELS.map(
+    (fixtureName): LineCheckCase => ({
+      name: `FIXTURE_CASES: снят кейс «${fixtureName}»`,
+      expected: 'red',
+      violations: lineViolations(
+        'FIXTURE_CASES',
+        FIXTURE_CASES.map((testCase) => testCase.name).filter((name) => name !== fixtureName),
+        FIXTURE_CASE_REGISTRY,
+        { exact: true },
+      ),
+    }),
+  ),
+  {
+    name: 'FIXTURE_CASES: линия согласована с реестром',
+    expected: 'clean',
+    violations: lineViolations(
+      'FIXTURE_CASES',
+      FIXTURE_CASES.map((testCase) => testCase.name),
+      FIXTURE_CASE_REGISTRY,
+      { exact: true },
+    ),
+  },
+  ...POSITIVE_CHECK_SENTINELS.map(
+    (checkName): LineCheckCase => ({
+      name: `POSITIVE_CHECKS: снята проверка «${checkName}»`,
+      expected: 'red',
+      violations: lineViolations(
+        'POSITIVE_CHECKS',
+        POSITIVE_CHECKS.map((check) => check.name).filter((name) => name !== checkName),
+        POSITIVE_CHECK_REGISTRY,
+        { exact: true },
+      ),
+    }),
+  ),
+  {
+    name: 'POSITIVE_CHECKS: линия согласована с реестром',
+    expected: 'clean',
+    violations: lineViolations(
+      'POSITIVE_CHECKS',
+      POSITIVE_CHECKS.map((check) => check.name),
+      POSITIVE_CHECK_REGISTRY,
+      { exact: true },
+    ),
+  },
+  {
+    name: 'positiveCheckViolations: шаблон не найден — красный',
+    expected: 'red',
+    violations: positiveCheckViolations(
+      [{ name: 'fixture', file: null, pattern: /x/, reason: 'r' }],
+      () => 'y',
+    ),
+  },
+  {
+    name: 'positiveCheckViolations: всё на месте — чисто',
+    expected: 'clean',
+    violations: positiveCheckViolations(
+      [{ name: 'fixture', file: null, pattern: /x/, reason: 'r' }],
+      () => 'x',
+    ),
+  },
+];
+
+/** Реестр кейсов самопроверки: литерал, снятие записи любой стороны краснит. */
+const LINE_CHECK_REGISTRY: readonly string[] = [
+  'линия: пустая — красная',
+  'линия: запись реестра снята — красная',
+  'линия: надмножество при exact — красное',
+  'FIXTURE_CASES: снят кейс «пул: String(err) в сообщении INTERNAL»',
+  'FIXTURE_CASES: снят кейс «воркер: тернарник err.message/String(err)»',
+  'FIXTURE_CASES: линия согласована с реестром',
+  'POSITIVE_CHECKS: снята проверка «дерево проверяется правилами класса»',
+  'POSITIVE_CHECKS: снята проверка «фикстуры проверяют нарушения»',
+  'POSITIVE_CHECKS: линия согласована с реестром',
+  'positiveCheckViolations: шаблон не найден — красный',
+  'positiveCheckViolations: всё на месте — чисто',
+];
+
 describe('guard: write-пул — контекст задачи, writer-соединение, никакой FX', () => {
   it('воркер не применяет миграции и не открывает сеть через openNetworkDb', () => {
     assertGuardClean(SERVER_SRC_ROOT, [
@@ -320,31 +568,52 @@ describe('guard: write-пул — контекст задачи, writer-соед
     assertGuardClean(SERVER_SRC_ROOT, INTERNAL_TEXT_RULES);
   });
 
+  it('линии самопроверки не пусты и согласованы с реестрами (9cf5a6b9)', () => {
+    const found = [
+      ...lineViolations(
+        'FIXTURE_CASES',
+        FIXTURE_CASES.map((testCase) => testCase.name),
+        FIXTURE_CASE_REGISTRY,
+        { exact: true },
+      ),
+      ...lineViolations(
+        'POSITIVE_CHECKS',
+        POSITIVE_CHECKS.map((check) => check.name),
+        POSITIVE_CHECK_REGISTRY,
+        { exact: true },
+      ),
+      ...lineViolations(
+        'LINE_CHECK_CASES',
+        LINE_CHECK_CASES.map((testCase) => testCase.name),
+        LINE_CHECK_REGISTRY,
+        { exact: true },
+      ),
+      ...positiveCheckViolations(POSITIVE_CHECKS, (rel) =>
+        rel === null ? fs.readFileSync(SELF_FILE, 'utf8') : readSource(rel),
+      ),
+    ];
+    assert.deepEqual(found, [], `самопроверка 9cf5a6b9 не удержана:\n${found.join('\n')}`);
+  });
+
+  it('самопроверка: функции линий краснят пустоту и снятые записи (9cf5a6b9)', () => {
+    const failures: string[] = [];
+    for (const testCase of LINE_CHECK_CASES) {
+      const red = testCase.violations.length !== 0;
+      if (red !== (testCase.expected === 'red')) {
+        failures.push(
+          `${testCase.name}: ожидалось «${testCase.expected}», нарушений ${testCase.violations.length}`,
+        );
+      }
+    }
+    assert.deepEqual(failures, [], `кейсы самопроверки не держат поведение:\n${failures.join('\n')}`);
+  });
+
   it('сторож краснеет на дофиксовых мутациях (самопроверка 9cf5a6b9)', () => {
-    // Мутации, которые снимала приёмка: сообщение пула с `String(err)` и
-    // плоский ответ воркера с `String(err)`/тернарником от `err.message`.
-    const mutations = [
-      {
-        file: POOL_FILE,
-        from: "new EtnError('INTERNAL', 'Internal server error', { resultUnknown: true })",
-        to: "new EtnError('INTERNAL', String(err), { resultUnknown: true })",
-      },
-      {
-        file: WORKER_FILE,
-        from: "error: { code, message: 'Internal server error' },",
-        to: 'error: { code, message: String(err) },',
-      },
-      {
-        file: WORKER_FILE,
-        from: "error: { code, message: 'Internal server error' },",
-        to: 'error: { code, message: err instanceof Error ? err.message : String(err) },',
-      },
-    ] as const;
-    for (const mutation of mutations) {
-      const violations = scanMutation(mutation);
+    for (const testCase of FIXTURE_CASES) {
+      const violations = scanMutation(testCase);
       assert.ok(
         violations.length > 0,
-        `сторож не поймал мутацию «${mutation.to}» в ${mutation.file}`,
+        `сторож не поймал мутацию «${testCase.name}» в ${testCase.file}`,
       );
     }
   });
