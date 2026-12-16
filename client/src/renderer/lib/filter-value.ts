@@ -41,6 +41,7 @@
 
 import {
   FILTER_AST_HIERARCHY_MODES,
+  filterAstHierarchyModeApplies,
   filterHierarchyLinkTypesEmpty,
   filterProfileHasTime,
   typeNameKey,
@@ -856,30 +857,20 @@ export function renderFilterValue(
  * ADR 421dc47d п.5/п.10): «Мысль», «Родители», «Потомки», свойство-связь,
  * «Цели» хроники и «Владельцы» вложений. У «Типа»/«Типа связи» режим
  * неприменим (своя иерархия подтипов), у остальных операторов иерархии нет.
- * Набор сверен с серверным `HIERARCHY_MODE_OPERANDS` — иначе клиент показал бы
- * режим, который сервер отвергнет.
+ * Состав операндов — общий с записью wire предикат `@etn/shared`
+ * (`filterAstHierarchyModeApplies`); своего словаря здесь нет.
  */
 export function filterHierarchyModeApplicable(
   leaf: FilterTreeLeaf,
   data: FilterTreeData,
 ): boolean {
-  if (!HIERARCHY_OPS.has(leaf.operator)) return false;
-  switch (leaf.entity.kind) {
-    case 'id':
-    case 'parents':
-    case 'children':
-    case 'targets':
-    case 'owner':
-      return true;
-    case 'property':
-      // Оператор «в иерархии» профиль даёт только свойству-связи; удалённое
-      // свойство (реестр не знает) контрол не прячет — восстановят свойство,
-      // условие останется исполнимым.
-      return filterValueRegistryEntry(leaf, data)?.value_type === 'link' ||
-        filterValueRegistryEntry(leaf, data) === undefined;
-    default:
-      return false;
-  }
+  if (!filterAstHierarchyModeApplies(leaf.entity.kind, leaf.operator)) return false;
+  if (leaf.entity.kind !== 'property') return true;
+  // Оператор «в иерархии» профиль даёт только свойству-связи; удалённое
+  // свойство (реестр не знает) контрол не прячет — восстановят свойство,
+  // условие останется исполнимым.
+  return filterValueRegistryEntry(leaf, data)?.value_type === 'link' ||
+    filterValueRegistryEntry(leaf, data) === undefined;
 }
 
 /**

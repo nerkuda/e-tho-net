@@ -525,11 +525,21 @@ export function unlocalizedFilterIssues(issues: readonly FilterIssue[]): FilterI
   return issues.filter((issue) => issue.path === '');
 }
 
+/**
+ * Записи, запрещающие применение/запись: красные (`error`) и жёлтые
+ * `blocking` (нечестная форма — пустой набор типов связей). Один список для
+ * гейта футера и для мест БЕЗ футера (строка поиска, рецепт публикации:
+ * запрос/сохранение не уходят, пока список не пуст).
+ */
+export function blockingFilterIssues(issues: readonly FilterIssue[]): FilterIssue[] {
+  return issues.filter((issue) => issue.severity === 'error' || issue.blocking === true);
+}
+
 /** Есть ли красное (запрет применения) — требование 44d61c8a. */
 export function hasBlockingIssues(issues: readonly FilterIssue[]): boolean {
   // `blocking` — жёлтая запись нечестной формы (пустой набор типов связей), её
   // исполнение отвергнет: запрет тот же, что у красного (S4 8d06f52a).
-  return issues.some((issue) => issue.severity === 'error' || issue.blocking === true);
+  return blockingFilterIssues(issues).length > 0;
 }
 
 /**

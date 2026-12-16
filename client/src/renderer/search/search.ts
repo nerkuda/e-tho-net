@@ -108,6 +108,13 @@ import { createDebouncedWriter } from '../lib/debounced-writer.js';
 import { menuAction, isInsideMenu, showMenuAt } from '../lib/menu.js';
 import { notice } from '../lib/notice.js';
 import { t } from '../lib/i18n.js';
+// Записи конструктора, запрещающие запрос (замечание проверки 2026-12-16 п.2:
+// у строки поиска нет футера с гейтом «Применить»).
+import {
+  blockingFilterIssues,
+  constructorFilterIssues,
+  type FilterIssue,
+} from '../lib/filter-diagnostics.js';
 // Пользовательский текст неразрешённого токена — по `reason`, а не по
 // серверному `message` (ADR daab6ac4 §4); помощник общий с редактором отбора.
 import { tokenIssueMessage } from '../lib/token-issue-message.js';
@@ -994,6 +1001,19 @@ async function run(): Promise<void> {
     await runById(networkId, idQuery);
     return;
   }
+  // Блокирующая запись конструктора (пустой набор типов связей режима
+  // «в иерархии по выбранным типам»): запрос НЕ уходит — сервер отверг бы его
+  // формой (422). У строки поиска нет футера с гейтом «Применить»
+  // (замечание проверки 2026-12-16 п.2), поэтому гейт стоит здесь, а
+  // пользователь видит диагностику в результатах.
+  const blocking = blockingFilterIssues(constructorFilterIssues(options.tree ?? null));
+  if (blocking.length > 0) {
+    if (resultsBox !== null) {
+      clearResults(resultsBox);
+      renderBlockingFilterDiagnostics(resultsBox, blocking);
+    }
+    return;
+  }
   const scopes = scopesFor(options);
   // HOME сети — для фильтра чипов строк-записей: общий резолвер (кеш на сеть),
   // запрос стартует ПАРАЛЛЕЛЬНО поиску. Выдача ждёт оба промиса: без HOME первый
@@ -1258,6 +1278,20 @@ function renderUnresolvedDiagnostics(
   block.append(el('p', 'search-diagnostic-warning', t('search.unresolvedTokens')));
   for (const issue of issues) {
     block.append(el('div', 'search-diagnostic-item', tokenIssueMessage(issue.token, issue.reason)));
+  }
+  box.append(block);
+}
+
+/**
+ * Блокирующие записи конструктора в результатах поиска (замечание проверки
+ * 2026-12-16 п.2: у строки поиска нет футера): запрос не ушёл, пользователь
+ * видит причину вместо серверной ошибки. Текст записи уже локализован
+ * конструктором (`filterDiagnostics.*`).
+ */
+function renderBlockingFilterDiagnostics(box: Element, issues: readonly FilterIssue[]): void {
+  const block = div('search-diagnostics');
+  for (const issue of issues) {
+    block.append(el('p', 'search-diagnostic-warning', issue.message));
   }
   box.append(block);
 }

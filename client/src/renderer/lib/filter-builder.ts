@@ -39,6 +39,7 @@ import {
   SORT_ORDERS,
   STRUCTURE_AUTHOR_OPS,
   STRUCTURE_SORTS,
+  filterAstHierarchyModeApplies,
   filterProfileOperandOperators,
   getFilterProfile,
   typeNameKey,
@@ -2387,10 +2388,15 @@ export function filterTreeToAst(node: FilterTreeNode): FilterAstNode {
   const value = filterTreeValueToAst(node.value);
   if (value !== undefined) leaf.value = value;
   if (node.labels !== undefined) leaf.labels = node.labels;
-  if (node.mode !== undefined) leaf.mode = node.mode;
+  // Режим и набор — только применимому листу (операнд серверного набора ×
+  // иерархический оператор): после смены оператора/операнда черновик модели
+  // остаётся, но в wire не уходит — иначе сервер отверг бы условие формой (422),
+  // а контрол режима в строке уже скрыт (блокер проверки 2026-12-16).
+  const hierarchyModeApplies = filterAstHierarchyModeApplies(node.entity.kind, node.operator);
+  if (node.mode !== undefined && hierarchyModeApplies) leaf.mode = node.mode;
   // Набор типов уходит в wire ТОЛЬКО при своём режиме (ADR 421dc47d п.11):
   // черновик модели, оставшийся после переключения режима, условием не является.
-  if (node.mode === 'link_types') leaf.link_types = normalizeFilterAstLinkTypes(node.link_types);
+  if (leaf.mode === 'link_types') leaf.link_types = normalizeFilterAstLinkTypes(node.link_types);
   if (node.service === true) leaf.service = true;
   return leaf;
 }

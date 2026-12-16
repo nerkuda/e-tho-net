@@ -823,7 +823,13 @@ function buildRecipePane(): HTMLElement {
   let recipeFromKey: string | null = null;
   /** Любая правка формы рецепта — в отложенное сохранение (ошибка 82aada28). */
   const onRecipeChange = (): void => {
-    if (builder !== null) queueSave({ title_recipe: builder.getDefinition() });
+    // Блокирующая запись отбора (пустой набор типов связей режима «в иерархии»,
+    // замечание проверки 2026-12-16 п.2) НЕ автосохраняется: сервер отверг бы
+    // определение при сборке публикации, а футера с гейтом у рецепта нет.
+    // Строки рецепта показывают диагностику; сохранится, как только набор станет
+    // исполнимым.
+    if (builder === null || builder.hasBlockingIssues()) return;
+    queueSave({ title_recipe: builder.getDefinition() });
   };
 
   const networkId = store.state.networkId;

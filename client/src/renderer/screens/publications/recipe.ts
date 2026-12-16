@@ -33,7 +33,12 @@ import {
   readFilterDefinitionDetailed,
   type FilterCriteriaState,
 } from '../../lib/filter-builder.js';
-import { lostConditionIssues, type FilterIssue } from '../../lib/filter-diagnostics.js';
+import {
+  constructorFilterIssues,
+  hasBlockingIssues,
+  lostConditionIssues,
+  type FilterIssue,
+} from '../../lib/filter-diagnostics.js';
 import { buildFilterEditor, type FilterEditorHandle } from '../../lib/filter-editor.js';
 import type { FilterTreeData } from '../../lib/filter-tree.js';
 import {
@@ -55,6 +60,13 @@ export interface RecipeBuilder {
   root: HTMLElement;
   /** Текущее определение отбора рецепта — AST-тело профиля «публикации». */
   getDefinition: () => PublicationTitleRecipe;
+  /**
+   * Есть блокирующая запись отбора (пустой набор типов связей режима
+   * «в иерархии»): автосохранение карточки НЕ ставится — сервер отверг бы такое
+   * определение при сборке публикации, а футера с гейтом у рецепта нет
+   * (замечание проверки 2026-12-16 п.2).
+   */
+  hasBlockingIssues: () => boolean;
   /** Размонтировать редактор (пересборка формы/закрытие карточки). */
   destroy: () => void;
 }
@@ -233,6 +245,7 @@ export function buildRecipeBuilder(opts: {
         // `sort`/`order` (класс дефектов ca864656, 32fd6125).
         sort: (state.sortKeys ?? []).length > 0,
       }),
+    hasBlockingIssues: () => hasBlockingIssues(constructorFilterIssues(state.tree ?? null)),
     destroy: () => editor.destroy(),
   };
 }

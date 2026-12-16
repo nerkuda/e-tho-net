@@ -90,6 +90,31 @@ export const FILTER_AST_HIERARCHY_MODES = ['structural', 'all_links', 'link_type
 export type FilterAstHierarchyMode = (typeof FILTER_AST_HIERARCHY_MODES)[number];
 
 /**
+ * Операнды, у которых иерархический обход исполним (требование ad129d4c,
+ * ADR 421dc47d п.5/п.10/п.13): «Мысль», «Родители», «Потомки», свойство-связь,
+ * «Цели» хроники и «Владельцы» вложений. Сервер принимает режим только у них
+ * (`HIERARCHY_MODE_OPERANDS`, `server/src/domain/filter-ast.ts`), поэтому в wire
+ * режим и набор пишутся лишь применимому операнду — иначе сервер отверг бы лист
+ * формой (422), когда контрол режима в строке уже скрыт (блокер проверки
+ * 2026-12-16 по задаче 98d81a46).
+ */
+export const FILTER_AST_HIERARCHY_OPERANDS = ['id', 'parents', 'children', 'property', 'targets', 'owner'] as const;
+
+/**
+ * Применим ли режим «в иерархии» листу по паре «операнд × оператор»: набор
+ * {@link FILTER_AST_HIERARCHY_OPERANDS} и только иерархические операторы.
+ * Клиентская точка правды для записи wire — редактор и будущая карточка
+ * публикации (`dea01588`).
+ */
+export function filterAstHierarchyModeApplies(
+  kind: FilterAstEntityKind,
+  operator: FilterAstOperator,
+): boolean {
+  if (operator !== 'in_hierarchy' && operator !== 'not_in_hierarchy') return false;
+  return (FILTER_AST_HIERARCHY_OPERANDS as readonly string[]).includes(kind);
+}
+
+/**
  * Набор типов связей режима `link_types` (требование ad129d4c, ADR 421dc47d
  * п.1). Две взаимоисключающие формы:
  *
