@@ -1012,6 +1012,10 @@ export const en = {
    * в позицию курсора.
    */
   'comment.cmd.insertImage': 'Insert image…',
+  /** "Insert publication link…" command (error d90a5e64: action registry entry). */
+  'comment.cmd.insertPublication': 'Insert publication link…',
+  /** "Paste the template text from the thought type" command (error d90a5e64). */
+  'comment.cmd.insertTemplate': 'Paste the template text from the thought type',
   /** Ошибка создания мысли из выделения (ТП3, задача 5f854e7a). */
   'comment.create.error': 'Failed to create thought',
   /** Не найден родитель для новой мысли (ТП3, задача 5f854e7a). */
@@ -1242,6 +1246,10 @@ export const en = {
   'commandPalette.commentEditOnly': 'Available only while editing the comment',
   /** Reason for unavailable image insert: the field has no attachments owner (error eb49417c). */
   'commandPalette.insertImageAttachmentsOnly': 'Available in a comment that supports attachments',
+  /** Reason for unavailable thought insert: the comment has no owning thought (error d90a5e64). */
+  'commandPalette.thoughtInsertOwnerOnly': 'Available in a comment with an owning thought',
+  /** Reason for unavailable template insert: the thought type has no comment template (d90a5e64). */
+  'commandPalette.insertTemplateTypeOnly': 'Available when the thought type has a comment template',
   /** Positive note for thought commands: a thought must be selected. */
   'commandPalette.needsThought': 'Available with a selected thought',
   /** Positive note for a typed filter: the selected thought needs a type. */
@@ -2773,8 +2781,6 @@ export const en = {
   'publications.mentions.roleDirect': 'property “%1”',
   /** Строка усечения списка (подстановки — показано, всего). */
   'publications.mentions.more': '%1 of %2 shown',
-  /** Пункт меню вставки ссылки в редакторе. */
-  'publications.link.insert': 'Insert publication link…',
   /** Пометка ссылки на удалённую публикацию (рендер, как у мыслей). */
   'publications.link.deleted': 'deleted',
 
@@ -3424,7 +3430,6 @@ export const en = {
   'markdownField.notSucceededPasteLinkRefTextNot':
     'Failed to insert the link: the text “%1” was not found in the source (changed by formatting).',
   'markdownField.notSucceededSaveLinkRef': 'Failed to save the link: %1',
-  'markdownField.pasteTextShablonaTypeThought': 'Paste the template text from the thought type',
   'markdownField.notSucceededPasteImageFieldsNo':
     'Failed to insert the image: the field has no owner.',
   'markdownField.izobrazhenie': 'image',

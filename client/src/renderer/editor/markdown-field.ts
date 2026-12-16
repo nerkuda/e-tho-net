@@ -43,7 +43,6 @@ import {
 } from '../drafts.js';
 import { invalidateQueries, onRoutedRealtimeEvent, queryKeys } from '../lib/live/index.js';
 import { div, el, errText, renderHtml } from '../lib/dom.js';
-import { pickEntitiesModal } from '../lib/entity-picker.js';
 import { t } from '../lib/i18n.js';
 import { etn } from '../lib/etn.js';
 import { FLUSH_LIVE_EDITS_EVENT } from '../lib/field-exit.js';
@@ -82,7 +81,8 @@ import {
 } from './comment-commands.js';
 import { commentFieldKeymapExtension } from './comment-format.js';
 import { createViewCommentCommandHost } from './comment-view-actions.js';
-import { commentThoughtInsertMenuItems } from './comment-thought-insert.js';
+import { commentThoughtInsertDisabled, commentThoughtInsertMenuItems } from './comment-thought-insert.js';
+import { insertPublicationMenuItem } from './comment-publication-insert.js';
 import { showInsertImageDialog, type InsertResourceResult } from './insert-image-dialog.js';
 import {
   collapseScopeExtension,
@@ -153,6 +153,32 @@ export function insertImageMenuItem(host: CommentCommandHost): MenuItem | null {
       runCommentCommand('comment.insertImage', host);
     },
     { actionId: 'comment.insertImage' },
+  );
+}
+
+/**
+ * Непустой шаблон комментария типа мысли-владельца либо `null` — единая точка
+ * условия «Вставить текст шаблона из типа мысли» (ошибка d90a5e64): по нему
+ * строятся пункт меню, обработка команды и признак доступности в палитре.
+ */
+export function commentInsertTemplateText(host: CommentCommandHost): string | null {
+  const template = host.getInsertTemplate?.() ?? null;
+  return template !== null && template.trim() !== '' ? template : null;
+}
+
+/**
+ * Пункт контекстного меню «Вставить текст шаблона из типа мысли»; `null` —
+ * шаблона нет, пункта нет (прежнее поведение меню). Пункт несёт `actionId`
+ * (ошибка d90a5e64), исполнение — запись реестра `comment.insertTemplate`.
+ */
+export function insertTemplateMenuItem(host: CommentCommandHost): MenuItem | null {
+  if (commentInsertTemplateText(host) === null) return null;
+  return menuAction(
+    t('comment.cmd.insertTemplate'),
+    () => {
+      runCommentCommand('comment.insertTemplate', host);
+    },
+    { actionId: 'comment.insertTemplate' },
   );
 }
 
@@ -1199,6 +1225,12 @@ export function createMarkdownField(opts: {
       // доступности команды в палитре (ошибка eb49417c): без владельца
       // вложений «Вставить картинку…» из палитры была бы обманом.
       hasAttachmentsOwner: opts.attachmentsOwner !== undefined,
+      // Доступность вставки мыслей (ошибка d90a5e64) — то же условие, что у
+      // пунктов меню: палитра спрашивает источник поля, а не повторяет предикат.
+      canInsertThoughts: () => !commentThoughtInsertDisabled(commandHost),
+      // Наличие шаблона типа мысли (ошибка d90a5e64): без непустого шаблона
+      // пункта «Вставить текст шаблона…» нет и в меню, и в палитре.
+      hasInsertTemplate: () => commentInsertTemplateText(commandHost) !== null,
     });
   }
   const view = div('md-field-view comment-view');
@@ -1508,6 +1540,11 @@ export function createMarkdownField(opts: {
     // Мысли-владельцы (родители новых мыслей, ТЗ5): цели-чипсы записи либо
     // владелец. `null` — вложенного списка нет, родитель выводится из владельца.
     getCommentParents: () => opts.commentContext?.getParentThoughtIds?.() ?? null,
+    // Шаблон комментария типа мысли-владельца (ошибка d90a5e64): источник
+    // наличия команды «Вставить текст шаблона…» для пункта меню и палитры.
+    // Опция владельца поля не имеет побочных эффектов — значение читается
+    // при сборке пункта меню и при снятии состояния палитрой.
+    getInsertTemplate: () => opts.onInsertTemplate?.() ?? null,
     // Хук привязки созданной мысли к записи (0.12.2, задача e36d23a3): у тела
     // дневниковой записи задаётся владельцем поля; у обычного комментария — нет.
     attachCreatedThought: (thoughtId) => opts.commentContext?.attachCreatedThought?.(thoughtId),
@@ -1558,6 +1595,16 @@ export function createMarkdownField(opts: {
       if (command === 'comment.unfold') {
         if (editing) return false;
         return toggleCommentViewSection('unfold');
+      }
+      // «Вставить текст шаблона из типа мысли» (08-ui-spec.md §6.4; запись
+      // реестра — ошибка d90a5e64): команда уровня поля действует в правке —
+      // меню и палитра вне правки её не предлагают. Шаблона нет — команда не
+      // обрабатывается (пункт меню и строка палитры в этом случае не строятся).
+      if (command === 'comment.insertTemplate') {
+        const template = commentInsertTemplateText(commandHost);
+        if (template === null || !editing || editor === null) return false;
+        editor.insertAtCaret(template);
+        return true;
       }
       if (command === 'comment.edit') {
         // Вход в правку кнопкой под полем или F2 — один путь (элемент a0e5bc2e).
@@ -2327,41 +2374,12 @@ export function createMarkdownField(opts: {
       if (editor === null) return;
       const items: MenuItem[] = buildCommentMenuItems(commandHost);
       const extras: MenuItem[] = [];
-      const template = opts.onInsertTemplate?.() ?? null;
-      if (template !== null && template.trim() !== '') {
-        extras.push(
-          menuAction(t('markdownField.pasteTextShablonaTypeThought'), () => {
-            if (editor === null) return;
-            if (area.classList.contains('hidden')) {
-              // Поле в view-режиме: переключаем в edit и подставляем текст.
-              showEdit(template);
-            } else {
-              editor.insertAtCaret(template);
-            }
-          }),
-        );
-      }
-      extras.push(
-        menuAction(t('publications.link.insert'), () => {
-          if (editor === null) return;
-          void pickEntitiesModal({
-            networkId,
-            kind: 'publications',
-            title: t('publications.field.pickerTitle'),
-            single: true,
-          }).then((ids) => {
-            const id = ids?.[0];
-            if (id === undefined || editor === null) return;
-            void etn.publications
-              .get(networkId, id)
-              .then((pub) => {
-                if (editor === null) return;
-                editor.insertAtCaret(`[[#pub:${pub.id}|${pub.title}]]`);
-              })
-              .catch(() => undefined);
-          });
-        }),
-      );
+      // Все четыре пункта вставки — записи реестра области `comment-field`
+      // (ошибка d90a5e64): сборка вынесена в функции с `actionId`, исполнение
+      // идёт `runCommentCommand`, палитра видит те же команды и условия.
+      const templateItem = insertTemplateMenuItem(commandHost);
+      if (templateItem !== null) extras.push(templateItem);
+      extras.push(insertPublicationMenuItem(commandHost));
       // ТЗ5 «Дневник без псевдослота»: рядом с «Вставить ссылку на публикацию…»
       // — «Вставить ссылку на мысль» и «Вставить трансклюзию мысли». Без
       // контекста комментария (нечего дать в родители новой мысли) недоступны.

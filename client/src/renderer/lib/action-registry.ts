@@ -838,6 +838,15 @@ const COMMENT_ACTION_CHORDS: ReadonlyArray<readonly [string, string]> = Object.f
   // «Вставить картинку…» (ошибка eb49417c): команда жила только пунктом
   // контекстного меню, в реестре отсутствовала. Сочетание свободно в области.
   ['comment.insertImage', 'Ctrl+Shift+B'],
+  // Остаток того же меню (ошибка d90a5e64): «Вставить ссылку на публикацию…»,
+  // «Вставить ссылку на мысль», «Вставить трансклюзию мысли» и «Вставить текст
+  // шаблона из типа мысли» тоже были пунктами без записей реестра. Сочетания
+  // свободны в реестре и в области `comment-field`; Ctrl+Alt+Shift+L занят
+  // `editor.link`, поэтому ссылка на мысль — K.
+  ['comment.insertPublication', 'Ctrl+Alt+Shift+P'],
+  ['comment.insertThoughtLink', 'Ctrl+Alt+Shift+K'],
+  ['comment.insertThoughtTransclusion', 'Ctrl+Alt+Shift+T'],
+  ['comment.insertTemplate', 'Ctrl+Alt+Shift+M'],
   // Пакет конвенций `ad2229fd`: F2 — править текущий, Ctrl+Enter — сохранить,
   // Esc — отменить.
   ['comment.edit', 'F2'],

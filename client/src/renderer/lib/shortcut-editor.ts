@@ -340,12 +340,19 @@ export const EDITOR_GROUP_DEFS: readonly EditorGroupDef[] = Object.freeze([
     titleKey: 'shortcutEditor.group.commentTextClipboard',
     actions: Object.freeze(['comment.copyAsText', 'comment.cutAsText', 'comment.pasteAsText']),
   }),
-  // Вставка в комментарий (ошибка eb49417c): «Вставить картинку…» — команда
-  // реестра с собственным сочетанием, поэтому переназначается из редактора.
+  // Вставка в комментарий (ошибки eb49417c, d90a5e64): все пункты меню поля
+  // комментария — команды реестра с собственными сочетаниями, поэтому
+  // переназначаются из редактора.
   Object.freeze({
     id: 'comment-insert',
     titleKey: 'shortcutEditor.group.commentInsert',
-    actions: Object.freeze(['comment.insertImage']),
+    actions: Object.freeze([
+      'comment.insertImage',
+      'comment.insertPublication',
+      'comment.insertThoughtLink',
+      'comment.insertThoughtTransclusion',
+      'comment.insertTemplate',
+    ]),
   }),
   Object.freeze({
     id: 'tabs',

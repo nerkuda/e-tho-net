@@ -174,14 +174,19 @@ describe('hotkeys-doc: полнота реестра', () => {
     // +1 действие `comment.insertImage` — «Вставить картинку…» в реестре с
     // сочетанием Ctrl+Shift+B (ошибка eb49417c): 324 действия, 320 строк,
     // 287 локальных, сочетаний 318, missing по-прежнему 2.
-    assert.equal(model.coverage.actions, 324);
-    assert.equal(model.coverage.rows, 320);
+    // +4 команды вставки остатка меню поля (ошибка d90a5e64):
+    // comment.insertPublication (Ctrl+Alt+Shift+P), comment.insertThoughtLink
+    // (Ctrl+Alt+Shift+K), comment.insertThoughtTransclusion
+    // (Ctrl+Alt+Shift+T), comment.insertTemplate (Ctrl+Alt+Shift+M):
+    // 328 действий, 324 строки, 291 локальное, сочетаний 322, missing = 2.
+    assert.equal(model.coverage.actions, 328);
+    assert.equal(model.coverage.rows, 324);
     assert.equal(model.coverage.merged, 4);
     assert.equal(model.coverage.scopes, 54);
     assert.equal(model.coverage.global, 37);
-    assert.equal(model.coverage.local, 287);
+    assert.equal(model.coverage.local, 291);
     assert.equal(model.coverage.gestures, 4);
-    assert.equal(model.coverage.withChords, 318);
+    assert.equal(model.coverage.withChords, 322);
 
     const rows = rowsById(model);
     for (const action of visible) {

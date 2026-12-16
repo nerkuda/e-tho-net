@@ -3,12 +3,14 @@
  * версия 0.17.1, требования f806ea75, 6b5ba293, 9fbc6041, 9564a82a).
  *
  * Контракт:
- *  - 34 записи области `comment-field`: 25 команд прежней таблицы
+ *  - 38 записей области `comment-field`: 25 команд прежней таблицы
  *    `COMMENT_KEYMAP_DEFAULTS`, `comment.edit` (`F2`), `comment.save`
  *    (`Ctrl+Enter`), `comment.cancel` (`Esc`), пять команд задачи 70d8105d
- *    (создание мыслей из текста и буфер «как текст») и `comment.insertImage`
- *    (`Ctrl+Shift+B`, ошибка eb49417c); сочетания канонические, занятость в
- *    области без дублей;
+ *    (создание мыслей из текста и буфер «как текст»), `comment.insertImage`
+ *    (`Ctrl+Shift+B`, ошибка eb49417c) и четыре команды вставки остатка меню
+ *    поля (`comment.insertPublication`/`insertThoughtLink`/
+ *    `insertThoughtTransclusion`/`insertTemplate`, ошибка d90a5e64);
+ *    сочетания канонические, занятость в области без дублей;
  *  - стандартные команды буфера (`comment.copy`/`cut`/`paste`) — тоже записи
  *    реестра (`COMMENT_CLIPBOARD_ACTION_DEFS`), но в диалог не выводятся, а по
  *    умолчанию отдают нажатие нативному пути (решение заказчика 2026-11-28);
@@ -110,7 +112,7 @@ function enterFieldContext(): () => void {
 }
 
 describe('записи реестра команд поля комментария', () => {
-  it('34 записи области comment-field с каноническими сочетаниями без дублей', async () => {
+  it('38 записей области comment-field с каноническими сочетаниями без дублей', async () => {
     defineCommentKeyContext();
     const { ru } = await import('../src/renderer/lib/locales/ru.js');
     const { en } = await import('../src/renderer/lib/locales/en.js');
@@ -118,8 +120,8 @@ describe('записи реестра команд поля комментари
     const locales = [ru, en, zh] as unknown as Array<Record<string, string>>;
     assert.equal(
       COMMENT_ACTION_DEFS.length,
-      34,
-      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…»',
+      38,
+      '25 команд таблицы + правка/сохранение/отмена + пять команд задачи 70d8105d + «Вставить картинку…» + четыре команды меню вставки (d90a5e64)',
     );
     const ids = COMMENT_ACTION_DEFS.map((action) => action.id);
     assert.equal(new Set(ids).size, ids.length, 'id не повторяются');
@@ -152,6 +154,24 @@ describe('записи реестра команд поля комментари
       getAction('comment.insertImage')?.defaultChords[0],
       'Ctrl+Shift+B',
       'команда вставки картинки имеет умолчание Ctrl+Shift+B (ошибка eb49417c)',
+    );
+    // Остаток меню поля — записи реестра со свободными сочетаниями (ошибка
+    // d90a5e64): колонка сочетания в меню и переназначение из редактора.
+    assert.deepEqual(
+      {
+        insertPublication: getAction('comment.insertPublication')?.defaultChords[0],
+        insertThoughtLink: getAction('comment.insertThoughtLink')?.defaultChords[0],
+        insertThoughtTransclusion:
+          getAction('comment.insertThoughtTransclusion')?.defaultChords[0],
+        insertTemplate: getAction('comment.insertTemplate')?.defaultChords[0],
+      },
+      {
+        insertPublication: 'Ctrl+Alt+Shift+P',
+        insertThoughtLink: 'Ctrl+Alt+Shift+K',
+        insertThoughtTransclusion: 'Ctrl+Alt+Shift+T',
+        insertTemplate: 'Ctrl+Alt+Shift+M',
+      },
+      'четыре команды вставки остатка меню имеют свои умолчания',
     );
   });
 
@@ -282,7 +302,7 @@ describe('контекст comment-field строится из реестра', 
     const release = enterFieldContext();
     try {
       const snapshot = keymapInternals.bindingsOf(COMMENT_KEY_CONTEXT_ID);
-      assert.equal(snapshot.length, 37, '34 привязки команд + 3 стандартные команды буфера');
+      assert.equal(snapshot.length, 41, '38 привязок команд + 3 стандартные команды буфера');
       for (const binding of snapshot) {
         assert.equal(binding.registry, true, `${binding.command}: из реестра`);
         assert.equal(binding.chord, undefined, `${binding.command}: без литерального сочетания`);

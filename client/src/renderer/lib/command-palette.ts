@@ -108,7 +108,7 @@ import {
   type ActionPanel,
   type RegisteredAction,
 } from './action-registry.js';
-import { COMMENT_FIELD_ATTACHMENTS_ATTR } from '../editor/comment-source.js';
+import { COMMENT_FIELD_ATTACHMENTS_ATTR, commentSourceForField } from '../editor/comment-source.js';
 import type { PaletteSurface } from './palette-surface.js';
 import { paletteSurfaceHost } from './palette-surface-host.js';
 import { uiButton } from './ui/button.js';
@@ -202,6 +202,19 @@ export interface PaletteState {
    */
   readonly commentAttachments: boolean;
   /**
+   * Команды вставки мыслей применимы к полю комментария (`CommentSource`
+   * `canInsertThoughts`, `editor/comment-source.ts`): у комментария есть
+   * владелец или список мыслей-родителей — то же условие, что у пунктов меню
+   * (ошибка d90a5e64).
+   */
+  readonly commentThoughtInsert: boolean;
+  /**
+   * У типа мысли-владельца есть непустой шаблон комментария (`CommentSource`
+   * `hasInsertTemplate`): «Вставить текст шаблона из типа мысли» доступна
+   * (ошибка d90a5e64).
+   */
+  readonly commentTemplate: boolean;
+  /**
    * На поверхности редактора показан редактор МЫСЛИ (панель с шапкой и
    * владельцем `data-editor-owner="thought"`): команды `editor.*` осмысленны.
    * Видимость редактора на чужой панели (плекс/карта, списки, поиск) команд не
@@ -244,28 +257,47 @@ function activeNode(): Element | null {
  * считается. Поверхность проверяет вызывающий: на чужой панели смонтированное
  * поле команд не даёт (ошибка 908ab828).
  */
-function detectCommentSurface(): { area: boolean; editing: boolean; attachments: boolean } {
+function detectCommentSurface(): {
+  area: boolean;
+  editing: boolean;
+  attachments: boolean;
+  thoughtInsert: boolean;
+  template: boolean;
+} {
+  const empty = {
+    area: false,
+    editing: false,
+    attachments: false,
+    thoughtInsert: false,
+    template: false,
+  };
   const doc = (
     globalThis as {
       document?: { querySelectorAll?: (selector: string) => ArrayLike<Element> };
     }
   ).document;
   const nodes = doc?.querySelectorAll?.('[data-etn-comment-field]');
-  if (nodes === undefined) return { area: false, editing: false, attachments: false };
+  if (nodes === undefined) return empty;
   for (let index = 0; index < nodes.length; index += 1) {
     const field = nodes[index] as HTMLElement | undefined;
     if (field === undefined) continue;
     const hidden = field.closest?.('.hidden, [hidden]');
     if (hidden !== null && hidden !== undefined) continue;
+    // Источник поля — единственный владелец условий команд (ошибка d90a5e64):
+    // доступность вставки мыслей и шаблона палитра НЕ выводит из своей копии
+    // предикатов, а спрашивает поле (`CommentSource`).
+    const source = commentSourceForField(field);
     return {
       area: true,
       editing: field.classList?.contains('md-field--editing') === true,
       // Владелец вложений — маркер того же поля (`registerCommentField`): без
       // него «Вставить картинку…» из палитры некуда привязывать (eb49417c).
       attachments: field.getAttribute?.(COMMENT_FIELD_ATTACHMENTS_ATTR) !== null,
+      thoughtInsert: source?.canInsertThoughts?.() === true,
+      template: source?.hasInsertTemplate?.() === true,
     };
   }
-  return { area: false, editing: false, attachments: false };
+  return empty;
 }
 
 /**
@@ -326,7 +358,7 @@ export function capturePaletteState(panel: PaletteSurface | null): PaletteState 
   const onEditor = panel === 'editor';
   const comment = onEditor
     ? detectCommentSurface()
-    : { area: false, editing: false, attachments: false };
+    : { area: false, editing: false, attachments: false, thoughtInsert: false, template: false };
   return {
     stack,
     editableFocus: isEditableTarget(document.activeElement),
@@ -336,6 +368,8 @@ export function capturePaletteState(panel: PaletteSurface | null): PaletteState 
     commentArea: comment.area,
     commentEditing: comment.editing,
     commentAttachments: comment.attachments,
+    commentThoughtInsert: comment.thoughtInsert,
+    commentTemplate: comment.template,
     editor: onEditor && detectThoughtEditor(),
     markdownArea: detectMarkdownArea(),
   };
@@ -411,6 +445,21 @@ function availabilityOf(
           available: false,
           note: t('commandPalette.insertImageAttachmentsOnly'),
         };
+      }
+      // Вставка мыслей (ошибка d90a5e64): условия те же, что у пунктов меню —
+      // их наличие проверяет поле (`CommentSource.canInsertThoughts`). Своей
+      // копии предиката у палитры нет.
+      if (
+        (action.id === 'comment.insertThoughtLink' ||
+          action.id === 'comment.insertThoughtTransclusion') &&
+        !state.commentThoughtInsert
+      ) {
+        return { available: false, note: t('commandPalette.thoughtInsertOwnerOnly') };
+      }
+      // Шаблон типа мысли (ошибка d90a5e64): без непустого шаблона пункта меню
+      // нет, поэтому и в палитре команда недоступна с положительной подписью.
+      if (action.id === 'comment.insertTemplate' && !state.commentTemplate) {
+        return { available: false, note: t('commandPalette.insertTemplateTypeOnly') };
       }
       return { available: true, note: null };
     }
@@ -957,6 +1006,8 @@ export function openCommandPalette(options: CommandPaletteOptions = {}): () => v
       commentArea: state.commentArea,
       commentEditing: state.commentEditing,
       commentAttachments: state.commentAttachments,
+      commentThoughtInsert: state.commentThoughtInsert,
+      commentTemplate: state.commentTemplate,
       editor: state.editor,
       markdownArea: state.markdownArea,
     };

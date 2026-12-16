@@ -133,6 +133,10 @@ function emptyState(panel: PaletteState['panel'] = 'map'): PaletteState {
     // Владелец вложений у поля — по умолчанию нет; кейсы вставки картинки
     // включают его точечно (ошибка eb49417c).
     commentAttachments: false,
+    // Вставка мыслей и шаблон типа мысли — по умолчанию неприменимы; кейсы
+    // ошибки d90a5e64 включают их точечно.
+    commentThoughtInsert: false,
+    commentTemplate: false,
     // Поверхности команд редактора и markdown-зума: по умолчанию закрыты.
     editor: false,
     markdownArea: false,
@@ -1553,6 +1557,83 @@ describe('command-palette: область комментария по повер
       [t('commandPalette.insertImageAttachmentsOnly')],
       'позитивная причина про поддержку вложений',
     );
+  });
+
+  it('команды вставки остатка меню видны, доступны и с причинами как у пунктов меню (ошибка d90a5e64)', async () => {
+    const { registerCommentActions } = await import('../src/renderer/editor/comment-commands.js');
+    registerCommentActions();
+    const { registerCommentField } = await import('../src/renderer/editor/comment-source.js');
+    const field = (globalThis as any).__commentField as ShimElement & HTMLElement;
+    field.focus();
+    (globalThis as any).__commentFieldMode = 'edit';
+    const four = [
+      ['comment.insertPublication', 'Ctrl+Alt+Shift+P'],
+      ['comment.insertThoughtLink', 'Ctrl+Alt+Shift+K'],
+      ['comment.insertThoughtTransclusion', 'Ctrl+Alt+Shift+T'],
+      ['comment.insertTemplate', 'Ctrl+Alt+Shift+M'],
+    ] as const;
+
+    // Поле с мыслью-владельцем и непустым шаблоном: все четыре доступны.
+    registerCommentField(field, {
+      getCommentId: () => 'comment-1',
+      canInsertThoughts: () => true,
+      hasInsertTemplate: () => true,
+    });
+    const state = capturePaletteState('editor');
+    assert.equal(state.commentThoughtInsert, true, 'снимок видит применимость вставки мыслей');
+    assert.equal(state.commentTemplate, true, 'снимок видит шаблон типа мысли');
+    const entries = buildPaletteEntries('', state);
+    for (const [id, chord] of four) {
+      const row = entries.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна в правке области комментария`);
+      assert.equal(row.available, true, `${id} доступна`);
+      assert.deepEqual(row.notes, [], `${id}: пометок нет`);
+      assert.equal(row.chord, chord, `${id}: показано умолчание сочетания`);
+    }
+
+    // Без владельца/родителей и без шаблона: недоступны с положительными
+    // причинами — те же условия, что у пунктов меню.
+    registerCommentField(field, {
+      getCommentId: () => 'comment-1',
+      canInsertThoughts: () => false,
+      hasInsertTemplate: () => false,
+    });
+    const offState = capturePaletteState('editor');
+    assert.equal(offState.commentThoughtInsert, false);
+    assert.equal(offState.commentTemplate, false);
+    const off = buildPaletteEntries('', offState);
+    for (const id of ['comment.insertThoughtLink', 'comment.insertThoughtTransclusion']) {
+      const row = off.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна, но недоступна`);
+      assert.equal(row.available, false, `${id} недоступна без мысли-владельца`);
+      assert.deepEqual(
+        row.notes,
+        [t('commandPalette.thoughtInsertOwnerOnly')],
+        `${id}: позитивная причина про мысль-владельца`,
+      );
+    }
+    const templateOff = off.find((item) => item.id === 'comment.insertTemplate');
+    assert.equal(templateOff?.available, false, 'шаблон недоступен без шаблона типа');
+    assert.deepEqual(
+      templateOff?.notes,
+      [t('commandPalette.insertTemplateTypeOnly')],
+      'позитивная причина про шаблон типа мысли',
+    );
+    assert.equal(
+      off.find((item) => item.id === 'comment.insertPublication')?.available,
+      true,
+      'вставка публикации не зависит от владельца/шаблона',
+    );
+
+    // Вне правки — прежняя причина про редактирование у всех четырёх.
+    (globalThis as any).__commentFieldMode = 'view';
+    const view = buildPaletteEntries('', capturePaletteState('editor'));
+    for (const [id] of four) {
+      const row = view.find((item) => item.id === id);
+      assert.ok(row !== undefined, `${id} видна и в просмотре области`);
+      assert.equal(row.available, false, `${id} вне правки недоступна`);
+      assert.deepEqual(row.notes, [t('commandPalette.commentEditOnly')], `${id}: причина правки`);
+    }
   });
 });
 

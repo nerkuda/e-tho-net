@@ -17,6 +17,8 @@ import type { CommentCommandContext } from '../src/renderer/editor/comment-comma
 import { parentThoughtIds } from '../src/renderer/screens/chronicle/diary.js';
 import type { ChronicleTarget } from '@etn/shared';
 import {
+  INSERT_THOUGHT_LINK_COMMAND,
+  INSERT_THOUGHT_TRANSCLUSION_COMMAND,
   commentThoughtInsertDisabled,
   commentThoughtInsertMenuItems,
   joinThoughtRefs,
@@ -294,6 +296,11 @@ describe('ТЗ5: пункты контекстного меню', () => {
       [true, true],
       'без владельца/целей пункты недоступны',
     );
+    assert.deepEqual(
+      without.map((item) => item.actionId),
+      [INSERT_THOUGHT_LINK_COMMAND, INSERT_THOUGHT_TRANSCLUSION_COMMAND],
+      'пункты адресуют записи реестра области comment-field (ошибка d90a5e64)',
+    );
 
     const withOwner = commentThoughtInsertMenuItems({
       getEditor: () => null,
@@ -301,6 +308,11 @@ describe('ТЗ5: пункты контекстного меню', () => {
       getCommentOwner: () => ({ ownerType: 'thought', ownerId: UUID_P1 }),
     } as never);
     assert.deepEqual(withOwner.map((item) => item.disabled), [false, false]);
+    assert.deepEqual(
+      withOwner.map((item) => item.actionId),
+      [INSERT_THOUGHT_LINK_COMMAND, INSERT_THOUGHT_TRANSCLUSION_COMMAND],
+      'id действий не зависят от доступности',
+    );
     for (const item of withOwner) assert.equal(typeof item.onClick, 'function');
   });
 });
