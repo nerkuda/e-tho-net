@@ -20,7 +20,14 @@ import {
   type ThoughtQueryRequest as CanonicalQueryRequest,
   type ThoughtQueryResult,
 } from '../src/domain/query-service.js';
-import { EtnError, FILTER_AST_VERSION, type FilterAstNode, type ThoughtQueryRequest, typeNameKey } from '@etn/shared';
+import {
+  EtnError,
+  FILTER_AST_VERSION,
+  type FilterAstNode,
+  type StructureQueryRequest,
+  type ThoughtQueryRequest,
+  typeNameKey,
+} from '@etn/shared';
 
 /** True when the `better-sqlite3` native binding loads. */
 function nativeAvailable(): boolean {
@@ -199,6 +206,19 @@ function run(ndb: NetworkDb, request: ThoughtQueryRequest, maxNodes: number = BO
       maxLimit: 200,
     }),
   );
+}
+
+/**
+ * Прогнать REST-эквивалент запроса: `structureRequestToQuery` (маппинг wire →
+ * канон REST: `parent_ids`, `show_inactive`, `trashed`) и движок в режиме REST
+ * (`emptyFilterMode: 'home_orphans'` — так его вызывает `POST /thoughts/query`).
+ * `limit`/`offset` у REST-контракта обязательны — в тестах подставляются.
+ */
+function runRestQuery(ndb: NetworkDb, request: Omit<StructureQueryRequest, 'limit' | 'offset'>) {
+  return queryThoughts(ndb, 'u', structureRequestToQuery({ count: true, ...request, limit: 100, offset: 0 }), {
+    emptyFilterMode: 'home_orphans',
+    maxLimit: 200,
+  });
 }
 
 describe('query service (N1)', { skip: !nativeAvailable() }, () => {
@@ -731,17 +751,6 @@ describe('query service (N1)', { skip: !nativeAvailable() }, () => {
       return { scene, live, inactive, trashed, foreign };
     }
 
-    /**
-     * REST-эквивалент: `structureRequestToQuery` + движок в режиме REST
-     * (`emptyFilterMode: 'home_orphans'` — так его вызывает `POST /thoughts/query`).
-     */
-    function runRest(ndb: NetworkDb, request: Parameters<typeof structureRequestToQuery>[0]) {
-      return queryThoughts(ndb, 'u', structureRequestToQuery({ count: true, limit: 100, offset: 0, ...request }), {
-        emptyFilterMode: 'home_orphans',
-        maxLimit: 200,
-      });
-    }
-
     it('active "any" + trashed "any": поддерево, включая неактуальную и помеченную, и только оно', () => {
       const ndb = createInMemoryNetworkDb();
       const { scene, live, inactive, trashed, foreign } = seedScene(ndb);
@@ -801,7 +810,7 @@ describe('query service (N1)', { skip: !nativeAvailable() }, () => {
 
       // `show_inactive` → active 'any', `trashed: true` → trashed 'any': других
       // листьев у фильтра нет — ровно случай ошибки a9bf5bb5.
-      const res = runRest(ndb, {
+      const res = runRestQuery(ndb, {
         parent_ids: [scene],
         show_inactive: true,
         trashed: true,
@@ -828,7 +837,7 @@ describe('query service (N1)', { skip: !nativeAvailable() }, () => {
       assert.equal(viaMcp.hits.some((h) => h.id === inactive || h.id === trashed), false);
 
       // REST-умолчания: те же active 'true' и корзина выключена.
-      const viaRest = runRest(ndb, { parent_ids: [scene], sort: 'alpha', order: 'asc' });
+      const viaRest = runRestQuery(ndb, { parent_ids: [scene], sort: 'alpha', order: 'asc' });
       assert.deepEqual(viaRest.items.map((t) => t.id).sort(), [scene, live].sort());
       assert.equal(viaRest.total, 2);
 
