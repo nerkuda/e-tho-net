@@ -35,6 +35,9 @@ etn_data/
 data/
 var/
 
+# Runtime-каталог вложений сервера при локальном запуске без ETN_DATA_DIR
+server/attachments/
+
 # Env / secrets
 .env
 .env.local
