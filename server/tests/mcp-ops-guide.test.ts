@@ -241,7 +241,13 @@ describe('etn.guide + etn.ops (86ef2ff4)', { skip: !nativeAvailable() }, () => {
           arguments: { topic: 'no.such.action' },
         });
         assert.equal(bad.isError, true);
-        assert.match(toolText(bad), /VALIDATION_ERROR/);
+        const badText = toolText(bad);
+        assert.match(badText, /VALIDATION_ERROR/);
+        // 0.17.2 (аудит): у `etn.guide` неизвестна ТЕМА, а не действие —
+        // формулировка отличает гайд от ошибки исполнителя `etn.ops`.
+        assert.match(badText, /Unknown topic/);
+        assert.doesNotMatch(badText, /Unknown action/);
+        assert.match(badText, /"field":"topic"/);
       } finally {
         await handle.close();
       }

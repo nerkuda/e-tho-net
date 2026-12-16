@@ -3014,7 +3014,7 @@ export function registerGuideTools(mcp: McpServer, rt: McpRuntime): void {
         if (topic !== undefined) {
           return { content: [{ type: 'text', text: topic.body_md }] };
         }
-        throw new EtnError('VALIDATION_ERROR', `Unknown action "${args.topic}".`, {
+        throw new EtnError('VALIDATION_ERROR', `Unknown topic "${args.topic}".`, {
           field: 'topic',
           allowed: [...OPS_ACTION_NAMES, ...GUIDE_TOPIC_NAMES],
         });
