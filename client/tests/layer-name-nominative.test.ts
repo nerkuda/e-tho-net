@@ -15,8 +15,11 @@
  * (тогда он в {@link NON_LAYER_QUOTED_KEYS}).
  *
  * Слово-«слой» и слово-«мысль» распознаются ТОЛЬКО в своих словоформах и с
- * границами слов: иначе сторож ложно краснел бы на «числе», «сложном», «слове»
+ * границами слов: иначе сторож ложно краснел бы на «число», «сложный», «слово»
  * (ошибка dd081c7d) и отвергал бы легитимное исключение с иной формулировкой.
+ * Полнота парадигм утверждается поштучно и отдельно для каждого правила: все
+ * 10 падежных форм «слоя» и layer/layers — для ANY и для GENERIC, все 7 форм
+ * «мысли» — для маркера заголовка, составные слова с 层 — для zh.
  */
 
 import assert from 'node:assert/strict';
@@ -79,17 +82,22 @@ const QUOTED_SUBSTITUTION_RE = /[«“「]+%\d/u;
  * кавычками с именем слоя. Регулярка проверяет КОНЕЦ префикса до подстановки
  * и принимает только словоформы существительного «слой»: «число», «сложный»,
  * «слово» и прочие слова с корнем «сло» падеж не несут.
+ *
+ * zh согласован с {@link ANY_LAYER_NOUN}: там же исключены составные слова
+ * 层次/层面/层级/层出不穷 — иначе шаблон «层次「%1」» читался бы как имя слоя.
+ * Согласование (одно и то же распознавание слова-«слоя», привязанное к концу
+ * префикса) проверяется тестом — иначе правила незаметно разойдутся.
  */
 const GENERIC_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
   ru: /(?:^|[^\p{L}])сло(?:й|я|ю|ем|е|и|ёв|ям|ями|ях)$/iu,
   en: /(?:^|[^\p{L}])layers?$/iu,
-  zh: /层$/u,
+  zh: /层(?![次面级出])$/u,
 };
 
 /**
  * Слово «слой» в любой падежной форме — запрещено в шаблоне-исключении: там
  * подставляется мысль, а не слой. Границы слов (не буква слева и справа)
- * не дают совпасть «числу», «сложному» и «слову».
+ * не дают сработать на «число», «сложный» и «слово».
  */
 const ANY_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
   ru: /(?<![\p{L}])сло(?:й|я|ю|ем|е|и|ёв|ям|ями|ях)(?![\p{L}])/iu,
@@ -98,6 +106,34 @@ const ANY_LAYER_NOUN: Readonly<Record<string, RegExp>> = {
   // составные слова не про слои (层次/层面/层级/层出不穷).
   zh: /层(?![次面级出])/,
 };
+
+/** Все падежные формы существительного «слой»: каждая утверждается отдельно. */
+const RU_LAYER_FORMS = [
+  'слой',
+  'слоя',
+  'слою',
+  'слоем',
+  'слое',
+  'слои',
+  'слоёв',
+  'слоям',
+  'слоями',
+  'слоях',
+] as const;
+
+/** Формы английского слова «layer»: каждая утверждается отдельно. */
+const EN_LAYER_FORMS = ['layer', 'layers'] as const;
+
+/** Все падежные формы существительного «мысль»: каждая утверждается отдельно. */
+const RU_THOUGHT_FORMS = [
+  'мысль',
+  'мысли',
+  'мыслью',
+  'мыслей',
+  'мыслям',
+  'мыслями',
+  'мыслях',
+] as const;
 
 /**
  * Слово «мысль» — обязательное основание исключения (все локали). Принимаются
@@ -127,6 +163,11 @@ function mentionsThoughtNoun(code: string, text: string): boolean {
   return ruleFor(THOUGHT_TITLE_MARKER, code).test(text);
 }
 
+/** Слово-«слой» стоит непосредственно перед подстановкой (конец префикса). */
+function endsWithLayerNoun(code: string, prefix: string): boolean {
+  return ruleFor(GENERIC_LAYER_NOUN, code).test(prefix);
+}
+
 /** Кавычки, в которые шаблоны заворачивают имя слоя. */
 const OPENING_QUOTES_RE = /[«“"「]+$/u;
 
@@ -136,6 +177,11 @@ function prefixBefore(template: string, index: number): string {
   const at = template.indexOf(marker);
   assert.ok(at >= 0, `в шаблоне нет подстановки ${marker}: ${template}`);
   return template.slice(0, at).replace(OPENING_QUOTES_RE, '').trimEnd();
+}
+
+/** Относится ли шаблон к имени слоя: слово-«слой» стоит перед кавычками. */
+function isLayerNameTemplate(code: string, template: string): boolean {
+  return endsWithLayerNoun(code, prefixBefore(template, 1));
 }
 
 /** Подставить значения в шаблон (как `t()` — позиционные `%1`, `%2`, …). */
@@ -216,22 +262,102 @@ describe('имя слоя в шаблонах — именительный па�
     }
   });
 
+  it('ru: ANY_LAYER_NOUN ловит все падежные формы слова-«слоя»', () => {
+    for (const form of RU_LAYER_FORMS) {
+      assert.equal(
+        mentionsLayerNoun('ru', `Слить ${form} «%1»`),
+        true,
+        `форма «${form}» обязана считаться словом-«слоем» (ANY_LAYER_NOUN.ru)`,
+      );
+    }
+  });
+
+  it('ru: GENERIC_LAYER_NOUN принимает все падежные формы в конце префикса', () => {
+    for (const form of RU_LAYER_FORMS) {
+      assert.equal(
+        endsWithLayerNoun('ru', `Слить ${form}`),
+        true,
+        `форма «${form}» обязана приниматься перед кавычками (GENERIC_LAYER_NOUN.ru)`,
+      );
+    }
+    for (const other of ['число', 'сложный', 'слово']) {
+      assert.equal(
+        endsWithLayerNoun('ru', `Слить ${other}`),
+        false,
+        `«${other}» — не слово-«слой»: имя слоя после него не стоит`,
+      );
+    }
+  });
+
+  it('en: ANY_LAYER_NOUN ловит layer и layers по отдельности', () => {
+    for (const form of EN_LAYER_FORMS) {
+      assert.equal(
+        mentionsLayerNoun('en', `Merge ${form} “%1”`),
+        true,
+        `форма «${form}» обязана считаться словом-«слоем» (ANY_LAYER_NOUN.en)`,
+      );
+    }
+  });
+
+  it('en: GENERIC_LAYER_NOUN ловит layer и layers по отдельности', () => {
+    for (const form of EN_LAYER_FORMS) {
+      assert.equal(
+        endsWithLayerNoun('en', `Merge ${form}`),
+        true,
+        `форма «${form}» обязана приниматься перед кавычками (GENERIC_LAYER_NOUN.en)`,
+      );
+    }
+    assert.equal(endsWithLayerNoun('en', 'Merge thought'), false, 'thought — не слово-«слой»');
+  });
+
+  it('zh: ANY_LAYER_NOUN отличает 层 от составных слов не про слой', () => {
+    assert.equal(mentionsLayerNoun('zh', '层「%1」与层「%2」的差异'), true, '层 — слово-«слой»');
+    for (const phrase of ['层次「%1」', '层面「%1」', '层级「%1」', '层出不穷「%1」']) {
+      assert.equal(
+        mentionsLayerNoun('zh', phrase),
+        false,
+        `составное слово не про слой не может быть шаблоном имени слоя: «${phrase}»`,
+      );
+    }
+  });
+
+  it('zh: GENERIC_LAYER_NOUN согласован с ANY_LAYER_NOUN', () => {
+    assert.equal(
+      isLayerNameTemplate('zh', '层次「%1」的差异'),
+      false,
+      '«层次「%1」» — не шаблон имени слоя: 层次 — составное слово',
+    );
+    assert.equal(
+      isLayerNameTemplate('zh', '层「%1」与层「%2」的差异'),
+      true,
+      '«层「%1」» — шаблон имени слоя: слово-«слой» стоит перед кавычками',
+    );
+    // Согласование: правило имени слоя — то же распознавание слова-«слоя», что
+    // в ANY_LAYER_NOUN, только привязанное к концу префикса. Разошедшиеся
+    // правила (например, возврат к простому /层$/) здесь краснеют.
+    assert.equal(
+      ruleFor(GENERIC_LAYER_NOUN, 'zh').source,
+      `${ruleFor(ANY_LAYER_NOUN, 'zh').source}$`,
+      'zh: GENERIC_LAYER_NOUN обязан нести тот же запрет составных слов, что ANY_LAYER_NOUN',
+    );
+  });
+
   it('регресс: «число»/«сложный»/«слово» не считаются словом-«слоем»', () => {
     // Основание будущего исключения — произвольный текст; корень «сло» в
     // обычных словах не делает его шаблоном имени слоя (ошибка dd081c7d:
-    // широкий шаблон /сло[а-яё]*/ краснил на «числе», «сложном», «слове»).
+    // широкий шаблон /сло[а-яё]*/iu ложно срабатывал на «число», «сложный»
+    // и «слово»).
     const thoughtText = 'Слить мысль «%1»: это сложный случай, число правок и слово-маркер';
     assert.equal(mentionsLayerNoun('ru', thoughtText), false, 'обычные слова с «сло» — не слой');
     assert.equal(mentionsThoughtNoun('ru', thoughtText), true, '«мысль» — основание исключения');
 
-    // А слово-«слой» в любой падежной форме по-прежнему считается шаблоном слоя.
+    // А слово-«слой» в реальных фразах по-прежнему считается шаблоном слоя
+    // (полнота парадигмы утверждается отдельными тестами выше).
     for (const phrase of [
       'Слить слой «%1» в слой «%2»?',
       'Отличия от слоя «%1»…',
       'Слито в слой «%1»: %2.',
       'Все правки в слое будут удалены',
-      'слоями',
-      'слоёв',
     ]) {
       assert.equal(mentionsLayerNoun('ru', phrase), true, `слово-«слой» пропущено: «${phrase}»`);
     }
@@ -244,7 +370,7 @@ describe('имя слоя в шаблонах — именительный па�
   });
 
   it('регресс: мысль-основание принимается в любой разумной словоформе', () => {
-    for (const form of ['мысль', 'мысли', 'мыслью', 'мыслей', 'мыслями', 'мыслях']) {
+    for (const form of RU_THOUGHT_FORMS) {
       assert.equal(
         mentionsThoughtNoun('ru', `${form} «%1»`),
         true,
