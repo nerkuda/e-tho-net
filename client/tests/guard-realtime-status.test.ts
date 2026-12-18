@@ -38,17 +38,25 @@ const ALL_STATUSES: RtStatus[] = [
  * кнопки фильтра типов связей (`поле → фильтр → масштаб`); в статус-баре и в
  * правой event-area его нет. До задачи он жил в статус-баре первым слева и был
  * виден на всех экранах.
+ *
+ * Вызов `searchRow.append` обязан быть РОВНО ОДИН: второй вызов добавил бы
+ * строке четвёртого ребёнка и сдвинул контракт, оставаясь вне проверки
+ * порядка. Поэтому считаются все вызовы (`matchAll`), а аргументы читаются
+ * у единственного — иначе второй append проходил бы зелёным (блокер приёмки
+ * 39ad1183).
  */
 function zoomPlacementViolations(source: string): string[] {
   const out: string[] = [];
   if (!/const zoomLabel = span\('', 'search-row-zoom'\);/.test(source)) {
     out.push('индикатор масштаба не создан в строке поиска (класс search-row-zoom)');
   }
-  const row = source.match(/searchRow\.append\(([^;]*)\);/);
-  if (row === null) {
-    out.push('нет единого вызова searchRow.append(...)');
+  const rows = [...source.matchAll(/searchRow\.append\(([^;]*)\);/g)];
+  if (rows.length === 0) {
+    out.push('нет вызова searchRow.append(...)');
+  } else if (rows.length > 1) {
+    out.push(`вызовов searchRow.append(...) ${rows.length} вместо одного`);
   } else {
-    const args = row[1]!
+    const args = rows[0]![1]!
       .split(',')
       .map((arg) => arg.trim())
       .filter((arg) => arg.length > 0);
@@ -243,6 +251,39 @@ describe('guard: статусы realtime-соединения', () => {
         name: 'индикатор остался со старым классом статус-бара',
         source: clean.replace('search-row-zoom', 'sb-item sb-zoom'),
         violations: ['индикатор масштаба не создан в строке поиска (класс search-row-zoom)'],
+      },
+      {
+        // Блокер приёмки 39ad1183: прежний `source.match` видел только первый
+        // append, и второй вызов добавлял строке четвёртого ребёнка зелёным.
+        name: 'второй searchRow.append добавляет четвёртого ребёнка',
+        source: `${clean}\nsearchRow.append(span('', 'search-row-extra'));`,
+        violations: ['вызовов searchRow.append(...) 2 вместо одного'],
+      },
+      {
+        name: 'вызова searchRow.append нет вовсе',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+        ].join('\n'),
+        violations: ['нет вызова searchRow.append(...)'],
+      },
+      {
+        name: 'первым в строке поиска идёт не поле поиска',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+          'searchRow.append(searchField, bindSearchRowLinkFilter(), zoomLabel);',
+        ].join('\n'),
+        violations: ['первым в строке поиска идёт не поле поиска'],
+      },
+      {
+        name: 'второй аргумент — не кнопка фильтра типов связей',
+        source: [
+          "const zoomLabel = span('', 'search-row-zoom');",
+          "const searchRow = div('search-row');",
+          'searchRow.append(searchInput, someButton, zoomLabel);',
+        ].join('\n'),
+        violations: ['второй в строке поиска — не кнопка фильтра типов связей'],
       },
     ];
     for (const item of cases) {
