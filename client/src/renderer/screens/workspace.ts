@@ -400,8 +400,17 @@ export function buildWorkspace(): HTMLElement {
   // холста (задача 4c1d1fa6, ADR d5430278): она действует на весь холст, а не
   // на мысль в фокусе, поэтому не живёт в полосе отборов и доступна всегда.
   // Биндер — `canvas/link-filter-dialog.ts` (политика закрывающего клика).
+  //
+  // Индикатор масштаба карты (задача b56fe330) — третий элемент строки, сразу
+  // справа от воронки: порядок «поле → фильтр → масштаб». Прежде он жил в
+  // статус-баре и был виден на всех экранах, включая те, где масштаб ни о чём
+  // не говорит. Вид — прежний (значок и проценты), значение пишет `refresh()`
+  // из `canvasZoom`; на карте виден всегда, без мысли в фокусе. Строка
+  // скрывается вместе с картой (`refresh`), поэтому на «Структурах», «Дневнике»,
+  // «Действиях» и «Публикациях» индикатора нет.
+  const zoomLabel = span('', 'search-row-zoom');
   const searchRow = div('search-row');
-  searchRow.append(searchInput, bindSearchRowLinkFilter());
+  searchRow.append(searchInput, bindSearchRowLinkFilter(), zoomLabel);
 
   const userMenuButton = uiButton({ role: 'ghost', title: t('workspace.userMenu.title') });
   const userMenuLabel = span('—', 'tb-label');
@@ -553,12 +562,8 @@ export function buildWorkspace(): HTMLElement {
   // `aria-live="polite"`, чтобы смена текста озвучивалась без переноса фокуса.
   sbMessage.setAttribute('role', 'status');
   sbMessage.setAttribute('aria-live', 'polite');
-  // Zoom indicator (08-ui-spec §11): sits to the LEFT of the history strip,
-  // immediately after the connection dot — the old position next to the
-  // event area invited the layout to repaint the history chips every time
-  // the event text appeared (bug de07e690-…: «Дергание нижней строки
-  // клиента»).
-  const zoomLabel = span('', 'sb-item sb-zoom');
+  // Zoom indicator moved to the map search row (задача b56fe330) — it is not a
+  // status-bar item any more: the bar starts with the history strip.
   const historyHost = div('history-bar');
   // Drag-resize splitter on the seam between the history strip and the
   // right-most status-bar region. Dragging it changes the event-area width
@@ -582,9 +587,10 @@ export function buildWorkspace(): HTMLElement {
   showConflictButton.type = 'button';
   conflictHost.append(showConflictButton);
 
-  // Status-bar order (замечания заказчика после проверки GUI): zoom, history,
+  // Status-bar order (замечания заказчика после проверки GUI): history,
   // splitter, event area (indicator + caption first, flush left), conflict.
-  statusbar.append(zoomLabel, historyHost, eventAreaResizer, eventArea, conflictHost);
+  // Масштаба здесь нет — он переехал в строку поиска карты (задача b56fe330).
+  statusbar.append(historyHost, eventAreaResizer, eventArea, conflictHost);
 
   // --- баннер рекомендованной версии клиента (ed068706, задача b57910b5) ----
   // Ненавязчивая полоса над статус-баром. Показом владеет lib/update-banner.ts

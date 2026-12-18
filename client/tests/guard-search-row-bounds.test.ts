@@ -9,7 +9,8 @@
  *
  *  1. строка поиска и панель результатов — ДЕТИ контейнера холста
  *     (`canvasHost.prepend/append` после `mountCanvas`), а не корня рабочей
- *     области; поле — у левого края, воронка — у правого;
+ *     области; поле — у левого края, воронка — смещена вправо, сразу справа
+ *     от неё индикатор масштаба (`search-row-zoom`, задача b56fe330);
  *  2. поле: ширина `max(50ch, 30%)` — не более 30 % ширины холста и не менее
  *     ширины 50 символов, при конфликте приоритет у минимума; носитель ширины —
  *     обёртка крестика очистки (`ui-clearable`, задача 5e4b3ddb) с жёстким
@@ -449,7 +450,18 @@ describe('сторожа раскладки строки поиска карты
     // фасада (`field.css`); правило строки задаёт только top/transform.
     assert.deepEqual(clearButtonBaseViolations(read(path.join('lib', 'ui', 'field.css'))), []);
     const funnel = norm(ruleBody(layout, '.search-row .search-row-filter') ?? '');
-    assert.ok(funnel.includes('margin-left: auto'), 'воронка прижата к правому краю холста');
+    assert.ok(
+      funnel.includes('margin-left: auto'),
+      'воронка смещена вправо — справа от неё индикатор масштаба',
+    );
+    // Индикатор масштаба карты (задача b56fe330): перенос существующего span
+    // из статус-бара, а не новый контрол. Правило — только устойчивость в
+    // строке: не сжимается и не переносит проценты, числовых ширин нет.
+    const zoom = norm(ruleBody(layout, '.search-row .search-row-zoom') ?? '');
+    assert.ok(zoom.includes('flex: 0 0 auto'), 'индикатор масштаба не сжимается в строке');
+    assert.ok(zoom.includes('white-space: nowrap'), 'проценты не переносятся внутри индикатора');
+    assert.ok(!/(?:^|;)\s*width\s*:/.test(zoom), 'индикатору не задаётся числовая ширина');
+    assert.ok(!layout.includes('.sb-zoom'), 'класс статус-бара sb-zoom убран');
   });
 
   it('панель результатов — по ширине холста (left/right 0), прежнего right: 10% нет', () => {
