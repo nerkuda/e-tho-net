@@ -41,6 +41,12 @@
  *
  * Existing links are reused (server 409 → no-op); the reverse link, if any, is
  * removed first and its type carried over to the new link.
+ *
+ * `Escape` cancels the gesture at any stage (before or after the threshold):
+ * ghost, target highlight and the origin's dim are removed, the drop is not
+ * applied. While the gesture is in flight it is the topmost `Escape` layer of
+ * the keymap dispatcher, so a menu/dialog opened BEFORE the drag is left open
+ * (элемент спеки 93644512, ошибка 43eb86a2).
  */
 
 import { type Link, type ThoughtLinksGrouped } from '@etn/shared';
@@ -49,7 +55,13 @@ import { etn } from '../lib/etn.js';
 import { setZoneOrderExplicit } from '../lib/layer-resync.js';
 import { errText } from '../lib/dom.js';
 import { closeMenu } from '../lib/menu.js';
-import { binding, defineKeyContext, pushKeyContext } from '../lib/keymap.js';
+import {
+  actionEventMatches,
+  binding,
+  defineKeyContext,
+  pushKeyContext,
+  pushKeyOverlay,
+} from '../lib/keymap.js';
 import { notice } from '../lib/notice.js';
 import {
   ensureLink,
@@ -157,36 +169,59 @@ let accessors: DragAccessors | null = null;
 let dropActions: ListDropActions = {};
 
 /**
- * Контекст Escape во время жеста перетаскивания — через общеклиентский
- * диспетчер (ADR b420b08c, задача fd3d84f4). Кладётся на стек на время жеста
- * и снимается при его завершении/отмене; `preventDefault` диспетчера помечает
- * нажатие съеденным, чтобы глобальный Escape не закрыл меню/диалог за жестом.
+ * `Escape` во время жеста перетаскивания — через общеклиентский диспетчер
+ * (ADR b420b08c, задача fd3d84f4, ошибка 43eb86a2).
+ *
+ * Механизмов два, обработчик один:
+ *  - **слой** `cloud-drag` регистрируется при начале жеста и снимается при его
+ *    завершении/отмене. `Escape` разрешается диспетчером СНАЧАЛА по реестру
+ *    всплывающих слоёв и только потом по стеку контекстов: слой жеста — верхний,
+ *    поэтому нажатие не уходит меню/диалогу, открытому до перетаскивания, и они
+ *    тем же нажатием не закрываются (элемент спеки 93644512). Строго по LIFO:
+ *    слой, открытый ПОСЛЕ начала жеста (диалог поверх), остаётся выше и забирает
+ *    `Escape` себе;
+ *  - **контекст** `canvas-cloud-drag` — тот же обработчик для диспетчера
+ *    контекстов: нужен, когда слой уже снят, и как совместимость с прежним
+ *    путём (плюс `actionEventMatches` уважает переназначение сочетания).
  */
 const DRAG_CONTEXT_ID = 'canvas-cloud-drag';
+/** Имя слоя `Escape` в реестре диспетчера (слой живёт ровно один жест). */
+const DRAG_OVERLAY_ID = 'cloud-drag';
 /** Снятие контекста жеста (`null` — контекст не активен). */
 let releaseDragContext: (() => void) | null = null;
+/** Снятие слоя `Escape` жеста (`null` — слой не зарегистрирован). */
+let releaseDragOverlay: (() => void) | null = null;
 
 function acquireDragContext(): void {
   releaseDragContext ??= pushKeyContext(DRAG_CONTEXT_ID);
+  releaseDragOverlay ??= pushKeyOverlay({ id: DRAG_OVERLAY_ID, onEscape: cancelDragOnEscape })
+    .release;
 }
 
 function releaseDragContextOnEnd(): void {
+  releaseDragOverlay?.();
+  releaseDragOverlay = null;
   releaseDragContext?.();
   releaseDragContext = null;
 }
 
+/**
+ * Отмена жеста по `Escape` (общий обработчик слоя и контекста). Удерживаемый
+ * `Esc` (auto-repeat) игнорируется, чтобы отмена случилась ровно один раз на
+ * нажатие; меню, с которого начат жест, НЕ закрывается — его закрыл бы
+ * глобальный `Escape`, которого жест не пропускает.
+ */
+function cancelDragOnEscape(event: KeyboardEvent): boolean {
+  if (event.repeat) return false;
+  if (gesture === null) return false;
+  if (!actionEventMatches('canvas.drag.cancel', event)) return false;
+  abortDrag(false);
+  return true;
+}
+
 defineKeyContext({
   id: DRAG_CONTEXT_ID,
-  bindings: [
-    binding('canvas.drag.cancel', (event) => {
-        // A held Esc (auto-repeat) is ignored so the drag is cancelled exactly
-        // once per press.
-        if (event.repeat) return false;
-        if (gesture === null) return false;
-        cancelCloudDrag();
-        return true;
-      }),
-  ],
+  bindings: [binding('canvas.drag.cancel', cancelDragOnEscape)],
 });
 
 /** Drop actions provided by the thought list panels (selection, history, pins). */
@@ -455,6 +490,16 @@ function onCloudMouseUp(event: MouseEvent): void {
 
 /** Aborts an in-flight drag (e.g. the window lost focus mid-drag). */
 function cancelCloudDrag(): void {
+  abortDrag(true);
+}
+
+/**
+ * Общая отмена жеста. `closeOriginMenu` — закрыть меню, с которого началось
+ * перетаскивание строки дропдауна. Уход фокуса окна меню закрывает, а `Escape`
+ * — нет: слои, открытые до перетаскивания, не должны закрываться тем же
+ * нажатием, которым отменяется жест (элемент спеки 93644512, ошибка 43eb86a2).
+ */
+function abortDrag(closeOriginMenu: boolean): void {
   const g = gesture;
   if (g === null) return;
   gesture = null;
@@ -462,7 +507,7 @@ function cancelCloudDrag(): void {
   window.removeEventListener('mouseup', onCloudMouseUp);
   window.removeEventListener('blur', cancelCloudDrag);
   releaseDragContextOnEnd();
-  if (g.fromMenu === true) closeMenu();
+  if (closeOriginMenu && g.fromMenu === true) closeMenu();
   if (g.active) {
     document.body.classList.remove('cloud-dragging');
     g.source.classList.remove('drag-source');
