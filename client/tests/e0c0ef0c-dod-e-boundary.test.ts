@@ -27,6 +27,13 @@
  *   загрузка фоновой картинки (`me.uploadWallpaper`) и её локализованный
  *   текст в ru/en/zh проверены здесь (диагностика main — английская
  *   `NOT_CONNECTED_NETWORK_ERROR_TEXT`, не пользовательский текст).
+ *   Фабрики `openErrorText`/`saveErrorText`/`archiveErrorText` проверены по
+ *   всем кодам, а не только в `main-failure.test.ts`.
+ *
+ * Словарь границы проверяется по значениям ключей (`BOUNDARY_MESSAGE_KEYS`):
+ * zh-значение обязано содержать CJK и не содержать английских фраз, en — без
+ * CJK и кириллицы; собранная строка с CJK-шаблоном такой фрагмент маскирует
+ * (мутация B3 круга 1 — `errors.safeStorageUnavailable` в zh).
  */
 
 import assert from 'node:assert/strict';
@@ -38,7 +45,11 @@ import { afterEach, describe, it } from 'node:test';
 import { EtnError, NOT_CONNECTED_NETWORK_ERROR_TEXT } from '@etn/shared';
 
 import type { CompatibilityResult } from '../src/main/compatibility.js';
-import type { IpcCallContext } from '../src/main/ipc/contract.js';
+import type {
+  IpcCallContext,
+  OpenErrorCode,
+  SaveFileErrorCode,
+} from '../src/main/ipc/contract.js';
 import { createHandlers, type HandlerDeps } from '../src/main/ipc/handlers.js';
 import { serverUpdatingError } from '../src/main/server-maintenance.js';
 import {
@@ -48,7 +59,14 @@ import {
 } from '../src/renderer/lib/compatibility-reason.js';
 import { describeConnectFailure } from '../src/renderer/lib/connect-failure.js';
 import { errText } from '../src/renderer/lib/dom.js';
-import { DEFAULT_LANG, setLang, t } from '../src/renderer/lib/i18n.js';
+import { DEFAULT_LANG, setLang, t, type MessageKey } from '../src/renderer/lib/i18n.js';
+import { en } from '../src/renderer/lib/locales/en.js';
+import { zh } from '../src/renderer/lib/locales/zh.js';
+import {
+  archiveErrorText,
+  openErrorText,
+  saveErrorText,
+} from '../src/renderer/lib/main-failure.js';
 import {
   activeServerMaintenanceText,
   serverMaintenanceText,
@@ -59,6 +77,7 @@ const CTX: IpcCallContext = { signal: new AbortController().signal };
 const LANGS = ['ru', 'en', 'zh'] as const;
 const CYRILLIC_RE = /[\u0400-\u04FF]/;
 const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF]/;
+const EN_PHRASE_RE = /[A-Za-z]{2,}\s+[A-Za-z]{2,}/;
 const RELEASE_PAGE = 'https://github.com/nerkuda/e-tho-net/releases/tag/v0.17.4';
 
 afterEach(() => {
@@ -89,6 +108,105 @@ function assertLocalized(lang: (typeof LANGS)[number], text: string, label: stri
   }
 }
 
+/**
+ * Ключи словаря, из которых собираются тексты границ: шаблоны и подставляемые
+ * фрагменты `describeConnectFailure` (`connect.*`), тексты обслуживания и
+ * `SERVER_UPDATING`, причины/факты совместимости, `errText`,
+ * `wallpaperUploadError` и фабрики `openErrorText`/`saveErrorText`/
+ * `archiveErrorText` (`mainFailure.*`). Проверяются ЗНАЧЕНИЯ ключей отдельно:
+ * в собранной строке CJK шаблона `无法连接到服务器 %1：%2` маскирует английский
+ * фрагмент (мутация B3 круга 1 — `errors.safeStorageUnavailable` в zh).
+ * Значения без CJK вроде фильтра `PDF` сюда не входят: их подписи проверяет
+ * GUI-сценарий шагом `fileLog` и `main-failure.test.ts`.
+ */
+const BOUNDARY_MESSAGE_KEYS: readonly MessageKey[] = [
+  'realtime.maintenance.waiting',
+  'realtime.maintenance.noRetry',
+  'errors.serverUpdating',
+  'errors.serverUpdatingNoRetry',
+  'errors.safeStorageUnavailable',
+  'errors.connectionLost',
+  'errors.clientLogUnavailable',
+  'connect.failed.address',
+  'connect.failed.withLabel',
+  'connect.reason.refused',
+  'connect.reason.timeout',
+  'connect.reason.dns',
+  'connect.reason.unreachable',
+  'connect.reason.reset',
+  'connect.reason.other',
+  'connect.reason.unauthorized',
+  'connect.reason.forbidden',
+  'connect.reason.rateLimited',
+  'connect.reason.compatibility',
+  'compatibility.dialog.title',
+  'compatibility.reason.clientOutdated',
+  'compatibility.reason.serverOutdated',
+  'compatibility.reason.versionMissing',
+  'compatibility.reason.versionInvalid',
+  'compatibility.reason.versionOutOfRange',
+  'compatibility.facts',
+  'compatibility.value.unknown',
+  'mainFailure.emptyPath',
+  'mainFailure.emptyTarget',
+  'mainFailure.invalidTarget',
+  'mainFailure.invalidFileUrl',
+  'mainFailure.invalidUrl',
+  'mainFailure.protocolUnsupported',
+  'mainFailure.protocolUnsupportedNoScheme',
+  'mainFailure.openFailed',
+  'mainFailure.writeFailed',
+  'mainFailure.printFailed',
+  'mainFailure.serverLogMissing',
+  'mainFailure.attachmentNotFound',
+  'mainFailure.archiveTooLarge',
+  'mainFailure.archiveUnreadable',
+];
+
+/** Локализация значения словаря: en — без CJK, zh — CJK без английских фраз, оба без кириллицы. */
+function assertCatalogValueLocalized(
+  lang: 'en' | 'zh',
+  key: MessageKey,
+  value: string,
+  label: string,
+): void {
+  const where = `${label} (${lang}) «${key}»`;
+  assert.ok(value.trim().length > 0, `${where}: пустой текст`);
+  assert.equal(
+    CYRILLIC_RE.test(value),
+    false,
+    `${where}: кириллица в пользовательском тексте: «${value}»`,
+  );
+  if (lang === 'en') {
+    assert.equal(
+      CJK_RE.test(value),
+      false,
+      `${where}: иероглифы CJK в английском тексте: «${value}»`,
+    );
+    return;
+  }
+  assert.ok(
+    CJK_RE.test(value),
+    `${where}: нет иероглифов CJK в значении словаря (непереведённый текст): «${value}»`,
+  );
+  assert.equal(
+    EN_PHRASE_RE.test(value),
+    false,
+    `${where}: английская фраза в китайском тексте: «${value}»`,
+  );
+}
+
+function assertBoundaryCatalogLocalized(): void {
+  for (const lang of ['en', 'zh'] as const) {
+    const catalog = lang === 'en' ? en : zh;
+    for (const key of BOUNDARY_MESSAGE_KEYS) {
+      const value = catalog[key];
+      assert.equal(typeof value, 'string', `${lang}: ключ «${key}» есть в словаре границы`);
+      assertCatalogValueLocalized(lang, key, value as string, 'словарь границы');
+    }
+  }
+}
+
 describe('самопроверка assertLocalized: язык текста различается', () => {
   it('zh требует CJK и отвергает английский; en отвергает кириллицу и CJK', () => {
     assert.doesNotThrow(() => assertLocalized('zh', '无法打开链接', 'zh-ok'));
@@ -97,6 +215,65 @@ describe('самопроверка assertLocalized: язык текста раз
     assert.doesNotThrow(() => assertLocalized('en', 'Cannot open link', 'en-ok'));
     assert.throws(() => assertLocalized('en', 'Нет текста', 'en-ru'), /кириллица/);
     assert.throws(() => assertLocalized('en', '无法打开链接', 'en-zh'), /иероглифы CJK/);
+  });
+});
+
+describe('словарь границы: значения ключей локализованы отдельно от шаблона', () => {
+  it('значения en/zh из ключей границы: zh — CJK без английских фраз, en — без CJK, оба без кириллицы', () => {
+    assert.ok(BOUNDARY_MESSAGE_KEYS.length > 0, 'список ключей границы не пуст');
+    assertBoundaryCatalogLocalized();
+  });
+
+  it('самопроверка assertCatalogValueLocalized: ловит английский фрагмент в zh и CJK в en', () => {
+    assert.doesNotThrow(() =>
+      assertCatalogValueLocalized('zh', 'errors.safeStorageUnavailable', '安全存储不可用', 'zh-ok'),
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'zh',
+          'errors.safeStorageUnavailable',
+          'secure storage is unavailable',
+          'b3',
+        ),
+      /нет иероглифов CJK/,
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'zh',
+          'errors.safeStorageUnavailable',
+          '安全存储 secure storage',
+          'zh-en-phrase',
+        ),
+      /английская фраза/,
+    );
+    assert.throws(
+      () => assertCatalogValueLocalized('zh', 'errors.connectionLost', 'Нет иероглифов', 'zh-ru'),
+      /кириллица/,
+    );
+    assert.doesNotThrow(() =>
+      assertCatalogValueLocalized(
+        'en',
+        'mainFailure.openFailed',
+        'the system could not open the item',
+        'en-ok',
+      ),
+    );
+    assert.throws(
+      () =>
+        assertCatalogValueLocalized(
+          'en',
+          'errors.safeStorageUnavailable',
+          '安全存储不可用',
+          'b5',
+        ),
+      /иероглифы CJK/,
+    );
+    assert.throws(
+      () => assertCatalogValueLocalized('en', 'mainFailure.openFailed', 'Нет текста', 'en-ru'),
+      /кириллица/,
+    );
   });
 });
 
@@ -163,6 +340,9 @@ describe('граница 78450c33: обслуживание сервера и SE
       assert.match(text, /43/, `${lang}: срок округлён вверх`);
       assert.doesNotMatch(text, /недоступен|unavailable/i, `${lang}: не путает с недоступностью`);
       assertLocalized(lang, text, 'errText(SERVER_UPDATING)');
+
+      const noRetry = errText(new EtnError('SERVER_UPDATING', 'server updating'));
+      assertLocalized(lang, noRetry, 'errText(SERVER_UPDATING no retry)');
     }
   });
 
@@ -294,6 +474,56 @@ describe('граница 2490684d: отказ подключения сохра�
       assert.ok(text.includes(t('errors.safeStorageUnavailable')), `${lang}: причина локализована`);
       assert.doesNotMatch(text, /safeStorage/, `${lang}: без технического имени safeStorage`);
       assertLocalized(lang, text, 'describeConnectFailure(safe-storage)');
+    }
+  });
+});
+
+describe('граница 8da9146a: фабрики текстов ошибок main (openErrorText/saveErrorText/archiveErrorText)', () => {
+  const OPEN_CODES: readonly OpenErrorCode[] = [
+    'empty_path',
+    'empty_target',
+    'invalid_target',
+    'invalid_file_url',
+    'invalid_url',
+    'protocol_unsupported',
+    'open_failed',
+    'write_failed',
+    'server_log_missing',
+    'attachment_not_found',
+    'client_log_unavailable',
+  ];
+  const SAVE_CODES: readonly SaveFileErrorCode[] = [
+    'write_failed',
+    'print_failed',
+    'server_log_missing',
+  ];
+
+  it('все коды открытия, сохранения и архива дают локализованный текст в ru/en/zh', () => {
+    for (const lang of LANGS) {
+      assert.equal(setLang(lang), true);
+      for (const code of OPEN_CODES) {
+        assertLocalized(lang, openErrorText(code), `openErrorText(${code})`);
+        assertLocalized(
+          lang,
+          openErrorText(code, 'javascript'),
+          `openErrorText(${code}, scheme)`,
+        );
+      }
+      for (const code of SAVE_CODES) {
+        assertLocalized(lang, saveErrorText(code), `saveErrorText(${code})`);
+      }
+      for (const maxBytes of [1, 1024]) {
+        assertLocalized(
+          lang,
+          archiveErrorText({ code: 'archive_too_large', max_bytes: maxBytes }),
+          'archiveErrorText(archive_too_large)',
+        );
+      }
+      assertLocalized(
+        lang,
+        archiveErrorText({ code: 'archive_unreadable' }),
+        'archiveErrorText(archive_unreadable)',
+      );
     }
   });
 });
